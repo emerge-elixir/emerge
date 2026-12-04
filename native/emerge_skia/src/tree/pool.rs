@@ -29,7 +29,7 @@ impl Budget {
             .unwrap_or(usize::MAX)
     }
 }
-pub(super) fn capacity_error(_: std::collections::TryReserveError) -> String {
+pub(super) fn capacity_error<E>(_: E) -> String {
     "tree workspace capacity exceeded".into()
 }
 pub(super) fn reserve<T>(v: &mut Vec<T>, n: usize) -> Result<(), String> {

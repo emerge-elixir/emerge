@@ -2,29 +2,33 @@
 //! not a concatenation of the transport. Even an unaligned BEAM sub-binary
 //! is inspected only a bounded piece at a time after writer admission.
 use super::*;
+use crate::tree::declaration::Raw;
+use smallvec::SmallVec;
+mod child_ids;
 use crate::raster_assets::{Digest, Media, digest};
+use child_ids::ChildIds;
 pub(crate) const CHUNK: usize = 4096;
 #[derive(Default)]
 struct Row {
     id: u64,
     tag: u8,
     attrs: Option<usize>,
-    order: Option<Vec<u64>>,
+    order: Option<ChildIds>,
     mounted: Vec<[u8; 9]>,
 }
 struct RawBlock {
     tag: u8,
-    raw: Vec<u8>,
+    raw: Raw,
 }
 pub(crate) struct Rows {
-    blocks: Vec<RawBlock>,
+    blocks: SmallVec<[RawBlock; 4]>,
     _table: Option<storage::Grant>,
     pub(super) document: storage::Allowance,
     media: storage::Allowance,
     _wire: storage::Grant,
     _rows: Option<storage::Grant>,
     header: Option<(u64, u64)>,
-    records: Vec<Row>,
+    records: SmallVec<[Row; 8]>,
     pub(super) defs: media::Definitions,
 }
 enum Field {
@@ -67,8 +71,8 @@ impl Stream {
                 media: storage.media.allowance(),
                 _rows: None,
                 header: None,
-                records: Vec::new(),
-                blocks: Vec::new(),
+                records: SmallVec::new(),
+                blocks: SmallVec::new(),
                 _table: None,
                 defs: Default::default(),
             },
@@ -231,7 +235,7 @@ impl Stream {
                     let tag = if self.table {
                         r.byte()?
                     } else {
-                        if self.rows.blocks.capacity() == 0 {
+                        if self.rows.blocks.is_empty() {
                             self.rows
                                 .blocks
                                 .try_reserve_exact(self.count)
@@ -245,7 +249,7 @@ impl Stream {
                     if len < 2 || len > self.size - self.offset {
                         return Err("truncated EMRG data".into());
                     }
-                    let mut raw = Vec::new();
+                    let mut raw = Raw::new();
                     raw.try_reserve_exact(len).map_err(pool::capacity_error)?;
                     self.rows.blocks.push(RawBlock { tag, raw });
                     self.left = len;
@@ -256,10 +260,7 @@ impl Stream {
                     if self.left > (self.size - self.offset) / 8 {
                         return Err("truncated EMRG data".into());
                     }
-                    let mut ids = Vec::new();
-                    ids.try_reserve_exact(self.left)
-                        .map_err(pool::capacity_error)?;
-                    self.rows.records.last_mut().unwrap().order = Some(ids);
+                    self.rows.records.last_mut().unwrap().order = Some(ChildIds::default());
                     self.field = if self.left == 0 {
                         Field::Nearby
                     } else {
@@ -274,7 +275,7 @@ impl Stream {
                         .order
                         .as_mut()
                         .unwrap()
-                        .push(r.id()?);
+                        .push(r.id()?, self.left)?;
                     self.left -= 1;
                     if self.left == 0 {
                         self.field = Field::Nearby
@@ -327,8 +328,10 @@ impl Rows {
     pub(super) fn raw(&self, r: &Range<usize>) -> &[u8] {
         &self.blocks[r.start].raw
     }
-    pub(super) fn take(&mut self, r: &Range<usize>) -> Box<[u8]> {
-        std::mem::take(&mut self.blocks[r.start].raw).into_boxed_slice()
+    pub(super) fn take(&mut self, r: &Range<usize>) -> Raw {
+        let mut raw = std::mem::take(&mut self.blocks[r.start].raw);
+        raw.shrink_to_fit(); // compacted inline media must not pin its original capacity
+        raw
     }
     pub(super) fn validate(
         &mut self,
@@ -376,13 +379,14 @@ impl Rows {
                         raw.truncate(raw.len() - (span.len() - 33));
                     } else {
                         let lease = self.media.reserve(raw.capacity() + 256)?;
-                        let mut compact = Vec::with_capacity(raw.len() - (span.len() - 33));
+                        let mut compact = Raw::with_capacity(raw.len() - (span.len() - 33));
                         compact.extend_from_slice(&raw[..span.start]);
                         compact.push(4);
                         compact.extend(id);
                         compact.extend_from_slice(&raw[span.end..]);
                         let original = std::mem::replace(raw, compact);
-                        self.defs.insert(id, Media::adopt(original, payload, lease));
+                        self.defs
+                            .insert(id, Media::adopt(original.into_vec(), payload, lease));
                     }
                     a = attrs(raw, shape)?;
                 }
@@ -397,7 +401,8 @@ impl Rows {
                 b.reference(i, index, self.blocks[index].raw.len())?;
             }
             if let Some(order) = &row.order {
-                b.wire_order(i, order.len(), order.iter().copied(), &row.mounted, budget)?;
+                let (count, ids) = order.ids();
+                b.wire_order(i, count, ids, &row.mounted, budget)?;
             }
         }
         b.prove(e, prev, target, (root != 0).then_some(root), budget)

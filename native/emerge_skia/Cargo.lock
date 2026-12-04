@@ -683,6 +683,7 @@ dependencies = [
  "skia-safe",
  "skrifa 0.44.0",
  "slotmap",
+ "smallvec",
  "smithay-client-toolkit",
  "svgtypes",
  "unicode-segmentation",

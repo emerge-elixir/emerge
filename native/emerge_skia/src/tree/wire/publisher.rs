@@ -4,6 +4,7 @@ use super::{batch::Batch, *};
 mod base;
 use crate::tree::declaration::{Block, Mounts, Order, Pages, Record, Records};
 use base::{BaseRoom, FlatRoom};
+use smallvec::SmallVec;
 use std::sync::Arc;
 
 #[derive(Default, Clone, Copy)]
@@ -322,7 +323,7 @@ pub(crate) struct Publication {
     _descriptors: storage::Grant,
     version: Records,
     root: Option<Key>,
-    changes: Arc<[Change]>,
+    changes: SmallVec<[Change; 4]>,
     removed: Arc<[Key]>,
     workspace: Option<Box<Tree>>,
     totals: Totals,
@@ -344,12 +345,12 @@ pub(crate) struct Publisher {
 /// Its base stays pinned so removing an entry cannot reclaim a subtree here.
 pub(crate) struct Draft {
     publication: Option<Publication>,
-    withdrawals: Vec<Arc<Block>>,
+    withdrawals: SmallVec<[Arc<Block>; 4]>,
     _withdrawals: storage::Grant,
     resident_limit: usize,
     version: Records,
     pages: Pages,
-    writes: Vec<(Key, Arc<Record>)>,
+    writes: SmallVec<[(Key, Arc<Record>); 4]>,
     cursor: usize,
     inserted: Vec<Key>,
     removed: Arc<[Key]>,
@@ -552,7 +553,7 @@ impl Publisher {
         let mut backing = rows
             .document
             .reserve(RECORD * touched + orders_extent + blocks_extent)?;
-        let blocks: Vec<_> = b
+        let blocks: SmallVec<[_; 4]> = b
             .definitions
             .iter_mut()
             .map(|d| {
@@ -593,7 +594,7 @@ impl Publisher {
             .map(|r| &r.block);
         let n = old_blocks.clone().count();
         let withdrawal_grant = rows.document.reserve(n * size_of::<Arc<Block>>())?;
-        let mut withdrawals = Vec::with_capacity(n);
+        let mut withdrawals = SmallVec::<[Arc<Block>; 4]>::with_capacity(n);
         withdrawals.extend(old_blocks.cloned());
         withdrawals.sort_unstable_by_key(Arc::as_ptr);
         version.extent += blocks_extent;
@@ -603,12 +604,17 @@ impl Publisher {
                 version.extent -= block._grant.bytes();
             }
         }
-        let removed: Arc<[_]> = b
+        let mut removed = b
             .entries
             .iter()
             .filter(|s| !s.attached)
             .filter_map(|s| e.live(s.id))
-            .collect();
+            .peekable();
+        let removed: Arc<[_]> = if removed.peek().is_none() {
+            Arc::default()
+        } else {
+            removed.collect()
+        };
         let high = e.slots.len() + e.free_indices.len();
         let indices = removed
             .iter()
@@ -629,8 +635,27 @@ impl Publisher {
                 k
             })
             .collect();
-        let mut writes = Vec::with_capacity(b.entries.len());
-        let mut changes = Vec::with_capacity(b.entries.len());
+        // Kept siblings visited to prove a wide order aren't writes. Small
+        // journals travel inline; fresh mounts provide a lower bound for
+        // bulk uploads. All actual changes, including inherited inputs,
+        // are still covered by the touched-record grant above.
+        let mut writes = SmallVec::<[(Key, Arc<Record>); 4]>::with_capacity(new);
+        let mut changes = SmallVec::with_capacity(new);
+        let mut save = |k, r, art, membership| {
+            if writes.len() == writes.capacity() {
+                // Bound spill/slack by the same upper extent used for the
+                // descriptors. Never size a sparse journal by root width.
+                let more = writes.len().min(touched - writes.len());
+                writes.reserve_exact(more);
+                changes.reserve_exact(more);
+            }
+            writes.push((k, Arc::new(r)));
+            changes.push(Change {
+                key: k,
+                art,
+                membership,
+            });
+        };
         for s in b.entries.iter_mut().filter(|s| s.attached) {
             let k = e.ids[&s.id];
             let m = &e.slots[k];
@@ -692,12 +717,7 @@ impl Publisher {
                 block,
                 children,
             };
-            writes.push((k, Arc::new(r)));
-            changes.push(Change {
-                key: k,
-                art,
-                membership: s.membership,
-            });
+            save(k, r, art, s.membership);
         }
         for (id, inputs) in b.changed_inputs().filter(|(id, _)| b.get(*id).is_none()) {
             let k = e.ids[&id];
@@ -715,19 +735,35 @@ impl Publisher {
                 children: old.children.clone(),
                 inputs,
             };
-            writes.push((k, Arc::new(r)));
-            changes.push(Change {
-                key: k,
-                art: ArtChange::Keep,
-                membership: false,
-            });
+            save(k, r, ArtChange::Keep, false);
         }
         let root = b.root.map(|id| e.ids[&id]);
+        #[cfg(feature = "bench-diagnostics")]
+        if std::env::var_os("ROWS_LISTENER_LEDGER").is_some() {
+            // Bound input fields across retained record versions, definition
+            // scratch and shared blocks. Count each allocation site once per
+            // draft, not each Arc reference. Even keeping all three drafts'
+            // records/blocks alive cannot exceed their cumulative production.
+            let records: usize = writes
+                .iter()
+                .map(|(_, r)| r.stats.listener_summary_bytes() + size_of_val(&r.autofocus_mount))
+                .sum();
+            let a = Attrs::default();
+            let flags =
+                size_of_val(&a.actions) + size_of_val(&a.autofocus) + size_of_val(&a.scroll.emit);
+            let blocks: usize = blocks
+                .iter()
+                .flatten()
+                .map(|b| flags + b.raw.capacity())
+                .sum(); // even non-listener raw bytes
+            let defs = b.definitions.capacity() * flags;
+            eprintln!("listener_draft records={records} blocks={blocks} definitions={defs}");
+        }
         let publication = Some(Publication {
             _descriptors: descriptors,
             root,
             version: Records::default(),
-            changes: changes.into(),
+            changes,
             removed: removed.clone(),
             workspace,
             totals: t,

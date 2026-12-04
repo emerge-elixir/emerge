@@ -234,3 +234,27 @@ capacities, warm-up and instrumentation overhead consistent across comparisons.
 The runner performs 30 cases with three rotated separate-process repeats. Retain
 raw output externally and distinguish local editing, publication and display.
 Do not infer an overflow policy or whole-runtime memory bound from these results.
+
+For retained measurement, `MIX_ENV=test mix run bench/measure_controls.exs /tmp` generates a small non-scrolling UI and a wide container with 1,024 distinct fixed-size children. Use each wire with the [native measurement and draw-ownership diagnostic](../plans/checkpoints/performance/measure-pool-pilot.md#reproduction-and-gates). Only use `ROWS_SWEEP=1` on the clickable-row wire.
+
+For the same-wire recording-bank comparison at the earlier recording-only checkpoint, see [draw bank admission](../plans/checkpoints/performance/draw-bank-admission.md).
+
+The [base workspace ledger](../plans/checkpoints/performance/base-workspace-ledger.md#reproduction) includes a disposable glibc allocation probe and the disjoint backing totals for both wires.
+For the current [normal-limit public delivery result](../plans/checkpoints/performance/base-workspace-ledger.md#normal-limit-delivery-with-funded-base-stores), use `ROWS=20000 ROWS_EXPECT=frame mix run --no-compile bench/clickable_rows_memory.exs`. `ROWS_BASE_PRICE=1 ROWS_WIRE=... cargo test profile_base_workspace_wire -- --ignored --nocapture` (from `native/emerge_skia`) compares cold estimates, charged base and recording credits.
+
+For the [combined listener budget check](../plans/checkpoints/performance/clickable-rows-memory.md#focus-packing-and-fitting-rule-edits), run `ROWS_PROFILE=listener_budget mix run --no-compile bench/clickable_rows_memory.exs` against a release NIF built with `bench-diagnostics`. It checks three delivered frames: the unchanged upload, a fitting underline edit, and glyph growth that replaces the workspace. It counts the shared registry once. Expect exit 2 (`INCONCLUSIVE`) when the measured floor is below budget; that is neither a pass nor a delivery failure.
+
+The [port-owned hit checkpoint](../plans/port-owned-hit-composition.md#measured-checkpoint) documents the workspace credit and timing controls. Use `ROWS_HIT_EDITS=1` with `profile_retained_measurements` only on a clickable-row wire to time alternating sparse edits and scroll jumps with a reader pinned.
+
+### Three-row content update (Linux/glibc)
+
+`cargo test fitting_row_content_edit_heap_gate` runs the 256-row control. To check the exact public 20k wire on x86-64, from the repository root with the local NIF compiled:
+
+```sh
+MIX_ENV=test ROWS=20000 ROWS_PROFILE=content_edit_wires WIRE_PATH=/tmp/rows-content.emrg \
+  mix run --no-compile bench/clickable_rows_memory.exs
+(cd native/emerge_skia && ROWS_CONTENT_WIRE=/tmp/rows-content.emrg \
+  cargo test --release fitting_row_content_edit_heap_gate -- --nocapture)
+```
+
+This changes `label` to `first`, `third`, and `final` in rows 1, 3 and 20,000 in **one** reconciled patch (160,220 bytes, including the root order). The producer writes the full upload, `.edit` and `.restore`. The test alternates the patches while the original top and tail scenes are pinned. It checks row-local hits, changed pixel bands, unchanged pinned frames and bounded preparation allocations. Apply, commit, install, refresh/seal and disjoint scroll all require zero allocations, reallocations **and** frees for this edit. The writer may free retired records on collection. See [before/after requested bytes and counts](../plans/checkpoints/performance/clickable-rows-memory.md#live-writer-content-edits); initial upload, BEAM work, session messaging and rasterization are outside these intervals.

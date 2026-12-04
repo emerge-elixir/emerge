@@ -457,3 +457,47 @@ fn rejected_key_only_growth_does_not_reprice_surviving_keys() {
     actor.refresh(160., 32., 1.).unwrap();
     assert_eq!(old.hits.target_at(old.viewport, 2., 2.).unwrap().1, 1);
 }
+
+#[test]
+fn a_spilled_journal_with_a_mixed_child_order_can_be_abandoned_then_replayed() {
+    let ids = (2..18).collect::<Vec<_>>();
+    let full = upload(
+        &std::iter::once(node(1, 3, block(&[]), &ids))
+            .chain(ids.iter().map(|&id| node(id, 5, text("old"), &[])))
+            .collect::<Vec<_>>(),
+    );
+    let mut reordered = ids.clone();
+    reordered.swap(12, 14);
+    let edit = patch(
+        1,
+        1,
+        &std::iter::once(edges(1, 3, &reordered))
+            .chain(
+                ids.iter()
+                    .map(|&id| attr_record(id, 5, text(&format!("a new, out-of-line label {id}")))),
+            )
+            .collect::<Vec<_>>(),
+    );
+    let storage = storage::Storage::default();
+    let mut writer = Publisher::with_storage(80, storage.clone());
+    let mut live = Tree::for_session(0);
+    writer.apply(&full, 1.).unwrap().install(&mut live);
+    let pin = live.elements.attrs.version.clone().unwrap();
+    let first = live.elements.ids[&ids[0]];
+    // Split IDs and attributes across chunks; no prefix can depend on the caller's buffer.
+    let mut stream = Stream::bounded(edit.len(), &storage).unwrap();
+    for (i, chunk) in edit.chunks(7).enumerate() {
+        stream.push(i * 7, chunk).unwrap();
+    }
+    let mut draft = writer.prepare(stream.finish().unwrap(), 1.).unwrap();
+    while !draft.apply_slice() {}
+    writer.release(draft, false);
+    assert_eq!(live.encode(), full);
+    writer.apply(&edit, 1.).unwrap().install(&mut live);
+    let mut oracle = Tree::default();
+    oracle.upload(&full).unwrap();
+    oracle.patch(&edit).unwrap();
+    assert_eq!(live.encode(), oracle.encode());
+    assert_eq!(pin.get(first).unwrap().block.raw.as_slice(), text("old"));
+    assert_eq!(live.elements.text(first), "a new, out-of-line label 2");
+}

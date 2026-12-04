@@ -1,5 +1,7 @@
 # Baseline: uploading 20,000 clickable rows
 
+**Latest:** [Normal-limit public delivery](base-workspace-ledger.md#normal-limit-delivery-with-funded-base-stores) passes; the [packed focus / rule-edit checkpoint](#focus-packing-and-fitting-rule-edits) has a 14.69 MiB replacement floor. The strict combined peak is **inconclusive**. [Live writer changes](#live-writer-content-edits) cut warm three-row draft preparation to 5–7 small allocations on the same wire. Earlier checkpoints below are historical.
+
 **425.10 and 453.06 MiB peak process RSS in the original two runs. Neither installed a list.** This is the first hit-storage checkpoint (88-byte packed hits; no production row-run compression), not the older [Field Notes profile](field-notes-memory.md).
 
 Keep the [fixture](../../../bench/clickable_rows_memory.exs) fixed: a 320 × 176 vertical scroll port, 20,000 keyed 320 × 32 rows, one `on_click({:note, i})` per row, and two passive Text children (`"Note #{i}"`, `"label"`). That's 60,001 elements. Use the public `upload_tree` path with raster headless output and 80% tree headroom. The 256-row control changes only the count.
@@ -23,6 +25,108 @@ for rows in 256 20000 20000; do
   ERL_FLAGS='+S 4:4' MIX_ENV=test ROWS=$rows mix run --no-compile bench/clickable_rows_memory.exs
 done
 ```
+
+## Live writer content edits
+
+On x86-64 Linux/glibc, same release-mode native test, normal quotas and 80% tree headroom, with both the original top and tail scenes pinned. The BEAM reconciler still emits a **160,220 B** patch for the three changed Texts including the root order. These figures are *all allocator requests on the test thread during native stream decoding + draft preparation*, not retained bytes, whole-process traffic or RSS. The upload itself is not in this interval.
+
+| Turn in the same writer | Allocations before → after | Requested bytes before → after |
+|---|---:|---:|
+| First edit of three labels (also needs directory pages) | 41 → 26 | 728,370 → 7,344 |
+| Warm restore to one shared label | 18 → 5 | 722,790 → 1,848 |
+| Warm edit to three distinct labels | 22 → 7 | 725,178 → 4,152 |
+
+No reallocations. Warm distinct edits need three immutable records, three new attribute blocks and one definition scratch buffer; restoring uses one new block. Prepared apply, commit, install and refresh/seal each reported **0/0/0** alloc/realloc/free; collection released old objects, it did not allocate. The [heap gate and reproduction](../../../bench/README.md#three-row-content-update-linuxglibc) cap both calls and requested bytes on the first and warmed turns. The 256-row synthetic control runs without external files.
+
+The writer no longer sizes write/change vectors from the width of the validated tree. Small journals and short native definitions stay inline; larger journals and payloads spill, without changing validation or immutable-version ownership. The decoder represents an explicitly supplied arithmetic prefix of child IDs by first, step and count. All IDs are still consumed and validated. On the first mismatch it stores literal remaining IDs, without expanding the prefix in a bounded NIF slice. Irregular orders do not need to be regularized or reordered. This reduces native backing, **not wire size or the number of ordered edges validated**. On the 20k full wire the 20,003 resident blocks are now 576 B each (was 568 B), with only 48 B of out-of-line raw payload versus 288,952 B previously. Document admission still includes logical raw length conservatively. Listener handoff floor unchanged at 14.69 MiB in two public diagnostics; the separate, non-additive three-draft subtotal below is now ≤1,440,271 B counting raw capacity including inline slack.
+
+Alternating release processes on CPU 4, same 256/20k/small/unique wires, 31 pairs: accept medians (ms) 45.35→45.61 / 171.11→169.61 / 43.47→43.51 / 47.90→47.98. First refresh/seal medians 2.361→2.367 / 205.16→211.53 / .135→.126 / 4.786→4.783. A first-run rise in 20k/unique accept p95 did not repeat in 61 more pairs (222.97→218.53 / 52.70→51.09). No general latency improvement claimed. Full Rust suite: 414 passed, four ignored. Public 256/20k uploads delivered. Mix rerun matched 39 baseline failures; an extra `RowCrossHeightTest` busy rejection in the first run passed isolated.
+
+## Focus packing and fitting rule edits
+
+The subtree summary now stores the descendant stop count plus one owner-focus bit in four bytes. Folding still counts each attachment, and changing the owner bit does not revisit descendants. The live publisher no longer adds two commands per **document** text for the first inherited text rule when the certified row-window demand already covers both rules; exhaustive layouts still reserve them. Rule replay snaps the local text owner's clip **after placement**: the second adjacent label starts at x=35.859375 and its clip snaps to x=36, just as on the exhaustive path. Native tests compare underline, both rules and removal byte-for-byte against cold exhaustive rasterization, with the old scene pinned.
+
+Two release-NIF runs, unchanged public 20k wire, same callbacks, one registry, three delivered frames under normal quotas:
+
+| Observation | Disjoint listener backing lower bound |
+|---|---:|
+| First installed frame | 10,577,951 B |
+| Add underline to row one (no replacement) | 10,436,604 B |
+| Change first label to 64 glyphs (actual pre-install overlap) | **15,404,816 B (14.69 MiB)** |
+
+At growth, the installed and incoming layout arrays each contribute 4,968,212 B = 120 + 108002 × (22 + 16 + 8); writer arrays and current records contribute 2,208,040 B, the registry 3,260,352 B. A reader pin is not a second allocation. The reduced field floor at replacement is 5,904,108 B; **that is not a requested-allocation delta**. Physical x86-64 release strides change by eight bytes, not twelve: subtree 136→128, mount 360→352 (writer and layout SlotMap strides 368→360), staged edit 240→232 and record 224→216 (before Arc/allocator overhead).
+
+The disposable [workspace meter](base-workspace-ledger.md#reproduction) measured cold boxed workspace requested bytes **311,724,290→310,860,258** at 20k and **5,224,204→5,213,108** at 256. At 20k that's 864,032 B less requested for the single layout workspace, not a peak saving including writer and versions. The meter reported 311,819,280→310,955,008 allocator-usable bytes at 20k. Size-class-rounded production grant stays **457,948,674 B**. Unchanged 256 and 20k wires delivered; neither a credit nor RSS measures listener backing.
+
+To reproduce, build the release diagnostic as [below](#normal-limit-combined-listener-check) and run `ROWS_PROFILE=listener_budget mix run --no-compile bench/clickable_rows_memory.exs`. The probe requires the second and third revisions, identical registry object and epoch, zero incoming layout bytes for underline and nonzero incoming bytes for glyph growth. Exit 2 is expected: the new floor is below 20 MiB, but does **not** bound allocator slack, all mixed-purpose fields, pinned workspaces, input capture, BEAM transaction scratch or old route epochs. An independent conservative subtotal across these three drafts for immutable record summary/autofocus fields, all new blocks' raw bytes and input flags, and peak staged definition flags is ≤1,409,159 B. It overlaps the floor; **do not add them**.
+
+**Runtime check (ms).** Saved pre-change release test binary, identical wires, alternating fresh processes on CPU 4. In an initial 31-pair run coinciding with builds/tests the 20k first refresh/seal p95 was 384→541 ms and small .136→.153; these tails did not repeat. Follow-up (51 pairs for rows, 101 small, 31 unique), using `profile_retained_measurements` and `ROWS_HIT_EDITS=1` for rows as in the [port timing recipe](../../port-owned-hit-composition.md#measured-checkpoint):
+
+| Wire | Accept p50 | First refresh/seal p50 / p95 | Sparse edit p50 / p95 | Disjoint jump p50 / p95 |
+|---|---:|---:|---:|---:|
+| 256 | 45.39→45.22 | 2.320/2.599→2.312/2.703 | .0191/.0199→.0181/.0186 | .0305/.0336→.0307/.0324 |
+| 20k | 176.56→173.65 | 206.22/261.46→207.06/257.08 | .886/1.178→.799/1.030 | .0437/.0574→.0433/.0563 |
+| Small | 43.37→43.46 | .0961/.1403→.0917/.1417 | — | — |
+| Wide unique | 48.19→47.99 | 4.857/6.517→4.878/6.592 | — | — |
+
+Sparse and jump columns are medians of within-process percentiles; first refresh/seal percentiles are across processes. These are native timings, not end-to-end speedups. The [earlier small-control regression](../../port-owned-hit-composition.md#measured-checkpoint) compared a different pair of revisions. Full Rust suite: 411 passed, four ignored; exact-wire release pricing, installed verifier and pinned sweep passed separately. The installed native-only floor is 7,317,599 B. `mix test --seed 17` rerun matched the 39 baseline failure names (935/974 passed); the preceding run also saw `busy` instead of a scaled-length rejection in `ColumnCrossWidthTest`, which passed all six tests isolated.
+
+## Peak listener budget: failing handoff
+
+**Historical, before focus packing: the strict combined peak was not below 20 MiB.** On x86-64 Linux/glibc two fresh release-NIF runs delivered the unchanged public 20,000-row upload and then a public `patch_tree` frame at the same size, scale and 80% headroom. The edit adds `Font.underline()` to the first row; all text, keys, children and callbacks stay the same. First use of a text rule increases a draw reservation, so the layout actor receives a provisioned replacement workspace. No special reader pins, enlarged quotas, distinct callback epochs or instrumentation allocator are needed.
+
+| At one instant, immediately before `Publication::install` replaces the tree | Counted bytes |
+|---|---:|
+| Installed layout: port hit half + visibility, projected and mount fields | 6,264,236 |
+| Incoming layout: the same physically reserved fields in a **different allocation**, not a second handle | 6,264,236 |
+| Writer mounts, edit scratch and one version's records | 5,520,100 |
+| One accepted registry for 20,000 routes | 3,260,352 |
+| **Disjoint lower bound** | **21,308,924** |
+
+**Proof of overlap.** The opt-in `Publication::listener_handoff` reads the installed `Tree` and incoming `Publication.workspace` in the same call, **before** inheritance or dropping either. A fitting publication with no replacement contributes zero for the incoming tree; the native control tests this with a reader pinned. Each layout contributes `120 + 108002 × (22 + 16 + 20)`. The 20-byte subtree subtotal is `HitTopology.largest_child` (4 B for hit compiler scratch) and `child_stops` and `tab_stops` (two 8-byte counts). The latter summarize **focus/blur/press listeners** via `actions.focusable()` for keyboard navigation and admission; they reserve space even on click-only rows. No attribution of shared geometry, row pitch, or the rest of `Subtree` is needed. The 22 B and 16 B are the visibility hit extent/flags and projected local's two hit counters respectively.
+
+Both writer observations give `(108002 + 108002 + 60001) × 20`: two separate nonshrinking arrays for mounts and edits (`Batch::reset` drains, doesn't free `entries`) and one reachable immutable record per occurrence. This edit changes no identities or counts. Count the record fields only once across all versions and owners. The old accepted registry is live across submission; after the second frame the probe verifies identical registry **object** and unchanged route epoch. Count its sharing-aware reachable heap once, not the entire caller or a second set of routes.
+
+Thus the peak is **at least 337,404 B above 20,971,520 B**. These are bytes of reserved listener backing, not credits, bytes per emitted target, allocator-usable sizes or process RSS. Even setting all omitted scratch, allocator slack, page banks, capture and extra readers/epochs to zero cannot rescue the peak. This disproves the supported-peak gate, **not** a claim that the initial frame by itself exceeds 20 MiB: its revised floor is **15,186,035 B (14.48 MiB)**, still not an upper bound. The extra focus fields are an accounting correction, not new allocations.
+
+**Reproduce:** use the release `bench-diagnostics` build and command in [Normal-limit combined listener check](#normal-limit-combined-listener-check). At that revision `ROWS_PROFILE=listener_budget` required two successful frames in one VM, exactly two agreeing writer samples, and one pre-install handoff sample. Expected budget output (nonzero exit):
+
+```text
+first-frame listener backing >= 15186035 bytes
+handoff listener backing >= 6264236 + 6264236 + 5520100 + 3260352 = 21308924 bytes
+FAIL: combined peak listener lower bound exceeds or equals 20971520 bytes
+```
+
+A useful next target is the two per-occurrence navigation counts replicated in the writer, edit scratch, immutable records and both layout workspaces. Any smaller representation still needs an all-focusable case and a new peak check; removing 337,404 B from a floor would not establish a pass.
+
+## Normal-limit combined listener check
+
+**Before port-owned composition: FAIL.** For the new result see the [implementation checkpoint](../../port-owned-hit-composition.md#measured-checkpoint). At the delivered 20,000-row frame, disjoint listener backing was **at least 21,296,686 B (20.31 MiB)**, already **325,166 B over** the strict 20,971,520 B budget. Two fresh release-NIF runs gave identical counts. This settles the budget, not the exact peak. The separate [468.73 MiB normal workspace grant](base-workspace-ledger.md#normal-limit-delivery-with-funded-base-stores) still fits.
+
+| Simultaneously retained backing | Basis | Bytes |
+| --- | --- | ---: |
+| Layout `Composition` | 108,002 × 117 B: own hit site, hit port, own hit epoch, hit pose flag and hit reach | 12,636,234 |
+| Scroll visibility summaries | 108,002 × 22 B: hit extent, hit-active and hit-export flags | 2,376,044 |
+| Projected drawing locals | 108,002 × 16 B: own and aggregate hit counts, even when zero | 1,728,032 |
+| Layout mounts, writer mounts, writer edit scratch | Three distinct 108,002-slot arrays × 4 B: `HitTopology.largest_child` bounds hit compiler scratch | 1,296,024 |
+| **Native subtotal** | Field bytes in allocated capacity, not whole mixed-purpose structs | **18,036,334** |
+| Accepted Elixir route registry | 20,000 callback addresses; sharing-aware reachable heap, counted once | **3,260,352** |
+| **Combined lower bound** | | **21,296,686** |
+
+**Why these overlap in time but not in bytes:** one public `EmergeSkia.upload_tree` per fresh renderer. The native probe reads capacities on writer commit and successful layout seal. `Batch::reset` drains the edits but keeps their backing. There is no subsequent edit, replacement or stop before the caller receives the 320×176 frame and measures the registry in the returned state after GC. The BEAM total uses `:erts_debug.size_shared/1 × wordsize`; don't add the VNodes, assigned tree, or the on/off state delta. The Rust floor omits row pitches and other topology predicates also used for drawing, all but two counters of the drawing local, and all shared keys/slot metadata. This is reserved listener-subsystem backing, **not** the marginal effect of deleting one callback.
+
+No allocator slack, flat hits, page banks, immutable record copies, peak scratch, older readers/route epochs or RSS are needed to prove failure. The separate exact-wire Rust test counted another 12,288 B of idle member leaves; these are **not** in the combined figure. It verified the first/last/return IDs (2/59,999/2), end/return local y (27/5) and return raster with the first scene pinned. The old 12.37 MiB partial floor was not a ceiling; the change here is attribution, not an increase in allocated memory. The largest measured target for reduction is the hit state embedded in every composition slot, including passive and spare slots.
+
+**Reproduce on x86-64 Linux/glibc:** in a disposable copy of the current working tree, enable the existing `bench-diagnostics` feature **only in that copy**. No allocator probe or quota changes.
+
+```sh
+sed -i 's/features: @cargo_features$/features: @cargo_features ++ ["bench-diagnostics"]/' lib/emerge_skia/native.ex
+export ERL_FLAGS='+S 4:4' MIX_ENV=test EMERGE_SKIA_BUILD=true
+mix deps.get && mix compile --force
+ROWS_PROFILE=listener_budget mix run --no-compile bench/clickable_rows_memory.exs
+```
+
+Originally this command sampled the first frame alone; the current probe also checks [fitting and replacement handoffs](#focus-packing-and-fitting-rule-edits). A below-threshold floor is **inconclusive**, not a pass. The stage-wire control matched saved SHA-256 `cde3a89ab951cb771ce800cb068e05e5cda9585438bd967eab1e3f05c8061874`. To repeat the pinned hit/raster checks on that wire: `cd native/emerge_skia && ROWS_WIRE=/tmp/v11-profile.emrg cargo test --release installed_listener_budget_lower_bound -- --ignored --nocapture`. This last command checks Rust only.
 
 ## Target: less than 20 MiB for event listeners
 
@@ -206,3 +310,5 @@ export ERL_FLAGS='+S 4:4' MIX_ENV=test
 ```
 
 The last command intentionally exits nonzero at the budget gate. The verifier prints declaration counts, credit samples and recording pool backing before that assertion. `ROWS_EXPECT=frame` only selects a benchmark assertion for the split runs; it **does not change admission limits**. Discard the raised-limit build; no production ceilings were changed.
+
+Next: [measurement pool and draw-ownership pilot](measure-pool-pilot.md) (separate issued, reserved and public results).

@@ -8,13 +8,17 @@ use std::{
     sync::Arc,
 };
 
+// Short native definitions (notably string labels) travel inline from the
+// streaming decoder into their immutable block. Larger payloads move once.
+pub(super) type Raw = smallvec::SmallVec<[u8; 16]>;
+
 #[derive(Debug)]
 pub(super) struct Block {
     // Number of occurrences in the writer's accepted root, not Arc strong_count.
     pub owners: std::sync::atomic::AtomicUsize,
     pub _grant: storage::Grant,
     pub attrs: Attrs,
-    pub raw: Box<[u8]>,
+    pub raw: Raw,
     pub media: Option<Arc<crate::raster_assets::Media>>,
 }
 #[derive(Debug)]

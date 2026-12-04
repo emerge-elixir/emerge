@@ -3,6 +3,7 @@ use super::*;
 use std::{ffi::CStr, hint::black_box, process::Command};
 struct Counter {
     start: extern "C" fn(),
+    requested: extern "C" fn() -> u64,
     fail_next_reserve: extern "C" fn(),
     stop: extern "C" fn(*mut u64),
 }
@@ -19,6 +20,9 @@ impl Counter {
                 start: std::mem::transmute::<*mut libc::c_void, extern "C" fn()>(symbol(
                     c"emerge_heap_start",
                 )),
+                requested: std::mem::transmute::<*mut libc::c_void, extern "C" fn() -> u64>(
+                    symbol(c"emerge_heap_requested"),
+                ),
                 fail_next_reserve: std::mem::transmute::<*mut libc::c_void, extern "C" fn()>(
                     symbol(c"emerge_fail_next_reserve"),
                 ),
@@ -28,19 +32,23 @@ impl Counter {
             }
         }
     }
-    fn count(&self, f: impl FnOnce()) -> [u64; 3] {
+    fn measure<T>(&self, f: impl FnOnce() -> T) -> (T, [u64; 3]) {
         let mut c = [0; 3];
         (self.start)();
-        f();
+        let value = f();
         (self.stop)(c.as_mut_ptr());
-        c
+        (value, c)
     }
-    fn zero(&self, operation: &str, f: impl FnOnce()) {
+    fn count(&self, f: impl FnOnce()) -> [u64; 3] {
+        self.measure(f).1
+    }
+    fn zero<T>(&self, operation: &str, f: impl FnOnce() -> T) -> T {
+        let (value, calls) = self.measure(f);
         assert_eq!(
-            self.count(f),
-            [0; 3],
+            calls, [0; 3],
             "{operation}: allocations/reallocations/frees"
-        )
+        );
+        value
     }
 }
 fn scroll_projection(c: &Counter) {
@@ -1414,10 +1422,15 @@ fn bounded_splits(c: &Counter) {
     }
 }
 
-#[test]
-fn fitting_wire_through_draw_inputs_uses_no_heap() {
+mod row_content;
+
+fn heap_test(run: impl FnOnce(Counter)) {
     if std::env::var_os("EMERGE_TREE_HEAP_CHILD").is_none() {
-        let file = std::env::temp_dir().join(format!("emerge-heap-{}.so", std::process::id()));
+        let thread = std::thread::current();
+        let name = thread.name().expect("libtest test name");
+        let leaf = name.rsplit("::").next().unwrap();
+        let file =
+            std::env::temp_dir().join(format!("emerge-heap-{}-{leaf}.so", std::process::id()));
         assert!(
             Command::new("cc")
                 .args(["-O2", "-shared", "-fPIC", "-Wall", "-Werror"])
@@ -1431,11 +1444,7 @@ fn fitting_wire_through_draw_inputs_uses_no_heap() {
         let result = Command::new(std::env::current_exe().unwrap())
             .env("LD_PRELOAD", &file)
             .env("EMERGE_TREE_HEAP_CHILD", "1")
-            .args([
-                "--exact",
-                "tree::tests::allocations::fitting_wire_through_draw_inputs_uses_no_heap",
-                "--nocapture",
-            ])
+            .args(["--exact", name, "--nocapture"])
             .output()
             .unwrap();
         std::fs::remove_file(file).unwrap();
@@ -1448,7 +1457,15 @@ fn fitting_wire_through_draw_inputs_uses_no_heap() {
         eprint!("{}", String::from_utf8_lossy(&result.stderr));
         return;
     }
-    let c = Counter::load();
+    run(Counter::load());
+}
+
+#[test]
+fn fitting_wire_through_draw_inputs_uses_no_heap() {
+    heap_test(fitting_wire);
+}
+
+fn fitting_wire(c: Counter) {
     let control = c.count(|| {
         let mut v = Vec::with_capacity(4);
         v.extend_from_slice(black_box(b"abc"));

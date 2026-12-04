@@ -26,14 +26,17 @@ defmodule ClickableRowsMemory do
           "retained" ->
             profile_retained(renderer, count)
 
-          "stages" when count == 20_000 ->
-            profile_stages(renderer)
+          "stages" ->
+            profile_stages(renderer, count)
 
           "wire" when count == 20_000 ->
             bytes = File.read!(System.fetch_env!("WIRE_PATH"))
             sample("wire ready")
             {profile_submission(renderer, bytes), sample("after submission")}
         end
+
+      if System.get_env("ROWS_EXPECT") == "frame" and result != "frame",
+        do: raise("expected frame: #{result}")
 
       IO.puts("#{count} rows: #{result}; peak above started RSS: #{mib(peak - idle_rss)} MiB")
     after
@@ -51,6 +54,34 @@ defmodule ClickableRowsMemory do
         ])
       end
     )
+  end
+
+  # Emit the normal v11 full upload and reconciled edit/restore patches for
+  # the native heap gate. Producer allocations aren't native update costs.
+  def content_edit_wires(n, path) when n in [256, 20_000] do
+    alias Emerge.Engine.DiffState
+    tree = fixture(n)
+    {full, state, _} = DiffState.diff_and_encode(DiffState.new(), tree)
+    changes = %{1 => "first", 3 => "third", n => "final"}
+
+    rows =
+      for row <- tree.children do
+        case changes[row.key] do
+          nil ->
+            row
+
+          label ->
+            [note, right] = row.children
+            %{row | children: [note, %{right | attrs: Map.put(right.attrs, :content, label)}]}
+        end
+      end
+
+    {edit, next, _} = DiffState.diff_and_encode(state, %{tree | children: rows})
+    true = :erts_debug.same(state.event_registry, next.event_registry)
+    File.write!(path, full)
+    File.write!(path <> ".edit", edit)
+    {restore, _, _} = DiffState.diff_and_encode(next, tree)
+    File.write!(path <> ".restore", restore)
   end
 
   defp submit(renderer, tree) do
@@ -76,12 +107,52 @@ defmodule ClickableRowsMemory do
   # Sample RSS with the public result still live but the temporary producer
   # terms eligible for collection. The term walk is AFTER the RSS samples.
   defp profile_retained(renderer, count) do
-    {state, _assigned} = retained = EmergeSkia.upload_tree(renderer, fixture(count))
+    {state, assigned} = retained = EmergeSkia.upload_tree(renderer, fixture(count))
     frame = await_frame()
     {_, frame_peak} = sample("frame with accepted state")
     :erlang.garbage_collect(self())
     {rss, gc_peak} = sample("after caller GC, before shutdown")
-    bytes = :erts_debug.size_shared(retained) * :erlang.system_info(:wordsize)
+    bytes = shared_bytes(retained)
+
+    if System.get_env("ROWS_LISTENER_LEDGER") do
+      # These are accepted callback addresses. Include the reachable registry
+      # exactly once, not the DiffState or the candidate on/off difference.
+      registry = state.event_registry
+      bindings = Enum.map(assigned.children, &Map.fetch!(&1.attrs, :on_click))
+      # Subtract the diagnostic pair (3 words) and fresh list spine. Any
+      # callback tuple shared with the registry is still counted only once.
+      extra =
+        shared_bytes({registry, bindings}) - shared_bytes(registry) -
+          (3 + 2 * length(bindings)) * :erlang.system_info(:wordsize)
+
+      IO.puts("listener_assigned extra=#{extra}")
+      IO.puts("listener_registry routes=#{map_size(registry)} bytes=#{shared_bytes(registry)}")
+
+      if System.get_env("ROWS_LISTENER_HANDOFF") do
+        # The rule fits the window bank. Then exceed the per-row compiler
+        # glyph extent without changing keys, callbacks, viewport or quotas.
+        [row | rest] = assigned.children
+        {attr, value} = Font.underline()
+        ruled = %{row | attrs: Map.put(row.attrs, attr, value)}
+        [label | more] = ruled.children
+        longer = %{label | attrs: Map.put(label.attrs, :content, String.duplicate("x", 64))}
+        grown = %{ruled | children: [longer | more]}
+
+        Enum.reduce([ruled, grown], state, fn first, prev ->
+          {next, _} =
+            EmergeSkia.patch_tree(renderer, prev, %{assigned | children: [first | rest]})
+
+          {session, rev} = prev.accepted
+          true = next.accepted == {session, rev + 1}
+          "frame" = await_frame()
+          true = next.route_epoch == prev.route_epoch
+          true = :erts_debug.same(registry, next.event_registry)
+          next
+        end)
+
+        IO.puts("listener_handoff_frames shared_registry=true")
+      end
+    end
 
     IO.inspect({map_size(state.event_registry), bytes},
       label: "retained routes, shared term bytes"
@@ -92,8 +163,8 @@ defmodule ClickableRowsMemory do
 
   # Diagnostic arms only. Same first-mount :assigned reconciliation, encoder and
   # native submission as TreeRenderer.upload/3, with process-wide checkpoints.
-  defp profile_stages(renderer) do
-    tree = fixture(20_000)
+  defp profile_stages(renderer, count) do
+    tree = fixture(count)
     sample("tree built")
     {root, ops, assigned, registry, _} = Reconcile.update(nil, tree, 1, %{}, :assigned)
     sample("reconciled")
@@ -115,7 +186,7 @@ defmodule ClickableRowsMemory do
     # as frame delivery, or a different refusal as the storage-limit control.
     result = EmergeSkia.Native.submit_revision(renderer, nil, bytes, false, nil)
 
-    case System.get_env("ROWS_EXPECT", "refusal") do
+    case System.get_env("ROWS_EXPECT", "frame") do
       "refusal" ->
         {:error, reason = "live transaction exceeds storage limit"} = result
         reason
@@ -124,6 +195,87 @@ defmodule ClickableRowsMemory do
         {:ok, {_, 1}} = result
         sample("native accepted")
         await_frame()
+    end
+  end
+
+  defp shared_bytes(term), do: :erts_debug.size_shared(term) * :erlang.system_info(:wordsize)
+
+  # One fresh renderer: first-frame floor, then the actual pre-install
+  # handoff (not a sum of the two post-install frame measurements).
+  def check_listener_budget do
+    {log, status} =
+      System.cmd("mix", ["run", "--no-compile", __ENV__.file],
+        stderr_to_stdout: true,
+        env: [
+          {"ROWS_PROFILE", "retained"},
+          {"ROWS_LISTENER_LEDGER", "1"},
+          {"ROWS_LISTENER_HANDOFF", "1"},
+          {"ROWS", "20000"},
+          {"ROWS_EXPECT", "frame"}
+        ]
+      )
+
+    IO.write(log)
+    if status != 0, do: raise("public frame/retained-state probe failed")
+
+    samples = fn re ->
+      for fields <- Regex.scan(re, log, capture: :all_but_first),
+          do: Enum.map(fields, &String.to_integer/1)
+    end
+
+    # Fail closed on missing/extra observations. Writer mounts/edit capacity
+    # never shrinks in this session; the same number of records is reachable
+    # on both sides. Count just ONE writer and ONE immutable directory.
+    [[writer], [writer], [writer]] = samples.(~r/^listener_writer nodes=60001 bytes=(\d+)$/m)
+
+    [[first_layout], [rule_layout], [grown_layout]] =
+      samples.(~r/^listener_layout nodes=60001 bytes=(\d+)$/m)
+
+    [[fitting, 0], [old, new]] = samples.(~r/^listener_handoff nodes=60001 old=(\d+) new=(\d+)$/m)
+    true = new > 0
+    [[registry]] = samples.(~r/^listener_registry routes=20000 bytes=(\d+)$/m)
+    [[extra]] = samples.(~r/^listener_assigned extra=(\d+)$/m)
+    [[]] = samples.(~r/^listener_handoff_frames shared_registry=true$/m)
+
+    # Separate upper bound for these fields only. The cumulative bound even
+    # allows all versioned records and blocks to survive both handoffs. Live
+    # definition scratch is reserved once per draft, then freed by reset.
+    [_, _, _] =
+      drafts = samples.(~r/^listener_draft records=(\d+) blocks=(\d+) definitions=(\d+)$/m)
+
+    versions = Enum.sum(for [r, b, _] <- drafts, do: r + b)
+    definitions = Enum.max(for [_, _, d] <- drafts, do: d)
+
+    IO.puts(
+      "immutable input fields + block raw + staged definition flags <= #{versions + definitions} bytes (not additive to floor)"
+    )
+
+    first = first_layout + writer + registry + extra
+    overlap = old + new + writer + registry
+    fitting = fitting + writer + registry
+
+    peak =
+      Enum.max([
+        first,
+        fitting,
+        overlap,
+        writer + registry + Kernel.max(rule_layout, grown_layout)
+      ])
+
+    budget = 20 * 1024 * 1024
+    IO.puts("first-frame listener backing >= #{first} bytes")
+
+    IO.puts("underline handoff listener backing >= #{fitting} bytes; no replacement")
+
+    IO.puts(
+      "glyph growth handoff listener backing >= #{old} + #{new} + #{writer} + #{registry} = #{overlap} bytes"
+    )
+
+    if peak >= budget do
+      raise "FAIL: combined peak listener lower bound exceeds or equals #{budget} bytes"
+    else
+      IO.puts("INCONCLUSIVE: a lower bound below #{budget} bytes cannot establish a pass")
+      System.halt(2)
     end
   end
 
@@ -140,14 +292,13 @@ defmodule ClickableRowsMemory do
 
     for {label, scene} <- [passive: passive, clickable: tree] do
       {wire, state, _} = Emerge.Engine.encode_full(Emerge.Engine.diff_state_new(), scene)
-      heap_bytes = fn term -> :erts_debug.size_shared(term) * :erlang.system_info(:wordsize) end
 
       IO.inspect(
         %{
           rows: length(scene.children),
           routes: map_size(state.event_registry),
-          candidate_heap_bytes: heap_bytes.(state),
-          registry_heap_bytes: heap_bytes.(state.event_registry),
+          candidate_heap_bytes: shared_bytes(state),
+          registry_heap_bytes: shared_bytes(state.event_registry),
           wire_bytes: byte_size(wire)
         },
         label: Atom.to_string(label)
@@ -268,6 +419,12 @@ defmodule ClickableRowsMemory do
 end
 
 case System.get_env("ROWS_PROFILE") do
+  "content_edit_wires" ->
+    ClickableRowsMemory.content_edit_wires(
+      String.to_integer(System.get_env("ROWS", "20000")),
+      System.fetch_env!("WIRE_PATH")
+    )
+
   "attribute_patches" ->
     ClickableRowsMemory.profile_attribute_patches(
       String.to_integer(System.get_env("ROWS", "20000"))
@@ -275,6 +432,9 @@ case System.get_env("ROWS_PROFILE") do
 
   "attributes" ->
     ClickableRowsMemory.profile_attributes(String.to_integer(System.get_env("ROWS", "20000")))
+
+  "listener_budget" ->
+    ClickableRowsMemory.check_listener_budget()
 
   "listeners" ->
     ClickableRowsMemory.profile_listeners()

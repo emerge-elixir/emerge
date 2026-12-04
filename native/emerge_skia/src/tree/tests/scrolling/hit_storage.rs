@@ -291,11 +291,15 @@ fn installed_listener_budget_lower_bound() {
         .filter_map(|(k, _)| {
             let block = &version.get(k).unwrap().block;
             seen.insert(std::sync::Arc::as_ptr(block))
-                .then_some(block.raw.len())
+                .then_some(if block.raw.spilled() {
+                    block.raw.capacity()
+                } else {
+                    0
+                })
         })
         .sum();
     eprintln!(
-        "EMRG v{}: {} installed blocks x {} B + {raw} raw bytes; document / workspace credits (current, peak): {:?} / {:?}",
+        "EMRG v{}: {} installed blocks x {} B + {raw} out-of-line raw bytes; document / workspace credits (current, peak): {:?} / {:?}",
         wire[4],
         seen.len(),
         size_of::<declaration::Block>(),
