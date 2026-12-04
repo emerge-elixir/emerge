@@ -58,7 +58,7 @@ impl Layers {
             align,
             &self.runs,
             &self.text,
-            |c| float_size(e, c, self.local_measure[c], fits),
+            |c| float_size(e, c, self.measures[c].local, fits),
         );
         if rebuilt {
             self.enqueue(Compose, k, e);
@@ -76,7 +76,7 @@ impl Layers {
         let natural = b
             .height
             .resolve(content, || scale)
-            .max(self.local_measure[k].h);
+            .max(self.measures[k].local.h);
         let initial = BLOCK_HEIGHT.resolve_height(e, k, natural);
         // Insets alone must not expand a zero-height, empty paragraph.
         let h = if fit > 0. {
@@ -159,7 +159,7 @@ impl ReflowCx<'_> {
                 y = (y + self.gap[1]).min(f32::MAX);
             }
             let site = if let Some(side) = e.float_side(c) {
-                let size = float_size(e, c, l.local_measure[c], self.basis.fits(l));
+                let size = float_size(e, c, l.measures[c].local, self.basis.fits(l));
                 band.place(&mut l.paragraphs.floats, side, y, size)
             } else {
                 let site = l.document_block(e, c, left, inner, y, self.basis);

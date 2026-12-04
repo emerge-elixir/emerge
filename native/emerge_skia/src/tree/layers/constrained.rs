@@ -22,7 +22,7 @@ impl HeightOffers {
         if !e.slots[c].stats.own.height_reader || a.sizing.height.weight().is_none() {
             return None;
         }
-        let basis = l.local_measure[c];
+        let basis = l.measures[c].local;
         match self {
             Self::Independent => None,
             Self::Available(h) => {
@@ -186,7 +186,7 @@ impl Layers {
         let m = &e.slots[k];
         let a = &e.attrs[k];
         let b = a.sizing;
-        let local = self.local_measure[k];
+        let local = self.measures[k].local;
         if m.shape == Shape::Image && b.width_from_height() {
             return shapes::image_width_at_height(e, k, h).unwrap_or(local.w);
         }
@@ -238,9 +238,9 @@ impl Layers {
     }
     fn unallotted_slot(&self, e: &Elements, c: Key) -> f32 {
         if e.attrs[c].sizing.height.weight().is_some() {
-            self.local_measure[c].h
+            self.measures[c].local.h
         } else {
-            self.measure[c].h
+            self.measures[c].occupied.h
         }
     }
     pub(super) fn slot_basis(&self, e: &Elements, c: Key) -> f32 {
@@ -263,7 +263,7 @@ impl Layers {
             && !(e.slots[k].shape == Shape::WrappedRow
                 && e.slots[c].shape.requests_fill_width(e, c))
         {
-            return Some(Constraint::Assigned(self.local_measure[c].w));
+            return Some(Constraint::Assigned(self.measures[c].local.w));
         }
         if !self.reads_width_offer(e, c) {
             return Some(Constraint::Natural);
@@ -290,7 +290,7 @@ impl Layers {
             .map(|&c| {
                 self.slot_width(e, k, c)
                     .map(|edge| self.intrinsic_fit(e, c, edge).size.h)
-                    .unwrap_or(self.measure[c].h)
+                    .unwrap_or(self.measures[c].occupied.h)
             })
             .fold(0., f32::max)
     }
@@ -364,11 +364,11 @@ impl Layers {
         let one = e
             .children(k)
             .iter()
-            .map(|c| self.measure[*c].w)
+            .map(|c| self.measures[*c].occupied.w)
             .fold(0., f32::max);
         Demand {
             w: b.width.resolve(one + pad, || s),
-            ..self.local_measure[k]
+            ..self.measures[k].local
         }
     }
     fn pack_slot_fit(&self, e: &Elements, c: Key, inner: f32) -> (Size, Size) {
@@ -377,7 +377,7 @@ impl Layers {
         if let Some(f) = self.use_fit(c, width) {
             return (f.local, f.size);
         }
-        let h = self.local_measure[c].h;
+        let h = self.measures[c].local.h;
         let local = Size {
             w: width.outer,
             h,
@@ -420,7 +420,7 @@ impl Layers {
                 } else {
                     w
                 },
-                self.measure[c].min_w.min(size.w),
+                self.measures[c].occupied.min_w.min(size.w),
             ]
         })
     }
@@ -474,10 +474,10 @@ impl Layers {
             self.child_widths(e, k, width.inner, true, Basis::Independent);
         }
         let f = if !child_edges {
-            Fit::from_heights(e, k, width.outer, self.local_measure[k].h.into(), 0.)
+            Fit::from_heights(e, k, width.outer, self.measures[k].local.h.into(), 0.)
         } else if in_document {
             self.paragraphs.invalidate_lines(k);
-            Fit::from_heights(e, k, width.outer, self.local_measure[k].h.into(), 0.) // document supplies the bands
+            Fit::from_heights(e, k, width.outer, self.measures[k].local.h.into(), 0.) // document supplies the bands
         } else {
             self.box_fit(e, k, width, Basis::Independent)
         };
@@ -621,5 +621,13 @@ impl Fit {
             local,
             row_offer,
         }
+    }
+}
+impl Constrained {
+    pub(super) fn base_bytes<const FUNDED: bool>(keys: u128) -> u128 {
+        use base_price::secondary;
+        secondary::<FUNDED, Input>(keys)
+            + secondary::<FUNDED, Fit>(keys)
+            + secondary::<FUNDED, u64>(keys)
     }
 }

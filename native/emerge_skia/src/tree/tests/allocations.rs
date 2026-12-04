@@ -205,6 +205,56 @@ fn long_scroll_window(c: &Counter) {
     assert!(r.tree.patch(&grow).is_err());
     assert_eq!(r.tree.encode(), before);
 }
+fn pruned_draw_window(c: &Counter) {
+    // No strikes to create: the first real display-scale walk must fit the
+    // live domain-only scratch without allocating edit stacks or a hash table.
+    let mut boxes = Tree::for_session(0);
+    let wire = scrolling::hit_storage::document(512, false, true, true);
+    Publisher::new(0)
+        .apply(&wire, 1.)
+        .unwrap()
+        .install(&mut boxes);
+    c.zero("first live domain-only scale rebase", || {
+        boxes.prepare_display(2.).unwrap()
+    });
+    #[cfg(all(target_arch = "x86_64", target_env = "gnu", target_os = "linux"))]
+    {
+        let ids = &mut boxes.elements.ids;
+        let n = ids.len() as u64;
+        assert!(ids.capacity() >= 2 * ids.len());
+        let key = boxes.root.unwrap();
+        ids.clear();
+        ids.extend((1..=n).map(|id| (id, key)));
+        c.zero("full live ID turnover at a fitting owner extent", || {
+            for round in 0..16 {
+                for old in (round * n + 1)..=((round + 1) * n) {
+                    let k = ids.remove(&old).unwrap();
+                    ids.insert(old + n, k);
+                }
+            }
+        });
+    }
+
+    let (mut live, _) = scrolling::hit_storage::sparse_live_rows(1024);
+    assert!(live.output.draw_demand().records < 64);
+    c.zero(
+        "first pooled measure and disjoint COW draw windows with an old reader",
+        || {
+            live.refresh(100., 80., 1.).unwrap();
+            let old = live.seal().unwrap();
+            for (i, y) in [2000., 16000., 0.].into_iter().enumerate() {
+                scrolling::recordings::move_to(&mut live, 1, y, i as u64 + 1);
+                live.refresh(100., 80., 1.).unwrap();
+                let new = live.seal().unwrap();
+                assert_eq!(
+                    new.hits.target_at(new.viewport, 5., 5.).unwrap().1,
+                    2 + 3 * ((5 + y as u64) / 32)
+                );
+            }
+            assert_eq!(old.hits.target_at(old.viewport, 5., 5.).unwrap().1, 2);
+        },
+    );
+}
 // Admission may provision a workspace. First exposure, publishing all its
 // readers, refusing a sixth (second for raster), and retrying may not grow it.
 fn pinned_scroll_bindings(c: &Counter) {
@@ -1665,6 +1715,7 @@ fn fitting_wire_through_draw_inputs_uses_no_heap() {
     scroll_anchor(&c);
     long_scroll_window(&c);
     pinned_scroll_bindings(&c);
+    pruned_draw_window(&c);
     reserved_focus_order(&c);
     let mut split = Raster::default();
     split.tree.upload(&transforms::split_prose()).unwrap();

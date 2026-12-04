@@ -506,3 +506,13 @@ impl<'a> Lines<'a> {
         }
     }
 }
+impl Paragraphs {
+    pub(super) fn base_bytes<const FUNDED: bool>(keys: u128, owners: u128, words: u128) -> u128 {
+        use base_price::{array, pool, secondary};
+        secondary::<FUNDED, Solution>(keys)
+            + secondary::<FUNDED, Site>(keys)
+            + 2 * array::<FUNDED, Rect>(owners)
+            + array::<FUNDED, Fragment>(words)
+            + pool::<FUNDED, Fragment>(2 * words, owners)
+    }
+}

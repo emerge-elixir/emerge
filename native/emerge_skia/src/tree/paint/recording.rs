@@ -41,17 +41,12 @@ impl Payloads {
         v: usize,
         b: Budget,
     ) -> Result<(), String> {
-        self.op.reserve(n, d[0], v, b)?;
-        self.id.reserve(n, d[1], v, b)?;
-        self.point.reserve(n, d[2], v, b)?;
         self.hit.reserve(n, h[0], v, b)?;
         self.clip.reserve(2 * n, d[3] + h[1], v, b)?;
         self.plane.reserve(2 * n, d[6] + h[2], v, b)?;
         if d[4] != 0 {
             self.styles.reserve(n, n + d[4], v, b)?;
         }
-        self.drawings
-            .reserve(b.capacity(n * v), || Ok(Drawing::default()))?;
         self.targets
             .reserve(b.capacity(n.min(h[0]) * v), || Ok(Hits::<()>::default()))
     }
@@ -128,6 +123,33 @@ fn set<T: Clone + Default>(
     }
     *node = Some(stock.issue(|p| *p = a));
 }
+// Path-copy only the boundaries of a departing ordinal run. Whole hidden
+// branches lose their mutable-root reference in one step; old scenes still
+// own their immutable versions. Do not leave a tree of empty Local values.
+fn prune<T: Clone>(
+    stock: &Stock<Node<T>>,
+    node: &mut Root<T>,
+    lo: usize,
+    hi: usize,
+    gone: &Range<usize>,
+) {
+    if node.is_none() || gone.start >= hi || gone.end <= lo {
+        return;
+    }
+    if gone.start <= lo && hi <= gone.end {
+        *node = None;
+        return;
+    }
+    let mut a = node.as_deref().unwrap().clone();
+    let mid = lo + (hi - lo) / 2;
+    if gone.contains(&mid) {
+        a.value = None;
+    }
+    prune(stock, &mut a.children[0], lo, mid, gone);
+    prune(stock, &mut a.children[1], mid + 1, hi, gone);
+    *node = (a.value.is_some() || a.children.iter().any(Option::is_some))
+        .then(|| stock.issue(|p| *p = a));
+}
 fn visit<T: Clone, R>(
     node: Option<&Node<T>>,
     lo: usize,
@@ -164,7 +186,7 @@ fn visit<T: Clone, R>(
 }
 mod local;
 mod replay;
-use local::Member;
+use local::{Member, recorded};
 type MemberPages = Pages<Member, 32>;
 pub(in crate::tree) fn member_credits(members: usize, readers: usize, b: Budget) -> u128 {
     MemberPages::charge(1, members as u128, readers as u128 + 4, b)
@@ -176,6 +198,7 @@ pub(super) use replay::Replay;
 pub(in crate::tree) struct Window {
     pub key: Option<Key>,
     pub(in crate::tree) banded: bool,
+    window_draw: bool,
     counted: bool, // in a sealed side: its ordinary order is reachable
     host: Option<Key>,
     floats: bool,
@@ -184,6 +207,7 @@ pub(in crate::tree) struct Window {
     root: [Root<Local>; 2],
     members: Option<pages::Frozen<Member>>,
     member_interval: Range<usize>,
+    draw_interval: Range<usize>,
     n: usize,
     ranges: [Selection; 2],
     clip: Rect,
@@ -306,13 +330,20 @@ pub(super) struct Cache {
     #[cfg(test)]
     pub recorded: [usize; 2],
     #[cfg(test)]
+    keep_whole: bool,
+    #[cfg(test)]
     pub ordinals: usize,
     scratch: Drawing,
     targets: Hits,
     members: MemberPages,
     pub(super) member_capacity: usize,
     pub(super) funded_members: usize,
-    pub(super) nonmember_charge: usize,
+    pub(super) fixed_charge: usize,
+    pub(super) drawing: DrawDemand,
+    pub(super) funded_draw: DrawDemand,
+    // Once an exhaustive workspace has warm per-key programs, keep paying
+    // for them. Live admission replaces the workspace on a policy transition.
+    pub(super) exhaustive_draw: bool,
     generation: u64,
     intervals: Pages<Range<usize>, 8>,
     runs: Vec<Range<usize>>,
@@ -323,32 +354,64 @@ pub(super) struct Cache {
 // diagnostic: walking idle leaf buffers is not part of frame construction.
 #[cfg(test)]
 impl Output {
+    pub(in crate::tree) fn retain_all_drawings(&mut self) {
+        self.local.exhaustive_draw = true;
+        self.local.keep_whole = true;
+    }
+    pub(in crate::tree) fn draw_headers(&self) -> (usize, usize) {
+        self.local.payloads.drawings.usage()
+    }
+    pub(in crate::tree) fn draw_demand(&self) -> DrawDemand {
+        self.local.drawing
+    }
     pub(in crate::tree) fn profile_recording_banks(&self) {
+        eprintln!(
+            "funded draw banks: {:?}; flat draw capacities: {:?}; compiler {:?}",
+            self.local.drawing,
+            self.draw.build.capacities(),
+            self.local.scratch.capacities()
+        );
         let c = &self.local;
         let p = &c.payloads;
-        for (name, pages, bytes) in [
+        for (name, pages, peak) in [
+            ("draw commands", p.op.usage(), p.op.high_water()),
+            ("glyph IDs", p.id.usage(), p.id.high_water()),
+            ("glyph points", p.point.usage(), p.point.high_water()),
+            ("clip masks", p.clip.usage(), p.clip.high_water()),
+            ("planes", p.plane.usage(), p.plane.high_water()),
+            ("styles", p.styles.usage(), p.styles.high_water()),
             (
-                "draw commands",
-                p.op.usage(),
-                p.op.free_leaf_payload_bytes(),
-            ),
-            ("glyph IDs", p.id.usage(), p.id.free_leaf_payload_bytes()),
-            (
-                "glyph points",
-                p.point.usage(),
-                p.point.free_leaf_payload_bytes(),
+                "selected intervals",
+                c.intervals.usage(),
+                c.intervals.high_water(),
             ),
         ] {
-            eprintln!(
-                "{name}: {pages:?} (issued, reserved) leaves/forks; {bytes} idle leaf payload bytes"
-            );
+            eprintln!("{name}: {pages:?} (issued, reserved) leaves/forks; {peak:?} peak issued");
         }
-        for (name, (used, cap), stride) in [
-            ("drawing headers", p.drawings.usage(), size_of::<Drawing>()),
-            ("ordinal nodes", c.nodes.usage(), size_of::<Node<Local>>()),
+        eprintln!(
+            "idle leaf payload bytes commands/IDs/points: {:?}",
+            [
+                p.op.free_leaf_payload_bytes(),
+                p.id.free_leaf_payload_bytes(),
+                p.point.free_leaf_payload_bytes()
+            ]
+        );
+        for (name, (used, cap), peak, stride) in [
+            (
+                "drawing headers",
+                p.drawings.usage(),
+                p.drawings.high_water(),
+                size_of::<Drawing>(),
+            ),
+            (
+                "ordinal nodes",
+                c.nodes.usage(),
+                c.nodes.high_water(),
+                size_of::<Node<Local>>(),
+            ),
         ] {
             eprintln!(
-                "{name}: {used}/{cap} issued, {} object bytes (excludes Arc and allocator overhead)",
+                "{name}: {used}/{cap} issued ({peak} peak), {} object bytes (excludes Arc and allocator overhead)",
                 cap * stride
             );
         }
@@ -372,22 +435,17 @@ impl Cache {
     pub fn reserve(
         &mut self,
         sites: Sites,
-        demand: HitDemand,
+        (demand, drawing): (HitDemand, DrawDemand),
         d: [usize; 8],
         h: [usize; 4],
         readers: usize,
         b: Budget,
     ) -> Result<(), String> {
-        let Sites {
-            owners: n, ports, ..
-        } = sites;
+        let n = sites.owners;
         self.maps.reserve(sites, readers, b)?;
         self.members.reserve(1, demand.members, readers + 4, b)?;
         self.member_capacity = self.member_capacity.max(demand.members);
         self.funded_members = self.funded_members.max(self.member_capacity);
-        let sides = 1 + usize::from(demand.ordinals != 0);
-        self.intervals
-            .reserve(sides * ports, sides * n, readers + 2, b)?;
         for v in [&mut self.runs, &mut self.changes[0]] {
             pool::reserve(v, b.capacity(n.div_ceil(2) + 1))?;
         }
@@ -395,6 +453,7 @@ impl Cache {
             pool::reserve(&mut self.changes[1], b.capacity(n.div_ceil(2) + 1))?;
         }
         let mut scratch = d;
+        scratch[..3].fill(0);
         scratch[4] = 0;
         scratch[5] = 0;
         self.scratch.reserve(scratch)?;
@@ -402,15 +461,33 @@ impl Cache {
         let mut h = h;
         h[0] = b.capacity(demand.scratch);
         self.targets.reserve(h)?;
-        let mut d = d;
-        d[0] += n;
         h[0] = demand.frozen;
         self.payloads.reserve(n, d, h, readers + 2, b)?;
         pool::reserve(&mut self.work, b.capacity(n + 1))?;
-        self.nodes.reserve(
-            b.capacity((readers + 3) * (n + demand.ordinals + 2)),
-            || Ok(Node::default()),
-        )
+        self.grow_draw(drawing, readers, b)
+    }
+    pub(super) fn grow_draw(
+        &mut self,
+        drawing: DrawDemand,
+        readers: usize,
+        b: Budget,
+    ) -> Result<(), String> {
+        let v = readers + 2;
+        let n = drawing.records;
+        let p = &mut self.payloads;
+        let [programs, runs] = drawing.intervals;
+        self.intervals.reserve(programs, runs, v, b)?;
+        let [ops, glyphs] = drawing.compiler;
+        self.scratch.reserve([ops, glyphs, glyphs, 0, 0, 0, 0, 0])?;
+        p.op.reserve(n, drawing.commands, v, b)?;
+        p.id.reserve(n, drawing.glyphs, v, b)?;
+        p.point.reserve(n, drawing.glyphs, v, b)?;
+        p.drawings
+            .reserve(b.capacity(n * v), || Ok(Drawing::default()))?;
+        self.nodes
+            .reserve(b.capacity((v + 1) * drawing.nodes), || Ok(Node::default()))?;
+        self.drawing = drawing;
+        Ok(())
     }
     pub(super) fn grow_members(
         &mut self,
@@ -435,7 +512,7 @@ impl Cache {
         if missing != [false; 2] {
             let projected = l.projected[k].projection;
             self.swap_builders(out, true);
-            self.record(out, e, l, k, missing);
+            self.record(out, e, l, k, missing, false);
             self.swap_builders(out, false);
             l.projected[k].projection = projected;
         }
@@ -478,13 +555,27 @@ impl Cache {
         if packed && !l.hit_locals.is_empty() {
             l.hit_locals.clear();
         }
-        let reset = (w.members.is_some() != packed)
+        // Keep cheap whole orders for return-scroll reuse. This threshold
+        // only selects an eviction policy; it is NOT a frame capacity bound.
+        const WHOLE_ORDER_BYTES: usize = 4 << 20;
+        let stats = e.slots[port].stats;
+        let costly = stats.count.saturating_mul(size_of::<Local>()) > WHOLE_ORDER_BYTES;
+        let window_draw = (costly || stats.prices_draw_window())
+            && packed
+            && !banded
+            && host == port
+            && stats.bounded_hit_column();
+        #[cfg(test)]
+        let window_draw = window_draw && !self.keep_whole;
+        let reset = w.window_draw != window_draw
+            || (w.members.is_some() != packed)
             || w.banded != banded
             || w.n != kids.len()
             || w.host != Some(host);
         if reset {
             *w = Window::default();
         }
+        w.window_draw = window_draw;
         w.banded = banded;
         w.host = Some(host);
         w.floats = l.paragraphs.has_floats(host);
@@ -512,7 +603,20 @@ impl Cache {
             0..0
         };
         let interval_changed = w.member_interval != interval;
-        if w.stamp == Some(stamp) && !interval_changed {
+        let draw_interval = if stats.prices_draw_window() && window_draw {
+            stats.aperture_interval(
+                l,
+                kids,
+                w.clip,
+                w.shift[1],
+                stable.scale,
+                stats.draw_outset(stable.scale),
+            )
+        } else {
+            0..kids.len()
+        };
+        let draw_changed = draw_interval != w.draw_interval;
+        if w.stamp == Some(stamp) && !interval_changed && !draw_changed {
             self.maps.update(w);
             return false;
         }
@@ -528,11 +632,20 @@ impl Cache {
                 continue; // No per-hit selection pages or compiler changes list.
             }
             let clean = w.stamp.is_some_and(|s| s.0[side] == stamp.0[side]);
-            if w.stamp.is_none_or(|s| {
-                s.1 != sequence || (side == 0 && (s.2 != cover || (cover && !clean)))
-            }) {
+            if (side == 0 && draw_changed)
+                || w.stamp.is_none_or(|s| {
+                    s.1 != sequence || (side == 0 && (s.2 != cover || (cover && !clean)))
+                })
+            {
                 self.runs.clear();
-                let ranges = l.scroll.ranges_rev(e, host, port);
+                let ranges = l.scroll.ranges_rev(e, host, port).filter_map(|r| {
+                    let r = if side == 0 {
+                        r.start.max(draw_interval.start)..r.end.min(draw_interval.end)
+                    } else {
+                        r
+                    };
+                    (!r.is_empty()).then_some(r)
+                });
                 if side == 0 && cover {
                     let mut cover = coverage::Coverage::default();
                     for i in ranges.flat_map(Iterator::rev) {
@@ -558,7 +671,7 @@ impl Cache {
             }
             let prev = &w.ranges[side];
             prev.difference(&next[side], |removed| {
-                for i in removed {
+                for i in removed.clone() {
                     structure |= banded && l.parts[kids[i]].facts().coupled;
                     #[cfg(test)]
                     {
@@ -571,6 +684,9 @@ impl Cache {
                             *n -= c;
                         }
                     }
+                }
+                if side == 0 && window_draw {
+                    prune(&self.nodes, &mut w.root[side], 0, w.n, &removed);
                 }
             });
             if clean {
@@ -609,7 +725,7 @@ impl Cache {
             });
             let coupled = banded && l.parts[k].facts().coupled;
             if !coupled && missing != [false; 2] {
-                self.record(out, e, l, k, missing);
+                self.record(out, e, l, k, missing, window_draw);
             }
             for (side, it) in todo.iter_mut().enumerate() {
                 if !requested[side] {
@@ -635,7 +751,7 @@ impl Cache {
                     continue;
                 }
                 if missing[side] {
-                    row = l.saved(k, side).expect("recorded row").clone();
+                    row = recorded(l, k, side, window_draw);
                     row.origin[0] -= origin[0];
                     row.origin[1] -= origin[1];
                     changed[side] |= before != [0; 3] || row.counts() != [0; 3];
@@ -679,6 +795,7 @@ impl Cache {
                     0
                 }
         });
+        w.draw_interval = draw_interval;
         w.ranges = next;
         w.stamp = Some(stamp);
         self.maps.update(w);

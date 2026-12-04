@@ -2,12 +2,15 @@
 //! the length of the resulting hit stream (a growing Vec would still match).
 use super::*;
 
-fn document(n: u64, labels: bool, port: bool, click: bool) -> Bytes {
-    let rows = (0..n).map(|i| 2 + i * 3).collect::<Vec<_>>();
+pub(in crate::tree::tests) fn document(n: u64, labels: bool, port: bool, click: bool) -> Bytes {
+    rows_at(1, n, labels, port, click)
+}
+fn rows_at(id: u64, n: u64, labels: bool, port: bool, click: bool) -> Bytes {
+    let rows = (0..n).map(|i| id + 1 + i * 3).collect::<Vec<_>>();
     let root = block(&[px(1, 320.), px(2, 176.), vec![7, u8::from(port)]]);
     let row = block(&[px(1, 320.), px(2, 32.), vec![40, u8::from(click)]]);
     upload(
-        &std::iter::once(node(1, 3, root, &rows))
+        &std::iter::once(node(id, 3, root, &rows))
             .chain(rows.iter().flat_map(|&id| {
                 let kids = [id + 1, id + 2];
                 std::iter::once(node(id, 1, row.clone(), if labels { &kids } else { &[] })).chain(
@@ -253,9 +256,9 @@ fn resize_reprices_a_fill_aperture_before_installation() {
 }
 
 // A necessary gate, not a total-memory estimator. Run on the exact public
-// wire, in the disposable raised-limit build described in the checkpoint.
+// wire under normal limits. The public combined check also holds BEAM routes.
 #[test]
-#[ignore = "requires ROWS_WIRE, a multi-GiB workspace and diagnostic admission ceilings"]
+#[ignore = "set ROWS_WIRE to the 20k public upload on a qualified host"]
 fn installed_listener_budget_lower_bound() {
     const BUDGET: usize = 20 * 1024 * 1024;
     let storage = storage::Storage::default();
@@ -304,17 +307,16 @@ fn installed_listener_budget_lower_bound() {
     // Complex mutable records are now a separate store. On a fresh packed
     // upload there must be no addressable hit locals, occupied or spare.
     assert_eq!(slots, 0);
-    let parts = &t.layers.parts;
-    let compose_stride = parts.values().next().unwrap().hit_backing_per_slot();
-    let topo_stride = size_of::<paint::HitTopology>();
-    let mounts = t.elements.slots.capacity();
-    let floor = slots * stride + idle + parts.capacity() * compose_stride + mounts * topo_stride;
+    let layout = t.listener_slots();
+    let writer = p.as_ref().unwrap().listener_slots();
+    let inline: usize = layout
+        .iter()
+        .chain(&writer)
+        .map(|(n, stride)| n * stride)
+        .sum();
+    let floor = inline + slots * stride + idle;
     eprintln!(
-        "composition: {} slots x {} hit-only bytes; layout mounts: {} slots x {} inline HitTopology bytes",
-        parts.capacity(),
-        compose_stride,
-        mounts,
-        topo_stride
+        "listener slots (composition, visibility, projected, layout mounts, writer mounts, writer edits): {layout:?} {writer:?}"
     );
     eprintln!(
         "hit cache: {occupied} occupied / {slots} reserved x {stride} bytes; idle member leaf payload: {idle} bytes; Rust listener backing >= {floor} bytes (gate < {BUDGET})"
@@ -332,9 +334,417 @@ fn installed_listener_budget_lower_bound() {
     let back = t.seal().unwrap();
     let target = back.hits.listener_at(back.viewport, 5., 5.).unwrap();
     assert_eq!((target.id, target.local), (at(&scene, 5., 5.), [5., 5.]));
+    assert_eq!(back.rasterize().unwrap(), scene.rasterize().unwrap());
     assert!(
         floor < BUDGET,
         "Rust alone exceeds the combined listener budget"
     );
     eprintln!("Lower bound below budget: inconclusive without the other costs and peak overlap.");
+}
+
+#[test]
+#[ignore = "requires ROWS_WIRE; cold install, census outside timed interval"]
+fn profile_retained_measurements() {
+    let (mut t, mut p) = setup(true);
+    let wire = std::fs::read(std::env::var_os("ROWS_WIRE").expect("ROWS_WIRE")).unwrap();
+    let start = std::time::Instant::now();
+    apply(&mut t, &mut p, &wire);
+    let accepted = start.elapsed();
+    t.refresh(320., 176., 1.).unwrap();
+    let first = t.seal().unwrap();
+    eprintln!(
+        "accept {accepted:?}; refresh/seal {:?}",
+        start.elapsed() - accepted
+    );
+    t.layers.profile_measurements();
+    if std::env::var_os("ROWS_SWEEP").is_some() {
+        let n = t.elements.children(t.root.unwrap()).len();
+        let end = n * 32 - 176;
+        let start = std::time::Instant::now();
+        for (i, y) in (176..end).step_by(176).chain([end, 0]).enumerate() {
+            recordings::move_to(&mut t, 1, y as f64, i as u64 + 1);
+            t.refresh(320., 176., 1.).unwrap();
+            let current = t.seal().unwrap();
+            assert_eq!(at(&current, 5., 5.), 2 + 3 * ((y + 5) / 32) as u64);
+        }
+        eprintln!(
+            "sweep and return {:?} (first frame pinned)",
+            start.elapsed()
+        );
+        assert_eq!(at(&first, 5., 5.), 2);
+        t.output.profile_recording_banks();
+    }
+}
+
+// A fresh dense tree now keeps its measure pairs inline. Exercise shared
+// bindings on real sparse keys by staging a disjoint, equal-sized remount.
+pub(in crate::tree::tests) fn sparse_live_rows(n: u64) -> (Tree, Option<Publisher>) {
+    let (mut t, mut writer) = setup(true);
+    let old = 3 * n + 2;
+    apply(&mut t, &mut writer, &rows_at(old, n, true, true, true));
+    let replace = crate::tree::tests::at(document(n, true, true, true), old);
+    apply(&mut t, &mut writer, &replace);
+    assert!(t.elements.slots.capacity() > t.layers.owners + t.layers.owners / 2);
+    (t, writer)
+}
+
+#[test]
+fn sparse_measure_rebind_matches_exhaustive_boxes_and_old_reader() {
+    let (t, mut writer) = sparse_live_rows(256);
+    let wire = document(256, true, true, true);
+    let mut fast = Raster::with_tree(t);
+    let mut reference = Raster::default(); // dense detached keys, inline pairs
+    reference.tree.layers.intrinsic.exhaustive = true;
+    reference.tree.upload(&wire).unwrap();
+    let compare = |a: &mut Raster, b: &mut Raster, scale| {
+        assert_eq!(
+            a.draw(320., 176., scale).unwrap(),
+            b.draw(320., 176., scale).unwrap()
+        );
+        for y in [5., 35., 125., 171.] {
+            assert_eq!(a.hit_at(5., y), b.hit_at(5., y));
+        }
+    };
+    compare(&mut fast, &mut reference, 1.);
+    let old = fast.tree.seal().unwrap();
+    // Change glyphs under a fixed-size parent, then change just one row that shared dimensions
+    // with all its peers. Reorder reused keys across the width/scale change.
+    for edit in [
+        set(3, 5, text("LABEL")),
+        set(2, 1, block(&[px(1, 270.), px(2, 53.), vec![40, 1]])),
+        order(1, 3, &(0..256).rev().map(|i| 2 + i * 3).collect::<Vec<_>>()),
+    ] {
+        apply(&mut fast.tree, &mut writer, &edit);
+        reference.tree.patch(&edit).unwrap();
+        compare(&mut fast, &mut reference, 1.);
+        assert_eq!(at(&old, 5., 5.), 2);
+    }
+    compare(&mut fast, &mut reference, 1.5);
+}
+
+#[test]
+fn departing_draw_programs_release_pages_without_mutating_pinned_orders() {
+    let wire = document(256, true, true, true);
+    for live in [false, true] {
+        let (mut t, mut p) = setup(live);
+        apply(&mut t, &mut p, &wire);
+        let mut reference = Tree::default();
+        reference.output.retain_all_drawings();
+        reference.upload(&wire).unwrap();
+        // The reference keeps whole-order reuse and the corresponding banks.
+        let mut pins = Vec::new();
+        let mut first_headers = 0;
+        let rows = [0, 40, 100, 150, 210, 250, 0];
+        for (i, row) in rows.into_iter().enumerate() {
+            if i == 5 {
+                // free four readers; retain the initial scene through edit and return
+                pins.truncate(1);
+                let edit = set(
+                    2 + 3 * 255 + 1,
+                    5,
+                    text(&"a long hidden final label ".repeat(12)),
+                );
+                apply(&mut t, &mut p, &edit);
+                reference.patch(&edit).unwrap();
+            }
+            for tree in [&mut t, &mut reference] {
+                if i != 0 {
+                    recordings::move_to(tree, 1, (row * 32) as f64, i as u64);
+                }
+                tree.refresh(320., 176., 1.).unwrap();
+            }
+            let current = t.seal().unwrap();
+            let expected = reference.seal().unwrap();
+            let pixels = expected.rasterize().unwrap();
+            assert_eq!(current.rasterize().unwrap(), pixels);
+            let id = at(&current, 5., 5.);
+            assert_eq!(id, 2 + 3 * row);
+            if i == 0 {
+                first_headers = t.output.draw_headers().0;
+            }
+            if live && i < 5 {
+                pins.push((current, pixels, id));
+            }
+            for (scene, pixels, id) in &pins {
+                assert_eq!(scene.rasterize().unwrap(), *pixels);
+                assert_eq!(at(scene, 5., 5.), *id);
+            }
+        }
+        drop(pins);
+        t.reclaim_frames();
+        assert_eq!(t.output.draw_headers().0, first_headers);
+        assert!(reference.output.draw_headers().0 > 4 * first_headers);
+        // Reorder at the same offset: ordinal 0 must bind the former tail,
+        // including its edited glyphs, not revive the first row's program.
+        let edit = order(1, 3, &(0..256).rev().map(|i| 2 + 3 * i).collect::<Vec<_>>());
+        apply(&mut t, &mut p, &edit);
+        reference.patch(&edit).unwrap();
+        for tree in [&mut t, &mut reference] {
+            tree.refresh(320., 176., 1.).unwrap();
+        }
+        let frame = t.seal().unwrap();
+        assert_eq!(
+            frame.rasterize().unwrap(),
+            reference.seal().unwrap().rasterize().unwrap()
+        );
+        assert_eq!(at(&frame, 5., 5.), 767);
+    }
+}
+
+#[test]
+fn draw_banks_price_the_heaviest_clipped_window_not_the_document() {
+    for live in [false, true] {
+        let provision = |n| {
+            let (mut t, mut p) = setup(live);
+            apply(&mut t, &mut p, &document(n, true, true, true));
+            // Inspect the banks before layout has touched a single row.
+            (t.output.draw_demand(), t.output.draw_headers().1)
+        };
+        let (small, headers) = provision(256);
+        let (large, other_headers) = provision(2048);
+        assert_eq!(
+            (
+                small.records,
+                small.commands,
+                small.glyphs,
+                small.compiler,
+                small.intervals,
+                headers
+            ),
+            (
+                large.records,
+                large.commands,
+                large.glyphs,
+                large.compiler,
+                large.intervals,
+                other_headers
+            )
+        );
+        assert!(large.nodes > small.nodes); // a deeper midpoint path, not 2048 row programs
+        assert!(large.nodes < 256 && headers < 512);
+    }
+}
+
+#[test]
+fn draw_aperture_growth_is_funded_before_layout_even_without_listeners() {
+    let rows = (0..256).map(|i| 2 + i * 3).collect::<Vec<_>>();
+    let wire = upload(
+        &std::iter::once(node(
+            1,
+            3,
+            block(&[px(1, 320.), vec![2, 0], vec![7, 1]]),
+            &rows,
+        ))
+        .chain(rows.iter().enumerate().flat_map(|(i, &r)| {
+            [
+                node(
+                    r,
+                    1,
+                    block(&[px(2, if i % 2 == 0 { 16. } else { 32. }), px(1, 320.)]),
+                    &[r + 1, r + 2],
+                ),
+                node(
+                    r + 1,
+                    5,
+                    text(if i == 255 {
+                        "a longer label at the tail"
+                    } else {
+                        "ink"
+                    }),
+                    &[],
+                ),
+                node(r + 2, 5, text("right"), &[]),
+            ]
+        }))
+        .collect::<Vec<_>>(),
+    );
+    let install = |storage: storage::Storage| {
+        let mut t = Tree::for_session(0);
+        Publisher::with_storage(0, storage)
+            .apply_at(&wire, 1., Some(32.))
+            .unwrap()
+            .install(&mut t);
+        t.refresh(320., 32., 1.).unwrap();
+        t
+    };
+    let storage = storage::Storage::default();
+    let mut t = install(storage.clone());
+    let small = storage.workspace.bytes().0;
+    let prior = t.seal().unwrap();
+    let pixels = prior.rasterize().unwrap();
+    let cold = t.output.draw_demand();
+    t.refresh(320., 480., 0.75).unwrap();
+    assert!(t.output.draw_demand().records > cold.records && storage.workspace.bytes().0 > small);
+    let mut oracle = Tree::default();
+    oracle.layers.scroll.exhaustive = true;
+    oracle.upload(&wire).unwrap();
+    oracle.refresh(320., 480., 0.75).unwrap();
+    for tree in [&mut t, &mut oracle] {
+        recordings::move_to(tree, 1, 4100.25, 1);
+        tree.refresh(320., 480., 0.75).unwrap();
+    }
+    assert_eq!(
+        t.seal().unwrap().rasterize().unwrap(),
+        oracle.seal().unwrap().rasterize().unwrap()
+    );
+    assert_eq!(prior.rasterize().unwrap(), pixels);
+    let mut tight = install(storage::Storage::with_limits(1 << 24, 2 * small, 1 << 20));
+    let pinned = tight.seal().unwrap();
+    assert_eq!(tight.refresh(320., 480., 0.75).unwrap_err(), storage::LIMIT);
+    assert_eq!(tight.layers.viewport.height, 32.);
+    assert_eq!(tight.output.draw_demand(), cold);
+    assert_eq!(pinned.rasterize().unwrap(), pixels);
+    tight.refresh(320., 32., 1.).unwrap();
+}
+
+#[test]
+fn a_warmed_exhaustive_order_is_not_repriced_as_an_empty_window() {
+    for live in [false, true] {
+        let (mut t, mut p) = setup(live);
+        apply(&mut t, &mut p, &document(256, true, true, true));
+        let row = |h| set(2, 1, block(&[px(1, 320.), px(2, h), vec![40, 1]]));
+        let bounded = t.output.draw_headers().1;
+        apply(&mut t, &mut p, &row(32.25)); // no pitch proof
+        let full = t.output.draw_headers().1;
+        assert!(full > bounded);
+        t.refresh(320., 176., 1.).unwrap();
+        let pin = live.then(|| t.seal().unwrap());
+        for (i, y) in [1200., 3200., 8000.].into_iter().enumerate() {
+            recordings::move_to(&mut t, 1, y, i as u64 + 1);
+            t.refresh(320., 176., 1.).unwrap();
+            t.seal().unwrap();
+        }
+        apply(&mut t, &mut p, &row(32.));
+        // Live published a new, empty workspace; detached kept its paid capacity.
+        assert_eq!(t.output.draw_headers().1, if live { bounded } else { full });
+        t.refresh(320., 176., 1.).unwrap();
+        recordings::move_to(&mut t, 1, 0., 4);
+        t.refresh(320., 176., 1.).unwrap();
+        let returned = t.seal().unwrap();
+        assert_eq!(at(&returned, 5., 5.), 2);
+        if let Some(old) = pin {
+            assert_eq!(at(&old, 5., 5.), 2);
+        }
+    }
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
+#[test]
+fn first_scroll_callback_requires_a_funded_replacement_even_at_the_same_extent() {
+    let full = document(512, true, true, true);
+    let root = |emit| {
+        set(
+            1,
+            3,
+            block(&[px(1, 320.), px(2, 176.), vec![7, 1], vec![87, emit]]),
+        )
+    };
+    let storage = storage::Storage::default();
+    let mut w = Publisher::with_storage(80, storage.clone());
+    let mut t = Tree::for_session(0);
+    w.apply(&full, 1.).unwrap().install(&mut t);
+    let typed = storage.workspace.bytes().0;
+    w.apply(&root(1), 1.).unwrap().install(&mut t);
+    assert!(storage.workspace.bytes().0 > typed);
+    let grant = t.workspace.clone().unwrap();
+    w.apply(&root(0), 1.).unwrap().install(&mut t);
+    assert!(std::sync::Arc::ptr_eq(
+        &grant,
+        t.workspace.as_ref().unwrap()
+    ));
+
+    let tight = storage::Storage::with_limits(1 << 24, 2 * typed, 1 << 20);
+    let mut w = Publisher::with_storage(80, tight.clone());
+    w.apply(&full, 1.).unwrap().install(&mut t);
+    t.refresh(320., 176., 1.).unwrap();
+    let old = t.seal().unwrap();
+    assert_eq!(w.apply(&root(1), 1.).err().as_deref(), Some(storage::LIMIT));
+    assert_eq!(tight.workspace.bytes().0, typed);
+    assert_eq!(t.encode(), full);
+    assert_eq!(at(&old, 5., 5.), 2);
+    // Refusal must not poison future fitting submissions with callback history.
+    w.apply(&root(0), 1.).unwrap().install(&mut t);
+    assert_eq!(tight.workspace.bytes().0, typed);
+}
+
+#[test]
+fn pinned_window_grant_blocks_then_retries_a_third_glyph_generation() {
+    let full = document(512, true, true, true);
+    let change = |n| set(3, 5, text(&"x".repeat(n)));
+    let install = |storage| {
+        let mut w = Publisher::with_storage(0, storage);
+        let mut t = Tree::for_session(0);
+        w.apply(&full, 1.).unwrap().install(&mut t);
+        (w, t)
+    };
+    let s = storage::Storage::default();
+    let cap = {
+        let (mut w, mut t) = install(s.clone());
+        for n in [6, 7] {
+            w.apply(&change(n), 1.).unwrap().install(&mut t);
+        }
+        s.workspace.bytes().0
+    };
+    let s = storage::Storage::with_limits(1 << 24, 2 * cap, 1 << 20);
+    let (mut w, mut t) = install(s.clone());
+    t.refresh(320., 176., 1.).unwrap();
+    let old = t.seal().unwrap();
+    let pixels = old.rasterize().unwrap();
+    w.apply(&change(6), 1.).unwrap().install(&mut t);
+    assert_eq!(
+        w.apply(&change(7), 1.).err().as_deref(),
+        Some(storage::BUSY)
+    );
+    assert_eq!(pixels, old.rasterize().unwrap());
+    assert_eq!(at(&old, 5., 5.), 2);
+    drop(old);
+    assert!(s.available());
+    w.apply(&change(7), 1.).unwrap().install(&mut t);
+    assert_eq!(cap, s.workspace.bytes().0);
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
+#[test]
+fn first_material_or_paragraph_leaves_the_fixed_base_before_install() {
+    let full = document(512, true, true, true);
+    let material = set(
+        2,
+        1,
+        block(&[
+            px(1, 320.),
+            px(2, 32.),
+            vec![40, 1],
+            [13, 0].into_iter().chain(4f64.to_be_bytes()).collect(),
+        ]),
+    );
+    let paragraph = patch(
+        2,
+        2,
+        &[edges(2, 1, &[9001]), node(9001, 7, block(&[]), &[3, 4])],
+    );
+    for edit in [material, paragraph] {
+        let install = |storage| {
+            let mut w = Publisher::with_storage(80, storage);
+            let mut t = Tree::for_session(0);
+            w.apply(&full, 1.).unwrap().install(&mut t);
+            t.refresh(320., 176., 1.).unwrap();
+            (w, t)
+        };
+        let s = storage::Storage::default();
+        let (mut w, mut t) = install(s.clone());
+        let cap = s.workspace.bytes().0;
+        let pin = t.seal().unwrap();
+        w.apply(&edit, 1.).unwrap().install(&mut t);
+        assert!(s.workspace.bytes().0 > 2 * cap);
+        t.refresh(320., 176., 1.).unwrap();
+        assert!(t.seal().is_some());
+        assert_eq!(at(&pin, 5., 5.), 2);
+        let tight = storage::Storage::with_limits(1 << 24, 2 * cap, 1 << 20);
+        let (mut w, mut t) = install(tight.clone());
+        let old = t.seal().unwrap();
+        assert_eq!(w.apply(&edit, 1.).err().as_deref(), Some(storage::LIMIT));
+        assert_eq!(tight.workspace.bytes().0, cap);
+        assert_eq!(t.encode(), full);
+        assert_eq!(at(&old, 5., 5.), 2);
+    }
 }

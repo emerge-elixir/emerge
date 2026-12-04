@@ -197,3 +197,15 @@ impl Groups {
         self.paths.clear();
     }
 }
+pub(super) fn base_bytes<const FUNDED: bool>(escapes: u128, groups: u128) -> u128 {
+    use base_price::array;
+    let depths = escapes.min(MAX_DEPTH as u128 + 1);
+    array::<FUNDED, Job>(escapes)
+        + array::<FUNDED, [u32; 2]>(depths)
+        + array::<FUNDED, u64>(depths.div_ceil(64))
+        + if escapes != 0 {
+            array::<FUNDED, Path>(groups)
+        } else {
+            0
+        }
+}

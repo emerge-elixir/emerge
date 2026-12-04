@@ -185,6 +185,10 @@ impl Local {
             _ => unreachable!("not an admitted scalar row"),
         }
     }
+    #[cfg(any(test, feature = "bench-diagnostics"))]
+    pub(in crate::tree::paint) fn hit_counter_bytes(&self) -> usize {
+        size_of_val(&self.counts[2]) + size_of_val(&self.own_counts[2])
+    }
     #[cfg(test)]
     pub(in crate::tree) fn own_hit_entries(&self) -> usize {
         self.body.counts(false)[2]
@@ -423,10 +427,20 @@ impl Children<'_> {
         })
     }
 }
+// In a bounded draw window, the immutable order is the owner, not a second
+// per-key mutable cache. Do not change projection geometry, hits or routes.
+pub(super) fn recorded(l: &mut Layers, k: Key, side: usize, window_draw: bool) -> Local {
+    if side == 0 && window_draw {
+        std::mem::take(&mut l.projected[k].drawing)
+    } else {
+        l.saved(k, side).expect("recorded child").clone()
+    }
+}
 fn order(
     kids: &[Key],
-    l: &Layers,
+    l: &mut Layers,
     side: usize,
+    window_draw: bool,
     origin: [f32; 2],
     stock: &Stock<Node<Local>>,
 ) -> (Root<Local>, [usize; 3], skia_safe::Rect) {
@@ -435,11 +449,11 @@ fn order(
     }
     let mid = kids.len() / 2;
     let k = kids[mid];
-    let mut row = l.saved(k, side).expect("recorded child").clone();
+    let mut row = recorded(l, k, side, window_draw);
     row.origin[0] -= origin[0];
     row.origin[1] -= origin[1];
-    let (a, left, mut bounds) = order(&kids[..mid], l, side, origin, stock);
-    let (b, right, other) = order(&kids[mid + 1..], l, side, origin, stock);
+    let (a, left, mut bounds) = order(&kids[..mid], l, side, window_draw, origin, stock);
+    let (b, right, other) = order(&kids[mid + 1..], l, side, window_draw, origin, stock);
     bounds.join(row.placed_bounds());
     bounds.join(other);
     let counts = std::array::from_fn(|i| left[i] + row.counts[i] + right[i]);
@@ -531,6 +545,7 @@ impl Cache {
         l: &mut Layers,
         root: Key,
         missing: [bool; 2],
+        window_draw: bool,
     ) {
         self.work.push((root, missing, false));
         while let Some((k, requested, leave)) = self.work.pop() {
@@ -566,7 +581,7 @@ impl Cache {
                 self.shell(out, e, l, k, s, split, &mut row, &mut geometry);
                 row.n = if split { kids.len() } else { 0 };
                 let (root, counts, bounds) = if split {
-                    order(kids, l, s, origin, &self.nodes)
+                    order(kids, l, s, window_draw, origin, &self.nodes)
                 } else {
                     (None, [0; 3], Default::default())
                 };

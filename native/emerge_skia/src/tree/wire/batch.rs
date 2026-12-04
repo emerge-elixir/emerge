@@ -101,8 +101,11 @@ impl Batch {
         self.domains.clear();
     }
     fn position(&self, id: u64) -> Option<usize> {
-        let bucket = self.hash.hash_one(id) as usize & self.heads.len().wrapping_sub(1);
-        let mut link = *self.heads.get(bucket)?;
+        if self.heads.is_empty() {
+            return None;
+        }
+        let bucket = self.hash.hash_one(id) as usize & (self.heads.len() - 1);
+        let mut link = self.heads[bucket];
         while link != 0 {
             let i = link - 1;
             let e = &self.entries[i];

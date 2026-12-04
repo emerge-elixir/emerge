@@ -61,6 +61,10 @@ pub(in crate::tree) struct Reach {
     shadow: Extent,
 }
 impl Reach {
+    #[cfg(any(test, feature = "bench-diagnostics"))]
+    pub(in crate::tree) fn hit_bytes(&self) -> usize {
+        size_of_val(&self.hit)
+    }
     // Escapes are selected by their attachment, not their ink. This includes
     // an undecorated host whose entire menu lies outside the port. A point
     // anchor needs a conservative nonempty range entry; packing tests it exactly.
@@ -284,6 +288,16 @@ pub(super) struct Entry {
     ordinal: usize,
     summary: Summary,
     previous: Run,
+}
+#[cfg(any(test, feature = "bench-diagnostics"))]
+impl Ports {
+    pub(in crate::tree) fn hit_summary_slots(&self) -> (usize, usize) {
+        let facts = Entry::default().summary.facts;
+        let stride = facts.reach.hit_bytes()
+            + size_of_val(&facts.active[1])
+            + size_of_val(&facts.exports[1]);
+        (self.entries.capacity(), stride)
+    }
 }
 #[derive(Clone, Copy, Default)]
 pub(super) struct Window {

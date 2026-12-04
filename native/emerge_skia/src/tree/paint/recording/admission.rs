@@ -46,9 +46,29 @@ pub(in crate::tree) fn checked_charge(n: u128) -> Result<usize, String> {
         .filter(|n| *n <= 1024 * 1024 * 1024)
         .ok_or_else(|| storage::LIMIT.into())
 }
+impl DrawDemand {
+    pub(in crate::tree) fn credits(self, readers: usize, b: Budget) -> u128 {
+        let n = self.records as u128;
+        let v = readers as u128 + 2;
+        Pages::<(Scope, Command), 4>::charge(n, self.commands as u128, v, b)
+            + Pages::<u16, 32>::charge(n, self.glyphs as u128, v, b)
+            + Pages::<Point, 32>::charge(n, self.glyphs as u128, v, b)
+            + Pages::<Range<usize>, 8>::charge(
+                self.intervals[0] as u128,
+                self.intervals[1] as u128,
+                v,
+                b,
+            )
+            + self.compiler[0] as u128 * size_of::<(Scope, Command)>() as u128
+            + self.compiler[1] as u128 * (size_of::<Point>() + size_of::<u16>()) as u128
+            + Stock::<Drawing>::charge(n * v, 0, b)
+            + Stock::<Node<Local>>::charge((v + 1) * self.nodes as u128, 0, b)
+    }
+}
 pub(in crate::tree) fn charge(
     sites: Sites,
     demand: HitDemand,
+    drawing: DrawDemand,
     d: [usize; 8],
     h: [usize; 4],
     readers: usize,
@@ -65,22 +85,17 @@ pub(in crate::tree) fn charge(
     }
     let (n, ports, r) = (n as u128, ports as u128, readers as u128);
     let v = r + 2;
-    let [ops, ids, points, clips, styles, bytes, planes, guards] = d.map(|x| x as u128);
+    let [_, _, _, clips, styles, bytes, planes, guards] = d.map(|x| x as u128);
     let [_, masks, inverses, views] = h.map(|x| x as u128);
-    let typed = Pages::<(Scope, Command), 4>::charge(n, ops + n, v, b)
-        + Pages::<u16, 32>::charge(n, ids, v, b)
-        + Pages::<Point, 32>::charge(n, points, v, b)
+    let typed = drawing.credits(readers, b)
         + Pages::<Hit, 4>::charge(n, demand.frozen as u128, v, b)
         + Pages::<(Rounded, Mask), 4>::charge(2 * n, clips + masks, v, b)
         + Pages::<Plane, 2>::charge(2 * n, planes + inverses, v, b);
     let members = member_credits(demand.members, readers, b);
     let sides = 1 + u128::from(demand.ordinals != 0);
     let versions = members
-        + Stock::<Drawing>::charge(n * v, 0, b)
         + Stock::<Hits<()>>::charge(n.min(demand.frozen as u128) * v, 0, b)
-        + Stock::<Node<Local>>::charge((r + 3) * (n + demand.ordinals as u128 + 2), 0, b)
         + Bindings::charge(sites, r, b)
-        + Pages::<Range<usize>, 8>::charge(sides * ports, sides * n, r + 2, b)
         + ports * size_of::<Window>() as u128;
     let swatches = if styles == 0 {
         0
@@ -101,9 +116,6 @@ pub(in crate::tree) fn charge(
             + styles * (size_of::<Key>() + size_of::<Ref<Swatch>>()) as u128
     };
     let scratch = (n + 1) * (size_of::<(Key, [bool; 2], bool)>() as u128)
-        + ops * size_of::<(Scope, Command)>() as u128
-        + ids * 2
-        + points * size_of::<Point>() as u128
         + (clips + masks) * size_of::<(Rounded, Mask)>() as u128
         + b.capacity(demand.scratch) as u128 * size_of::<Hit>() as u128
         + (planes + inverses) * size_of::<Plane>() as u128

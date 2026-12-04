@@ -358,3 +358,102 @@ fn grow_a_workspace_while_old_glyphs_hits_and_drawing_are_pinned() {
         assert_eq!(actor.encode(), expected.tree.encode());
     }
 }
+
+fn replace_text_row(target: u64, root: u64) -> Bytes {
+    let children = (root + 1..=root + 64).collect::<Vec<_>>();
+    patch(
+        target,
+        root,
+        &std::iter::once(node(
+            root,
+            1,
+            block(&[px(1, 160.), px(2, 32.), vec![40, 1]]),
+            &children,
+        ))
+        .chain(children.iter().map(|&id| node(id, 5, text("a"), &[])))
+        .collect::<Vec<_>>(),
+    )
+}
+
+#[test]
+fn live_key_room_is_padded_once_and_covers_staged_and_sparse_keys() {
+    let mut writer = Publisher::new(80);
+    let mut actor = Tree::for_session(0);
+    writer
+        .apply(&replace_text_row(0, 1), 1.)
+        .unwrap()
+        .install(&mut actor);
+    let owners = Budget(80).capacity(65);
+    assert_eq!(actor.layers.owners, owners);
+    assert_eq!(actor.elements.slots.capacity(), owners);
+    assert_eq!(actor.layers.frames.capacity(), owners);
+    actor.refresh(160., 32., 1.).unwrap();
+    let first = actor.seal().unwrap();
+    let target = first.hits.target_at(first.viewport, 2., 2.).unwrap().0;
+
+    // All payload indices can be recycled, but the writer must assign new
+    // keys before retiring the first generation. Only key extent grows.
+    writer
+        .apply(&replace_text_row(1, 201), 1.)
+        .unwrap()
+        .install(&mut actor);
+    let extent = actor.elements.slots.capacity();
+    assert!(extent >= 130);
+    assert_eq!(actor.layers.owners, owners);
+    assert_eq!(actor.layers.frames.capacity(), extent);
+    let (id, tail) = (202..=265)
+        .map(|id| (id, actor.elements.ids[&id]))
+        .max_by_key(|(_, key)| slotmap::Key::data(key).as_ffi() as u32)
+        .unwrap();
+    assert!(slotmap::Key::data(&tail).as_ffi() as u32 > owners as u32);
+    // Drop all but a high key. A subsequent glyph-only workspace growth
+    // must not use the (now tiny) live count to size any secondary map.
+    writer
+        .apply(&order(201, 1, &[id]), 1.)
+        .unwrap()
+        .install(&mut actor);
+    writer
+        .apply(&set(id, 5, text(&"x".repeat(256))), 1.)
+        .unwrap()
+        .install(&mut actor);
+    actor.refresh(160., 32., 1.).unwrap();
+    assert_eq!(actor.elements.slots.len(), 2);
+    assert_eq!(actor.elements.ids[&id], tail);
+    assert_eq!(actor.layers.frames.capacity(), extent);
+    assert!(actor.layers.frames.contains_key(tail));
+    let last = actor.seal().unwrap();
+    assert_eq!(last.hits.target_at(last.viewport, 2., 2.).unwrap().1, 201);
+    assert!(!last.hits.has_target(target));
+    assert!(first.hits.has_target(target));
+}
+
+#[test]
+fn rejected_key_only_growth_does_not_reprice_surviving_keys() {
+    let cold = replace_text_row(0, 1);
+    let generous = storage::Storage::default();
+    let cap = {
+        let mut writer = Publisher::with_storage(80, generous.clone());
+        let _publication = writer.apply(&cold, 1.).unwrap();
+        generous.workspace.bytes().0
+    };
+    let s = storage::Storage::with_limits(1 << 20, 2 * cap, 1 << 20);
+    let mut writer = Publisher::with_storage(80, s.clone());
+    let mut actor = Tree::for_session(0);
+    writer.apply(&cold, 1.).unwrap().install(&mut actor);
+    actor.refresh(160., 32., 1.).unwrap();
+    let old = actor.seal().unwrap();
+    assert_eq!(
+        writer.apply(&replace_text_row(1, 201), 1.).err().as_deref(),
+        Some(storage::LIMIT)
+    );
+    assert_eq!(actor.encode(), cold);
+    let grant = actor.workspace.clone().unwrap();
+    writer
+        .apply(&set(65, 5, text("b")), 1.)
+        .unwrap()
+        .install(&mut actor);
+    assert!(Arc::ptr_eq(&grant, actor.workspace.as_ref().unwrap()));
+    assert_eq!(s.workspace.bytes().0, cap);
+    actor.refresh(160., 32., 1.).unwrap();
+    assert_eq!(old.hits.target_at(old.viewport, 2., 2.).unwrap().1, 1);
+}

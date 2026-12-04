@@ -130,3 +130,10 @@ impl<T: Copy + std::ops::BitOrAssign> WorkSet<T> {
 
 #[cfg(test)]
 mod tests;
+impl<T> WorkSet<T> {
+    pub(super) fn base_bytes<const FUNDED: bool>(keys: u128, occupancy: u128) -> u128 {
+        use super::base_price::{array, secondary};
+        secondary::<FUNDED, Entry<T>>(keys)
+            + array::<FUNDED, Option<Key>>(occupancy.min(MAX_DEPTH as u128 + 1))
+    }
+}

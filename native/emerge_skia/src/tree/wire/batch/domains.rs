@@ -27,6 +27,17 @@ impl Domains {
     }
 }
 impl Batch {
+    // Published declarations are already validated. Only display rebasing
+    // walks the live layout tree; its edit, order and lookup stacks stay empty.
+    pub(in crate::tree::wire) fn reserve_display(&mut self, n: usize) -> Result<()> {
+        self.domains.reserve(n)
+    }
+    pub(in crate::tree::wire) fn display_bytes<const FUNDED: bool>(n: u128) -> u128 {
+        use base_price::array;
+        2 * array::<FUNDED, (u64, Inputs)>(n)
+            + array::<FUNDED, StrikeDelta>(2 * n)
+            + array::<FUNDED, StrikeKey>(n)
+    }
     pub(in crate::tree::wire) fn rebase(&mut self, root: Option<u64>) {
         self.reset();
         self.root = root;

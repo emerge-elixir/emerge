@@ -20,6 +20,12 @@ pub(in crate::tree) struct HitTopology {
     complex: bool,
 }
 impl HitTopology {
+    #[cfg(any(test, feature = "bench-diagnostics"))]
+    pub(in crate::tree) fn scratch_bound_bytes(&self) -> usize {
+        // Only used to bound hit compiler scratch. Omit row pitches and all
+        // topology predicates shared with windowed drawing admission.
+        size_of_val(&self.largest_child)
+    }
     fn sites(self) -> u32 {
         self.descendants + u32::from(self.own)
     }
@@ -77,7 +83,7 @@ impl Subtree {
     pub(in crate::tree) fn bounded_hit_column(self) -> bool {
         self.packed_hit_window() && self.hit.column && self.hit.smallest > 0
     }
-    fn pitches(self, scale: f32) -> Option<(f64, f64, f64)> {
+    pub(super) fn pitches(self, scale: f32) -> Option<(f64, f64, f64)> {
         if !self.bounded_hit_column() || scale < f32::EPSILON {
             return None;
         }
@@ -100,24 +106,37 @@ impl Subtree {
         shift: f32,
         scale: f32,
     ) -> std::ops::Range<usize> {
+        self.aperture_interval(l, kids, clip, shift, scale, 0.)
+    }
+    pub(super) fn aperture_interval(
+        self,
+        l: &Layers,
+        kids: &[Key],
+        clip: Rect,
+        shift: f32,
+        scale: f32,
+        outset: f64,
+    ) -> std::ops::Range<usize> {
         let Some((_, b, _)) = self.pitches(scale) else {
             return 0..kids.len();
         };
         if clip.height <= 0. || clip.width <= 0. {
             return 0..0;
         }
-        let max_height = b as f32;
         let start = |k: Key| l.paint[k].frame.y + shift;
-        let lo = kids.partition_point(|&k| clip.y - start(k) > max_height);
-        let hi = kids.partition_point(|&k| start(k) <= clip.y + clip.height);
+        let lo = kids.partition_point(|&k| clip.y - start(k) > b as f32 + outset as f32);
+        let hi = kids.partition_point(|&k| start(k) <= clip.y + clip.height + outset as f32);
         lo..hi
     }
     // Every visible row has positive, ordinary, fixed height in a single
     // start-aligned column. An authored root cap needs no display on upload.
     // A real display aperture also bounds the port even for Fill or Auto.
     pub(in crate::tree) fn window_members(self, display_height: Option<f32>, scale: f32) -> usize {
+        (self.hit.descendants as usize).min(self.window_rows(display_height, scale, 0.))
+    }
+    pub(super) fn window_rows(self, display_height: Option<f32>, scale: f32, outset: f64) -> usize {
         let h = self.hit;
-        let all = h.descendants as usize;
+        let all = self.direct;
         let Some((p, b, err)) = self.pitches(scale) else {
             return all;
         };
@@ -131,7 +150,7 @@ impl Subtree {
                 f64::INFINITY
             });
         // Round outward for translated edges, including inclusive containment.
-        all.min(((height + b + 4. * err) / (p - err)).ceil() as usize)
+        all.min(((height + b + 2. * outset + 4. * err) / (p - err)).ceil() as usize)
     }
     // Only the root port's flat shell can be scoped. Its ordinary row programs
     // have at most one Listener on the row itself; no actions in descendants.

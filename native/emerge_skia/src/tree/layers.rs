@@ -23,8 +23,10 @@ use Pass::*;
 mod anchors;
 mod constrained;
 mod document;
+mod measurements;
 mod projection;
 use constrained::{Basis, HeightOffers};
+use measurements::{Measurements, Pair};
 use scale::{Inputs, pixels};
 impl Pass {
     fn direction(self) -> Direction {
@@ -233,9 +235,7 @@ pub(super) struct Layers {
     rank: u16,
     constrained: constrained::Constrained,
     context: SecondaryMap<Key, LayoutContext>,
-    measure: SecondaryMap<Key, Demand>,
-    // Retain both sides of a rotation boundary, not a second layout tree.
-    local_measure: SecondaryMap<Key, Demand>,
+    measures: Measurements,
     local_frames: SecondaryMap<Key, Rect>,
     pub(super) scroll: scroll::Ports,
     pub(super) navigation_changed: bool,
@@ -330,7 +330,7 @@ impl FlowCx<'_> {
         if self.e.attrs[c].sizing.width.weight().is_some() {
             // The fill's content operand is local, not the occupied extent.
             self.heights.for_child(self.layers, self.e, c).map_or_else(
-                || self.layers.local_measure[c].w,
+                || self.layers.measures[c].local.w,
                 |h| self.layers.projected_local_width(self.e, c, h),
             )
         } else {
@@ -341,7 +341,7 @@ impl FlowCx<'_> {
     }
     pub fn line_measure(&self, c: Key) -> f32 {
         if self.e.attrs[c].sizing.width.weight().is_some() {
-            self.layers.local_measure[c].min_w
+            self.layers.measures[c].local.min_w
         } else if self.e.slots[c].shape.requests_fill_width(self.e, c) {
             // An auto Column can claim the line. Non-left Text takes its assigned
             // box; it does not ask to break the line or redistribute its peers.
@@ -358,7 +358,7 @@ impl FlowCx<'_> {
         }
     }
     pub fn offer_intrinsic_width(&mut self, c: Key) {
-        let width = self.layers.local_measure[c].w.min(self.inner);
+        let width = self.layers.measures[c].local.w.min(self.inner);
         self.offer_available_width(c, width);
     }
     pub fn offer_available_width(&mut self, c: Key, width: f32) {
@@ -393,7 +393,7 @@ impl ReflowCx<'_> {
         (outer - (self.padding[0] + self.padding[2])).max(0.)
     }
     pub fn measured_height(&self, c: Key) -> f32 {
-        self.layers.measure[c].h
+        self.layers.measures[c].occupied.h
     }
     pub fn box_height(&self, demand: f32) -> f32 {
         if self.fixed_basis {
@@ -466,7 +466,7 @@ impl PlaceCx<'_> {
         }
     }
     pub fn local_height(&self, k: Key) -> f32 {
-        self.layers.local_measure[k].h
+        self.layers.measures[k].local.h
     }
     pub fn occupied_at(&self, c: Key, edge: Constraint) -> Size {
         Fit::local_at(&self.layers.fit, self.e, c, edge).turned(self.e.attrs[c].rotation)
@@ -497,16 +497,10 @@ fn changed<T: PartialEq>(map: &mut SecondaryMap<Key, T>, k: Key, value: T) -> bo
         true
     }
 }
-impl Layers {
-    pub fn reserve(&mut self, keys: usize, capacity: usize) -> Result<(), String> {
-        for q in &mut self.jobs[..Project as usize] {
-            q.reserve(keys, capacity)?
-        }
-        macro_rules! room {($($map:ident),+) => {$(self.$map.try_set_capacity(keys).map_err(pool::capacity_error)?;)+}}
-        room!(
+macro_rules! layer_maps {
+    ($op:ident) => {
+        $op!(
             context,
-            measure,
-            local_measure,
             local_frames,
             runs,
             width,
@@ -520,11 +514,21 @@ impl Layers {
             frames,
             paint,
             parts
-        );
+        )
+    };
+}
+impl Layers {
+    pub fn reserve(&mut self, keys: usize, capacity: usize) -> Result<(), String> {
+        for q in &mut self.jobs[..Project as usize] {
+            q.reserve(keys, capacity)?
+        }
+        macro_rules! room {($($map:ident),+) => {$(self.$map.try_set_capacity(keys).map_err(pool::capacity_error)?;)+}}
+        layer_maps!(room);
         #[cfg(test)]
         pool::reserve(&mut self.trace, (Project as usize + 1) * capacity)?;
         self.bounds.reserve(capacity)?;
         self.constrained.reserve(keys)?;
+        self.measures.reserve(keys, capacity)?;
         self.intrinsic.reserve(capacity)?;
         self.owners = capacity;
         Ok(())
@@ -602,7 +606,10 @@ impl Layers {
         let (mut moved, mut measure, mut flow) = (different_len, different_len, different_len);
         for (&a, &b) in old_order.iter().zip(next).filter(|(a, b)| a != b) {
             moved = true;
-            let (old, new) = (self.measure.get(a), self.measure.get(b));
+            let (old, new) = (
+                self.measures.get(a).map(|p| p.occupied),
+                self.measures.get(b).map(|p| p.occupied),
+            );
             measure |= old != new;
             flow |= reads_offers
                 && (old.map(|m| m.w) != new.map(|m| m.w)
@@ -672,8 +679,7 @@ impl Layers {
             self.text.release(run);
         }
         self.context.remove(k);
-        self.measure.remove(k);
-        self.local_measure.remove(k);
+        self.measures.remove(k);
         self.local_frames.remove(k);
         self.width.remove(k);
         self.offers.remove(k);
@@ -1200,7 +1206,7 @@ impl Layers {
         }
     }
     fn child_demand(&self, e: &Elements, p: Key, c: Key, heights: HeightOffers) -> Demand {
-        let mut m = self.measure[c];
+        let mut m = self.measures[c].occupied;
         if e.is_row_charge(c)
             && let Some(fit) = self.constrained_fit(c)
         {
@@ -1208,7 +1214,7 @@ impl Layers {
         }
         let a = &e.attrs[c];
         let host = e.slots[p].shape;
-        let local = self.local_measure[c];
+        let local = self.measures[c].local;
         let content_column = host == Shape::Column
             && matches!(
                 e.attrs[p].sizing.width,
@@ -1227,6 +1233,69 @@ impl Layers {
             m.w = m.w.max(local.min_w);
         }
         m
+    }
+    fn intrinsic_box(&mut self, e: &Elements, k: Key, b: BoxStyle, scale: f32) -> Demand {
+        let shape = e.slots[k].shape;
+        let plain = matches!(shape, Shape::Empty | Shape::El | Shape::Row | Shape::Column);
+        #[cfg(test)]
+        let plain = plain && !self.intrinsic.exhaustive;
+        // Both outer dimensions and the automatic minimum resolve to pixels.
+        // Do not skip the occurrence-specific work on either side of this call.
+        if plain && let (Length::Px(w), Length::Px(h)) = (b.width, b.height) {
+            #[cfg(test)]
+            {
+                self.intrinsic.fixed += 1;
+            }
+            let w = pixels(w, scale);
+            return Demand {
+                w,
+                h: pixels(h, scale),
+                min_w: w,
+            };
+        }
+        let heights = self.child_heights(e, k, None);
+        let key = plain
+            .then(|| {
+                intrinsic::Input::new(
+                    shape,
+                    b,
+                    scale,
+                    e.children(k)
+                        .iter()
+                        .map(|&child| self.child_demand(e, k, child, heights)),
+                )
+            })
+            .flatten();
+        let miss = if let Some(key) = key {
+            let (slot, hit) = self.intrinsic.lookup(key);
+            if let Some(d) = hit {
+                return d;
+            }
+            Some((slot, key))
+        } else {
+            None
+        };
+        let content = shape.measure(
+            e,
+            k,
+            &mut Measuring {
+                layers: self,
+                e,
+                k,
+                heights,
+                gap: b.spacing.map(|v| pixels(v, scale)),
+            },
+        );
+        let [t, r, d, l] = b.padding.map(|v| pixels(v, scale));
+        let value = Demand {
+            min_w: b.width.resolve(content.min_w + (l + r), || scale),
+            w: b.width.resolve(content.w + (l + r), || scale),
+            h: b.height.resolve(content.h + (t + d), || scale),
+        };
+        if let Some((slot, key)) = miss {
+            self.intrinsic.store(slot, key, value);
+        }
+        value
     }
     fn measure(&mut self, e: &Elements, k: Key) {
         let c = self.context[k].inputs;
@@ -1257,7 +1326,7 @@ impl Layers {
                 if e.is_row_charge(c) {
                     let old = self.constrained.fits.get(c).map(|f| f.size.w);
                     let w = self
-                        .intrinsic_fit(e, c, Constraint::Assigned(self.local_measure[c].w))
+                        .intrinsic_fit(e, c, Constraint::Assigned(self.measures[c].local.w))
                         .size
                         .w;
                     if old != Some(w) {
@@ -1269,52 +1338,7 @@ impl Layers {
         if shape == Shape::Column {
             self.measure_column_slots(e, k);
         }
-        let memo = (!shape.uses_glyphs()
-            && shape != Shape::Image
-            && cross.is_none()
-            && !e.slots[k].stats.children.height_reader
-            && !e.slots[k].stats.children.late_nonfill)
-            .then(|| {
-                self.intrinsic.lookup(
-                    shape,
-                    b,
-                    c.scale,
-                    e.children(k).iter().map(|c| self.measure[*c]),
-                )
-            });
-        let m = if let Some((_, Some(value))) = memo {
-            value
-        } else {
-            let heights = self.child_heights(e, k, None);
-            let content = shape.measure(
-                e,
-                k,
-                &mut Measuring {
-                    layers: self,
-                    e,
-                    k,
-                    heights,
-                    gap: b.spacing.map(|v| pixels(v, c.scale)),
-                },
-            );
-            let [t, r, d, l] = b.padding.map(|v| pixels(v, c.scale));
-            let m = Demand {
-                min_w: b.width.resolve(content.min_w + (l + r), || c.scale),
-                w: b.width.resolve(content.w + (l + r), || c.scale),
-                h: b.height.resolve(content.h + (t + d), || c.scale),
-            };
-            if let Some((slot, _)) = memo {
-                self.intrinsic.store(
-                    slot,
-                    shape,
-                    b,
-                    c.scale,
-                    e.children(k).iter().map(|c| self.measure[*c]),
-                    m,
-                );
-            }
-            m
-        };
+        let m = self.intrinsic_box(e, k, b, c.scale);
         // Keep the site-independent demand in the memo, including on a closed move.
         if shape == Shape::WrappedColumn
             && (shape.measures_packed_width(b.width) || e.slots[k].stats.children.height_reader)
@@ -1370,7 +1394,9 @@ impl Layers {
             .filter(|_| e.parent_shape(k) == Some(Shape::WrappedRow));
         m.min_w = wrap_minimum(floor, m.w, m.min_w, || c.scale);
         let rotation = e.attrs[k].rotation;
-        let old_local = self.local_measure.insert(k, m);
+        let local = m;
+        let previous = self.measures.get(k).copied();
+        let old_local = previous.map(|p| p.local);
         if old_local.is_none_or(|s| s.w != m.w) {
             self.enqueue(Flow, k, e);
         }
@@ -1406,8 +1432,10 @@ impl Layers {
                 min_w: rotation.extent(m.min_w, m.h).0,
             };
         }
-        let old = self.measure.get(k).copied();
-        if changed(&mut self.measure, k, m) {
+        let old = previous.map(|p| p.occupied);
+        self.measures
+            .bind(k, e.slots[k].index, Pair { local, occupied: m });
+        if old != Some(m) {
             self.parent(Measure, k, e);
             if old.is_none_or(|s| s.w != m.w) {
                 self.enqueue(Flow, k, e);
@@ -1458,14 +1486,14 @@ impl Layers {
         let scale = self.context[k].inputs.scale;
         let outer = if matches!(b.width, Length::Px(_)) {
             // A pixel width needs no incoming offer, including before its Row's split.
-            self.local_measure[k].w
+            self.measures[k].local.w
         } else {
             self.resolved_width(
                 e,
                 k,
                 edge,
                 height.map_or_else(
-                    || self.local_measure[k].w,
+                    || self.measures[k].local.w,
                     |h| self.projected_local_width(e, k, h),
                 ),
             )
@@ -1476,7 +1504,7 @@ impl Layers {
             let one = e
                 .children(k)
                 .iter()
-                .map(|c| self.measure[*c].w)
+                .map(|c| self.measures[*c].occupied.w)
                 .fold(0., f32::max);
             (b.width.resolve(one + (r + l), || scale) - (r + l)).max(0.)
         } else {
@@ -1508,7 +1536,7 @@ impl Layers {
                     },
                     break_before: false,
                     projected_height: h
-                        .map(|edge| edge.resolve_height(e, k, self.local_measure[k].h)),
+                        .map(|edge| edge.resolve_height(e, k, self.measures[k].local.h)),
                 },
             );
         }
@@ -1544,7 +1572,7 @@ impl Layers {
             height: b.height,
             scale,
             fixed_basis: !b.height.fits_content_height(),
-            measured_height: self.local_measure[k].h,
+            measured_height: self.measures[k].local.h,
             row_offer: 0.,
             layers: self,
         };
@@ -1681,7 +1709,7 @@ impl Layers {
                     let slot = self.placed_site(host, k);
                     let local = if rotation.mixes_axes() {
                         let edge = if e.is_prose_float(k) {
-                            document::float_edge(e, k, self.local_measure[k])
+                            document::float_edge(e, k, self.measures[k].local)
                         } else {
                             document::BLOCK_HEIGHT
                         };
@@ -1956,5 +1984,36 @@ impl Layers {
                 self.enqueue(PaintContext, child, e);
             }
         }
+    }
+}
+
+#[cfg(test)]
+impl Layers {
+    pub(super) fn profile_measurements(&self) {
+        self.measures.profile();
+        self.intrinsic.profile();
+    }
+}
+impl Layers {
+    pub(super) fn base_bytes<const FUNDED: bool>(keys: u128, owners: u128, mounts: u128) -> u128 {
+        use base_price::{array, secondary_field};
+        macro_rules! bill { ($($map:ident),+) => { 0 $(+ secondary_field::<FUNDED,_,_>(keys, |s: &Self| &s.$map))+ }; }
+        let queues = Project as u128 * WorkSet::<Outputs>::base_bytes::<FUNDED>(keys, owners);
+        let ranks = if mounts != 0 {
+            WorkSet::<u8>::base_bytes::<FUNDED>(keys, mounts.min(MAX_DEPTH as u128) + 1)
+        } else {
+            0
+        };
+        let trace = 0;
+        #[cfg(test)]
+        let trace = trace + array::<FUNDED, (Pass, u64, Outputs)>((Project as u128 + 1) * owners);
+        queues
+            + trace
+            + ranks
+            + layer_maps!(bill)
+            + constrained::Constrained::base_bytes::<FUNDED>(keys)
+            + Measurements::base_bytes::<FUNDED>(keys, owners)
+            + intrinsic::Intrinsic::base_bytes::<FUNDED>(owners)
+            + array::<FUNDED, capacity::Bound>(2 * owners.max(1).next_power_of_two())
     }
 }

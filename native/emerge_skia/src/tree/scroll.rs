@@ -338,3 +338,22 @@ impl Tree {
         changed
     }
 }
+impl Ports {
+    pub(super) fn base_bytes<const FUNDED: bool>(
+        ports: u128,
+        keys: u128,
+        owners: u128,
+        complex: bool,
+    ) -> u128 {
+        use base_price::{hash, secondary};
+        u128::from(complex) * secondary::<FUNDED, paint::Local>(keys)
+            + if ports == 0 {
+                0
+            } else {
+                secondary::<FUNDED, visibility::Entry>(keys)
+                    + hash::<FUNDED, Key, State>(ports)
+                    + queue::WorkSet::<paint::Outputs>::base_bytes::<FUNDED>(keys, owners)
+                    + secondary::<FUNDED, paint::ProjectionSlot>(keys)
+            }
+    }
+}

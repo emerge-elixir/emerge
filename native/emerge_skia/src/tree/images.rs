@@ -198,3 +198,13 @@ impl Tree {
         true
     }
 }
+impl Images {
+    pub(super) fn base_bytes<const FUNDED: bool>(keys: u128, images: u128) -> u128 {
+        if images == 0 {
+            0
+        } else {
+            base_price::secondary::<FUNDED, Binding>(keys)
+                + base_price::array::<FUNDED, Key>(images)
+        }
+    }
+}

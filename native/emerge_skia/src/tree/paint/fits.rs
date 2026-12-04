@@ -279,3 +279,8 @@ impl Fits {
         self.reset();
     }
 }
+pub(super) fn base_bytes<const FUNDED: bool>(n: u128) -> u128 {
+    base_price::hash::<FUNDED, usize, usize>(2 * n)
+        + base_price::array::<FUNDED, Entry>(n)
+        + base_price::array::<FUNDED, (usize, Key)>(n)
+}

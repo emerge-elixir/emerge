@@ -1,7 +1,9 @@
 //! Apply live edits against the last *accepted* declaration. A publication is
 //! a pinned root and changed keys, never a wire message for layout to reapply.
 use super::{batch::Batch, *};
+mod base;
 use crate::tree::declaration::{Block, Mounts, Order, Pages, Record, Records};
+use base::{BaseRoom, FlatRoom};
 use std::sync::Arc;
 
 #[derive(Default, Clone, Copy)]
@@ -14,6 +16,7 @@ struct Totals {
     groups: usize,
     clip_nearby: usize,
     scrolls: usize,
+    had_scroll_callback: bool,
     poses: usize,
     hosts: usize,
     words: usize,
@@ -34,6 +37,7 @@ impl Totals {
         count(&mut self.hosts, usize::from(shape.has_prose_sites()));
         count(&mut self.clip_nearby, usize::from(a.clip_nearby));
         count(&mut self.scrolls, usize::from(a.scroll.tracked()));
+        self.had_scroll_callback |= add && a.scroll.emit;
         count(&mut self.groups, usize::from(a.opacity.is_some()));
         count(&mut self.poses, usize::from(a.pose_declared));
         count(&mut self.materials, usize::from(a.material()));
@@ -45,9 +49,21 @@ impl Totals {
 // A workspace is sent only on growth. Its arrays are provisioned against the
 // declaration, not borrowed from a computing tree. In steady state a turn
 // carries no computed stores. Two glyph generations can overlap in measure.
-const DIMENSIONS: usize = 21;
+const DIMENSIONS: usize = 20;
 #[derive(Default, Clone, Copy)]
-struct Capacity([usize; DIMENSIONS]);
+struct Capacity {
+    // Already reserved by the writer for old and staged generational keys.
+    // Unlike the payload dimensions below this extent includes headroom (and
+    // any SlotMap growth rounding). It may be larger than live occupancy.
+    key_slots: usize,
+    dimensions: [usize; DIMENSIONS],
+    // Qualified host and no accepted scroll callbacks whose echo queue
+    // could survive a workspace replacement. This can change without growth.
+    fixed_window: bool,
+    // None retains whole-order recordings. Switching policies replaces the
+    // workspace: an older scene can still own the previous grant and pages.
+    window: Option<paint::DrawDemand>,
+}
 impl Capacity {
     fn for_tree(
         t: Totals,
@@ -58,50 +74,74 @@ impl Capacity {
     ) -> Result<Self> {
         let sites = paint::Sites::new(t.nodes, t.scrolls, t.images, tree.escapes);
         let hits = paint::HitDemand::new(tree, sites, t.words, false, height, scale);
-        Ok(Self([
-            keys,
-            t.nodes,
-            t.glyphs,
-            t.words,
-            t.images,
-            t.materials,
-            t.material_bytes,
-            t.groups,
-            t.poses * (1 + usize::from(tree.escapes != 0)),
-            tree.escapes,
-            tree.mounts,
-            paint::extra_clip_masks(t.clip_nearby, t.scrolls),
-            t.scrolls,
-            tree.tab_stops,
-            t.materials
-                + 2 * t.scrolls
-                + tree.extra_commands()?
-                + t.images
-                + 2 * t.groups
-                + if t.groups != 0 { 2 * t.words } else { 0 }
-                + if t.rules != 0 { 2 * t.texts } else { 0 },
-            hits.flat,
-            hits.scratch,
-            hits.frozen,
-            hits.ordinals,
-            hits.members,
-            sites.instances,
-        ]))
+        let window = tree.window_draw_demand(height, scale);
+        Ok(Self {
+            key_slots: keys,
+            fixed_window: cfg!(all(
+                target_arch = "x86_64",
+                target_os = "linux",
+                target_env = "gnu"
+            )) && !t.had_scroll_callback
+                && window.is_some(),
+            dimensions: [
+                t.nodes,
+                t.glyphs,
+                t.words,
+                t.images,
+                t.materials,
+                t.material_bytes,
+                t.groups,
+                t.poses * (1 + usize::from(tree.escapes != 0)),
+                tree.escapes,
+                tree.mounts,
+                paint::extra_clip_masks(t.clip_nearby, t.scrolls),
+                t.scrolls,
+                tree.tab_stops,
+                t.materials
+                    + 2 * t.scrolls
+                    + tree.extra_commands()?
+                    + t.images
+                    + 2 * t.groups
+                    + if t.groups != 0 { 2 * t.words } else { 0 }
+                    + if t.rules != 0 { 2 * t.texts } else { 0 },
+                hits.flat,
+                hits.scratch,
+                hits.frozen,
+                hits.ordinals,
+                hits.members,
+                sites.instances,
+            ],
+            window,
+        })
     }
     fn grow(&self, need: Self, b: Budget) -> Option<Self> {
-        need.0.iter().zip(self.0).any(|(&n, old)| n > old).then(|| {
-            Self(std::array::from_fn(|i| {
-                if need.0[i] > self.0[i] {
-                    b.capacity(need.0[i])
+        let drawing = need
+            .window
+            .map(|d| self.window.unwrap_or_default().grow(d, b));
+        (need.key_slots > self.key_slots
+            || need.fixed_window != self.fixed_window
+            || drawing != self.window
+            || need
+                .dimensions
+                .iter()
+                .zip(self.dimensions)
+                .any(|(&n, old)| n > old))
+        .then(|| Self {
+            key_slots: self.key_slots.max(need.key_slots),
+            fixed_window: need.fixed_window,
+            dimensions: std::array::from_fn(|i| {
+                if need.dimensions[i] > self.dimensions[i] {
+                    b.capacity(need.dimensions[i])
                 } else {
-                    self.0[i]
+                    self.dimensions[i]
                 }
-            }))
+            }),
+            window: drawing,
         })
     }
     fn provision(self, quota: &storage::Quota) -> Result<Box<Tree>> {
+        let keys = self.key_slots;
         let [
-            keys,
             owners,
             glyphs,
             words,
@@ -122,7 +162,7 @@ impl Capacity {
             ordinals,
             members,
             instances,
-        ] = self.0;
+        ] = self.dimensions;
         let hits = paint::HitDemand {
             flat,
             scratch,
@@ -133,13 +173,13 @@ impl Capacity {
         // Conservative byte credits, including the builder, five readers,
         // secondary-map slots, glyph overlap and paragraph/clip scratch.
         // Keep the credit pinned with any sealed readers after a growth.
-        let units: [usize; DIMENSIONS] = [
+        let units: [usize; 1 + DIMENSIONS] = [
             4096 + 32 * usize::from(mounts != 0)
                 + (640
                     + size_of::<paint::ProjectionSlot>()
                     + usize::from(ordinals != 0) * (size_of::<paint::Local>() + 8))
                     * usize::from(scrolls != 0),
-            4096 - paint::HitDemand::bank_unit(5),
+            4096 - paint::HitDemand::bank_unit(SESSION_READERS),
             160,
             8192,
             1536,
@@ -153,20 +193,20 @@ impl Capacity {
             8192 + 2048 * usize::from(stops != 0), // stationary planes, focus links and views
             1024,                                  // stops and their attachment-to-ordinal lookup
             1536,
-            paint::HitDemand::bank_unit(5),
+            paint::HitDemand::bank_unit(SESSION_READERS),
             0,
             0,
             0,
             0,
             0, // local scratch, frozen payload and ordinal nodes are charged below
         ];
-        let charge = self
-            .0
-            .iter()
+        let legacy = std::iter::once(keys)
+            .chain(self.dimensions)
             .zip(units)
-            .try_fold(65536 + paint::covered_frame_bytes(5), |s, (n, u)| {
-                s.checked_add(n.checked_mul(u)?)
-            })
+            .try_fold(
+                65536 + paint::covered_frame_bytes(SESSION_READERS),
+                |s, (n, u)| s.checked_add(n.checked_mul(u)?),
+            )
             .ok_or("live workspace exceeds storage limit")?;
         let sites = paint::Sites {
             owners,
@@ -177,66 +217,89 @@ impl Capacity {
         };
         let markers = sites.markers();
         let extra = extra + markers;
+        let draw = [
+            2 * owners + 5 * words + extra,
+            glyphs,
+            glyphs,
+            2 * materials + words + clip_nearby,
+            materials,
+            bytes,
+            poses + 2 * scrolls,
+            scrolls,
+        ];
+        let hit = [
+            flat,
+            2 * materials + 2 * words + clip_nearby,
+            poses + 2 * scrolls,
+            scrolls,
+        ];
+        let flat_room = FlatRoom::new(
+            draw,
+            hit,
+            owners + words.min(owners) + groups + 3 * mounts + scrolls + markers,
+            self.window.is_some(),
+            materials != 0 || clip_nearby != 0,
+        );
+        // Only promote the audited fixed base: one ordinary port and no
+        // variable callback history (including any inherited from an old tree).
+        // Dimensions retain their maximum; first feature use replaces the grant.
+        let typed = self.fixed_window
+            && [
+                words, images, materials, bytes, groups, poses, escapes, mounts, stops, instances,
+                ordinals,
+            ]
+            .into_iter()
+            .all(|n| n == 0);
+        let base_room = BaseRoom {
+            turnover: typed,
+            keys,
+            sites,
+            glyph_peak: 2 * glyphs,
+            words,
+            mounts,
+            groups,
+            stops,
+            complex_hits: ordinals != 0,
+            flat: flat_room,
+        };
         let recording = paint::recording_charge(
             sites,
             hits,
-            [
-                2 * owners + 5 * words + extra,
-                glyphs,
-                glyphs,
-                2 * materials + words + clip_nearby,
-                materials,
-                bytes,
-                poses + 2 * scrolls,
-                scrolls,
-            ],
-            [
-                flat,
-                2 * materials + 2 * words + clip_nearby,
-                poses + 2 * scrolls,
-                scrolls,
-            ],
-            5,
+            self.window
+                .unwrap_or_else(|| paint::DrawDemand::full(sites, hits, draw)),
+            draw,
+            hit,
+            SESSION_READERS,
             Budget(0),
         )?;
+        let charge = if typed {
+            usize::try_from(
+                base_room
+                    .price::<true>()
+                    .into_iter()
+                    .map(|(_, n)| n)
+                    .sum::<u128>(),
+            )
+            .map_err(|_| storage::LIMIT)?
+        } else {
+            legacy
+        };
+        #[cfg(any(test, feature = "bench-diagnostics"))]
+        if std::env::var_os("ROWS_BASE_PRICE").is_some() {
+            let stores = base_room.price::<false>();
+            let base: u128 = stores.iter().map(|(_, n)| n).sum();
+            eprintln!(
+                "workspace stores: {stores:?}; cold {base}, legacy {legacy}, charged base {charge} (typed={typed}), recording {recording}"
+            );
+        }
         let grant = quota.reserve(charge.checked_add(recording).ok_or(storage::LIMIT)?)?;
         let mut t = Tree::for_session(0);
         t.workspace = Some(Arc::new(std::sync::Mutex::new(grant)));
-        let e = &mut t.elements;
-        e.slots = Mounts::layout();
-        e.attrs.version = Some(Default::default());
-        e.slots.try_reserve(keys).map_err(pool::capacity_error)?;
-        e.ids.try_reserve(owners).map_err(pool::capacity_error)?;
-        pool::reserve(&mut e.touched, owners)?;
-        t.layers.reserve(keys, owners)?;
-        t.layers.reserve_ranks(keys, mounts)?;
-        t.layers.text.ensure(2 * glyphs, owners, Budget(0))?;
-        t.output.reserve_for(
-            owners,
-            glyphs,
-            words,
-            extra,
-            groups + 3 * mounts + scrolls + markers,
-            Budget(0),
-        )?;
-        t.layers.reserve_projection(scrolls, keys, ordinals != 0)?;
-        t.output.reserve_scrolls(sites, hits, Budget(0))?;
-        t.output.reserve_bands(escapes, groups, Budget(0))?;
-        t.output.reserve_navigation(stops, scrolls, Budget(0))?;
-        t.output
-            .reserve_materials(keys, materials, bytes, words, clip_nearby, Budget(0))?;
-        t.layers
-            .paragraphs
-            .reserve(keys, owners, words, Budget(0))?;
-        e.images.reserve(keys, images, Budget(0))?;
-        t.output.fits.reserve(images, Budget(0))?;
-        t.output.reserve_poses(poses + 2 * scrolls, Budget(0))?;
+        base_room.reserve(&mut t)?;
         if scrolls != 0 {
-            t.output.reserve_recordings(sites, hits, Budget(0))?;
+            t.output
+                .reserve_recordings(sites, hits, self.window, Budget(0))?;
         }
-        let mut batch = Batch::default();
-        batch.reserve(owners)?;
-        t.wire.patch = Some(batch);
         Ok(Box::new(t))
     }
 }
@@ -447,7 +510,15 @@ impl Publisher {
         }
         e.ids.try_reserve(new).map_err(pool::capacity_error)?;
         pool::reserve(&mut e.free_indices, e.slots.capacity())?;
-        let demand = Capacity::for_tree(t, e.slots.capacity(), tree, height, scale)?;
+        // A refused/cancelled growth can leave spare allocation on the writer.
+        // If no new keys will be issued, the accepted extent is still a proof
+        // for every attachment in this edit (including sparse survivors).
+        let keys = if new == 0 {
+            self.capacity.key_slots
+        } else {
+            e.slots.capacity()
+        };
+        let demand = Capacity::for_tree(t, keys, tree, height, scale)?;
         let growth = self.capacity.grow(demand, self.budget);
         let workspace = growth
             .map(|c| c.provision(&self.storage.workspace))
@@ -736,6 +807,21 @@ impl Publisher {
         if let Some(g) = d.growth {
             self.capacity = g;
         }
+        #[cfg(feature = "bench-diagnostics")]
+        if std::env::var_os("ROWS_LISTENER_LEDGER").is_some() {
+            let slots = self.listener_slots();
+            let bytes: usize = slots.iter().map(|(n, stride)| n * stride).sum();
+            eprintln!("committed listener slots (writer mounts, writer edits): {slots:?}");
+            eprintln!("listener_writer nodes={} bytes={bytes}", self.totals.nodes);
+        }
+    }
+    #[cfg(any(test, feature = "bench-diagnostics"))]
+    pub(in crate::tree) fn listener_slots(&self) -> [(usize, usize); 2] {
+        let stride = paint::HitTopology::default().scratch_bound_bytes();
+        [
+            (self.elements.slots.capacity(), stride),
+            (self.batch.entries.capacity(), stride),
+        ]
     }
     #[cfg(test)]
     pub fn apply(&mut self, wire: &[u8], scale: f32) -> Result<Publication> {
@@ -859,6 +945,18 @@ impl Publication {
 mod hit_pricing {
     use super::*;
 
+    #[test]
+    #[ignore = "set ROWS_BASE_PRICE=1 and ROWS_WIRE to a saved full upload"]
+    fn profile_base_workspace_wire() {
+        let wire = std::fs::read(std::env::var_os("ROWS_WIRE").expect("ROWS_WIRE")).unwrap();
+        assert!(std::env::var_os("ROWS_BASE_PRICE").is_some());
+        match Publisher::new(80).apply_at(&wire, 1., Some(176.)) {
+            Ok(_) => eprintln!("accepted"),
+            Err(e) if e == storage::LIMIT => eprintln!("refused"),
+            Err(e) => panic!("{e}"),
+        }
+    }
+
     // Price the unchanged public benchmark wire even when a different part
     // of the workspace prevents installing it. No workspace/reader created.
     #[test]
@@ -900,6 +998,18 @@ mod hit_pricing {
         assert_eq!((t.nodes, t.scrolls, t.hosts), (60_001, 1, 0));
         let sites = paint::Sites::new(t.nodes, t.scrolls, t.images, root.escapes);
         let hit = paint::HitDemand::new(root, sites, t.words, false, None, 1.);
+        let draw = root.window_draw_demand(None, 1.).unwrap();
+        assert_eq!(
+            (
+                draw.records,
+                draw.commands,
+                draw.glyphs,
+                draw.nodes,
+                draw.compiler,
+                draw.intervals
+            ),
+            (24, 96, 120, 146, [4, 15], [1, 4])
+        );
         assert_eq!(
             (
                 hit.flat,
@@ -913,7 +1023,7 @@ mod hit_pricing {
         );
         eprintln!(
             "20k flat item backing: {} B; compiler item backing: {} B; selected-member page credits: {} B",
-            b.capacity(hit.flat) * paint::HitDemand::bank_unit(5),
+            b.capacity(hit.flat) * paint::HitDemand::bank_unit(SESSION_READERS),
             b.capacity(hit.scratch) * paint::HitDemand::bank_unit(0),
             paint::member_credits(b.capacity(hit.members), 5, Budget(0))
         );

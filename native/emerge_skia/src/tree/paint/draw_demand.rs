@@ -1,0 +1,139 @@
+//! Per-generation drawing banks. Only a clipped Row of ordinary leaves has
+//! a certified vertical ink envelope here. Everything else keeps full pricing.
+use super::*;
+
+const LEAF: u8 = 1;
+const ROW: u8 = 2;
+const COLUMN: u8 = 4;
+const OTHER: u8 = 8;
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::tree) struct DrawTopology {
+    glyphs: u32,
+    max_glyphs: u32,
+    max_nodes: u32,
+    children: u8,
+    kind: u8,
+}
+impl DrawTopology {
+    pub(in crate::tree) fn child(&mut self, c: Subtree) {
+        self.children |= c.draw.kind;
+        self.glyphs = self.glyphs.saturating_add(c.draw.glyphs);
+        self.max_glyphs = self.max_glyphs.max(c.draw.glyphs);
+        self.max_nodes = self.max_nodes.max(c.count as u32);
+    }
+    pub(in crate::tree) fn owner(&mut self, shape: Shape, a: &Attrs) {
+        if shape == Shape::Text {
+            self.glyphs = a.glyph_count as u32;
+        }
+        let plain = !a.has_art()
+            && !a.material()
+            && a.opacity.is_none()
+            && !a.pose_declared
+            && a.rotation == rotation::Rotation::default()
+            && !a.clip_nearby
+            && a.layout_scale.is_none()
+            && a.offset == [0.; 2]
+            && a.sizing.padding == [0.; 4]
+            && a.align[1].unwrap_or_default() == Alignment::Start;
+        self.kind = match shape {
+            Shape::Text | Shape::Empty if plain && !a.scroll.tracked() && self.children == 0 => {
+                LEAF
+            }
+            Shape::Row
+                if plain
+                    && shape.clips_children()
+                    && !a.scroll.tracked()
+                    && self.children & !LEAF == 0 =>
+            {
+                ROW
+            }
+            Shape::Column if plain && a.scroll.enabled == [false, true] && self.children == ROW => {
+                COLUMN
+            }
+            _ => OTHER,
+        };
+    }
+}
+impl Subtree {
+    pub(in crate::tree) fn window_draw_demand(
+        self,
+        height: Option<f32>,
+        scale: f32,
+    ) -> Option<DrawDemand> {
+        if !self.prices_draw_window() {
+            return None;
+        }
+        let rows = self
+            .window_rows(height, scale, self.draw_outset(scale))
+            .saturating_add(1)
+            .min(self.direct); // include both touching endpoints
+        let records = rows
+            .saturating_mul(self.draw.max_nodes as usize)
+            .min(self.count - 1);
+        // Split row: background and child call. Each text: background, glyph
+        // command, underline and strike. No image, group, mask or local plane.
+        let commands = 4 * records;
+        let glyphs = rows
+            .saturating_mul(self.draw.max_glyphs as usize)
+            .min(self.draw.glyphs as usize);
+        // Each selected row can need a whole midpoint path even if its
+        // neighbours are culled; descendant orders have <= one node per child.
+        let depth = self.direct.ilog2() as usize + 1;
+        let nodes = self.direct.min(rows.saturating_mul(depth)) + records + 2;
+        Some(DrawDemand {
+            records,
+            commands,
+            glyphs,
+            nodes,
+            intervals: [1, rows.div_ceil(2)],
+            compiler: [4, self.draw.max_glyphs as usize],
+        })
+    }
+    pub(in crate::tree::paint) fn prices_draw_window(self) -> bool {
+        // A policy switch only. The proof uses the heaviest reachable rows,
+        // not these bytes or a first-frame utilization ratio.
+        self.draw.kind == COLUMN
+            && self.bounded_hit_column()
+            && self.count * size_of::<Local>() > 64 * 1024
+    }
+    pub(in crate::tree::paint) fn draw_outset(self, scale: f32) -> f64 {
+        // Row clips every ordinary text/fill primitive. No media bleed,
+        // shadow, transformed plane or escaping attachment. Allow snapped
+        // device edges plus outward rounding when moving to/from row space.
+        self.pitches(scale).map_or(0., |(_, _, err)| 2. + 4. * err)
+    }
+}
+#[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
+pub(in crate::tree) struct DrawDemand {
+    pub records: usize,
+    pub commands: usize,
+    pub glyphs: usize,
+    pub nodes: usize,
+    pub intervals: [usize; 2], // programs, total run endpoints (pairs)
+    pub compiler: [usize; 2],  // commands and glyphs in one local shell
+}
+impl DrawDemand {
+    pub(in crate::tree) fn full(sites: Sites, hits: HitDemand, d: [usize; 8]) -> Self {
+        let n = sites.owners;
+        let sides = 1 + usize::from(hits.ordinals != 0);
+        Self {
+            records: n,
+            commands: d[0] + n,
+            glyphs: d[1].max(d[2]),
+            nodes: n + hits.ordinals + 2,
+            intervals: [sides * sites.ports, sides * n],
+            compiler: [d[0], d[1].max(d[2])],
+        }
+    }
+    pub(in crate::tree) fn grow(self, need: Self, b: Budget) -> Self {
+        let f = |a, n| if n > a { b.capacity(n) } else { a };
+        Self {
+            records: f(self.records, need.records),
+            commands: f(self.commands, need.commands),
+            glyphs: f(self.glyphs, need.glyphs),
+            nodes: f(self.nodes, need.nodes),
+            intervals: std::array::from_fn(|i| f(self.intervals[i], need.intervals[i])),
+            compiler: std::array::from_fn(|i| f(self.compiler[i], need.compiler[i])),
+        }
+    }
+}

@@ -1,4 +1,5 @@
 //! Wire IDs name declarations, keys name cache slots, and attachments name live input targets.
+mod base_price;
 mod capacity;
 mod changes;
 mod declaration;
@@ -46,6 +47,7 @@ pub use text::{Family, TextMeasurer};
 new_key_type! { pub(crate) struct Key; }
 /// Root is at depth zero. Enforced during upload, before mounting.
 const MAX_DEPTH: usize = 512;
+const SESSION_READERS: usize = 5;
 
 use shapes::{FlowInput, Shape};
 
@@ -422,6 +424,7 @@ struct Subtree {
     child_group_runs: usize,
     group_runs: usize,
     hit: paint::HitTopology,
+    draw: paint::DrawTopology,
     child_stops: usize,
     tab_stops: usize,
     // Cache the children's union separately: an attrs-only edit never needs
@@ -442,6 +445,7 @@ impl Default for Subtree {
             child_group_runs: 0,
             group_runs: 0,
             hit: Default::default(),
+            draw: Default::default(),
             child_stops: 0,
             tab_stops: 0,
             own: Default::default(),
@@ -453,6 +457,7 @@ impl Subtree {
     fn over(owned: impl Iterator<Item = (Option<Slot>, Self)>) -> Self {
         owned.fold(Self::default(), |mut s, (slot, c)| {
             s.hit.child(slot, c.hit);
+            s.draw.child(c);
             s.count += c.count;
             s.height = s.height.max(1 + c.height);
             s.mounted_constraints |=
@@ -683,7 +688,7 @@ impl Tree {
         }
         // Recheck the installed declaration, not just the writer snapshot. A
         // resize may race commit, or occur without any edit at all.
-        self.ensure_hit_aperture(height, scale)?;
+        self.ensure_recording_aperture(height, scale)?;
         if self.output.fits.has_drafts()
             && (!self.elements.touched.is_empty()
                 || self.layers.prepared_scale != scale

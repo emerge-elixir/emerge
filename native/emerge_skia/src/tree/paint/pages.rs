@@ -34,12 +34,16 @@ type Free<T> = Mutex<Vec<Arc<T>>>;
 pub(super) struct Stock<T> {
     free: Option<Arc<Free<T>>>,
     capacity: usize,
+    #[cfg(test)]
+    high_water: std::sync::atomic::AtomicUsize,
 }
 impl<T> Default for Stock<T> {
     fn default() -> Self {
         Self {
             free: Default::default(),
             capacity: 0,
+            #[cfg(test)]
+            high_water: Default::default(),
         }
     }
 }
@@ -48,6 +52,10 @@ impl<T> Stock<T> {
     pub fn usage(&self) -> (usize, usize) {
         let free = self.free.as_ref().map_or(0, |f| f.lock().unwrap().len());
         (self.capacity - free, self.capacity)
+    }
+    #[cfg(test)]
+    pub fn high_water(&self) -> usize {
+        self.high_water.load(std::sync::atomic::Ordering::Relaxed)
     }
     pub fn charge(n: u128, extra: u128, b: Budget) -> u128 {
         let n = n + (n * b.0 as u128).div_ceil(100);
@@ -77,11 +85,16 @@ impl<T> Stock<T> {
         T: Recycle,
     {
         let free = self.free.as_ref().expect("admitted storage");
-        let mut a = free
-            .lock()
-            .unwrap()
-            .pop()
-            .expect("reserved immutable version");
+        let mut a = {
+            let mut bin = free.lock().unwrap();
+            let a = bin.pop().expect("reserved immutable version");
+            #[cfg(test)]
+            self.high_water.fetch_max(
+                self.capacity - bin.len(),
+                std::sync::atomic::Ordering::Relaxed,
+            );
+            a
+        };
         write(Arc::get_mut(&mut a).expect("unissued slot"));
         Ref {
             value: Some(a),
@@ -232,6 +245,10 @@ impl<T: Clone + 'static, const N: usize> Pages<T, N> {
     #[cfg(test)]
     pub fn usage(&self) -> [(usize, usize); 2] {
         [self.leaves.usage(), self.branches.usage()]
+    }
+    #[cfg(test)]
+    pub fn high_water(&self) -> [usize; 2] {
+        [self.leaves.high_water(), self.branches.high_water()]
     }
     // Actual Vec backing in the free list. Deliberately omit issued leaves,
     // tree nodes, Vec/Arc headers and allocator overhead for a lower bound.

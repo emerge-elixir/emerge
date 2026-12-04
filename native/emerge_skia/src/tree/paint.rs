@@ -18,10 +18,12 @@ pub(super) use recording::member_credits;
 pub(super) use recording::{Local, Sites, Window, charge as recording_charge};
 mod clips;
 mod coverage;
+mod draw_demand;
 pub(super) mod fits;
 mod hit_coverage;
 mod hit_demand;
 use buffers::{Buffers, Packed};
+pub(super) use draw_demand::{DrawDemand, DrawTopology};
 pub(super) use hit_demand::{HitDemand, HitTopology};
 use std::sync::Arc;
 mod image;
@@ -337,6 +339,32 @@ pub(super) struct ProjectionSlot {
     pub(super) anchor_hidden: bool,
     drawing: Local,
 }
+// Disjoint inline fields of actual slot allocations, not whole mixed-purpose
+// structs or the marginal cost of enabling a callback. Omit sentinels. These
+// backing arrays survive installation and the first seal without shrinking.
+#[cfg(any(test, feature = "bench-diagnostics"))]
+impl Tree {
+    pub(super) fn listener_slots(&self) -> [(usize, usize); 4] {
+        let c = Composition::default();
+        let d = Local::default();
+        let hit = HitTopology::default().scratch_bound_bytes();
+        [
+            (
+                self.layers.parts.capacity(),
+                size_of_val(&c.hit)
+                    + size_of_val(&c.ports[1])
+                    + size_of_val(&c.own_epoch[1])
+                    + size_of_val(&c.posed[1])
+                    + c.reach.hit_bytes(),
+            ),
+            self.layers.scroll.hit_summary_slots(),
+            // counts = [commands, glyphs, hits]; even a drawing-only slot
+            // reserves its own and aggregate hit counters (zero on that side).
+            (self.layers.projected.capacity(), d.hit_counter_bytes()),
+            (self.elements.slots.capacity(), hit),
+        ]
+    }
+}
 impl Layers {
     fn saved(&self, k: Key, side: usize) -> Option<&Local> {
         if side == 0 {
@@ -406,12 +434,6 @@ impl PaintContext {
     }
 }
 impl Composition {
-    #[cfg(test)]
-    pub(super) fn hit_backing_per_slot(&self) -> usize {
-        // Independent, inline hit-only fields. Excludes draw fields, shared
-        // geometry, reach, and other contributions to the map slot.
-        size_of_val(&self.hit) + size_of_val(&self.ports[1]) + size_of_val(&self.own_epoch[1])
-    }
     // A split recording with only passive children needs no child-program
     // call on the hit side. Use the same condition when validating its shell.
     fn calls_children(&self, side: usize) -> bool {
@@ -899,6 +921,21 @@ impl Output {
     pub(super) fn hit_ledger(&self) -> HitLedger {
         self.local.ledger(self.hits.reservations())
     }
+    pub(in crate::tree) fn reserve_flat(
+        &mut self,
+        draw: [usize; 8],
+        hit: [usize; 4],
+        stack: usize,
+        index_keys: Option<usize>,
+    ) -> Result<(), String> {
+        pool::reserve(&mut self.stack, stack)?;
+        self.draw.reserve(draw, Budget(0))?;
+        self.hits.reserve(hit, Budget(0))?;
+        if let Some(keys) = index_keys {
+            self.index.reserve(keys)?;
+        }
+        Ok(())
+    }
     pub fn reserve_bands(
         &mut self,
         escapes: usize,
@@ -933,26 +970,41 @@ impl Output {
         }
         Ok(())
     }
+    pub(in crate::tree) fn requires_full_draw(&self) -> bool {
+        self.local.exhaustive_draw
+    }
     pub(in crate::tree) fn reserve_recordings(
         &mut self,
         sites: Sites,
         demand: HitDemand,
+        window: Option<DrawDemand>,
         b: Budget,
     ) -> Result<(), String> {
         let d = self.draw.build.capacities();
         let readers = self.draw.readers();
         let h = self.hits.build.capacities();
-        let total = recording_charge(sites, demand, d, h, readers, b)?;
-        self.local.reserve(sites, demand, d, h, readers, b)?;
-        self.local.nonmember_charge =
-            total - recording::member_credits(demand.members, readers, b) as usize;
+        let c = &mut self.local;
+        debug_assert!(!c.exhaustive_draw || window.is_none());
+        let need = window.unwrap_or_else(|| DrawDemand::full(sites, demand, d));
+        let drawing = c.funded_draw.grow(need, Budget(0));
+        let demand = HitDemand {
+            members: demand.members.max(c.funded_members),
+            ..demand
+        };
+        let total = recording_charge(sites, demand, drawing, d, h, readers, b)?;
+        c.reserve(sites, (demand, drawing), d, h, readers, b)?;
+        c.funded_draw = drawing;
+        c.exhaustive_draw |= window.is_none();
+        c.fixed_charge = total
+            - drawing.credits(readers, b) as usize
+            - recording::member_credits(demand.members, readers, b) as usize;
         self.fits.reserve_versions(sites.images, readers + 2, b)?;
         self.index.versions.reserve(d[4], d[5], readers + 2, b)
     }
     pub fn reserve_for(
         &mut self,
         owners: usize,
-        glyphs: usize,
+        flat_glyphs: Option<usize>,
         words: usize,
         extra_commands: usize,
         groups: usize,
@@ -964,9 +1016,11 @@ impl Output {
         }
         self.draw.reserve(
             [
-                2 * owners + 5 * words + extra_commands,
-                glyphs,
-                glyphs,
+                // The qualified unbanded root emits its fill, window call,
+                // and chrome (at most one thumb per axis). Its glyphs exist only in the local bank.
+                flat_glyphs.map_or(4, |_| 2 * owners + 5 * words + extra_commands),
+                flat_glyphs.unwrap_or(0),
+                flat_glyphs.unwrap_or(0),
                 0,
                 0,
                 0,
@@ -2117,7 +2171,11 @@ impl Scene {
     }
 }
 impl Tree {
-    pub(super) fn ensure_hit_aperture(&mut self, height: f32, scale: f32) -> Result<(), String> {
+    pub(super) fn ensure_recording_aperture(
+        &mut self,
+        height: f32,
+        scale: f32,
+    ) -> Result<(), String> {
         let Some(t) = self
             .root
             .map(|k| self.elements.slots[k].stats)
@@ -2128,33 +2186,49 @@ impl Tree {
         if self.layers.scroll.exhaustive() {
             return Ok(());
         }
-        let n = t.window_members(Some(height), scale);
+        let members = t.window_members(Some(height), scale);
         let c = &mut self.output.local;
-        if n <= c.member_capacity {
+        let draw = c.drawing.grow(
+            t.window_draw_demand(Some(height), scale)
+                .unwrap_or_default(),
+            Budget(0),
+        );
+        if members <= c.member_capacity && draw == c.drawing {
             return Ok(());
         }
         let readers = self.output.hits.readers();
         let b = self.budget;
-        let charge = |items| recording::member_credits(items, readers, b);
-        recording::checked_charge(c.nonmember_charge as u128 + charge(n))?;
-        if n > c.funded_members
+        let charge =
+            |m, d: DrawDemand| recording::member_credits(m, readers, b) + d.credits(readers, b);
+        let funded = c.funded_draw.grow(draw, Budget(0));
+        let n = c.funded_members.max(members);
+        let next = charge(n, funded);
+        recording::checked_charge(c.fixed_charge as u128 + next)?;
+        let delta = next - charge(c.funded_members, c.funded_draw);
+        if delta != 0
             && let Some(workspace) = &self.workspace
         {
-            let delta = usize::try_from(charge(n) - charge(c.funded_members))
-                .map_err(|_| storage::LIMIT)?;
-            if delta != 0 {
-                workspace.lock().map_err(|_| storage::LIMIT)?.grow(delta)?;
-            }
-            // Partial allocation failure may leave new backing. Keep the
-            // credit pinned; a retry must not pay for those pages twice.
-            c.funded_members = n;
+            workspace
+                .lock()
+                .map_err(|_| storage::LIMIT)?
+                .grow(usize::try_from(delta).map_err(|_| storage::LIMIT)?)?;
         }
-        c.grow_members(n, readers, b)
+        // A failed allocation may have grown part of a stock. Retain the
+        // grant across retry, but publish capacities only after provisioning.
+        c.funded_members = n;
+        c.funded_draw = funded;
+        if members > c.member_capacity {
+            c.grow_members(members, readers, b)?;
+        }
+        if draw != c.drawing {
+            c.grow_draw(draw, readers, b)?;
+        }
+        Ok(())
     }
     pub(crate) fn for_session(percent: u16) -> Self {
         let mut tree = Self::with_headroom(percent);
-        tree.output.draw = Buffers::new(5);
-        tree.output.hits = Buffers::new(5);
+        tree.output.draw = Buffers::new(SESSION_READERS);
+        tree.output.hits = Buffers::new(SESSION_READERS);
         tree
     }
     pub(crate) fn reclaim_frames(&mut self) {
@@ -2244,13 +2318,26 @@ impl Tree {
             None
         };
         o.install();
-        Some(Scene {
+        let scene = Scene {
             navigation,
             _workspace: self.workspace.clone(),
             viewport: self.layers.viewport,
             drawing: o.draw.current().clone(),
             hits: o.hit_frame(),
-        })
+        };
+        #[cfg(feature = "bench-diagnostics")]
+        if std::env::var_os("ROWS_LISTENER_LEDGER").is_some() {
+            let slots = self.listener_slots();
+            let bytes: usize = slots.iter().map(|(n, stride)| n * stride).sum();
+            eprintln!(
+                "sealed listener slots (composition, visibility, projected, layout mounts): {slots:?}"
+            );
+            eprintln!(
+                "listener_layout nodes={} bytes={bytes}",
+                self.elements.attached_count()
+            );
+        }
+        Some(scene)
     }
 }
 impl Raster {
@@ -2626,3 +2713,51 @@ mod gpu;
     any(feature = "opengl", feature = "vulkan")
 ))]
 pub(crate) use gpu::GeometryPainter;
+pub(super) fn flat_bytes<const FUNDED: bool>(
+    d: [usize; 8],
+    h: [usize; 4],
+    stack: usize,
+    readers: usize,
+) -> u128 {
+    use base_price::{array, hash};
+    let [cmd, ids, points, clips, styles, bytes, planes, guards] = d.map(|x| x as u128);
+    let [items, masks, inverses, ports] = h.map(|x| x as u128);
+    let bank = array::<FUNDED, (Scope, Command)>(cmd)
+        + array::<FUNDED, u16>(ids)
+        + array::<FUNDED, Point>(points)
+        + array::<FUNDED, (Rounded, Mask)>(clips)
+        + array::<FUNDED, (Rounded, Mask)>(masks)
+        + array::<FUNDED, styled::Material>(styles)
+        + array::<FUNDED, u8>(bytes)
+        + array::<FUNDED, Plane>(planes)
+        + array::<FUNDED, Plane>(inverses)
+        + array::<FUNDED, pose::ShadowGuard>(guards)
+        + array::<FUNDED, Hit>(items)
+        + hash::<FUNDED, Attachment, ScrollHit>(ports);
+    array::<FUNDED, (Key, Visit, Scope)>(stack as u128) + (1 + readers as u128) * bank
+}
+pub(super) fn auxiliary_bytes<const FUNDED: bool>(
+    keys: u128,
+    indexed: bool,
+    sites: Sites,
+    groups: u128,
+    stops: u128,
+    readers: usize,
+) -> u128 {
+    use base_price::{array, hash, secondary};
+    let ports = sites.ports as u128;
+    let nav = if stops == 0 {
+        0
+    } else {
+        array::<FUNDED, Stop>(stops)
+            + array::<FUNDED, navigation::Enclosure>(ports)
+            + array::<FUNDED, scroll::View>(ports)
+            + hash::<FUNDED, Attachment, usize>(stops)
+            + hash::<FUNDED, Attachment, usize>(ports)
+    };
+    u128::from(indexed)
+        * secondary::<FUNDED, (u64, u32, Option<pages::Ref<recording::Swatch>>)>(keys)
+        + bands::base_bytes::<FUNDED>(sites.escapes as u128, groups)
+        + fits::base_bytes::<FUNDED>(sites.images as u128)
+        + (1 + readers as u128) * nav
+}

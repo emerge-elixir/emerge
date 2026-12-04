@@ -79,7 +79,10 @@ impl Tree {
         b.rebase(self.root.map(|k| self.elements.slots[k].id));
         let l = &mut self.layers;
         let result = (|| {
-            if l.text_count != 0 {
+            // Live admission reserves two full glyph generations: the last measured
+            // runs plus every replacement. Scale changes neither glyph counts nor
+            // owners. Only detached layout uses the incremental peak proof.
+            if self.workspace.is_none() && l.text_count != 0 {
                 l.text
                     .ensure(l.bounds.context_peak(), l.owners, self.budget)?;
             }
@@ -417,9 +420,17 @@ impl Tree {
             paint::extra_clip_masks(d.clip_nearby, d.scrolls),
             self.budget,
         )?;
+        let drawing = (!self.layers.scroll.exhaustive() && !self.output.requires_full_draw())
+            .then(|| {
+                tree.window_draw_demand(
+                    (self.layers.viewport.height > 0.).then_some(self.layers.viewport.height),
+                    scale,
+                )
+            })
+            .flatten();
         self.output.reserve_for(
             d.live,
-            desired,
+            drawing.is_none().then_some(desired),
             words,
             d.materials
                 + markers
@@ -433,7 +444,8 @@ impl Tree {
             self.budget,
         )?;
         if d.scrolls != 0 {
-            self.output.reserve_recordings(sites, hits, self.budget)?;
+            self.output
+                .reserve_recordings(sites, hits, drawing, self.budget)?;
         }
         b.prepare_domains(
             &self.elements,

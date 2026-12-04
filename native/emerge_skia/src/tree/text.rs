@@ -318,3 +318,13 @@ impl TextMeasurer {
         (advance, m.descent - m.ascent, -m.ascent, m.descent)
     }
 }
+impl TextStore {
+    pub(super) fn base_bytes<const FUNDED: bool>(peak: u128, owners: u128) -> u128 {
+        use super::base_price::{array, pool, primary};
+        let blocks = owners + 1;
+        primary::<FUNDED, SharedRun>(blocks)
+            + array::<FUNDED, Option<SharedKey>>(2 * blocks)
+            + pool::<FUNDED, u8>(4 * peak, blocks)
+            + pool::<FUNDED, Glyph>(peak, blocks)
+    }
+}
