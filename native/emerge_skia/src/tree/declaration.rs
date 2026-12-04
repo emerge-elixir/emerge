@@ -294,6 +294,7 @@ impl Index<Key> for Attributes {
 #[derive(Default)]
 pub(super) struct Mounts {
     assigned: SlotMap<Key, Mount>,
+    pub(super) issued: usize,
     fixed: Option<SecondaryMap<Key, Mount>>,
 }
 impl Mounts {
@@ -326,7 +327,9 @@ impl Mounts {
         }
     }
     pub fn insert(&mut self, v: Mount) -> Key {
-        self.assigned.insert(v)
+        let k = self.assigned.insert(v);
+        self.issued = self.issued.max(self.assigned.len());
+        k
     }
     pub fn cache(&mut self, k: Key, v: Mount) {
         self.fixed.as_mut().expect("layout slots").insert(k, v);

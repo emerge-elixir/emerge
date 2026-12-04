@@ -207,6 +207,23 @@ impl Batch {
             b,
         )
     }
+    pub(super) fn framed_children(&self, e: &Elements) -> [Subtree; 2] {
+        let id = self.root.expect("frame root");
+        let ids = if let Some(span) = self.get(id).and_then(|s| s.order) {
+            self.orders
+                .get(span)
+                .children()
+                .try_into()
+                .expect("two children")
+        } else {
+            let kids: &[Key; 2] = e.children(e.ids[&id]).try_into().expect("two children");
+            kids.map(|k| e.slots[k].id)
+        };
+        ids.map(|id| {
+            self.get(id)
+                .map_or_else(|| e.slots[e.ids[&id]].stats, |s| s.stats)
+        })
+    }
     pub(super) fn root_stats(&self, e: &Elements) -> Subtree {
         self.root.map_or_else(Subtree::default, |id| {
             self.get(id)

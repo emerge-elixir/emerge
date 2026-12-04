@@ -1,6 +1,6 @@
 # Bound the recording cache, not the declared list
 
-**Proposal, not implemented.** An app should be able to declare all 20,000 Field Notes in the existing `column`. Keep their identities, layout, exact scroll range and keyed jumps. Make the expensive part proportional to what can be displayed or reused nearby. No list widget, row-height hint, pagination or scroll callback. This is a storage change on top of [visibility selection](scroll-paint-visibility.md) and [retained composition](retained-scroll-composition.md), not another layout engine.
+**Partially implemented.** The [first pilot](checkpoints/performance/measure-pool-pilot.md) discards departed drawings in large, simple root Columns; [window-based draw admission](checkpoints/performance/draw-bank-admission.md) now prices clipped row programs and pinned versions. Broader scopes and a warm-cache policy remain proposals. An app should be able to declare all 20,000 Field Notes in the existing `column`. Keep their identities, layout, exact scroll range and keyed jumps. Make the expensive part proportional to what can be displayed or reused nearby. No list widget, row-height hint, pagination or scroll callback. This is a storage change on top of [visibility selection](scroll-paint-visibility.md) and [retained composition](retained-scroll-composition.md), not another layout engine.
 
 ## Where the memory goes
 

@@ -1,0 +1,150 @@
+--- a/native/emerge_skia/src/lib.rs
++++ b/native/emerge_skia/src/lib.rs
+@@ -164,3 +164,6 @@
+     Ok(binary(env, &png))
+ }
+ rustler::init!("Elixir.EmergeSkia.Native");
++
++#[path = "../../../bench/support/workspace_meter.rs"]
++mod workspace_meter;
+--- a/native/emerge_skia/src/tree/layers.rs
++++ b/native/emerge_skia/src/tree/layers.rs
+@@ -522,7 +522,8 @@
+         for q in &mut self.jobs[..Project as usize] {
+             q.reserve(keys, capacity)?
+         }
+-        macro_rules! room {($($map:ident),+) => {$(self.$map.try_set_capacity(keys).map_err(pool::capacity_error)?;)+}}
++        crate::workspace_meter::mark("non-projection work queues");
++        macro_rules! room {($($map:ident),+) => {$(self.$map.try_set_capacity(keys).map_err(pool::capacity_error)?; crate::workspace_meter::mark(stringify!($map));)+}}
+         layer_maps!(room);
+         #[cfg(test)]
+         pool::reserve(&mut self.trace, (Project as usize + 1) * capacity)?;
+--- a/native/emerge_skia/src/tree/layers/projection.rs
++++ b/native/emerge_skia/src/tree/layers/projection.rs
+@@ -106,8 +106,10 @@
+                 .map_err(pool::capacity_error)?;
+         }
+         self.scroll.reserve(scrolls, keys)?;
++        crate::workspace_meter::mark("scroll index");
+         if scrolls != 0 {
+             self.jobs[Project as usize].reserve(keys, self.owners)?;
++            crate::workspace_meter::mark("project queue");
+             self.projected
+                 .try_set_capacity(keys)
+                 .map_err(pool::capacity_error)?;
+--- a/native/emerge_skia/src/tree/paint.rs
++++ b/native/emerge_skia/src/tree/paint.rs
+@@ -2360,6 +2360,22 @@
+             None
+         };
+         o.install();
++        let l = &self.layers;
++        eprintln!(
++            "sealed mounts {}, frames {}, runs {}, paint {}, compositions {}, projected entries {} ({} nonempty projections), paragraph hosts {}, material declarations {}",
++            self.elements.slots.len(),
++            l.frames.len(),
++            l.runs.len(),
++            l.paint.len(),
++            l.parts.len(),
++            l.projected.len(),
++            l.projected
++                .values()
++                .filter(|s| s.projection.is_some())
++                .count(),
++            l.paragraphs.hosts,
++            o.materials
++        );
+         let scene = Scene {
+             navigation,
+             _workspace: self.workspace.clone(),
+--- a/native/emerge_skia/src/tree/wire/batch.rs
++++ b/native/emerge_skia/src/tree/wire/batch.rs
+@@ -76,7 +76,9 @@
+         pool::reserve(&mut self.displaced, n)?;
+         pool::reserve(&mut self.victims, n)?;
+         pool::reserve(&mut self.undo, n)?;
++        crate::workspace_meter::mark("batch through undo");
+         self.domains.reserve(n)?;
++        crate::workspace_meter::mark("batch domains");
+         self.orders.keys.ensure(n, n, Budget(0))
+     }
+     pub(super) fn reset(&mut self) {
+--- a/native/emerge_skia/src/tree/wire/publisher.rs
++++ b/native/emerge_skia/src/tree/wire/publisher.rs
+@@ -323,6 +323,8 @@
+             );
+         }
+         let grant = quota.reserve(charge.checked_add(recording).ok_or(storage::LIMIT)?)?;
++        use crate::workspace_meter::{mark, start};
++        let _probe = start();
+         let mut t = Tree::for_session(0);
+         t.workspace = Some(Arc::new(std::sync::Mutex::new(grant)));
+         base_room.reserve(&mut t)?;
+@@ -330,7 +332,10 @@
+             t.output
+                 .reserve_recordings(sites, hits, self.window, Budget(0))?;
+         }
+-        Ok(Box::new(t))
++        mark("recording");
++        let boxed = Box::new(t);
++        mark("boxed workspace");
++        Ok(boxed)
+     }
+ }
+ #[derive(Clone, Copy, PartialEq, Eq)]
+--- a/native/emerge_skia/src/tree/wire/publisher/base.rs
++++ b/native/emerge_skia/src/tree/wire/publisher/base.rs
+@@ -78,41 +78,53 @@
+             escapes,
+             ..
+         } = sites;
++        use crate::workspace_meter::mark;
+         let e = &mut t.elements;
+         e.slots = Mounts::layout();
+         e.attrs.version = Some(Default::default());
+         e.slots.try_reserve(keys).map_err(pool::capacity_error)?;
++        mark("mounts and defaults");
+         e.ids
+             .try_reserve(self.id_capacity())
+             .map_err(pool::capacity_error)?;
+         pool::reserve(&mut e.touched, owners)?;
++        mark("IDs and touched");
+         t.layers.parts = if framed {
+             paint::Parts::framed()?
+         } else {
+             paint::Parts::new(compact_rows)
+         };
+         t.layers.parts.reserve(keys)?;
++        mark("composition slots");
+         t.layers.reserve(keys, owners)?;
+         t.layers.reserve_ranks(keys, mounts)?;
++        mark("layers");
+         t.layers.text.ensure(glyph_peak, owners, Budget(0))?;
++        mark("text");
+         t.output.reserve_flat(
+             flat.draw,
+             flat.hit,
+             flat.stack,
+             flat.indexed.then_some(keys),
+         )?;
++        mark("flat builder and index");
+         t.layers.reserve_projection(ports, keys, complex_hits)?;
++        mark("projection");
+         t.output.reserve_bands(escapes, groups, Budget(0))?;
+         t.output.reserve_navigation(stops, ports, Budget(0))?;
++        mark("flat auxiliary");
+         if !framed {
+             t.layers
+                 .paragraphs
+                 .reserve(keys, owners, words, Budget(0))?;
+         }
++        mark("paragraphs");
+         e.images.reserve(keys, images, Budget(0))?;
+         t.output.fits.reserve(images, Budget(0))?;
++        mark("images and fits");
+         let mut batch = Batch::default();
+         batch.reserve_display(owners)?;
++        mark("batch");
+         t.wire.patch = Some(batch);
+         Ok(())
+     }

@@ -1,6 +1,6 @@
 # Reserve Rust hit storage by what can be emitted
 
-**Status: contributor-based admission and packed scroll windows implemented; the [installed lower bound](checkpoints/performance/clickable-rows-memory.md#installed-listener-budget-fail) already exceeds the combined memory target.** Keep the current matcher and identities. First stop reserving flat entries for passive owners. Then separate a scrollport's stationary frame from the hit programs for its content. Do not change drawing, reconciliation, public list construction, quotas, reader counts or headroom.
+**Status: contributor-based admission and packed scroll windows implemented; the [combined handoff floor](checkpoints/performance/clickable-rows-memory.md#focus-packing-and-fitting-rule-edits) is now below 20 MiB but does not establish a pass.** Keep the current matcher and identities. First stop reserving flat entries for passive owners. Then separate a scrollport's stationary frame from the hit programs for its content. Do not change drawing, reconciliation, public list construction, quotas, reader counts or headroom.
 
 ## Implemented: size the hit cache from the scroll window
 

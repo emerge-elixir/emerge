@@ -228,6 +228,7 @@ impl LayoutContext {
 
 #[derive(Default)]
 pub(super) struct Layers {
+    pub(super) frame_port: Option<Subtree>,
     jobs: [WorkSet; Project as usize + 1],
     // Later layout ranks share a single membership/link table. Each dirty
     // occurrence has one entry, irrespective of the number of dirty phases.

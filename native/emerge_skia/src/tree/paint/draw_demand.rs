@@ -1,11 +1,13 @@
-//! Per-generation drawing banks. Only a clipped Row of ordinary leaves has
-//! a certified vertical ink envelope here. Everything else keeps full pricing.
+//! Per-generation drawing banks. Certified clipped row orders can evict
+//! off-screen drawings. Everything else keeps full pricing.
 use super::*;
 
 const LEAF: u8 = 1;
 const ROW: u8 = 2;
 const COLUMN: u8 = 4;
 const OTHER: u8 = 8;
+mod framed;
+pub(in crate::tree) use framed::{HEADER_GLYPHS, HEADER_NODES};
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::tree) struct DrawTopology {
     glyphs: u32,
@@ -13,9 +15,11 @@ pub(in crate::tree) struct DrawTopology {
     max_nodes: u32,
     children: u8,
     kind: u8,
+    flow: framed::Flow,
 }
 impl DrawTopology {
     pub(in crate::tree) fn child(&mut self, c: Subtree) {
+        self.flow.child(c.draw.flow);
         self.children |= c.draw.kind;
         self.glyphs = self.glyphs.saturating_add(c.draw.glyphs);
         self.max_glyphs = self.max_glyphs.max(c.draw.glyphs);
@@ -32,7 +36,9 @@ impl DrawTopology {
             && a.rotation == rotation::Rotation::default()
             && !a.clip_nearby
             && a.layout_scale.is_none()
-            && a.offset == [0.; 2]
+            && a.offset == [0.; 2];
+        self.flow.owner(shape, a, plain);
+        let plain = plain
             && a.sizing.padding == [0.; 4]
             && a.align[1].unwrap_or_default() == Alignment::Start;
         self.kind = match shape {

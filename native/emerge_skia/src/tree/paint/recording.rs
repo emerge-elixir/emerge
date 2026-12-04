@@ -574,14 +574,16 @@ impl Cache {
         let stable = l.paint[port];
         let banded = !l.parts.at(host).independent_children()
             || (host != port && l.parts.at(host).facts().coupled);
-        let packed = e.slots[port].parent.is_none() && e.slots[port].stats.packed_hit_window();
+        let stats = l.frame_port.unwrap_or(e.slots[port].stats);
+        let packed =
+            (l.frame_port.is_some() || e.slots[port].parent.is_none()) && stats.packed_hit_window();
         if packed && !l.hit_locals.is_empty() {
             l.hit_locals.clear();
         }
         // Keep cheap whole orders for return-scroll reuse. This threshold
         // only selects an eviction policy; it is NOT a frame capacity bound.
         const WHOLE_ORDER_BYTES: usize = 4 << 20;
-        let stats = e.slots[port].stats;
+
         let costly = stats.count.saturating_mul(size_of::<Local>()) > WHOLE_ORDER_BYTES;
         let window_draw = (costly || stats.prices_draw_window())
             && packed
@@ -620,9 +622,7 @@ impl Cache {
         let cover = !banded && overlap && selection::allows_coverage(e, l, port, w.shift);
         let stamp = (l.parts.at(host).sides(), sequence, cover);
         let interval = if packed {
-            e.slots[port]
-                .stats
-                .member_interval(l, kids, w.clip, w.shift[1], stable.scale)
+            stats.member_interval(l, kids, w.clip, w.shift[1], stable.scale)
         } else {
             0..0
         };

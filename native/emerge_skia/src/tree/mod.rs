@@ -684,9 +684,6 @@ impl Tree {
         {
             return Err("invalid layout viewport or scale".into());
         }
-        // Recheck the installed declaration, not just the writer snapshot. A
-        // resize may race commit, or occur without any edit at all.
-        self.ensure_recording_aperture(height, scale)?;
         if self.output.fits.has_drafts()
             && (!self.elements.touched.is_empty()
                 || self.layers.prepared_scale != scale
@@ -698,6 +695,9 @@ impl Tree {
         if self.layers.prepared_scale != scale {
             self.prepare_display(scale)?;
         }
+        // A resize can race commit. Natural row bounds must use the active
+        // display's strikes, not the metrics admitted by an earlier writer.
+        self.ensure_recording_aperture(height, scale)?;
         self.layers
             .invalidate_changes(&mut self.elements, self.root, &mut self.output);
         self.layers

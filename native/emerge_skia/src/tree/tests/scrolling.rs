@@ -1,3 +1,4 @@
+pub(in crate::tree::tests) mod framed;
 use super::nearby::mounted;
 use super::*;
 use std::time::{Duration, Instant};

@@ -23,7 +23,7 @@ pub(super) mod fits;
 mod hit_coverage;
 mod hit_demand;
 use buffers::{Buffers, Packed};
-pub(super) use draw_demand::{DrawDemand, DrawTopology};
+pub(super) use draw_demand::{DrawDemand, DrawTopology, HEADER_GLYPHS, HEADER_NODES};
 #[cfg(test)]
 pub(super) use hit_demand::ROW_HIT_READS;
 pub(super) use hit_demand::{HitDemand, HitTopology};
@@ -491,7 +491,7 @@ pub(super) fn compose(l: &mut Layers, e: &Elements, k: Key, requested: Outputs) 
         if (side == 0 && requested == Outputs::Hit) || (side == 1 && requested == Outputs::Draw) {
             continue;
         }
-        if side == 1 && row_mode && e.slots[k].parent.is_some() {
+        if side == 1 && row_mode && ctx.content.is_some() {
             // No child hit revision or comparison cache. An invalidated row
             // dirties the port once through the existing deduplicating queue.
             *changed = e.slots[k].shape == Shape::Row;
@@ -703,7 +703,7 @@ pub(super) fn compose(l: &mut Layers, e: &Elements, k: Key, requested: Outputs) 
     if next.coupled != old.coupled || next.port_subtree != old.port_subtree {
         delta = [true; 2];
     }
-    parts.insert(k, next, e.slots[k].parent.is_none());
+    parts.insert(k, next, ctx.content.is_none());
     if ctx.content.is_some() {
         l.scroll.refit(e, k, parts, old.facts(), next.facts());
     }
@@ -2205,13 +2205,26 @@ impl Tree {
         height: f32,
         scale: f32,
     ) -> Result<(), String> {
-        let Some(t) = self
-            .root
-            .map(|k| self.elements.slots[k].stats)
-            .filter(|t| t.bounded_hit_column())
-        else {
+        let Some(root) = self.root else { return Ok(()) };
+        let mut t = self.elements.slots[root].stats;
+        if self.layers.parts.is_framed() {
+            let kids: &[Key; 2] = self
+                .elements
+                .children(root)
+                .try_into()
+                .expect("funded frame");
+            t = t
+                .framed_port(
+                    kids.map(|k| self.elements.slots[k].stats),
+                    self.layers.text.strikes.line_heights(),
+                    scale,
+                )
+                .ok_or(storage::LIMIT)?;
+            self.layers.frame_port = Some(t);
+        }
+        if !t.bounded_hit_column() {
             return Ok(());
-        };
+        }
         if self.layers.scroll.exhaustive() {
             return Ok(());
         }

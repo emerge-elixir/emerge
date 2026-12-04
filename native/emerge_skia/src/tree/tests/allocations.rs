@@ -214,6 +214,27 @@ fn long_scroll_window(c: &Counter) {
     assert_eq!(r.tree.encode(), before);
 }
 fn pruned_draw_window(c: &Counter) {
+    let mut framed = Tree::for_session(0);
+    Publisher::new(0)
+        .apply_at(&scrolling::framed::fixture(512), 1., Some(176.))
+        .unwrap()
+        .install(&mut framed);
+    assert!(framed.layers.parts.is_framed());
+    c.zero(
+        "responsive header, variable row heights and five disjoint scroll readers",
+        || {
+            let pins: [paint::Scene; 5] = std::array::from_fn(|i| {
+                if i != 0 {
+                    scrolling::recordings::move_to(&mut framed, 5, 3200. * i as f64, i as u64);
+                }
+                framed.refresh(320., 176., 1.).unwrap();
+                framed.seal().unwrap()
+            });
+            for p in &pins {
+                assert_eq!(p.hits.listener_at(p.viewport, 8., 8.).unwrap().id, 3);
+            }
+        },
+    );
     // No strikes to create: the first real display-scale walk must fit the
     // live domain-only scratch without allocating edit stacks or a hash table.
     let mut boxes = Tree::for_session(0);

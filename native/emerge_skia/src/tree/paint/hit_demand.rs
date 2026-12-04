@@ -97,8 +97,12 @@ impl Subtree {
     pub(in crate::tree) fn bounded_hit_column(self) -> bool {
         self.packed_hit_window() && self.hit.column && self.hit.smallest > 0
     }
+    pub(super) fn set_pitch_bounds(&mut self, min: u16, max: u16) {
+        self.hit.smallest = min;
+        self.hit.largest = max;
+    }
     pub(super) fn pitches(self, scale: f32) -> Option<(f64, f64, f64)> {
-        if !self.bounded_hit_column() || scale < f32::EPSILON {
+        if !self.bounded_hit_column() || self.hit.largest == 0 || scale < f32::EPSILON {
             return None;
         }
         let device = |h: u16| f64::from(scale::pixels(h.into(), scale));
@@ -120,6 +124,9 @@ impl Subtree {
         shift: f32,
         scale: f32,
     ) -> std::ops::Range<usize> {
+        if self.hit.largest == 0 {
+            return 0..kids.len();
+        }
         if l.parts.compact() {
             // Fixed authored heights and monotone settled starts. Even when
             // cursor precision spoils the pitch-based *capacity* proof, an

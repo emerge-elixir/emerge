@@ -61,6 +61,7 @@ struct Capacity {
     // Qualified host and no accepted scroll callbacks whose echo queue
     // could survive a workspace replacement. This can change without growth.
     fixed_window: bool,
+    framed: bool,
     // None retains whole-order recordings. Switching policies replaces the
     // workspace: an older scene can still own the previous grant and pages.
     window: Option<paint::DrawDemand>,
@@ -70,14 +71,20 @@ impl Capacity {
         t: Totals,
         keys: usize,
         tree: Subtree,
+        framed: Option<Subtree>,
         height: Option<f32>,
         scale: f32,
     ) -> Result<Self> {
         let sites = paint::Sites::new(t.nodes, t.scrolls, t.images, tree.escapes);
-        let hits = paint::HitDemand::new(tree, sites, t.words, false, height, scale);
-        let window = tree.window_draw_demand(height, scale);
+        let port = framed.unwrap_or(tree);
+        let mut hits = paint::HitDemand::new(port, sites, t.words, false, height, scale);
+        if framed.is_some() {
+            hits.flat += paint::HEADER_NODES;
+        }
+        let window = port.window_draw_demand(height, scale);
         Ok(Self {
             key_slots: keys,
+            framed: framed.is_some() && window.is_some(),
             fixed_window: cfg!(all(
                 target_arch = "x86_64",
                 target_os = "linux",
@@ -122,6 +129,7 @@ impl Capacity {
             .window
             .map(|d| self.window.unwrap_or_default().grow(d, b));
         (need.key_slots > self.key_slots
+            || need.framed != self.framed
             || need.fixed_window != self.fixed_window
             || drawing != self.window
             || need
@@ -132,6 +140,7 @@ impl Capacity {
         .then(|| Self {
             key_slots: self.key_slots.max(need.key_slots),
             fixed_window: need.fixed_window,
+            framed: need.framed,
             dimensions: std::array::from_fn(|i| {
                 if need.dimensions[i] > self.dimensions[i] {
                     b.capacity(need.dimensions[i])
@@ -236,24 +245,41 @@ impl Capacity {
             poses + 2 * scrolls,
             scrolls,
         ];
-        let flat_room = FlatRoom::new(
+        let mut flat_room = FlatRoom::new(
             draw,
             hit,
             owners + words.min(owners) + groups + 3 * mounts + scrolls + markers,
             self.window.is_some(),
             materials != 0 || clip_nearby != 0,
         );
+        if self.framed {
+            flat_room.draw[..3].copy_from_slice(&[
+                4 + 4 * paint::HEADER_NODES,
+                paint::HEADER_GLYPHS,
+                paint::HEADER_GLYPHS,
+            ]);
+        }
         // Only promote the audited fixed base: one ordinary port and no
         // variable callback history (including any inherited from an old tree).
         // Dimensions retain their maximum; first feature use replaces the grant.
         let typed = self.fixed_window
             && [
-                words, images, materials, bytes, groups, poses, escapes, mounts, stops, instances,
+                words,
+                images,
+                materials,
+                bytes,
+                groups,
+                poses,
+                escapes,
+                mounts,
+                if self.framed { 0 } else { stops },
+                instances,
                 ordinals,
             ]
             .into_iter()
             .all(|n| n == 0);
         let base_room = BaseRoom {
+            framed: self.framed,
             turnover: typed,
             compact_rows: self.window.is_some(),
             keys,
@@ -517,20 +543,37 @@ impl Publisher {
         // A refused/cancelled growth can leave spare allocation on the writer.
         // If no new keys will be issued, the accepted extent is still a proof
         // for every attachment in this edit (including sparse survivors).
+        let mut strikes = self.strikes.clone();
+        b.prepare_domains(e, &mut strikes, scale, t.scales)?;
+        b.commit_strikes(&mut strikes);
+        let framed = tree
+            .framed_candidate()
+            .then(|| b.framed_children(e))
+            .and_then(|kids| tree.framed_port(kids, strikes.line_heights(), scale));
+        // SlotMap 1.1 consumes its free list before appending. The largest
+        // ever occupied length (including cancelled inserts) bounds every
+        // possible old index. Do not copy its allocator doubling into each
+        // layout map on disjoint list replacement.
         let keys = if new == 0 {
             self.capacity.key_slots
+        } else if framed.is_some() {
+            let needed = e.slots.issued.max(overlap);
+            if needed > self.capacity.key_slots {
+                needed.max(self.budget.capacity(t.nodes))
+            } else {
+                self.capacity.key_slots
+            }
         } else {
             e.slots.capacity()
         };
-        let demand = Capacity::for_tree(t, keys, tree, height, scale)?;
+        let demand = Capacity::for_tree(t, keys, tree, framed, height, scale)?;
         let growth = self.capacity.grow(demand, self.budget);
         let workspace = growth
             .map(|c| c.provision(&self.storage.workspace))
             .transpose()?;
-        let mut strikes = self.strikes.clone();
-        b.prepare_domains(e, &mut strikes, scale, t.scales)?;
-        b.commit_strikes(&mut strikes);
         const RECORD: usize = size_of::<Record>() + 32;
+        // Keep document admission conservative: include logical raw bytes
+        // even when a short payload fits inside Block.
         const BLOCK: usize = size_of::<Block>() + 48;
         let order_size = |edges: Edges<'_, u64>| {
             size_of::<Order>() + 64 + size_of_val(edges.keys) + edges.tags.len()
@@ -984,6 +1027,10 @@ impl Publication {
             });
         }
         self.changes.iter().copied().for_each(bind);
+        if t.layers.parts.is_framed() {
+            let port = e.children(self.root.expect("funded frame"))[1];
+            t.layers.parts.rebind_frame(e, port);
+        }
         // A display resize may have rebased the prior turn to a different
         // scale. Restore this version's proofs before preparing another epoch.
         if !rebuild && t.layers.prepared_scale != self.scale {

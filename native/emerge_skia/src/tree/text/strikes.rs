@@ -24,8 +24,12 @@ pub(in crate::tree) struct Strikes {
     entries: HashMap<StrikeKey, (std::sync::Arc<Strike>, usize)>,
     warm: Vec<StrikeKey>,
     bytes: usize,
+    line_heights: [f32; 2],
 }
 impl Strikes {
+    pub(in crate::tree) fn line_heights(&self) -> [f32; 2] {
+        self.line_heights
+    }
     fn bytes(s: &Strike) -> usize {
         s.widths.capacity() * size_of::<f32>() + s.bounds.capacity() * size_of::<skia_safe::Rect>()
     }
@@ -86,6 +90,9 @@ impl Strikes {
         result
     }
     pub(in crate::tree) fn commit(&mut self, deltas: &[StrikeDelta]) {
+        if deltas.is_empty() {
+            return;
+        }
         // Claim before releasing: moving the last reader or swapping two
         // families cannot evict a strike another text is about to acquire.
         for key in deltas.iter().filter_map(|&(_, new)| new) {
@@ -111,6 +118,14 @@ impl Strikes {
                 self.warm.push(key);
             }
         }
+        // Rebase once per changed strike set, never per row, scroll, or
+        // fitting content edit with unchanged inherited font inputs.
+        self.line_heights = self
+            .entries
+            .values()
+            .filter(|(_, refs)| *refs != 0)
+            .map(|(strike, _)| strike.descent - strike.ascent)
+            .fold([f32::INFINITY, 0.], |[lo, hi], h| [lo.min(h), hi.max(h)]);
     }
     pub(super) fn get(&self, key: StrikeKey) -> &Strike {
         &self.entries[&key].0

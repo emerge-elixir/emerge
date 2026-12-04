@@ -71,11 +71,30 @@ impl Composition {
         }
     }
 }
+enum Shell {
+    Port(Option<(Key, HitPart)>),
+    Frame(std::collections::HashMap<Key, HitPart>),
+}
+impl Shell {
+    fn get(&self, k: Key) -> HitPart {
+        match self {
+            Self::Port(p) => p.filter(|p| p.0 == k).map(|p| p.1),
+            Self::Frame(m) => m.get(&k).copied(),
+        }
+        .unwrap_or_default()
+    }
+    fn get_mut(&mut self, k: Key) -> Option<&mut HitPart> {
+        match self {
+            Self::Port(p) => p.as_mut().filter(|p| p.0 == k).map(|p| &mut p.1),
+            Self::Frame(m) => m.get_mut(&k),
+        }
+    }
+}
 enum Slots {
     General(SecondaryMap<Key, Composition>),
     Rows {
         slots: SecondaryMap<Key, DrawPart>,
-        shell: Option<(Key, HitPart)>,
+        shell: Shell,
     },
 }
 pub(in crate::tree) struct Parts(Slots);
@@ -89,10 +108,51 @@ impl Parts {
         if compact {
             Self(Slots::Rows {
                 slots: Default::default(),
-                shell: None,
+                shell: Shell::Port(None),
             })
         } else {
             Self::default()
+        }
+    }
+    pub(in crate::tree) fn is_framed(&self) -> bool {
+        matches!(
+            &self.0,
+            Slots::Rows {
+                shell: Shell::Frame(_),
+                ..
+            }
+        )
+    }
+    pub(in crate::tree) fn framed() -> Result<Self, String> {
+        let mut m = std::collections::HashMap::new();
+        m.try_reserve(2 * (HEADER_NODES + 1))
+            .map_err(pool::capacity_error)?;
+        Ok(Self(Slots::Rows {
+            slots: Default::default(),
+            shell: Shell::Frame(m),
+        }))
+    }
+    pub(in crate::tree) fn frame_bytes<const FUNDED: bool>() -> u128 {
+        base_price::hash::<FUNDED, Key, HitPart>(2 * (HEADER_NODES + 1) as u128)
+    }
+    // Eviction handles removes. A kept key can also move from the stationary
+    // header into a content row. Drop that stale shell before the next pack.
+    pub(in crate::tree) fn rebind_frame(&mut self, e: &Elements, port: Key) {
+        if let Slots::Rows {
+            shell: Shell::Frame(m),
+            ..
+        } = &mut self.0
+        {
+            m.retain(|&k, _| {
+                let mut parent = e.slots[k].parent;
+                while let Some(p) = parent {
+                    if p == port {
+                        return false;
+                    }
+                    parent = e.slots[p].parent;
+                }
+                true
+            });
         }
     }
     pub(in crate::tree) fn compact(&self) -> bool {
@@ -121,7 +181,7 @@ impl Parts {
                         k,
                         Composition {
                             drawing,
-                            pointer: shell.filter(|v| v.0 == k).map(|v| v.1).unwrap_or_default(),
+                            pointer: shell.get(k),
                         },
                     );
                 }
@@ -135,7 +195,7 @@ impl Parts {
         match &self.0 {
             Slots::Rows { slots, shell } => slots.get(k).map(|&drawing| Composition {
                 drawing,
-                pointer: shell.filter(|v| v.0 == k).map(|v| v.1).unwrap_or_default(),
+                pointer: shell.get(k),
             }),
             Slots::General(m) => m.get(k).copied(),
         }
@@ -144,12 +204,17 @@ impl Parts {
     pub(in crate::tree) fn at(&self, k: Key) -> Composition {
         self.get(k).expect("composed child")
     }
-    pub(super) fn insert(&mut self, k: Key, p: Composition, root: bool) {
+    pub(super) fn insert(&mut self, k: Key, p: Composition, stationary: bool) {
         match &mut self.0 {
             Slots::Rows { slots, shell } => {
                 slots.insert(k, p.drawing);
-                if root {
-                    *shell = Some((k, p.pointer));
+                if stationary {
+                    match shell {
+                        Shell::Port(p0) => *p0 = Some((k, p.pointer)),
+                        Shell::Frame(m) => {
+                            m.insert(k, p.pointer);
+                        }
+                    }
                 }
             }
             Slots::General(m) => {
@@ -167,7 +232,7 @@ impl Parts {
         match &mut self.0 {
             Slots::General(m) => m.get_mut(k).map(|p| p.side_mut(s)),
             Slots::Rows { slots, .. } if s == 0 => slots.get_mut(k).map(|p| &mut p.side),
-            Slots::Rows { shell, .. } => shell.as_mut().filter(|v| v.0 == k).map(|v| &mut v.1.side),
+            Slots::Rows { shell, .. } => shell.get_mut(k).map(|p| &mut p.side),
         }
     }
     pub(in crate::tree) fn reattach(&mut self, k: Key) {
@@ -190,8 +255,12 @@ impl Parts {
         match &mut self.0 {
             Slots::Rows { slots, shell } => {
                 slots.remove(k);
-                if shell.is_some_and(|p| p.0 == k) {
-                    *shell = None;
+                match shell {
+                    Shell::Port(p) if p.is_some_and(|v| v.0 == k) => *p = None,
+                    Shell::Frame(m) => {
+                        m.remove(&k);
+                    }
+                    _ => (),
                 }
             }
             Slots::General(m) => {
@@ -204,6 +273,10 @@ impl Parts {
         (
             match &self.0 {
                 Slots::General(m) => m.capacity(),
+                Slots::Rows {
+                    shell: Shell::Frame(m),
+                    ..
+                } => m.capacity(),
                 Slots::Rows { .. } => 1,
             },
             size_of::<HitPart>(),

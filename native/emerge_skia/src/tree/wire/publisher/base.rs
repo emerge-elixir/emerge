@@ -37,6 +37,7 @@ impl FlatRoom {
 // All extents here have already spent the writer's headroom. Provision a
 // fresh workspace; replacements have their own grant, never a borrowed bank.
 pub(super) struct BaseRoom {
+    pub framed: bool,
     pub turnover: bool,
     pub compact_rows: bool,
     pub keys: usize,
@@ -57,6 +58,7 @@ impl BaseRoom {
     }
     pub fn reserve(&self, t: &mut Tree) -> Result<()> {
         let Self {
+            framed,
             turnover: _,
             compact_rows,
             keys,
@@ -84,7 +86,11 @@ impl BaseRoom {
             .try_reserve(self.id_capacity())
             .map_err(pool::capacity_error)?;
         pool::reserve(&mut e.touched, owners)?;
-        t.layers.parts = paint::Parts::new(compact_rows);
+        t.layers.parts = if framed {
+            paint::Parts::framed()?
+        } else {
+            paint::Parts::new(compact_rows)
+        };
         t.layers.parts.reserve(keys)?;
         t.layers.reserve(keys, owners)?;
         t.layers.reserve_ranks(keys, mounts)?;
@@ -98,9 +104,11 @@ impl BaseRoom {
         t.layers.reserve_projection(ports, keys, complex_hits)?;
         t.output.reserve_bands(escapes, groups, Budget(0))?;
         t.output.reserve_navigation(stops, ports, Budget(0))?;
-        t.layers
-            .paragraphs
-            .reserve(keys, owners, words, Budget(0))?;
+        if !framed {
+            t.layers
+                .paragraphs
+                .reserve(keys, owners, words, Budget(0))?;
+        }
         e.images.reserve(keys, images, Budget(0))?;
         t.output.fits.reserve(images, Budget(0))?;
         let mut batch = Batch::default();
@@ -140,6 +148,7 @@ impl BaseRoom {
             (
                 "layout layers",
                 Layers::base_bytes::<FUNDED>(keys, owners, mounts)
+                    + u128::from(self.framed) * paint::Parts::frame_bytes::<FUNDED>()
                     + if self.compact_rows {
                         secondary::<FUNDED, paint::DrawPart>(keys)
                     } else {
@@ -171,7 +180,8 @@ impl BaseRoom {
             ),
             (
                 "paragraphs",
-                paragraph::Paragraphs::base_bytes::<FUNDED>(keys, owners, words),
+                u128::from(!self.framed)
+                    * paragraph::Paragraphs::base_bytes::<FUNDED>(keys, owners, words),
             ),
             (
                 "image subscriptions",
@@ -207,6 +217,7 @@ mod tests {
     #[test]
     fn sparse_key_growth_does_not_inflate_text_batch_or_frame_banks() {
         let mut room = BaseRoom {
+            framed: false,
             turnover: true,
             compact_rows: false,
             keys: 1024,
