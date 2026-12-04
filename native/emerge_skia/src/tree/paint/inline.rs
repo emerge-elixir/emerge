@@ -101,14 +101,14 @@ impl Output {
         scope: Scope,
         branch: Branch,
     ) -> bool {
-        let park = l.parts[k].ports[side].exports;
+        let park = l.parts.at(k).side(side).port.exports;
         for &owner in l.scroll.children_rev(e, k) {
             #[cfg(test)]
             {
                 self.packed_children[side] += 1;
             }
             if e.float_side(owner).is_some() {
-                if park && l.parts[owner].ports[side].exports {
+                if park && l.parts.at(owner).side(side).port.exports {
                     self.stack
                         .push((owner, Visit::ReleaseFloat(bands::Chain::default()), scope));
                 }
@@ -148,7 +148,7 @@ impl Output {
         let Some(id) = planes.branch(scope.plane, scope.mask, a, ctx, side == 1) else {
             return;
         };
-        let port = l.parts[owner].ports[side];
+        let port = l.parts.at(owner).side(side).port;
         let inner = a.decor.rounded_inner(ctx.frame, ctx.scale);
         if port.exports {
             if branch

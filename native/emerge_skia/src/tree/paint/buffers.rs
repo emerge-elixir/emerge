@@ -49,6 +49,17 @@ impl<T: Packed<N>, const N: usize> Buffers<T, N> {
             }))
             .collect()
     }
+    #[cfg(any(test, feature = "bench-diagnostics"))]
+    pub fn backing_floor(&self, bytes: impl Fn(&T) -> usize) -> usize {
+        std::iter::once(&self.build)
+            .chain(
+                self.slots
+                    .iter()
+                    .flat_map(|s| std::iter::once(s.value.as_ref()).chain(s.growth.iter())),
+            )
+            .map(bytes)
+            .sum()
+    }
     pub fn readers(&self) -> usize {
         self.slots.len()
     }

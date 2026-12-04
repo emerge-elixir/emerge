@@ -72,6 +72,8 @@ fn hit_reservation_packed_windows_pin_members_not_previously_visited_rows() {
     for live in [false, true] {
         let (mut t, mut p) = setup(live);
         apply(&mut t, &mut p, &document(256, true, true, true));
+        assert!(t.layers.parts.compact());
+        assert_eq!(t.listener_slots()[0].0, 1); // only the port shell
         let cold = t.output.hit_ledger();
         assert!(cold.flat.iter().all(|v| v[0] == 8));
         assert_eq!(cold.compiler[0], 4);
@@ -83,12 +85,17 @@ fn hit_reservation_packed_windows_pin_members_not_previously_visited_rows() {
         t.refresh(320., 176., 1.).unwrap();
         let mut pins = Vec::new();
         for (i, row) in [0, 41, 131, 197, 245].into_iter().enumerate() {
+            paint::ROW_HIT_READS.set(0);
             if i != 0 {
                 recordings::move_to(&mut t, 1, 32. * row as f64 + 1.25, i as u64);
                 t.refresh(320., 176., 1.).unwrap();
             }
             let frame = t.seal().unwrap();
             assert_eq!(at(&frame, 5., 5.), 2 + 3 * row);
+            if i != 0 {
+                // Two binary searches plus two passes over the aperture.
+                assert!((1..=2 * 10 + 2 * 7).contains(&paint::ROW_HIT_READS.get()));
+            }
             assert_eq!(t.output.hit_ledger().flat, cold.flat);
             if live {
                 pins.push(frame);
@@ -127,6 +134,8 @@ fn hit_reservation_packed_windows_pin_members_not_previously_visited_rows() {
         t.refresh(320., 176., 1.).unwrap();
         assert_eq!(at(&t.seal().unwrap(), 5., 5.), 768);
         assert!(t.output.hit_ledger().headers.0 > 0);
+        assert!(!t.layers.parts.compact());
+        assert!(t.listener_slots()[0].0 >= t.elements.attached_count());
     }
 }
 
@@ -314,9 +323,9 @@ fn installed_listener_budget_lower_bound() {
         .chain(&writer)
         .map(|(n, stride)| n * stride)
         .sum();
-    let floor = inline + slots * stride + idle;
+    let floor = inline + slots * stride + t.output.listener_banks().into_iter().sum::<usize>();
     eprintln!(
-        "listener slots (composition, visibility, projected, layout mounts, writer mounts, writer edits): {layout:?} {writer:?}"
+        "listener slots (composition, visibility, projected, layout mounts, writer mounts, writer edits, current records): {layout:?} {writer:?}"
     );
     eprintln!(
         "hit cache: {occupied} occupied / {slots} reserved x {stride} bytes; idle member leaf payload: {idle} bytes; Rust listener backing >= {floor} bytes (gate < {BUDGET})"
@@ -357,6 +366,33 @@ fn profile_retained_measurements() {
         start.elapsed() - accepted
     );
     t.layers.profile_measurements();
+    if std::env::var_os("ROWS_HIT_EDITS").is_some() {
+        let n = t.elements.children(t.root.unwrap()).len();
+        let end = (32 * n - 176) as f64;
+        let edits = [0, 1].map(|on| set(2, 1, block(&[px(1, 320.), px(2, 32.), vec![40, on]])));
+        let samples: Vec<_> = (0..100)
+            .map(|i| {
+                let start = std::time::Instant::now();
+                apply(&mut t, &mut p, &edits[i % 2]);
+                t.refresh(320., 176., 1.).unwrap();
+                drop(t.seal().unwrap());
+                let edit = start.elapsed();
+                let start = std::time::Instant::now();
+                recordings::move_to(&mut t, 1, if i % 2 == 0 { end } else { 0. }, i as u64 + 1);
+                t.refresh(320., 176., 1.).unwrap();
+                drop(t.seal().unwrap());
+                (edit, start.elapsed())
+            })
+            .collect();
+        for (name, mut times) in [
+            ("sparse", samples.iter().map(|x| x.0).collect::<Vec<_>>()),
+            ("jump", samples.iter().map(|x| x.1).collect()),
+        ] {
+            times.sort_unstable();
+            eprintln!("{name} p50/p95 {:?} {:?}", times[49], times[94]);
+        }
+        assert_eq!(at(&first, 5., 5.), 2);
+    }
     if std::env::var_os("ROWS_SWEEP").is_some() {
         let n = t.elements.children(t.root.unwrap()).len();
         let end = n * 32 - 176;
@@ -617,6 +653,7 @@ fn a_warmed_exhaustive_order_is_not_repriced_as_an_empty_window() {
         apply(&mut t, &mut p, &row(32.));
         // Live published a new, empty workspace; detached kept its paid capacity.
         assert_eq!(t.output.draw_headers().1, if live { bounded } else { full });
+        assert_eq!(t.layers.parts.compact(), live);
         t.refresh(320., 176., 1.).unwrap();
         recordings::move_to(&mut t, 1, 0., 4);
         t.refresh(320., 176., 1.).unwrap();
@@ -665,6 +702,37 @@ fn first_scroll_callback_requires_a_funded_replacement_even_at_the_same_extent()
     // Refusal must not poison future fitting submissions with callback history.
     w.apply(&root(0), 1.).unwrap().install(&mut t);
     assert_eq!(tight.workspace.bytes().0, typed);
+}
+
+#[test]
+fn listener_handoff_counts_only_allocated_workspaces() {
+    let mut writer = Publisher::new(80);
+    let mut t = Tree::for_session(0);
+    writer
+        .apply(&document(256, true, true, true), 1.)
+        .unwrap()
+        .install(&mut t);
+    t.refresh(320., 176., 1.).unwrap();
+    let pin = t.seal().unwrap();
+    let slots = |t: &Tree| {
+        t.listener_slots()
+            .iter()
+            .map(|(n, stride)| n * stride)
+            .sum::<usize>()
+    };
+    let installed = slots(&t);
+    let fitting = writer.apply(&set(3, 5, text("LABEL")), 1.).unwrap();
+    assert_eq!(fitting.listener_handoff(&t), [installed, 0]);
+    fitting.install(&mut t);
+    // Force compiler growth without changing a single callback. Compare the
+    // observed reserve-before-install capacity to the actual destination.
+    let growth = writer.apply(&set(3, 5, text(&"x".repeat(64))), 1.).unwrap();
+    let [old, new] = growth.listener_handoff(&t);
+    assert_eq!(old, installed);
+    assert!(new > 0);
+    growth.install(&mut t);
+    assert_eq!(slots(&t), new);
+    assert_eq!(at(&pin, 5., 5.), 2);
 }
 
 #[test]
@@ -746,5 +814,98 @@ fn first_material_or_paragraph_leaves_the_fixed_base_before_install() {
         assert_eq!(tight.workspace.bytes().0, cap);
         assert_eq!(t.encode(), full);
         assert_eq!(at(&old, 5., 5.), 2);
+    }
+}
+
+#[test]
+fn port_owned_hits_follow_inkless_rows_not_the_draw_selection() {
+    // Large enough to qualify but no text, background or other row ink.
+    let rows = 512;
+    let full = document(rows, false, true, true);
+    let attrs = |id, w, click| set(id, 1, block(&[px(1, w), px(2, 32.), vec![40, click]]));
+    let last = 2 + 3 * (rows - 1);
+    for live in [false, true] {
+        let (mut t, mut p) = setup(live);
+        let mut oracle = Tree::default();
+        oracle.layers.scroll.exhaustive = true;
+        oracle.upload(&full).unwrap();
+        apply(&mut t, &mut p, &full);
+        assert!(t.layers.parts.compact());
+        assert!(!oracle.layers.parts.compact());
+        let compare = |t: &mut Tree, oracle: &mut Tree| {
+            for tree in [&mut *t, &mut *oracle] {
+                tree.refresh(320., 176., 1.).unwrap();
+            }
+            let a = t.seal().unwrap();
+            let b = oracle.seal().unwrap();
+            for x in [0., 5., 79., 80., 81., 319.] {
+                for y in [0., 0.25, 5., 31.75, 32., 32.25, 171., 176.] {
+                    let point = |s: &paint::Scene| {
+                        s.hits
+                            .listener_at(s.viewport, x, y)
+                            .map(|p| (p.id, p.local))
+                    };
+                    assert_eq!(point(&a), point(&b), "at {x},{y}");
+                }
+            }
+            assert_eq!(a.rasterize().unwrap(), b.rasterize().unwrap());
+            a
+        };
+        let first = compare(&mut t, &mut oracle);
+        let first_hit = first.hits.listener_at(first.viewport, 5., 5.).unwrap();
+        assert_eq!(first_hit.id, 2);
+        let pin = live.then_some(first);
+        for edit in [attrs(2, 320., 0), attrs(last, 80., 1)] {
+            apply(&mut t, &mut p, &edit);
+            oracle.patch(&edit).unwrap();
+            let installed = compare(&mut t, &mut oracle);
+            if let Some(first) = &pin {
+                assert!(std::sync::Arc::ptr_eq(&installed.drawing, &first.drawing));
+            }
+            assert!(
+                installed
+                    .hits
+                    .listener_at(installed.viewport, 5., 5.)
+                    .is_none()
+            );
+        }
+        for (i, pos) in [1., 0.00001, 0.].into_iter().enumerate() {
+            for tree in [&mut t, &mut oracle] {
+                assert!(set_input(tree, 1, [0., pos], i as u64 + 1, None));
+            }
+            let frame = compare(&mut t, &mut oracle);
+            if i == 0 {
+                assert_eq!(at(&frame, 5., 171.), last);
+            }
+        }
+        // Same visible ordinal and rectangle, fresh attachment and address.
+        let fresh = last + 100;
+        let ids = std::iter::once(fresh)
+            .chain((1..rows).map(|i| 2 + 3 * i))
+            .collect::<Vec<_>>();
+        let replacement = patch(
+            1,
+            1,
+            &[
+                edges(1, 3, &ids),
+                node(
+                    fresh,
+                    1,
+                    block(&[px(1, 320.), px(2, 32.), vec![40, 1]]),
+                    &[],
+                ),
+            ],
+        );
+        apply(&mut t, &mut p, &replacement);
+        oracle.patch(&replacement).unwrap();
+        let frame = compare(&mut t, &mut oracle);
+        assert_eq!(at(&frame, 5., 5.), fresh);
+        assert!(frame.hits.captured(first_hit.key, 40.5, 50.).is_none());
+        if let Some(first) = pin {
+            assert_eq!(
+                first.hits.captured(first_hit.key, 40.5, 50.).unwrap().local,
+                [40.5, 50.]
+            );
+        }
     }
 }

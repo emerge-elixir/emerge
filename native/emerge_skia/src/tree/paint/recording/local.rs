@@ -230,7 +230,7 @@ impl Local {
     }
     pub(in crate::tree::paint) fn valid(&self, e: &Elements, l: &Layers, k: Key, s: usize) -> bool {
         self.key == Some(Attachment(k, e.slots[k].attachment))
-            && self.stamp == l.parts[k].ports[s].revision
+            && self.stamp == l.parts.at(k).side(s).port.revision
             && self.span == span_input(e, l, k)
     }
     pub(in crate::tree::paint) fn placed_bounds(&self) -> skia_safe::Rect {
@@ -478,14 +478,14 @@ impl Cache {
         row: &mut Local,
         geometry: &mut Option<Outputs>,
     ) {
-        let p = l.parts[k];
+        let p = l.parts.at(k);
         let key = Attachment(k, e.slots[k].attachment);
         let f = l.paint[k].frame;
         let own = Some((
             if split {
-                p.own_epoch[s]
+                p.side(s).own_epoch
             } else {
-                p.ports[s].revision
+                p.side(s).port.revision
             },
             split,
         ));
@@ -532,7 +532,7 @@ impl Cache {
             }
         }
         row.key = Some(key);
-        row.stamp = p.ports[s].revision;
+        row.stamp = p.side(s).port.revision;
         row.span = span;
         row.origin = [origin.x, origin.y];
         row.floats = l.paragraphs.has_floats(k);
@@ -549,7 +549,7 @@ impl Cache {
     ) {
         self.work.push((root, missing, false));
         while let Some((k, requested, leave)) = self.work.pop() {
-            let p = l.parts[k];
+            let p = l.parts.at(k);
             let kids = e.children(k);
             // Only the immediate host can lend the bitmap its media mask.
             let grouped = span_input(e, l, k).is_some()

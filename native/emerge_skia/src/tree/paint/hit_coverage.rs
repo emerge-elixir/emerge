@@ -98,7 +98,7 @@ impl Remaining {
         false
     }
     pub fn omit(&mut self, e: &Elements, l: &Layers, k: Key, covered: &mut Covered) -> bool {
-        let p = &l.parts[k];
+        let p = &l.parts.at(k);
         let ctx = &l.paint[k];
         // One ordinary site, no child pass or separate chrome. Unknown
         // geometry never contributes cover. All candidates share the same
@@ -109,11 +109,13 @@ impl Remaining {
             || ctx.scrollport
             || e.attrs[k].posed()
             || e.slots[k].shape == Shape::Paragraph
-            || p.ports[1].children != 0
+            || p.side(1).port.children != 0
         {
             return false;
         }
-        let Some(site) = p.hit else { return false };
+        let Some(site) = p.pointer.site else {
+            return false;
+        };
         if !self.hidden(site.rect, e.attrs[k].decor.radius == [0.; 4]) {
             return false;
         }

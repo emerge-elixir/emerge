@@ -226,7 +226,12 @@ fn retained_hit_storage_strides() {
         size_of::<Composition>(),
         size_of::<ProjectionSlot>(),
     ];
-    eprintln!("Hit, optional compose site, Composition, ProjectionSlot (bytes): {sizes:?}");
+    eprintln!(
+        "Hit, optional compose site, general Composition, ProjectionSlot (bytes): {sizes:?}; draw-only composition {} B",
+        size_of::<DrawPart>()
+    );
+    assert!(size_of::<DrawPart>() < size_of::<Composition>());
+    assert!(size_of::<Composition>() <= 344); // no larger general fallback
     for (actual, old) in sizes.into_iter().zip([96, 96, 400, 840]) {
         assert!(actual < old);
     }

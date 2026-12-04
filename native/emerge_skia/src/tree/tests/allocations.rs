@@ -237,6 +237,7 @@ fn pruned_draw_window(c: &Counter) {
 
     let (mut live, _) = scrolling::hit_storage::sparse_live_rows(1024);
     assert!(live.output.draw_demand().records < 64);
+    assert!(live.layers.parts.compact());
     c.zero(
         "first pooled measure and disjoint COW draw windows with an old reader",
         || {

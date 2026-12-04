@@ -250,6 +250,12 @@ impl<T: Clone + 'static, const N: usize> Pages<T, N> {
     pub fn high_water(&self) -> [usize; 2] {
         [self.leaves.high_water(), self.branches.high_water()]
     }
+    #[cfg(any(test, feature = "bench-diagnostics"))]
+    pub fn payload_floor(&self) -> usize {
+        // Every issued or idle leaf owns one Vec provisioned for >= N.
+        self.leaves.capacity * (size_of::<Vec<T>>() + N * size_of::<T>())
+            + self.branches.capacity * size_of::<Fork<T>>()
+    }
     // Actual Vec backing in the free list. Deliberately omit issued leaves,
     // tree nodes, Vec/Arc headers and allocator overhead for a lower bound.
     #[cfg(test)]

@@ -34,12 +34,12 @@ impl Coverage {
         projected: Option<&Projected>,
     ) -> bool {
         let a = &e.attrs[k];
-        let p = &l.parts[k];
+        let p = &l.parts.at(k);
         let paint = p.paint_at(projected);
         if a.posed()
             || a.opacity.is_some()
             || e.slots[k].stats.mounts != 0
-            || p.ports[0].children != 0
+            || p.side(0).port.children != 0
             || e.slots[k].shape == Shape::Paragraph
             || l.paint[k].bars
             || p.art

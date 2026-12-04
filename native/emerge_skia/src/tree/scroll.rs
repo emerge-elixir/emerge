@@ -6,7 +6,7 @@ use std::{
     collections::VecDeque,
     time::{Duration, Instant},
 };
-pub(super) use visibility::{BandPart, Facts, Query, Reach, delegated, order_port};
+pub(super) use visibility::{BandPart, Extent, Facts, Query, Reach, delegated, order_port};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Proposal {

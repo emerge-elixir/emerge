@@ -2,6 +2,10 @@
 //! paths fold the same proof; layout rechecks it on the consuming display.
 use super::*;
 
+// Count both seek probes and candidate inspections, not just emitted leaves.
+#[cfg(test)]
+std::thread_local! { pub(in crate::tree) static ROW_HIT_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 // Each count is bounded by the validated wire node count (<= 1M).
 pub(in crate::tree) struct HitTopology {
@@ -21,7 +25,7 @@ pub(in crate::tree) struct HitTopology {
 }
 impl HitTopology {
     #[cfg(any(test, feature = "bench-diagnostics"))]
-    pub(in crate::tree) fn scratch_bound_bytes(&self) -> usize {
+    fn scratch_bound_bytes(&self) -> usize {
         // Only used to bound hit compiler scratch. Omit row pitches and all
         // topology predicates shared with windowed drawing admission.
         size_of_val(&self.largest_child)
@@ -80,6 +84,18 @@ impl HitTopology {
     }
 }
 impl Subtree {
+    // These two counters summarize actions.focusable() (focus/blur/press)
+    // for navigation and its admission. Even a click-only mount reserves
+    // both fields. Do not charge the surrounding shared topology to input.
+    #[cfg(any(test, feature = "bench-diagnostics"))]
+    pub(in crate::tree) fn listener_summary_bytes(&self) -> usize {
+        self.hit.scratch_bound_bytes()
+            + size_of_val(&self.child_stops)
+            + size_of_val(&self.tab_stops)
+    }
+    pub(super) fn has_row_targets(self) -> bool {
+        self.hit.descendants != 0
+    }
     pub(in crate::tree) fn bounded_hit_column(self) -> bool {
         self.packed_hit_window() && self.hit.column && self.hit.smallest > 0
     }
@@ -106,7 +122,25 @@ impl Subtree {
         shift: f32,
         scale: f32,
     ) -> std::ops::Range<usize> {
-        self.aperture_interval(l, kids, clip, shift, scale, 0.)
+        if l.parts.compact() {
+            // Fixed authored heights and monotone settled starts. Even when
+            // cursor precision spoils the pitch-based *capacity* proof, an
+            // upper bound on one row's bottom is monotone in its start.
+            if clip.width <= 0. || clip.height <= 0. {
+                return 0..0;
+            }
+            let height = scale::pixels(self.hit.largest.into(), scale);
+            let start = |k: Key| {
+                #[cfg(test)]
+                ROW_HIT_READS.set(ROW_HIT_READS.get() + 1);
+                l.paint[k].frame.y + shift
+            };
+            let first = kids.partition_point(|&k| start(k) + height <= clip.y);
+            let end = kids.partition_point(|&k| start(k) < clip.y + clip.height);
+            first..end.max(first)
+        } else {
+            self.aperture_interval(l, kids, clip, shift, scale, 0.)
+        }
     }
     pub(super) fn aperture_interval(
         self,

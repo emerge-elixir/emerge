@@ -310,9 +310,7 @@ impl Layers {
                 if !e.children(k).is_empty() {
                     self.reattached_container(k, e);
                 }
-                if let Some(part) = self.parts.get_mut(k) {
-                    part.reattach();
-                }
+                self.parts.reattach(k);
                 for p in [
                     Pass::Context,
                     Pass::Flow,
@@ -330,9 +328,7 @@ impl Layers {
                 }
                 // Ordinary fit is site-independent. The new constraints and origin
                 // can still differ even when width and scale are unchanged.
-                if let Some(part) = self.parts.get_mut(k) {
-                    part.reattach();
-                }
+                self.parts.reattach(k);
                 for p in [Pass::Context, Pass::Flow, Pass::Place, Pass::PaintContext] {
                     self.enqueue(p, k, e);
                 }

@@ -252,6 +252,7 @@ impl Capacity {
             .all(|n| n == 0);
         let base_room = BaseRoom {
             turnover: typed,
+            compact_rows: self.window.is_some(),
             keys,
             sites,
             glyph_peak: 2 * glyphs,
@@ -811,16 +812,19 @@ impl Publisher {
         if std::env::var_os("ROWS_LISTENER_LEDGER").is_some() {
             let slots = self.listener_slots();
             let bytes: usize = slots.iter().map(|(n, stride)| n * stride).sum();
-            eprintln!("committed listener slots (writer mounts, writer edits): {slots:?}");
+            eprintln!(
+                "committed listener slots (writer mounts, writer edits, current immutable records): {slots:?}"
+            );
             eprintln!("listener_writer nodes={} bytes={bytes}", self.totals.nodes);
         }
     }
     #[cfg(any(test, feature = "bench-diagnostics"))]
-    pub(in crate::tree) fn listener_slots(&self) -> [(usize, usize); 2] {
-        let stride = paint::HitTopology::default().scratch_bound_bytes();
+    pub(in crate::tree) fn listener_slots(&self) -> [(usize, usize); 3] {
+        let stride = Subtree::default().listener_summary_bytes();
         [
             (self.elements.slots.capacity(), stride),
             (self.batch.entries.capacity(), stride),
+            (self.totals.nodes, stride),
         ]
     }
     #[cfg(test)]
@@ -850,7 +854,27 @@ impl Publisher {
     }
 }
 impl Publication {
+    #[cfg(any(test, feature = "bench-diagnostics"))]
+    pub(in crate::tree) fn listener_handoff(&self, installed: &Tree) -> [usize; 2] {
+        // Sample before inheriting or dropping any arrays. A scene pin or a
+        // second handle to a grant is not a second set of layout slots.
+        let bytes = |tree: &Tree| {
+            tree.listener_slots()
+                .iter()
+                .map(|(n, stride)| n * stride)
+                .sum()
+        };
+        [bytes(installed), self.workspace.as_deref().map_or(0, bytes)]
+    }
     pub fn install(self, t: &mut Tree) {
+        #[cfg(feature = "bench-diagnostics")]
+        if t.root.is_some() && std::env::var_os("ROWS_LISTENER_LEDGER").is_some() {
+            let [old, new] = self.listener_handoff(t);
+            eprintln!(
+                "listener_handoff nodes={} old={old} new={new}",
+                self.totals.nodes
+            );
+        }
         let rebuild = self.workspace.is_some();
         if let Some(mut workspace) = self.workspace {
             workspace

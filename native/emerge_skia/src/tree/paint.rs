@@ -24,6 +24,8 @@ mod hit_coverage;
 mod hit_demand;
 use buffers::{Buffers, Packed};
 pub(super) use draw_demand::{DrawDemand, DrawTopology};
+#[cfg(test)]
+pub(super) use hit_demand::ROW_HIT_READS;
 pub(super) use hit_demand::{HitDemand, HitTopology};
 use std::sync::Arc;
 mod image;
@@ -307,27 +309,8 @@ impl OwnPaint {
         self.decorated || self.fill.is_some() || self.text.is_some()
     }
 }
-#[derive(Clone, Copy, Default)]
-pub(super) struct Composition {
-    reach: scroll::Reach,
-    paint: OwnPaint,
-    art: bool,
-    hit: Option<HitSite>,
-    rounded: bool,
-    bars: [bool; 2],
-    posed: [bool; 2],
-    opacity: Option<u8>,
-    coupled: bool,
-    independent_children: bool,
-    pub(super) separate_body: bool,
-    pub(super) own_epoch: [u64; 2],
-    media_subtree: bool,
-    port_subtree: bool,
-    pub(super) binding_child: Option<Key>,
-    pub(super) binding_sibling: Option<Key>,
-    defer_clips: bool,
-    ports: [Port; 2],
-}
+mod composition;
+pub(super) use composition::{Composition, DrawPart, Parts};
 #[derive(Clone, Copy)]
 pub(super) struct Projected {
     pub ctx: PaintContext,
@@ -345,18 +328,10 @@ pub(super) struct ProjectionSlot {
 #[cfg(any(test, feature = "bench-diagnostics"))]
 impl Tree {
     pub(super) fn listener_slots(&self) -> [(usize, usize); 4] {
-        let c = Composition::default();
         let d = Local::default();
-        let hit = HitTopology::default().scratch_bound_bytes();
+        let hit = Subtree::default().listener_summary_bytes();
         [
-            (
-                self.layers.parts.capacity(),
-                size_of_val(&c.hit)
-                    + size_of_val(&c.ports[1])
-                    + size_of_val(&c.own_epoch[1])
-                    + size_of_val(&c.posed[1])
-                    + c.reach.hit_bytes(),
-            ),
+            self.layers.parts.hit_room(),
             self.layers.scroll.hit_summary_slots(),
             // counts = [commands, glyphs, hits]; even a drawing-only slot
             // reserves its own and aggregate hit counters (zero on that side).
@@ -381,12 +356,13 @@ impl Layers {
         if outputs.includes(0)
             && let Some(slot) = self.projected.get_mut(k)
         {
-            slot.drawing.retire(p.own_epoch[0], p.calls_children(0));
+            slot.drawing
+                .retire(p.side(0).own_epoch, p.calls_children(0));
         }
         if outputs.includes(1)
             && let Some(r) = self.hit_locals.get_mut(k)
         {
-            r.retire(p.own_epoch[1], p.calls_children(1));
+            r.retire(p.side(1).own_epoch, p.calls_children(1));
         }
     }
     pub(super) fn absorb_local(&mut self, k: Key, outputs: Outputs) {
@@ -437,23 +413,23 @@ impl Composition {
     // A split recording with only passive children needs no child-program
     // call on the hit side. Use the same condition when validating its shell.
     fn calls_children(&self, side: usize) -> bool {
-        let port = self.ports[side];
+        let port = self.side(side).port;
         port.nonempty && (side == 0 || port.children != 0)
     }
     pub(super) fn sides(self) -> [u64; 2] {
-        self.ports.map(|p| p.revision)
+        std::array::from_fn(|s| self.side(s).port.revision)
     }
     pub(super) fn anchors(self) -> bool {
-        self.ports.iter().any(|p| p.boundary)
+        self.side(0).port.boundary || self.side(1).port.boundary
     }
     pub(super) fn independent_children(self) -> bool {
         self.independent_children
     }
     pub(super) fn facts(self) -> scroll::Facts {
         scroll::Facts {
-            reach: self.reach,
-            active: self.ports.map(|p| p.nonempty),
-            exports: self.ports.map(|p| p.exports),
+            reach: self.reach(),
+            active: std::array::from_fn(|s| self.side(s).port.nonempty),
+            exports: std::array::from_fn(|s| self.side(s).port.exports),
             coupled: self.coupled,
             media: self.media_subtree,
             ports: self.port_subtree,
@@ -462,9 +438,9 @@ impl Composition {
                 && !self.paint.decorated
                 && self.paint.text.is_none()
                 && !self.art
-                && self.ports[0].children == 0
+                && self.side(0).port.children == 0
                 && self.opacity.is_none()
-                && !self.posed[0],
+                && !self.side(0).posed,
         }
     }
     fn paint_at(&self, projected: Option<&Projected>) -> OwnPaint {
@@ -474,7 +450,7 @@ impl Composition {
     /// An evicted generation can have contributed to the old stream; a cold
     /// attachment has not composed yet. Treat either as potentially visible.
     pub(super) fn mount_order_change(
-        parts: &SecondaryMap<Key, Self>,
+        parts: &Parts,
         host: Key,
         old: Edges<'_, Key>,
         new: Edges<'_, Key>,
@@ -484,22 +460,18 @@ impl Composition {
         let changed = |side: usize| {
             let reordered = |escapes| {
                 let contributes = |&(s, k): &(Slot, Key)| {
-                    s.escapes() == escapes && parts.get(k).is_none_or(|p| p.ports[side].nonempty)
+                    s.escapes() == escapes
+                        && parts.get(k).is_none_or(|p| p.side(side).port.nonempty)
                 };
                 !old.nearby()
                     .filter(contributes)
                     .eq(new.nearby().filter(contributes))
             };
-            (moved_boundary && parts.get(host).is_none_or(|p| p.ports[side].exports))
+            (moved_boundary && parts.get(host).is_none_or(|p| p.side(side).port.exports))
                 || reordered(true)
                 || reordered(false)
         };
         Outputs::changed(changed(0), changed(1))
-    }
-    pub(super) fn reattach(&mut self) {
-        for p in &mut self.ports {
-            p.seen_at_parent = None;
-        }
     }
 }
 // Each child has one parent. Comparing (ordinal among nonempty children, value
@@ -509,13 +481,20 @@ pub(super) fn compose(l: &mut Layers, e: &Elements, k: Key, requested: Outputs) 
     let ctx = &l.paint[k];
     let run = l.runs.get(k);
     let parts = &mut l.parts;
+    let row_mode = parts.compact();
     let indexed = l.scroll.facts(e, k, parts);
-    let old = parts.get(k).copied().unwrap_or_default();
+    let old = parts.get(k).unwrap_or_default();
     let mut next = old;
     let mut delta = [false; 2];
     let a = &e.attrs[k];
     for (side, changed) in delta.iter_mut().enumerate() {
         if (side == 0 && requested == Outputs::Hit) || (side == 1 && requested == Outputs::Draw) {
+            continue;
+        }
+        if side == 1 && row_mode && e.slots[k].parent.is_some() {
+            // No child hit revision or comparison cache. An invalidated row
+            // dirties the port once through the existing deduplicating queue.
+            *changed = e.slots[k].shape == Shape::Row;
             continue;
         }
         let own = if side == 0 {
@@ -543,26 +522,23 @@ pub(super) fn compose(l: &mut Layers, e: &Elements, k: Key, requested: Outputs) 
             image || unprojected || paint.nonempty()
         } else {
             let hit = ctx.hit(e, k);
-            let rounded = a.decor.radius != [0.; 4];
-            *changed = hit != next.hit
-                || rounded
-                || next.rounded
-                || (a.actions.any() && e.slots[k].shape == Shape::Image);
-            next.rounded = rounded;
-            next.hit = hit;
+            *changed =
+                hit != next.pointer.site || (a.actions.any() && e.slots[k].shape == Shape::Image);
+            next.pointer.site = hit;
             let unprojected = ctx.content.is_some()
                 && hit.is_none()
                 && (a.actions.any() || e.slots[k].slot.is_some_and(Slot::escapes));
             *changed |= unprojected;
             hit.is_some() || unprojected
         };
-        *changed |= ctx.bars || next.bars[side];
-        next.bars[side] = ctx.bars;
+        let scoped = ctx.bars || (side == 1 && a.decor.radius != [0.; 4]);
+        *changed |= scoped || next.side(side).scoped;
+        next.side_mut(side).scoped = scoped;
         let own = own || ctx.bars;
         // A transform on an undecorated, listener-free ancestor still changes
         // its children's prepared commands and hit coordinates.
-        *changed |= a.posed() || next.posed[side];
-        next.posed[side] = a.posed();
+        *changed |= a.posed() || next.side(side).posed;
+        next.side_mut(side).posed = a.posed();
         // Ordinals are local to the visit phase. Moving an escape past a behind
         // changes the wire but neither order, even when both contribute.
         let mut counts = [0usize; 3];
@@ -571,7 +547,11 @@ pub(super) fn compose(l: &mut Layers, e: &Elements, k: Key, requested: Outputs) 
         if let Some(facts) = indexed {
             // A changed child already sent its precise side up the workset. The
             // range root summarizes ordinary contributors, including hidden ones.
-            counts[0] = usize::from(facts.active[side]);
+            counts[0] = usize::from(if row_mode && side == 1 {
+                e.slots[k].stats.has_row_targets()
+            } else {
+                facts.active[side]
+            });
             exports = facts.exports[side];
             *changed = true;
         }
@@ -592,7 +572,7 @@ pub(super) fn compose(l: &mut Layers, e: &Elements, k: Key, requested: Outputs) 
         {
             let escapes = role.is_some_and(Slot::escapes);
             boundary |= escapes;
-            let port = &mut parts[c].ports[side];
+            let port = &mut parts.side_mut(c, side).unwrap().port;
             if port.nonempty {
                 exports |= escapes || port.exports;
                 let count = &mut counts[match role {
@@ -610,7 +590,7 @@ pub(super) fn compose(l: &mut Layers, e: &Elements, k: Key, requested: Outputs) 
         // nonempty ordinary child frame. Only scheduled readers reach here.
         let inline = e.slots[k].shape == Shape::Paragraph;
         *changed |= inline;
-        let port = &mut next.ports[side];
+        let port = &mut next.side_mut(side).port;
         let count = counts.into_iter().sum();
         *changed |=
             port.children != count || (boundary != port.boundary && (exports || port.exports));
@@ -632,7 +612,7 @@ pub(super) fn compose(l: &mut Layers, e: &Elements, k: Key, requested: Outputs) 
             || {
                 e.children(k)
                     .iter()
-                    .map(|&c| parts[c].reach)
+                    .map(|&c| parts.at(c).reach())
                     .fold(scroll::Reach::default(), scroll::Reach::union)
             },
             |s| s.reach,
@@ -641,40 +621,48 @@ pub(super) fn compose(l: &mut Layers, e: &Elements, k: Key, requested: Outputs) 
             .nearby(k)
             .map(|(slot, c)| {
                 if slot.escapes() {
-                    scroll::Reach::anchor(ctx.frame, parts[c].ports.map(|p| p.nonempty))
+                    scroll::Reach::anchor(
+                        ctx.frame,
+                        std::array::from_fn(|s| parts.at(c).side(s).port.nonempty),
+                    )
                 } else {
-                    parts[c].reach
+                    parts.at(c).reach()
                 }
             })
             .fold(scroll::Reach::default(), scroll::Reach::union);
         let overhang = run
             .filter(|_| e.inline_host(k).is_some())
             .map_or(0., |&run| l.text.inline_overhang(run));
-        next.reach = scroll::Reach::compose(e, k, *ctx, overhang, ordinary, mounts);
+        let reach = scroll::Reach::compose(e, k, *ctx, overhang, ordinary, mounts);
+        next.drawing.side.reach = reach.ink;
+        next.shadow = reach.shadow;
+        if !row_mode {
+            next.pointer.side.reach = reach.hit;
+        }
         for (side, changed) in delta.iter_mut().enumerate() {
-            if !*changed && next.reach.side_changed(old.reach, side) {
-                next.ports[side].revision += 1;
+            if !*changed && next.reach().side_changed(old.reach(), side) {
+                next.side_mut(side).port.revision += 1;
                 *changed = true;
             }
         }
     }
     if ctx.content.is_some() || ctx.scrollport {
         let children_coupled = indexed.map_or_else(
-            || e.children(k).iter().any(|c| parts[*c].coupled),
+            || e.children(k).iter().any(|c| parts.at(*c).coupled),
             |f| f.coupled,
         );
         next.independent_children = !children_coupled;
         next.separate_body = !ctx.scrollport
             && indexed.map_or_else(
-                || e.children(k).iter().all(|&c| parts[c].separate_body),
+                || e.children(k).iter().all(|&c| parts.at(c).separate_body),
                 |f| !f.ports,
             )
             && !e
                 .nearby(k)
-                .any(|(s, c)| s == Slot::Behind && !parts[c].separate_body);
+                .any(|(s, c)| s == Slot::Behind && !parts.at(c).separate_body);
         next.media_subtree = a.has_art()
             || indexed.map_or_else(
-                || e.children(k).iter().any(|c| parts[*c].media_subtree),
+                || e.children(k).iter().any(|c| parts.at(*c).media_subtree),
                 |f| f.media,
             );
         // A rounded ancestor clips primitives inside a local opacity group,
@@ -682,14 +670,14 @@ pub(super) fn compose(l: &mut Layers, e: &Elements, k: Key, requested: Outputs) 
         next.defer_clips = a.opacity.is_some()
             || a.decor.shadows.len != 0
             || indexed.map_or_else(
-                || e.children(k).iter().any(|&c| parts[c].defer_clips),
+                || e.children(k).iter().any(|&c| parts.at(c).defer_clips),
                 |f| f.defer_clips,
             )
-            || e.nearby(k).any(|(_, c)| parts[c].defer_clips);
+            || e.nearby(k).any(|(_, c)| parts.at(c).defer_clips);
         next.coupled = children_coupled
             || ctx.scrollport
             || e.slots[k].stats.escapes != 0
-            || e.nearby(k).any(|(_, c)| parts[c].coupled);
+            || e.nearby(k).any(|(_, c)| parts.at(c).coupled);
         next.port_subtree = ctx.scrollport || indexed.is_some_and(|f| f.ports);
         next.binding_child = None;
         let ordinary = if indexed.is_none() {
@@ -698,7 +686,7 @@ pub(super) fn compose(l: &mut Layers, e: &Elements, k: Key, requested: Outputs) 
             &[]
         };
         for c in ordinary.iter().copied().chain(e.nearby(k).map(|(_, c)| c)) {
-            let child = &mut parts[c];
+            let child = parts.drawing_mut(c);
             next.port_subtree |= child.port_subtree;
             // Once this edge escapes, only another port can gate its rows.
             if child.port_subtree || (child.coupled && !e.slots[c].slot.is_some_and(Slot::escapes))
@@ -715,7 +703,7 @@ pub(super) fn compose(l: &mut Layers, e: &Elements, k: Key, requested: Outputs) 
     if next.coupled != old.coupled || next.port_subtree != old.port_subtree {
         delta = [true; 2];
     }
-    parts.insert(k, next);
+    parts.insert(k, next, e.slots[k].parent.is_none());
     if ctx.content.is_some() {
         l.scroll.refit(e, k, parts, old.facts(), next.facts());
     }
@@ -1102,7 +1090,13 @@ impl Output {
         self.fits.tracking = self.scrolls != 0 && !layers.scroll.exhaustive();
         let mut shell = false;
         for side in 0..2 {
-            let stamp = root.map(|k| (k, layers.parts[k].ports[side].revision, layers.edge_epoch));
+            let stamp = root.map(|k| {
+                (
+                    k,
+                    layers.parts.at(k).side(side).port.revision,
+                    layers.edge_epoch,
+                )
+            });
             if self.pending[side] == stamp {
                 continue;
             }
@@ -1136,7 +1130,7 @@ impl Output {
     // the common FIFO alongside other owners. Follow only exporting branches,
     // in submission (not float paint) order, carrying their establishing scopes.
     fn exports(&mut self, e: &Elements, l: &Layers, k: Key, side: usize, mut branch: Branch) {
-        if !l.parts[k].ports[side].exports {
+        if !l.parts.at(k).side(side).port.exports {
             return;
         }
         let ctx = l.painted(k);
@@ -1225,7 +1219,7 @@ impl Output {
                         clip
                     },
                 },
-                defer_clips: l.parts[k].defer_clips,
+                defer_clips: l.parts.at(k).defer_clips,
             });
         } else {
             self.hits.build.items.push(Hit {
@@ -1349,7 +1343,7 @@ impl Output {
                             } else {
                                 pose::Aperture::children(layers.painted(k))
                             },
-                            defer_clips: layers.parts[k].defer_clips,
+                            defer_clips: layers.parts.at(k).defer_clips,
                         });
                     } else {
                         self.hits.build.items.push(Hit {
@@ -1382,7 +1376,7 @@ impl Output {
                             },
                             clip: pose::Aperture::children(ctx),
                             bounds: sk(pose::Aperture::children(ctx).media).with_outset((1., 1.)),
-                            defer_clips: layers.parts[k].defer_clips,
+                            defer_clips: layers.parts.at(k).defer_clips,
                         });
                     } else {
                         self.hits.build.items.push(Hit {
@@ -1428,8 +1422,8 @@ impl Output {
             if self.reference(e, layers, k, side, scope, branch) {
                 continue;
             }
-            let p = &layers.parts[k];
-            if !p.ports[side].nonempty {
+            let p = &layers.parts.at(k);
+            if !p.side(side).port.nonempty {
                 continue;
             }
             #[cfg(test)]
@@ -1460,7 +1454,7 @@ impl Output {
             };
             let scope = Scope { plane: id, ..scope };
             let plane = planes.get(id);
-            let exports = p.ports[side].exports;
+            let exports = p.side(side).port.exports;
             if exports
                 && branch
                     .pose(
@@ -1538,7 +1532,7 @@ impl Output {
                 } else if let Some((r, c)) = paint.fill {
                     draw.push(Command::Fill(r, Brush::Solid(c)))
                 }
-            } else if let Some(site) = projected.map_or(p.hit, |p| p.ctx.hit(e, k)) {
+            } else if let Some(site) = projected.map_or(p.pointer.site, |p| p.ctx.hit(e, k)) {
                 // Project already retains its coordinate context. Intersect here
                 // rather than keeping a second hit in every projection slot.
                 let hits = &mut self.hits.build;
@@ -1704,7 +1698,7 @@ impl Output {
                 {
                     self.packed_children[side] += 1;
                 }
-                if !layers.parts[c].ports[side].nonempty
+                if !layers.parts.at(c).side(side).port.nonempty
                     || (paragraph && e.float_side(c).is_none())
                     || coverage
                         .as_mut()
@@ -1715,7 +1709,7 @@ impl Output {
                 {
                     continue;
                 }
-                let visit = if park_floats && layers.parts[c].ports[side].exports {
+                let visit = if park_floats && layers.parts.at(c).side(side).port.exports {
                     // Both traversals use reverse declaration order. Advance one cursor
                     // through the inline visits; park the chain directly on its release.
                     while self.stack[ordinal].0 != c {
@@ -1755,7 +1749,7 @@ impl Output {
         rounded_parent: bool,
     ) {
         let paragraph = e.slots[k].shape == Shape::Paragraph;
-        let park = paragraph && l.parts[k].ports[side].exports;
+        let park = paragraph && l.parts.at(k).side(side).port.exports;
         let mut ordinal = self.stack.len();
         // Two passes only for paragraphs: float paint precedes inline ink, but
         // float exports are released at their ordinary ordinal in the band's FIFO.
@@ -1779,16 +1773,16 @@ impl Output {
                         if floating == Some(false) {
                             if !float {
                                 (c, Visit::Inline(inline::Span::at(l, k, c), branch))
-                            } else if park && l.parts[c].ports[side].exports {
+                            } else if park && l.parts.at(c).side(side).port.exports {
                                 (c, Visit::ReleaseFloat(bands::Chain::default()))
                             } else {
                                 return;
                             }
                         } else if (floating == Some(true) && !float)
-                            || !l.parts[c].ports[side].nonempty
+                            || !l.parts.at(c).side(side).port.nonempty
                         {
                             return;
-                        } else if park && float && l.parts[c].ports[side].exports {
+                        } else if park && float && l.parts.at(c).side(side).port.exports {
                             while self.stack[ordinal].0 != c {
                                 ordinal += 1;
                             }
@@ -1831,10 +1825,10 @@ impl Output {
         side: usize,
         branch: &mut Branch,
     ) {
-        if !self.packing_local && layers.parts[k].ports[side].boundary {
+        if !self.packing_local && layers.parts.at(k).side(side).port.boundary {
             if layers.shows_anchor(e, k) {
                 for (slot, child) in e.nearby(k) {
-                    if slot.escapes() && layers.parts[child].ports[side].nonempty {
+                    if slot.escapes() && layers.parts.at(child).side(side).port.nonempty {
                         self.bands.push(child, *branch);
                     }
                 }
@@ -1854,7 +1848,7 @@ impl Output {
         self.stack.extend(
             e.nearby(k)
                 .rev()
-                .filter(|(s, c)| *s == Slot::Behind && layers.parts[*c].ports[side].nonempty)
+                .filter(|(s, c)| *s == Slot::Behind && layers.parts.at(*c).side(side).port.nonempty)
                 .map(|(_, c)| {
                     (
                         c,
@@ -1871,7 +1865,7 @@ impl Output {
         let ctx = layers.painted(k);
         let draw = &mut self.draw.build;
         draw.scope = scope;
-        if let Some(glyphs) = layers.parts[k].paint_at(layers.projection(k)).text {
+        if let Some(glyphs) = layers.parts.at(k).paint_at(layers.projection(k)).text {
             let run = layers.runs[k];
             let start = draw.ids.len();
             for g in layers.text.glyphs.get(&run.span) {
@@ -2264,7 +2258,7 @@ impl Tree {
             self.root.map(|k| {
                 (
                     k,
-                    self.layers.parts[k].ports[side].revision,
+                    self.layers.parts.at(k).side(side).port.revision,
                     self.layers.edge_epoch,
                 )
             })
@@ -2328,7 +2322,12 @@ impl Tree {
         #[cfg(feature = "bench-diagnostics")]
         if std::env::var_os("ROWS_LISTENER_LEDGER").is_some() {
             let slots = self.listener_slots();
-            let bytes: usize = slots.iter().map(|(n, stride)| n * stride).sum();
+            let banks = self.output.listener_banks();
+            let bytes = slots.iter().map(|(n, stride)| n * stride).sum::<usize>()
+                + banks.iter().sum::<usize>();
+            eprintln!(
+                "hit builder + reader banks, local compiler, member pages, hit work/changes: {banks:?}"
+            );
             eprintln!(
                 "sealed listener slots (composition, visibility, projected, layout mounts): {slots:?}"
             );

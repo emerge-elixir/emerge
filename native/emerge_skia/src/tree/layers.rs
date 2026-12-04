@@ -265,7 +265,7 @@ pub(super) struct Layers {
     pub(super) projected: SecondaryMap<Key, paint::ProjectionSlot>,
     pub(super) hit_locals: SecondaryMap<Key, paint::Local>,
     pub(super) edge_epoch: u64,
-    pub(super) parts: SecondaryMap<Key, Composition>,
+    pub(super) parts: paint::Parts,
     pub(super) viewport: Rect,
     pub(super) scale_declarations: usize,
     #[cfg(test)]
@@ -512,8 +512,7 @@ macro_rules! layer_maps {
             fit,
             placement,
             frames,
-            paint,
-            parts
+            paint
         )
     };
 }
@@ -554,13 +553,7 @@ impl Layers {
         self.jobs[p as usize].push(depth, k, Outputs::Both);
     }
     pub fn invalidate_composition(&mut self, k: Key, depth: usize, outputs: Outputs) {
-        if let Some(p) = self.parts.get_mut(k) {
-            for (s, n) in p.own_epoch.iter_mut().enumerate() {
-                if outputs.includes(s) {
-                    *n += 1;
-                }
-            }
-        }
+        self.parts.invalidate(k, outputs);
         self.jobs[Compose as usize].push(depth, k, outputs);
     }
     #[cfg(test)]
@@ -947,7 +940,7 @@ impl Layers {
                     if let Some(outputs) = paint::compose(self, e, k, requested)
                         && let Some(p) = e.slots[k].parent
                     {
-                        self.retire_local(k, outputs, self.parts[k]);
+                        self.retire_local(k, outputs, self.parts.at(k));
                         if let Some(port) = scroll::order_port(e, p)
                             && let Some(i) = self.scroll.ordinal(k)
                             && let Some(w) = self.scroll.recording(port)

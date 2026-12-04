@@ -3,6 +3,7 @@ use super::{batch::Batch, *};
 // Occupied storage includes detached slots and the first inputs replaced since
 // recompute. Live declarations alone are subject to the wire limits.
 struct Demand {
+    replacement: Option<paint::Parts>,
     resident: usize,
     live: usize,
     live_bytes: usize,
@@ -29,6 +30,7 @@ impl Demand {
     fn new(t: &Tree) -> Self {
         let e = &t.elements;
         Self {
+            replacement: None,
             resident: e.slots.len(),
             live: e.attached_count(),
             live_bytes: e.live_bytes,
@@ -447,6 +449,13 @@ impl Tree {
             self.output
                 .reserve_recordings(sites, hits, drawing, self.budget)?;
         }
+        let compact = drawing.is_some() && (initial || self.layers.parts.compact());
+        d.replacement =
+            (compact != self.layers.parts.compact()).then(|| paint::Parts::new(compact));
+        d.replacement
+            .as_mut()
+            .unwrap_or(&mut self.layers.parts)
+            .reserve(self.elements.slots.capacity())?;
         b.prepare_domains(
             &self.elements,
             &mut self.layers.text.strikes,
@@ -571,6 +580,21 @@ impl Tree {
         }
         self.output.cancel_fits(e);
         self.root = b.root.map(|id| e.ids[&id]);
+        let expand = self.layers.parts.compact() && d.replacement.is_some();
+        if let Some(funded) = d.replacement {
+            self.layers.parts.replace(funded);
+        }
+        if expand {
+            // A feature transition, not a fitting sparse edit. The old row
+            // slots have no child hit summaries; seed the newly funded side.
+            if let Some(k) = self.root {
+                self.layers.scroll.forget_order(e, k);
+            }
+            for (k, _) in e.slots.iter().filter(|(_, m)| m.detached.is_none()) {
+                self.layers
+                    .invalidate_composition(k, e.depth(k), paint::Outputs::Hit);
+            }
+        }
         e.live_bytes = d.live_bytes;
         self.layers.text_count = d.texts;
         self.layers.paragraphs.hosts = d.prose_hosts;

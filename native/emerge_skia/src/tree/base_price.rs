@@ -118,6 +118,8 @@ mod tests {
         slot_layout::<u64>();
         slot_layout::<Range<usize>>();
         slot_layout::<paint::ProjectionSlot>();
+        slot_layout::<paint::Composition>();
+        slot_layout::<paint::DrawPart>();
     }
 
     #[test]

@@ -219,7 +219,7 @@ impl Layers {
             .content
             .and_then(|p| self.scroll.recorded(p))
             .is_some_and(|w| w.banded && !w.hosts(k))
-            && self.parts[k].separate_body
+            && self.parts.at(k).separate_body
             && !(e.slots[k].shape == Shape::Image
                 && e.layout_parent(k)
                     .is_some_and(|p| e.attrs[p].clips_media() && !e.attrs[p].scroll.port()))
@@ -272,17 +272,17 @@ impl Layers {
             stable
         };
         let revealed =
-            stable.content.is_some() && self.parts[k].anchors() && self.refresh_anchor(e, k);
+            stable.content.is_some() && self.parts.at(k).anchors() && self.refresh_anchor(e, k);
         if self.band_owner(e, k) {
             let in_body = e.slots[k].slot.is_none_or(|s| s == Slot::Behind)
                 && e.slots[k].parent.is_some_and(|p| self.band_owner(e, p));
             if !in_body {
                 out.prepare_owner(e, self, k);
             }
-            if self.parts[k].facts().exports != [false; 2] {
+            if self.parts.at(k).facts().exports != [false; 2] {
                 for &c in e.owned(k) {
                     if e.slots[c].slot.is_some_and(Slot::escapes)
-                        || self.parts[c].facts().exports != [false; 2]
+                        || self.parts.at(c).facts().exports != [false; 2]
                     {
                         self.enqueue(Project, c, e);
                     }
@@ -327,7 +327,7 @@ impl Layers {
             {
                 let mut w = std::mem::take(self.scroll.recording(k).unwrap());
                 let structure = out.prepare_window(e, self, k, host, range, &mut w);
-                let fixed = w.stationary(self.parts[k].sides(), ctx.frame);
+                let fixed = w.stationary(self.parts.at(k).sides(), ctx.frame);
                 let banded = w.banded;
                 *self.scroll.recording(k).unwrap() = w;
                 self.edge_epoch += u64::from(structure);

@@ -350,6 +350,29 @@ pub(super) struct Cache {
     changes: [Vec<Range<usize>>; 2],
     work: Vec<(Key, [bool; 2], bool)>,
 }
+#[cfg(any(test, feature = "bench-diagnostics"))]
+impl Output {
+    pub(in crate::tree) fn listener_banks(&self) -> [usize; 4] {
+        let bytes = |h: &Hits| {
+            let [items, clips, planes, views] = h.capacities();
+            // HashMap::capacity is a lower bound on allocated buckets. The
+            // HitFrame's Arc is just another reference to this same reader.
+            size_of::<Hits>()
+                + items * size_of::<Hit>()
+                + clips * size_of::<(Rounded, Mask)>()
+                + planes * size_of::<Plane>()
+                + views * size_of::<(Attachment, ScrollHit)>()
+        };
+        let c = &self.local;
+        [
+            self.hits.backing_floor(bytes),
+            bytes(&c.targets),
+            c.members.payload_floor(),
+            c.work.capacity() * size_of::<bool>()
+                + c.changes[1].capacity() * size_of::<Range<usize>>(),
+        ]
+    }
+}
 // Separate from the listener gate. Sample only in the opt-in installed-wire
 // diagnostic: walking idle leaf buffers is not part of frame construction.
 #[cfg(test)]
@@ -549,8 +572,8 @@ impl Cache {
         let kids = e.children(host);
         let ctx = l.painted(port);
         let stable = l.paint[port];
-        let banded = !l.parts[host].independent_children()
-            || (host != port && l.parts[host].facts().coupled);
+        let banded = !l.parts.at(host).independent_children()
+            || (host != port && l.parts.at(host).facts().coupled);
         let packed = e.slots[port].parent.is_none() && e.slots[port].stats.packed_hit_window();
         if packed && !l.hit_locals.is_empty() {
             l.hit_locals.clear();
@@ -583,6 +606,7 @@ impl Cache {
         w.n = kids.len();
         w.view = l.scroll.view(port);
         let exposure = l.exposure(e, port);
+        let old_aperture = (w.clip, w.shift);
         w.clip = Rect {
             x: exposure.child_clip.x + (ctx.offset[0] - exposure.offset[0]),
             y: exposure.child_clip.y + (ctx.offset[1] - exposure.offset[1]),
@@ -594,7 +618,7 @@ impl Cache {
             (ctx.offset[1] - stable.offset[1]) - dy,
         ];
         let cover = !banded && overlap && selection::allows_coverage(e, l, port, w.shift);
-        let stamp = (l.parts[host].ports.map(|p| p.revision), sequence, cover);
+        let stamp = (l.parts.at(host).sides(), sequence, cover);
         let interval = if packed {
             e.slots[port]
                 .stats
@@ -602,7 +626,8 @@ impl Cache {
         } else {
             0..0
         };
-        let interval_changed = w.member_interval != interval;
+        let interval_changed = w.member_interval != interval
+            || (l.parts.compact() && old_aperture != (w.clip, w.shift));
         let draw_interval = if stats.prices_draw_window() && window_draw {
             stats.aperture_interval(
                 l,
@@ -672,7 +697,7 @@ impl Cache {
             let prev = &w.ranges[side];
             prev.difference(&next[side], |removed| {
                 for i in removed.clone() {
-                    structure |= banded && l.parts[kids[i]].facts().coupled;
+                    structure |= banded && l.parts.at(kids[i]).facts().coupled;
                     #[cfg(test)]
                     {
                         self.ordinals += 1;
@@ -723,7 +748,7 @@ impl Cache {
                 requested[side]
                     && get(w.root[side].as_deref(), w.n, i).is_none_or(|r| !r.valid(e, l, k, side))
             });
-            let coupled = banded && l.parts[k].facts().coupled;
+            let coupled = banded && l.parts.at(k).facts().coupled;
             if !coupled && missing != [false; 2] {
                 self.record(out, e, l, k, missing, window_draw);
             }
@@ -766,12 +791,32 @@ impl Cache {
         self.swap_builders(out, false);
         if packed && (changed[1] || w.members.is_none()) {
             self.runs.clear();
-            self.runs.extend(l.scroll.ranges_rev(e, host, port));
+            if l.parts.compact() {
+                // No hit reach in the ink index. A blank clickable row still
+                // participates in reverse priority and captured dispatch.
+                self.runs.push(interval.clone());
+            } else {
+                self.runs.extend(l.scroll.ranges_rev(e, host, port));
+            }
             let selected = || {
                 self.runs
                     .iter()
                     .rev()
                     .flat_map(|r| r.start.max(interval.start)..r.end.min(interval.end))
+                    .filter(|&i| {
+                        if !l.parts.compact() {
+                            return true;
+                        }
+                        #[cfg(test)]
+                        hit_demand::ROW_HIT_READS.set(hit_demand::ROW_HIT_READS.get() + 1);
+                        let r = l.paint[kids[i]].frame;
+                        let frame = Rect {
+                            x: r.x + w.shift[0],
+                            y: r.y + w.shift[1],
+                            ..r
+                        };
+                        frame.intersection(w.clip).is_some()
+                    })
                     .filter_map(|i| Member::from_row(e, l, kids[i]))
             };
             let n = selected().count();

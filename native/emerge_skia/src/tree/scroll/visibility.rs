@@ -2,11 +2,11 @@
 //! is implicit in the *existing* child slice: its midpoint holds the union of
 //! that slice. No copied keys, per-port Vec, fixed pitch or second dirty set.
 use super::*;
-use paint::{Composition, PaintContext};
+use paint::{PaintContext, Parts};
 use skia_safe::Rect as Box2;
 
 #[derive(Clone, Copy, Default, PartialEq)]
-enum Extent {
+pub(in crate::tree) enum Extent {
     #[default]
     Empty,
     Box(Box2),
@@ -56,9 +56,9 @@ impl Extent {
 /// discard some of these, never more than these. Shadows use a separate strip.
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(in crate::tree) struct Reach {
-    ink: Extent,
-    hit: Extent,
-    shadow: Extent,
+    pub(in crate::tree) ink: Extent,
+    pub(in crate::tree) hit: Extent,
+    pub(in crate::tree) shadow: Extent,
 }
 impl Reach {
     #[cfg(any(test, feature = "bench-diagnostics"))]
@@ -446,7 +446,7 @@ pub(in crate::tree) struct Counts {
 // after an order change, using final placement and child composition results.
 fn fit(
     entries: &mut SecondaryMap<Key, Entry>,
-    parts: &SecondaryMap<Key, Composition>,
+    parts: &Parts,
     kids: &[Key],
     base: usize,
     changed: Option<usize>,
@@ -461,7 +461,7 @@ fn fit(
     }
     let left = fit(entries, parts, &kids[..mid], base, changed);
     let right = fit(entries, parts, &kids[mid + 1..], base + mid + 1, changed);
-    let own = Summary::leaf(parts[key].facts());
+    let own = Summary::leaf(parts.at(key).facts());
     let start = left.map_or(own, |l| l.then(own));
     let summary = right.map_or(start, |r| start.then(r));
     let entry = entries.entry(key).unwrap().or_default();
@@ -494,12 +494,7 @@ impl Ports {
             s.forget_order();
         }
     }
-    pub(in crate::tree) fn facts(
-        &mut self,
-        e: &Elements,
-        k: Key,
-        parts: &SecondaryMap<Key, Composition>,
-    ) -> Option<Facts> {
+    pub(in crate::tree) fn facts(&mut self, e: &Elements, k: Key, parts: &Parts) -> Option<Facts> {
         if self.exhaustive() {
             return None;
         }
@@ -531,7 +526,7 @@ impl Ports {
         &mut self,
         e: &Elements,
         k: Key,
-        parts: &SecondaryMap<Key, Composition>,
+        parts: &Parts,
         old: Facts,
         new: Facts,
     ) {
@@ -576,7 +571,7 @@ impl Ports {
         e: &Elements,
         host: Key,
         port: Key,
-        parts: &SecondaryMap<Key, Composition>,
+        parts: &Parts,
         mut f: impl FnMut(BandPart),
     ) {
         let kids = e.children(host);
@@ -609,29 +604,31 @@ impl Ports {
         e: &Elements,
         host: Option<Key>,
         port: Key,
-        parts: &SecondaryMap<Key, Composition>,
+        parts: &Parts,
         shell_admitted: Option<bool>,
         mut inspect: impl FnMut(Key) -> bool,
     ) {
         fn visit(
             e: &Elements,
             k: Key,
-            parts: &SecondaryMap<Key, Composition>,
+            parts: &Parts,
             follows_content: bool,
             inspect: &mut impl FnMut(Key) -> bool,
         ) {
             let follows = follows_content && !e.slots[k].slot.is_some_and(Slot::escapes);
             // Beyond an escaping edge only another port needs a new window;
             // do not inspect each submenu as its parent's anchor moves.
-            if !follows && !parts[k].facts().ports {
+            if !follows && !parts.at(k).facts().ports {
                 return;
             }
             if e.attrs[k].scroll.port() {
                 inspect(k);
                 return;
             }
-            let admitted = !follows || !parts[k].anchors() || inspect(k);
-            for c in std::iter::successors(parts[k].binding_child, |c| parts[*c].binding_sibling) {
+            let admitted = !follows || !parts.at(k).anchors() || inspect(k);
+            for c in
+                std::iter::successors(parts.at(k).binding_child, |c| parts.at(*c).binding_sibling)
+            {
                 if admitted || !e.slots[c].slot.is_some_and(Slot::escapes) {
                     visit(e, c, parts, follows, inspect);
                 }
@@ -663,8 +660,9 @@ impl Ports {
         // A nested port's own mounts don't move with its rows, but its outer
         // port can move the entire shell. Include the fixed side of that shell.
         if let Some(admitted) = shell_admitted {
-            for c in std::iter::successors(parts[port].binding_child, |c| parts[*c].binding_sibling)
-            {
+            for c in std::iter::successors(parts.at(port).binding_child, |c| {
+                parts.at(*c).binding_sibling
+            }) {
                 // Mount links precede ordinary children. Unaffected panels
                 // aren't linked, even if the port owns many stationary menus.
                 let Some(slot) = e.slots[c].slot else { break };
@@ -741,7 +739,7 @@ impl Ports {
         e: &Elements,
         host: Key,
         port: Key,
-        parts: &SecondaryMap<Key, Composition>,
+        parts: &Parts,
         query: Query,
     ) {
         let kids = e.children(host);
@@ -775,7 +773,7 @@ impl Ports {
                 let (lo, hi) = edges(query.body, axis);
                 let mut edge = |i, n| {
                     probes += 1;
-                    let Extent::Box(r) = parts[kids[i]].facts().reach.body() else {
+                    let Extent::Box(r) = parts.at(kids[i]).facts().reach.body() else {
                         unreachable!("ordered finite interval")
                     };
                     if n {
@@ -821,7 +819,7 @@ impl Ports {
 }
 fn selected(
     entries: &SecondaryMap<Key, Entry>,
-    parts: &SecondaryMap<Key, Composition>,
+    parts: &Parts,
     kids: &[Key],
     lo: usize,
     r: &std::ops::Range<usize>,
@@ -838,7 +836,7 @@ fn selected(
     }
     let i = lo + mid;
     selected(entries, parts, &kids[mid + 1..], i + 1, r, want, f);
-    if r.contains(&i) && want(parts[k].facts()) {
+    if r.contains(&i) && want(parts.at(k).facts()) {
         f(i, k);
     }
     selected(entries, parts, &kids[..mid], lo, r, want, f);
@@ -869,7 +867,7 @@ fn cut(n: usize, saved: usize, mut before: impl FnMut(usize) -> bool) -> usize {
 }
 struct Runs<'a> {
     entries: &'a mut SecondaryMap<Key, Entry>,
-    parts: &'a SecondaryMap<Key, Composition>,
+    parts: &'a Parts,
     kids: &'a [Key],
     query: Query,
     last: Run,
@@ -890,7 +888,7 @@ impl Runs<'_> {
         }
         self.visit(first, mid);
         self.probes += 1;
-        if self.query.admits(self.parts[k].facts().reach) {
+        if self.query.admits(self.parts.at(k).facts().reach) {
             if self.last.nonempty() && self.last.end == mid {
                 self.last.end += 1;
             } else {

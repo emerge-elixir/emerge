@@ -38,6 +38,7 @@ impl FlatRoom {
 // fresh workspace; replacements have their own grant, never a borrowed bank.
 pub(super) struct BaseRoom {
     pub turnover: bool,
+    pub compact_rows: bool,
     pub keys: usize,
     pub sites: paint::Sites,
     pub glyph_peak: usize,
@@ -57,6 +58,7 @@ impl BaseRoom {
     pub fn reserve(&self, t: &mut Tree) -> Result<()> {
         let Self {
             turnover: _,
+            compact_rows,
             keys,
             glyph_peak,
             words,
@@ -82,6 +84,8 @@ impl BaseRoom {
             .try_reserve(self.id_capacity())
             .map_err(pool::capacity_error)?;
         pool::reserve(&mut e.touched, owners)?;
+        t.layers.parts = paint::Parts::new(compact_rows);
+        t.layers.parts.reserve(keys)?;
         t.layers.reserve(keys, owners)?;
         t.layers.reserve_ranks(keys, mounts)?;
         t.layers.text.ensure(glyph_peak, owners, Budget(0))?;
@@ -135,7 +139,12 @@ impl BaseRoom {
             ),
             (
                 "layout layers",
-                Layers::base_bytes::<FUNDED>(keys, owners, mounts),
+                Layers::base_bytes::<FUNDED>(keys, owners, mounts)
+                    + if self.compact_rows {
+                        secondary::<FUNDED, paint::DrawPart>(keys)
+                    } else {
+                        secondary::<FUNDED, paint::Composition>(keys)
+                    },
             ),
             (
                 "text",
@@ -199,6 +208,7 @@ mod tests {
     fn sparse_key_growth_does_not_inflate_text_batch_or_frame_banks() {
         let mut room = BaseRoom {
             turnover: true,
+            compact_rows: false,
             keys: 1024,
             sites: paint::Sites::new(1024, 2, 3, 1),
             glyph_peak: 6144,
