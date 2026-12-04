@@ -395,7 +395,7 @@ impl Tree {
         let markers = sites.markers();
         self.output.reserve_scrolls(sites, hits, self.budget)?;
         self.output
-            .reserve_navigation(tree.tab_stops, d.scrolls, self.budget)?;
+            .reserve_navigation(tree.stops.total() as usize, d.scrolls, self.budget)?;
         self.output.fits.reserve(d.images, self.budget)?;
         self.output.reserve_poses(
             d.poses * (1 + usize::from(tree.escapes != 0)) + 2 * d.scrolls,
@@ -490,7 +490,7 @@ impl Tree {
                 if let Some(&k) = e.ids.get(&s.id) {
                     // Its final parent can now contain *no* stops; don't rely
                     // on the parent's new summary to remove the old ordinal.
-                    self.layers.navigation_changed |= e.slots[k].stats.tab_stops != 0;
+                    self.layers.navigation_changed |= !e.slots[k].stats.stops.is_empty();
                     self.layers.drop_recordings(k);
                     self.output.forget_material(k);
                     e.detach(k);

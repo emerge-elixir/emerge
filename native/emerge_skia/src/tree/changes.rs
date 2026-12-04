@@ -248,7 +248,7 @@ impl Layers {
             }
             let shared_order =
                 shared.is_some_and(|(a, b)| !std::sync::Arc::ptr_eq(&a.children, &b.children));
-            if e.slots[k].stats.tab_stops != 0
+            if !e.slots[k].stats.stops.is_empty()
                 && (change.cold
                     || change.reattached
                     || moved
@@ -377,7 +377,7 @@ impl Layers {
         let depth = e.depth(k);
         let shape = e.slots[k].shape;
         self.navigation_changed |= old.actions.focusable() != next.actions.focusable()
-            || (e.slots[k].stats.tab_stops != 0
+            || (!e.slots[k].stats.stops.is_empty()
                 && (old.actions != next.actions
                     || old.autofocus != next.autofocus
                     || old.pose != next.pose

@@ -374,6 +374,7 @@ impl Output {
                         f.baseline[1] + space.origin[1],
                     ];
                     draw.push(Command::Glyphs {
+                        snap_owner: false,
                         pos,
                         clip: Some(space.clip.paint_clip(space.plane != 0)),
                         bounds: space.clip,
@@ -388,7 +389,7 @@ impl Output {
                         pos,
                         f.width,
                         run.metrics.size,
-                        space.clip.paint_clip(space.plane != 0),
+                        (space.clip.paint_clip(space.plane != 0), false),
                     );
                 }
             }

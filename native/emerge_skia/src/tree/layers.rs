@@ -1790,7 +1790,7 @@ impl Layers {
         let view = self
             .scroll
             .settle(e, k, self.local_frames[k], &self.frames, scale);
-        if e.slots[k].stats.tab_stops != 0
+        if !e.slots[k].stats.stops.is_empty()
             && (view.range != previous.range
                 || view.emit != previous.emit
                 || view.axes.map(|p| p.epoch) != previous.axes.map(|p| p.epoch))
@@ -1872,7 +1872,7 @@ impl Layers {
             self.enqueue(Project, k, e);
             return;
         }
-        if e.slots[k].stats.tab_stops != 0
+        if !e.slots[k].stats.stops.is_empty()
             && old.is_none_or(|p| p.frame != f || p.zoom != next.zoom)
         {
             self.navigation_changed = true;

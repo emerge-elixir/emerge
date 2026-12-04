@@ -95,7 +95,7 @@ impl Order {
         matrix: Matrix,
     ) {
         let m = &e.slots[k];
-        if m.stats.tab_stops == 0 {
+        if m.stats.stops.is_empty() {
             return;
         }
         let a = &e.attrs[k];
@@ -150,7 +150,7 @@ impl Order {
                 to_parent: matrix,
             });
         }
-        if m.stats.child_stops != 0 {
+        if m.stats.stops.children() != 0 {
             for (slot, c) in e.order(k).owned() {
                 if port && slot.is_none() {
                     self.visit(e, l, c, Some(key), Matrix::new_identity());

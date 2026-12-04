@@ -49,3 +49,48 @@ impl Actions {
         self.has(Self::CLICK | Self::PRESS) || self.swipes()
     }
 }
+
+/// Folded over disjoint children of a validated order (at most 1M live
+/// nodes plus a 1M-record edit before admission). Keep the descendant sum
+/// across attrs-only edits: toggling the owner's bit never reopens an order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct FocusStops(u32);
+impl FocusStops {
+    const OWN: u32 = 1 << 31;
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+    pub fn children(self) -> u32 {
+        self.0 & !Self::OWN
+    }
+    pub fn total(self) -> u32 {
+        self.children() + u32::from(self.0 & Self::OWN != 0)
+    }
+    pub fn add_child(&mut self, child: Self) {
+        self.0 += child.total();
+    }
+    pub fn set_own(&mut self, own: bool) {
+        self.0 = self.children() | if own { Self::OWN } else { 0 };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn full_focus_order_and_owner_only_edits_fit_one_word() {
+        assert_eq!(size_of::<FocusStops>(), 4);
+        let mut stop = FocusStops::default();
+        stop.set_own(true);
+        let mut root = FocusStops::default();
+        for _ in 1..1_000_000 {
+            root.add_child(stop);
+        }
+        for own in [true, false, false, true] {
+            root.set_own(own);
+            assert_eq!(root.children(), 999_999);
+            assert_eq!(root.total(), 999_999 + u32::from(own));
+        }
+    }
+}

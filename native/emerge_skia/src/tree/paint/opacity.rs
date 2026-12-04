@@ -118,6 +118,7 @@ impl Drawing {
                 } => sk(Rect::UNBOUNDED),
                 Command::Order { bounds, .. } => *bounds,
                 Command::Fill(rect, _)
+                | Command::LocalRule(rect, _, _)
                 | Command::ScrollThumb(_, rect, _, _)
                 | Command::Thumb(rect, _) => sk(*rect).with_outset((1., 1.)),
                 Command::Box {

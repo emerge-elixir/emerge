@@ -732,7 +732,8 @@ enum Command {
     },
     ScrollThumb(Key, Rect, Rect, usize),
     Fill(Rect, Brush),
-    Thumb(Rect, Rect), // full pill and its stationary clip, not a layout child
+    LocalRule(Rect, Brush, Rect), // snap the owner clip after placement
+    Thumb(Rect, Rect),            // full pill and its stationary clip, not a layout child
     Image(image::Sample),
     Group {
         alpha: u8,
@@ -749,12 +750,21 @@ enum Command {
     Glyphs {
         pos: [f32; 2],
         clip: Option<Rect>,
+        snap_owner: bool,
         bounds: Rect,
         face: text::Face,
         size: f32,
         color: Brush,
         range: Range<usize>,
     },
+}
+fn snap_clip(canvas: &skia_safe::Canvas, mut clip: Rect) -> Rect {
+    let m = canvas.local_to_device_as_3x3();
+    if m.is_translate() {
+        let (tx, ty) = (m.translate_x(), m.translate_y());
+        clip = clip.shifted(tx, ty).paint_clip(false).shifted(-tx, -ty);
+    }
+    clip
 }
 impl Command {
     fn outer_shadow(&self, materials: &Materials) -> Option<(u32, Rect)> {
@@ -789,19 +799,29 @@ impl Drawing {
         };
         self.commands.push((scope, cmd));
     }
-    fn rules(&mut self, rules: u8, brush: Brush, pos: [f32; 2], width: f32, size: f32, clip: Rect) {
+    fn rules(
+        &mut self,
+        rules: u8,
+        brush: Brush,
+        pos: [f32; 2],
+        width: f32,
+        size: f32,
+        (clip, local_snap): (Rect, bool),
+    ) {
         let h = (size * 0.06).max(1.);
         for (bit, offset) in [(1, 0.08), (2, -0.3)] {
-            if rules & bit != 0
-                && let Some(r) = (Rect {
+            if rules & bit != 0 {
+                let rule = Rect {
                     x: pos[0],
                     y: pos[1] + size * offset - h / 2.,
                     width,
                     height: h,
-                })
-                .intersection(clip)
-            {
-                self.push(Command::Fill(r, brush));
+                };
+                if local_snap {
+                    self.push(Command::LocalRule(rule, brush, clip));
+                } else if let Some(r) = rule.intersection(clip) {
+                    self.push(Command::Fill(r, brush));
+                }
             }
         }
     }
@@ -1873,30 +1893,45 @@ impl Output {
                 draw.positions.push(g.pos);
             }
             let brush = self.index.brush(draw, e, ctx, ctx.frame);
+            let snap_owner = self.packing_local && !layers.paint[k].transformed;
+            // A fractional placement can make the rounded owner clip cut
+            // ink that fitted at the origin. Decide in the installed plane.
+            let ink = Rect {
+                x: glyphs.pos[0] + run.metrics.ink.x,
+                y: glyphs.pos[1] + run.metrics.ink.y,
+                ..run.metrics.ink
+            };
             draw.push(Command::Glyphs {
+                snap_owner,
                 pos: glyphs.pos,
                 color: brush,
-                clip: glyphs.clip,
-                bounds: glyphs.clip.unwrap_or(Rect {
-                    x: glyphs.pos[0] + run.metrics.ink.x,
-                    y: glyphs.pos[1] + run.metrics.ink.y,
-                    ..run.metrics.ink
-                }),
+                clip: if snap_owner {
+                    ctx.frame.intersection(ctx.clip)
+                } else {
+                    glyphs.clip
+                },
+                bounds: if snap_owner {
+                    ink
+                } else {
+                    glyphs.clip.unwrap_or(ink)
+                },
                 face: run.metrics.face,
                 size: run.metrics.size,
                 range: start..draw.ids.len(),
             });
-            draw.rules(
-                ctx.rules,
-                brush,
-                glyphs.pos,
-                run.metrics.width,
-                run.metrics.size,
-                ctx.frame
-                    .intersection(ctx.clip)
-                    .unwrap_or_default()
-                    .paint_clip(ctx.transformed),
-            );
+            if ctx.rules != 0 {
+                let clip = ctx.frame.intersection(ctx.clip).unwrap_or_default();
+                // A fractional placement changes which device pixels the owner
+                // clip rounds to. A reusable local cannot snap it at the origin.
+                draw.rules(
+                    ctx.rules,
+                    brush,
+                    glyphs.pos,
+                    run.metrics.width,
+                    run.metrics.size,
+                    (clip.paint_clip(ctx.transformed), snap_owner),
+                );
+            }
         } else if let Some(sample) = image::Sample::new(
             e,
             k,
@@ -2265,7 +2300,7 @@ impl Tree {
         };
         let focus_root = self
             .root
-            .filter(|&k| self.elements.slots[k].stats.tab_stops != 0);
+            .filter(|&k| !self.elements.slots[k].stats.stops.is_empty());
         if !o.local.maps.available()
             || (stamp(0) != o.installed[0] && !o.draw.available())
             || (stamp(1) != o.installed[1] && !o.hits.available())
@@ -2298,7 +2333,7 @@ impl Tree {
         o.fits.bind(&mut o.draw.build);
         let navigation = if let Some(root) = self
             .root
-            .filter(|&k| self.elements.slots[k].stats.tab_stops != 0)
+            .filter(|&k| !self.elements.slots[k].stats.stops.is_empty())
             && let Some(bank) = &mut o.navigation
         {
             // Detached refresh can also be sealed directly, without a live
@@ -2584,7 +2619,7 @@ fn replay_inner(
             _ => v.body,
         });
         let _limit = limit
-            .filter(|_| !matches!(cmd, Command::Fill(..)))
+            .filter(|_| !matches!(cmd, Command::Fill(..) | Command::LocalRule(..)))
             .map(|r| {
                 let restore = skia_safe::AutoCanvasRestore::guard(canvas, true);
                 canvas.clip_rect(sk(r), None, false);
@@ -2633,14 +2668,15 @@ fn replay_inner(
                             &draw.materials.paint(Brush::Solid(0xD0D5DC99)),
                         );
                     }
-                    Command::Fill(r, brush) => {
-                        let Some(r) = limit.map_or(Some(*r), |mut clip| {
-                            let m = canvas.local_to_device_as_3x3();
-                            if m.is_translate() {
-                                let (tx, ty) = (m.translate_x(), m.translate_y());
-                                clip = clip.shifted(tx, ty).paint_clip(false).shifted(-tx, -ty);
+                    Command::Fill(r, brush) | Command::LocalRule(r, brush, _) => {
+                        let r = match cmd {
+                            Command::LocalRule(_, _, owner) => {
+                                r.intersection(snap_clip(canvas, *owner))
                             }
-                            r.intersection(clip)
+                            _ => Some(*r),
+                        };
+                        let Some(r) = r.and_then(|r| {
+                            limit.map_or(Some(r), |c| r.intersection(snap_clip(canvas, c)))
                         }) else {
                             return Ok(());
                         };
@@ -2656,10 +2692,18 @@ fn replay_inner(
                         size,
                         range,
                         clip,
+                        bounds,
+                        snap_owner,
                         color,
                         ..
                     } => {
                         let paint = draw.materials.paint(*color);
+                        let clip = if *snap_owner {
+                            clip.map(|c| snap_clip(canvas, c))
+                                .filter(|r| r.intersection(*bounds) != Some(*bounds))
+                        } else {
+                            *clip
+                        };
                         if let Some(r) = clip {
                             canvas.save();
                             canvas.clip_rect(

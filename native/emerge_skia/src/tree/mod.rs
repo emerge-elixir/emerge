@@ -425,8 +425,7 @@ struct Subtree {
     group_runs: usize,
     hit: paint::HitTopology,
     draw: paint::DrawTopology,
-    child_stops: usize,
-    tab_stops: usize,
+    stops: interaction::FocusStops,
     // Cache the children's union separately: an attrs-only edit never needs
     // to reopen a kept order to prove its own layout dependencies.
     own: rotation::Dependencies,
@@ -446,8 +445,7 @@ impl Default for Subtree {
             group_runs: 0,
             hit: Default::default(),
             draw: Default::default(),
-            child_stops: 0,
-            tab_stops: 0,
+            stops: Default::default(),
             own: Default::default(),
             children: Default::default(),
         }
@@ -465,7 +463,7 @@ impl Subtree {
             s.mounts += c.mounts + usize::from(slot.is_some());
             s.escapes += c.escapes + usize::from(slot.is_some_and(Slot::escapes));
             s.child_group_runs += c.group_runs;
-            s.child_stops += c.tab_stops;
+            s.stops.add_child(c.stops);
             if slot.is_none() {
                 s.direct += 1;
                 s.children = s.children.union(c.own);

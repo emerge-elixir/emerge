@@ -721,9 +721,34 @@ fn listener_handoff_counts_only_allocated_workspaces() {
             .sum::<usize>()
     };
     let installed = slots(&t);
-    let fitting = writer.apply(&set(3, 5, text("LABEL")), 1.).unwrap();
-    assert_eq!(fitting.listener_handoff(&t), [installed, 0]);
-    fitting.install(&mut t);
+    let before = pin.rasterize().unwrap();
+    for (underline, strike) in [(1, 0), (1, 1), (0, 0)] {
+        let edit = set(
+            2,
+            1,
+            block(&[
+                px(1, 320.),
+                px(2, 32.),
+                vec![40, 1],
+                vec![47, underline],
+                vec![48, strike],
+            ]),
+        );
+        let fitting = writer.apply(&edit, 1.).unwrap();
+        assert_eq!(fitting.listener_handoff(&t), [installed, 0]);
+        fitting.install(&mut t);
+        t.refresh(320., 176., 1.).unwrap();
+        let pixels = t.seal().unwrap().rasterize().unwrap();
+        // A cold recording of the same declaration must produce identical
+        // rule pixels without relying on any cached inherited inputs.
+        let mut cold = Tree::default();
+        cold.output.retain_all_drawings();
+        cold.layers.scroll.exhaustive = true;
+        cold.upload(&t.encode()).unwrap();
+        cold.refresh(320., 176., 1.).unwrap();
+        assert!(pixels == cold.seal().unwrap().rasterize().unwrap());
+        assert_eq!(pixels == before, underline == 0);
+    }
     // Force compiler growth without changing a single callback. Compare the
     // observed reserve-before-install capacity to the actual destination.
     let growth = writer.apply(&set(3, 5, text(&"x".repeat(64))), 1.).unwrap();
@@ -732,7 +757,12 @@ fn listener_handoff_counts_only_allocated_workspaces() {
     assert!(new > 0);
     growth.install(&mut t);
     assert_eq!(slots(&t), new);
+    t.refresh(320., 176., 1.).unwrap();
+    let grown = t.seal().unwrap();
+    assert_eq!(at(&grown, 5., 5.), 2);
+    assert!(grown.rasterize().unwrap() != before);
     assert_eq!(at(&pin, 5., 5.), 2);
+    assert!(pin.rasterize().unwrap() == before);
 }
 
 #[test]

@@ -96,14 +96,16 @@ impl Capacity {
                 tree.mounts,
                 paint::extra_clip_masks(t.clip_nearby, t.scrolls),
                 t.scrolls,
-                tree.tab_stops,
+                tree.stops.total() as usize,
                 t.materials
                     + 2 * t.scrolls
                     + tree.extra_commands()?
                     + t.images
                     + 2 * t.groups
                     + if t.groups != 0 { 2 * t.words } else { 0 }
-                    + if t.rules != 0 { 2 * t.texts } else { 0 },
+                    // Window programs already fund both rules per visible text;
+                    // only the exhaustive flat/recording path needs this extent.
+                    + if window.is_none() && t.rules != 0 { 2 * t.texts } else { 0 },
                 hits.flat,
                 hits.scratch,
                 hits.frozen,
@@ -891,7 +893,7 @@ impl Publication {
         let e = &mut t.elements;
         for &k in self.removed.iter() {
             if e.slots.contains_key(k) {
-                t.layers.navigation_changed |= e.slots[k].stats.tab_stops != 0;
+                t.layers.navigation_changed |= !e.slots[k].stats.stops.is_empty();
                 t.layers.evict(k);
                 t.output.forget_material(k);
                 e.evict(k);

@@ -84,14 +84,12 @@ impl HitTopology {
     }
 }
 impl Subtree {
-    // These two counters summarize actions.focusable() (focus/blur/press)
+    // The packed stop count summarizes actions.focusable() (focus/blur/press)
     // for navigation and its admission. Even a click-only mount reserves
-    // both fields. Do not charge the surrounding shared topology to input.
+    // the field. Do not charge the surrounding shared topology to input.
     #[cfg(any(test, feature = "bench-diagnostics"))]
     pub(in crate::tree) fn listener_summary_bytes(&self) -> usize {
-        self.hit.scratch_bound_bytes()
-            + size_of_val(&self.child_stops)
-            + size_of_val(&self.tab_stops)
+        self.hit.scratch_bound_bytes() + size_of_val(&self.stops)
     }
     pub(super) fn has_row_targets(self) -> bool {
         self.hit.descendants != 0
