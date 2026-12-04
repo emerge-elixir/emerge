@@ -1,0 +1,405 @@
+--- a/emerge/lib/emerge/engine/diff_state.ex
++++ b/emerge/lib/emerge/engine/diff_state.ex
+@@ -73,12 +73,21 @@
+   end
+ 
+   defp transition(state, tree, registry, mode) do
++    start = System.monotonic_time(:microsecond)
++
+     {root, ops, assigned, registry, next} =
+       Reconcile.update(state.vdom, tree, state.next_id, registry, mode, state.index)
+ 
+     {routes, edits} = routes(registry)
+ 
+-    {Patch.encode(ops, state.index.media),
++    t = System.monotonic_time(:microsecond)
++    bytes = Patch.encode(ops, state.index.media)
++
++    IO.puts(
++      "TP reconcile #{t - start} encode #{System.monotonic_time(:microsecond) - t} bytes #{byte_size(bytes)}"
++    )
++
++    {bytes,
+      %{
+        state
+        | tree: assigned,
+--- a/emerge/lib/emerge/engine/reconcile.ex
++++ b/emerge/lib/emerge/engine/reconcile.ex
+@@ -123,12 +123,21 @@
+     }
+ 
+     pos = if root, do: Map.fetch!(old.nodes, root.id)
++    started = System.monotonic_time(:microsecond)
+     {result, ctx} = enter(tree, pos, nil, :root, ctx)
+     {result, ctx} = settle(result, ctx)
++    traversal = System.monotonic_time(:microsecond)
+     ctx = index_updates(ctx)
++    indexed = System.monotonic_time(:microsecond)
+     id = result.node.id
+     ctx = if root && root.id != id, do: retire(pos, ctx), else: ctx
+     ctx = Enum.reduce(ctx.displaced, ctx, &retire/2)
++    retired = System.monotonic_time(:microsecond)
++
++    IO.puts(
++      "TP traversal #{traversal - started} index #{indexed - traversal} retire #{retired - indexed}"
++    )
++
+     idx = ctx.index
+ 
+     idx = %{
+--- a/emerge/native/emerge_skia/src/tree/layers.rs
++++ b/emerge/native/emerge_skia/src/tree/layers.rs
+@@ -909,6 +909,8 @@
+             self.jobs[..pass as usize].iter().all(WorkSet::is_empty),
+             "work sent back before {pass:?}"
+         );
++        let began = std::time::Instant::now();
++        let mut n = 0;
+         if pass == Flow {
+             self.constrained.finish_measure();
+         }
+@@ -925,6 +927,7 @@
+                 assert!((pass as usize) >= PaintContext as usize || self.rank == e.depths(k)[1]);
+                 self.trace.push((pass, e.slots[k].id, requested));
+             }
++            n += 1;
+             match pass {
+                 Context => self.context(e, k),
+                 Measure => self.measure(e, k),
+@@ -958,6 +961,9 @@
+                 Project => self.project(e, k, out),
+             }
+         }
++        if n > 100 {
++            eprintln!("TP pass_{pass:?} {} {n}", began.elapsed().as_micros());
++        }
+         #[cfg(test)]
+         {
+             self.draining = None;
+--- a/emerge/native/emerge_skia/src/tree/mod.rs
++++ b/emerge/native/emerge_skia/src/tree/mod.rs
+@@ -698,8 +698,13 @@
+         // A resize can race commit. Natural row bounds must use the active
+         // display's strikes, not the metrics admitted by an earlier writer.
+         self.ensure_recording_aperture(height, scale)?;
++        let began = std::time::Instant::now();
++        let count = self.elements.touched.len();
+         self.layers
+             .invalidate_changes(&mut self.elements, self.root, &mut self.output);
++        if count > 100 {
++            eprintln!("TP invalidate {} {count}", began.elapsed().as_micros());
++        }
+         self.layers
+             .recompute(&self.elements, self.root, width, height, &mut self.output);
+         self.layers.bounds.context_dirty = false;
+--- a/emerge/native/emerge_skia/src/tree/text/strikes.rs
++++ b/emerge/native/emerge_skia/src/tree/text/strikes.rs
+@@ -62,6 +62,7 @@
+             .try_for_each(|key| {
+                 if !self.entries.contains_key(&key) {
+                     self.entries.try_reserve(1).map_err(pool::capacity_error)?;
++                    let now = std::time::Instant::now();
+                     let strike = Strike::new(key.0, f32::from_bits(key.1), |required| {
+                         // Under pressure only: evict truly optional history, not a
+                         // warm key promised to another reader in this same batch.
+@@ -76,6 +77,11 @@
+                         }
+                         Ok(())
+                     })?;
++                    eprintln!(
++                        "TP new_strike {} glyphs={}",
++                        now.elapsed().as_micros(),
++                        strike.widths.len()
++                    );
+                     self.bytes += Self::bytes(&strike);
+                     self.entries.insert(key, (std::sync::Arc::new(strike), 0));
+                     added.push(key);
+--- a/emerge/native/emerge_skia/src/tree/wire/batch.rs
++++ b/emerge/native/emerge_skia/src/tree/wire/batch.rs
+@@ -529,6 +529,12 @@
+         root: Option<u64>,
+         b: Budget,
+     ) -> Result<()> {
++        let mut since = std::time::Instant::now();
++        let mut mark = |name: &str| {
++            let dt = since.elapsed();
++            eprintln!("TP {name} {}", dt.as_micros());
++            since = std::time::Instant::now();
++        };
+         if self.definitions.iter().any(|d| !d.referenced) {
+             return Err("unused attribute definition".into());
+         }
+@@ -546,8 +552,10 @@
+             ));
+         }
+         self.visit(e, b)?;
++        mark("visit");
+         self.within_target(e, target)?;
+         self.fold(e)?;
++        mark("within_fold");
+         self.root = if parent.is_none() {
+             root
+         } else {
+@@ -572,6 +580,7 @@
+         self.check_layout_sites(e)?;
+         // Claims are complete. Retire only actual absences, stopping at moved
+         // subtrees even when an old owner was removed before its new owner.
++        mark("layout_sites");
+         while let Some(k) = self.displaced.pop() {
+             if self.get(e.slots[k].id).is_some() {
+                 continue;
+@@ -582,6 +591,7 @@
+             pool::reserve(&mut self.displaced, end)?;
+             self.displaced.extend_from_slice(e.owned(k));
+         }
++        mark("retire");
+         Ok(())
+     }
+ }
+--- a/emerge/native/emerge_skia/src/tree/wire/publisher.rs
++++ b/emerge/native/emerge_skia/src/tree/wire/publisher.rs
+@@ -377,6 +377,8 @@
+     version: Records,
+     pages: Pages,
+     writes: SmallVec<[(Key, Arc<Record>); 4]>,
++    apply_began: Option<std::time::Instant>,
++    phase_time: [std::time::Duration; 2],
+     cursor: usize,
+     inserted: Vec<Key>,
+     removed: Arc<[Key]>,
+@@ -389,6 +391,9 @@
+ }
+ impl Draft {
+     pub fn apply_slice(&mut self) -> bool {
++        let start = std::time::Instant::now();
++        let phase = usize::from(self.cursor >= self.removed.len());
++        let began = *self.apply_began.get_or_insert(start);
+         const RECORDS: usize = 32;
+         let end = self.removed.len() + self.writes.len();
+         for i in self.cursor..(self.cursor + RECORDS).min(end) {
+@@ -400,6 +405,15 @@
+             }
+         }
+         self.cursor = (self.cursor + RECORDS).min(end);
++        self.phase_time[phase] += start.elapsed();
++        if self.cursor == end {
++            eprintln!("TP apply_wall {}", began.elapsed().as_micros());
++            eprintln!(
++                "TP apply_us withdraw={} write={}",
++                self.phase_time[0].as_micros(),
++                self.phase_time[1].as_micros()
++            );
++        }
+         self.cursor == end
+     }
+     pub fn check_extent(&self) -> Result<()> {
+@@ -457,20 +471,30 @@
+         scale: f32,
+         height: Option<f32>,
+     ) -> Result<Draft> {
++        let began = std::time::Instant::now();
+         let result = self.stage(rows, scale, height);
+         // Retire this proof in its own turn, even on refusal. A fitting edit
+         // after a large upload must not have to clear the upload's workset.
+         self.batch.reset();
++        eprintln!("TP prepare_total {}", began.elapsed().as_micros());
+         result
+     }
+     fn stage(&mut self, mut rows: stream::Rows, scale: f32, height: Option<f32>) -> Result<Draft> {
++        let mut since = std::time::Instant::now();
++        let mut mark = |name: &str| {
++            let dt = since.elapsed();
++            eprintln!("TP {name} {}", dt.as_micros());
++            since = std::time::Instant::now();
++        };
+         let b = &mut self.batch;
+         let e = &mut self.elements;
+         rows.validate(b, e, self.root, self.budget)?;
++        mark("validate");
+         let media = media::Changes::for_batch(e, b, |r| rows.raw(r), &rows.defs)?;
+         if media.extent > self.storage.media.single_limit() {
+             return Err(storage::LIMIT.into());
+         }
++        mark("media");
+         let mut t = self.totals;
+         // Withdraw first: a batch may replace every one of the 64 font sizes.
+         for s in &b.entries {
+@@ -543,9 +567,11 @@
+         // A refused/cancelled growth can leave spare allocation on the writer.
+         // If no new keys will be issued, the accepted extent is still a proof
+         // for every attachment in this edit (including sparse survivors).
++        mark("totals_keys");
+         let mut strikes = self.strikes.clone();
+         b.prepare_domains(e, &mut strikes, scale, t.scales)?;
+         b.commit_strikes(&mut strikes);
++        mark("domains");
+         let framed = tree
+             .framed_candidate()
+             .then(|| b.framed_children(e))
+@@ -571,6 +597,7 @@
+         let workspace = growth
+             .map(|c| c.provision(&self.storage.workspace))
+             .transpose()?;
++        mark("workspace");
+         const RECORD: usize = size_of::<Record>() + 32;
+         // Keep document admission conservative: include logical raw bytes
+         // even when a short payload fits inside Block.
+@@ -625,6 +652,7 @@
+                 })
+             })
+             .collect();
++        mark("blocks_orders_price");
+         let mut version = e.attrs.version.as_ref().unwrap().clone();
+         // New definitions are private to this draft. An old block can only
+         // lose owners. Price its final release once, independently of other
+@@ -658,6 +686,7 @@
+         } else {
+             removed.collect()
+         };
++        mark("withdraw_removed");
+         let high = e.slots.len() + e.free_indices.len();
+         let indices = removed
+             .iter()
+@@ -678,6 +707,7 @@
+                 k
+             })
+             .collect();
++        mark("mount");
+         // Kept siblings visited to prove a wide order aren't writes. Small
+         // journals travel inline; fresh mounts provide a lower bound for
+         // bulk uploads. All actual changes, including inherited inputs,
+@@ -780,6 +810,7 @@
+             };
+             save(k, r, ArtChange::Keep, false);
+         }
++        mark("records");
+         let root = b.root.map(|id| e.ids[&id]);
+         #[cfg(feature = "bench-diagnostics")]
+         if std::env::var_os("ROWS_LISTENER_LEDGER").is_some() {
+@@ -802,6 +833,14 @@
+             let defs = b.definitions.capacity() * flags;
+             eprintln!("listener_draft records={records} blocks={blocks} definitions={defs}");
+         }
++        eprintln!(
++            "TP counts nodes={} remove={} write={} defs={} rebuild={}",
++            t.nodes,
++            removed.len(),
++            writes.len(),
++            blocks.len(),
++            workspace.is_some()
++        );
+         let publication = Some(Publication {
+             _descriptors: descriptors,
+             root,
+@@ -826,6 +865,7 @@
+             }
+             return Err(error);
+         }
++        mark("directory_reserve");
+         let pages = std::mem::take(&mut self.pages);
+         Ok(Draft {
+             publication,
+@@ -835,6 +875,8 @@
+             version,
+             pages,
+             writes,
++            apply_began: None,
++            phase_time: Default::default(),
+             cursor: 0,
+             inserted,
+             removed,
+@@ -956,6 +998,12 @@
+                 self.totals.nodes
+             );
+         }
++        let mut since = std::time::Instant::now();
++        let mut mark = |name: &str| {
++            let dt = since.elapsed();
++            eprintln!("TP {name} {}", dt.as_micros());
++            since = std::time::Instant::now();
++        };
+         let rebuild = self.workspace.is_some();
+         if let Some(mut workspace) = self.workspace {
+             workspace
+@@ -969,6 +1017,7 @@
+             workspace.output.fits.advance_from(&t.output.fits);
+             *t = *workspace;
+         }
++        mark("swap");
+         let e = &mut t.elements;
+         for &k in self.removed.iter() {
+             if e.slots.contains_key(k) {
+@@ -978,6 +1027,7 @@
+                 e.evict(k);
+             }
+         }
++        mark("evict");
+         let old = e
+             .attrs
+             .version
+@@ -1026,7 +1076,9 @@
+                 })
+             });
+         }
++        mark("rebuild_bind");
+         self.changes.iter().copied().for_each(bind);
++        mark("changes_bind");
+         if t.layers.parts.is_framed() {
+             let port = e.children(self.root.expect("funded frame"))[1];
+             t.layers.parts.rebind_frame(e, port);
+--- a/emerge_demo-retained/test/full_viewport_test.exs
++++ b/emerge_demo-retained/test/full_viewport_test.exs
+@@ -19,7 +19,12 @@
+     end
+ 
+     @impl Viewport
+-    defdelegate render(state), to: RetainedDemo
++    def render(state) do
++      {t, tree} = :timer.tc(fn -> RetainedDemo.render(state) end)
++      IO.puts("TP render_#{state.tab} #{t}")
++      tree
++    end
++
+     @impl Viewport
+     def handle_info(message, state) do
+       send(state.target, {:routed, message})
+@@ -32,19 +37,26 @@
+     pid = start_supervised!({Headless, target: self()})
+     r = Emerge.renderer(pid)
+     first = frame()
+-    click(r, 700.0, 12.0)
+-    assert_receive {:routed, {:tab, :departures}}, 5_000
+-    # The header changes color with the active tab. Focus can produce an
+-    # intermediate frame, so wait for installation before clicking a row.
+-    notes_color = pixel(first, 5, 5)
+-    await_color(fn f -> pixel(f, 5, 5) != notes_color end)
+-    click(r, 100.0, 80.0)
+-    assert_receive {:routed, {:departure, 1, %{x: _, y: _}}}, 5_000
+-    click(r, 100.0, 12.0)
+-    assert_receive {:routed, {:tab, :notes}}, 5_000
+-    await_color(fn f -> pixel(f, 5, 5) == notes_color end)
+-    click(r, 100.0, 45.0)
+-    assert_receive {:routed, {:note, 1, %{x: _, y: _}}}, 5_000
++
++    for _i <- 1..2 do
++      start = System.monotonic_time(:microsecond)
++      click(r, 700.0, 12.0)
++      assert_receive {:routed, {:tab, :departures}}, 5_000
++      # The header changes color with the active tab. Focus can produce an
++      # intermediate frame, so wait for installation before clicking a row.
++      notes_color = pixel(first, 5, 5)
++      await_color(fn f -> pixel(f, 5, 5) != notes_color end)
++      IO.puts("TP click_to_board #{System.monotonic_time(:microsecond) - start}")
++      click(r, 100.0, 80.0)
++      assert_receive {:routed, {:departure, 1, %{x: _, y: _}}}, 5_000
++      start = System.monotonic_time(:microsecond)
++      click(r, 100.0, 12.0)
++      assert_receive {:routed, {:tab, :notes}}, 5_000
++      await_color(fn f -> pixel(f, 5, 5) == notes_color end)
++      IO.puts("TP click_to_notes #{System.monotonic_time(:microsecond) - start}")
++      click(r, 100.0, 45.0)
++      assert_receive {:routed, {:note, 1, %{x: _, y: _}}}, 5_000
++    end
+   end
+ 
+   defp click(r, x, y) do
