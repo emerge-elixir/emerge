@@ -1,4 +1,4 @@
-//! EMRG v10. One replacement proof and commit for all declaration entry points.
+//! EMRG v10 inline attributes and v11 message-local attribute tables. One replacement proof and commit for all declaration entry points.
 use super::*;
 mod batch;
 mod length;
@@ -9,16 +9,37 @@ pub(crate) mod stream;
 mod upload;
 #[derive(Default)]
 pub(super) struct Scratch {
+    table: bool,
     patch: Option<batch::Batch>,
 }
 type Result<T> = std::result::Result<T, String>;
 pub(super) const MAX_BYTES: usize = 64 * 1024 * 1024;
+// The record count is already bounded to one million; reject impossible
+// table framing before reserving decoded definitions.
+fn table_length(n: usize, records: usize, remaining: usize) -> Result<usize> {
+    if n > records || 7 * n + 10 * records > remaining {
+        Err("invalid attribute table count".into())
+    } else {
+        Ok(n)
+    }
+}
 pub(super) struct Reader<'a>(pub(super) &'a [u8]);
 impl<'a> Reader<'a> {
     pub(super) fn take(&mut self, n: usize) -> Result<&'a [u8]> {
         let (v, rest) = self.0.split_at_checked(n).ok_or("truncated EMRG data")?;
         self.0 = rest;
         Ok(v)
+    }
+    fn table_version(&mut self) -> Result<bool> {
+        match self.take(5)? {
+            b"EMRG\x0a" => Ok(false),
+            b"EMRG\x0b" => Ok(true),
+            _ => Err("expected EMRG version 10 or 11".into()),
+        }
+    }
+    fn table_count(&mut self, records: usize) -> Result<usize> {
+        let n = self.long()?;
+        table_length(n, records, self.0.len())
     }
     fn array<const N: usize>(&mut self) -> Result<[u8; N]> {
         Ok(self.take(N)?.try_into().unwrap())
@@ -397,14 +418,25 @@ fn attrs(raw: &[u8], shape: Shape) -> Result<Attrs> {
 }
 impl Tree {
     pub fn encode(&self) -> Vec<u8> {
-        let mut out = b"EMRG\x0a".to_vec();
-        out.extend(0u64.to_be_bytes());
-        out.extend(
+        self.encode_version(self.wire.table)
+    }
+    fn encode_version(&self, indexed: bool) -> Vec<u8> {
+        let mut header = b"EMRG".to_vec();
+        header.push(if indexed { 11 } else { 10 });
+        let mut table = HashMap::new();
+        header.extend(0u64.to_be_bytes());
+        header.extend(
             self.root
                 .map_or(0, |k| self.elements.slots[k].id)
                 .to_be_bytes(),
         );
-        out.extend((self.elements.attached_count() as u32).to_be_bytes());
+        header.extend((self.elements.attached_count() as u32).to_be_bytes());
+        let mut out = if indexed {
+            header.extend(0u32.to_be_bytes());
+            Vec::new()
+        } else {
+            std::mem::take(&mut header)
+        };
         let mut seen = std::collections::HashSet::new();
         let mut stack: Vec<_> = self.root.into_iter().collect();
         while let Some(k) = stack.pop() {
@@ -413,7 +445,17 @@ impl Tree {
             out.extend(n.id.to_be_bytes());
             out.extend([n.shape as u8, 3]);
             let raw = e.raw(k);
-            e.media.write(&e.attrs[k], raw, &mut seen, &mut out);
+            if indexed {
+                let next = table.len() as u32;
+                let index = table.entry((n.shape as u8, raw)).or_insert_with(|| {
+                    header.push(n.shape as u8);
+                    e.media.write(&e.attrs[k], raw, &mut seen, &mut header);
+                    next
+                });
+                out.extend(index.to_be_bytes());
+            } else {
+                e.media.write(&e.attrs[k], raw, &mut seen, &mut out);
+            }
             let children = e.children(k);
             out.extend((children.len() as u16).to_be_bytes());
             for &c in children {
@@ -427,6 +469,17 @@ impl Tree {
             }
             stack.extend(order.keys.iter().rev())
         }
-        out
+        if !indexed {
+            return out;
+        }
+        if header.len() + out.len() > MAX_BYTES {
+            // Sparse all-unique patches can make a full table export larger
+            // than its admitted (fully expanded v10) representation.
+            drop((header, out, table, seen));
+            return self.encode_version(false);
+        }
+        header[25..29].copy_from_slice(&(table.len() as u32).to_be_bytes());
+        header.extend(out);
+        header
     }
 }

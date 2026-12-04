@@ -4,7 +4,7 @@
 
 ## Overview
 
-EMRG v10 encodes **`patch(target, subtree)`**. The body contains its root ID and
+EMRG v11 (and its inline-attribute predecessor v10) encodes **`patch(target, subtree)`**. The body contains its root ID and
 zero or more shallow definitions. A fully declared first mount targets the
 vacant viewport (`0`). An empty binary means no tree change, not clear.
 
@@ -12,10 +12,13 @@ vacant viewport (`0`). An empty binary means no tree change, not clear.
 
 ```text
 "EMRG"            # 4 bytes ASCII magic
-10                # one byte; all multibyte fields below are big-endian
+version           # u8: 10 or 11; all multibyte fields below are big-endian
 target            # u64 occurrence being replaced, 0 only when vacant
 body_root         # u64; 0 = empty, no records; a bare live ID can be promoted
-record_count      # u32; counts definitions, not references or live nodes
+record_count      # u32; counts occurrence records, not references or live nodes
+if version == 11:
+  attr_count      # u32, at most record_count
+  attr_table...   # attr_count × (type_tag:u8, length:u32, native_bytes[length])
 ```
 
 ## Node Record
@@ -27,14 +30,16 @@ id                # 8 bytes unsigned, big-endian
 type_tag          # 1 byte unsigned
 fields            # u8; bit 0: replace attrs, bit 1: replace edges; others zero
 if fields & 1:
-  attrs_len       # u32
-  attrs_bin       # entire attribute block; a zero attribute count clears it
+  if version == 11: attr_index:u32  # zero-based; entry kind must equal type_tag
+  if version == 10: attrs_len:u32, attrs_bin[attrs_len]
 if fields & 2:
   child_count     # u16
   children...     # ordered ordinary child IDs, u64 each
   nearby_count    # u16
   nearby...       # ordered mounted Nearby refs: slot_tag + u64 id
 ```
+
+The v11 writer numbers distinct (kind, native declaration) pairs in first-use order among the **emitted** records. Every table entry must be used. An explicit reference to entry zero replaces attributes; a clear attribute field bit keeps them. No index carries across messages. Equal attributes do not merge occurrence IDs, edges, routes, or inherited layout inputs. The wire size and the expanded declaration limits both apply.
 
 Nearby slot tags use the following fixed mapping:
 
@@ -217,10 +222,11 @@ An absent policy removes it. First mount does not start an implicit change run.
 
 ## Compatibility Note
 
-The ordinary binary CPU headless producer accepts v10 only. Upgrade its Elixir
-writer and native library together. Re-encode persisted declarations; changing
+Live and detached readers accept v10 and v11. The Elixir writer probes the loaded
+NIF and emits v10 for an older artifact without v11 support. Re-encode persisted declarations; changing
 only a version byte is insufficient. There is no opcode translator or upload
 fallback. Neither the Elixir branch/site stamp nor a callback address crosses
-this wire. The detached round-trip encoder writes a fully explicit declaration;
+this wire. The detached round-trip encoder writes a fully explicit declaration in the last edit’s format
+(v10 if the full table would exceed the wire limit);
 raw-attribute round trips alone do not qualify geometry, paint or input.
 The legacy window hosts are not qualified v10 consumers.

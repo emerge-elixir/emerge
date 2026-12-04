@@ -55,11 +55,6 @@ impl Demand {
     fn discard(&mut self, e: &Elements, k: Key) {
         let m = &e.slots[k];
         self.resident -= 1;
-        self.raw -= e.raw(k).len()
-            + m.change
-                .attrs
-                .as_ref()
-                .map_or(0, |(_, s)| e.bytes.get(s).len());
         for s in [Some(m.children), m.change.order].into_iter().flatten() {
             let edges = e.orders.get(s);
             self.edges -= edges.keys.len();
@@ -140,6 +135,9 @@ impl Tree {
                     }
                 }
             });
+        if result.is_ok() {
+            self.wire.table = bytes[4] == 11;
+        }
         self.wire.patch = Some(b);
         result
     }
@@ -196,12 +194,23 @@ impl Tree {
                 existing = None;
             }
             if let Some(k) = existing
-                && let Some((_, raw)) = &s.attrs
-                && e.raw(k) == &bytes[raw.clone()]
+                && let Some(i) = s.attrs
+                && e.raw(k) == &bytes[b.definitions[i].range.clone()]
             {
                 s.attrs = None;
             }
-            let (a, len) = s.attrs.as_ref().map_or_else(
+            if let Some(i) = s.attrs {
+                let def = &mut b.definitions[i];
+                if def.owners == 0 {
+                    d.raw += def.range.len();
+                }
+                def.owners += 1;
+            }
+            let input = s.attrs.map(|i| {
+                let def = &b.definitions[i];
+                (&def.attrs, &def.range)
+            });
+            let (a, len) = input.map_or_else(
                 || {
                     let k = existing.unwrap();
                     (&e.attrs[k], e.raw(k).len())
@@ -211,7 +220,7 @@ impl Tree {
             s.request_image = a.has_art()
                 && (s.inserted
                     || existing.is_none_or(|k| {
-                        s.attrs.as_ref().is_some_and(|(a, r)| {
+                        input.is_some_and(|(a, r)| {
                             e.attrs[k].svg_expected != a.svg_expected
                                 || e.attrs[k].image_src.differs(
                                     e.raw(k),
@@ -243,19 +252,14 @@ impl Tree {
                 {
                     l.bounds.context_dirty = true;
                 }
-                if let Some((a, r)) = &s.attrs {
-                    if m.change.cold || m.change.attrs.is_some() {
-                        d.raw -= e.raw(k).len();
-                    }
-                    d.raw += r.len();
-                    if a.family != e.attrs[k].family
+                if let Some((a, _)) = input
+                    && (a.family != e.attrs[k].family
                         || a.weight != e.attrs[k].weight
                         || a.italic != e.attrs[k].italic
                         || a.font_size != e.attrs[k].font_size
-                        || a.layout_scale != e.attrs[k].layout_scale
-                    {
-                        l.bounds.context_dirty = true;
-                    }
+                        || a.layout_scale != e.attrs[k].layout_scale)
+                {
+                    l.bounds.context_dirty = true;
                 }
                 if let Some(span) = s.order {
                     if m.change.cold || m.change.order.is_some() {
@@ -268,7 +272,7 @@ impl Tree {
                 }
                 if s.inserted
                     || (s.shape.uses_glyphs()
-                        && s.attrs.as_ref().is_some_and(|(a, r)| {
+                        && input.is_some_and(|(a, r)| {
                             e.text(k).as_bytes() != &bytes[r.clone()][a.text.clone()]
                         }))
                 {
@@ -277,7 +281,6 @@ impl Tree {
             } else {
                 d.resident += 1;
                 d.new_ids += 1;
-                d.raw += len;
                 let order = b.orders.get(s.order.unwrap());
                 d.edges += order.keys.len();
                 d.tags += order.tags.len();
@@ -328,7 +331,7 @@ impl Tree {
             peak += b
                 .entries
                 .iter()
-                .filter_map(|s| s.attrs.as_ref().map(|(a, _)| a.glyph_count))
+                .filter_map(|s| s.attrs.map(|i| b.definitions[i].attrs.glyph_count))
                 .max()
                 .unwrap_or(0);
         }
@@ -340,11 +343,19 @@ impl Tree {
             .try_reserve(d.new_ids)
             .map_err(pool::capacity_error)?;
         b.reserve(self.layers.owners)?;
-        self.elements.bytes.ensure(
-            if initial { 2 * d.raw } else { d.raw },
-            2 * d.resident,
-            self.budget,
-        )?;
+        let blocks = &mut self.elements.attrs.blocks;
+        let added = b.definitions.iter().filter(|d| d.owners != 0).count();
+        // Old definitions (including journal owners) may still be shared.
+        // Bound overlap by assuming none are released before the new batch.
+        let bound = blocks.len() + if initial { 2 * added } else { added };
+        if bound > blocks.capacity() {
+            blocks
+                .try_reserve(self.budget.capacity(bound) - blocks.len())
+                .map_err(pool::capacity_error)?;
+        }
+        self.elements
+            .bytes
+            .ensure(if initial { 2 * d.raw } else { d.raw }, bound, self.budget)?;
         self.elements.orders.ensure(
             if initial { 2 * d.edges } else { d.edges },
             if initial { 2 * d.tags } else { d.tags },
@@ -362,16 +373,22 @@ impl Tree {
             self.elements.slots.capacity(),
             self.budget.capacity(tree.mounts),
         )?;
-        self.layers
-            .reserve_projection(d.scrolls, self.elements.slots.capacity())?;
-        let sites = paint::Sites {
-            owners: d.live,
-            ports: d.scrolls,
-            images: d.images,
-            escapes: tree.escapes,
-        };
+        let sites = paint::Sites::new(d.live, d.scrolls, d.images, tree.escapes);
+        let hits = paint::HitDemand::new(
+            tree,
+            sites,
+            words,
+            self.layers.scroll.exhaustive(),
+            (self.layers.viewport.height > 0.).then_some(self.layers.viewport.height),
+            scale,
+        );
+        self.layers.reserve_projection(
+            d.scrolls,
+            self.elements.slots.capacity(),
+            hits.ordinals != 0,
+        )?;
         let markers = sites.markers();
-        self.output.reserve_scrolls(sites, words, self.budget)?;
+        self.output.reserve_scrolls(sites, hits, self.budget)?;
         self.output
             .reserve_navigation(tree.tab_stops, d.scrolls, self.budget)?;
         self.output.fits.reserve(d.images, self.budget)?;
@@ -416,7 +433,7 @@ impl Tree {
             self.budget,
         )?;
         if d.scrolls != 0 {
-            self.output.reserve_recordings(sites, self.budget)?;
+            self.output.reserve_recordings(sites, hits, self.budget)?;
         }
         b.prepare_domains(
             &self.elements,
@@ -470,13 +487,16 @@ impl Tree {
                 let index = e.free_indices.pop().unwrap_or(e.slots.len());
                 let k = e.slots.insert(Mount::new(s.id, s.shape, index));
                 e.ids.insert(s.id, k);
-                self.layers
-                    .bounds
-                    .set(index, 0, s.attrs.as_ref().unwrap().0.glyph_count, true);
+                self.layers.bounds.set(
+                    index,
+                    0,
+                    b.definitions[s.attrs.unwrap()].attrs.glyph_count,
+                    true,
+                );
                 k
             };
-            if let Some((a, _)) = &s.attrs {
-                if !a.has_art() {
+            if let Some(i) = s.attrs {
+                if !b.definitions[i].attrs.has_art() {
                     e.withdraw_art(k);
                 }
                 e.replace_bytes(k);
@@ -515,9 +535,17 @@ impl Tree {
             if moved || readers_changed {
                 e.touch(k);
             }
-            if let Some((a, r)) = s.attrs.take() {
-                e.slots[k].bytes = e.bytes.insert(&bytes[r]);
-                e.attrs.insert(k, a);
+            if let Some(i) = s.attrs.take() {
+                let d = &mut b.definitions[i];
+                let id = *d.local.get_or_insert_with(|| {
+                    e.attrs.blocks.insert(declaration::LocalBlock {
+                        attrs: std::mem::take(&mut d.attrs),
+                        raw: e.bytes.insert(&bytes[d.range.clone()]),
+                        refs: 0,
+                    })
+                });
+                e.attrs.blocks[id].refs += 1;
+                e.attrs.insert(k, id);
             }
             if let Some(order) = s.order {
                 let cs = b.orders.get(order);

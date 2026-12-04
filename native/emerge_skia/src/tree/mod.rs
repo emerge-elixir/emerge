@@ -421,6 +421,7 @@ struct Subtree {
     escapes: usize,
     child_group_runs: usize,
     group_runs: usize,
+    hit: paint::HitTopology,
     child_stops: usize,
     tab_stops: usize,
     // Cache the children's union separately: an attrs-only edit never needs
@@ -440,6 +441,7 @@ impl Default for Subtree {
             escapes: 0,
             child_group_runs: 0,
             group_runs: 0,
+            hit: Default::default(),
             child_stops: 0,
             tab_stops: 0,
             own: Default::default(),
@@ -450,6 +452,7 @@ impl Default for Subtree {
 impl Subtree {
     fn over(owned: impl Iterator<Item = (Option<Slot>, Self)>) -> Self {
         owned.fold(Self::default(), |mut s, (slot, c)| {
+            s.hit.child(slot, c.hit);
             s.count += c.count;
             s.height = s.height.max(1 + c.height);
             s.mounted_constraints |=
@@ -484,7 +487,6 @@ struct Mount {
     ink_revision: u64,
     change: changes::Change,
     children: OrderSpan<Key>,
-    bytes: Span<u8>,
 }
 #[derive(Default)]
 struct Elements {
@@ -595,7 +597,8 @@ impl Elements {
         if let Some(v) = &self.attrs.version {
             &v.get(key).expect("declared owner").block.raw
         } else {
-            self.bytes.get(&self.slots[key].bytes)
+            self.bytes
+                .get(&self.attrs.blocks[self.attrs.local_key(key).unwrap()].raw)
         }
     }
     fn text(&self, key: Key) -> &str {
@@ -635,7 +638,7 @@ impl Rect {
 }
 #[derive(Default)]
 pub struct Tree {
-    workspace: Option<std::sync::Arc<storage::Grant>>,
+    workspace: Option<std::sync::Arc<std::sync::Mutex<storage::Grant>>>,
     elements: Elements,
     root: Option<Key>,
     layers: Layers,
@@ -678,6 +681,9 @@ impl Tree {
         {
             return Err("invalid layout viewport or scale".into());
         }
+        // Recheck the installed declaration, not just the writer snapshot. A
+        // resize may race commit, or occur without any edit at all.
+        self.ensure_hit_aperture(height, scale)?;
         if self.output.fits.has_drafts()
             && (!self.elements.touched.is_empty()
                 || self.layers.prepared_scale != scale

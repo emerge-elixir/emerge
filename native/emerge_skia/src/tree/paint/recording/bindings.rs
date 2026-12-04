@@ -169,14 +169,14 @@ pub(in crate::tree::paint) struct Bindings {
 impl Bindings {
     pub fn charge(sites: Sites, readers: u128, b: Budget) -> u128 {
         let ports = sites.ports as u128;
-        let owners = sites.instances() as u128;
+        let owners = sites.instances as u128;
         Stock::<Edge>::charge((readers + 4) * 4 * (ports + owners), 0, b)
             + Stock::<Window>::charge((readers + 4) * 2 * ports, 0, b)
             + Stock::<Local>::charge((readers + 3) * 2 * owners, 0, b)
     }
     pub fn reserve(&mut self, sites: Sites, readers: usize, b: Budget) -> Result<(), String> {
         let ports = sites.ports;
-        let owners = sites.instances();
+        let owners = sites.instances;
         self.owners
             .reserve(b.capacity((readers + 3) * 2 * owners), || {
                 Ok(Local::default())
@@ -225,6 +225,9 @@ impl Bindings {
             *v = w.clone();
             v.counted = counted;
             v.root[1 - s] = None;
+            if s == 0 {
+                v.members = None;
+            }
             v.shell[1 - s] = Local::default();
             v.ranges[1 - s] = Selection::default();
         });

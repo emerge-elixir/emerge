@@ -41,6 +41,14 @@ impl<T: Packed<N>, const N: usize> Buffers<T, N> {
             current: 0,
         }
     }
+    #[cfg(test)]
+    pub fn reservations(&self) -> Vec<[usize; N]> {
+        std::iter::once(self.build.capacities())
+            .chain(self.slots.iter().flat_map(|s| {
+                std::iter::once(s.value.capacities()).chain(s.growth.iter().map(Packed::capacities))
+            }))
+            .collect()
+    }
     pub fn readers(&self) -> usize {
         self.slots.len()
     }
@@ -147,12 +155,13 @@ impl Packed<4> for super::Hits {
             self.items.capacity(),
             self.clips.capacity(),
             self.planes.0.capacity(),
-            self.scrolls.capacity(),
+            self.extra.scrolls.capacity(),
         ]
     }
     fn reserve(&mut self, [items, clips, planes, scrolls]: [usize; 4]) -> Result<(), String> {
-        self.scrolls
-            .try_reserve(scrolls.saturating_sub(self.scrolls.len()))
+        self.extra
+            .scrolls
+            .try_reserve(scrolls.saturating_sub(self.extra.scrolls.len()))
             .map_err(pool::capacity_error)?;
         pool::reserve(self.planes.0.edit(), planes)?;
         pool::reserve(self.items.edit(), items)?;
@@ -161,13 +170,14 @@ impl Packed<4> for super::Hits {
     fn clear(&mut self) {
         // HashMap::clear can touch the capacity of every admitted port,
         // even if the old sealed stream contained just one wheel region.
-        if self.scrolls.capacity() <= self.items.len() {
-            self.scrolls.clear();
-        } else if !self.scrolls.is_empty() {
+        if self.extra.scrolls.capacity() <= self.items.len() {
+            self.extra.scrolls.clear();
+        } else if !self.extra.scrolls.is_empty() {
             for h in self.items.iter().filter(|h| h.kind == super::HitKind::Port) {
-                self.scrolls.remove(&h.key);
+                self.extra.scrolls.remove(&h.key);
             }
         }
+        self.extra.covered.clear();
         self.items.clear();
         self.clips.clear();
         self.planes.0.clear();

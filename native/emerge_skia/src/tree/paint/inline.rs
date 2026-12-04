@@ -293,7 +293,7 @@ impl Output {
                             kind: HitKind::Listener,
                             actions: e.attrs[target].actions,
                             wheel,
-                            scope: space.line_scope(outer, scope, mask),
+                            scope: space.line_scope(outer, scope, mask).into(),
                             key: Attachment(target, e.slots[target].attachment),
                             id: e.slots[target].id,
                             rect: area,

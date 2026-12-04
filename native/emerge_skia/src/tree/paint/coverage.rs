@@ -34,7 +34,8 @@ impl Coverage {
         projected: Option<&Projected>,
     ) -> bool {
         let a = &e.attrs[k];
-        let p = l.parts[k].at(projected);
+        let p = &l.parts[k];
+        let paint = p.paint_at(projected);
         if a.posed()
             || a.opacity.is_some()
             || e.slots[k].stats.mounts != 0
@@ -42,14 +43,14 @@ impl Coverage {
             || e.slots[k].shape == Shape::Paragraph
             || l.paint[k].bars
             || p.art
-            || p.paint.text.is_some()
+            || paint.text.is_some()
             || a.decor.shadows.len != 0
         {
             self.interiors.fill(None);
             return false;
         }
-        let fill = p.paint.fill;
-        let possible = if p.paint.decorated {
+        let fill = paint.fill;
+        let possible = if paint.decorated {
             projected.map_or(l.paint[k], |p| p.ctx).frame
         } else if let Some((r, _)) = fill {
             r
@@ -64,7 +65,7 @@ impl Coverage {
         }) {
             return true;
         }
-        if !p.paint.decorated
+        if !paint.decorated
             && let Some((r, c)) = fill
             && c & 255 == 255
         {

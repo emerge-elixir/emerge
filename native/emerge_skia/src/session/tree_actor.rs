@@ -155,13 +155,11 @@ impl Owner {
         let mut pipe = lock(&self.pipe)?;
         pipe.generation += 1;
         let generation = pipe.generation;
-        pipe.view = view.map(|(size, scale)| {
-            self.admission.scale(scale);
-            View {
-                size,
-                scale,
-                generation,
-            }
+        self.admission.geometry(view);
+        pipe.view = view.map(|(size, scale)| View {
+            size,
+            scale,
+            generation,
         });
         let old = (
             pipe.commands.reset(generation),
@@ -293,6 +291,15 @@ fn run_tree(owner: &Owner, wake: &Wake) -> Result<(), String> {
                     .layout(view.size.0 as f32, view.size.1 as f32, view.scale)
             }) {
                 needs_pack = false;
+                if e == crate::tree::storage::BUSY {
+                    // A larger aperture can need more backing while a reader
+                    // pins the previous workspace. Don't publish partial hits
+                    // or consume the provisioner's credit signal.
+                    c.request = true;
+                    let retry = Instant::now() + Duration::from_millis(50);
+                    deadline = Some(deadline.map_or(retry, |d| d.min(retry)));
+                    continue;
+                }
                 owner.frame_error(&mut env, wake, e);
                 continue;
             }

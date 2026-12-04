@@ -4,6 +4,8 @@ Benchmarks are intentionally separate from `mix test` and `cargo test`.
 
 For the retained renderer, see the [first shared-surface comparison against `main`](../plans/checkpoints/performance/shared-surface-baseline.md): native refresh, BEAM diff/encode and time to a delivered raster frame for the same 500-row list and 100-card grid. The [one-label follow-up](../plans/checkpoints/performance/list-label-delivery.md) separates producer allocation and GC from native frame delivery. The [snapshot-diff comparison](../plans/checkpoints/performance/snapshot-diff.md) measures the Elixir reconciliation changes against that retained baseline, not against `main`.
 
+The [clickable-row RAM baseline](../plans/checkpoints/performance/clickable-rows-memory.md) records the current 20,000-row upload and the 256-row control. Run [`clickable_rows_memory.exs`](clickable_rows_memory.exs) in a fresh VM per sample; it is not part of `mix bench`. `ROWS_PROFILE=attributes` counts distinct authored maps, native blocks, subtree labels and styles without text content, without starting a renderer; use `ROWS_PROFILE=attribute_patches` for sparse, repeated and all-unique production wire controls. See the [attribute storage checkpoint](../plans/shared-element-attributes.md#implemented-table-first-declarations).
+
 ## Elixir / BEAM
 
 Run all Elixir benchmarks:
@@ -48,7 +50,7 @@ are valid fixtures for no-op mutations and should stay tracked when generated.
 Fixtures use EMRG v10: a full mount is a fully explicit `patch(0, subtree)`;
 nonempty updates are one sparse replacement. External snapshots retain their
 numeric IDs and decoded values; both text-echo directions use the same patch
-format. No runtime compatibility decoder is retained. The earlier workload
+format. Both readers retain v10 compatibility; the ordinary writer now uses v11 with a capable NIF. The earlier workload
 measurements below concern their pinned producers and original fixtures, not
 v10 or the retained binary headless renderer. Old Criterion targets
 are not active targets in this slice.

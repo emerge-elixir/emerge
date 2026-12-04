@@ -98,7 +98,13 @@ impl Layers {
         &mut self,
         scrolls: usize,
         keys: usize,
+        complex: bool,
     ) -> Result<(), String> {
+        if complex {
+            self.hit_locals
+                .try_set_capacity(keys)
+                .map_err(pool::capacity_error)?;
+        }
         self.scroll.reserve(scrolls, keys)?;
         if scrolls != 0 {
             self.jobs[Project as usize].reserve(keys, self.owners)?;
@@ -110,6 +116,7 @@ impl Layers {
     }
     pub(in crate::tree) fn drop_recordings(&mut self, k: Key) {
         self.scroll.remove(k);
+        self.hit_locals.remove(k);
         if let Some(s) = self.projected.get_mut(k) {
             *s = Default::default();
         }
@@ -164,7 +171,7 @@ impl Layers {
             e.nearby(k)
                 .filter_map(|(s, c)| (s == Slot::Behind).then_some(c)),
         ) {
-            self.projected[c].absorbed(outputs);
+            self.absorb_local(c, outputs);
             self.record_geometry(e, c, origin, Some(ctx), true, outputs);
         }
     }

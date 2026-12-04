@@ -3,7 +3,7 @@
 //! NIF continuations apply them to the private directory and publish it once.
 use super::*;
 use crate::tree::{CHUNK, Draft, Publication, Publisher, Stream, storage};
-use std::sync::atomic::{AtomicU8, AtomicU32};
+use std::sync::atomic::AtomicU8;
 rustler::atoms! {busy, stale_base, emerge_skia_credit, emerge_edit, ready, more}
 const CLOSED: u64 = 1 << 63;
 const CANCEL: u64 = 1;
@@ -82,7 +82,7 @@ struct Pending {
     revision: u64,
     waiter: Option<LocalPid>,
     routes: bool,
-    scale: f32,
+    display: u64,
     phase: AtomicU8,
     activity: AtomicU64,
     data: Mutex<Data>,
@@ -90,7 +90,7 @@ struct Pending {
 pub(super) struct Admission {
     pub accepted: AtomicU64,
     state: AtomicU64,
-    scale: AtomicU32,
+    display: AtomicU64,
     percent: u16,
     storage: storage::Storage,
     jobs: (Sender<Arc<Pending>>, Receiver<Arc<Pending>>),
@@ -101,6 +101,9 @@ pub(super) struct Admission {
     waiting: Receiver<LocalPid>,
     credits: AtomicU64,
     collected: std::sync::atomic::AtomicBool,
+}
+fn display_bits(height: Option<f32>, scale: f32) -> u64 {
+    (u64::from(height.unwrap_or(f32::NAN).to_bits()) << 32) | u64::from(scale.to_bits())
 }
 impl Admission {
     pub fn new(percent: u16) -> Self {
@@ -114,7 +117,7 @@ impl Admission {
             storage,
             state: Default::default(),
             accepted: Default::default(),
-            scale: AtomicU32::new(1f32.to_bits()),
+            display: AtomicU64::new(display_bits(None, 1.)),
             jobs: bounded(1),
             event,
             entries,
@@ -125,10 +128,19 @@ impl Admission {
             collected: Default::default(),
         }
     }
-    pub fn scale(&self, v: f32) {
-        if self.scale.swap(v.to_bits(), Ordering::AcqRel) != v.to_bits() {
-            // Linearize scale invalidation with the NIF's commit CAS. A winning
-            // commit belongs to the old scale; a losing draft must be reproved.
+    pub fn geometry(&self, view: Option<((u32, u32), f32)>) {
+        let bits = view.map_or_else(
+            || {
+                display_bits(
+                    None,
+                    f32::from_bits(self.display.load(Ordering::Acquire) as u32),
+                )
+            },
+            |((_, h), s)| display_bits(Some(h as f32), s),
+        );
+        if self.display.swap(bits, Ordering::AcqRel) != bits {
+            // Linearize aperture invalidation with the NIF's commit CAS. A winning
+            // commit belongs to the old display; a losing draft must be reproved.
             let _ = self
                 .state
                 .fetch_update(Ordering::AcqRel, Ordering::Acquire, |s| {
@@ -247,10 +259,14 @@ impl Admission {
                         .take()
                         .ok_or("edit stream already finished")?;
                     let began = owner.stats.now();
-                    match stream
-                        .finish()
-                        .and_then(|rows| writer.prepare(rows, job.scale))
-                    {
+                    match stream.finish().and_then(|rows| {
+                        let h = f32::from_bits((job.display >> 32) as u32);
+                        writer.prepare_at(
+                            rows,
+                            f32::from_bits(job.display as u32),
+                            h.is_finite().then_some(h),
+                        )
+                    }) {
                         Ok(d) => {
                             let prepared = began.map(|t| t.elapsed());
                             {
@@ -499,7 +515,7 @@ fn renderer_begin_nif(
         revision: previous + 1,
         routes,
         waiter,
-        scale: f32::from_bits(a.scale.load(Ordering::Acquire)),
+        display: a.display.load(Ordering::Acquire),
         data: Mutex::new(Data {
             times: Default::default(),
             stream: Some(stream),

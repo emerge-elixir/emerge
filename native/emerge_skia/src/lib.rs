@@ -35,6 +35,11 @@ fn binary<'a>(env: Env<'a>, bytes: &[u8]) -> Binary<'a> {
 }
 
 #[rustler::nif]
+fn emrg_version() -> u8 {
+    11
+}
+
+#[rustler::nif]
 fn tree_new() -> ResourceArc<TreeResource> {
     ResourceArc::new(TreeResource::default())
 }

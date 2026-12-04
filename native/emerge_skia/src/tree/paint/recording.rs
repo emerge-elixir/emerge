@@ -6,7 +6,7 @@ use pages::{Pages, Recycle, Ref, Stock};
 mod admission;
 mod materials;
 mod selection;
-pub(in crate::tree) use admission::{Sites, charge};
+pub(in crate::tree) use admission::{Sites, charge, checked_charge};
 pub(super) use materials::{Swatch, Swatches};
 use selection::Selection;
 
@@ -20,14 +20,14 @@ struct Payloads {
     plane: Pages<Plane, 2>,
     styles: Pages<Ref<Swatch>, 4>,
     drawings: Stock<Drawing>,
-    targets: Stock<Hits>,
+    targets: Stock<Hits<()>>,
 }
 impl Recycle for Drawing {
     fn recycle(&mut self) {
         *self = Self::default()
     }
 }
-impl Recycle for Hits {
+impl Recycle for Hits<()> {
     fn recycle(&mut self) {
         *self = Self::default()
     }
@@ -53,7 +53,7 @@ impl Payloads {
         self.drawings
             .reserve(b.capacity(n * v), || Ok(Drawing::default()))?;
         self.targets
-            .reserve(b.capacity(n * v), || Ok(Hits::default()))
+            .reserve(b.capacity(n.min(h[0]) * v), || Ok(Hits::<()>::default()))
     }
     fn drawing(&self, d: &Drawing) -> Option<Ref<Drawing>> {
         (!d.commands.is_empty()).then(|| {
@@ -68,14 +68,12 @@ impl Payloads {
             })
         })
     }
-    fn hits(&self, h: &Hits) -> Option<Ref<Hits>> {
-        (!h.items.is_empty()).then(|| {
-            self.targets.issue(|p| {
-                debug_assert!(h.scrolls.is_empty());
-                p.items = self.hit.freeze(&h.items);
-                p.clips.0 = self.clip.freeze(&h.clips.0);
-                p.planes.0 = self.plane.freeze(&h.planes.0);
-            })
+    fn hits(&self, h: &Hits) -> Ref<Hits<()>> {
+        self.targets.issue(|p| {
+            debug_assert!(h.extra.scrolls.is_empty() && h.extra.covered.is_empty());
+            p.items = self.hit.freeze(&h.items);
+            p.clips.0 = self.clip.freeze(&h.clips.0);
+            p.planes.0 = self.plane.freeze(&h.planes.0);
         })
     }
 }
@@ -166,7 +164,13 @@ fn visit<T: Clone, R>(
 }
 mod local;
 mod replay;
-pub(super) use local::{Children, Local};
+use local::Member;
+type MemberPages = Pages<Member, 32>;
+pub(in crate::tree) fn member_credits(members: usize, readers: usize, b: Budget) -> u128 {
+    MemberPages::charge(1, members as u128, readers as u128 + 4, b)
+}
+pub(super) use local::Children;
+pub(in crate::tree) use local::Local;
 pub(super) use replay::Replay;
 #[derive(Default, Clone)]
 pub(in crate::tree) struct Window {
@@ -178,6 +182,8 @@ pub(in crate::tree) struct Window {
     shell: [Local; 2],
     pub view: scroll::View,
     root: [Root<Local>; 2],
+    members: Option<pages::Frozen<Member>>,
+    member_interval: Range<usize>,
     n: usize,
     ranges: [Selection; 2],
     clip: Rect,
@@ -270,6 +276,9 @@ impl Window {
         if capture.is_none() && !clip.contains(x, y) {
             return None;
         }
+        if let Some(rows) = &self.members {
+            return rows.rfind(|row| row.hit(x, y, clip, capture, shift));
+        }
         if self.host == self.key {
             self.children(1).hit(x, y, clip, capture, shift)
         } else {
@@ -300,16 +309,70 @@ pub(super) struct Cache {
     pub ordinals: usize,
     scratch: Drawing,
     targets: Hits,
+    members: MemberPages,
+    pub(super) member_capacity: usize,
+    pub(super) funded_members: usize,
+    pub(super) nonmember_charge: usize,
     generation: u64,
     intervals: Pages<Range<usize>, 8>,
     runs: Vec<Range<usize>>,
     changes: [Vec<Range<usize>>; 2],
     work: Vec<(Key, [bool; 2], bool)>,
 }
+// Separate from the listener gate. Sample only in the opt-in installed-wire
+// diagnostic: walking idle leaf buffers is not part of frame construction.
+#[cfg(test)]
+impl Output {
+    pub(in crate::tree) fn profile_recording_banks(&self) {
+        let c = &self.local;
+        let p = &c.payloads;
+        for (name, pages, bytes) in [
+            (
+                "draw commands",
+                p.op.usage(),
+                p.op.free_leaf_payload_bytes(),
+            ),
+            ("glyph IDs", p.id.usage(), p.id.free_leaf_payload_bytes()),
+            (
+                "glyph points",
+                p.point.usage(),
+                p.point.free_leaf_payload_bytes(),
+            ),
+        ] {
+            eprintln!(
+                "{name}: {pages:?} (issued, reserved) leaves/forks; {bytes} idle leaf payload bytes"
+            );
+        }
+        for (name, (used, cap), stride) in [
+            ("drawing headers", p.drawings.usage(), size_of::<Drawing>()),
+            ("ordinal nodes", c.nodes.usage(), size_of::<Node<Local>>()),
+        ] {
+            eprintln!(
+                "{name}: {used}/{cap} issued, {} object bytes (excludes Arc and allocator overhead)",
+                cap * stride
+            );
+        }
+    }
+}
+#[cfg(test)]
+impl Cache {
+    pub(in crate::tree) fn ledger(&self, flat: Vec<[usize; 4]>) -> HitLedger {
+        HitLedger {
+            flat,
+            compiler: self.targets.capacities(),
+            headers: self.payloads.targets.usage(),
+            hits: self.payloads.hit.usage(),
+            members: self.members.usage(),
+            free_member_bytes: self.members.free_leaf_payload_bytes(),
+            shared_order: self.nodes.usage(),
+        }
+    }
+}
 impl Cache {
     pub fn reserve(
         &mut self,
         sites: Sites,
+        demand: HitDemand,
         d: [usize; 8],
         h: [usize; 4],
         readers: usize,
@@ -319,27 +382,45 @@ impl Cache {
             owners: n, ports, ..
         } = sites;
         self.maps.reserve(sites, readers, b)?;
-        self.intervals.reserve(2 * ports, 2 * n, readers + 2, b)?;
+        self.members.reserve(1, demand.members, readers + 4, b)?;
+        self.member_capacity = self.member_capacity.max(demand.members);
+        self.funded_members = self.funded_members.max(self.member_capacity);
+        let sides = 1 + usize::from(demand.ordinals != 0);
+        self.intervals
+            .reserve(sides * ports, sides * n, readers + 2, b)?;
         for v in [&mut self.runs, &mut self.changes[0]] {
             pool::reserve(v, b.capacity(n.div_ceil(2) + 1))?;
         }
-        pool::reserve(&mut self.changes[1], b.capacity(n.div_ceil(2) + 1))?;
+        if demand.ordinals != 0 {
+            pool::reserve(&mut self.changes[1], b.capacity(n.div_ceil(2) + 1))?;
+        }
         let mut scratch = d;
         scratch[4] = 0;
         scratch[5] = 0;
         self.scratch.reserve(scratch)?;
         pool::reserve(self.scratch.materials.shared.edit(), d[4])?;
+        let mut h = h;
+        h[0] = b.capacity(demand.scratch);
         self.targets.reserve(h)?;
         let mut d = d;
-        let mut h = h;
         d[0] += n;
-        h[0] += n;
+        h[0] = demand.frozen;
         self.payloads.reserve(n, d, h, readers + 2, b)?;
         pool::reserve(&mut self.work, b.capacity(n + 1))?;
-        self.nodes
-            .reserve(b.capacity(2 * (readers + 3) * (n + 1)), || {
-                Ok(Node::default())
-            })
+        self.nodes.reserve(
+            b.capacity((readers + 3) * (n + demand.ordinals + 2)),
+            || Ok(Node::default()),
+        )
+    }
+    pub(super) fn grow_members(
+        &mut self,
+        n: usize,
+        readers: usize,
+        b: Budget,
+    ) -> Result<(), String> {
+        self.members.reserve(1, n, readers + 4, b)?;
+        self.member_capacity = n;
+        Ok(())
     }
     // Compile into reserved local scratch using the ordinary emitters. The
     // shell builders (possibly waiting for a fit) keep their exact contents.
@@ -350,7 +431,7 @@ impl Cache {
         std::mem::swap(&mut out.hits.build, &mut self.targets);
     }
     pub fn standalone(&mut self, out: &mut Output, e: &Elements, l: &mut Layers, k: Key) {
-        let missing = [0, 1].map(|s| !l.projected[k].saved[s].valid(e, l, k, s));
+        let missing = [0, 1].map(|s| !l.valid_local(e, k, s));
         if missing != [false; 2] {
             let projected = l.projected[k].projection;
             self.swap_builders(out, true);
@@ -393,7 +474,14 @@ impl Cache {
         let stable = l.paint[port];
         let banded = !l.parts[host].independent_children()
             || (host != port && l.parts[host].facts().coupled);
-        let reset = w.banded != banded || w.n != kids.len() || w.host != Some(host);
+        let packed = e.slots[port].parent.is_none() && e.slots[port].stats.packed_hit_window();
+        if packed && !l.hit_locals.is_empty() {
+            l.hit_locals.clear();
+        }
+        let reset = (w.members.is_some() != packed)
+            || w.banded != banded
+            || w.n != kids.len()
+            || w.host != Some(host);
         if reset {
             *w = Window::default();
         }
@@ -416,7 +504,15 @@ impl Cache {
         ];
         let cover = !banded && overlap && selection::allows_coverage(e, l, port, w.shift);
         let stamp = (l.parts[host].ports.map(|p| p.revision), sequence, cover);
-        if w.stamp == Some(stamp) {
+        let interval = if packed {
+            e.slots[port]
+                .stats
+                .member_interval(l, kids, w.clip, w.shift[1], stable.scale)
+        } else {
+            0..0
+        };
+        let interval_changed = w.member_interval != interval;
+        if w.stamp == Some(stamp) && !interval_changed {
             self.maps.update(w);
             return false;
         }
@@ -425,6 +521,12 @@ impl Cache {
         let mut changed = [false; 2];
         for side in 0..2 {
             self.changes[side].clear();
+            if packed && side == 1 {
+                changed[side] = interval_changed
+                    || w.stamp
+                        .is_none_or(|s| s.0[1] != stamp.0[1] || s.1 != sequence);
+                continue; // No per-hit selection pages or compiler changes list.
+            }
             let clean = w.stamp.is_some_and(|s| s.0[side] == stamp.0[side]);
             if w.stamp.is_none_or(|s| {
                 s.1 != sequence || (side == 0 && (s.2 != cover || (cover && !clean)))
@@ -533,7 +635,7 @@ impl Cache {
                     continue;
                 }
                 if missing[side] {
-                    row = l.projected[k].saved[side].clone();
+                    row = l.saved(k, side).expect("recorded row").clone();
                     row.origin[0] -= origin[0];
                     row.origin[1] -= origin[1];
                     changed[side] |= before != [0; 3] || row.counts() != [0; 3];
@@ -546,6 +648,21 @@ impl Cache {
             }
         }
         self.swap_builders(out, false);
+        if packed && (changed[1] || w.members.is_none()) {
+            self.runs.clear();
+            self.runs.extend(l.scroll.ranges_rev(e, host, port));
+            let selected = || {
+                self.runs
+                    .iter()
+                    .rev()
+                    .flat_map(|r| r.start.max(interval.start)..r.end.min(interval.end))
+                    .filter_map(|i| Member::from_row(e, l, kids[i]))
+            };
+            let n = selected().count();
+            w.members = Some(self.members.save_iter(n, selected()));
+            w.member_interval = interval;
+            w.rows[2] = n;
+        }
         for (side, changed) in changed.into_iter().enumerate() {
             if changed {
                 self.generation += 1;

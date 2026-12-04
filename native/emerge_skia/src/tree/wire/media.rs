@@ -47,13 +47,50 @@ impl<'a> Staged<'a> {
         }
         if !bytes.is_empty() {
             let mut r = Reader(bytes);
-            if r.take(5)? != b"EMRG\x0a" {
-                return Err("expected EMRG version 10".into());
-            }
+            let table = r.table_version()?;
             r.take(16)?;
             let count = r.long()?;
             if count > 1_000_000 || count > r.0.len() / 10 {
                 return Err("invalid record count".into());
+            }
+            let mut visit = |kind, raw: &[u8]| -> Result<()> {
+                if kind == Shape::Image as u8 {
+                    let a = attrs(raw, Shape::Image)?;
+                    let src = a.image_src.get(raw);
+                    if src[0] == 3 {
+                        let id: Digest = src[1..33].try_into().unwrap();
+                        let payload = &src[37..];
+                        if digest(payload) != id {
+                            return Err("inline image digest mismatch".into());
+                        }
+                        match definitions.entry(id) {
+                            std::collections::hash_map::Entry::Occupied(e)
+                                if e.get().bytes() != payload =>
+                            {
+                                return Err("conflicting inline image definitions".into());
+                            }
+                            std::collections::hash_map::Entry::Occupied(_) => (),
+                            std::collections::hash_map::Entry::Vacant(e) => {
+                                e.insert(budget.copy(payload)?);
+                            }
+                        }
+                        let at = range(bytes, raw).start;
+                        let span = range(raw, src);
+                        let size = ((raw.len() - 4 - payload.len()) as u32).to_be_bytes();
+                        compact.append(
+                            &[&bytes[copied..at - 4], &size, &raw[..span.start], &[4], &id],
+                            budget,
+                            bytes.len(),
+                        )?;
+                        copied = at + span.end;
+                    }
+                }
+                Ok(())
+            };
+            if table {
+                for _ in 0..r.table_count(count)? {
+                    visit(r.byte()?, r.block()?)?;
+                }
             }
             for _ in 0..count {
                 r.take(8)?;
@@ -63,37 +100,10 @@ impl<'a> Staged<'a> {
                     return Err("invalid record flags".into());
                 }
                 if flags & 1 != 0 {
-                    let raw = r.block()?;
-                    if kind == Shape::Image as u8 {
-                        let a = attrs(raw, Shape::Image)?;
-                        let src = a.image_src.get(raw);
-                        if src[0] == 3 {
-                            let id: Digest = src[1..33].try_into().unwrap();
-                            let payload = &src[37..];
-                            if digest(payload) != id {
-                                return Err("inline image digest mismatch".into());
-                            }
-                            match definitions.entry(id) {
-                                std::collections::hash_map::Entry::Occupied(e)
-                                    if e.get().bytes() != payload =>
-                                {
-                                    return Err("conflicting inline image definitions".into());
-                                }
-                                std::collections::hash_map::Entry::Occupied(_) => (),
-                                std::collections::hash_map::Entry::Vacant(e) => {
-                                    e.insert(budget.copy(payload)?);
-                                }
-                            }
-                            let at = range(bytes, raw).start;
-                            let span = range(raw, src);
-                            let size = ((raw.len() - 4 - payload.len()) as u32).to_be_bytes();
-                            compact.append(
-                                &[&bytes[copied..at - 4], &size, &raw[..span.start], &[4], &id],
-                                budget,
-                                bytes.len(),
-                            )?;
-                            copied = at + span.end;
-                        }
+                    if table {
+                        r.long()?;
+                    } else {
+                        visit(kind, r.block()?)?;
                     }
                 }
                 if flags & 2 != 0 {
@@ -160,7 +170,10 @@ impl Changes {
             let old = k.and_then(|k| key(&e.attrs[k], e.raw(k)));
             let new = if s.attached {
                 match &s.attrs {
-                    Some((a, r)) => key(a, raw(r)),
+                    Some(index) => {
+                        let d = &b.definitions[*index];
+                        key(&d.attrs, raw(&d.range))
+                    }
                     None => old,
                 }
             } else {

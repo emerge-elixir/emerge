@@ -8,7 +8,7 @@ impl Batch {
         let edit = self.get(id);
         let shape = edit.map_or_else(|| e.slots[e.ids[&id]].shape, |s| s.shape);
         let attrs = edit
-            .and_then(|s| s.attrs.as_ref().map(|(a, _)| a))
+            .and_then(|s| s.attrs.map(|i| &self.definitions[i].attrs))
             .unwrap_or_else(|| &e.attrs[e.ids[&id]]);
         (shape, attrs)
     }

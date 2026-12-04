@@ -195,7 +195,7 @@ impl Hits {
     ) -> u32 {
         let key = Attachment(k, e.slots[k].attachment);
         let id = e.slots[k].id;
-        self.scrolls.insert(
+        self.extra.scrolls.insert(
             key,
             ScrollHit {
                 key,
@@ -214,7 +214,7 @@ impl Hits {
             wheel,
             key,
             id,
-            scope,
+            scope: scope.into(),
             rect,
             origin: [ctx.frame.x, ctx.frame.y],
             scale: ctx.scale,
@@ -224,7 +224,7 @@ impl Hits {
 }
 impl HitFrame {
     pub fn scroll_port(&self, k: Attachment) -> Option<ScrollHit> {
-        let mut p = self.scrolls.get(&k).copied()?;
+        let mut p = self.extra.scrolls.get(&k).copied()?;
         if let Some(a) = self.planes.installed(p.plane, self.tables(), 1) {
             if a.bounds(sk(p.frame)).is_empty() {
                 return None;
@@ -253,7 +253,7 @@ impl HitFrame {
     // Only bubble along the winning region's content ancestry, never into
     // an overlapping sibling behind it. Chrome wins on its track only.
     pub fn region_at(&self, v: Rect, px: f32, py: f32) -> Option<(ScrollHit, Option<usize>)> {
-        if self.scrolls.is_empty() {
+        if self.extra.scrolls.is_empty() {
             return None;
         }
         self.at(v, px, py, self.tables())
@@ -283,18 +283,14 @@ impl Output {
     pub(in crate::tree) fn reserve_scrolls(
         &mut self,
         sites: Sites,
-        words: usize,
+        demand: HitDemand,
         b: Budget,
     ) -> Result<(), String> {
         let n = sites.ports;
         if n != 0 {
             self.draw.reserve([0, 0, 0, 0, 0, 0, 0, n], b)?;
-            self.hits.reserve(
-                [sites.owners + 2 * words + 2 * n + sites.markers(), 0, 0, n],
-                b,
-            )?;
         }
-        Ok(())
+        self.hits.reserve([demand.flat, 0, 0, n], b)
     }
     pub(super) fn chrome(&mut self, e: &Elements, k: Key, l: &Layers, side: usize, scope: Scope) {
         let ctx = l.painted(k);
@@ -318,7 +314,7 @@ impl Output {
                 wheel: 0,
                 key: Attachment(k, e.slots[k].attachment),
                 id: e.slots[k].id,
-                scope,
+                scope: scope.into(),
                 rect,
                 origin: [ctx.frame.x, ctx.frame.y],
                 scale: ctx.scale,

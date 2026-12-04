@@ -6,6 +6,15 @@ mod layout_sites;
 use domains::Domains;
 use std::hash::{BuildHasher, RandomState};
 
+pub(super) struct Definition {
+    pub shape: Shape,
+    pub attrs: Attrs,
+    pub range: Range<usize>,
+    pub owners: usize,
+    referenced: bool,
+    pub local: Option<declaration::LocalKey>,
+}
+
 pub(super) struct Edit {
     pub id: u64,
     pub shape: Shape,
@@ -17,7 +26,7 @@ pub(super) struct Edit {
     pub inserted: bool,
     pub request_image: bool,
     pub membership: bool,
-    pub attrs: Option<(Attrs, Range<usize>)>,
+    pub attrs: Option<usize>,
     pub order: Option<OrderSpan<u64>>,
     next_in_bucket: usize,
     visited: bool,
@@ -33,6 +42,8 @@ pub(super) struct Batch {
     hash: RandomState,
     heads: Vec<usize>,
     pub entries: Vec<Edit>,
+    pub definitions: Vec<Definition>,
+    expanded: usize,
     pub orders: Orders<u64>,
     stack: Vec<(u64, Option<u64>, Option<Slot>, usize)>,
     post: Vec<usize>,
@@ -75,6 +86,12 @@ impl Batch {
             if let Some(span) = s.order {
                 self.orders.release(span);
             }
+        }
+        self.expanded = 0;
+        if self.live {
+            self.definitions = Vec::new();
+        } else {
+            self.definitions.clear();
         }
         self.stack.clear();
         self.post.clear();
@@ -210,14 +227,58 @@ impl Batch {
         }
         self.add(id, shape, b)
     }
-    fn definition(&mut self, e: &Elements, bytes: &[u8], r: &mut Reader, b: Budget) -> Result<()> {
+    pub(super) fn define(&mut self, shape: Shape, attrs: Attrs, range: Range<usize>) -> usize {
+        let i = self.definitions.len();
+        self.definitions.push(Definition {
+            shape,
+            attrs,
+            range,
+            owners: 0,
+            referenced: false,
+            local: None,
+        });
+        i
+    }
+    pub(super) fn reference(&mut self, i: usize, index: usize, len: usize) -> Result<()> {
+        let d = self
+            .definitions
+            .get_mut(index)
+            .filter(|d| d.shape == self.entries[i].shape)
+            .ok_or("invalid attribute table reference")?;
+        self.expanded += len;
+        if self.expanded > MAX_BYTES {
+            return Err("expanded attributes exceed storage limit".into());
+        }
+        self.entries[i].attrs = Some(index);
+        d.referenced = true;
+        Ok(())
+    }
+    fn definition(
+        &mut self,
+        e: &Elements,
+        bytes: &[u8],
+        r: &mut Reader,
+        b: Budget,
+        table: bool,
+    ) -> Result<()> {
         let id = r.id()?;
         let shape = Shape::from_tag(r.byte()?)?;
         let flags = r.byte()?;
         let i = self.entry(e, id, shape, flags, b)?;
         if flags & 1 != 0 {
-            let raw = r.block()?;
-            self.entries[i].attrs = Some((attrs(raw, shape)?, range(bytes, raw)));
+            let index = if table {
+                r.long()?
+            } else {
+                let raw = r.block()?;
+                self.define(shape, attrs(raw, shape)?, range(bytes, raw))
+            };
+            let len = self
+                .definitions
+                .get(index)
+                .ok_or("invalid attribute table reference")?
+                .range
+                .len();
+            self.reference(i, index, len)?;
         }
         if flags & 2 != 0 {
             let children = r.children()?;
@@ -287,8 +348,10 @@ impl Batch {
         for &i in self.post.iter().rev() {
             let s = &mut self.entries[i];
             let Some(order) = s.order else {
-                if let Some((a, _)) = &s.attrs {
-                    s.stats = s.stats.with_layout(s.shape, a)?;
+                if let Some(index) = s.attrs {
+                    s.stats = s
+                        .stats
+                        .with_layout(s.shape, &self.definitions[index].attrs)?;
                 }
                 continue;
             };
@@ -301,8 +364,7 @@ impl Batch {
             let s = &mut self.entries[i];
             let a = s
                 .attrs
-                .as_ref()
-                .map_or_else(|| &e.attrs[e.ids[&s.id]], |(a, _)| a);
+                .map_or_else(|| &e.attrs[e.ids[&s.id]], |i| &self.definitions[i].attrs);
             s.stats = stats.with_layout(s.shape, a)?;
             if let Some(k) = e.live(self.entries[i].id) {
                 if edges.tags == e.order(k).tags
@@ -392,9 +454,7 @@ impl Batch {
         b: Budget,
     ) -> Result<()> {
         let mut r = Reader(bytes);
-        if r.take(5)? != b"EMRG\x0a" {
-            return Err("expected EMRG version 10".into());
-        }
+        let table = r.table_version()?;
         let target_id = r.id()?;
         let id = r.id()?;
         let root = (id != 0).then_some(id);
@@ -402,9 +462,20 @@ impl Batch {
         if n > r.0.len() / 10 || n > 1_000_000 {
             return Err("invalid record count".into());
         }
+        let count = if table { r.table_count(n)? } else { n };
         let target = self.begin(e, previous, target_id, n, b)?;
+        if count > self.definitions.capacity() {
+            pool::reserve(&mut self.definitions, b.capacity(count))?;
+        }
+        if table {
+            for _ in 0..count {
+                let shape = Shape::from_tag(r.byte()?)?;
+                let raw = r.block()?;
+                self.define(shape, attrs(raw, shape)?, range(bytes, raw));
+            }
+        }
         for _ in 0..n {
-            self.definition(e, bytes, &mut r, b)?;
+            self.definition(e, bytes, &mut r, b, table)?;
         }
         if !r.0.is_empty() {
             return Err("trailing patch bytes".into());
@@ -438,6 +509,9 @@ impl Batch {
         root: Option<u64>,
         b: Budget,
     ) -> Result<()> {
+        if self.definitions.iter().any(|d| !d.referenced) {
+            return Err("unused attribute definition".into());
+        }
         let target_id = target.map_or(0, |k| e.slots[k].id);
         let parent = target.and_then(|k| e.slots[k].parent);
         if let Some(id) = root {

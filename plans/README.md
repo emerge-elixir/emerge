@@ -23,6 +23,10 @@ These counts have different denominators. There is no meaningful overall API
 percentage: a color constructor, a listener and a display backend are not equal
 units of work. The ordinary Mix suite is not green. See the [input qualification](other-scroll-inputs.md#verification) for the seed-17 failures compared by name with [renderer diagnostics](retained-renderer-stats.md). These counts are not a port score.
 
+**Next storage priority:** [Retained computation pools and draw reservation](retained-computation-pools.md). Build on [v11 shared declarations](shared-element-attributes.md): pilot pooled measure results with occurrence-local bindings, and independently bound draw recording banks by mandatory window demand and pinned readers. The [installed profile](checkpoints/performance/clickable-rows-memory.md#v11-installed-profile-disposable-raised-limit-build) is the baseline for both tracks.
+
+**Proposed input storage change:** [Compact hit regions and repeated-row lookup](hit-region-matching.md#first-deliverable-a-clickable-list) replaces per-listener programs with one reverse-paint priority sequence. The [Rust hit-buffer implementation](rust-hit-buffer-reservation.md#implemented-size-the-hit-cache-from-the-scroll-window) prices visible windows from the port aperture and eliminates mutable per-key hit programs on the simple path. The [installed listener floor](checkpoints/performance/clickable-rows-memory.md#installed-listener-budget-fail) still exceeds 20 MiB. The [20k memory checkpoint](checkpoints/performance/field-notes-memory.md) distinguishes hit-pool reservation from process RSS; [recording residency](scroll-recording-residency.md) addresses a separate cost.
+
 ## How we work
 
 The [live tree isolation checkpoint](checkpoints/performance/tree-owner-isolation.md) compares accepted edits, installed frames and input during a stalled handoff. It also records the higher cost of unstalled edits.

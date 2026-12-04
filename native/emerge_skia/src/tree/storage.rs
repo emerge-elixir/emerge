@@ -48,23 +48,23 @@ impl Quota {
     pub fn reserve_inline(&self, n: usize) -> Result<Grant, String> {
         self.take(n, n)
     }
+    fn claim(&self, n: usize) -> Result<usize, usize> {
+        self.0.used.fetch_update(AcqRel, Acquire, |s| {
+            s.checked_add(n).filter(|&v| v <= self.0.limit)
+        })
+    }
     fn take(&self, n: usize, total: usize) -> Result<Grant, String> {
         let a = &self.0;
         if total > a.limit {
             return Err(LIMIT.into());
         }
-        let claim = || {
-            a.used.fetch_update(AcqRel, Acquire, |s| {
-                s.checked_add(n).filter(|&v| v <= a.limit)
-            })
-        };
-        let old = match claim() {
+        let old = match self.claim(n) {
             Ok(s) => s,
             Err(_) => {
                 a.need.store(total, Release);
                 // Arm before rechecking: a release racing the failed claim cannot
                 // be lost. The provisioner may also have optional pages to trim.
-                claim().map_err(|_| {
+                self.claim(n).map_err(|_| {
                     (a.wake)();
                     BUSY
                 })?
@@ -117,6 +117,20 @@ impl std::fmt::Debug for Grant {
 impl Grant {
     pub fn bytes(&self) -> usize {
         self.n
+    }
+    // Grow the same frame-pinned workspace on a larger display. Check the
+    // complete grant against the normal single-transaction limit.
+    pub fn grow(&mut self, n: usize) -> Result<(), String> {
+        let total = self.n.checked_add(n).ok_or(LIMIT)?;
+        if total > self.quota.single_limit() {
+            return Err(LIMIT.into());
+        }
+        // Layout is not the declaration writer: don't overwrite its armed
+        // whole-transaction retry extent. Its credit still wakes on release.
+        let old = self.quota.claim(n).map_err(|_| BUSY)?;
+        self.quota.0.peak.fetch_max(old + n, Relaxed);
+        self.n = total;
+        Ok(())
     }
     pub fn split(&mut self, n: usize) -> Self {
         self.n = self.n.checked_sub(n).expect("provisioned extent");
@@ -175,6 +189,23 @@ impl Default for Storage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn display_growth_preserves_writer_pressure_and_workspace_limits() {
+        let q = Quota::new(100, Arc::new(|| {}));
+        let mut current = q.reserve(30).unwrap();
+        let pin = q.reserve(50).unwrap();
+        let another = q.reserve(10).unwrap();
+        assert_eq!(q.reserve(25).unwrap_err(), BUSY);
+        assert_eq!(current.grow(20).unwrap_err(), BUSY);
+        current.grow(5).unwrap();
+        assert!(!q.available()); // Don't disarm the writer's 25-byte retry.
+        drop(pin);
+        assert!(q.available());
+        current.grow(15).unwrap();
+        assert_eq!(current.grow(1).unwrap_err(), LIMIT);
+        drop((current, another));
+        assert_eq!(q.bytes().0, 0);
+    }
     #[test]
     fn overlap_is_busy_until_the_whole_retry_fits() {
         let calls = Arc::new(AtomicUsize::new(0));

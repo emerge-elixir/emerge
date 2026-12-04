@@ -5,6 +5,7 @@ defmodule Emerge.Engine.Patch do
   alias Emerge.Engine.{AttrCodec, Element, Reconcile}
   alias Emerge.Engine.Tree.Nearby
 
+  @max_bytes 64 * 1024 * 1024
   @kinds ~w(row wrapped_row column el text none paragraph text_column image text_input video multiline slider wrapped_column)a
   @tags @kinds |> Enum.with_index(1) |> Map.new()
   @types Map.new(@tags, fn {kind, tag} -> {tag, kind} end)
@@ -28,14 +29,36 @@ defmodule Emerge.Engine.Patch do
   end
 
   @spec encode(patch() | [patch()]) :: binary()
-  def encode(patch, known \\ %{})
-  def encode([], _known), do: <<>>
-  def encode([op], known), do: encode(op, known)
+  def encode(patch, known \\ %{}), do: encode(patch, known, wire_version())
 
-  def encode({:patch, target, body}, known) when target in 0..0xFFFFFFFFFFFFFFFF do
-    {records, count, _known} = records(body, {[], 0, known})
-    wire = [<<"EMRG", 10, target::64, id(body)::64, count::32>>, Enum.reverse(records)]
-    if IO.iodata_length(wire) > 67_108_864, do: raise(ArgumentError, "EMRG exceeds 64 MiB")
+  # Older NIFs leave emrg_version/0 as the v10 stub. Encoding offline must
+  # not require a loadable native library either.
+  defp wire_version do
+    if Code.ensure_loaded?(EmergeSkia.Native), do: EmergeSkia.Native.emrg_version(), else: 10
+  end
+
+  @doc false
+  def encode([], _known, _version), do: <<>>
+  def encode([op], known, version), do: encode(op, known, version)
+
+  def encode({:patch, target, body}, known, version)
+      when target in 0..0xFFFFFFFFFFFFFFFF and version in [10, 11] do
+    table = if version == 11, do: {%{}, []}
+    {records, count, _, table} = records(body, {[], 0, known, table})
+
+    definitions =
+      case table do
+        nil -> []
+        {index, blocks} -> [<<map_size(index)::32>>, Enum.reverse(blocks)]
+      end
+
+    wire = [
+      <<"EMRG", version, target::64, id(body)::64, count::32>>,
+      definitions,
+      Enum.reverse(records)
+    ]
+
+    if IO.iodata_length(wire) > @max_bytes, do: raise(ArgumentError, "EMRG exceeds 64 MiB")
     IO.iodata_to_binary(wire)
   end
 
@@ -43,8 +66,9 @@ defmodule Emerge.Engine.Patch do
   defp id({:node, id, _, _, _}), do: id(id)
   defp id(id) when id in 1..0xFFFFFFFFFFFFFFFF, do: id
 
-  defp records({:node, id, kind, attrs, children}, {acc, n, known}) do
-    {at, raw, known} = field(attrs, known)
+  defp records({:node, id, kind, attrs, children}, {acc, n, known, table}) do
+    tag = Map.fetch!(@tags, kind)
+    {at, raw, known, table} = attribute(tag, attrs, known, table)
 
     {ch, order} =
       case children do
@@ -52,16 +76,42 @@ defmodule Emerge.Engine.Patch do
         edges -> {2, encode_edges(edges)}
       end
 
-    record = [<<id(id)::64, Map.fetch!(@tags, kind), at + ch>>, raw, order]
-    acc = {[record | acc], n + 1, known}
+    record = [<<id(id)::64, tag, at + ch>>, raw, order]
+    acc = {[record | acc], n + 1, known, table}
     if ch == 0, do: acc, else: Enum.reduce(children, acc, fn {_, c}, acc -> records(c, acc) end)
   end
 
   defp records(_ref, acc), do: acc
 
-  defp field(:same, known), do: {0, [], known}
-  defp field(attrs, known) when is_map(attrs), do: field(AttrCodec.local(attrs, nil), known)
-  defp field(raw, known) when is_binary(raw), do: {1, [<<byte_size(raw)::32>>, raw], known}
+  defp attribute(_, :same, known, table), do: {0, [], known, table}
+
+  defp attribute(tag, {:own, token, native}, known, table),
+    do: reference({tag, token}, tag, native, known, table)
+
+  defp attribute(tag, attrs, known, table) when is_map(attrs),
+    do: attribute(tag, AttrCodec.local(attrs, nil), known, table)
+
+  defp attribute(tag, native, known, table),
+    do: reference({tag, native}, tag, native, known, table)
+
+  defp reference(_, _, native, known, nil) do
+    {bytes, known} = field(native, known)
+    {1, bytes, known, nil}
+  end
+
+  defp reference(key, tag, native, known, {index, defs} = table) do
+    case index do
+      %{^key => i} ->
+        {1, <<i::32>>, known, table}
+
+      _ ->
+        i = map_size(index)
+        {bytes, known} = field(native, known)
+        {1, <<i::32>>, known, {Map.put(index, key, i), [[tag, bytes] | defs]}}
+    end
+  end
+
+  defp field(raw, known) when is_binary(raw), do: {[<<byte_size(raw)::32>>, raw], known}
 
   defp field({:media, prefix, digest, bytes}, known) do
     if Map.has_key?(known, digest) do
@@ -69,7 +119,7 @@ defmodule Emerge.Engine.Patch do
     else
       len = byte_size(prefix) + 37 + byte_size(bytes)
 
-      {1, [<<len::32>>, prefix, <<3, digest::binary, byte_size(bytes)::32>>, bytes],
+      {[<<len::32>>, prefix, <<3, digest::binary, byte_size(bytes)::32>>, bytes],
        Map.put(known, digest, true)}
     end
   end
@@ -95,8 +145,16 @@ defmodule Emerge.Engine.Patch do
   @spec decode(binary()) :: [patch()]
   def decode(<<>>), do: []
 
-  def decode(<<"EMRG", 10, target::64, root::64, count::32, rest::binary>>) do
-    {defs, media, <<>>} = read_records(rest, count, %{}, %{})
+  def decode(<<"EMRG", version, target::64, root::64, count::32, rest::binary>>)
+      when version in [10, 11] and count <= 1_000_000 and byte_size(rest) <= @max_bytes - 25 do
+    {table, media, rest} =
+      case {version, rest} do
+        {10, _} -> {nil, %{}, rest}
+        {11, <<n::32, bytes::binary>>} when n <= count -> read_table(bytes, n, [], %{})
+        _ -> raise ArgumentError, "invalid attribute table"
+      end
+
+    {defs, media, <<>>} = read_records(rest, count, %{}, media, table)
 
     defs =
       if map_size(media) > 0 or target == 0 do
@@ -123,34 +181,74 @@ defmodule Emerge.Engine.Patch do
     [patch(target, body)]
   end
 
-  def decode(_), do: raise(ArgumentError, "expected EMRG version 10")
+  def decode(_), do: raise(ArgumentError, "expected EMRG version 10 or 11")
 
-  defp read_records(bytes, 0, defs, media), do: {defs, media, bytes}
+  defp read_table(bytes, 0, acc, media) do
+    table = acc |> Enum.reverse() |> List.to_tuple()
+    {{table, MapSet.new(), 0}, media, bytes}
+  end
 
-  defp read_records(<<id::64, tag, flags, bytes::binary>>, n, defs, media)
+  defp read_table(<<tag, len::32, raw::binary-size(len), rest::binary>>, n, acc, media)
+       when is_map_key(@types, tag) do
+    attrs = AttrCodec.decode_attrs(raw)
+
+    {media, expanded} =
+      case attrs do
+        %{image_src: {:bytes, data}} -> {remember_image(attrs, media), len - 4 - byte_size(data)}
+        _ -> {media, len}
+      end
+
+    read_table(rest, n - 1, [{tag, attrs, expanded} | acc], media)
+  end
+
+  defp read_table(_, _, _, _), do: raise(ArgumentError, "invalid attribute definition")
+
+  defp read_records(bytes, 0, defs, media, table) do
+    if table do
+      {entries, used, _} = table
+
+      if MapSet.size(used) != tuple_size(entries),
+        do: raise(ArgumentError, "unused attribute definition")
+    end
+
+    {defs, media, bytes}
+  end
+
+  defp read_records(<<id::64, tag, flags, bytes::binary>>, n, defs, media, table)
        when flags in 0..3 and id > 0 do
     if Map.has_key?(defs, id), do: raise(ArgumentError, "duplicate patch record")
 
-    {attrs, bytes} =
-      if flags in [1, 3] do
-        <<len::32, raw::binary-size(len), tail::binary>> = bytes
-        {AttrCodec.decode_attrs(raw), tail}
-      else
-        {:same, bytes}
-      end
+    {attrs, bytes, table} =
+      if flags in [1, 3], do: read_attribute(table, tag, bytes), else: {:same, bytes, table}
 
     {edges, bytes} = if flags >= 2, do: read_edges(bytes), else: {:same, bytes}
+    media = if table, do: media, else: remember_image(attrs, media)
 
-    media =
-      case attrs do
-        %{image_src: {:bytes, data} = source} ->
-          Map.put(media, :crypto.hash(:sha256, data), source)
+    read_records(
+      bytes,
+      n - 1,
+      Map.put(defs, id, {Map.fetch!(@types, tag), attrs, edges}),
+      media,
+      table
+    )
+  end
 
-        _ ->
-          media
-      end
+  defp remember_image(%{image_src: {:bytes, data} = source}, media),
+    do: Map.put(media, :crypto.hash(:sha256, data), source)
 
-    read_records(bytes, n - 1, Map.put(defs, id, {Map.fetch!(@types, tag), attrs, edges}), media)
+  defp remember_image(_, media), do: media
+
+  defp read_attribute(nil, _, <<len::32, raw::binary-size(len), tail::binary>>),
+    do: {AttrCodec.decode_attrs(raw), tail, nil}
+
+  defp read_attribute({entries, used, size}, tag, <<i::32, tail::binary>>) do
+    case i < tuple_size(entries) && elem(entries, i) do
+      {^tag, attrs, len} when size + len <= @max_bytes ->
+        {attrs, tail, {entries, MapSet.put(used, i), size + len}}
+
+      _ ->
+        raise ArgumentError, "invalid or oversized attribute table reference"
+    end
   end
 
   defp read_edges(

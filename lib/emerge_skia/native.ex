@@ -119,6 +119,9 @@ defmodule EmergeSkia.Native do
   end
 
   @doc false
+  def emrg_version, do: 10
+
+  @doc false
   def set_window_title(_renderer, _title), do: :erlang.nif_error(:nif_not_loaded)
 
   @doc false

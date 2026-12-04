@@ -345,7 +345,7 @@ defmodule EmergeSkia.WrappedColumnTest do
     assert_receive {:application, {:wrapped_column, %{x: 1.0, y: 5.0}}}
   end
 
-  test "the additional kind appends to v10 without renumbering an existing declaration" do
+  test "the additional kind appends to the kind table without renumbering an existing declaration" do
     kinds =
       ~w(row wrapped_row column el text none paragraph text_column image text_input video multiline slider wrapped_column)a
 
@@ -354,14 +354,15 @@ defmodule EmergeSkia.WrappedColumnTest do
       bytes = Serialization.encode_tree(element)
 
       assert bytes ==
-               <<"EMRG", 10, 0::64, 1::64, 1::32, 1::64, tag, 3, 2::32, 0::16, 0::16, 0::16>>
+               <<"EMRG", 11, 0::64, 1::64, 1::32, 1::32, tag, 2::32, 0::16, 1::64, tag, 3, 0::32,
+                 0::16, 0::16>>
 
       assert %Element{type: ^kind} = Serialization.decode(bytes)
     end
 
     patch = Patch.patch(1, {:node, 1, :wrapped_column, :same, [{:child, 2}]})
     bytes = Patch.encode(patch)
-    assert bytes == <<"EMRG", 10, 1::64, 1::64, 1::32, 1::64, 14, 2, 1::16, 2::64, 0::16>>
+    assert bytes == <<"EMRG", 11, 1::64, 1::64, 1::32, 0::32, 1::64, 14, 2, 1::16, 2::64, 0::16>>
     assert [^patch] = Patch.decode(bytes)
   end
 end

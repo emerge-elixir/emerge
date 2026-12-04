@@ -42,7 +42,7 @@ impl Batch {
         if let Some(root) = self.root {
             let attrs = self
                 .get(root)
-                .and_then(|s| s.attrs.as_ref().map(|(a, _)| a))
+                .and_then(|s| s.attrs.map(|i| &self.definitions[i].attrs))
                 .unwrap_or_else(|| &e.attrs[e.ids[&root]]);
             let nested = declarations > usize::from(attrs.layout_scale.is_some());
             self.walk_domains(e, root, base, nested)?;
@@ -85,7 +85,7 @@ impl Batch {
             let i = self.position(id);
             let s = i.map(|i| &self.entries[i]);
             let a = s
-                .and_then(|s| s.attrs.as_ref().map(|(a, _)| a))
+                .and_then(|s| s.attrs.map(|i| &self.definitions[i].attrs))
                 .unwrap_or_else(|| &e.attrs[e.ids[&id]]);
             let shape = s.map_or_else(|| e.slots[old.unwrap()].shape, |s| s.shape);
             let next = parent.child(a, shape, nested)?;

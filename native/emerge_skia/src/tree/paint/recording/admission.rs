@@ -8,8 +8,23 @@ pub(in crate::tree) struct Sites {
     pub ports: usize,
     pub images: usize,
     pub escapes: usize,
+    pub instances: usize,
 }
 impl Sites {
+    pub(in crate::tree) fn new(owners: usize, ports: usize, images: usize, escapes: usize) -> Self {
+        let instances = if ports != 0 && (ports > 1 || escapes != 0) {
+            owners
+        } else {
+            0
+        };
+        Self {
+            owners,
+            ports,
+            images,
+            escapes,
+            instances,
+        }
+    }
     // One ordinary-content call per unbanded port. Mixed orders can submit
     // two spans per gap (float and inline). Each break contains a nested
     // port or an escape before the next port, and each gap needs an ordinal.
@@ -17,23 +32,23 @@ impl Sites {
         if self.ports == 0 {
             return 0;
         }
-        let gaps = if self.instances() == 0 {
+        let gaps = if self.instances == 0 {
             0
         } else {
             self.owners.min(2 * self.ports + self.escapes)
         };
         self.ports + 2 * gaps
     }
-    pub(super) fn instances(self) -> usize {
-        if self.escapes != 0 || self.ports > 1 {
-            self.owners
-        } else {
-            0
-        }
-    }
+}
+pub(in crate::tree) fn checked_charge(n: u128) -> Result<usize, String> {
+    usize::try_from(n)
+        .ok()
+        .filter(|n| *n <= 1024 * 1024 * 1024)
+        .ok_or_else(|| storage::LIMIT.into())
 }
 pub(in crate::tree) fn charge(
     sites: Sites,
+    demand: HitDemand,
     d: [usize; 8],
     h: [usize; 4],
     readers: usize,
@@ -51,18 +66,21 @@ pub(in crate::tree) fn charge(
     let (n, ports, r) = (n as u128, ports as u128, readers as u128);
     let v = r + 2;
     let [ops, ids, points, clips, styles, bytes, planes, guards] = d.map(|x| x as u128);
-    let [hits, masks, inverses, views] = h.map(|x| x as u128);
+    let [_, masks, inverses, views] = h.map(|x| x as u128);
     let typed = Pages::<(Scope, Command), 4>::charge(n, ops + n, v, b)
         + Pages::<u16, 32>::charge(n, ids, v, b)
         + Pages::<Point, 32>::charge(n, points, v, b)
-        + Pages::<Hit, 4>::charge(n, hits + n, v, b)
+        + Pages::<Hit, 4>::charge(n, demand.frozen as u128, v, b)
         + Pages::<(Rounded, Mask), 4>::charge(2 * n, clips + masks, v, b)
         + Pages::<Plane, 2>::charge(2 * n, planes + inverses, v, b);
-    let versions = Stock::<Drawing>::charge(n * v, 0, b)
-        + Stock::<Hits>::charge(n * v, 0, b)
-        + Stock::<Node<Local>>::charge(2 * (r + 3) * (n + 1), 0, b)
+    let members = member_credits(demand.members, readers, b);
+    let sides = 1 + u128::from(demand.ordinals != 0);
+    let versions = members
+        + Stock::<Drawing>::charge(n * v, 0, b)
+        + Stock::<Hits<()>>::charge(n.min(demand.frozen as u128) * v, 0, b)
+        + Stock::<Node<Local>>::charge((r + 3) * (n + demand.ordinals as u128 + 2), 0, b)
         + Bindings::charge(sites, r, b)
-        + Pages::<Range<usize>, 8>::charge(2 * ports, 2 * n, r + 2, b)
+        + Pages::<Range<usize>, 8>::charge(sides * ports, sides * n, r + 2, b)
         + ports * size_of::<Window>() as u128;
     let swatches = if styles == 0 {
         0
@@ -87,7 +105,7 @@ pub(in crate::tree) fn charge(
         + ids * 2
         + points * size_of::<Point>() as u128
         + (clips + masks) * size_of::<(Rounded, Mask)>() as u128
-        + hits * size_of::<Hit>() as u128
+        + b.capacity(demand.scratch) as u128 * size_of::<Hit>() as u128
         + (planes + inverses) * size_of::<Plane>() as u128
         + guards * size_of::<pose::ShadowGuard>() as u128
         + views * 2 * size_of::<(Attachment, ScrollHit)>() as u128
@@ -97,10 +115,11 @@ pub(in crate::tree) fn charge(
         * ((r + 1) * (size_of::<(Scope, Command)>() + size_of::<Hit>()) as u128
             + size_of::<(Key, Visit, Scope)>() as u128);
     let intervals =
-        3 * (n.div_ceil(2) + 1) * size_of::<Range<usize>>() as u128 * (100 + b.0 as u128) / 100;
+        (1 + sides) * (n.div_ceil(2) + 1) * size_of::<Range<usize>>() as u128 * (100 + b.0 as u128)
+            / 100;
     // An impossible detached extent is an admission error, not a partially
     // published tree or an OOM while first exposing a long row.
-    usize::try_from(
+    checked_charge(
         65536
             + fits::Fits::recording_charge(images as u128, v, b)
             + typed
@@ -110,7 +129,4 @@ pub(in crate::tree) fn charge(
             + intervals
             + markers,
     )
-    .ok()
-    .filter(|n| *n <= 1024 * 1024 * 1024)
-    .ok_or_else(|| storage::LIMIT.into())
 }

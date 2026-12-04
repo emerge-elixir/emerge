@@ -13,7 +13,7 @@ pub(super) struct Change {
     pub image: Option<crate::raster_assets::Source>,
     pub image_draft: bool,
     pub layout_before: Option<rotation::Dependencies>,
-    pub attrs: Option<(Attrs, Span<u8>)>,
+    pub attrs: Option<declaration::LocalKey>,
     pub order: Option<OrderSpan<Key>>,
     pub before: Option<std::sync::Arc<declaration::Record>>,
     pub pose_before: Option<(std::sync::Arc<Attrs>, std::sync::Arc<declaration::Block>)>,
@@ -30,7 +30,6 @@ impl Mount {
             stats: Subtree::default(),
             admitted: scale::Inputs::default(),
             children: OrderSpan::default(),
-            bytes: Span::default(),
             detached: None,
             attachment: 0,
             ink_revision: 0,
@@ -73,13 +72,23 @@ impl Elements {
             }
         }
     }
+    fn release_block(&mut self, id: declaration::LocalKey) {
+        let block = &mut self.attrs.blocks[id];
+        block.refs -= 1;
+        if block.refs == 0 {
+            self.bytes
+                .release(self.attrs.blocks.remove(id).unwrap().raw);
+        }
+    }
     pub fn replace_bytes(&mut self, k: Key) {
+        let Some(id) = self.attrs.local_key(k) else {
+            return;
+        };
         let m = &mut self.slots[k];
-        let span = std::mem::take(&mut m.bytes);
         if !m.change.cold && m.change.attrs.is_none() {
-            m.change.attrs = Some((self.attrs[k].clone(), span));
+            m.change.attrs = Some(id);
         } else {
-            self.bytes.release(span);
+            self.release_block(id);
         }
     }
     pub fn replace_order(&mut self, k: Key) {
@@ -97,11 +106,13 @@ impl Elements {
         self.images.remove(k);
         let m = self.slots.remove(k).unwrap();
         self.ids.remove(&m.id);
+        if let Some(id) = self.attrs.local_key(k) {
+            self.release_block(id);
+        }
         self.attrs.remove(k);
-        self.bytes.release(m.bytes);
         self.orders.release(m.children);
-        if let Some((_, s)) = m.change.attrs {
-            self.bytes.release(s);
+        if let Some(id) = m.change.attrs {
+            self.release_block(id);
         }
         if let Some(s) = m.change.order {
             self.orders.release(s);
@@ -182,7 +193,7 @@ impl Layers {
                     || change
                         .attrs
                         .as_ref()
-                        .is_some_and(|(old, _)| old.line_floor.is_some()))
+                        .is_some_and(|old| e.attrs.blocks[*old].attrs.line_floor.is_some()))
             {
                 // The new edge may consume a different wrapped minimum even
                 // if scale, preferred width and every child stayed the same.
@@ -346,7 +357,9 @@ impl Layers {
                     self.invalidate_order(e, k, before.children.edges(), change.membership);
                 }
             }
-            if let Some((before, span)) = change.attrs {
+            if let Some(id) = change.attrs {
+                let block = &e.attrs.blocks[id];
+                let (before, span) = (&block.attrs, block.raw);
                 if before.font_gradient.differs(
                     e.bytes.get(&span),
                     e.attrs[k].font_gradient,
@@ -354,8 +367,8 @@ impl Layers {
                 ) {
                     e.slots[k].ink_revision += 1;
                 }
-                self.invalidate_attrs(e, k, &before, e.bytes.get(&span));
-                e.bytes.release(span);
+                self.invalidate_attrs(e, k, before, e.bytes.get(&span));
+                e.release_block(id);
             }
             if let Some(span) = change.order {
                 self.invalidate_order(e, k, e.orders.get(span), change.membership);

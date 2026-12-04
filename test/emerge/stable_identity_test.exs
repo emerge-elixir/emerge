@@ -35,7 +35,7 @@ defmodule Emerge.Engine.StableIdentityTest do
         {bytes, _} = DiffState.diff_and_encode_binary(state, path.(true, n))
         [{:patch, target, body}] = Patch.decode(bytes)
         assert target == state.vdom.id
-        assert <<"EMRG", 10, ^target::64, ^target::64, 6::32, _::binary>> = bytes
+        assert <<"EMRG", 11, ^target::64, ^target::64, 6::32, _::binary>> = bytes
 
         Enum.reduce(2..7, body, fn depth, {:node, _, :column, attrs, edges} ->
           assert attrs ==
@@ -71,7 +71,9 @@ defmodule Emerge.Engine.StableIdentityTest do
 
     raw = Emerge.Engine.AttrCodec.encode_attrs(%{padding: 3})
     len = byte_size(raw)
-    assert <<"EMRG", 10, 1::64, 1::64, 1::32, 1::64, 3, 1, ^len::32, ^raw::binary>> = bytes
+
+    assert <<"EMRG", 11, 1::64, 1::64, 1::32, 1::32, 3, ^len::32, ^raw::binary-size(len), 1::64,
+             3, 1, 0::32>> = bytes
   end
 
   test "layout scale changes descendant sites but keeps IDs and the closed wire branch" do
@@ -83,7 +85,7 @@ defmodule Emerge.Engine.StableIdentityTest do
     assert [{:patch, ^id, {:node, ^id, :column, %{layout_scale: 1.25}, :same}}] =
              Patch.decode(bytes)
 
-    assert byte_size(bytes) == 50
+    assert byte_size(bytes) == 59
 
     for {a, b} <- Enum.zip(before.vdom.children, after_scale.vdom.children) do
       assert a.id == b.id

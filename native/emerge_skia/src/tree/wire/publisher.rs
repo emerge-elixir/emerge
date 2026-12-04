@@ -45,10 +45,19 @@ impl Totals {
 // A workspace is sent only on growth. Its arrays are provisioned against the
 // declaration, not borrowed from a computing tree. In steady state a turn
 // carries no computed stores. Two glyph generations can overlap in measure.
+const DIMENSIONS: usize = 21;
 #[derive(Default, Clone, Copy)]
-struct Capacity([usize; 15]);
+struct Capacity([usize; DIMENSIONS]);
 impl Capacity {
-    fn for_tree(t: Totals, keys: usize, tree: Subtree) -> Result<Self> {
+    fn for_tree(
+        t: Totals,
+        keys: usize,
+        tree: Subtree,
+        height: Option<f32>,
+        scale: f32,
+    ) -> Result<Self> {
+        let sites = paint::Sites::new(t.nodes, t.scrolls, t.images, tree.escapes);
+        let hits = paint::HitDemand::new(tree, sites, t.words, false, height, scale);
         Ok(Self([
             keys,
             t.nodes,
@@ -71,6 +80,12 @@ impl Capacity {
                 + 2 * t.groups
                 + if t.groups != 0 { 2 * t.words } else { 0 }
                 + if t.rules != 0 { 2 * t.texts } else { 0 },
+            hits.flat,
+            hits.scratch,
+            hits.frozen,
+            hits.ordinals,
+            hits.members,
+            sites.instances,
         ]))
     }
     fn grow(&self, need: Self, b: Budget) -> Option<Self> {
@@ -101,14 +116,30 @@ impl Capacity {
             scrolls,
             stops,
             extra,
+            flat,
+            scratch,
+            frozen,
+            ordinals,
+            members,
+            instances,
         ] = self.0;
+        let hits = paint::HitDemand {
+            flat,
+            scratch,
+            frozen,
+            ordinals,
+            members,
+        };
         // Conservative byte credits, including the builder, five readers,
         // secondary-map slots, glyph overlap and paragraph/clip scratch.
         // Keep the credit pinned with any sealed readers after a growth.
-        let units = [
+        let units: [usize; DIMENSIONS] = [
             4096 + 32 * usize::from(mounts != 0)
-                + (640 + size_of::<paint::ProjectionSlot>()) * usize::from(scrolls != 0),
-            4096,
+                + (640
+                    + size_of::<paint::ProjectionSlot>()
+                    + usize::from(ordinals != 0) * (size_of::<paint::Local>() + 8))
+                    * usize::from(scrolls != 0),
+            4096 - paint::HitDemand::bank_unit(5),
             160,
             8192,
             1536,
@@ -122,16 +153,25 @@ impl Capacity {
             8192 + 2048 * usize::from(stops != 0), // stationary planes, focus links and views
             1024,                                  // stops and their attachment-to-ordinal lookup
             1536,
+            paint::HitDemand::bank_unit(5),
+            0,
+            0,
+            0,
+            0,
+            0, // local scratch, frozen payload and ordinal nodes are charged below
         ];
         let charge = self
             .0
             .iter()
             .zip(units)
-            .try_fold(65536usize, |s, (n, u)| s.checked_add(n.checked_mul(u)?))
+            .try_fold(65536 + paint::covered_frame_bytes(5), |s, (n, u)| {
+                s.checked_add(n.checked_mul(u)?)
+            })
             .ok_or("live workspace exceeds storage limit")?;
         let sites = paint::Sites {
             owners,
             ports: scrolls,
+            instances,
             images,
             escapes,
         };
@@ -139,6 +179,7 @@ impl Capacity {
         let extra = extra + markers;
         let recording = paint::recording_charge(
             sites,
+            hits,
             [
                 2 * owners + 5 * words + extra,
                 glyphs,
@@ -150,7 +191,7 @@ impl Capacity {
                 scrolls,
             ],
             [
-                owners + 2 * words + 2 * scrolls + markers,
+                flat,
                 2 * materials + 2 * words + clip_nearby,
                 poses + 2 * scrolls,
                 scrolls,
@@ -160,7 +201,7 @@ impl Capacity {
         )?;
         let grant = quota.reserve(charge.checked_add(recording).ok_or(storage::LIMIT)?)?;
         let mut t = Tree::for_session(0);
-        t.workspace = Some(Arc::new(grant));
+        t.workspace = Some(Arc::new(std::sync::Mutex::new(grant)));
         let e = &mut t.elements;
         e.slots = Mounts::layout();
         e.attrs.version = Some(Default::default());
@@ -178,8 +219,8 @@ impl Capacity {
             groups + 3 * mounts + scrolls + markers,
             Budget(0),
         )?;
-        t.layers.reserve_projection(scrolls, keys)?;
-        t.output.reserve_scrolls(sites, words, Budget(0))?;
+        t.layers.reserve_projection(scrolls, keys, ordinals != 0)?;
+        t.output.reserve_scrolls(sites, hits, Budget(0))?;
         t.output.reserve_bands(escapes, groups, Budget(0))?;
         t.output.reserve_navigation(stops, scrolls, Budget(0))?;
         t.output
@@ -191,7 +232,7 @@ impl Capacity {
         t.output.fits.reserve(images, Budget(0))?;
         t.output.reserve_poses(poses + 2 * scrolls, Budget(0))?;
         if scrolls != 0 {
-            t.output.reserve_recordings(sites, Budget(0))?;
+            t.output.reserve_recordings(sites, hits, Budget(0))?;
         }
         let mut batch = Batch::default();
         batch.reserve(owners)?;
@@ -237,6 +278,8 @@ pub(crate) struct Publisher {
 /// Its base stays pinned so removing an entry cannot reclaim a subtree here.
 pub(crate) struct Draft {
     publication: Option<Publication>,
+    withdrawals: Vec<Arc<Block>>,
+    _withdrawals: storage::Grant,
     resident_limit: usize,
     version: Records,
     pages: Pages,
@@ -311,14 +354,23 @@ impl Publisher {
     pub fn collected(&mut self) {
         self.pages.reclaim();
     }
+    #[cfg(test)]
     pub fn prepare(&mut self, rows: stream::Rows, scale: f32) -> Result<Draft> {
-        let result = self.stage(rows, scale);
+        self.prepare_at(rows, scale, None)
+    }
+    pub fn prepare_at(
+        &mut self,
+        rows: stream::Rows,
+        scale: f32,
+        height: Option<f32>,
+    ) -> Result<Draft> {
+        let result = self.stage(rows, scale, height);
         // Retire this proof in its own turn, even on refusal. A fitting edit
         // after a large upload must not have to clear the upload's workset.
         self.batch.reset();
         result
     }
-    fn stage(&mut self, mut rows: stream::Rows, scale: f32) -> Result<Draft> {
+    fn stage(&mut self, mut rows: stream::Rows, scale: f32, height: Option<f32>) -> Result<Draft> {
         let b = &mut self.batch;
         let e = &mut self.elements;
         rows.validate(b, e, self.root, self.budget)?;
@@ -344,16 +396,20 @@ impl Publisher {
             if s.attrs
                 .as_ref()
                 .zip(old)
-                .is_some_and(|((_, r), k)| e.raw(k) == rows.raw(r))
+                .is_some_and(|(&i, k)| e.raw(k) == rows.raw(&b.definitions[i].range))
             {
                 s.attrs = None;
             }
-            let (a, raw) = s.attrs.as_ref().map_or_else(
+            let (a, raw) = s.attrs.map_or_else(
                 || {
                     let k = old.expect("kept input");
                     (&e.attrs[k], e.raw(k))
                 },
-                |(a, r)| (a, rows.raw(r)),
+                |i| {
+                    let d = &mut b.definitions[i];
+                    d.owners += 1;
+                    (&d.attrs, rows.raw(&d.range))
+                },
             );
             s.request_image = a.has_art()
                 && old.is_none_or(|k| {
@@ -391,7 +447,7 @@ impl Publisher {
         }
         e.ids.try_reserve(new).map_err(pool::capacity_error)?;
         pool::reserve(&mut e.free_indices, e.slots.capacity())?;
-        let demand = Capacity::for_tree(t, e.slots.capacity(), tree)?;
+        let demand = Capacity::for_tree(t, e.slots.capacity(), tree, height, scale)?;
         let growth = self.capacity.grow(demand, self.budget);
         let workspace = growth
             .map(|c| c.provision(&self.storage.workspace))
@@ -406,19 +462,73 @@ impl Publisher {
         };
         let touched = b.entries.len() + b.changed_inputs().count();
         let descriptors = rows.document.reserve(256 + touched * 96)?;
-        let extent = b
+        let blocks_extent = b
+            .definitions
+            .iter()
+            .filter(|d| d.owners != 0)
+            .map(|d| BLOCK + rows.raw(&d.range).len())
+            .sum::<usize>();
+        let orders_extent = b
             .entries
             .iter()
             .filter(|s| s.attached)
-            .map(|s| {
-                s.attrs
-                    .as_ref()
-                    .map_or(0, |(_, r)| BLOCK + rows.raw(r).len())
-                    + s.order.map_or(0, |o| order_size(b.orders.get(o)))
-            })
+            .filter_map(|s| s.order)
+            .map(|o| order_size(b.orders.get(o)))
             .sum::<usize>();
-        let mut backing = rows.document.reserve(RECORD * touched + extent)?;
-        let version = e.attrs.version.as_ref().unwrap().clone();
+        let mut backing = rows
+            .document
+            .reserve(RECORD * touched + orders_extent + blocks_extent)?;
+        let blocks: Vec<_> = b
+            .definitions
+            .iter_mut()
+            .map(|d| {
+                (d.owners != 0).then(|| {
+                    let raw = rows.take(&d.range);
+                    let attrs = std::mem::take(&mut d.attrs);
+                    let media = attrs
+                        .image_src
+                        .get(&raw)
+                        .strip_prefix(&[4])
+                        .and_then(|v| v.try_into().ok())
+                        .map(|id| {
+                            rows.defs
+                                .get(id)
+                                .or_else(|| e.media.find(id))
+                                .expect("proven media")
+                                .clone()
+                        });
+                    Arc::new(Block {
+                        _grant: backing.split(BLOCK + raw.len()),
+                        attrs,
+                        raw,
+                        media,
+                        owners: d.owners.into(),
+                    })
+                })
+            })
+            .collect();
+        let mut version = e.attrs.version.as_ref().unwrap().clone();
+        // New definitions are private to this draft. An old block can only
+        // lose owners. Price its final release once, independently of other
+        // pinned roots; apply the decrements only after a successful commit.
+        let old_blocks = b
+            .entries
+            .iter()
+            .filter(|s| !s.attached || s.attrs.is_some())
+            .filter_map(|s| version.get(e.live(s.id)?))
+            .map(|r| &r.block);
+        let n = old_blocks.clone().count();
+        let withdrawal_grant = rows.document.reserve(n * size_of::<Arc<Block>>())?;
+        let mut withdrawals = Vec::with_capacity(n);
+        withdrawals.extend(old_blocks.cloned());
+        withdrawals.sort_unstable_by_key(Arc::as_ptr);
+        version.extent += blocks_extent;
+        for group in withdrawals.chunk_by(Arc::ptr_eq) {
+            let block = &group[0];
+            if group.len() == block.owners.load(std::sync::atomic::Ordering::Relaxed) {
+                version.extent -= block._grant.bytes();
+            }
+        }
         let removed: Arc<[_]> = b
             .entries
             .iter()
@@ -466,27 +576,7 @@ impl Publisher {
             }
             let block = s.attrs.take().map_or_else(
                 || old.unwrap().block.clone(),
-                |(attrs, r)| {
-                    let raw = rows.take(&r);
-                    let media = attrs
-                        .image_src
-                        .get(&raw)
-                        .strip_prefix(&[4])
-                        .and_then(|v| v.try_into().ok())
-                        .map(|id| {
-                            rows.defs
-                                .get(id)
-                                .or_else(|| e.media.find(id))
-                                .expect("proven media")
-                                .clone()
-                        });
-                    Arc::new(Block {
-                        _grant: backing.split(BLOCK + raw.len()),
-                        attrs,
-                        raw,
-                        media,
-                    })
-                },
+                |i| blocks[i].as_ref().unwrap().clone(),
             );
             let children = s.order.map_or_else(
                 || old.unwrap().children.clone(),
@@ -586,6 +676,8 @@ impl Publisher {
         let pages = std::mem::take(&mut self.pages);
         Ok(Draft {
             publication,
+            withdrawals,
+            _withdrawals: withdrawal_grant,
             resident_limit: self.storage.document.single_limit(),
             version,
             pages,
@@ -616,6 +708,11 @@ impl Publisher {
             }
             return;
         }
+        for group in d.withdrawals.chunk_by(Arc::ptr_eq) {
+            group[0]
+                .owners
+                .fetch_sub(group.len(), std::sync::atomic::Ordering::Relaxed);
+        }
         for &k in d.removed.iter() {
             let m = e.slots.remove(k).unwrap();
             e.ids.remove(&m.id);
@@ -642,11 +739,20 @@ impl Publisher {
     }
     #[cfg(test)]
     pub fn apply(&mut self, wire: &[u8], scale: f32) -> Result<Publication> {
+        self.apply_at(wire, scale, None)
+    }
+    #[cfg(test)]
+    pub fn apply_at(
+        &mut self,
+        wire: &[u8],
+        scale: f32,
+        height: Option<f32>,
+    ) -> Result<Publication> {
         let mut stream = stream::Stream::bounded(wire.len(), &self.storage)?;
         for (i, part) in wire.chunks(stream::CHUNK).enumerate() {
             stream.push(i * stream::CHUNK, part)?;
         }
-        let mut d = self.prepare(stream.finish()?, scale)?;
+        let mut d = self.prepare_at(stream.finish()?, scale, height)?;
         while !d.apply_slice() {}
         if let Err(e) = d.check_extent() {
             self.release(d, false);
@@ -746,5 +852,70 @@ impl Publication {
         t.layers.paragraphs.hosts = self.totals.hosts;
         t.layers.paragraphs.words = self.totals.words;
         e.images.active = self.totals.images;
+    }
+}
+
+#[cfg(test)]
+mod hit_pricing {
+    use super::*;
+
+    // Price the unchanged public benchmark wire even when a different part
+    // of the workspace prevents installing it. No workspace/reader created.
+    #[test]
+    #[ignore = "set ROWS_WIRE to the bench/clickable_rows_memory.exs 20k full upload"]
+    fn price_clickable_rows_wire() {
+        let wire = std::fs::read(std::env::var_os("ROWS_WIRE").expect("ROWS_WIRE")).unwrap();
+        let mut batch = Batch::default();
+        let e = Elements::default();
+        let b = Budget(80);
+        batch.validate(&e, None, &wire, b).unwrap();
+        if wire[4] == 11 {
+            assert_eq!(batch.definitions.len(), 20_003);
+            assert_eq!(
+                batch
+                    .definitions
+                    .iter()
+                    .filter(|d| d.shape == Shape::Row)
+                    .count(),
+                1
+            );
+        }
+        eprintln!(
+            "staged records={}/{} x {} B, definitions={}/{} x {} B; mount={} B, change={} B (includes neither raw bytes nor orders/workspace)",
+            batch.entries.len(),
+            batch.entries.capacity(),
+            size_of::<batch::Edit>(),
+            batch.definitions.len(),
+            batch.definitions.capacity(),
+            size_of::<batch::Definition>(),
+            size_of::<Mount>(),
+            size_of::<changes::Change>()
+        );
+        let root = batch.root_stats(&e);
+        let mut t = Totals::default();
+        for s in &batch.entries {
+            let d = &batch.definitions[s.attrs.unwrap()];
+            t.count(s.shape, &d.attrs, d.range.len(), true);
+        }
+        assert_eq!((t.nodes, t.scrolls, t.hosts), (60_001, 1, 0));
+        let sites = paint::Sites::new(t.nodes, t.scrolls, t.images, root.escapes);
+        let hit = paint::HitDemand::new(root, sites, t.words, false, None, 1.);
+        assert_eq!(
+            (
+                hit.flat,
+                hit.scratch,
+                hit.frozen,
+                hit.ordinals,
+                hit.members,
+                sites.instances
+            ),
+            (4, 2, 0, 0, 7, 0)
+        );
+        eprintln!(
+            "20k flat item backing: {} B; compiler item backing: {} B; selected-member page credits: {} B",
+            b.capacity(hit.flat) * paint::HitDemand::bank_unit(5),
+            b.capacity(hit.scratch) * paint::HitDemand::bank_unit(0),
+            paint::member_credits(b.capacity(hit.members), 5, Budget(0))
+        );
     }
 }

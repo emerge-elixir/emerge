@@ -263,6 +263,7 @@ pub(super) struct Layers {
     pub frames: SecondaryMap<Key, Rect>,
     pub(super) paint: SecondaryMap<Key, PaintContext>,
     pub(super) projected: SecondaryMap<Key, paint::ProjectionSlot>,
+    pub(super) hit_locals: SecondaryMap<Key, paint::Local>,
     pub(super) edge_epoch: u64,
     pub(super) parts: SecondaryMap<Key, Composition>,
     pub(super) viewport: Rect,
@@ -664,6 +665,7 @@ impl Layers {
     pub fn evict(&mut self, k: Key) {
         self.scroll.evict(k);
         self.projected.remove(k);
+        self.hit_locals.remove(k);
         self.constrained.evict(k);
         self.paragraphs.evict(k);
         if let Some(run) = self.runs.remove(k) {
@@ -939,9 +941,7 @@ impl Layers {
                     if let Some(outputs) = paint::compose(self, e, k, requested)
                         && let Some(p) = e.slots[k].parent
                     {
-                        if let Some(slot) = self.projected.get_mut(k) {
-                            slot.retire(outputs, self.parts[k]);
-                        }
+                        self.retire_local(k, outputs, self.parts[k]);
                         if let Some(port) = scroll::order_port(e, p)
                             && let Some(i) = self.scroll.ordinal(k)
                             && let Some(w) = self.scroll.recording(port)
@@ -1862,6 +1862,7 @@ impl Layers {
             // distant ordinal on its first reveal. None is not a projection.
             if content.is_some() {
                 self.jobs[Project as usize].prepare_slot(k);
+                self.hit_locals.remove(k);
                 self.projected.insert(k, Default::default());
                 #[cfg(test)]
                 {
@@ -1869,6 +1870,7 @@ impl Layers {
                 }
             } else {
                 self.projected.remove(k);
+                self.hit_locals.remove(k);
             }
         }
         if content_edge

@@ -191,9 +191,9 @@ defmodule Emerge.GradientTest do
   test "full declarations and sparse attribute replacements use the same version" do
     tree = el([Background.color(gradient([:red, :green, :blue]))], none())
     {encoded, assigned} = Serialization.encode(tree)
-    assert <<"EMRG", 10, _::binary>> = encoded
+    assert <<"EMRG", 11, _::binary>> = encoded
     assert Serialization.decode(encoded).attrs.background == assigned.attrs.background
-    <<"EMRG", 10, body::binary>> = encoded
+    <<"EMRG", 11, body::binary>> = encoded
     assert_raise ArgumentError, fn -> Serialization.decode(<<"EMRG", 7, body::binary>>) end
 
     node = {:node, assigned.id, :el, %{background: gradient([:white, :black])}, :same}

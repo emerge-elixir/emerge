@@ -19,13 +19,144 @@ fn span_input(e: &Elements, l: &Layers, k: Key) -> Option<SpanInput> {
         size: [f.width, f.height],
     })
 }
+// A Local is one side, never both. Use the same inline space as a drawing's
+// extent for one ordinary hit, without a frozen header, leaf or Vec backing.
 #[derive(Default, Clone)]
-pub(in crate::tree::paint) struct Local {
+enum Body {
+    #[default]
+    Empty,
+    Ink(Ref<Drawing>, opacity::Extent),
+    Program(Ref<Hits<()>>),
+    Listener(PlainListener),
+}
+#[derive(Clone, Copy, PartialEq)]
+struct PlainListener {
+    size: [f32; 2],
+    id: u64,
+    scale: f32,
+    actions: Actions,
+}
+#[derive(Clone, Copy)]
+pub(super) struct Member {
+    key: Attachment,
+    base: [f32; 2],
+    site: PlainListener,
+}
+impl Member {
+    // Same local origin, open recording plane and attachment as a scalar Local,
+    // without compiling (or caching) the row and its passive children.
+    pub(super) fn from_row(e: &Elements, l: &Layers, k: Key) -> Option<Self> {
+        let ctx = l.paint[k];
+        let frame = Rect {
+            x: 0.,
+            y: 0.,
+            ..ctx.frame
+        };
+        let site = PaintContext {
+            frame,
+            clip: Rect::UNBOUNDED,
+            ..ctx
+        }
+        .hit(e, k)?;
+        Some(Self {
+            key: Attachment(k, site.generation),
+            base: [ctx.frame.x, ctx.frame.y],
+            site: PlainListener {
+                size: [site.rect.width, site.rect.height],
+                id: e.slots[k].id,
+                scale: site.scale,
+                actions: site.actions,
+            },
+        })
+    }
+    pub(super) fn hit(
+        self,
+        x: f32,
+        y: f32,
+        mut view: Rect,
+        capture: Option<Attachment>,
+        shift: [f32; 2],
+    ) -> Option<(Hit, f32, f32)> {
+        let [dx, dy] = [self.base[0] + shift[0], self.base[1] + shift[1]];
+        let s = self.site;
+        let rect = Rect {
+            x: 0.,
+            y: 0.,
+            width: s.size[0],
+            height: s.size[1],
+        };
+        if let Some(key) = capture {
+            view.x -= dx;
+            view.y -= dy;
+            if key != self.key || !sk(rect).intersects(sk(view)) {
+                return None;
+            }
+        } else if !rect.contains(x - dx, y - dy) {
+            return None;
+        }
+        Some((
+            Hit {
+                key: self.key,
+                id: s.id,
+                rect,
+                origin: [dx, dy],
+                scale: s.scale,
+                actions: s.actions,
+                kind: HitKind::Listener,
+                wheel: 0,
+                scope: HitScope::default(),
+            },
+            x,
+            y,
+        ))
+    }
+}
+impl Body {
+    fn hits(pool: &Payloads, h: &Hits, key: Attachment) -> Self {
+        match h.items.vec().as_slice() {
+            [] => Self::Empty,
+            [s] if s.kind == HitKind::Listener
+                && s.key == key
+                && s.scope == HitScope::default()
+                && s.wheel == 0
+                && s.origin == [0.; 2]
+                && [s.rect.x, s.rect.y] == [0.; 2] =>
+            {
+                Self::Listener(PlainListener {
+                    size: [s.rect.width, s.rect.height],
+                    id: s.id,
+                    scale: s.scale,
+                    actions: s.actions,
+                })
+            }
+            _ => Self::Program(pool.hits(h)),
+        }
+    }
+    fn counts(&self, marker: bool) -> [usize; 3] {
+        let m = usize::from(marker);
+        match self {
+            Self::Ink(d, _) => [d.commands.len() - m, d.ids.len(), 0],
+            Self::Program(h) => [0, 0, h.items.len() - m],
+            Self::Listener(_) => [0, 0, 1],
+            Self::Empty => [0; 3],
+        }
+    }
+    fn same(&self, b: &Self) -> bool {
+        match (self, b) {
+            (Self::Empty, Self::Empty) => true,
+            (Self::Ink(a, _), Self::Ink(b, _)) => a.same(b),
+            (Self::Program(a), Self::Program(b)) => a.same(b),
+            (Self::Listener(a), Self::Listener(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+#[derive(Default, Clone)]
+pub(in crate::tree) struct Local {
     pub(in crate::tree::paint) key: Option<Attachment>,
     pub(super) stamp: u64,
     pub(super) origin: [f32; 2],
-    pub(super) drawing: Option<Ref<Drawing>>,
-    pub(super) hits: Option<Ref<Hits>>,
+    body: Body,
     span: Option<SpanInput>,
     floats: bool,
     pub(super) floating: bool,
@@ -34,7 +165,6 @@ pub(in crate::tree::paint) struct Local {
     n: usize,
     counts: [usize; 3],
     pub(super) own_counts: [usize; 3],
-    extent: opacity::Extent,
     child_bounds: skia_safe::Rect,
     pub(super) marker: bool,
 }
@@ -44,6 +174,21 @@ impl Recycle for Local {
     }
 }
 impl Local {
+    pub(super) fn member(&self) -> Option<Member> {
+        match self.body {
+            Body::Listener(site) => Some(Member {
+                key: self.key?,
+                base: self.origin,
+                site,
+            }),
+            Body::Empty => None,
+            _ => unreachable!("not an admitted scalar row"),
+        }
+    }
+    #[cfg(test)]
+    pub(in crate::tree) fn own_hit_entries(&self) -> usize {
+        self.body.counts(false)[2]
+    }
     pub(super) fn same_program(&self, b: &Self) -> bool {
         fn same<T: Recycle>(a: &Option<Ref<T>>, b: &Option<Ref<T>>) -> bool {
             match (a, b) {
@@ -59,8 +204,7 @@ impl Local {
             && self.floats == b.floats
             && self.marker == b.marker
             && same(&self.order, &b.order)
-            && same(&self.drawing, &b.drawing)
-            && same(&self.hits, &b.hits)
+            && self.body.same(&b.body)
     }
     pub(in crate::tree::paint) fn hit(
         &self,
@@ -86,10 +230,10 @@ impl Local {
             && self.span == span_input(e, l, k)
     }
     pub(in crate::tree::paint) fn placed_bounds(&self) -> skia_safe::Rect {
-        let Some(draw) = self.drawing.as_ref() else {
+        let Body::Ink(draw, extent) = &self.body else {
             return Default::default();
         };
-        let local = self.extent.resolved(draw, self.child_bounds);
+        let local = extent.resolved(draw, self.child_bounds);
         let placed = local.with_offset((self.origin[0], self.origin[1]));
         if !placed.is_finite() || (!local.is_empty() && placed.is_empty()) {
             sk(Rect::UNBOUNDED)
@@ -100,13 +244,15 @@ impl Local {
     pub(in crate::tree::paint) fn counts(&self) -> [usize; 3] {
         self.counts
     }
-    pub(in crate::tree::paint) fn retire(&mut self, epoch: u64) {
+    pub(in crate::tree::paint) fn retire(&mut self, epoch: u64, marker: bool) {
         self.key = None;
         self.order = None;
-        if self.own.is_none_or(|(s, split)| s != epoch || !split) {
+        if self
+            .own
+            .is_none_or(|(s, split)| s != epoch || !split || self.marker != marker)
+        {
             self.own = None;
-            self.drawing = None;
-            self.hits = None;
+            self.body = Body::Empty;
         }
     }
     fn children(&self) -> Children<'_> {
@@ -125,7 +271,7 @@ impl Local {
         glyphs: &mut impl FnMut(&skia_safe::Canvas, GlyphPaintRun, &Paint) -> Result<(), String>,
         replay: Replay<'_>,
     ) -> Result<(), String> {
-        if let Some(d) = &self.drawing {
+        if let Body::Ink(d, _) = &self.body {
             let _save = skia_safe::AutoCanvasRestore::guard(canvas, true);
             canvas.translate((self.origin[0], self.origin[1]));
             replay_inner(canvas, d, replay.translated(self.origin), glyphs)?;
@@ -141,7 +287,9 @@ impl Local {
         shift: [f32; 2],
         children: Children<'_>,
     ) -> Option<(Hit, f32, f32)> {
-        let hits = self.hits.as_ref()?;
+        let Body::Program(hits) = &self.body else {
+            return self.member()?.hit(x, y, view, capture, shift);
+        };
         let (dx, dy) = (self.origin[0] + shift[0], self.origin[1] + shift[1]);
         view.x -= dx;
         view.y -= dy;
@@ -287,7 +435,7 @@ fn order(
     }
     let mid = kids.len() / 2;
     let k = kids[mid];
-    let mut row = l.projected[k].saved[side].clone();
+    let mut row = l.saved(k, side).expect("recorded child").clone();
     row.origin[0] -= origin[0];
     row.origin[1] -= origin[1];
     let (a, left, mut bounds) = order(&kids[..mid], l, side, origin, stock);
@@ -317,7 +465,7 @@ impl Cache {
         geometry: &mut Option<Outputs>,
     ) {
         let p = l.parts[k];
-        let key = Some(Attachment(k, e.slots[k].attachment));
+        let key = Attachment(k, e.slots[k].attachment);
         let f = l.paint[k].frame;
         let own = Some((
             if split {
@@ -329,7 +477,7 @@ impl Cache {
         ));
         let span = span_input(e, l, k);
         let origin = span.map_or(f, |s| l.paint[s.paragraph.0].frame);
-        if row.own != own || row.span != span || (row.marker != p.ports[s].nonempty && split) {
+        if row.own != own || row.span != span || (row.marker != p.calls_children(s) && split) {
             if let Some(outputs) = geometry.take() {
                 out.inline_base = span.map(|input| {
                     let h = input.paragraph.0;
@@ -350,30 +498,26 @@ impl Cache {
                 out.index.begin(true);
                 out.pack(e, Some(k), l, s);
                 // Complete local bounds, not the layer surface for this scroll sample.
-                row.extent = out.draw.build.extent(0..out.draw.build.commands.len()).1;
-                row.drawing = self.payloads.drawing(&out.draw.build);
+                row.body = self
+                    .payloads
+                    .drawing(&out.draw.build)
+                    .map_or(Body::Empty, |d| {
+                        Body::Ink(d, out.draw.build.extent(0..out.draw.build.commands.len()).1)
+                    });
             } else {
                 out.hits.build.clear();
                 out.pack(e, Some(k), l, s);
-                row.hits = self.payloads.hits(&out.hits.build);
+                row.body = Body::hits(&self.payloads, &out.hits.build, key);
             }
             row.marker = out.marker;
             row.own = own;
-            row.own_counts = [
-                row.drawing
-                    .as_ref()
-                    .map_or(0, |d| d.commands.len() - usize::from(row.marker)),
-                row.drawing.as_ref().map_or(0, |d| d.ids.len()),
-                row.hits
-                    .as_ref()
-                    .map_or(0, |h| h.items.len() - usize::from(row.marker)),
-            ];
+            row.own_counts = row.body.counts(row.marker);
             #[cfg(test)]
             {
                 self.recorded[s] += 1;
             }
         }
-        row.key = key;
+        row.key = Some(key);
         row.stamp = p.ports[s].revision;
         row.span = span;
         row.origin = [origin.x, origin.y];
@@ -397,8 +541,7 @@ impl Cache {
                 || e.order(k).tags.contains(&Slot::Behind)
                 || (p.media_subtree && kids.iter().any(|&c| e.slots[c].shape == Shape::Image));
             let split = !kids.is_empty() && !grouped;
-            let needed =
-                std::array::from_fn(|s| requested[s] && !l.projected[k].saved[s].valid(e, l, k, s));
+            let needed = std::array::from_fn(|s| requested[s] && !l.valid_local(e, k, s));
             if needed == [false; 2] {
                 continue;
             }
@@ -415,7 +558,11 @@ impl Cache {
                 if !need {
                     continue;
                 }
-                let mut row = std::mem::take(&mut l.projected[k].saved[s]);
+                let mut row = if s == 0 {
+                    std::mem::take(&mut l.projected[k].drawing)
+                } else {
+                    l.hit_locals.remove(k).unwrap_or_default()
+                };
                 self.shell(out, e, l, k, s, split, &mut row, &mut geometry);
                 row.n = if split { kids.len() } else { 0 };
                 let (root, counts, bounds) = if split {
@@ -431,7 +578,11 @@ impl Cache {
                         *n += c;
                     }
                 }
-                l.projected[k].saved[s] = row;
+                if s == 0 {
+                    l.projected[k].drawing = row;
+                } else {
+                    l.hit_locals.insert(k, row);
+                }
             }
         }
         out.partition = None;

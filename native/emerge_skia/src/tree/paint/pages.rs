@@ -44,6 +44,11 @@ impl<T> Default for Stock<T> {
     }
 }
 impl<T> Stock<T> {
+    #[cfg(test)]
+    pub fn usage(&self) -> (usize, usize) {
+        let free = self.free.as_ref().map_or(0, |f| f.lock().unwrap().len());
+        (self.capacity - free, self.capacity)
+    }
     pub fn charge(n: u128, extra: u128, b: Budget) -> u128 {
         let n = n + (n * b.0 as u128).div_ceil(100);
         n * (size_of::<T>() as u128 + extra + 6 * size_of::<usize>() as u128)
@@ -190,6 +195,13 @@ impl<T> Recycle for Fork<T> {
     }
 }
 impl<T> Slice<T> {
+    fn rfind<R>(&self, f: &mut impl FnMut(&T) -> Option<R>) -> Option<R> {
+        match self {
+            Self::Empty => None,
+            Self::Leaf(v) => v.iter().rev().find_map(f),
+            Self::Fork(p) => p.sides[1].rfind(f).or_else(|| p.sides[0].rfind(f)),
+        }
+    }
     fn chunk(&self, i: usize) -> &[T] {
         match self {
             Self::Empty => &[],
@@ -217,6 +229,22 @@ impl<T, const N: usize> Default for Pages<T, N> {
     }
 }
 impl<T: Clone + 'static, const N: usize> Pages<T, N> {
+    #[cfg(test)]
+    pub fn usage(&self) -> [(usize, usize); 2] {
+        [self.leaves.usage(), self.branches.usage()]
+    }
+    // Actual Vec backing in the free list. Deliberately omit issued leaves,
+    // tree nodes, Vec/Arc headers and allocator overhead for a lower bound.
+    #[cfg(test)]
+    pub fn free_leaf_payload_bytes(&self) -> usize {
+        self.leaves.free.as_ref().map_or(0, |bin| {
+            bin.lock()
+                .unwrap()
+                .iter()
+                .map(|v| v.capacity() * size_of::<T>())
+                .sum()
+        })
+    }
     pub fn charge(records: u128, items: u128, versions: u128, b: Budget) -> u128 {
         let full = items / N as u128;
         Stock::<Vec<T>>::charge(
@@ -248,28 +276,41 @@ impl<T: Clone + 'static, const N: usize> Pages<T, N> {
             })
         })
     }
-    fn store(&self, v: &[T]) -> Slice<T> {
-        if v.is_empty() {
+    fn build(&self, n: usize, fill: &mut impl FnMut(&mut Vec<T>, usize)) -> Slice<T> {
+        if n == 0 {
             return Slice::Empty;
         }
-        if v.len() <= N {
+        if n <= N {
             return Slice::Leaf(self.leaves.issue(|b| {
                 #[cfg(test)]
-                meter::write::<T>(v.len());
-                b.extend_from_slice(v)
+                meter::write::<T>(n);
+                fill(b, n)
             }));
         }
-        let split = (v.len().div_ceil(N) / 2) * N;
+        let split = (n.div_ceil(N) / 2) * N;
         Slice::Fork(self.branches.issue(|p| {
             p.split = split;
-            p.sides = [self.store(&v[..split]), self.store(&v[split..])];
+            p.sides = [self.build(split, fill), self.build(n - split, fill)];
         }))
     }
-    pub fn save(&self, v: &[T]) -> Frozen<T> {
+    pub fn save(&self, mut v: &[T]) -> Frozen<T> {
         Frozen {
             len: v.len(),
-            data: self.store(v),
+            data: self.build(v.len(), &mut |b, n| {
+                b.extend_from_slice(&v[..n]);
+                v = &v[n..]
+            }),
         }
+    }
+    // Pack the selected members straight into their sealed pages, with no
+    // whole-document temporary Vec. The topology bounds all eligible rows.
+    pub fn save_iter(&self, len: usize, mut values: impl Iterator<Item = T>) -> Frozen<T> {
+        let data = self.build(len, &mut |b, n| {
+            b.extend(values.by_ref().take(n));
+            debug_assert_eq!(b.len(), n);
+        });
+        debug_assert!(values.next().is_none());
+        Frozen { len, data }
     }
     pub fn freeze(&self, b: &Buffer<T>) -> Buffer<T> {
         Buffer::Frozen(self.save(b.vec()))
@@ -281,6 +322,9 @@ pub(super) struct Frozen<T> {
     data: Slice<T>,
 }
 impl<T> Frozen<T> {
+    pub fn rfind<R>(&self, mut f: impl FnMut(&T) -> Option<R>) -> Option<R> {
+        self.data.rfind(&mut f)
+    }
     pub fn len(&self) -> usize {
         self.len
     }

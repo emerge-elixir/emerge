@@ -1,0 +1,50 @@
+defmodule Emerge.Engine.SharedAttributesTest do
+  use ExUnit.Case, async: true
+  alias Emerge.Engine.{DiffState, Patch}
+  use Emerge.UI
+
+  test "indexes are local to emitted records; callback identities are not interned" do
+    view = fn keys ->
+      column([], Enum.map(keys, &row([key(&1), Event.on_click({:note, &1})], [])))
+    end
+
+    {wire, state, assigned} = DiffState.diff_and_encode(DiffState.new(), view.([:a, :b]))
+    assert <<"EMRG", 11, 0::64, 1::64, 3::32, 2::32, _::binary>> = wire
+    op = Patch.patch(0, Patch.full(assigned))
+    assert Patch.encode(op, %{}, 11) == wire
+    legacy = Patch.encode(op, %{}, 10)
+    assert Patch.decode(wire) == Patch.decode(legacy)
+    assert {:ok, ^legacy} = EmergeSkia.Native.tree_roundtrip(legacy)
+    assert {:ok, ^wire} = EmergeSkia.Native.tree_roundtrip(wire)
+
+    for {id, label} <- [{2, :a}, {3, :b}] do
+      assert :ok == DiffState.dispatch_click(state, <<id::64>>)
+      assert_receive {:note, ^label}
+    end
+
+    {order, _, _} = DiffState.diff_and_encode(state, view.([:b, :a]))
+    assert <<"EMRG", 11, 1::64, 1::64, 1::32, 0::32, _::binary>> = order
+  end
+
+  test "a reference cannot claim a different kind, or name an absent definition" do
+    for {kind, index} <- [{1, 0}, {4, 1}] do
+      bytes =
+        <<"EMRG", 11, 0::64, 1::64, 1::32, 1::32, 4, 2::32, 0::16, 1::64, kind, 3, index::32,
+          0::32>>
+
+      assert_raise ArgumentError, ~r/attribute table reference/, fn -> Patch.decode(bytes) end
+      assert {:error, _} = EmergeSkia.Native.tree_roundtrip(bytes)
+    end
+  end
+
+  test "a shared inline image has one payload, including through detached native export" do
+    png = File.read!(Application.app_dir(:emerge, "priv/test_assets/alpha_grid.png"))
+    image = fn id -> {:node, id, :image, %{image_src: {:bytes, png}}, []} end
+    body = {:node, 1, :row, %{}, [child: image.(2), child: image.(3)]}
+    wire = Patch.encode(Patch.patch(0, body), %{}, 11)
+    assert <<"EMRG", 11, 0::64, 1::64, 3::32, 2::32, _::binary>> = wire
+    assert length(:binary.matches(wire, png)) == 1
+    assert [{:patch, 0, ^body}] = Patch.decode(wire)
+    assert {:ok, ^wire} = EmergeSkia.Native.tree_roundtrip(wire)
+  end
+end

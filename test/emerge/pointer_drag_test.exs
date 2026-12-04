@@ -49,6 +49,43 @@ defmodule Emerge.PointerDragTest do
     refute_receive {:application, {:picked, _}}
   end
 
+  test "covering the drag source preserves capture but wins the next press" do
+    scene = fn offset ->
+      box = [width(px(40)), height(px(40))]
+
+      row([width(px(80)), height(px(40))], [
+        el([key(:pad), Event.on_drag(:drag), Background.color(:red) | box], none()),
+        el(
+          [
+            key(:cover),
+            Event.on_click(:cover),
+            Transform.move_x(offset),
+            Background.color(:blue) | box
+          ],
+          none()
+        )
+      ])
+    end
+
+    {pid, r} = Headless.mount({80, 40}, fn -> scene.(0) end)
+    Headless.pixels()
+    :ok = Headless.button(r, :press, 5.0, 5.0)
+    assert_receive {:application, {:drag, %{phase: :start}}}, 1000
+
+    send(pid, {:scene, fn -> scene.(-40) end})
+    Headless.pixels_matching(&(binary_part(&1, 0, 4) == <<0, 0, 255, 255>>))
+    :ok = Headless.move(r, 67.25, 30.0)
+    assert_receive {:application, {:drag, %{phase: :move, x: 67.25, y: 30.0}}}, 1000
+    :ok = Headless.button(r, :release, 5.0, 5.0)
+    assert_receive {:application, {:drag, %{phase: :end, x: 5.0, y: 5.0}}}, 1000
+    refute_received {:application, {:cover, _}}
+
+    :ok = Headless.button(r, :press, 5.0, 5.0)
+    :ok = Headless.button(r, :release, 5.0, 5.0)
+    assert_receive {:application, {:cover, %{x: 5.0, y: 5.0}}}, 1000
+    refute_received {:application, {:drag, _}}
+  end
+
   test "capture does not revive after losing usable geometry" do
     scene = fn factor ->
       el(

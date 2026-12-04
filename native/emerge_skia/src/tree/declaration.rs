@@ -10,6 +10,8 @@ use std::{
 
 #[derive(Debug)]
 pub(super) struct Block {
+    // Number of occurrences in the writer's accepted root, not Arc strong_count.
+    pub owners: std::sync::atomic::AtomicUsize,
     pub _grant: storage::Grant,
     pub attrs: Attrs,
     pub raw: Box<[u8]>,
@@ -44,10 +46,10 @@ pub(super) struct Record {
     pub children: Arc<Order>,
 }
 impl Record {
-    // Each live occurrence owns one block and one order within this version.
+    // The writer accounts for shared blocks once per root.
     // A shared inline source is counted by digest in the separate media account.
     fn extent(&self) -> usize {
-        self._grant.bytes() + self.block._grant.bytes() + self.children._grant.bytes()
+        self._grant.bytes() + self.children._grant.bytes()
     }
 }
 // Fixed fanout bounds the amount copied at every directory level. A shallow
@@ -230,9 +232,16 @@ impl Pages {
         Ok(())
     }
 }
+slotmap::new_key_type! { pub(super) struct LocalKey; }
+pub(super) struct LocalBlock {
+    pub attrs: Attrs,
+    pub raw: Span<u8>,
+    pub refs: usize,
+}
 #[derive(Default)]
 pub(super) struct Attributes {
-    local: SecondaryMap<Key, Attrs>,
+    local: SecondaryMap<Key, LocalKey>,
+    pub blocks: slotmap::SlotMap<LocalKey, LocalBlock>,
     pub poses: HashMap<Key, Arc<Attrs>>,
     pub version: Option<Records>,
 }
@@ -251,10 +260,13 @@ impl Attributes {
         }
         match &self.version {
             Some(v) => Some(&v.get(k)?.block.attrs),
-            None => self.local.get(k),
+            None => Some(&self.blocks[*self.local.get(k)?].attrs),
         }
     }
-    pub fn insert(&mut self, k: Key, a: Attrs) {
+    pub fn local_key(&self, k: Key) -> Option<LocalKey> {
+        self.local.get(k).copied()
+    }
+    pub fn insert(&mut self, k: Key, a: LocalKey) {
         self.local.insert(k, a);
     }
     pub fn remove(&mut self, k: Key) {

@@ -159,7 +159,11 @@ fn warm_scroll_projects_only_the_saved_run_for_both_streams() {
                     "{work:?}"
                 );
                 assert_eq!(r.tree.output.packed_children, [0; 2]);
-                assert_eq!(r.tree.output.recorded(), [[1, 0, 0, 4, 4, 0][i]; 2]);
+                let drawn = [1, 0, 0, 4, 4, 0][i];
+                assert_eq!(
+                    r.tree.output.recorded(),
+                    [drawn, if wrapped || rounded { drawn } else { 0 }]
+                );
                 assert_eq!(
                     r.pack_counts(),
                     (count as usize + 1, 0, 0, count as usize + 2)
@@ -463,7 +467,7 @@ fn packing_and_replay_do_not_discover_rows_or_borrow_the_next_selection() {
 }
 
 #[test]
-fn opaque_sibling_coverage_is_draw_only_and_recovers_on_reorder_or_alpha() {
+fn sibling_draw_and_point_coverage_recover_independently_on_reorder_or_alpha() {
     let id = |i| {
         node(
             i,
@@ -495,12 +499,12 @@ fn opaque_sibling_coverage_is_draw_only_and_recovers_on_reorder_or_alpha() {
     let mut r = Raster::default();
     r.tree.upload(&bytes).unwrap();
     let mut slow = reference(&bytes);
-    for (edits, hidden) in [
-        (vec![], true),
-        (vec![set(3, 4, front(-40., 0.5))], false),
-        (vec![set(3, 4, front(-20., 1.))], false),
-        (vec![set(3, 4, front(-40., 1.))], true),
-        (vec![order(1, 2, &[3, 2])], false),
+    for (edits, hidden_draw, hidden_hit) in [
+        (vec![], true, true),
+        (vec![set(3, 4, front(-40., 0.5))], false, true),
+        (vec![set(3, 4, front(-20., 1.))], false, false),
+        (vec![set(3, 4, front(-40., 1.))], true, true),
+        (vec![order(1, 2, &[3, 2])], false, false),
     ] {
         for edit in edits {
             r.tree.patch(&edit).unwrap();
@@ -509,7 +513,153 @@ fn opaque_sibling_coverage_is_draw_only_and_recovers_on_reorder_or_alpha() {
         twins(&mut r, &mut slow, 100, 40);
         let (fast, _, _, hits) = r.pack_counts();
         let (all, _, _, all_hits) = slow.pack_counts();
-        assert_eq!(hits, all_hits);
-        assert_eq!(all - fast, usize::from(hidden));
+        assert_eq!(all_hits - hits, usize::from(hidden_hit));
+        assert_eq!(all - fast, usize::from(hidden_draw));
+    }
+}
+
+#[test]
+fn passive_children_do_not_multiply_row_targets_across_a_far_jump() {
+    let ids: Vec<_> = (0..256).rev().map(|i| 10 + i * 3).collect();
+    let port = node(1, 3, block(&[px(1, 100.), px(2, 80.), vec![7, 1]]), &ids);
+    let nodes = std::iter::once(port)
+        .chain(ids.iter().flat_map(|&id| {
+            [
+                node(
+                    id,
+                    1,
+                    row_attrs(id, false, false, 20., &[]),
+                    &[id + 1, id + 2],
+                ),
+                node(id + 1, 4, block(&[px(1, 20.), px(2, 10.)]), &[]),
+                node(id + 2, 4, block(&[px(1, 20.), px(2, 10.)]), &[]),
+            ]
+        }))
+        .collect::<Vec<_>>();
+    let mut r = Raster::default();
+    r.tree.upload(&upload(&nodes)).unwrap();
+    for (serial, fraction, first) in [(0, 0., 0), (1, 1., 252), (2, 0., 0)] {
+        if serial != 0 {
+            assert!(set_input(&mut r.tree, 1, [0., fraction], serial, None));
+        }
+        r.draw(100., 80., 1.).unwrap();
+        assert_eq!(r.pack_counts().3, 6); // Four clickable rows, port, chrome.
+        assert_eq!(r.tree.layers.hit_locals.capacity(), 0);
+        for (dy, i) in [(0.25, 0), (20., 1), (79.5, 3)] {
+            for x in [5., 25.] {
+                // Over either passive child.
+                assert_eq!(
+                    r.hit_at(x, dy),
+                    Some((ids[first + i], f64::from(x), f64::from(dy) - 20. * i as f64))
+                );
+            }
+        }
+        assert_eq!(r.hit_at(5., 80.), None);
+    }
+    let row = ids[0];
+    let k = r.tree.elements.ids[&row];
+    for (enabled, winner, entries) in [(1, row + 1, 2), (0, row, 0)] {
+        let attrs = block(&[px(1, 20.), px(2, 10.), vec![40, enabled]]);
+        r.tree.patch(&set(row + 1, 4, attrs)).unwrap();
+        r.draw(100., 80., 1.).unwrap();
+        assert_eq!(r.hit_at(5., 5.).unwrap().0, winner);
+        assert_eq!(
+            r.tree
+                .layers
+                .hit_locals
+                .get(k)
+                .map_or(0, paint::Local::own_hit_entries),
+            entries
+        );
+    }
+}
+
+#[test]
+fn a_cover_drops_point_acquisition_but_keeps_the_installed_drag_binding() {
+    let front = |shift, click| {
+        block(&[
+            px(1, 40.),
+            px(2, 40.),
+            number(31, shift),
+            color([0, 0, 255]),
+            vec![40, click],
+        ])
+    };
+    let attrs = |drag| block(&[px(1, 40.), px(2, 40.), vec![88, drag]]);
+    let bytes = upload(&[
+        node(1, 2, block(&[px(1, 100.), px(2, 40.)]), &[2, 3]),
+        node(2, 4, attrs(1), &[]),
+        node(3, 4, front(0., 1), &[]),
+    ]);
+    let mut writer = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    let mut install = |edit: &[u8]| {
+        writer.apply(edit, 1.).unwrap().install(&mut t);
+        t.refresh(100., 40., 1.).unwrap();
+        t.seal().unwrap()
+    };
+    let first = install(&bytes);
+    let source = first.hits.listener_at(first.viewport, 5., 5.).unwrap();
+    assert_eq!(source.id, 2);
+    assert!(source.actions.drag());
+    let covered = install(&set(3, 4, front(-40., 1)));
+    assert_eq!(covered.packed_counts()[2], 1);
+    assert_eq!(
+        covered.hits.target_at(covered.viewport, 5., 5.).unwrap().1,
+        3
+    );
+    let captured = covered.hits.captured(source.key, 81.25, -3.5).unwrap();
+    assert_eq!(
+        (captured.id, captured.actions, captured.local),
+        (2, source.actions, [81.25, -3.5])
+    );
+    let passive = install(&set(3, 4, front(-40., 0)));
+    assert_eq!(
+        passive
+            .hits
+            .listener_at(passive.viewport, 5., 5.)
+            .unwrap()
+            .key,
+        source.key
+    );
+    let removed = install(&set(2, 4, attrs(0)));
+    assert!(removed.hits.captured(source.key, 5., 5.).is_none());
+    assert_eq!(
+        covered.hits.captured(source.key, 5., 5.).unwrap().local,
+        [5., 5.]
+    );
+}
+
+#[test]
+fn excess_covered_sources_keep_their_ordinary_binding() {
+    let ids = (2..34).collect::<Vec<_>>();
+    let nodes = std::iter::once(node(1, 1, block(&[px(1, 640.), px(2, 20.)]), &ids))
+        .chain(ids.iter().enumerate().map(|(i, &id)| {
+            node(
+                id,
+                4,
+                block(&[
+                    px(1, 20.),
+                    px(2, 20.),
+                    number(31, -20. * i as f64),
+                    vec![40, 1],
+                ]),
+                &[],
+            )
+        }))
+        .collect::<Vec<_>>();
+    let mut t = Tree::default();
+    t.upload(&upload(&nodes)).unwrap();
+    t.refresh(640., 20., 1.).unwrap();
+    let scene = t.seal().unwrap();
+    assert_eq!(scene.packed_counts()[2], ids.len() - 16);
+    assert_eq!(scene.hits.target_at(scene.viewport, 5., 5.).unwrap().1, 33);
+    for id in ids {
+        let k = t.elements.ids[&id];
+        let target = scene
+            .hits
+            .captured(Attachment(k, t.elements.slots[k].attachment), 21., 7.)
+            .unwrap();
+        assert_eq!((target.id, target.local), (id, [21., 7.]));
     }
 }

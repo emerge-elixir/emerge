@@ -363,6 +363,7 @@ defmodule Emerge.Engine.Reconcile do
       end
 
     {own, ctx} = bind(ctx, :own, old && old.own, descriptor)
+    raw = if is_binary(raw), do: Map.fetch!(ctx.index.own.by_token, own), else: raw
     if old && old.own != own, do: AttrValidation.validate_change_update!(old.attrs, attrs)
     events = EventRegistry.node_events(attrs)
     previous = if old, do: old.events, else: %{}
@@ -424,7 +425,8 @@ defmodule Emerge.Engine.Reconcile do
         {node.id, nil}
       else
         body =
-          {:node, node.id, node.kind, if(own_equal, do: :same, else: node.native),
+          {:node, node.id, node.kind,
+           if(own_equal, do: :same, else: {:own, node.own, node.native}),
            if(list_same, do: :same, else: Children.emit(cs, Children.emit(ns, [])))}
 
         cover =

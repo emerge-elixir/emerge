@@ -116,6 +116,7 @@ defmodule Emerge.Engine.AttrCodec do
     prefix |> reference(digest) |> decode_attrs() |> Map.put(:image_src, {:bytes, bytes})
   end
 
+  def public({:own, _, raw}), do: public(raw)
   def public(raw) when is_binary(raw), do: decode_attrs(raw)
   def public(:same), do: :same
 

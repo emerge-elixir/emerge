@@ -61,7 +61,7 @@ defmodule EmergeSkia.GradientTest do
     decoded = Serialization.decode(updated)
     assert decoded.attrs.background == attrs.background
     assert render(decoded) == render(panel(gradient([:red, :white, :blue], 90)))
-    <<"EMRG", 10, rest::binary>> = bytes
+    <<"EMRG", 11, rest::binary>> = bytes
     assert {:error, _} = Native.tree_upload(tree, <<"EMRG", 7, rest::binary>>)
     assert {:error, _} = Native.tree_patch(tree, <<1, assigned.id::64, 4::32, 0, 1, 12, 1>>)
   end

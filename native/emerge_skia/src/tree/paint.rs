@@ -9,13 +9,20 @@ pub(crate) use navigation::{Navigation, Stop};
 mod buffers;
 mod pages;
 mod recording;
+#[cfg(test)]
+mod row_run_tests;
 use pages::Buffer;
 use recording::Tables;
-pub(super) use recording::{Sites, Window, charge as recording_charge};
+#[cfg(test)]
+pub(super) use recording::member_credits;
+pub(super) use recording::{Local, Sites, Window, charge as recording_charge};
 mod clips;
 mod coverage;
 pub(super) mod fits;
+mod hit_coverage;
+mod hit_demand;
 use buffers::{Buffers, Packed};
+pub(super) use hit_demand::{HitDemand, HitTopology};
 use std::sync::Arc;
 mod image;
 mod inline;
@@ -159,12 +166,60 @@ enum HitKind {
     Port,
     Bars,
 }
+/// The input matcher never reads the shadow/bleed guards in a draw scope.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct HitScope {
+    plane: u32,
+    mask: Mask,
+    before: Mask,
+}
+impl From<Scope> for HitScope {
+    fn from(s: Scope) -> Self {
+        Self {
+            plane: s.plane,
+            mask: s.mask,
+            before: s.before,
+        }
+    }
+}
+
+/// Facts compared on a Compose edit. The owning slot already fixes
+/// the key and numeric ID; the generation (unlike the ID) can change on reuse.
+/// Packing supplies paint-order context only when this site actually emits.
+#[derive(Clone, Copy, PartialEq)]
+struct HitSite {
+    rect: Rect,
+    origin: [f32; 2],
+    scale: f32,
+    actions: Actions,
+    escapes: bool,
+    generation: u64,
+}
+impl HitSite {
+    fn pack(self, key: Key, id: u64, scope: Scope, wheel: u32) -> Hit {
+        Hit {
+            kind: if self.escapes {
+                HitKind::Escape
+            } else {
+                HitKind::Listener
+            },
+            actions: self.actions,
+            wheel,
+            scope: scope.into(),
+            key: Attachment(key, self.generation),
+            id: if self.actions.any() { id } else { 0 },
+            rect: self.rect,
+            origin: self.origin,
+            scale: self.scale,
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Hit {
     kind: HitKind,
     actions: Actions,
     wheel: u32,
-    scope: Scope,
+    scope: HitScope,
     key: Attachment,
     id: u64,
     rect: Rect,
@@ -255,7 +310,7 @@ pub(super) struct Composition {
     reach: scroll::Reach,
     paint: OwnPaint,
     art: bool,
-    hit: Option<Hit>,
+    hit: Option<HitSite>,
     rounded: bool,
     bars: [bool; 2],
     posed: [bool; 2],
@@ -275,29 +330,43 @@ pub(super) struct Composition {
 pub(super) struct Projected {
     pub ctx: PaintContext,
     paint: OwnPaint,
-    hit: Option<Hit>,
 }
 #[derive(Default)]
 pub(super) struct ProjectionSlot {
     pub projection: Option<Projected>,
     pub(super) anchor_hidden: bool,
-    saved: [recording::Local; 2],
+    drawing: Local,
 }
-impl ProjectionSlot {
-    // Its contribution now lives in an ancestor's inseparable local program.
-    // Drop the mutable cache, never a sealed reader's copy.
-    pub(super) fn absorbed(&mut self, outputs: Outputs) {
-        for (s, v) in self.saved.iter_mut().enumerate() {
-            if outputs.includes(s) {
-                *v = Default::default();
-            }
+impl Layers {
+    fn saved(&self, k: Key, side: usize) -> Option<&Local> {
+        if side == 0 {
+            Some(&self.projected[k].drawing)
+        } else {
+            self.hit_locals.get(k)
         }
     }
-    pub(super) fn retire(&mut self, outputs: Outputs, p: Composition) {
-        for (s, v) in self.saved.iter_mut().enumerate() {
-            if outputs.includes(s) {
-                v.retire(p.own_epoch[s]);
-            }
+    fn valid_local(&self, e: &Elements, k: Key, side: usize) -> bool {
+        self.saved(k, side)
+            .is_some_and(|r| r.valid(e, self, k, side))
+    }
+    pub(super) fn retire_local(&mut self, k: Key, outputs: Outputs, p: Composition) {
+        if outputs.includes(0)
+            && let Some(slot) = self.projected.get_mut(k)
+        {
+            slot.drawing.retire(p.own_epoch[0], p.calls_children(0));
+        }
+        if outputs.includes(1)
+            && let Some(r) = self.hit_locals.get_mut(k)
+        {
+            r.retire(p.own_epoch[1], p.calls_children(1));
+        }
+    }
+    pub(super) fn absorb_local(&mut self, k: Key, outputs: Outputs) {
+        if outputs.includes(0) {
+            self.projected[k].drawing = Local::default();
+        }
+        if outputs.includes(1) {
+            self.hit_locals.remove(k);
         }
     }
 }
@@ -310,13 +379,12 @@ impl Projected {
     pub fn new(e: &Elements, k: Key, ctx: PaintContext, run: Option<&Run>) -> Self {
         Self {
             paint: e.slots[k].shape.paint(e, k, &ctx, run),
-            hit: ctx.hit(e, k),
             ctx,
         }
     }
 }
 impl PaintContext {
-    fn hit(self, e: &Elements, k: Key) -> Option<Hit> {
+    fn hit(self, e: &Elements, k: Key) -> Option<HitSite> {
         let a = &e.attrs[k];
         let escapes = e.slots[k].slot.is_some_and(Slot::escapes);
         if !a.actions.any() && !escapes {
@@ -327,17 +395,10 @@ impl PaintContext {
         } else {
             self.clip
         };
-        Some(Hit {
-            kind: if escapes {
-                HitKind::Escape
-            } else {
-                HitKind::Listener
-            },
-            wheel: 0,
-            scope: Scope::default(),
-            key: Attachment(k, e.slots[k].attachment),
+        Some(HitSite {
+            escapes,
+            generation: e.slots[k].attachment,
             actions: a.actions,
-            id: if a.actions.any() { e.slots[k].id } else { 0 },
             rect: self.frame.intersection(clip)?,
             origin: [self.frame.x, self.frame.y],
             scale: self.scale,
@@ -345,6 +406,18 @@ impl PaintContext {
     }
 }
 impl Composition {
+    #[cfg(test)]
+    pub(super) fn hit_backing_per_slot(&self) -> usize {
+        // Independent, inline hit-only fields. Excludes draw fields, shared
+        // geometry, reach, and other contributions to the map slot.
+        size_of_val(&self.hit) + size_of_val(&self.ports[1]) + size_of_val(&self.own_epoch[1])
+    }
+    // A split recording with only passive children needs no child-program
+    // call on the hit side. Use the same condition when validating its shell.
+    fn calls_children(&self, side: usize) -> bool {
+        let port = self.ports[side];
+        port.nonempty && (side == 0 || port.children != 0)
+    }
     pub(super) fn sides(self) -> [u64; 2] {
         self.ports.map(|p| p.revision)
     }
@@ -372,12 +445,8 @@ impl Composition {
                 && !self.posed[0],
         }
     }
-    fn at(mut self, projected: Option<&Projected>) -> Self {
-        if let Some(p) = projected {
-            self.paint = p.paint;
-            self.hit = p.hit;
-        }
-        self
+    fn paint_at(&self, projected: Option<&Projected>) -> OwnPaint {
+        projected.map_or(self.paint, |p| p.paint)
     }
     /// Reordering two hit-only panels cannot dirty the drawing (or vice versa).
     /// An evicted generation can have contributed to the old stream; a cold
@@ -805,11 +874,31 @@ impl Subtree {
             .ok_or_else(|| "Nearby opacity groups exceed storage limit".into())
     }
 }
+// Flat builder, reader slots and their possible growth replacements, plus
+// the builder swapped in during recording. Frozen local headers have no bank.
+pub(super) const fn covered_frame_bytes(readers: usize) -> usize {
+    (2 * readers + 2) * size_of::<hit_coverage::Covered>()
+}
 pub(super) fn extra_clip_masks(explicit: usize, scrollports: usize) -> usize {
     // Explicit escape guards, ordinary scroll content and stationary chrome.
     explicit + 2 * scrollports
 }
+#[cfg(test)]
+#[derive(Debug)]
+pub(super) struct HitLedger {
+    pub flat: Vec<[usize; 4]>,
+    pub compiler: [usize; 4],
+    pub headers: (usize, usize),
+    pub hits: [(usize, usize); 2],
+    pub members: [(usize, usize); 2],
+    pub free_member_bytes: usize,
+    pub shared_order: (usize, usize),
+}
 impl Output {
+    #[cfg(test)]
+    pub(super) fn hit_ledger(&self) -> HitLedger {
+        self.local.ledger(self.hits.reservations())
+    }
     pub fn reserve_bands(
         &mut self,
         escapes: usize,
@@ -847,13 +936,16 @@ impl Output {
     pub(in crate::tree) fn reserve_recordings(
         &mut self,
         sites: Sites,
+        demand: HitDemand,
         b: Budget,
     ) -> Result<(), String> {
         let d = self.draw.build.capacities();
         let readers = self.draw.readers();
         let h = self.hits.build.capacities();
-        recording_charge(sites, d, h, readers, b)?;
-        self.local.reserve(sites, d, h, readers, b)?;
+        let total = recording_charge(sites, demand, d, h, readers, b)?;
+        self.local.reserve(sites, demand, d, h, readers, b)?;
+        self.local.nonmember_charge =
+            total - recording::member_credits(demand.members, readers, b) as usize;
         self.fits.reserve_versions(sites.images, readers + 2, b)?;
         self.index.versions.reserve(d[4], d[5], readers + 2, b)
     }
@@ -882,8 +974,7 @@ impl Output {
                 0,
             ],
             b,
-        )?;
-        self.hits.reserve([owners + 2 * words, 0, 0, 0], b)
+        )
     }
     // Only an *unsealed* stream can have outstanding bitmap jobs. Accepted
     // edits may supersede those jobs but must never alter a sealed drawing.
@@ -1053,7 +1144,9 @@ impl Output {
         if self.packing_local || !l.band_owner(e, k) {
             return false;
         }
-        let r = &l.projected[k].saved[side];
+        let Some(r) = l.saved(k, side) else {
+            return false;
+        };
         if !r.valid(e, l, k, side) {
             return false;
         }
@@ -1085,7 +1178,7 @@ impl Output {
                 kind: HitKind::Owner,
                 actions: Actions::default(),
                 wheel,
-                scope,
+                scope: scope.into(),
                 key: r.key.unwrap(),
                 id: e.slots[k].id,
                 rect: clip,
@@ -1209,7 +1302,7 @@ impl Output {
                             kind: HitKind::Segment(segment),
                             wheel,
                             key: Attachment(port, e.slots[port].attachment),
-                            scope,
+                            scope: scope.into(),
                             actions: Actions::default(),
                             id: e.slots[port].id,
                             rect: clip,
@@ -1246,7 +1339,7 @@ impl Output {
                             },
                             actions: Actions::default(),
                             wheel,
-                            scope,
+                            scope: scope.into(),
                             key: Attachment(k, e.slots[k].attachment),
                             id: e.slots[k].id,
                             rect: ctx.child_clip,
@@ -1281,7 +1374,7 @@ impl Output {
             if self.reference(e, layers, k, side, scope, branch) {
                 continue;
             }
-            let p = layers.parts[k].at(layers.projection(k));
+            let p = &layers.parts[k];
             if !p.ports[side].nonempty {
                 continue;
             }
@@ -1289,7 +1382,9 @@ impl Output {
             if e.slots[k].slot.is_some() {
                 self.mounted_visits[side] += 1;
             }
-            let ctx = layers.painted(k);
+            let projected = layers.projection(k);
+            let ctx = projected.map_or(layers.paint[k], |p| p.ctx);
+            let paint = p.paint_at(projected);
             let a = &e.attrs[k];
             let decor = a.decor;
             let (planes, clips) = if side == 0 {
@@ -1342,7 +1437,7 @@ impl Output {
                     let start = draw.begin_group(alpha);
                     self.stack.push((k, Visit::Opacity(start), scope));
                 }
-                let material = p.paint.decorated.then(|| self.index.get(draw, e, k));
+                let material = paint.decorated.then(|| self.index.get(draw, e, k));
                 let backdrop = p.art && e.slots[k].shape != Shape::Image;
                 if backdrop {
                     if let Some(material) = material.filter(|_| decor.shadows.len != 0) {
@@ -1386,19 +1481,21 @@ impl Output {
                     {
                         self.stack.push((k, Visit::Border, scope));
                     }
-                } else if let Some((r, c)) = p.paint.fill {
+                } else if let Some((r, c)) = paint.fill {
                     draw.push(Command::Fill(r, Brush::Solid(c)))
                 }
-            } else if let Some(mut hit) = p.hit {
+            } else if let Some(site) = projected.map_or(p.hit, |p| p.ctx.hit(e, k)) {
+                // Project already retains its coordinate context. Intersect here
+                // rather than keeping a second hit in every projection slot.
                 let hits = &mut self.hits.build;
-                hit.scope = Scope {
+                let scope = Scope {
                     mask: hits
                         .clips
                         .add(mask, Rounded::new(ctx.frame, decor.radii(ctx.scale))),
                     ..scope
                 };
-                hit.wheel = branch.wheel;
-                hits.items.push(hit)
+                hits.items
+                    .push(site.pack(k, e.slots[k].id, scope, branch.wheel))
             }
             let mut wheel = branch.wheel;
             if ctx.bars
@@ -1444,7 +1541,7 @@ impl Output {
                 }
             }
             self.submit_escapes(e, k, layers, side, &mut branch);
-            if side == 0 && (p.paint.text.is_some() || e.slots[k].shape == Shape::Image) {
+            if side == 0 && (paint.text.is_some() || e.slots[k].shape == Shape::Image) {
                 let bleed = u8::from(rounded_parent) + u8::from(inner.is_some());
                 let scope = if e.slots[k].shape == Shape::Image {
                     Scope { mask, ..scope }
@@ -1488,12 +1585,14 @@ impl Output {
                     );
                 }
             } else if local || window.is_some() {
-                self.marker |= local;
                 if let Some(w) = window {
                     self.local.maps.include(w, side, true);
                 }
-                self.stack
-                    .push((k, Visit::Contents { wheel, local }, content));
+                if !local || p.calls_children(side) {
+                    self.marker |= local;
+                    self.stack
+                        .push((k, Visit::Contents { wheel, local }, content));
+                }
                 self.behinds(e, k, layers, side, scope, branch);
                 continue;
             }
@@ -1532,6 +1631,20 @@ impl Output {
             } else {
                 None
             };
+            // This loop sees front siblings first, before their entries exist.
+            // Never use this frame's occlusion inside a reusable local program.
+            let mut remaining = (side == 1
+                && !self.packing_local
+                && !paragraph
+                && e.children(k).len() > 1
+                && !ctx.transformed
+                && ctx.content.is_none()
+                && content.plane == 0
+                && content.before == OPEN
+                && e.slots[k].stats.mounts == 0
+                && !layers.scroll.exhaustive())
+            .then(|| hit_coverage::Remaining::new(layers.viewport))
+            .flatten();
             for &c in layers.scroll.children_rev(e, k) {
                 #[cfg(test)]
                 {
@@ -1542,6 +1655,9 @@ impl Output {
                     || coverage
                         .as_mut()
                         .is_some_and(|cover| cover.hides(e, layers, c))
+                    || remaining
+                        .as_mut()
+                        .is_some_and(|r| r.omit(e, layers, c, &mut self.hits.build.extra.covered))
                 {
                     continue;
                 }
@@ -1701,7 +1817,7 @@ impl Output {
         let ctx = layers.painted(k);
         let draw = &mut self.draw.build;
         draw.scope = scope;
-        if let Some(glyphs) = layers.parts[k].at(layers.projection(k)).paint.text {
+        if let Some(glyphs) = layers.parts[k].paint_at(layers.projection(k)).text {
             let run = layers.runs[k];
             let start = draw.ids.len();
             for g in layers.text.glyphs.get(&run.span) {
@@ -1790,11 +1906,17 @@ impl Raster {
     }
 }
 #[derive(Default)]
-pub(crate) struct Hits {
+pub(crate) struct Hits<T = FrameExtras> {
     planes: Planes,
     clips: Clips,
     items: Buffer<Hit>,
+    extra: T,
+}
+// Frame-only storage. Frozen local programs have neither ports nor flat capture bindings.
+#[derive(Default)]
+pub(crate) struct FrameExtras {
     scrolls: HashMap<Attachment, ScrollHit>,
+    covered: hit_coverage::Covered,
 }
 #[derive(Clone, Default)]
 pub(crate) struct HitFrame {
@@ -1837,6 +1959,13 @@ impl HitFrame {
     // Captured endpoints use the installed source's current plane and origin,
     // not a second point hit (the pointer may now be outside every clip).
     pub(crate) fn captured(&self, key: Attachment, x: f32, y: f32) -> Option<Listener> {
+        if !self.extra.covered.is_empty()
+            && x.is_finite()
+            && y.is_finite()
+            && let Some(l) = self.extra.covered.get(key, x, y)
+        {
+            return Some(l);
+        }
         self.items.iter().rev().find_map(|h| {
             if !matches!(
                 h.kind,
@@ -1943,17 +2072,19 @@ impl Hit {
             key: self.key,
             id: self.id,
             actions: self.actions,
-            local: std::array::from_fn(|i| {
-                (f64::from([x, y][i]) - f64::from(self.origin[i])) / f64::from(self.scale)
-            }),
+            local: local_point(x, y, self.origin, self.scale),
         }
     }
+}
+
+fn local_point(x: f32, y: f32, origin: [f32; 2], scale: f32) -> [f64; 2] {
+    std::array::from_fn(|i| (f64::from([x, y][i]) - f64::from(origin[i])) / f64::from(scale))
 }
 
 /// No occurrence table, pool span, writable pixel target or mutable device state escapes.
 #[derive(Clone, Default)]
 pub(crate) struct Scene {
-    _workspace: Option<Arc<storage::Grant>>,
+    _workspace: Option<Arc<std::sync::Mutex<storage::Grant>>>,
     pub viewport: Rect,
     pub drawing: Arc<Drawing>,
     pub hits: HitFrame,
@@ -1986,6 +2117,40 @@ impl Scene {
     }
 }
 impl Tree {
+    pub(super) fn ensure_hit_aperture(&mut self, height: f32, scale: f32) -> Result<(), String> {
+        let Some(t) = self
+            .root
+            .map(|k| self.elements.slots[k].stats)
+            .filter(|t| t.bounded_hit_column())
+        else {
+            return Ok(());
+        };
+        if self.layers.scroll.exhaustive() {
+            return Ok(());
+        }
+        let n = t.window_members(Some(height), scale);
+        let c = &mut self.output.local;
+        if n <= c.member_capacity {
+            return Ok(());
+        }
+        let readers = self.output.hits.readers();
+        let b = self.budget;
+        let charge = |items| recording::member_credits(items, readers, b);
+        recording::checked_charge(c.nonmember_charge as u128 + charge(n))?;
+        if n > c.funded_members
+            && let Some(workspace) = &self.workspace
+        {
+            let delta = usize::try_from(charge(n) - charge(c.funded_members))
+                .map_err(|_| storage::LIMIT)?;
+            if delta != 0 {
+                workspace.lock().map_err(|_| storage::LIMIT)?.grow(delta)?;
+            }
+            // Partial allocation failure may leave new backing. Keep the
+            // credit pinned; a retry must not pay for those pages twice.
+            c.funded_members = n;
+        }
+        c.grow_members(n, readers, b)
+    }
     pub(crate) fn for_session(percent: u16) -> Self {
         let mut tree = Self::with_headroom(percent);
         tree.output.draw = Buffers::new(5);
