@@ -160,7 +160,13 @@ impl Display {
         env.clear();
         deadline
     }
-    fn dispatch(&mut self, owner: &Owner, env: Env, event: input::InputEvent, at: Instant) {
+    fn dispatch(
+        &mut self,
+        owner: &Owner,
+        env: Env,
+        event: input::InputEvent,
+        at: Instant,
+    ) -> Result<(), &'static str> {
         owner.stats.measure(stats::Metric::Event, || {
             self.input.dispatch(
                 owner,
@@ -169,7 +175,7 @@ impl Display {
                 event,
                 at,
             )
-        });
+        })
     }
 }
 struct BinarySink {
@@ -183,6 +189,7 @@ struct Owner {
     lifecycle: Lifecycle,
     admission: admission::Admission,
     scroll: scroll::Inbox,
+    editors: crate::tree::editor::Inbox,
     loader: (
         Sender<crate::raster_assets::Loader>,
         Receiver<crate::raster_assets::Loader>,
@@ -441,6 +448,7 @@ fn start(caller: LocalPid, opts: Start) -> Result<ResourceArc<Session>, String> 
         lifecycle: Lifecycle::default(),
         admission: admission::Admission::new(opts.tree_headroom_percent),
         scroll: Default::default(),
+        editors: Default::default(),
         loader: bounded(1),
         configured_assets: Default::default(),
         capturing: Default::default(),

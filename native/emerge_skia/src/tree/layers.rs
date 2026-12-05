@@ -293,7 +293,11 @@ impl Measuring<'_> {
         let k = self.k;
         let l = &mut self.layers;
         let ctx = l.context[k].inputs;
-        let len = self.e.attrs[k].glyph_count;
+        let len = if self.e.slots[k].shape == Shape::TextInput {
+            text.chars().count()
+        } else {
+            self.e.attrs[k].glyph_count
+        };
         let run = l.runs.entry(k).unwrap().or_default();
         let font_size = ctx.font_size();
         let changed = (run.invalid

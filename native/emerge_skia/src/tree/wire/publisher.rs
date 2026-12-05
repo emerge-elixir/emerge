@@ -12,6 +12,7 @@ struct Totals {
     nodes: usize,
     raw: usize,
     glyphs: usize,
+    editors: usize,
     texts: usize,
     images: usize,
     groups: usize,
@@ -32,7 +33,10 @@ impl Totals {
         let count = |n: &mut usize, v: usize| if add { *n += v } else { *n -= v };
         count(&mut self.nodes, 1);
         count(&mut self.raw, raw);
-        count(&mut self.glyphs, a.glyph_count);
+        count(&mut self.editors, usize::from(shape == Shape::TextInput));
+        if shape != Shape::TextInput {
+            count(&mut self.glyphs, a.glyph_count);
+        }
         count(&mut self.texts, usize::from(shape.uses_glyphs()));
         count(&mut self.images, usize::from(a.has_art()));
         count(&mut self.hosts, usize::from(shape.has_prose_sites()));
@@ -50,7 +54,7 @@ impl Totals {
 // A workspace is sent only on growth. Its arrays are provisioned against the
 // declaration, not borrowed from a computing tree. In steady state a turn
 // carries no computed stores. Two glyph generations can overlap in measure.
-const DIMENSIONS: usize = 20;
+const DIMENSIONS: usize = 21;
 #[derive(Default, Clone, Copy)]
 struct Capacity {
     // Already reserved by the writer for old and staged generational keys.
@@ -93,7 +97,9 @@ impl Capacity {
                 && window.is_some(),
             dimensions: [
                 t.nodes,
-                t.glyphs,
+                t.glyphs
+                    .checked_add(t.editors.checked_mul(editor::LIMIT).ok_or(storage::LIMIT)?)
+                    .ok_or(storage::LIMIT)?,
                 t.words,
                 t.images,
                 t.materials,
@@ -105,7 +111,7 @@ impl Capacity {
                 paint::extra_clip_masks(t.clip_nearby, t.scrolls),
                 t.scrolls,
                 tree.stops.total() as usize,
-                t.materials
+                t.materials + t.editors
                     + 4 * t.scrolls
                     + tree.extra_commands()?
                     + t.images
@@ -120,6 +126,7 @@ impl Capacity {
                 hits.ordinals,
                 hits.members,
                 sites.instances,
+                t.editors,
             ],
             window,
         })
@@ -174,6 +181,7 @@ impl Capacity {
             ordinals,
             members,
             instances,
+            editors,
         ] = self.dimensions;
         let hits = paint::HitDemand {
             flat,
@@ -210,7 +218,8 @@ impl Capacity {
             0,
             0,
             0,
-            0, // local scratch, frozen payload and ordinal nodes are charged below
+            0,    // local scratch, frozen payload and ordinal nodes are charged below
+            2048, // editor map and installed navigation handles; buffers have their own grant
         ];
         let legacy = std::iter::once(keys)
             .chain(self.dimensions)
@@ -269,6 +278,7 @@ impl Capacity {
                 materials,
                 bytes,
                 groups,
+                editors,
                 poses,
                 escapes,
                 mounts,
@@ -326,6 +336,11 @@ impl Capacity {
         let mut t = Tree::for_session(0);
         t.workspace = Some(Arc::new(std::sync::Mutex::new(grant)));
         base_room.reserve(&mut t)?;
+        t.elements
+            .editors
+            .try_reserve(editors)
+            .map_err(pool::capacity_error)?;
+        t.output.reserve_editor_stops(editors)?;
         if scrolls != 0 {
             t.output
                 .reserve_recordings(sites, hits, self.window, Budget(0))?;
@@ -350,6 +365,7 @@ pub(crate) struct Publication {
     version: Records,
     root: Option<Key>,
     changes: SmallVec<[Change; 4]>,
+    fields: Vec<(u64, editor::Mounted)>,
     removed: Arc<[Key]>,
     workspace: Option<Box<Tree>>,
     totals: Totals,
@@ -579,6 +595,16 @@ impl Publisher {
             size_of::<Order>() + 64 + size_of_val(edges.keys) + edges.tags.len()
         };
         let touched = b.entries.len() + b.changed_inputs().count();
+        let resident_limit = self
+            .storage
+            .document
+            .single_limit()
+            .checked_sub(
+                t.editors
+                    .checked_mul(editor::RESIDENT)
+                    .ok_or(storage::LIMIT)?,
+            )
+            .ok_or(storage::LIMIT)?;
         let descriptors = rows.document.reserve(256 + touched * 96)?;
         let blocks_extent = b
             .definitions
@@ -625,6 +651,32 @@ impl Publisher {
                 })
             })
             .collect();
+        // Prepare new text storage privately, before staging any live keys. Only
+        // the installing tree can tell an echoed callback from a replacement.
+        let fields = if t.editors == 0 {
+            Vec::new()
+        } else {
+            b.entries
+                .iter()
+                .filter(|s| s.attached && s.shape == Shape::TextInput)
+                .filter_map(|s| {
+                    let d = blocks[s.attrs?].as_ref().unwrap();
+                    let value = &d.raw[d.attrs.text.clone()];
+                    if e.live(s.id).is_some_and(|k| e.text(k).as_bytes() == value) {
+                        return None;
+                    }
+                    Some((
+                        s.id,
+                        s.inserted,
+                        std::str::from_utf8(value).expect("validated UTF-8"),
+                    ))
+                })
+                .map(|(id, fresh, value)| {
+                    editor::Mounted::prepare(value, fresh, &mut rows.document)
+                        .map(|field| (id, field))
+                })
+                .collect::<Result<Vec<_>>>()?
+        };
         let mut version = e.attrs.version.as_ref().unwrap().clone();
         // New definitions are private to this draft. An old block can only
         // lose owners. Price its final release once, independently of other
@@ -807,6 +859,7 @@ impl Publisher {
             root,
             version: Records::default(),
             changes,
+            fields,
             removed: removed.clone(),
             workspace,
             totals: t,
@@ -831,7 +884,7 @@ impl Publisher {
             publication,
             withdrawals,
             _withdrawals: withdrawal_grant,
-            resident_limit: self.storage.document.single_limit(),
+            resident_limit,
             version,
             pages,
             writes,
@@ -966,6 +1019,13 @@ impl Publication {
                 .layers
                 .scroll
                 .inherit(&mut t.layers.scroll, &self.version);
+            workspace.elements.editor_focus = t.elements.editor_focus;
+            workspace.elements.editors.extend(
+                t.elements
+                    .editors
+                    .drain()
+                    .filter(|(k, _)| self.version.get(*k).is_some()),
+            );
             workspace.output.fits.advance_from(&t.output.fits);
             *t = *workspace;
         }
@@ -1027,6 +1087,17 @@ impl Publication {
             });
         }
         self.changes.iter().copied().for_each(bind);
+        for (id, mut field) in self.fields {
+            let k = e.ids[&id];
+            if e.editors
+                .get(&k)
+                .is_none_or(|old| field.replaces(old, std::time::Instant::now()))
+            {
+                e.editors.insert(k, field);
+                t.layers.navigation_changed = true;
+                t.layers.text_changed(k, e);
+            }
+        }
         if t.layers.parts.is_framed() {
             let port = e.children(self.root.expect("funded frame"))[1];
             t.layers.parts.rebind_frame(e, port);

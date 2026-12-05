@@ -424,8 +424,15 @@ impl WindowApp {
         self.input_at(event, Instant::now());
     }
     fn input_at(&mut self, event: InputEvent, at: Instant) {
-        self.env
-            .run(|env| self.display.dispatch(&self.owner, env, event, at));
+        if let Err(why) = self
+            .env
+            .run(|env| self.display.dispatch(&self.owner, env, event, at))
+            && let Some(pid) = self.owner.log.lock().ok().and_then(|l| *l)
+        {
+            let _ = self.env.send_and_clear(&pid, |_| {
+                (super::emerge_skia_log(), super::error(), "wayland", why)
+            });
+        }
         self.env.clear();
     }
     // Only a submitted buffer changes the coordinate system. A stationary

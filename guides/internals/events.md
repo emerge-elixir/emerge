@@ -2,6 +2,10 @@
 
 The registry and event actor below describe the reference renderer. For retained binary headless and Wayland, see [frame installation](layout-refresh-render-flow.md#current-retained-path-binary-headless-and-wayland) and [Nearby clicks and blockers](nearby-semantics.md#paint-and-hits).
 
+## Retained single-line input
+
+On binary headless and retained Wayland, a pointer press or Tab can focus an `Input.text/2` field with no listener. Injecting `{:text_commit, {"b", []}}` into a focused field containing `"a"` appends at its end, updates its glyphs and caret, and delivers `{:edited, "ab"}` if it declares `Event.on_change(:edited)`. A matching controller echo is not another edit. Keyboard-generated text on Wayland, positional caret movement, selection and composition are separate steps. See [the scope, limits and tests](../../plans/input-parity.md#step-1-single-line-controlled-edit).
+
 ## Retained scroll dispatch
 
 On binary headless and Wayland, each installed frame carries its scroll regions, the links to their enclosing scrollports, the inverse transforms and the callback route. A wheel component bubbles from the winning region to the first enclosing port that can move in that direction; it does not fall through to a covered sibling. A track press centers the thumb. A thumb drag preserves the grab point; a content drag selects a port after 8 device pixels of motion. A captured scroll consumes the click. A new installation rechecks capture and thumb hover, even with a stationary pointer.

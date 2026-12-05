@@ -38,6 +38,7 @@ fn mapped(m: Matrix, r: Rect) -> Rect {
 #[derive(Default)]
 struct Order {
     stops: Vec<Stop>,
+    editors: Vec<(usize, Arc<editor::Endpoint>)>,
     by_key: HashMap<Attachment, usize>,
     ports: Vec<Enclosure>,
     by_port: HashMap<Attachment, usize>,
@@ -63,6 +64,11 @@ impl Navigation {
             p,
             ScrollHit::unprojected(key, p.id, self.views.0[i], p.frame),
         ))
+    }
+    pub fn editor(&self, key: Attachment) -> Option<&Arc<editor::Endpoint>> {
+        let i = self.order.by_key.get(&key)?;
+        let j = self.order.editors.binary_search_by_key(i, |v| v.0).ok()?;
+        Some(&self.order.editors[j].1)
     }
     pub fn get(&self, key: Attachment) -> Option<Stop> {
         self.order.by_key.get(&key).map(|&i| self.order.stops[i])
@@ -117,6 +123,11 @@ impl Order {
         }
         let key = Attachment(k, m.attachment);
         if a.actions.focusable() && f.width > 0. && f.height > 0. {
+            if m.shape == Shape::TextInput
+                && let Some(field) = e.editors.get(&k)
+            {
+                self.editors.push((self.stops.len(), field.input.clone()));
+            }
             self.by_key.insert(key, self.stops.len());
             self.stops.push(Stop {
                 key,
@@ -161,14 +172,16 @@ impl Order {
         }
     }
 }
-impl buffers::Packed<2> for Order {
-    fn capacities(&self) -> [usize; 2] {
+impl buffers::Packed<3> for Order {
+    fn capacities(&self) -> [usize; 3] {
         [
             self.stops.capacity().min(self.by_key.capacity()),
             self.ports.capacity().min(self.by_port.capacity()),
+            self.editors.capacity(),
         ]
     }
-    fn reserve(&mut self, [stops, ports]: [usize; 2]) -> Result<(), String> {
+    fn reserve(&mut self, [stops, ports, editors]: [usize; 3]) -> Result<(), String> {
+        pool::reserve(&mut self.editors, editors)?;
         pool::reserve(&mut self.stops, stops)?;
         pool::reserve(&mut self.ports, ports)?;
         self.by_key
@@ -180,6 +193,7 @@ impl buffers::Packed<2> for Order {
     }
     fn clear(&mut self) {
         self.stops.clear();
+        self.editors.clear();
         self.by_key.clear();
         self.ports.clear();
         self.by_port.clear();
@@ -200,7 +214,7 @@ impl buffers::Packed<1> for Views {
     }
 }
 pub(super) struct Bank {
-    order: Buffers<Order, 2>,
+    order: Buffers<Order, 3>,
     views: Buffers<Views, 1>,
 }
 impl Bank {
@@ -237,6 +251,16 @@ impl Bank {
     }
 }
 impl Output {
+    pub(in crate::tree) fn reserve_editor_stops(&mut self, n: usize) -> Result<(), String> {
+        if n > 0 {
+            self.navigation
+                .as_mut()
+                .expect("editor focus stops")
+                .order
+                .reserve([0, 0, n], Budget(0))?;
+        }
+        Ok(())
+    }
     pub(in crate::tree) fn reserve_navigation(
         &mut self,
         stops: usize,
@@ -248,7 +272,7 @@ impl Output {
                 order: Buffers::new(self.hits.readers()),
                 views: Buffers::new(self.hits.readers()),
             });
-            bank.order.reserve([stops, ports], b)?;
+            bank.order.reserve([stops, ports, 0], b)?;
             bank.views.reserve([ports], b)?;
         }
         Ok(())

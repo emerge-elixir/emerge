@@ -254,6 +254,7 @@ fn run_tree(owner: &Owner, wake: &Wake) -> Result<(), String> {
         }
         // A controller echo can only be accepted after dispatch posted the
         // corresponding input. Take the inbox after the accepted prefix.
+        c.request |= owner.editors.collect(&mut c.tree);
         c.request |= owner.scroll.collect(&mut c.tree, &mut scroll);
         if let Ok(mut loader) = owner.loader.1.try_recv() {
             owner.stats.assets(&mut loader);

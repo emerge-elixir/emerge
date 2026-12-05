@@ -54,15 +54,17 @@ The [reference comparisons](image-sizing-and-codecs.md#red-controls-before-imple
 - **Scrolling (`Scroll`):** `scrollbar_x/0`, `scrollbar_y/0`, fraction or keyed `scroll_x/1` / `scroll_y/1`, wheel, pointer pan, track and thumb input. `Event.on_scroll/1` routes native progress independently of raw input. [Echoes, resize, nested regions and held frames](scrolling.md#verification).
 - **Keyboard and gestures:** [Tab/Shift+Tab, one-time mount focus, arrows, paging and endpoints](other-scroll-inputs.md) use installed controls and their scroll ancestry. `on_focus`, `on_blur` and `on_press` deliver payload-free messages. Enter activates a focused press handler. `on_click`, `on_drag` and four directional swipes deliver local positions; a captured pan cannot click. `Input.button/2` builds an El, not a separate element type.
 
+- **Single-line input:** [Step 1](input-parity.md#step-1-single-line-controlled-edit) mounts `Input.text/2`, paints an end caret on focus, inserts a text commit and reconciles the binary `on_change` echo. This is not yet a keyboard/IME text source on Wayland.
+
 #### Remaining
 
-[Input control parity roadmap](input-parity.md): the next proposed slice is a focused single-line edit with a controlled value echo. Later steps cover multiline, slider, related listeners and interactive states; they are not parallel active ports.
+[Input control parity roadmap](input-parity.md): next is single-line caret movement, selection and editing commands. Later steps cover multiline, slider, related listeners and interactive states; they are not parallel active ports.
 
-- **Text inputs (`Input.text/2`, `Input.multiline/2`):** Controlled editing and value echo, caret, selection, IME, and multiline wrapping and scrolling.
+- **Text inputs (`Input.text/2`, `Input.multiline/2`):** Single-line positional editing, selection and clipboard, native Wayland text/IME, and multiline geometry and editing.
 - **Sliders (`Input.slider/2`, `Input.Slider.config/0,1`):** Controlled range, value and step; track, filled track and thumb; delivery of value changes.
 - **Video (`video/2`):** Size and fit a named video target and paint its latest frame. Sending headless frames *out* does not implement video input.
-- **Fonts:** Letter spacing, word spacing, custom font loading and text layout inside editors.
-- **Remaining element events (`Event`):** Mouse down/up/enter/leave/move, custom key down/up/press, change and `virtual_key`. Editor and slider focus and focused styles remain separate.
+- **Fonts:** Letter spacing, word spacing, custom font loading and multiline text layout inside editors.
+- **Remaining element events (`Event`):** Mouse down/up/enter/leave/move, custom key down/up/press, multiline/slider change and `virtual_key`. Multiline and slider focus and focused styles remain separate.
   Deliver each event to the installed element's callback, with [local pointer coordinates](../test/emerge/pointer_drag_test.exs) where applicable, custom `wrap_payload/3` and external PID targets.
 - **Interactive styles and animation (`Interactive`, `Animation`):** Hover, mouse-down and focused styles; `animate`, enter, exit and `change` policies. Animated lengths need reflow. Hit tests must follow moving elements, and frames must be paced until the animation reaches its endpoint and becomes idle.
 

@@ -104,6 +104,9 @@ impl Elements {
         self.unlist(k);
         self.uncache(k);
         self.images.remove(k);
+        if self.slots[k].shape == Shape::TextInput {
+            self.editors.remove(&k);
+        }
         let m = self.slots.remove(k).unwrap();
         self.ids.remove(&m.id);
         if let Some(id) = self.attrs.local_key(k) {

@@ -501,3 +501,116 @@ fn a_spilled_journal_with_a_mixed_child_order_can_be_abandoned_then_replayed() {
     assert_eq!(pin.get(first).unwrap().block.raw.as_slice(), text("old"));
     assert_eq!(live.elements.text(first), "a new, out-of-line label 2");
 }
+
+#[test]
+fn five_readers_keep_their_ink_as_a_scrolling_field_grows_and_its_value_is_replaced() {
+    let mut w = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    let full = upload(&[
+        node(1, 3, block(&[px(1, 96.), px(2, 32.), vec![8, 1]]), &[2]),
+        node(2, 10, text("a"), &[]),
+    ]);
+    w.apply(&full, 1.).unwrap().install(&mut t);
+    let k = t.elements.ids[&2];
+    let key = Attachment(k, t.elements.slots[k].attachment);
+    let field = t.elements.editors[&k].input.clone();
+    let inbox = editor::Inbox::default();
+    let mut pins: Vec<_> = (0..5)
+        .map(|i| {
+            if i != 0 {
+                assert!(
+                    inbox
+                        .append(
+                            key,
+                            &field,
+                            "b",
+                            std::time::Instant::now(),
+                            false,
+                            |_| unreachable!()
+                        )
+                        .unwrap()
+                );
+                assert!(inbox.collect(&mut t));
+            }
+            t.refresh(96., 32., 1.).unwrap();
+            let scene = t.seal().unwrap();
+            let pixels = scene.rasterize().unwrap();
+            (scene, pixels)
+        })
+        .collect();
+    assert!(pins.windows(2).all(|p| p[0].1 != p[1].1));
+    assert_eq!(t.encode(), full);
+    w.apply(&set(2, 10, text("Z")), 1.).unwrap().install(&mut t);
+    assert!(
+        inbox
+            .append(
+                key,
+                &field,
+                "late",
+                std::time::Instant::now(),
+                false,
+                |_| unreachable!()
+            )
+            .unwrap()
+    );
+    assert!(!inbox.collect(&mut t));
+    assert_eq!(t.elements.editors[&k].value, "Z");
+    for (scene, pixels) in &pins {
+        assert_eq!(scene.rasterize().unwrap(), *pixels);
+    }
+    pins.pop();
+    t.refresh(96., 32., 1.).unwrap();
+    assert!(t.seal().is_some());
+}
+
+#[test]
+fn a_surviving_editor_moves_with_its_unacknowledged_text_but_a_remount_has_no_receipts() {
+    let mut w = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    let full = upload(&[node(1, 3, block(&[]), &[2]), node(2, 10, text("a"), &[])]);
+    w.apply(&full, 1.).unwrap().install(&mut t);
+    let old = t.elements.ids[&2];
+    let key = Attachment(old, t.elements.slots[old].attachment);
+    let field = t.elements.editors[&old].input.clone();
+    let inbox = editor::Inbox::default();
+    assert!(
+        inbox
+            .append(
+                key,
+                &field,
+                "b",
+                std::time::Instant::now(),
+                true,
+                |s| assert_eq!(s, "ab")
+            )
+            .unwrap()
+    );
+    // Reparent through a fresh El while the edit is still in the actor inbox.
+    let moved = patch(1, 1, &[edges(1, 3, &[3]), node(3, 4, block(&[]), &[2])]);
+    w.apply(&moved, 1.).unwrap().install(&mut t);
+    assert!(inbox.collect(&mut t));
+    assert_eq!(t.elements.editors[&old].value, "ab");
+    w.apply(&patch(2, 0, &[]), 1.).unwrap().install(&mut t);
+    let add = patch(3, 3, &[edges(3, 4, &[2]), node(2, 10, text("a"), &[])]);
+    w.apply(&add, 1.).unwrap().install(&mut t);
+    let remount = t.elements.ids[&2];
+    assert_ne!(old, remount);
+    assert!(
+        inbox
+            .append(
+                key,
+                &field,
+                "c",
+                std::time::Instant::now(),
+                true,
+                |s| assert_eq!(s, "abc")
+            )
+            .unwrap()
+    );
+    assert!(!inbox.collect(&mut t));
+    assert_eq!(t.elements.editors[&remount].value, "a");
+    w.apply(&set(2, 10, text("ab")), 1.)
+        .unwrap()
+        .install(&mut t);
+    assert_eq!(t.elements.editors[&remount].value, "ab"); // not the old attachment's echo
+}

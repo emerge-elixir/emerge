@@ -289,6 +289,7 @@ fn attrs(raw: &[u8], shape: Shape) -> Result<Attrs> {
                 scroll::Policy::default().read(&mut r, &mut 0)?;
                 a.scroll_policy = decoration::Bytes::of(raw, &start[..start.len() - r.0.len()]);
             }
+            56 if shape == Shape::TextInput => a.actions.set(56, r.flag()?),
             87 => a.scroll.emit = r.flag()?,
             30 => a.text_align = Some(r.alignment("text alignment")?),
             12 => match r.byte()? {
@@ -401,7 +402,18 @@ fn attrs(raw: &[u8], shape: Shape) -> Result<Attrs> {
     if !r.0.is_empty() {
         return Err("trailing attribute bytes".into());
     }
-    if a.scroll.port() && matches!(shape, Shape::Text | Shape::Empty | Shape::Image) {
+    if shape == Shape::TextInput {
+        a.actions.editor();
+        if a.actions.drag() {
+            return Err("on_drag conflicts with text editing".into());
+        }
+    }
+    if a.scroll.port()
+        && matches!(
+            shape,
+            Shape::TextInput | Shape::Text | Shape::Empty | Shape::Image
+        )
+    {
         return Err("scrollbars require a block container".into());
     }
     if a.actions.drag() && a.actions.has_competitor() {

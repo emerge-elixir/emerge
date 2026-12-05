@@ -11,9 +11,15 @@ impl Actions {
     pub const LEFT: u16 = 64;
     pub const RIGHT: u16 = 128;
     const DRAG: u16 = 256;
+    pub const EDITOR: u16 = 512;
+    pub const CHANGE: u16 = 1024;
+    pub(super) fn editor(&mut self) {
+        self.0 |= Self::EDITOR;
+    }
     pub(super) fn set(&mut self, tag: u8, enabled: bool) {
         let bit = match tag {
             40 => Self::CLICK,
+            56 => Self::CHANGE,
             57 => Self::FOCUS,
             58 => Self::BLUR,
             61 => Self::PRESS,
@@ -34,7 +40,7 @@ impl Actions {
         self.0 & mask != 0
     }
     pub fn focusable(self) -> bool {
-        self.has(Self::FOCUS | Self::BLUR | Self::PRESS)
+        self.has(Self::FOCUS | Self::BLUR | Self::PRESS | Self::EDITOR)
     }
     pub fn any(self) -> bool {
         self.0 != 0

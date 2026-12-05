@@ -90,6 +90,10 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
         )
       end
 
+      def render(%{pose: {:editor, route, value}}),
+        do:
+          Input.text([key(:query), width(fill()), height(fill()), Event.on_change(route)], value)
+
       def render(%{pose: :fling}),
         do:
           el(
@@ -228,6 +232,23 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
       stage(:installed, 2)
       output(r, :red)
       %{v: v, r: r}
+    end
+
+    test "text commits target the installed endpoint and route during replacement", %{v: v, r: r} do
+      send(v, {:pose, {:editor, :old, "a"}})
+      stage(:installed, 3)
+      click_point(r, {8.0, 8.0})
+      stage(:installed, 3)
+      gate(r, :opportunity, true)
+      send(v, {:pose, {:editor, :new, "Z"}})
+      stage(:ready, 4)
+      assert :ok = EmergeSkia.send_input(r, {:text_commit, {"b", []}})
+      assert_receive {:routed, {:old, "ab"}}
+      gate(r, :opportunity, false)
+      stage(:installed, 4)
+      assert :ok = EmergeSkia.send_input(r, {:text_commit, {"!", []}})
+      assert_receive {:routed, {:new, "Z!"}}
+      refute_received {:routed, _}
     end
 
     if @api == :headless do

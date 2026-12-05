@@ -52,7 +52,7 @@ impl Subtree {
                 }
                 Shape::El | Shape::Row | Shape::Column => kids.reflows_height,
                 Shape::Image => b.height_from_width(),
-                Shape::Text | Shape::Empty => false,
+                Shape::TextInput | Shape::Text | Shape::Empty => false,
             };
         let mixes = a.rotation.mixes_axes();
         let late_turn = mixes && local_reflows && !b.height.independent_fill();
@@ -93,7 +93,7 @@ impl Subtree {
             Shape::El | Shape::Row | Shape::WrappedColumn => kids.width_sensitive_fit,
             Shape::Column => kids.width_sensitive_slot,
             Shape::Image => b.height_from_width(),
-            Shape::Empty | Shape::Text => false,
+            Shape::TextInput | Shape::Empty | Shape::Text => false,
         };
         let width_sensitive_fit = reads_width
             && variable(b.width)

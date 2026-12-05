@@ -48,10 +48,9 @@ impl Envelope {
         };
         let _ = env.send_and_clear(&pid, |e| {
             let result = match self.cmd {
-                Command::Input(event, at) => {
-                    s.dispatch(owner, e, event, at);
-                    atoms::ok().encode(e)
-                }
+                Command::Input(event, at) => s
+                    .dispatch(owner, e, event, at)
+                    .map_or_else(|why| (error(), why).encode(e), |()| atoms::ok().encode(e)),
                 Command::Mask(mask) => {
                     s.input.observer.set_mask(mask);
                     atoms::ok().encode(e)

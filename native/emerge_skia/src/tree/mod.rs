@@ -4,6 +4,7 @@ mod capacity;
 mod changes;
 mod declaration;
 mod decoration;
+pub(crate) mod editor;
 mod images;
 pub(crate) mod interaction;
 mod intrinsic;
@@ -494,6 +495,8 @@ struct Mount {
 }
 #[derive(Default)]
 struct Elements {
+    editors: HashMap<Key, editor::Mounted>,
+    editor_focus: Option<Attachment>,
     slots: declaration::Mounts,
     ids: HashMap<u64, Key>,
     attrs: declaration::Attributes,

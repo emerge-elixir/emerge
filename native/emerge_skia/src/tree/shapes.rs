@@ -136,6 +136,7 @@ define_shapes!(
     wrapped_column::WrappedColumn,
     el::El,
     text_leaf::Text,
+    text_input::TextInput,
     paragraph::Paragraph,
     text_column::TextColumn,
     image::Image,
@@ -188,7 +189,7 @@ impl Shape {
             return false;
         }
         matches!(style.height, Length::Px(_))
-            || matches!(self, Self::Text | Self::Empty)
+            || matches!(self, Self::TextInput | Self::Text | Self::Empty)
             || (self == Self::Image && !style.height_from_width())
     }
     /// A child's packed intrinsic width is an input to this Column's width,

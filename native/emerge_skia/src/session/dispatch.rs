@@ -11,7 +11,7 @@ use std::time::Instant;
 mod gesture;
 use gesture::{Gesture, Source};
 
-rustler::atoms! { press, release, pointer_move, pointer_button, pointer_scroll, pointer_enter, focus, blur }
+rustler::atoms! { press, release, pointer_move, pointer_button, pointer_scroll, pointer_enter, focus, blur, change }
 fn action(a: Atom) -> NifResult<u8> {
     if a == press() {
         Ok(input::ACTION_PRESS)
@@ -210,7 +210,14 @@ impl Dispatcher {
         }
         self.scroll.sync_hold(owner, Some(s));
         let nav = s.navigation.as_ref();
-        self.focus = self.focus.filter(|&k| nav.and_then(|n| n.get(k)).is_some());
+        if self
+            .focus
+            .is_some_and(|k| nav.and_then(|n| n.get(k)).is_none())
+        {
+            self.focus = None;
+            owner.editors.focus(None);
+            owner.actor.notify();
+        }
         if let Some((stamp, key)) = nav.and_then(|n| n.autofocus())
             && stamp > self.autofocus_mount
         {
@@ -234,7 +241,13 @@ impl Dispatcher {
         {
             cx.bare(old.id, blur());
         }
+        let editor = |k| nav.and_then(|n| n.editor(k)).is_some();
+        let old = self.focus;
         self.focus = next.map(|t| t.key);
+        if old.is_some_and(editor) || self.focus.is_some_and(editor) {
+            cx.owner.editors.focus(self.focus.filter(|&k| editor(k)));
+            cx.owner.actor.notify();
+        }
         if let Some((stop, nav)) = next.zip(nav) {
             self.scroll.interrupt();
             if stop.actions.has(Actions::FOCUS) {
@@ -268,7 +281,10 @@ impl Dispatcher {
     }
     pub fn set_target(&mut self, owner: &super::Owner, target: Option<LocalPid>) {
         self.gesture = None;
-        self.focus = None;
+        if self.focus.take().is_some() {
+            owner.editors.focus(None);
+            owner.actor.notify();
+        }
         self.scroll.cancel();
         self.scroll.stop_elastic(owner, None);
         self.scroll.sync_hold(owner, None);
@@ -281,7 +297,7 @@ impl Dispatcher {
         frame: Option<&super::Bundle>,
         event: InputEvent,
         at: Instant,
-    ) {
+    ) -> Result<(), &'static str> {
         if let Some(pid) = self.target
             && self.observer.accepts(&event)
         {
@@ -290,11 +306,28 @@ impl Dispatcher {
         if let InputEvent::Focused { focused } = event {
             self.blurred = !focused;
         }
-        let Some(f) = frame else { return };
+        let Some(f) = frame else { return Ok(()) };
         let cx = Context::new(owner, env, self.target, f);
         let s = &f.scene;
         use input::{InputEvent::*, TouchPhase::*};
         match event {
+            TextCommit { text, mods }
+                if !self.blurred && mods & (input::MOD_CTRL | input::MOD_META) == 0 =>
+            {
+                if let Some((stop, field)) = s.navigation.as_ref().and_then(|n| {
+                    let k = self.focus?;
+                    Some((n.get(k)?, n.editor(k)?))
+                }) && owner.editors.append(
+                    stop.key,
+                    field,
+                    &text,
+                    Instant::now(),
+                    cx.pid.is_some() && stop.actions.has(Actions::CHANGE),
+                    |value| cx.payload(stop.id, change(), value),
+                )? {
+                    owner.actor.notify();
+                }
+            }
             Touch { id, phase, x, y } => self.contact(s, Source::Touch(id), phase, [x, y], at, &cx),
             CursorButton {
                 button,
@@ -360,6 +393,7 @@ impl Dispatcher {
             _ => (),
         }
         self.scroll.sync_hold(owner, Some(s));
+        Ok(())
     }
 }
 fn same_navigation(a: &Scene, b: &Scene) -> bool {

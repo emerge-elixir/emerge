@@ -25,43 +25,53 @@ impl PaintBehaviour<Utf8> for Text {
         old != Some(ctx)
     }
     fn paint(node: Mounted<'_, Utf8>, ctx: &PaintContext, run: Option<&Run>) -> OwnPaint {
-        let mut own = OwnPaint::background(node.attrs(), ctx);
-        if let Some(run) = run.filter(|_| ctx.color & 255 != 0) {
-            let m = run.metrics;
-            let f = ctx.frame;
-            let [top, right, _, left] = node
-                .attrs()
-                .sizing
-                .padding
-                .map(|v| scale::pixels(v, ctx.scale));
-            // Keep the signed space, including when the run or the insets overflow.
-            let x = match ctx.text_align {
-                Alignment::Start => f.x + left,
-                Alignment::Center => f.x + left + (f.width - left - right - m.width) * 0.5,
-                Alignment::End => f.x + f.width - right - m.width,
-            };
-            let pos = [x + m.left, f.y + top + m.ascent];
-            let ink = Rect {
-                x: pos[0] + m.ink.x,
-                y: pos[1] + m.ink.y,
-                ..m.ink
-            };
-            // Clip the ink to its own frame, not its padded content area.
-            let clip = f
-                .intersection(ctx.clip)
-                .unwrap_or_default()
-                .paint_clip(ctx.transformed);
-            if let Some(visible) = ink.intersection(clip) {
-                own.text = Some(paint::GlyphPaint {
-                    pos,
-                    color: ctx.color,
-                    rules: ctx.rules,
-                    gradient: ctx.gradient,
-                    revision: run.revision,
-                    clip: (visible != ink).then_some(clip),
-                });
-            }
-        }
-        own
+        glyph_paint(node, ctx, run, false)
     }
+}
+pub(super) fn glyph_paint<P: Payload>(
+    node: Mounted<'_, P>,
+    ctx: &PaintContext,
+    run: Option<&Run>,
+    caret: bool,
+) -> OwnPaint {
+    let mut own = OwnPaint::background(node.attrs(), ctx);
+    if let Some(run) = run.filter(|_| ctx.color & 255 != 0) {
+        let m = run.metrics;
+        let f = ctx.frame;
+        let [top, right, _, left] = node
+            .attrs()
+            .sizing
+            .padding
+            .map(|v| scale::pixels(v, ctx.scale));
+        // Keep the signed space, including when the run or the insets overflow.
+        let x = match ctx.text_align {
+            Alignment::Start => f.x + left,
+            Alignment::Center => f.x + left + (f.width - left - right - m.width) * 0.5,
+            Alignment::End => f.x + f.width - right - m.width,
+        };
+        let pos = [x + m.left, f.y + top + m.ascent];
+        let ink = Rect {
+            x: pos[0] + m.ink.x,
+            y: pos[1] + m.ink.y,
+            ..m.ink
+        };
+        // Clip the ink to its own frame, not its padded content area.
+        let clip = f
+            .intersection(ctx.clip)
+            .unwrap_or_default()
+            .paint_clip(ctx.transformed);
+        // A focused empty or whitespace-only run still owns visible caret ink.
+        let visible = ink.intersection(clip);
+        if visible.is_some() || caret {
+            own.text = Some(paint::GlyphPaint {
+                pos,
+                color: ctx.color,
+                rules: ctx.rules | (if caret { paint::CARET } else { 0 }),
+                gradient: ctx.gradient,
+                revision: run.revision,
+                clip: (visible != Some(ink)).then_some(clip),
+            });
+        }
+    }
+    own
 }

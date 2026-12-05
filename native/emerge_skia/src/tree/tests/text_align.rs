@@ -195,3 +195,36 @@ fn auto_text_width_in_a_packed_column_is_known_before_its_peer_flows() {
         check_fresh(&r);
     }
 }
+
+#[test]
+fn detached_editor_measures_and_paints_the_inherited_padded_run_without_mutating_authored_text() {
+    let mut field = Raster::default();
+    let mut label = Raster::default();
+    let attrs = |s: &str| {
+        block(&[
+            text(s)[2..].to_vec(),
+            [vec![3, 0], 3f64.to_be_bytes().to_vec()].concat(),
+        ])
+    };
+    for (r, kind) in [(&mut field, 10), (&mut label, 5)] {
+        let wire = upload(&[
+            node(1, 4, block(&[number(16, 22.)]), &[2]),
+            node(2, kind, attrs("cat"), &[]),
+        ]);
+        r.tree.upload(&wire).unwrap();
+        draw(r);
+        assert_eq!(r.tree.encode(), wire);
+    }
+    assert_eq!(bounds(&field, 2), bounds(&label, 2));
+    assert_eq!(field.pixels(), label.pixels());
+    assert_eq!(
+        field.tree.layers.runs[field.tree.elements.ids[&2]]
+            .metrics
+            .size,
+        22.
+    );
+    field.tree.patch(&set(2, 10, attrs(""))).unwrap();
+    draw(&mut field);
+    assert!(bounds(&field, 2).height >= bounds(&label, 2).height);
+    assert!(bounds(&field, 2).width >= 7.);
+}

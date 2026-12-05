@@ -264,6 +264,7 @@ struct Port {
     boundary: bool,
     guarded: bool,
 }
+pub(super) const CARET: u8 = 4;
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct GlyphPaint {
     pub pos: [f32; 2],
@@ -1919,6 +1920,21 @@ impl Output {
                 size: run.metrics.size,
                 range: start..draw.ids.len(),
             });
+            if glyphs.rules & CARET != 0 {
+                let m = run.metrics;
+                let w = ctx.scale.max(1.).min(ctx.frame.width);
+                let rect = Rect {
+                    x: (glyphs.pos[0] - m.left + m.width).min(ctx.frame.x + ctx.frame.width - w),
+                    y: glyphs.pos[1] - m.ascent,
+                    width: w,
+                    height: m.height,
+                };
+                if let Some(clip) = ctx.frame.intersection(ctx.clip)
+                    && let Some(rect) = rect.intersection(clip)
+                {
+                    draw.push(Command::LocalRule(rect, brush, clip));
+                }
+            }
             if ctx.rules != 0 {
                 let clip = ctx.frame.intersection(ctx.clip).unwrap_or_default();
                 // A fractional placement changes which device pixels the owner
