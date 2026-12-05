@@ -126,6 +126,13 @@ defmodule Emerge.Engine.AttrCodec do
   @spec encode_attrs(map()) :: binary()
   def encode_attrs(attrs) when map_size(attrs) == 0, do: <<0::16>>
 
+  # A plain Text can carry the builder's runtime hash; it is not part of the
+  # wire. Match the exact key set, never the hash value or a style prefix.
+  def encode_attrs(%{content: text} = attrs)
+      when is_binary(text) and
+             (map_size(attrs) == 1 or (map_size(attrs) == 2 and is_map_key(attrs, :__attrs_hash))),
+      do: <<1::16, @type_tag.content, byte_size(text)::16, text::binary>>
+
   def encode_attrs(attrs) when is_map(attrs) do
     attrs
     |> TreeAttrs.strip_runtime_attrs()

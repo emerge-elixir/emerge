@@ -12,7 +12,7 @@ defmodule Emerge.Engine.Reconcile do
     VNode
   }
 
-  alias Emerge.Engine.Reconcile.{Children, Labels}
+  alias Emerge.Engine.Reconcile.{Bulk, Children, Labels}
 
   defmodule Index do
     @moduledoc false
@@ -109,8 +109,12 @@ defmodule Emerge.Engine.Reconcile do
 
     old = if root, do: root.index, else: vacant
 
+    next = max(next_id, old.next_id)
+
     ctx = %{
       old: old,
+      bulk_at: Bulk.threshold(mode, next, old),
+      bulk_sites: nil,
       index: old,
       updated_nodes: [],
       claims: MapSet.new(),
@@ -119,26 +123,21 @@ defmodule Emerge.Engine.Reconcile do
       keys_match?: true,
       routes: routes,
       mode: mode,
-      next: max(old.next_id, next_id)
+      next: next
     }
 
     pos = if root, do: Map.fetch!(old.nodes, root.id)
-    {result, ctx} = enter(tree, pos, nil, :root, ctx)
+    {result, ctx} = enter(tree, pos, nil, :root, false, ctx)
     {result, ctx} = settle(result, ctx)
-    ctx = index_updates(ctx)
     id = result.node.id
-    ctx = if root && root.id != id, do: retire(pos, ctx), else: ctx
-    ctx = Enum.reduce(ctx.displaced, ctx, &retire/2)
-    idx = ctx.index
+    displaced = if root && root.id != id, do: [pos | ctx.displaced], else: ctx.displaced
+    {idx, routes} = finalize(ctx, result.node, displaced)
 
     idx = %{
       idx
       | keys: accepted_keys(ctx),
-        own: Labels.finish(idx.own),
-        branch: Labels.finish(idx.branch),
-        ancestry: Labels.finish(idx.ancestry),
         routes:
-          case ctx.routes do
+          case routes do
             %EventRegistry.Changes{registry: registry} -> registry
             registry -> registry
           end,
@@ -153,10 +152,10 @@ defmodule Emerge.Engine.Reconcile do
         true -> [result.cover]
       end
 
-    {%{result.node | index: idx}, ops, result.assigned, ctx.routes, ctx.next}
+    {%{result.node | index: idx}, ops, result.assigned, routes, ctx.next}
   end
 
-  defp enter(element, pos, parent, site, ctx) do
+  defp enter(element, pos, parent, site, unique_site?, ctx) do
     old = occurrence(element, pos, ctx)
 
     {id, ctx} =
@@ -171,12 +170,12 @@ defmodule Emerge.Engine.Reconcile do
           fresh(ctx)
       end
 
-    ctx = claim(ctx, element.key, id)
+    ctx = claim(ctx, element.key, id, old)
 
     {ancestry, ctx} =
       if site == :root,
         do: {0, drop_site(ctx, old)},
-        else: bind(ctx, :ancestry, part(old, :ancestry), site)
+        else: bind_site(ctx, old, site, unique_site?)
 
     {inherited, ctx} =
       if old && old.attrs === element.attrs do
@@ -190,7 +189,7 @@ defmodule Emerge.Engine.Reconcile do
         )
       end
 
-    parent_site = {ancestry, id, inherited}
+    parent_site = {ancestry, id, inherited, is_nil(old) and element.nearby == []}
 
     {cs, ctx} =
       walk(element.children, if(old, do: old.children, else: []), :child, parent_site, ctx)
@@ -226,12 +225,19 @@ defmodule Emerge.Engine.Reconcile do
     end
   end
 
+  # Snapshot indexing is paid for by a proportional amount of actual ID issuance
+  # (including scroll declarations), never by the width of a kept child order.
+  defp fresh(%{next: id, bulk_at: id} = ctx) when id in 1..@max_id,
+    do: {id, Bulk.activate(%{ctx | next: id + 1})}
+
   defp fresh(%{next: id} = ctx) when id in 1..@max_id, do: {id, %{ctx | next: id + 1}}
   defp fresh(_), do: raise(ArgumentError, "occurrence ID exhausted")
 
-  defp claim(ctx, nil, id), do: claim_id(ctx, id)
+  # A generated fresh ID cannot be queried by retirement of an old mount.
+  defp claim(%{mode: mode} = ctx, nil, _id, nil) when mode != :import, do: ctx
+  defp claim(ctx, nil, id, _old), do: claim_id(ctx, id)
 
-  defp claim(ctx, key, id) do
+  defp claim(ctx, key, id, _old) do
     if Map.has_key?(ctx.seen_keys, key),
       do: raise(ArgumentError, "duplicate explicit key: #{inspect(key)}")
 
@@ -289,8 +295,8 @@ defmodule Emerge.Engine.Reconcile do
         [head | rest] -> {elem(Children.edge(head), 1), rest}
       end
 
-    {ancestry, parent, inherited} = site
-    {child, ctx} = enter(child, pos, parent, {ancestry, parent, inherited, tag, i}, ctx)
+    {ancestry, parent, inherited, unique} = site
+    {child, ctx} = enter(child, pos, parent, {ancestry, parent, inherited, tag, i}, unique, ctx)
     {suffix, ctx} = siblings(tail, cursor, group, site, i + 1, mode, ctx)
 
     if is_function(child, 1) or is_function(suffix, 1) do
@@ -309,7 +315,7 @@ defmodule Emerge.Engine.Reconcile do
   defp settle(fun, ctx) when is_function(fun, 1), do: fun.(ctx)
   defp settle(done, ctx), do: {done, ctx}
 
-  defp close(element, old, owner, {ancestry, id, inherited}, attrs, cs, ns, ctx) do
+  defp close(element, old, owner, {ancestry, id, inherited, _}, attrs, cs, ns, ctx) do
     {cs, ctx} = settle(cs, ctx)
     {ns, ctx} = settle(ns, ctx)
     attrs = resolve(attrs, ctx.seen_keys)
@@ -437,9 +443,27 @@ defmodule Emerge.Engine.Reconcile do
         {body, cover}
       end
 
-    {%Fold{node: node, assigned: assigned, body: body, cover: cover, stable: false},
-     %{ctx | updated_nodes: [{node.id, node} | ctx.updated_nodes]}}
+    ctx =
+      if is_nil(ctx.bulk_sites),
+        do: %{ctx | updated_nodes: [{node.id, node} | ctx.updated_nodes]},
+        else: ctx
+
+    {%Fold{node: node, assigned: assigned, body: body, cover: cover, stable: false}, ctx}
   end
+
+  defp finalize(%{bulk_sites: nil} = ctx, _, displaced) do
+    ctx = Enum.reduce(displaced, index_updates(ctx), &retire/2)
+    i = ctx.index
+
+    {%{
+       i
+       | own: Labels.finish(i.own),
+         branch: Labels.finish(i.branch),
+         ancestry: Labels.finish(i.ancestry)
+     }, ctx.routes}
+  end
+
+  defp finalize(ctx, root, displaced), do: Bulk.finish(ctx, root, displaced)
 
   # Occurrence matching reads only the preceding index. Install changed
   # records together after all forward targets settle, before retiring old IDs.
@@ -455,8 +479,42 @@ defmodule Emerge.Engine.Reconcile do
   defp part(%{stamp: <<b::32, _::32>>}, :branch), do: b
   defp part(%{stamp: <<_::32, a::32>>}, :ancestry), do: a
 
+  # A generated parent ID is new globally. If it has only ordinary children,
+  # their ordinals make every site descriptor unique in both snapshots. Issue
+  # its normal token now; insert both index entries together at finalization.
+  # The *child* may still be a keyed move and goes through ordinary matching.
+  defp bind_site(%{bulk_sites: sites} = ctx, _old, descriptor, true) when is_list(sites) do
+    i = ctx.index
+    pool = i.ancestry
+    id = Labels.next!(pool)
+
+    {id,
+     %{
+       ctx
+       | index: %{i | ancestry: %{pool | next: id + 1}},
+         bulk_sites: [{id, descriptor} | sites]
+     }}
+  end
+
+  defp bind_site(ctx, old, descriptor, _),
+    do: bind(ctx, :ancestry, part(old, :ancestry), descriptor)
+
+  # Bulk publication counts from settled occurrences. Exact descriptor lookup
+  # and first-use token order stay the same; per-bind refcount writes need not.
+  defp bind(%{bulk_sites: sites} = ctx, pool, _, descriptor) when is_list(sites) do
+    labels = Map.fetch!(ctx.index, pool)
+
+    case labels.values do
+      %{^descriptor => {id, _}} -> {id, ctx}
+      _ -> put_label(ctx, pool, Labels.bind(labels, nil, descriptor))
+    end
+  end
+
   defp bind(ctx, pool, old, descriptor) do
-    {id, labels} = Labels.bind(Map.fetch!(ctx.index, pool), old, descriptor)
+    put_label(ctx, pool, Labels.bind(Map.fetch!(ctx.index, pool), old, descriptor))
+  end
+
+  defp put_label(ctx, pool, {id, labels}) do
     {id, %{ctx | index: Map.put(ctx.index, pool, labels)}}
   end
 
@@ -488,6 +546,14 @@ defmodule Emerge.Engine.Reconcile do
     end
   end
 
+  # Most declarations have no scroll target. Do not construct three axis
+  # folds for every ordinary child of a sparse edit or a large new subtree.
+  defguardp no_scroll_target(attrs)
+            when not is_map_key(attrs, :scroll_position_x) and
+                   not is_map_key(attrs, :scroll_position_y)
+
+  defp scroll_declarations(attrs, _old, ctx) when no_scroll_target(attrs), do: {attrs, ctx}
+
   defp scroll_declarations(attrs, old, ctx) do
     Enum.reduce(@axes, {attrs, ctx}, fn axis, {attrs, ctx} ->
       case Map.fetch(attrs, axis) do
@@ -515,6 +581,8 @@ defmodule Emerge.Engine.Reconcile do
     end)
   end
 
+  defp waiting?(attrs, _) when no_scroll_target(attrs), do: false
+
   defp waiting?(attrs, seen),
     do:
       Enum.any?(@axes, fn axis ->
@@ -523,6 +591,8 @@ defmodule Emerge.Engine.Reconcile do
           _ -> false
         end
       end)
+
+  defp resolve(attrs, _) when no_scroll_target(attrs), do: attrs
 
   defp resolve(attrs, seen),
     do:

@@ -3,6 +3,17 @@ defmodule Emerge.Engine.SharedAttributesTest do
   alias Emerge.Engine.{DiffState, Patch}
   use Emerge.UI
 
+  test "plain content encodes exactly like a filtered declaration, regardless of runtime hash" do
+    alias Emerge.Engine.AttrCodec
+
+    for text <- ["", "hello", "駅 – 🚉"] do
+      raw = AttrCodec.encode_attrs(%{content: text, __layer: 3})
+      assert AttrCodec.encode_attrs(%{content: text}) == raw
+      assert AttrCodec.encode_attrs(%{content: text, __attrs_hash: 0}) == raw
+      refute AttrCodec.encode_attrs(%{content: text, __attrs_hash: 0, font_size: 11}) == raw
+    end
+  end
+
   test "indexes are local to emitted records; callback identities are not interned" do
     view = fn keys ->
       column([], Enum.map(keys, &row([key(&1), Event.on_click({:note, &1})], [])))
