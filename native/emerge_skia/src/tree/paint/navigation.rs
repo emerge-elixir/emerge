@@ -47,6 +47,7 @@ struct Order {
 #[derive(Clone)]
 pub(crate) struct Navigation {
     order: Arc<Order>,
+    lines: Option<Arc<editor_line::Lines>>,
     // Same ordinals as order.ports; no lookup or pose copying to refresh these.
     views: Arc<Views>,
 }
@@ -64,6 +65,9 @@ impl Navigation {
             p,
             ScrollHit::unprojected(key, p.id, self.views.0[i], p.frame),
         ))
+    }
+    pub fn pick(&self, key: Attachment, x: f64, word: bool, extend: bool) -> Option<editor::Pick> {
+        self.lines.as_ref()?.pick(key, x as f32, word, extend)
     }
     pub fn editor(&self, key: Attachment) -> Option<&Arc<editor::Endpoint>> {
         let i = self.order.by_key.get(&key)?;
@@ -215,15 +219,23 @@ impl buffers::Packed<1> for Views {
 }
 pub(super) struct Bank {
     order: Buffers<Order, 3>,
+    lines: Option<editor_line::Bank>,
     views: Buffers<Views, 1>,
 }
 impl Bank {
     pub fn available(&self, l: &Layers) -> bool {
-        (!l.navigation_changed || self.order.available())
+        (!(l.editor_lines_changed || l.navigation_changed)
+            || self.lines.as_ref().is_none_or(|b| b.available()))
+            && (!l.navigation_changed || self.order.available())
             && (!(l.navigation_changed || l.focus_ports_changed) || self.views.available())
     }
     pub fn prepare(&mut self, e: &Elements, l: &mut Layers, root: Key) {
         debug_assert!(self.available(l));
+        if (std::mem::take(&mut l.editor_lines_changed) || l.navigation_changed)
+            && let Some(lines) = &mut self.lines
+        {
+            lines.publish(e, l);
+        }
         if l.navigation_changed {
             self.order
                 .build
@@ -246,6 +258,7 @@ impl Bank {
     pub fn snapshot(&self) -> Navigation {
         Navigation {
             order: self.order.current().clone(),
+            lines: self.lines.as_ref().map(|b| b.current().clone()),
             views: self.views.current().clone(),
         }
     }
@@ -253,11 +266,9 @@ impl Bank {
 impl Output {
     pub(in crate::tree) fn reserve_editor_stops(&mut self, n: usize) -> Result<(), String> {
         if n > 0 {
-            self.navigation
-                .as_mut()
-                .expect("editor focus stops")
-                .order
-                .reserve([0, 0, n], Budget(0))?;
+            let bank = self.navigation.as_mut().expect("editor focus stops");
+            bank.order.reserve([0, 0, n], Budget(0))?;
+            bank.lines = Some(editor_line::Bank::new(self.hits.readers(), n)?);
         }
         Ok(())
     }
@@ -270,6 +281,7 @@ impl Output {
         if stops > 0 {
             let bank = self.navigation.get_or_insert_with(|| Bank {
                 order: Buffers::new(self.hits.readers()),
+                lines: None,
                 views: Buffers::new(self.hits.readers()),
             });
             bank.order.reserve([stops, ports, 0], b)?;

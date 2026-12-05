@@ -15,6 +15,7 @@ pub(super) enum Source {
 #[derive(Clone, Copy)]
 enum Mode {
     Pending,
+    Editor,
     Scroll,
     Drag,
     Swipe(usize),
@@ -71,6 +72,11 @@ fn direction([dx, dy]: [f32; 2]) -> Option<usize> {
     }
 }
 impl Gesture {
+    pub(super) fn editing(&self) -> Option<Attachment> {
+        self.listener
+            .filter(|_| matches!(self.mode, Mode::Editor))
+            .map(|l| l.key)
+    }
     pub(super) fn interrupt_velocity(&mut self) {
         self.velocity = Velocity::new(Instant::now(), self.last);
     }
@@ -84,6 +90,7 @@ impl Gesture {
             .captured(old.key, at[0], at[1])
             .filter(|h| match self.mode {
                 Mode::Drag => h.actions.drag(),
+                Mode::Editor => h.actions.has(Actions::EDITOR),
                 Mode::Swipe(_) => h.actions.swipes(),
                 _ => h.actions == old.actions,
             })
@@ -95,7 +102,7 @@ impl Gesture {
                 (!self.port || driver.has_capture())
                     && (self.listener.is_none() || self.target(s, self.last).is_some())
             }
-            Mode::Swipe(_) | Mode::Drag => self.target(s, self.last).is_some(),
+            Mode::Swipe(_) | Mode::Drag | Mode::Editor => self.target(s, self.last).is_some(),
             Mode::Suppressed => true,
         }
     }
@@ -162,6 +169,13 @@ impl Dispatcher {
             }
             let mode = if chrome {
                 Mode::Scroll
+            } else if source == Source::Mouse
+                && let Some(t) = listener.filter(|t| t.actions.has(Actions::EDITOR))
+            {
+                self.scroll.cancel();
+                let word = self.clicks.press(t.key, (x, y), now);
+                self.pick_text(s, t, word, cx.mods & input::MOD_SHIFT != 0, cx);
+                Mode::Editor
             } else if let Some(t) = listener.filter(|t| t.actions.drag()) {
                 self.scroll.stop_elastic(cx.owner, None);
                 self.scroll.cancel();
@@ -193,7 +207,11 @@ impl Dispatcher {
         // A contact up may carry its last displacement without a separate move.
         // Never synthesize a drag :move or a hover from that release.
         if at != g.last
-            && (phase == Move || phase == Up && (source != Source::Mouse || self.scroll.panning()))
+            && (phase == Move
+                || phase == Up
+                    && (source != Source::Mouse
+                        || self.scroll.panning()
+                        || matches!(g.mode, Mode::Editor)))
         {
             match g.mode {
                 Mode::Pending | Mode::Scroll => {
@@ -221,6 +239,14 @@ impl Dispatcher {
                             };
                             self.scroll.cancel();
                         }
+                    }
+                }
+                Mode::Editor => {
+                    if let Some(t) = g.target(s, at)
+                        && !self.clicks.preserve_word(t.key, (x, y))
+                    {
+                        self.pick_text(s, t, false, true, cx);
+                        g.tap = false;
                     }
                 }
                 Mode::Drag if phase == Move => {
@@ -268,12 +294,15 @@ impl Dispatcher {
                     );
                 }
             }
-            Mode::Pending => {
+            Mode::Pending | Mode::Editor => {
                 self.scroll.cancel();
                 if g.tap
                     && let Some((a, b)) = g.listener.zip(s.hits.listener_at(s.viewport, x, y))
                     && a.key == b.key
                 {
+                    if source != Source::Mouse && b.actions.has(Actions::EDITOR) {
+                        self.pick_text(s, b, false, false, cx);
+                    }
                     if b.actions.has(Actions::CLICK) {
                         cx.payload(b.id, input::click(), Position::from(b.local));
                     }

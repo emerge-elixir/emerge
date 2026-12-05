@@ -4,7 +4,9 @@ The registry and event actor below describe the reference renderer. For retained
 
 ## Retained single-line input
 
-On binary headless and retained Wayland, a pointer press or Tab can focus an `Input.text/2` field with no listener. Injecting `{:text_commit, {"b", []}}` into a focused field containing `"a"` appends at its end, updates its glyphs and caret, and delivers `{:edited, "ab"}` if it declares `Event.on_change(:edited)`. A matching controller echo is not another edit. Keyboard-generated text on Wayland, positional caret movement, selection and composition are separate steps. See [the scope, limits and tests](../../plans/input-parity.md#step-1-single-line-controlled-edit).
+On binary headless and retained Wayland, a pointer press or Tab can focus an `Input.text/2` field with no listener. A text commit replaces the selection or inserts at the caret. For example, `{:text_commit, {"b", []}}` at the end of `"a"` paints `ab` and delivers `{:edited, "ab"}` if the field declares `Event.on_change(:edited)`. A matching controller echo is not another edit.
+
+Click or drag to select using the installed glyph positions; Shift extends the selection and a double click selects a Unicode word segment. Left/Right and Home/End move by scalar or to the line boundary; Shift extends those moves. Backspace and Delete operate on a selection or one scalar. Ctrl/Meta+A/C/X/V and middle-button primary paste use a clipboard local to this display. Moving or copying a selection sends no `on_change`. A narrow field reveals its steady caret without scrolling an enclosing port. Wayland-generated text, composition and system clipboard integration are still separate work. See [scope, bounds and tests](../../plans/input-parity.md#step-2-single-line-selection-and-editing).
 
 ## Retained scroll dispatch
 

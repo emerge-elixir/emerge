@@ -35,7 +35,7 @@ pub(super) fn glyph_paint<P: Payload>(
     caret: bool,
 ) -> OwnPaint {
     let mut own = OwnPaint::background(node.attrs(), ctx);
-    if let Some(run) = run.filter(|_| ctx.color & 255 != 0) {
+    if let Some(run) = run.filter(|_| caret || ctx.color & 255 != 0) {
         let m = run.metrics;
         let f = ctx.frame;
         let [top, right, _, left] = node

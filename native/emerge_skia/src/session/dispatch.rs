@@ -8,7 +8,10 @@ use crate::{
 };
 use rustler::{Atom, Encoder, Env, Error, LocalPid, NifResult, Term};
 use std::time::Instant;
+mod editing;
 mod gesture;
+mod text_click;
+use crate::tree::editor::Command;
 use gesture::{Gesture, Source};
 
 rustler::atoms! { press, release, pointer_move, pointer_button, pointer_scroll, pointer_enter, focus, blur, change }
@@ -132,6 +135,7 @@ pub(super) struct Dispatcher {
     pub target: Option<LocalPid>,
     gesture: Option<Gesture>,
     focus: Option<Attachment>,
+    clicks: text_click::TextClicks,
     autofocus_mount: u64,
     blurred: bool,
     scroll: super::scroll::Driver,
@@ -152,6 +156,7 @@ pub(super) struct Context<'a, 'env> {
     pub pid: Option<LocalPid>,
     env: Env<'env>,
     epoch: u64,
+    mods: u8,
 }
 impl<'a, 'env> Context<'a, 'env> {
     fn new(
@@ -165,6 +170,7 @@ impl<'a, 'env> Context<'a, 'env> {
             env,
             pid,
             epoch: f.route.epoch,
+            mods: 0,
         }
     }
     fn send(&self, event: impl Encoder) {
@@ -203,6 +209,17 @@ impl Dispatcher {
                 || o.id.generation != f.id.generation
                 || !same_navigation(&o.scene, s)
         });
+        let same_editor = |key: &Attachment| {
+            old.and_then(|o| o.scene.navigation.as_ref()?.editor(*key))
+                .zip(s.navigation.as_ref().and_then(|n| n.editor(*key)))
+                .is_some_and(|(a, b)| std::sync::Arc::ptr_eq(a, b))
+        };
+        self.clicks.retain_mount(same_editor);
+        if let Some(g) = &mut self.gesture
+            && g.editing().is_some_and(|k| !same_editor(&k))
+        {
+            g.suppress();
+        }
         self.scroll.installed(owner, s, changed);
         if let Some(g) = self.gesture.as_mut().filter(|g| !g.valid(s, &self.scroll)) {
             g.suppress();
@@ -245,6 +262,14 @@ impl Dispatcher {
         let old = self.focus;
         self.focus = next.map(|t| t.key);
         if old.is_some_and(editor) || self.focus.is_some_and(editor) {
+            for k in [old, self.focus].into_iter().flatten() {
+                if let Some(field) = nav.and_then(|n| n.editor(k)) {
+                    cx.owner.editors.collapse(k, field);
+                }
+            }
+            if let Some(g) = self.gesture.as_mut().filter(|g| g.editing().is_some()) {
+                g.suppress();
+            }
             cx.owner.editors.focus(self.focus.filter(|&k| editor(k)));
             cx.owner.actor.notify();
         }
@@ -281,6 +306,7 @@ impl Dispatcher {
     }
     pub fn set_target(&mut self, owner: &super::Owner, target: Option<LocalPid>) {
         self.gesture = None;
+        self.clicks.reset();
         if self.focus.take().is_some() {
             owner.editors.focus(None);
             owner.actor.notify();
@@ -307,7 +333,14 @@ impl Dispatcher {
             self.blurred = !focused;
         }
         let Some(f) = frame else { return Ok(()) };
-        let cx = Context::new(owner, env, self.target, f);
+        self.clicks.begin_input(&event);
+        let cx = Context {
+            mods: match &event {
+                InputEvent::CursorButton { mods, .. } => *mods,
+                _ => 0,
+            },
+            ..Context::new(owner, env, self.target, f)
+        };
         let s = &f.scene;
         use input::{InputEvent::*, TouchPhase::*};
         match event {
@@ -351,6 +384,25 @@ impl Dispatcher {
                 );
             }
             CursorButton {
+                button,
+                action: input::ACTION_PRESS,
+                x,
+                y,
+                ..
+            } if button == input::pointer::BUTTON_MIDDLE => {
+                self.interrupt_momentum(owner);
+                if let Some(t) = s
+                    .hits
+                    .listener_at(s.viewport, x, y)
+                    .filter(|t| t.actions.has(Actions::EDITOR))
+                    && let Some(stop) = s.navigation.as_ref().and_then(|n| n.get(t.key))
+                {
+                    self.focus_to(s, Some(stop), &cx);
+                    self.pick_text(s, t, false, false, &cx);
+                    self.edit_command(s, Command::Primary, &cx)?;
+                }
+            }
+            CursorButton {
                 action: input::ACTION_PRESS,
                 ..
             } => self.interrupt_momentum(owner),
@@ -375,23 +427,27 @@ impl Dispatcher {
                 key,
                 action: input::ACTION_PRESS,
                 mods,
-            } if !self.blurred
-                && (mods == 0 || (key == CanonicalKey::Tab && mods == input::MOD_SHIFT)) =>
-            {
+            } if !self.blurred => {
                 let nav = s.navigation.as_ref();
                 let focused = self.focus.and_then(|k| nav?.get(k));
-                if key == CanonicalKey::Tab {
+                if focused.is_some_and(|t| t.actions.has(Actions::EDITOR))
+                    && let Some(command) = Command::key(key, mods)
+                {
+                    self.edit_command(s, command, &cx)?;
+                } else if key == CanonicalKey::Tab && (mods == 0 || mods == input::MOD_SHIFT) {
                     self.focus_to(s, nav.and_then(|n| n.tab(self.focus, mods != 0)), &cx);
-                } else if key == CanonicalKey::Enter
+                } else if mods == 0
+                    && key == CanonicalKey::Enter
                     && let Some(t) = focused.filter(|t| t.actions.has(Actions::PRESS))
                 {
                     cx.bare(t.id, press());
-                } else {
+                } else if mods == 0 {
                     self.scroll.key(s, focused, key, owner.line_pixels, &cx);
                 }
             }
             _ => (),
         }
+        self.clicks.end_input();
         self.scroll.sync_hold(owner, Some(s));
         Ok(())
     }

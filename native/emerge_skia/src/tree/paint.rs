@@ -3,6 +3,8 @@ mod bands;
 mod scrollbars;
 use bands::{Bands, Branch, Groups};
 pub(crate) use scrollbars::ScrollHit;
+mod editor_line;
+pub(super) use editor_line::bank_credit as editor_bank_credit;
 mod navigation;
 use interaction::Actions;
 pub(crate) use navigation::{Navigation, Stop};
@@ -158,6 +160,7 @@ impl Rect {
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(test, derive(Default))]
 pub(crate) struct Attachment(pub(super) Key, pub(super) u64);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum HitKind {
@@ -481,6 +484,17 @@ impl Composition {
 pub(super) fn compose(l: &mut Layers, e: &Elements, k: Key, requested: Outputs) -> Option<Outputs> {
     let ctx = &l.paint[k];
     let run = l.runs.get(k);
+    let editor = e.slots[k].shape == Shape::TextInput;
+    if editor
+        && requested.includes(0)
+        && let Some(field) = e.editors.get(&k)
+        && let Some(line) = editor_line::Line::new(e, l, k, *ctx)
+    {
+        let run = run.unwrap();
+        line.settle(field, run.metrics.left);
+        let basis = Some((run.revision, line.origin - ctx.frame.x, ctx.scale));
+        l.editor_lines_changed |= field.geometry.replace(basis) != basis;
+    }
     let parts = &mut l.parts;
     let row_mode = parts.compact();
     let indexed = l.scroll.facts(e, k, parts);
@@ -511,7 +525,8 @@ pub(super) fn compose(l: &mut Layers, e: &Elements, k: Key, requested: Outputs) 
                 && (run.is_some()
                     || (paint.fill.is_none() && a.background.is_some_and(|v| v & 255 != 0)));
             let image = a.has_art();
-            *changed = next.paint != paint
+            *changed = editor
+                || next.paint != paint
                 || paint.decorated
                 || image
                 || next.art
@@ -1886,7 +1901,7 @@ impl Output {
         let ctx = layers.painted(k);
         let draw = &mut self.draw.build;
         draw.scope = scope;
-        if let Some(glyphs) = layers.parts.at(k).paint_at(layers.projection(k)).text {
+        if let Some(mut glyphs) = layers.parts.at(k).paint_at(layers.projection(k)).text {
             let run = layers.runs[k];
             let start = draw.ids.len();
             for g in layers.text.glyphs.get(&run.span) {
@@ -1894,6 +1909,35 @@ impl Output {
                 draw.positions.push(g.pos);
             }
             let brush = self.index.brush(draw, e, ctx, ctx.frame);
+            let line = if e.slots[k].shape == Shape::TextInput {
+                editor_line::Line::new(e, layers, k, ctx)
+            } else {
+                None
+            };
+            let clip = if let Some(line) = &line {
+                glyphs.pos[0] = line.origin;
+                let clip = line.inner.intersection(ctx.clip).unwrap_or_default();
+                glyphs.clip = Some(clip);
+                if glyphs.rules & CARET != 0
+                    && let Some(selection) = e.editors.get(&k).map(|v| v.selection)
+                    && selection.anchor != selection.cursor
+                {
+                    let x = line.edge(selection.anchor);
+                    let y = line.edge(selection.cursor);
+                    let rect = Rect {
+                        x: x.min(y),
+                        y: glyphs.pos[1] - run.metrics.ascent,
+                        width: (x - y).abs(),
+                        height: run.metrics.height,
+                    };
+                    if let Some(rect) = rect.intersection(clip) {
+                        draw.push(Command::LocalRule(rect, Brush::Solid(0x4A90E266), clip));
+                    }
+                }
+                Some(clip)
+            } else {
+                ctx.frame.intersection(ctx.clip)
+            };
             let snap_owner = self.packing_local && !layers.paint[k].transformed;
             // A fractional placement can make the rounded owner clip cut
             // ink that fitted at the origin. Decide in the installed plane.
@@ -1906,11 +1950,7 @@ impl Output {
                 snap_owner,
                 pos: glyphs.pos,
                 color: brush,
-                clip: if snap_owner {
-                    ctx.frame.intersection(ctx.clip)
-                } else {
-                    glyphs.clip
-                },
+                clip: if snap_owner { clip } else { glyphs.clip },
                 bounds: if snap_owner {
                     ink
                 } else {
@@ -1920,23 +1960,25 @@ impl Output {
                 size: run.metrics.size,
                 range: start..draw.ids.len(),
             });
-            if glyphs.rules & CARET != 0 {
+            if glyphs.rules & CARET != 0
+                && let Some(line) = &line
+            {
                 let m = run.metrics;
-                let w = ctx.scale.max(1.).min(ctx.frame.width);
+                let w = line.caret_width;
                 let rect = Rect {
-                    x: (glyphs.pos[0] - m.left + m.width).min(ctx.frame.x + ctx.frame.width - w),
+                    x: line.edge(e.editors[&k].selection.cursor),
                     y: glyphs.pos[1] - m.ascent,
                     width: w,
                     height: m.height,
                 };
-                if let Some(clip) = ctx.frame.intersection(ctx.clip)
+                if let Some(clip) = clip
                     && let Some(rect) = rect.intersection(clip)
                 {
                     draw.push(Command::LocalRule(rect, brush, clip));
                 }
             }
             if ctx.rules != 0 {
-                let clip = ctx.frame.intersection(ctx.clip).unwrap_or_default();
+                let clip = clip.unwrap_or_default();
                 // A fractional placement changes which device pixels the owner
                 // clip rounds to. A reusable local cannot snap it at the origin.
                 draw.rules(

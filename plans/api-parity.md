@@ -54,11 +54,11 @@ The [reference comparisons](image-sizing-and-codecs.md#red-controls-before-imple
 - **Scrolling (`Scroll`):** `scrollbar_x/0`, `scrollbar_y/0`, fraction or keyed `scroll_x/1` / `scroll_y/1`, wheel, pointer pan, track and thumb input. `Event.on_scroll/1` routes native progress independently of raw input. [Echoes, resize, nested regions and held frames](scrolling.md#verification).
 - **Keyboard and gestures:** [Tab/Shift+Tab, one-time mount focus, arrows, paging and endpoints](other-scroll-inputs.md) use installed controls and their scroll ancestry. `on_focus`, `on_blur` and `on_press` deliver payload-free messages. Enter activates a focused press handler. `on_click`, `on_drag` and four directional swipes deliver local positions; a captured pan cannot click. `Input.button/2` builds an El, not a separate element type.
 
-- **Single-line input:** [Step 1](input-parity.md#step-1-single-line-controlled-edit) mounts `Input.text/2`, paints an end caret on focus, inserts a text commit and reconciles the binary `on_change` echo. This is not yet a keyboard/IME text source on Wayland.
+- **Single-line input:** [Step 1](input-parity.md#step-1-single-line-controlled-edit) mounts `Input.text/2`, inserts a text commit and reconciles the binary `on_change` echo. [Step 2](input-parity.md#step-2-single-line-selection-and-editing) adds scalar caret movement, pointer selection, horizontal reveal, deletion and display-local clipboard commands. This is not yet a keyboard/IME text source on Wayland.
 
 #### Remaining
 
-[Input control parity roadmap](input-parity.md): next is single-line caret movement, selection and editing commands. Later steps cover multiline, slider, related listeners and interactive states; they are not parallel active ports.
+[Input control parity roadmap](input-parity.md): next is focused key bindings and button activation. Later steps cover multiline, slider, related listeners and interactive states; they are not parallel active ports.
 
 - **Text inputs (`Input.text/2`, `Input.multiline/2`):** Single-line positional editing, selection and clipboard, native Wayland text/IME, and multiline geometry and editing.
 - **Sliders (`Input.slider/2`, `Input.Slider.config/0,1`):** Controlled range, value and step; track, filled track and thumb; delivery of value changes.

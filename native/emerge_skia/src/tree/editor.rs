@@ -11,29 +11,45 @@ use std::{
 // The value must still be echoable through the existing u16 UTF-8 wire field.
 // Fund both glyph generations and the output banks for worst-case ASCII.
 pub(super) const LIMIT: usize = u16::MAX as usize;
+mod commands;
 mod receipts;
-const ENDPOINT_CHARGE: usize = 2 * (LIMIT + 1) + 1024;
+mod selection;
+pub(crate) use commands::Command;
+pub(super) use commands::Shelf;
+pub(crate) use selection::Pick;
+use selection::Selection;
+const ENDPOINT_CHARGE: usize = 3 * (LIMIT + 1) + 1024;
 pub(super) const RESIDENT: usize = ENDPOINT_CHARGE + receipts::CHARGE;
 type Link = Option<(Attachment, Arc<Endpoint>)>;
 struct Prediction {
     value: String,
     sequence: u64,
+    selection: Selection,
+    scalars: usize,
+    revision: u64,
+    scratch: String,
     queued: bool,
     next: Link,
 }
 pub(crate) struct Endpoint {
     history: Option<Arc<receipts::History>>,
     state: Mutex<Prediction>,
+    shelf: Shelf,
     _grant: storage::Grant,
 }
 pub(super) struct Mounted {
     pub input: Arc<Endpoint>,
     pub value: String,
+    pub selection: Selection,
+    pub reveal: std::cell::Cell<f32>,
+    pub geometry: std::cell::Cell<Option<(u64, f32, f32)>>,
+    revision: u64,
 }
 impl Mounted {
     pub fn prepare(
         value: &str,
         fresh: bool,
+        shelf: &Shelf,
         allowance: &mut storage::Allowance,
     ) -> Result<Self, String> {
         let grant = allowance.reserve(ENDPOINT_CHARGE)?;
@@ -47,14 +63,24 @@ impl Mounted {
             b.push_str(value);
             b
         };
+        let selection = Selection::at(value.chars().count());
         Ok(Self {
+            selection,
+            reveal: Default::default(),
+            geometry: Default::default(),
+            revision: 0,
             value: buffer(),
             input: Arc::new(Endpoint {
                 _grant: grant,
+                shelf: shelf.clone(),
                 history,
                 state: Mutex::new(Prediction {
                     value: buffer(),
                     sequence: 0,
+                    scalars: selection.cursor,
+                    revision: 0,
+                    selection,
+                    scratch: String::with_capacity(LIMIT),
                     queued: false,
                     next: None,
                 }),
@@ -66,10 +92,101 @@ impl Mounted {
         if history.consume(&self.value, now) {
             return false;
         }
-        Arc::get_mut(&mut self.input)
-            .expect("uninstalled replacement")
-            .history = Some(history.clone());
+        let old_sel = old.input.state.lock().unwrap().selection;
+        let len = self.selection.cursor;
+        self.selection = Selection {
+            cursor: old_sel.cursor.min(len),
+            anchor: old_sel.anchor.min(len),
+        };
+        let input = Arc::get_mut(&mut self.input).expect("uninstalled replacement");
+        input.history = Some(history.clone());
+        input.state.get_mut().unwrap().selection = self.selection;
         true
+    }
+}
+pub(crate) struct Note<'a, F> {
+    pub field: &'a Arc<Endpoint>,
+    pub now: Instant,
+    pub emit: bool,
+    pub send: F,
+}
+impl Prediction {
+    fn splice(
+        &mut self,
+        r: std::ops::Range<usize>,
+        text: &str,
+        note: Note<'_, impl FnOnce(&str)>,
+    ) -> Result<bool, &'static str> {
+        let chars = || {
+            text.chars().filter_map(|ch| match ch {
+                '\r' | '\n' | '\t' => Some(' '),
+                _ if ch.is_control() => None,
+                _ => Some(ch),
+            })
+        };
+        let at_end = r.start == self.scalars;
+        let end = self.value.len();
+        let bytes = if at_end {
+            end..end
+        } else {
+            selection::bytes(&self.value, r.clone())
+        };
+        let (added, add) = chars().fold((0, 0), |(n, b), c| (n + 1, b + c.len_utf8()));
+        if self.value.len() - bytes.len() + add > LIMIT {
+            return Err("single-line value exceeds 65535 UTF-8 bytes");
+        }
+        if add == 0 && bytes.is_empty() {
+            return Ok(false);
+        }
+        let rev = self
+            .revision
+            .checked_add(1)
+            .ok_or("editor revision exhausted")?;
+        if at_end {
+            self.value.extend(chars());
+            if note.emit {
+                match note.field.history.as_ref().unwrap().record(
+                    self.sequence,
+                    &self.value,
+                    note.now,
+                ) {
+                    Ok(seq) => self.sequence = seq,
+                    Err(why) => {
+                        self.value.truncate(end);
+                        return Err(why);
+                    }
+                }
+                (note.send)(&self.value);
+            }
+            self.scalars += added;
+            self.selection = Selection::at(self.scalars);
+            self.revision = rev;
+            return Ok(true);
+        }
+        self.scratch.clear();
+        self.scratch.push_str(&self.value[..bytes.start]);
+        self.scratch.extend(chars());
+        self.scratch.push_str(&self.value[bytes.end..]);
+        if self.scratch == self.value {
+            return Ok(false);
+        }
+        self.sequence = if note.emit {
+            note.field
+                .history
+                .as_ref()
+                .unwrap()
+                .record(0, &self.scratch, note.now)?
+        } else {
+            0
+        };
+        std::mem::swap(&mut self.scratch, &mut self.value);
+        self.scalars = self.scalars - r.len() + added;
+        self.revision = rev;
+        self.selection = Selection::at(r.start + added);
+        if note.emit {
+            (note.send)(&self.value)
+        }
+        Ok(true)
     }
 }
 #[derive(Default)]
@@ -92,37 +209,65 @@ impl Inbox {
         emit: bool,
         send: impl FnOnce(&str),
     ) -> Result<bool, &'static str> {
-        let chars = || {
-            text.chars().filter_map(|ch| match ch {
-                '\r' | '\n' | '\t' => Some(' '),
-                _ if ch.is_control() => None,
-                _ => Some(ch),
-            })
-        };
-        let bytes = chars().map(char::len_utf8).sum::<usize>();
-        let mut p = field.state.lock().unwrap();
-        if bytes == 0 {
-            return Ok(false);
-        }
-        if bytes > LIMIT - p.value.len() {
-            return Err("single-line value exceeds 65535 UTF-8 bytes");
-        }
-        let old = p.value.len();
-        p.value.extend(chars());
-        if emit {
-            match field
-                .history
-                .as_ref()
-                .expect("installed history")
-                .record(p.sequence, &p.value, now)
+        self.update(key, field, |p| {
+            if text.is_empty()
+                || text
+                    .chars()
+                    .all(|c| c.is_control() && !matches!(c, '\t' | '\r' | '\n'))
             {
-                Ok(sequence) => p.sequence = sequence,
-                Err(why) => {
-                    p.value.truncate(old);
-                    return Err(why);
-                }
+                return Ok(false);
             }
-            send(&p.value);
+            p.splice(
+                p.selection.range(),
+                text,
+                Note {
+                    field,
+                    now,
+                    emit,
+                    send,
+                },
+            )
+        })
+    }
+    pub fn collapse(&self, key: Attachment, field: &Arc<Endpoint>) {
+        self.update(key, field, |p| {
+            let old = p.selection;
+            p.selection = Selection::at(old.cursor);
+            Ok(p.selection != old)
+        })
+        .expect("infallible selection");
+    }
+    pub fn pick(&self, key: Attachment, field: &Arc<Endpoint>, pick: Pick) -> bool {
+        self.update(key, field, |p| {
+            let old = p.selection;
+            p.selection.pick(&p.value, p.scalars, pick);
+            if old != p.selection {
+                field.shelf.write().primary(p);
+            }
+            Ok(old != p.selection)
+        })
+        .expect("infallible selection")
+    }
+    pub fn command(
+        &self,
+        key: Attachment,
+        cmd: Command,
+        note: Note<'_, impl FnOnce(&str)>,
+    ) -> Result<bool, &'static str> {
+        let field = note.field;
+        self.update(key, field, |p| {
+            p.command(cmd, &mut field.shelf.write(), note)
+        })
+    }
+    fn update(
+        &self,
+        key: Attachment,
+        field: &Arc<Endpoint>,
+        f: impl FnOnce(&mut Prediction) -> Result<bool, &'static str>,
+    ) -> Result<bool, &'static str> {
+        let mut p = field.state.lock().unwrap();
+        if !f(&mut p)? {
+            return Ok(false);
         }
         drop(p);
         // Only the display produces; hold the list lock only to link an
@@ -144,13 +289,28 @@ impl Inbox {
             head = p.next.take();
             if let Some(v) = t.elements.editors.get_mut(&key.0)
                 && Arc::ptr_eq(&v.input, &field)
-                && v.value != p.value
             {
-                v.value.clear();
-                v.value.push_str(&p.value);
+                let moved = v.selection != p.selection;
+                v.selection = p.selection;
+                let edited = v.revision != p.revision;
+                if edited {
+                    v.revision = p.revision;
+                    v.value.clear();
+                    v.value.push_str(&p.value);
+                }
                 drop(p);
-                t.layers.text_changed(key.0, &t.elements);
-                changed = true;
+                if edited {
+                    t.layers.text_changed(key.0, &t.elements);
+                    changed = true;
+                }
+                if moved {
+                    t.layers.invalidate_composition(
+                        key.0,
+                        t.elements.depth(key.0),
+                        paint::Outputs::Draw,
+                    );
+                    changed = true;
+                }
             }
         }
         if let Some(next) = focus
@@ -174,9 +334,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn genuine_replacement_clamps_both_predicted_ends_but_an_echo_keeps_them() {
+        let mut a = storage::Quota::detached_inline().allowance();
+        let shelf = Shelf::new(&mut a).unwrap();
+        let old = Mounted::prepare("Aé🙂 B", true, &shelf, &mut a).unwrap();
+        let key = Attachment(Key::default(), 0);
+        let i = Inbox::default();
+        let now = Instant::now();
+        assert!(i.append(key, &old.input, "!", now, true, |_| {}).unwrap());
+        i.pick(key, &old.input, Pick::Caret(2, false));
+        i.pick(key, &old.input, Pick::Caret(5, true));
+        let mut echo = Mounted::prepare("Aé🙂 B!", false, &shelf, &mut a).unwrap();
+        assert!(!echo.replaces(&old, now));
+        let mut reset = Mounted::prepare("xyz", false, &shelf, &mut a).unwrap();
+        assert!(reset.replaces(&old, now));
+        assert_eq!(
+            reset.selection,
+            Selection {
+                anchor: 2,
+                cursor: 3
+            }
+        );
+        assert!(
+            i.append(key, &reset.input, "?", now, true, |s| assert_eq!(s, "xy?"))
+                .unwrap()
+        );
+    }
+
+    #[test]
     fn full_field_rejects_the_whole_commit_and_only_live_sent_prefixes_are_echoes() {
         let mut allowance = storage::Quota::detached_inline().allowance();
-        let field = Mounted::prepare(&"a".repeat(LIMIT - 3), true, &mut allowance).unwrap();
+        let shelf = Shelf::new(&mut allowance).unwrap();
+        let field = Mounted::prepare(&"a".repeat(LIMIT - 3), true, &shelf, &mut allowance).unwrap();
         let key = Attachment(Key::default(), 0);
         let now = Instant::now();
         let inbox = Inbox::default();

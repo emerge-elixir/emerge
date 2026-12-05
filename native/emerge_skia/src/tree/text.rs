@@ -195,6 +195,14 @@ pub(super) struct TextStore {
     pub shapes: usize,
 }
 impl TextStore {
+    pub fn end_advance(&self, run: &Run) -> f32 {
+        self.glyphs.get(&run.span).last().map_or(0., |g| {
+            let s = self
+                .strikes
+                .get(StrikeKey::new(run.metrics.face, run.metrics.size));
+            g.pos.x + s.widths[g.id as usize] * s.scale
+        })
+    }
     pub fn ensure(&mut self, peak: usize, blocks: usize, b: Budget) -> Result<(), String> {
         let n = blocks + 1;
         if self.values.capacity() < n {

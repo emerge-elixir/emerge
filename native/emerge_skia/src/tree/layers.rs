@@ -240,6 +240,7 @@ pub(super) struct Layers {
     local_frames: SecondaryMap<Key, Rect>,
     pub(super) scroll: scroll::Ports,
     pub(super) navigation_changed: bool,
+    pub(super) editor_lines_changed: bool,
     pub(super) focus_ports_changed: bool,
     pub(super) intrinsic: intrinsic::Intrinsic,
     // Glyph changes and intrinsic size changes have different readers.

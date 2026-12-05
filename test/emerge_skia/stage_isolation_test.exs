@@ -94,6 +94,20 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
         do:
           Input.text([key(:query), width(fill()), height(fill()), Event.on_change(route)], value)
 
+      def render(%{pose: {:edit_geometry, size, route}}),
+        do:
+          Input.text(
+            [
+              key(:query),
+              width(fill()),
+              height(fill()),
+              Font.family(:monospace),
+              Font.size(size),
+              Event.on_change(route)
+            ],
+            "abcd"
+          )
+
       def render(%{pose: :fling}),
         do:
           el(
@@ -248,6 +262,23 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
       stage(:installed, 4)
       assert :ok = EmergeSkia.send_input(r, {:text_commit, {"!", []}})
       assert_receive {:routed, {:new, "Z!"}}
+      refute_received {:routed, _}
+    end
+
+    test "pointer picks use the installed editor's pen positions and route", %{v: v, r: r} do
+      send(v, {:pose, {:edit_geometry, 10, :old}})
+      stage(:installed, 3)
+      gate(r, :opportunity, true)
+      send(v, {:pose, {:edit_geometry, 30, :new}})
+      stage(:ready, 4)
+      click_point(r, {18.0, 5.0})
+      assert :ok = EmergeSkia.send_input(r, {:text_commit, {"!", []}})
+      assert_receive {:routed, {:old, "abc!d"}}
+      gate(r, :opportunity, false)
+      stage(:installed, 4)
+      click_point(r, {18.0, 5.0})
+      assert :ok = EmergeSkia.send_input(r, {:text_commit, {"?", []}})
+      assert_receive {:routed, {:new, "a?bc!d"}}
       refute_received {:routed, _}
     end
 

@@ -111,7 +111,7 @@ impl Capacity {
                 paint::extra_clip_masks(t.clip_nearby, t.scrolls),
                 t.scrolls,
                 tree.stops.total() as usize,
-                t.materials + t.editors
+                t.materials + 2 * t.editors
                     + 4 * t.scrolls
                     + tree.extra_commands()?
                     + t.images
@@ -219,7 +219,7 @@ impl Capacity {
             0,
             0,
             0,    // local scratch, frozen payload and ordinal nodes are charged below
-            2048, // editor map and installed navigation handles; buffers have their own grant
+            2048, // editor map and installed navigation handles
         ];
         let legacy = std::iter::once(keys)
             .chain(self.dimensions)
@@ -324,6 +324,12 @@ impl Capacity {
         } else {
             legacy
         };
+        let charge = charge
+            .checked_add(
+                usize::try_from(paint::editor_bank_credit(editors, SESSION_READERS))
+                    .map_err(|_| storage::LIMIT)?,
+            )
+            .ok_or(storage::LIMIT)?;
         #[cfg(any(test, feature = "bench-diagnostics"))]
         if std::env::var_os("ROWS_BASE_PRICE").is_some() {
             let stores = base_room.price::<false>();
@@ -373,6 +379,7 @@ pub(crate) struct Publication {
     strikes: Arc<text::Strikes>,
 }
 pub(crate) struct Publisher {
+    shelf: Option<editor::Shelf>,
     elements: Elements,
     root: Option<Key>,
     batch: Batch,
@@ -386,6 +393,7 @@ pub(crate) struct Publisher {
 /// Work supplied by the provisioner. Only the NIF writes the draft directory.
 /// Its base stays pinned so removing an entry cannot reclaim a subtree here.
 pub(crate) struct Draft {
+    shelf: Option<editor::Shelf>,
     publication: Option<Publication>,
     withdrawals: SmallVec<[Arc<Block>; 4]>,
     _withdrawals: storage::Grant,
@@ -442,6 +450,7 @@ impl Publisher {
         batch.live = true;
         Self {
             storage,
+            shelf: None,
             elements: Elements {
                 attrs: declaration::Attributes::versioned(),
                 ..Default::default()
@@ -595,10 +604,16 @@ impl Publisher {
             size_of::<Order>() + 64 + size_of_val(edges.keys) + edges.tags.len()
         };
         let touched = b.entries.len() + b.changed_inputs().count();
+        let shelf = match &self.shelf {
+            Some(s) => Some(s.clone()),
+            None if t.editors != 0 => Some(editor::Shelf::new(&mut rows.document)?),
+            None => None,
+        };
         let resident_limit = self
             .storage
             .document
             .single_limit()
+            .saturating_sub(usize::from(shelf.is_some()) * editor::Shelf::CHARGE)
             .checked_sub(
                 t.editors
                     .checked_mul(editor::RESIDENT)
@@ -672,8 +687,13 @@ impl Publisher {
                     ))
                 })
                 .map(|(id, fresh, value)| {
-                    editor::Mounted::prepare(value, fresh, &mut rows.document)
-                        .map(|field| (id, field))
+                    editor::Mounted::prepare(
+                        value,
+                        fresh,
+                        shelf.as_ref().unwrap(),
+                        &mut rows.document,
+                    )
+                    .map(|field| (id, field))
                 })
                 .collect::<Result<Vec<_>>>()?
         };
@@ -881,6 +901,7 @@ impl Publisher {
         }
         let pages = std::mem::take(&mut self.pages);
         Ok(Draft {
+            shelf,
             publication,
             withdrawals,
             _withdrawals: withdrawal_grant,
@@ -938,6 +959,7 @@ impl Publisher {
         e.attrs.version = Some(d.version);
         self.root = d.root;
         self.totals = d.totals;
+        self.shelf = d.shelf;
         self.strikes = d.strikes;
         if let Some(g) = d.growth {
             self.capacity = g;

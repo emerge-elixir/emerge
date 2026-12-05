@@ -2260,3 +2260,41 @@ fn fitting_wire(c: Counter) {
         "alloc/realloc/free: Rust control {control:?}; Skia control {skia:?}; initial reservation {initial:?}; one-over text growth {growth:?}; one-over topology growth {topology_growth:?}; cold and fitting intervals (including topology) [0, 0, 0]"
     );
 }
+
+#[test]
+fn fitting_editor_selection_and_five_installed_lines_use_no_heap() {
+    heap_test(|counter| {
+        let full = upload(&[node(
+            1,
+            10,
+            block(&[px(1, 120.), px(2, 32.), vec![21, 0, 1, b'a']]),
+            &[],
+        )]);
+        let mut t = Tree::for_session(0);
+        Publisher::new(0).apply(&full, 1.).unwrap().install(&mut t);
+        let k = t.root.unwrap();
+        let key = Attachment(k, t.elements.slots[k].attachment);
+        let field = t.elements.editors[&k].input.clone();
+        let inbox = editor::Inbox::default();
+        inbox.focus(Some(key));
+        assert!(inbox.collect(&mut t));
+        let frame = |t: &mut Tree| {
+            t.refresh(120., 32., 1.).unwrap();
+            t.seal().unwrap()
+        };
+        let first = frame(&mut t);
+        let now = std::time::Instant::now();
+        counter.zero("five distinct line readers and selection/replacement",||{
+            let frames=["b","x","猫","z"].map(|s|{assert!(inbox.append(key,&field,s,now,true,|_|()).unwrap());assert!(inbox.collect(&mut t));frame(&mut t)});
+            for (i,s) in std::iter::once(&first).chain(&frames).enumerate(){
+                assert!(matches!(s.navigation.as_ref().unwrap().pick(key,100.,false,false),Some(editor::Pick::Caret(n,false)) if n==i+1));
+            }
+            drop(frames);
+            let shapes=t.layers.text.shapes;
+            assert!(inbox.pick(key,&field,editor::Pick::Word(0)));assert!(inbox.collect(&mut t));let selection=frame(&mut t);
+            assert_eq!(t.layers.text.shapes,shapes);
+            for cmd in [editor::Command::Copy,editor::Command::Cut,editor::Command::Paste]{inbox.command(key,cmd,editor::Note{field:&field,now,emit:true,send:|_:&str|()}).unwrap();}
+            assert!(inbox.collect(&mut t));drop((frame(&mut t),selection));
+        });
+    });
+}

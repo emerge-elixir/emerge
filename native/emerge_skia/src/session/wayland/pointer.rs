@@ -313,16 +313,22 @@ impl PointerHandler for WindowApp {
                     time,
                     ..
                 } => {
+                    // Keep a protocol time base across consecutive presses as well
+                    // as within a pan. Batched dispatch is not a double click clock.
                     let (action, at) = if matches!(e.kind, PointerEventKind::Press { .. }) {
-                        let clock = ContactClock::new(time);
+                        let clock = self.pointer_clock.map_or_else(
+                            || ContactClock::new(time),
+                            |old| ContactClock {
+                                down_ms: time,
+                                down_at: old.at(time),
+                            },
+                        );
                         self.pointer_clock = Some(clock);
                         (input::ACTION_PRESS, clock.down_at)
                     } else {
                         (
                             input::ACTION_RELEASE,
-                            self.pointer_clock
-                                .take()
-                                .map_or_else(Instant::now, |c| c.at(time)),
+                            self.pointer_clock.map_or_else(Instant::now, |c| c.at(time)),
                         )
                     };
                     self.input_at(
@@ -335,6 +341,20 @@ impl PointerHandler for WindowApp {
                         },
                         at,
                     );
+                }
+                PointerEventKind::Press { button: 0x112, .. }
+                | PointerEventKind::Release { button: 0x112, .. } => {
+                    self.input(CursorButton {
+                        button: input::pointer::BUTTON_MIDDLE.into(),
+                        action: if matches!(e.kind, PointerEventKind::Press { .. }) {
+                            input::ACTION_PRESS
+                        } else {
+                            input::ACTION_RELEASE
+                        },
+                        mods: self.mods,
+                        x,
+                        y,
+                    });
                 }
                 PointerEventKind::Press { .. } => {
                     self.display.input.interrupt_momentum(&self.owner)
