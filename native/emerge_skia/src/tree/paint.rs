@@ -7,6 +7,7 @@ mod editor_line;
 pub(super) use editor_line::bank_credit as editor_bank_credit;
 mod navigation;
 use interaction::Actions;
+pub(super) use navigation::bound_stop_credit;
 pub(crate) use navigation::{Navigation, Stop};
 mod buffers;
 mod pages;

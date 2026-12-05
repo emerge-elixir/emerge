@@ -8,6 +8,12 @@ On binary headless and retained Wayland, a pointer press or Tab can focus an `In
 
 Click or drag to select using the installed glyph positions; Shift extends the selection and a double click selects a Unicode word segment. Left/Right and Home/End move by scalar or to the line boundary; Shift extends those moves. Backspace and Delete operate on a selection or one scalar. Ctrl/Meta+A/C/X/V and middle-button primary paste use a clipboard local to this display. Moving or copying a selection sends no `on_change`. A narrow field reveals its steady caret without scrolling an enclosing port. Wayland-generated text, composition and system clipboard integration are still separate work. See [scope, bounds and tests](../../plans/input-parity.md#step-2-single-line-selection-and-editing).
 
+## Retained focused keys
+
+A key binding makes its element focusable. The installed frame supplies both the matcher table and the route epoch. `:exact` requires the same modifier set; `:all` permits extras. On a matching release, `:key_up` is delivered before a completed `:key_press`. A repeat is another down, not another completed press. Changing focus or removing the matched binding cancels completion. The native route string selects a registry entry; it is not an application payload.
+
+A matching editor down intercepts its default command. A separate injected text commit is suppressed only if it corresponds to the intercepted key and modifiers. Plain Tab/Shift+Tab keep their traversal semantics. See [precedence, repeat and install-race tests](../../plans/input-parity.md#step-3-focused-keys-and-button-activation).
+
 ## Retained scroll dispatch
 
 On binary headless and Wayland, each installed frame carries its scroll regions, the links to their enclosing scrollports, the inverse transforms and the callback route. A wheel component bubbles from the winning region to the first enclosing port that can move in that direction; it does not fall through to a covered sibling. A track press centers the thumb. A thumb drag preserves the grab point; a content drag selects a port after 8 device pixels of motion. A captured scroll consumes the click. A new installation rechecks capture and thumb hover, even with a stationary pointer.

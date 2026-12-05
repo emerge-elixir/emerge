@@ -119,30 +119,7 @@ fn non_keypad_canonical_key(keysym: Keysym) -> Option<CanonicalKey> {
 
     let ch = keysym.key_char().filter(|ch| !ch.is_control())?;
 
-    match ch {
-        '0' | ')' => Some(CanonicalKey::Digit0),
-        '1' | '!' => Some(CanonicalKey::Digit1),
-        '2' | '@' => Some(CanonicalKey::Digit2),
-        '3' | '#' => Some(CanonicalKey::Digit3),
-        '4' | '$' => Some(CanonicalKey::Digit4),
-        '5' | '%' => Some(CanonicalKey::Digit5),
-        '6' | '^' => Some(CanonicalKey::Digit6),
-        '7' | '&' => Some(CanonicalKey::Digit7),
-        '8' | '*' => Some(CanonicalKey::Digit8),
-        '9' | '(' => Some(CanonicalKey::Digit9),
-        '-' | '_' => Some(CanonicalKey::Minus),
-        '=' | '+' => Some(CanonicalKey::Equal),
-        '[' | '{' => Some(CanonicalKey::LeftBracket),
-        ']' | '}' => Some(CanonicalKey::RightBracket),
-        '\\' | '|' => Some(CanonicalKey::Backslash),
-        ';' | ':' => Some(CanonicalKey::Semicolon),
-        '\'' | '"' => Some(CanonicalKey::Apostrophe),
-        '`' | '~' => Some(CanonicalKey::Grave),
-        ',' | '<' => Some(CanonicalKey::Comma),
-        '.' | '>' => Some(CanonicalKey::Period),
-        '/' | '?' => Some(CanonicalKey::Slash),
-        _ => CanonicalKey::from_printable_char(ch),
-    }
+    CanonicalKey::from_symbol(ch)
 }
 
 #[cfg(test)]

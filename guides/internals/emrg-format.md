@@ -163,6 +163,8 @@ layout effect on El, Text, None, Paragraph or TextColumn. Calculated gaps are
 never serialized. A missing or non-boolean payload is refused before replacing
 the accepted tree.
 
+Tags `68`–`70` carry focused key down, up and completed-press bindings. Each is a big-endian `u32` payload length, then a `u16` entry count. In declaration order each entry has two `u16`-length UTF-8 strings (route, canonical key name), a modifier byte (shift/ctrl/alt/meta = bits 0–3), and a match byte (0 exact, 1 all required). Invalid framing, key names, mask bits or match modes reject the whole transaction. PIDs and callback messages remain on the BEAM.
+
 Layout scale is tag `78` followed by a finite, positive big-endian `f64`.
 The wire contains the authored factor, never the product with an ancestor or
 the display. An attrs-only replacement can rescale a closed subtree without

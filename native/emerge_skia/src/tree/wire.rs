@@ -225,6 +225,10 @@ pub(super) fn range(all: &[u8], part: &[u8]) -> Range<usize> {
     start..start + part.len()
 }
 fn attrs(raw: &[u8], shape: Shape) -> Result<Attrs> {
+    Ok(decode_attrs(raw, shape)?.0)
+}
+fn decode_attrs(raw: &[u8], shape: Shape) -> Result<(Attrs, key_bindings::Offsets)> {
+    let mut key_lists = key_bindings::Offsets::default();
     let mut r = Reader(raw);
     let mut a = Attrs::default();
     let mut largest_px = [0.; 2];
@@ -288,6 +292,10 @@ fn attrs(raw: &[u8], shape: Shape) -> Result<Attrs> {
                 }
                 scroll::Policy::default().read(&mut r, &mut 0)?;
                 a.scroll_policy = decoration::Bytes::of(raw, &start[..start.len() - r.0.len()]);
+            }
+            tag @ 68..=70 => {
+                key_lists.decode(tag, raw, r.block()?)?;
+                a.actions.set(tag, true);
             }
             56 if shape == Shape::TextInput => a.actions.set(56, r.flag()?),
             87 => a.scroll.emit = r.flag()?,
@@ -434,7 +442,7 @@ fn attrs(raw: &[u8], shape: Shape) -> Result<Attrs> {
     // Layout reads padding plus the border inset; paint retains the border itself.
     a.sizing.padding = std::array::from_fn(|i| a.sizing.padding[i] + a.decor.border[i]);
     a.largest_length_px = largest_px[0].max(largest_px[1]);
-    Ok(a)
+    Ok((a, key_lists))
 }
 impl Tree {
     pub fn encode(&self) -> Vec<u8> {

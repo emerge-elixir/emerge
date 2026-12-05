@@ -345,6 +345,7 @@ impl Layers {
             if let Some((before, next)) = shared {
                 if !std::sync::Arc::ptr_eq(&before.block, &next.block) {
                     let (a, b) = (&before.block, &next.block);
+                    self.navigation_changed |= a.bindings != b.bindings;
                     check_policies |=
                         a.attrs
                             .scroll_policy

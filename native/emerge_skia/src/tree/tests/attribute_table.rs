@@ -148,3 +148,142 @@ fn compact_wire_does_not_bypass_logical_declaration_limit() {
         "expanded attributes exceed storage limit"
     );
 }
+
+#[test]
+fn invalid_key_lists_are_atomic_on_both_ingresses_and_equal_sites_share_only_the_descriptor() {
+    use crate::{keys::CanonicalKey as K, tree::key_bindings::Phase};
+    let fields = |list: Bytes| block(&[px(1, 20.), px(2, 20.), list]);
+    let valid = key_list(
+        70,
+        &[("one", "a", 0, 0), ("two", "a", 0, 0), ("one", "a", 0, 0)],
+    );
+    let full = table(
+        0,
+        1,
+        &[(1, block(&[])), (4, fields(valid.clone()))],
+        &[
+            record(1, 0, 1, &[2, 3]),
+            record(2, 1, 4, &[]),
+            record(3, 1, 4, &[]),
+        ],
+    );
+    let mut t = Tree::for_session(0);
+    let storage = storage::Storage::default();
+    let mut w = Publisher::with_storage(0, storage.clone());
+    w.apply(&full, 1.).unwrap().install(&mut t);
+    let mut d = Tree::default();
+    d.upload(&full).unwrap();
+    assert_eq!(d.encode(), full);
+    t.refresh(40., 20., 1.).unwrap();
+    let scene = t.seal().unwrap();
+    let nav = scene.navigation.as_ref().unwrap();
+    let keys = [2, 3].map(|id| {
+        let k = t.elements.ids[&id];
+        Attachment(k, t.elements.slots[k].attachment)
+    });
+    assert_ne!(keys[0], keys[1]);
+    let [a, b] = keys.map(|k| nav.bindings(k));
+    assert!(a.same(b));
+    assert!(a.routes(K::A, Phase::Press, 0).eq(["one", "two"]));
+    let before = t.encode();
+    let mut utf = key_list(68, &[("r", "a", 0, 0)]);
+    utf[9] = 255;
+    let mut trailing = valid.clone();
+    trailing.push(0);
+    trailing[4] += 1;
+    let mut wrong_count = valid.clone();
+    wrong_count[6] += 1;
+    for list in [
+        utf,
+        trailing,
+        wrong_count,
+        key_list(68, &[("r", "a", 0, 2)]),
+        key_list(69, &[("u", "bogus", 0, 0)]),
+        key_list(70, &[("p", "b", 16, 0)]),
+    ] {
+        let edit = set(2, 4, fields(list));
+        assert!(w.apply(&edit, 1.).is_err());
+        assert!(d.patch(&edit).is_err());
+        assert_eq!(d.encode(), full);
+        assert_eq!(t.encode(), before);
+    }
+    let next = set(2, 4, fields(key_list(70, &[("new", "a", 1, 1)])));
+    w.apply(&next, 1.).unwrap().install(&mut t);
+    d.patch(&next).unwrap();
+    t.refresh(40., 20., 1.).unwrap();
+    let new = t.seal().unwrap();
+    let n = new.navigation.as_ref().unwrap();
+    assert!(
+        n.bindings(keys[0])
+            .routes(K::A, Phase::Press, 17)
+            .eq(["new"])
+    );
+    assert!(n.bindings(keys[1]).same(b));
+    assert!(a.routes(K::A, Phase::Press, 0).eq(["one", "two"]));
+    // With both scenes pinned, only the two independent key programs (not
+    // their records, style blocks or directory paths) retain document credit.
+    let credit = keys.map(|k| {
+        t.elements
+            .attrs
+            .version
+            .as_ref()
+            .unwrap()
+            .get(k.0)
+            .unwrap()
+            .block
+            .bindings
+            .as_ref()
+            .unwrap()
+            .grant
+            .bytes()
+    });
+    drop(t);
+    drop(w);
+    assert_eq!(
+        storage.document.bytes().0,
+        credit.into_iter().sum::<usize>()
+    );
+    drop(new);
+    assert_eq!(storage.document.bytes().0, credit[1]);
+    drop(scene);
+    assert_eq!(storage.document.bytes().0, 0);
+}
+
+#[test]
+fn a_refused_key_table_never_replaces_the_installed_binding() {
+    use crate::{keys::CanonicalKey as K, tree::key_bindings::Phase};
+    let attrs = |route: &str| block(&[px(1, 20.), px(2, 20.), key_list(68, &[(route, "a", 0, 0)])]);
+    let full = upload(&[node(1, 4, attrs("old"), &[])]);
+    let huge = set(1, 4, attrs(&"r".repeat(60_000)));
+    let mut control = Publisher::new(0);
+    control.apply(&full, 1.).unwrap();
+    control.apply(&huge, 1.).unwrap();
+    // The ~60k wire and raw block fit 160 KiB separately and together,
+    // but their independently pinned route program must fit the draft too.
+    let mut w = Publisher::with_storage(
+        0,
+        storage::Storage::with_limits(320 * 1024, 1 << 28, 1 << 20),
+    );
+    let mut t = Tree::for_session(0);
+    w.apply(&full, 1.).unwrap().install(&mut t);
+    t.refresh(20., 20., 1.).unwrap();
+    let old = t.seal().unwrap();
+    let n = old.navigation.as_ref().unwrap();
+    let key = n.tab(None, false).unwrap().key;
+    assert_eq!(w.apply(&huge, 1.).err().as_deref(), Some(storage::LIMIT));
+    assert_eq!(t.encode(), full);
+    w.apply(&set(1, 4, attrs("fits")), 1.)
+        .unwrap()
+        .install(&mut t);
+    t.refresh(20., 20., 1.).unwrap();
+    let next = t.seal().unwrap();
+    assert!(n.bindings(key).routes(K::A, Phase::Down, 0).eq(["old"]));
+    assert!(
+        next.navigation
+            .as_ref()
+            .unwrap()
+            .bindings(key)
+            .routes(K::A, Phase::Down, 0)
+            .eq(["fits"])
+    );
+}

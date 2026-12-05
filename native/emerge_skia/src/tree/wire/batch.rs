@@ -9,6 +9,7 @@ use std::hash::{BuildHasher, RandomState};
 pub(super) struct Definition {
     pub shape: Shape,
     pub attrs: Attrs,
+    pub keys: key_bindings::Offsets,
     pub range: Range<usize>,
     pub owners: usize,
     referenced: bool,
@@ -247,11 +248,17 @@ impl Batch {
         }
         self.add(id, shape, b)
     }
-    pub(super) fn define(&mut self, shape: Shape, attrs: Attrs, range: Range<usize>) -> usize {
+    pub(super) fn define(
+        &mut self,
+        shape: Shape,
+        (attrs, keys): (Attrs, key_bindings::Offsets),
+        range: Range<usize>,
+    ) -> usize {
         let i = self.definitions.len();
         self.definitions.push(Definition {
             shape,
             attrs,
+            keys,
             range,
             owners: 0,
             referenced: false,
@@ -290,7 +297,7 @@ impl Batch {
                 r.long()?
             } else {
                 let raw = r.block()?;
-                self.define(shape, attrs(raw, shape)?, range(bytes, raw))
+                self.define(shape, decode_attrs(raw, shape)?, range(bytes, raw))
             };
             let len = self
                 .definitions
@@ -491,7 +498,7 @@ impl Batch {
             for _ in 0..count {
                 let shape = Shape::from_tag(r.byte()?)?;
                 let raw = r.block()?;
-                self.define(shape, attrs(raw, shape)?, range(bytes, raw));
+                self.define(shape, decode_attrs(raw, shape)?, range(bytes, raw));
             }
         }
         for _ in 0..n {

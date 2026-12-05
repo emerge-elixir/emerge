@@ -8,6 +8,7 @@ pub(crate) mod editor;
 mod images;
 pub(crate) mod interaction;
 mod intrinsic;
+pub(crate) mod key_bindings;
 mod layers;
 mod nearby;
 mod paint;

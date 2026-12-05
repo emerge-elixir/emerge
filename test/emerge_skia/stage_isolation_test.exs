@@ -94,6 +94,19 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
         do:
           Input.text([key(:query), width(fill()), height(fill()), Event.on_change(route)], value)
 
+      def render(%{pose: {:bindings, key_name, recipient}}),
+        do:
+          Input.text(
+            [
+              key(:query),
+              width(fill()),
+              height(fill()),
+              Event.on_key_down(key_name, {recipient, :down}),
+              Event.on_key_press(key_name, {recipient, :press})
+            ],
+            "x"
+          )
+
       def render(%{pose: {:edit_geometry, size, route}}),
         do:
           Input.text(
@@ -262,6 +275,39 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
       stage(:installed, 4)
       assert :ok = EmergeSkia.send_input(r, {:text_commit, {"!", []}})
       assert_receive {:routed, {:new, "Z!"}}
+      refute_received {:routed, _}
+    end
+
+    test "focused key edges use installed bindings and installed callback epochs", %{v: v, r: r} do
+      key = fn k, action -> assert :ok == EmergeSkia.send_input(r, {:key, {k, action, []}}) end
+      send(v, {:pose, {:bindings, :b, :old}})
+      stage(:installed, 3)
+      click_point(r, {12.0, 5.0})
+      gate(r, :opportunity, true)
+      send(v, {:pose, {:bindings, :b, :new}})
+      stage(:ready, 4)
+      key.(:b, :press)
+      assert_receive {:routed, {:old, :down}}
+      gate(r, :opportunity, false)
+      stage(:installed, 4)
+      key.(:b, :release)
+      assert_receive {:routed, {:new, :press}}
+      key.(:b, :press)
+      assert_receive {:routed, {:new, :down}}
+      send(v, {:pose, {:bindings, :c, :last}})
+      stage(:installed, 5)
+      # An absent source cannot be resurrected by reinstalling the same matcher.
+      send(v, {:pose, {:bindings, :b, :rebound}})
+      stage(:installed, 6)
+      key.(:b, :release)
+      send(v, {:pose, {:bindings, :c, :last}})
+      stage(:installed, 7)
+      key.(:b, :release)
+      key.(:c, :release)
+      key.(:c, :press)
+      key.(:c, :release)
+      assert_receive {:routed, {:last, :down}}
+      assert_receive {:routed, {:last, :press}}
       refute_received {:routed, _}
     end
 

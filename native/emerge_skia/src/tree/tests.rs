@@ -581,3 +581,21 @@ fn invalid_edits_are_atomic_and_stale_keys_cannot_touch_a_new_mount() {
     draw(&mut r);
     assert!(r.tree.layers.trace.is_empty());
 }
+
+fn key_list(tag: u8, bindings: &[(&str, &str, u8, u8)]) -> Bytes {
+    let payload: Bytes = (bindings.len() as u16)
+        .to_be_bytes()
+        .into_iter()
+        .chain(bindings.iter().flat_map(|&(route, key, mods, mode)| {
+            [route, key]
+                .into_iter()
+                .flat_map(|s| (s.len() as u16).to_be_bytes().into_iter().chain(s.bytes()))
+                .chain([mods, mode])
+        }))
+        .collect();
+    [tag]
+        .into_iter()
+        .chain((payload.len() as u32).to_be_bytes())
+        .chain(payload)
+        .collect()
+}

@@ -594,6 +594,13 @@ defmodule Emerge.Runtime.Viewport do
     {:noreply, note_renderer_heartbeat(state)}
   end
 
+  defp handle_renderer_message({:emerge_skia_routed, epoch, {id, type, route}}, state)
+       when type in [:key_down, :key_up, :key_press] and is_binary(route) do
+    routes = Map.get(runtime!(state).route_epochs, epoch, %{})
+    route_element_event(state, id, {type, route}, :no_payload, routes)
+    {:noreply, note_renderer_heartbeat(state)}
+  end
+
   defp handle_renderer_message({:emerge_skia_routed, epoch, {id, type, payload}}, state) do
     routes = Map.get(runtime!(state).route_epochs, epoch, %{})
     route_element_event(state, id, type, {:with_payload, payload}, routes)

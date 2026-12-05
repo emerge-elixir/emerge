@@ -2298,3 +2298,42 @@ fn fitting_editor_selection_and_five_installed_lines_use_no_heap() {
         });
     });
 }
+
+#[test]
+fn five_binding_readers_keep_their_own_key_routes_without_layout_allocations() {
+    use crate::{keys::CanonicalKey as K, tree::key_bindings::Phase};
+    heap_test(|c| {
+        let mut w = Publisher::new(0);
+        let mut t = Tree::for_session(0);
+        let frames = ["a", "b", "c", "d", "e"].map(|route| {
+            let raw = block(&[
+                px(1, 20.),
+                px(2, 20.),
+                key_list(68, &[(route, "digit_1", 2, 1)]),
+            ]);
+            let bytes = if t.root.is_none() {
+                upload(&[node(1, 4, raw, &[])])
+            } else {
+                set(1, 4, raw)
+            };
+            w.apply(&bytes, 1.).unwrap().install(&mut t);
+            let scene = c.zero(
+                "refresh/seal a changed key-only binding with old readers",
+                || {
+                    t.refresh(20., 20., 1.).unwrap();
+                    t.seal().unwrap()
+                },
+            );
+            (route, scene)
+        });
+        c.zero("five installed key and modifier lookups", || {
+            for (route, scene) in &frames {
+                let n = scene.navigation.as_ref().unwrap();
+                let s = n.tab(None, false).unwrap();
+                let b = n.bindings(s.key);
+                assert_eq!(b.winner(K::Digit1, Phase::Down, 3), Some(18));
+                assert!(b.routes(K::Digit1, Phase::Down, 18).eq([*route]));
+            }
+        });
+    })
+}

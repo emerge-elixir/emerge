@@ -12,6 +12,7 @@ impl Actions {
     pub const RIGHT: u16 = 128;
     const DRAG: u16 = 256;
     pub const EDITOR: u16 = 512;
+    pub const KEYS: u16 = 2048;
     pub const CHANGE: u16 = 1024;
     pub(super) fn editor(&mut self) {
         self.0 |= Self::EDITOR;
@@ -23,6 +24,7 @@ impl Actions {
             57 => Self::FOCUS,
             58 => Self::BLUR,
             61 => Self::PRESS,
+            68..=70 => Self::KEYS,
             71 => Self::UP,
             72 => Self::DOWN,
             73 => Self::LEFT,
@@ -40,7 +42,7 @@ impl Actions {
         self.0 & mask != 0
     }
     pub fn focusable(self) -> bool {
-        self.has(Self::FOCUS | Self::BLUR | Self::PRESS | Self::EDITOR)
+        self.has(Self::FOCUS | Self::BLUR | Self::PRESS | Self::EDITOR | Self::KEYS)
     }
     pub fn any(self) -> bool {
         self.0 != 0

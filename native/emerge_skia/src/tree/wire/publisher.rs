@@ -13,6 +13,7 @@ struct Totals {
     raw: usize,
     glyphs: usize,
     editors: usize,
+    bound: usize,
     texts: usize,
     images: usize,
     groups: usize,
@@ -33,6 +34,10 @@ impl Totals {
         let count = |n: &mut usize, v: usize| if add { *n += v } else { *n -= v };
         count(&mut self.nodes, 1);
         count(&mut self.raw, raw);
+        count(
+            &mut self.bound,
+            usize::from(a.actions.has(interaction::Actions::KEYS)),
+        );
         count(&mut self.editors, usize::from(shape == Shape::TextInput));
         if shape != Shape::TextInput {
             count(&mut self.glyphs, a.glyph_count);
@@ -54,7 +59,7 @@ impl Totals {
 // A workspace is sent only on growth. Its arrays are provisioned against the
 // declaration, not borrowed from a computing tree. In steady state a turn
 // carries no computed stores. Two glyph generations can overlap in measure.
-const DIMENSIONS: usize = 21;
+const DIMENSIONS: usize = 22;
 #[derive(Default, Clone, Copy)]
 struct Capacity {
     // Already reserved by the writer for old and staged generational keys.
@@ -127,6 +132,7 @@ impl Capacity {
                 hits.members,
                 sites.instances,
                 t.editors,
+                t.bound,
             ],
             window,
         })
@@ -182,6 +188,7 @@ impl Capacity {
             members,
             instances,
             editors,
+            bound,
         ] = self.dimensions;
         let hits = paint::HitDemand {
             flat,
@@ -220,6 +227,7 @@ impl Capacity {
             0,
             0,    // local scratch, frozen payload and ordinal nodes are charged below
             2048, // editor map and installed navigation handles
+            0,    // bound-stop vectors priced below on both funding paths
         ];
         let legacy = std::iter::once(keys)
             .chain(self.dimensions)
@@ -326,8 +334,11 @@ impl Capacity {
         };
         let charge = charge
             .checked_add(
-                usize::try_from(paint::editor_bank_credit(editors, SESSION_READERS))
-                    .map_err(|_| storage::LIMIT)?,
+                usize::try_from(
+                    paint::editor_bank_credit(editors, SESSION_READERS)
+                        + paint::bound_stop_credit(bound, SESSION_READERS),
+                )
+                .map_err(|_| storage::LIMIT)?,
             )
             .ok_or(storage::LIMIT)?;
         #[cfg(any(test, feature = "bench-diagnostics"))]
@@ -347,6 +358,7 @@ impl Capacity {
             .try_reserve(editors)
             .map_err(pool::capacity_error)?;
         t.output.reserve_editor_stops(editors)?;
+        t.output.reserve_bound_stops(bound)?;
         if scrolls != 0 {
             t.output
                 .reserve_recordings(sites, hits, self.window, Budget(0))?;
@@ -625,7 +637,10 @@ impl Publisher {
             .definitions
             .iter()
             .filter(|d| d.owners != 0)
-            .map(|d| BLOCK + rows.raw(&d.range).len())
+            .map(|d| {
+                let raw = rows.raw(&d.range);
+                BLOCK + raw.len() + d.keys.credit()
+            })
             .sum::<usize>();
         let orders_extent = b
             .entries
@@ -658,6 +673,7 @@ impl Publisher {
                         });
                     Arc::new(Block {
                         _grant: backing.split(BLOCK + raw.len()),
+                        bindings: d.keys.compile(&raw, &mut backing),
                         attrs,
                         raw,
                         media,
@@ -716,7 +732,8 @@ impl Publisher {
         for group in withdrawals.chunk_by(Arc::ptr_eq) {
             let block = &group[0];
             if group.len() == block.owners.load(std::sync::atomic::Ordering::Relaxed) {
-                version.extent -= block._grant.bytes();
+                version.extent -= block._grant.bytes()
+                    + block.bindings.as_ref().map_or(0, |keys| keys.grant.bytes());
             }
         }
         let mut removed = b

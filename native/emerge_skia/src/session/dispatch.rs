@@ -10,6 +10,7 @@ use rustler::{Atom, Encoder, Env, Error, LocalPid, NifResult, Term};
 use std::time::Instant;
 mod editing;
 mod gesture;
+mod keyboard;
 mod text_click;
 use crate::tree::editor::Command;
 use gesture::{Gesture, Source};
@@ -136,6 +137,7 @@ pub(super) struct Dispatcher {
     gesture: Option<Gesture>,
     focus: Option<Attachment>,
     clicks: text_click::TextClicks,
+    keyboard: keyboard::Keyboard,
     autofocus_mount: u64,
     blurred: bool,
     scroll: super::scroll::Driver,
@@ -214,6 +216,8 @@ impl Dispatcher {
                 .zip(s.navigation.as_ref().and_then(|n| n.editor(*key)))
                 .is_some_and(|(a, b)| std::sync::Arc::ptr_eq(a, b))
         };
+        self.keyboard
+            .installed(self.focus, old.map(|f| &f.scene), s);
         self.clicks.retain_mount(same_editor);
         if let Some(g) = &mut self.gesture
             && g.editing().is_some_and(|k| !same_editor(&k))
@@ -231,6 +235,7 @@ impl Dispatcher {
             .focus
             .is_some_and(|k| nav.and_then(|n| n.get(k)).is_none())
         {
+            self.keyboard.clear();
             self.focus = None;
             owner.editors.focus(None);
             owner.actor.notify();
@@ -259,6 +264,7 @@ impl Dispatcher {
             cx.bare(old.id, blur());
         }
         let editor = |k| nav.and_then(|n| n.editor(k)).is_some();
+        self.keyboard.clear();
         let old = self.focus;
         self.focus = next.map(|t| t.key);
         if old.is_some_and(editor) || self.focus.is_some_and(editor) {
@@ -307,6 +313,7 @@ impl Dispatcher {
     pub fn set_target(&mut self, owner: &super::Owner, target: Option<LocalPid>) {
         self.gesture = None;
         self.clicks.reset();
+        self.keyboard.clear();
         if self.focus.take().is_some() {
             owner.editors.focus(None);
             owner.actor.notify();
@@ -345,7 +352,9 @@ impl Dispatcher {
         use input::{InputEvent::*, TouchPhase::*};
         match event {
             TextCommit { text, mods }
-                if !self.blurred && mods & (input::MOD_CTRL | input::MOD_META) == 0 =>
+                if !self.blurred
+                    && !self.keyboard.consume(&text, mods)
+                    && mods & (input::MOD_CTRL | input::MOD_META) == 0 =>
             {
                 if let Some((stop, field)) = s.navigation.as_ref().and_then(|n| {
                     let k = self.focus?;
@@ -423,27 +432,8 @@ impl Dispatcher {
                 self.cancel_contact(s, None, &cx);
                 self.focus_to(s, None, &cx);
             }
-            Key {
-                key,
-                action: input::ACTION_PRESS,
-                mods,
-            } if !self.blurred => {
-                let nav = s.navigation.as_ref();
-                let focused = self.focus.and_then(|k| nav?.get(k));
-                if focused.is_some_and(|t| t.actions.has(Actions::EDITOR))
-                    && let Some(command) = Command::key(key, mods)
-                {
-                    self.edit_command(s, command, &cx)?;
-                } else if key == CanonicalKey::Tab && (mods == 0 || mods == input::MOD_SHIFT) {
-                    self.focus_to(s, nav.and_then(|n| n.tab(self.focus, mods != 0)), &cx);
-                } else if mods == 0
-                    && key == CanonicalKey::Enter
-                    && let Some(t) = focused.filter(|t| t.actions.has(Actions::PRESS))
-                {
-                    cx.bare(t.id, press());
-                } else if mods == 0 {
-                    self.scroll.key(s, focused, key, owner.line_pixels, &cx);
-                }
+            Key { key, action, mods } if !self.blurred => {
+                self.key_event(s, key, action, mods, &cx)?
             }
             _ => (),
         }

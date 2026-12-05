@@ -652,6 +652,7 @@ version = "0.5.1"
 dependencies = [
  "anyrender_svg",
  "arboard",
+ "arrayvec",
  "ash",
  "ash-window",
  "criterion",

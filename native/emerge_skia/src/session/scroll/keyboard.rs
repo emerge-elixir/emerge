@@ -45,10 +45,37 @@ impl Driver {
             s.hits.keyboard_ports().find_map(step)
         };
         if let Some((p, next)) = chosen.or(horizontal.filter(|_| !vertical)) {
-            self.interrupt();
-            self.stop_elastic(cx.owner, None);
-            self.commit(p, next, cx);
+            self.key_commit(p, next, cx);
         }
+    }
+    /// A focused port's own movable arrow precedes its ordinary key bindings;
+    /// at an edge let the binding run before looking for a parent port.
+    pub fn own_arrow(
+        &mut self,
+        nav: &Navigation,
+        stop: Stop,
+        key: Key,
+        line: f32,
+        cx: &Context<'_, '_>,
+    ) -> bool {
+        let axis = match key {
+            Key::ArrowLeft | Key::ArrowRight => 0,
+            Key::ArrowUp | Key::ArrowDown => 1,
+            _ => return false,
+        };
+        let Some((p, next)) = nav
+            .enclosure(stop.key)
+            .and_then(|(_, p)| self.key_step(p, axis, key, line))
+        else {
+            return false;
+        };
+        self.key_commit(p, next, cx);
+        true
+    }
+    fn key_commit(&mut self, p: ScrollHit, next: [f64; 2], cx: &Context<'_, '_>) {
+        self.interrupt();
+        self.stop_elastic(cx.owner, None);
+        self.commit(p, next, cx);
     }
     fn key_step(
         &self,
