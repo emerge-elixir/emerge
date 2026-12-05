@@ -56,6 +56,8 @@ The [reference comparisons](image-sizing-and-codecs.md#red-controls-before-imple
 
 #### Remaining
 
+[Input control parity roadmap](input-parity.md): the next proposed slice is a focused single-line edit with a controlled value echo. Later steps cover multiline, slider, related listeners and interactive states; they are not parallel active ports.
+
 - **Text inputs (`Input.text/2`, `Input.multiline/2`):** Controlled editing and value echo, caret, selection, IME, and multiline wrapping and scrolling.
 - **Sliders (`Input.slider/2`, `Input.Slider.config/0,1`):** Controlled range, value and step; track, filled track and thumb; delivery of value changes.
 - **Video (`video/2`):** Size and fit a named video target and paint its latest frame. Sending headless frames *out* does not implement video input.
