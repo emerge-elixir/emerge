@@ -1,6 +1,6 @@
 # Reduce Elixir reconciliation time on bulk replacements
 
-**Proposed; no producer changes yet.** Baseline: Emerge `904547f`, sibling demo `8853c8a`. Keep both full declarations, normal quotas and the same public APIs and wire. A switch really removes ~55–60k occurrences and mounts another ~55–60k. The goal is less work per occurrence, not pretending that they survived. No hidden tab cache, pagination, list widget, native layout change, or larger apply slice.
+**Implemented; [paired results and reproduction](checkpoints/performance/bulk-reconciliation.md).** Baseline: Emerge `904547f`, sibling demo `8853c8a`. Keep both full declarations, normal quotas and the same public APIs and wire. A switch really removes ~55–60k occurrences and mounts another ~55–60k. The goal is less work per occurrence, not pretending that they survived. No hidden tab cache, pagination, list widget, native layout change, or larger apply slice.
 
 ## Target and evidence
 

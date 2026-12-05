@@ -31,7 +31,7 @@ Nested rows are not additive. Layout profile sums intervals per sample before ta
 
 ## Reproduction
 
-Use disposable sibling copies of `emerge` and `emerge_demo-retained`; the probes intentionally write to stderr and should **not** be used to benchmark scrolling. From their parent directory:
+Use disposable sibling copies of `emerge` at `904547f` and `emerge_demo-retained` at `8853c8a`; the probes intentionally write to stderr and should **not** be used to benchmark scrolling. From their parent directory:
 
 ```sh
 patch -p1 < emerge/bench/support/full-tab-profile.diff
