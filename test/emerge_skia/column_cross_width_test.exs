@@ -155,22 +155,11 @@ defmodule EmergeSkia.ColumnCrossWidthTest do
     assert Headless.pixels() == top
     button(r, :press, {85.0, 5.0})
 
-    send(
-      pid,
-      {:scene,
-       fn ->
-         send(self(), :moved)
-         move_scene(:column)
-       end}
-    )
+    send(pid, {:scene, fn -> move_scene(:column) end})
+    pending = Headless.accepted_state(pid, 2)
 
-    assert_receive {:application, :moved}
-
-    # Use the public producer at the same accepted declaration. Only send
-    # the rejected move this way, so the viewport and its installed routes live on.
-    before = Emerge.Engine.diff_state_new(move_scene(:row))
-    {_, pending} = Emerge.Engine.diff_state_update_binary(before, move_scene(:column))
-
+    # Reject the invalid move against the accepted declaration while the old
+    # frame still owns the press. A busy writer is not a validation result.
     assert_raise RuntimeError,
                  ~r/renderer_patch failed: scaled length exceeds device range/,
                  fn ->

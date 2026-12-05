@@ -153,24 +153,11 @@ defmodule EmergeSkia.RowCrossHeightTest do
     assert Headless.pixels() == shared
     button(r, :press, {5.0, 85.0})
 
-    send(
-      pid,
-      {:scene,
-       fn ->
-         send(self(), :moved)
-         move_scene(:row)
-       end}
-    )
+    send(pid, {:scene, fn -> move_scene(:row) end})
+    pending = Headless.accepted_state(pid, 2)
 
-    assert_receive {:application, :moved}
-    # A masked length valid at scale 1 is out of range at the destination's
-    # scale 2. Its rejection must not cancel the press or the pending move.
-    {_, pending} =
-      Emerge.Engine.diff_state_update_binary(
-        Emerge.Engine.diff_state_new(move_scene(:column)),
-        move_scene(:row)
-      )
-
+    # Reject the invalid move against the accepted declaration while the old
+    # frame still owns the press. A busy writer is not a validation result.
     assert_raise RuntimeError,
                  ~r/renderer_patch failed: scaled length exceeds device range/,
                  fn ->

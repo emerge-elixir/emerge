@@ -75,6 +75,27 @@ defmodule Emerge.TestSupport.Headless do
     until_pixels(predicate, System.monotonic_time(:millisecond) + timeout)
   end
 
+  # The viewport's task can still own the writer after render/1 returns.
+  # Wait for its acceptance acknowledgement, not for layout or presentation.
+  def accepted_state(pid, revision) do
+    deadline = System.monotonic_time(:millisecond) + 1_500
+    await_accept(pid, revision, deadline)
+  end
+
+  defp await_accept(pid, revision, deadline) do
+    case :sys.get_state(pid).__emerge__.diff_state do
+      %{accepted: {_, ^revision}} = state ->
+        state
+
+      _ ->
+        assert System.monotonic_time(:millisecond) < deadline,
+               "viewport did not accept revision #{revision}"
+
+        Process.sleep(1)
+        await_accept(pid, revision, deadline)
+    end
+  end
+
   defp until_pixels(predicate, deadline) do
     remaining = deadline - System.monotonic_time(:millisecond)
     assert remaining > 0, "headless output did not reach the expected pixels"
