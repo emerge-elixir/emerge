@@ -206,7 +206,8 @@ fn row_rejects_unsupported_fields_and_malformed_shapes_without_losing_pending_ed
         (6, "leaf has children"),
         (9, "image requires a source"),
         (10, "leaf has children"),
-        (12, "unsupported element 12 in first slice"),
+        (12, "leaf has children"),
+        (13, "unsupported element 13 in first slice"),
     ] {
         let full = upload(&[
             node(10, wire, block(&[]), &[20, 30]),

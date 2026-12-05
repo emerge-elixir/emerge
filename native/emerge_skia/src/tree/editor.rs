@@ -34,6 +34,7 @@ struct Prediction {
 pub(crate) struct Endpoint {
     history: Option<Arc<receipts::History>>,
     state: Mutex<Prediction>,
+    multiline: bool,
     shelf: Shelf,
     _grant: storage::Grant,
 }
@@ -42,17 +43,20 @@ pub(super) struct Mounted {
     pub value: String,
     pub selection: Selection,
     pub reveal: std::cell::Cell<f32>,
-    pub geometry: std::cell::Cell<Option<(u64, f32, f32)>>,
+    pub geometry: std::cell::Cell<Option<multiline::Basis>>,
+    pub wrap: Option<std::cell::RefCell<multiline::Cache>>,
     revision: u64,
 }
 impl Mounted {
     pub fn prepare(
         value: &str,
         fresh: bool,
+        multi: bool,
         shelf: &Shelf,
         allowance: &mut storage::Allowance,
     ) -> Result<Self, String> {
-        let grant = allowance.reserve(ENDPOINT_CHARGE)?;
+        let grant =
+            allowance.reserve(ENDPOINT_CHARGE + if multi { multiline::CACHE_BYTES } else { 0 })?;
         // A replacement may be prepared several publications ahead of layout.
         // Bind it to the surviving occurrence's history only at installation.
         let history = fresh
@@ -66,12 +70,17 @@ impl Mounted {
         let selection = Selection::at(value.chars().count());
         Ok(Self {
             selection,
+            wrap: multi
+                .then(multiline::Cache::new)
+                .transpose()?
+                .map(std::cell::RefCell::new),
             reveal: Default::default(),
             geometry: Default::default(),
             revision: 0,
             value: buffer(),
             input: Arc::new(Endpoint {
                 _grant: grant,
+                multiline: multi,
                 shelf: shelf.clone(),
                 history,
                 state: Mutex::new(Prediction {
@@ -118,10 +127,20 @@ impl Prediction {
         note: Note<'_, impl FnOnce(&str)>,
     ) -> Result<bool, &'static str> {
         let chars = || {
-            text.chars().filter_map(|ch| match ch {
-                '\r' | '\n' | '\t' => Some(' '),
-                _ if ch.is_control() => None,
-                _ => Some(ch),
+            let mut cr = false;
+            text.chars().filter_map(move |ch| {
+                match (
+                    note.field.multiline,
+                    ch,
+                    std::mem::replace(&mut cr, ch == '\r'),
+                ) {
+                    (true, '\r', _) => Some('\n'),
+                    (true, '\n', true) => None,
+                    (true, '\n', false) => Some('\n'),
+                    (_, '\r' | '\n' | '\t', _) => Some(' '),
+                    _ if ch.is_control() => None,
+                    _ => Some(ch),
+                }
             })
         };
         let at_end = r.start == self.scalars;
@@ -133,7 +152,11 @@ impl Prediction {
         };
         let (added, add) = chars().fold((0, 0), |(n, b), c| (n + 1, b + c.len_utf8()));
         if self.value.len() - bytes.len() + add > LIMIT {
-            return Err("single-line value exceeds 65535 UTF-8 bytes");
+            return Err(if note.field.multiline {
+                "multiline value exceeds 65535 UTF-8 bytes"
+            } else {
+                "single-line value exceeds 65535 UTF-8 bytes"
+            });
         }
         if add == 0 && bytes.is_empty() {
             return Ok(false);
@@ -337,16 +360,16 @@ mod tests {
     fn genuine_replacement_clamps_both_predicted_ends_but_an_echo_keeps_them() {
         let mut a = storage::Quota::detached_inline().allowance();
         let shelf = Shelf::new(&mut a).unwrap();
-        let old = Mounted::prepare("Aé🙂 B", true, &shelf, &mut a).unwrap();
+        let old = Mounted::prepare("Aé🙂 B", true, false, &shelf, &mut a).unwrap();
         let key = Attachment(Key::default(), 0);
         let i = Inbox::default();
         let now = Instant::now();
         assert!(i.append(key, &old.input, "!", now, true, |_| {}).unwrap());
         i.pick(key, &old.input, Pick::Caret(2, false));
         i.pick(key, &old.input, Pick::Caret(5, true));
-        let mut echo = Mounted::prepare("Aé🙂 B!", false, &shelf, &mut a).unwrap();
+        let mut echo = Mounted::prepare("Aé🙂 B!", false, false, &shelf, &mut a).unwrap();
         assert!(!echo.replaces(&old, now));
-        let mut reset = Mounted::prepare("xyz", false, &shelf, &mut a).unwrap();
+        let mut reset = Mounted::prepare("xyz", false, false, &shelf, &mut a).unwrap();
         assert!(reset.replaces(&old, now));
         assert_eq!(
             reset.selection,
@@ -365,7 +388,8 @@ mod tests {
     fn full_field_rejects_the_whole_commit_and_only_live_sent_prefixes_are_echoes() {
         let mut allowance = storage::Quota::detached_inline().allowance();
         let shelf = Shelf::new(&mut allowance).unwrap();
-        let field = Mounted::prepare(&"a".repeat(LIMIT - 3), true, &shelf, &mut allowance).unwrap();
+        let field =
+            Mounted::prepare(&"a".repeat(LIMIT - 3), true, false, &shelf, &mut allowance).unwrap();
         let key = Attachment(Key::default(), 0);
         let now = Instant::now();
         let inbox = Inbox::default();

@@ -13,6 +13,7 @@ struct Totals {
     raw: usize,
     glyphs: usize,
     editors: usize,
+    multiline: usize,
     bound: usize,
     texts: usize,
     images: usize,
@@ -38,8 +39,9 @@ impl Totals {
             &mut self.bound,
             usize::from(a.actions.has(interaction::Actions::KEYS)),
         );
-        count(&mut self.editors, usize::from(shape == Shape::TextInput));
-        if shape != Shape::TextInput {
+        count(&mut self.editors, usize::from(shape.editor()));
+        count(&mut self.multiline, usize::from(shape == Shape::Multiline));
+        if !shape.editor() {
             count(&mut self.glyphs, a.glyph_count);
         }
         count(&mut self.texts, usize::from(shape.uses_glyphs()));
@@ -59,7 +61,7 @@ impl Totals {
 // A workspace is sent only on growth. Its arrays are provisioned against the
 // declaration, not borrowed from a computing tree. In steady state a turn
 // carries no computed stores. Two glyph generations can overlap in measure.
-const DIMENSIONS: usize = 22;
+const DIMENSIONS: usize = 23;
 #[derive(Default, Clone, Copy)]
 struct Capacity {
     // Already reserved by the writer for old and staged generational keys.
@@ -116,7 +118,7 @@ impl Capacity {
                 paint::extra_clip_masks(t.clip_nearby, t.scrolls),
                 t.scrolls,
                 tree.stops.total() as usize,
-                t.materials + 2 * t.editors
+                t.materials + 2 * t.editors + 2 * t.multiline
                     + 4 * t.scrolls
                     + tree.extra_commands()?
                     + t.images
@@ -131,8 +133,9 @@ impl Capacity {
                 hits.ordinals,
                 hits.members,
                 sites.instances,
-                t.editors,
+                t.editors - t.multiline,
                 t.bound,
+                t.multiline,
             ],
             window,
         })
@@ -187,9 +190,11 @@ impl Capacity {
             ordinals,
             members,
             instances,
-            editors,
+            single,
             bound,
+            multi,
         ] = self.dimensions;
+        let editors = single + multi;
         let hits = paint::HitDemand {
             flat,
             scratch,
@@ -228,6 +233,7 @@ impl Capacity {
             0,    // local scratch, frozen payload and ordinal nodes are charged below
             2048, // editor map and installed navigation handles
             0,    // bound-stop vectors priced below on both funding paths
+            2048, // multiline editor map and installed navigation handles
         ];
         let legacy = std::iter::once(keys)
             .chain(self.dimensions)
@@ -246,10 +252,11 @@ impl Capacity {
         };
         let markers = sites.markers();
         let extra = extra + markers;
+        let band_points = multi * editor::LIMIT * multiline::BAND_POINTS;
         let draw = [
             2 * owners + 5 * words + extra,
             glyphs,
-            glyphs,
+            glyphs + band_points,
             2 * materials + words + clip_nearby,
             materials,
             bytes,
@@ -335,7 +342,9 @@ impl Capacity {
         let charge = charge
             .checked_add(
                 usize::try_from(
-                    paint::editor_bank_credit(editors, SESSION_READERS)
+                    paint::editor_bank_credit(single, multi, SESSION_READERS)
+                        + base_price::array::<true, skia_safe::Point>(band_points as u128)
+                            * (SESSION_READERS + 1) as u128
                         + paint::bound_stop_credit(bound, SESSION_READERS),
                 )
                 .map_err(|_| storage::LIMIT)?,
@@ -357,7 +366,7 @@ impl Capacity {
             .editors
             .try_reserve(editors)
             .map_err(pool::capacity_error)?;
-        t.output.reserve_editor_stops(editors)?;
+        t.output.reserve_editor_stops(single, multi)?;
         t.output.reserve_bound_stops(bound)?;
         if scrolls != 0 {
             t.output
@@ -629,6 +638,7 @@ impl Publisher {
             .checked_sub(
                 t.editors
                     .checked_mul(editor::RESIDENT)
+                    .and_then(|n| n.checked_add(t.multiline.checked_mul(multiline::CACHE_BYTES)?))
                     .ok_or(storage::LIMIT)?,
             )
             .ok_or(storage::LIMIT)?;
@@ -689,7 +699,7 @@ impl Publisher {
         } else {
             b.entries
                 .iter()
-                .filter(|s| s.attached && s.shape == Shape::TextInput)
+                .filter(|s| s.attached && s.shape.editor())
                 .filter_map(|s| {
                     let d = blocks[s.attrs?].as_ref().unwrap();
                     let value = &d.raw[d.attrs.text.clone()];
@@ -699,13 +709,15 @@ impl Publisher {
                     Some((
                         s.id,
                         s.inserted,
+                        s.shape == Shape::Multiline,
                         std::str::from_utf8(value).expect("validated UTF-8"),
                     ))
                 })
-                .map(|(id, fresh, value)| {
+                .map(|(id, fresh, multi, value)| {
                     editor::Mounted::prepare(
                         value,
                         fresh,
+                        multi,
                         shelf.as_ref().unwrap(),
                         &mut rows.document,
                     )
@@ -1063,7 +1075,13 @@ impl Publication {
                 t.elements
                     .editors
                     .drain()
-                    .filter(|(k, _)| self.version.get(*k).is_some()),
+                    .filter(|(k, _)| self.version.get(*k).is_some())
+                    .map(|(k, mut v)| {
+                        if let Some(c) = &mut v.wrap {
+                            c.get_mut().basis = None;
+                        }
+                        (k, v)
+                    }),
             );
             workspace.output.fits.advance_from(&t.output.fits);
             *t = *workspace;

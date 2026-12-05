@@ -107,6 +107,20 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
             "x"
           )
 
+      def render(%{pose: {:wrapped_field, w, route}}),
+        do:
+          Input.multiline(
+            [
+              key(:memo),
+              width(px(w)),
+              height(fill()),
+              Font.family(:monospace),
+              Font.size(14),
+              Event.on_change(route)
+            ],
+            "abcdefg"
+          )
+
       def render(%{pose: {:edit_geometry, size, route}}),
         do:
           Input.text(
@@ -308,6 +322,23 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
       key.(:c, :release)
       assert_receive {:routed, {:last, :down}}
       assert_receive {:routed, {:last, :press}}
+      refute_received {:routed, _}
+    end
+
+    test "a width change installs multiline hit rows with their callback epoch", %{v: v, r: r} do
+      send(v, {:pose, {:wrapped_field, 20, :old}})
+      stage(:installed, 3)
+      gate(r, :opportunity, true)
+      send(v, {:pose, {:wrapped_field, 38, :new}})
+      stage(:ready, 4)
+      click_point(r, {0.5, 23.0})
+      assert :ok = EmergeSkia.send_input(r, {:text_commit, {"!", []}})
+      assert_receive {:routed, {:old, "ab!cdefg"}}
+      gate(r, :opportunity, false)
+      stage(:installed, 4)
+      click_point(r, {0.5, 23.0})
+      assert :ok = EmergeSkia.send_input(r, {:text_commit, {"?", []}})
+      assert_receive {:routed, {:new, "ab!c?defg"}}
       refute_received {:routed, _}
     end
 

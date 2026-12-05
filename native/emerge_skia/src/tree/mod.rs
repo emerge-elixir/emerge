@@ -10,6 +10,7 @@ pub(crate) mod interaction;
 mod intrinsic;
 pub(crate) mod key_bindings;
 mod layers;
+mod multiline;
 mod nearby;
 mod paint;
 use nearby::{Edges, OrderSpan, Orders, Slot};

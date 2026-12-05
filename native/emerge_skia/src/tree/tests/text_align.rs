@@ -228,3 +228,42 @@ fn detached_editor_measures_and_paints_the_inherited_padded_run_without_mutating
     assert!(bounds(&field, 2).height >= bounds(&label, 2).height);
     assert!(bounds(&field, 2).width >= 7.);
 }
+
+#[test]
+fn multiline_reflows_at_viewport_width_and_same_length_edits_match_cold_frames() {
+    let attrs = |value: &str| block(&[text(value)[2..].to_vec(), vec![1, 0], vec![47, 1]]);
+    let full = upload(&[
+        node(1, 3, block(&[vec![1, 0], number(16, 16.)]), &[2, 3]),
+        node(2, 12, attrs("a aaa aa\n"), &[]),
+        node(3, 5, text("marker"), &[]),
+    ]);
+    let mut r = Raster::default();
+    r.tree.upload(&full).unwrap();
+    let check = |r: &mut Raster, w: f32| {
+        r.draw(w, 180., 1.).unwrap();
+        let mut cold = Raster::default();
+        cold.tree.upload(&r.tree.encode()).unwrap();
+        assert_eq!(cold.draw(w, 180., 1.).unwrap(), r.pixels());
+        let h = bounds(r, 2).height;
+        assert_eq!(bounds(r, 3).y, h);
+        h
+    };
+    let wide = check(&mut r, 160.);
+    let narrow = check(&mut r, 36.);
+    assert!(narrow > wide);
+    assert_eq!(check(&mut r, 160.), wide);
+    // Same advance total and scalar count, different wrap opportunities.
+    for value in ["aaaaaa  \n", "\n\n", "", "a aaa aa\n"] {
+        r.tree.patch(&set(2, 12, attrs(value))).unwrap();
+        check(&mut r, 36.);
+    }
+    let invalid = block(&[vec![21, 0, 1, 0xff]]);
+    let bad = set(2, 12, invalid);
+    let mut w = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    w.apply(&full, 1.).unwrap().install(&mut t);
+    assert!(r.tree.patch(&bad).is_err());
+    assert!(w.apply(&bad, 1.).is_err());
+    assert_eq!(r.tree.encode(), full);
+    assert_eq!(t.encode(), full);
+}

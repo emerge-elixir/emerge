@@ -22,8 +22,8 @@ Aliases, constructors and tags are not independent units of implementation.
 The [DSL](../lib/emerge/ui.ex), [attribute codec](../lib/emerge/engine/attr_codec.ex),
 [retained decoder](../native/emerge_skia/src/tree/wire.rs) and
 [shape dispatch](../native/emerge_skia/src/tree/shapes.rs) distinguish what can
-be expressed from what can be drawn or receive input. **10 of 13** `main` kinds
-have retained support, including the partially ported single-line editor. `svg/2` uses the existing Image kind; `wrapped_column/2` is a
+be expressed from what can be drawn or receive input. **11 of 13** `main` kinds
+have retained support, including the two partially ported editors. `svg/2` uses the existing Image kind; `wrapped_column/2` is a
 retained-only addition. The [alignment roadmap](alignment.md) separates implemented box, inline, Nearby and scrollable Column sites from editor work.
 
 ### Image sources and sizing
@@ -56,15 +56,17 @@ The [reference comparisons](image-sizing-and-codecs.md#red-controls-before-imple
 
 - **Single-line input:** [Step 1](input-parity.md#step-1-single-line-controlled-edit) mounts `Input.text/2`, inserts a text commit and reconciles the binary `on_change` echo. [Step 2](input-parity.md#step-2-single-line-selection-and-editing) adds scalar caret movement, pointer selection, horizontal reveal, deletion and display-local clipboard commands. This is not yet a keyboard/IME text source on Wayland.
 
+- **Multiline geometry:** [Step 4](input-parity.md#step-4-multiline-geometry) wraps one editor leaf at its final inner width. Automatic height follows edits and resize; fixed-height fields clip without moving their siblings. Installed rows drive selection paint and pointer lookup.
+
 #### Remaining
 
-[Input control parity roadmap](input-parity.md): next is multiline geometry. Later steps cover multiline editing, Wayland text, slider, related listeners and interactive states; they are not parallel active ports.
+[Input control parity roadmap](input-parity.md): next is multiline editing and internal scrolling. Later steps cover Wayland text, slider, related listeners and interactive states; they are not parallel active ports.
 
-- **Text inputs (`Input.text/2`, `Input.multiline/2`):** Multiline geometry and editing, native Wayland keyboard text/IME and the system clipboard.
+- **Text inputs (`Input.text/2`, `Input.multiline/2`):** Multiline Enter, vertical navigation and internal caret reveal, native Wayland keyboard text/IME and the system clipboard.
 - **Sliders (`Input.slider/2`, `Input.Slider.config/0,1`):** Controlled range, value and step; track, filled track and thumb; delivery of value changes.
 - **Video (`video/2`):** Size and fit a named video target and paint its latest frame. Sending headless frames *out* does not implement video input.
-- **Fonts:** Letter spacing, word spacing, custom font loading and multiline text layout inside editors.
-- **Remaining element events (`Event`):** Mouse down/up/enter/leave/move, multiline/slider change and `virtual_key`. Multiline and slider focus and focused styles remain separate.
+- **Fonts:** Letter spacing, word spacing, custom font loading.
+- **Remaining element events (`Event`):** Mouse down/up/enter/leave/move, slider change and `virtual_key`. Slider focus and focused styles remain separate.
   Deliver each event to the installed element's callback, with [local pointer coordinates](../test/emerge/pointer_drag_test.exs) where applicable, custom `wrap_payload/3` and external PID targets.
 - **Interactive styles and animation (`Interactive`, `Animation`):** Hover, mouse-down and focused styles; `animate`, enter, exit and `change` policies. Animated lengths need reflow. Hit tests must follow moving elements, and frames must be paced until the animation reaches its endpoint and becomes idle.
 

@@ -17,7 +17,7 @@ impl Dispatcher {
         let Some(n) = &s.navigation else { return };
         if let Some((field, pick)) =
             n.editor(listener.key)
-                .zip(n.pick(listener.key, listener.local[0], word, extend))
+                .zip(n.pick(listener.key, listener.local, word, extend))
             && cx.owner.editors.pick(listener.key, field, pick)
         {
             cx.owner.actor.notify();

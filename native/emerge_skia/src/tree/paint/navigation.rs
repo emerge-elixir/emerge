@@ -67,8 +67,14 @@ impl Navigation {
             ScrollHit::unprojected(key, p.id, self.views.0[i], p.frame),
         ))
     }
-    pub fn pick(&self, key: Attachment, x: f64, word: bool, extend: bool) -> Option<editor::Pick> {
-        self.lines.as_ref()?.pick(key, x as f32, word, extend)
+    pub fn pick(
+        &self,
+        key: Attachment,
+        xy: [f64; 2],
+        word: bool,
+        extend: bool,
+    ) -> Option<editor::Pick> {
+        self.lines.as_ref()?.pick(key, xy, word, extend)
     }
     pub fn bindings(&self, key: Attachment) -> key_bindings::Bindings<'_> {
         if self.order.bound.is_empty() {
@@ -148,7 +154,7 @@ impl Order {
             {
                 self.bound.push((self.stops.len(), index.clone()));
             }
-            if m.shape == Shape::TextInput
+            if m.shape.editor()
                 && let Some(field) = e.editors.get(&k)
             {
                 self.editors.push((self.stops.len(), field.input.clone()));
@@ -301,11 +307,16 @@ impl Output {
         }
         Ok(())
     }
-    pub(in crate::tree) fn reserve_editor_stops(&mut self, n: usize) -> Result<(), String> {
+    pub(in crate::tree) fn reserve_editor_stops(
+        &mut self,
+        single: usize,
+        multi: usize,
+    ) -> Result<(), String> {
+        let n = single + multi;
         if n > 0 {
             let bank = self.navigation.as_mut().expect("editor focus stops");
             bank.order.reserve([0, 0, n, 0], Budget(0))?;
-            bank.lines = Some(editor_line::Bank::new(self.hits.readers(), n)?);
+            bank.lines = Some(editor_line::Bank::new(self.hits.readers(), single, multi)?);
         }
         Ok(())
     }

@@ -297,7 +297,7 @@ fn decode_attrs(raw: &[u8], shape: Shape) -> Result<(Attrs, key_bindings::Offset
                 key_lists.decode(tag, raw, r.block()?)?;
                 a.actions.set(tag, true);
             }
-            56 if shape == Shape::TextInput => a.actions.set(56, r.flag()?),
+            56 if shape.editor() => a.actions.set(56, r.flag()?),
             87 => a.scroll.emit = r.flag()?,
             30 => a.text_align = Some(r.alignment("text alignment")?),
             12 => match r.byte()? {
@@ -410,7 +410,7 @@ fn decode_attrs(raw: &[u8], shape: Shape) -> Result<(Attrs, key_bindings::Offset
     if !r.0.is_empty() {
         return Err("trailing attribute bytes".into());
     }
-    if shape == Shape::TextInput {
+    if shape.editor() {
         a.actions.editor();
         if a.actions.drag() {
             return Err("on_drag conflicts with text editing".into());
@@ -419,7 +419,7 @@ fn decode_attrs(raw: &[u8], shape: Shape) -> Result<(Attrs, key_bindings::Offset
     if a.scroll.port()
         && matches!(
             shape,
-            Shape::TextInput | Shape::Text | Shape::Empty | Shape::Image
+            Shape::Multiline | Shape::TextInput | Shape::Text | Shape::Empty | Shape::Image
         )
     {
         return Err("scrollbars require a block container".into());

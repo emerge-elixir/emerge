@@ -135,7 +135,9 @@ impl Drawing {
                         SkRect::default()
                     }
                 }
-                Command::Glyphs { bounds, .. } => sk(*bounds).with_outset((1., 1.)),
+                Command::EditorBands { clip: bounds, .. } | Command::Glyphs { bounds, .. } => {
+                    sk(*bounds).with_outset((1., 1.))
+                }
                 Command::Group { end, bounds, .. } => {
                     i = *end;
                     children = children.or(bounds.children);

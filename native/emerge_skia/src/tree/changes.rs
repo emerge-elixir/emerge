@@ -104,7 +104,7 @@ impl Elements {
         self.unlist(k);
         self.uncache(k);
         self.images.remove(k);
-        if self.slots[k].shape == Shape::TextInput {
+        if self.slots[k].shape.editor() {
             self.editors.remove(&k);
         }
         let m = self.slots.remove(k).unwrap();

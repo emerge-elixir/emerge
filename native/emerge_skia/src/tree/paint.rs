@@ -4,6 +4,7 @@ mod scrollbars;
 use bands::{Bands, Branch, Groups};
 pub(crate) use scrollbars::ScrollHit;
 mod editor_line;
+mod editor_rows;
 pub(super) use editor_line::bank_credit as editor_bank_credit;
 mod navigation;
 use interaction::Actions;
@@ -485,15 +486,17 @@ impl Composition {
 pub(super) fn compose(l: &mut Layers, e: &Elements, k: Key, requested: Outputs) -> Option<Outputs> {
     let ctx = &l.paint[k];
     let run = l.runs.get(k);
-    let editor = e.slots[k].shape == Shape::TextInput;
+    let editor = e.slots[k].shape.editor();
     if editor
         && requested.includes(0)
         && let Some(field) = e.editors.get(&k)
         && let Some(line) = editor_line::Line::new(e, l, k, *ctx)
     {
         let run = run.unwrap();
-        line.settle(field, run.metrics.left);
-        let basis = Some((run.revision, line.origin - ctx.frame.x, ctx.scale));
+        let basis = Some(line.basis(*ctx, run.revision));
+        if e.slots[k].shape == Shape::TextInput {
+            line.settle(field, run.metrics.left);
+        }
         l.editor_lines_changed |= field.geometry.replace(basis) != basis;
     }
     let parts = &mut l.parts;
@@ -749,6 +752,12 @@ enum Command {
     },
     ScrollThumb(Key, Rect, Rect, usize),
     Fill(Rect, Brush),
+    EditorBands {
+        style: editor_rows::Style,
+        points: Range<usize>,
+        brush: Brush,
+        clip: Rect,
+    },
     LocalRule(Rect, Brush, Rect), // snap the owner clip after placement
     Thumb(Rect, Rect, u32),       // full pill and its stationary clip, not a layout child
     Image(image::Sample),
@@ -773,6 +782,7 @@ enum Command {
         size: f32,
         color: Brush,
         range: Range<usize>,
+        points: usize,
     },
 }
 fn snap_clip(canvas: &skia_safe::Canvas, mut clip: Rect) -> Rect {
@@ -861,6 +871,7 @@ pub(super) struct Output {
     pub materials: usize,
     pub material_bytes: usize,
     pub rules: usize,
+    pub multiline_glyphs: usize,
     pub groups: usize,
     pub poses: usize,
     pub clip_nearby: usize,
@@ -1029,7 +1040,7 @@ impl Output {
     pub fn reserve_for(
         &mut self,
         owners: usize,
-        flat_glyphs: Option<usize>,
+        flat_glyphs: Option<(usize, usize)>,
         words: usize,
         extra_commands: usize,
         groups: usize,
@@ -1044,8 +1055,8 @@ impl Output {
                 // The qualified unbanded root emits its fill, window call,
                 // and chrome (at most one thumb per axis). Its glyphs exist only in the local bank.
                 flat_glyphs.map_or(4, |_| 2 * owners + 5 * words + extra_commands),
-                flat_glyphs.unwrap_or(0),
-                flat_glyphs.unwrap_or(0),
+                flat_glyphs.map_or(0, |(g, _)| g),
+                flat_glyphs.map_or(0, |(g, extra)| g + extra),
                 0,
                 0,
                 0,
@@ -1904,6 +1915,12 @@ impl Output {
         draw.scope = scope;
         if let Some(mut glyphs) = layers.parts.at(k).paint_at(layers.projection(k)).text {
             let run = layers.runs[k];
+            if e.slots[k].shape == Shape::Multiline {
+                let brush = self.index.brush(draw, e, ctx, ctx.frame);
+                editor_rows::paint(draw, e, k, layers, ctx, brush, glyphs.rules);
+                return;
+            }
+            let points = draw.positions.len();
             let start = draw.ids.len();
             for g in layers.text.glyphs.get(&run.span) {
                 draw.ids.push(g.id);
@@ -1960,6 +1977,7 @@ impl Output {
                 face: run.metrics.face,
                 size: run.metrics.size,
                 range: start..draw.ids.len(),
+                points,
             });
             if glyphs.rules & CARET != 0
                 && let Some(line) = &line
@@ -2745,6 +2763,20 @@ fn replay_inner(
                             _ => unreachable!(),
                         }
                     }
+                    Command::EditorBands {
+                        points,
+                        brush,
+                        clip,
+                        style,
+                    } => {
+                        style.replay(
+                            canvas,
+                            draw,
+                            points.clone(),
+                            *brush,
+                            snap_clip(canvas, *clip),
+                        );
+                    }
                     Command::Fill(r, brush) | Command::LocalRule(r, brush, _) => {
                         let r = match cmd {
                             Command::LocalRule(_, _, owner) => {
@@ -2768,6 +2800,7 @@ fn replay_inner(
                         face,
                         size,
                         range,
+                        points,
                         clip,
                         bounds,
                         snap_owner,
@@ -2793,7 +2826,8 @@ fn replay_inner(
                             let mut r = range.clone();
                             while !r.is_empty() {
                                 let ids = draw.ids.chunk(r.clone());
-                                let positions = draw.positions.chunk(r.clone());
+                                let x = points + (r.start - range.start);
+                                let positions = draw.positions.chunk(x..x + r.len());
                                 let n = ids.len().min(positions.len());
                                 glyphs(
                                     canvas,

@@ -79,8 +79,8 @@ impl Batch {
         old - removed + added
     }
     fn check_text_site(&self, e: &Elements, id: u64) -> Result<()> {
-        let (_, a) = self.declaration(e, id);
-        if !a.multiline || self.inline_text(e, id) {
+        let (shape, a) = self.declaration(e, id);
+        if shape == Shape::Multiline || !a.multiline || self.inline_text(e, id) {
             Ok(())
         } else {
             Err("multiline text is not in the first slice".into())

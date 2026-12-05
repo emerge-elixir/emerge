@@ -22,6 +22,7 @@ struct Demand {
     materials: usize,
     material_bytes: usize,
     rules: usize,
+    multiline_glyphs: usize,
     new_glyphs: usize,
     new_ids: usize,
     sizes: text::Sizes,
@@ -49,6 +50,7 @@ impl Demand {
             materials: t.output.materials,
             material_bytes: t.output.material_bytes,
             rules: t.output.rules,
+            multiline_glyphs: t.output.multiline_glyphs,
             new_glyphs: 0,
             new_ids: 0,
             sizes: t.layers.text.sizes,
@@ -163,6 +165,9 @@ impl Tree {
             {
                 d.live -= 1;
                 d.live_bytes -= e.raw(k).len();
+                if e.slots[k].shape == Shape::Multiline {
+                    d.multiline_glyphs -= e.attrs[k].glyph_count;
+                }
                 d.texts -= usize::from(e.slots[k].shape.uses_glyphs());
                 d.prose_hosts -= usize::from(e.slots[k].shape.has_prose_sites());
                 d.images -= usize::from(e.attrs[k].has_art());
@@ -236,6 +241,9 @@ impl Tree {
                     }));
             d.live += 1;
             d.live_bytes += len;
+            if s.shape == Shape::Multiline {
+                d.multiline_glyphs += a.glyph_count;
+            }
             d.texts += usize::from(s.shape.uses_glyphs());
             d.prose_hosts += usize::from(s.shape.has_prose_sites());
             d.images += usize::from(a.has_art());
@@ -432,7 +440,9 @@ impl Tree {
             .flatten();
         self.output.reserve_for(
             d.live,
-            drawing.is_none().then_some(desired),
+            drawing
+                .is_none()
+                .then_some((desired, d.multiline_glyphs * multiline::BAND_POINTS)),
             words,
             d.materials
                 + markers
@@ -602,6 +612,7 @@ impl Tree {
         self.output.materials = d.materials;
         self.output.material_bytes = d.material_bytes;
         self.output.rules = d.rules;
+        self.output.multiline_glyphs = d.multiline_glyphs;
         self.output.groups = d.groups;
         self.output.clip_nearby = d.clip_nearby;
         self.output.scrolls = d.scrolls;

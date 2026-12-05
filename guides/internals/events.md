@@ -8,6 +8,10 @@ On binary headless and retained Wayland, a pointer press or Tab can focus an `In
 
 Click or drag to select using the installed glyph positions; Shift extends the selection and a double click selects a Unicode word segment. Left/Right and Home/End move by scalar or to the line boundary; Shift extends those moves. Backspace and Delete operate on a selection or one scalar. Ctrl/Meta+A/C/X/V and middle-button primary paste use a clipboard local to this display. Moving or copying a selection sends no `on_change`. A narrow field reveals its steady caret without scrolling an enclosing port. Wayland-generated text, composition and system clipboard integration are still separate work. See [scope, bounds and tests](../../plans/input-parity.md#step-2-single-line-selection-and-editing).
 
+## Retained multiline geometry
+
+`Input.multiline/2` is one focused editor, not a column of fields. Its installed row table maps local y to a visual line, then local x to a scalar caret or word. Hard newlines consume one scalar; a soft break consumes none. An empty last line after LF has its own caret position. Replacing the width or route affects picks only after installation. Text commits use the mounted prediction and one binary change callback; a selection or width change sends none. Enter, Up/Down and internal scroll reveal are the next [input parity step](../../plans/input-parity.md).
+
 ## Retained focused keys
 
 A key binding makes its element focusable. The installed frame supplies both the matcher table and the route epoch. `:exact` requires the same modifier set; `:all` permits extras. On a matching release, `:key_up` is delivered before a completed `:key_press`. A repeat is another down, not another completed press. Changing focus or removing the matched binding cancels completion. The native route string selects a registry entry; it is not an application payload.

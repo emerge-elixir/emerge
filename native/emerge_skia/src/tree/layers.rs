@@ -294,7 +294,7 @@ impl Measuring<'_> {
         let k = self.k;
         let l = &mut self.layers;
         let ctx = l.context[k].inputs;
-        let len = if self.e.slots[k].shape == Shape::TextInput {
+        let len = if self.e.slots[k].shape.editor() {
             text.chars().count()
         } else {
             self.e.attrs[k].glyph_count
@@ -312,13 +312,28 @@ impl Measuring<'_> {
             h: run.metrics.height,
         };
         if changed {
+            if self.e.slots[k].shape == Shape::Multiline {
+                l.enqueue(Reflow, k, self.e);
+            }
             l.invalidate_composition(k, self.e.depth(k), Outputs::Draw);
             if let Some(p) = l.context[k].inline_host {
                 l.enqueue(Reflow, p, self.e);
             }
         }
         l.bounds.set(self.e.slots[k].index, len, len, false);
-        size
+        if self.e.slots[k].shape == Shape::Multiline {
+            let lines = l.text.lines(l.runs[k]);
+            let (w, h) = lines
+                .rows(f32::INFINITY)
+                .fold((1f32, 0usize), |(w, h), r| (w.max(r.width), h + 1));
+            Demand {
+                min_w: 1.,
+                w,
+                h: h as f32 * lines.height,
+            }
+        } else {
+            size
+        }
     }
 }
 pub(super) struct FlowCx<'a> {
@@ -400,6 +415,13 @@ impl ReflowCx<'_> {
     }
     pub fn measured_height(&self, c: Key) -> f32 {
         self.layers.measures[c].occupied.h
+    }
+    pub fn multiline_height(&self, k: Key) -> f32 {
+        if self.fixed_basis {
+            return self.measured_height;
+        }
+        let src = self.layers.text.lines(self.layers.runs[k]);
+        self.box_height(src.height * src.rows(self.inner_width(k)).count() as f32)
     }
     pub fn box_height(&self, demand: f32) -> f32 {
         if self.fixed_basis {
@@ -744,7 +766,7 @@ impl Layers {
     pub(super) fn reads_width_offer(&self, e: &Elements, k: Key) -> bool {
         let shape = e.slots[k].shape;
         shape.requests_fill_width(e, k)
-            || (shape == Shape::Paragraph && !e.attrs[k].sizing.width.definite())
+            || (shape.wrap_width() && !e.attrs[k].sizing.width.definite())
             || (shape == Shape::Text
                 && self
                     .context
@@ -760,7 +782,7 @@ impl Layers {
         {
             return measured;
         }
-        if e.slots[k].shape == Shape::Paragraph && !e.attrs[k].sizing.width.definite() {
+        if e.slots[k].shape.wrap_width() && !e.attrs[k].sizing.width.definite() {
             match edge {
                 Constraint::Natural => measured,
                 Constraint::Available(w) | Constraint::Assigned(w) => e.attrs[k]

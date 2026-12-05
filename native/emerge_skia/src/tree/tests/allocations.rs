@@ -2287,7 +2287,7 @@ fn fitting_editor_selection_and_five_installed_lines_use_no_heap() {
         counter.zero("five distinct line readers and selection/replacement",||{
             let frames=["b","x","猫","z"].map(|s|{assert!(inbox.append(key,&field,s,now,true,|_|()).unwrap());assert!(inbox.collect(&mut t));frame(&mut t)});
             for (i,s) in std::iter::once(&first).chain(&frames).enumerate(){
-                assert!(matches!(s.navigation.as_ref().unwrap().pick(key,100.,false,false),Some(editor::Pick::Caret(n,false)) if n==i+1));
+                assert!(matches!(s.navigation.as_ref().unwrap().pick(key,[100.,0.],false,false),Some(editor::Pick::Caret(n,false)) if n==i+1));
             }
             drop(frames);
             let shapes=t.layers.text.shapes;
@@ -2336,4 +2336,80 @@ fn five_binding_readers_keep_their_own_key_routes_without_layout_allocations() {
             }
         });
     })
+}
+
+#[test]
+fn fitting_multiline_extremes_and_five_installed_line_tables_use_no_heap() {
+    heap_test(|c| {
+        // Force local recordings (including the inherited rules), not just
+        // the flat drawing. A one-pixel field can put every glyph on a row.
+        let full = upload(&[
+            node(
+                1,
+                3,
+                block(&[px(1, 80.), px(2, 64.), vec![8, 1], vec![47, 1], vec![48, 1]]),
+                &[2],
+            ),
+            node(2, 12, block(&[px(1, 1.), text("")[2..].to_vec()]), &[]),
+        ]);
+        let mut t = Tree::for_session(0);
+        Publisher::new(0).apply(&full, 1.).unwrap().install(&mut t);
+        let k = t.elements.ids[&2];
+        let key = Attachment(k, t.elements.slots[k].attachment);
+        let field = t.elements.editors[&k].input.clone();
+        let inbox = editor::Inbox::default();
+        let now = std::time::Instant::now();
+        let append = |s| inbox.append(key, &field, s, now, false, |_| unreachable!());
+        let frame = |t: &mut Tree| {
+            t.refresh(80., 64., 1.).unwrap();
+            t.seal().unwrap()
+        };
+        let lines = "\n".repeat(editor::LIMIT);
+        let letters = "a".repeat(editor::LIMIT);
+        inbox.focus(Some(key));
+        assert!(inbox.collect(&mut t));
+        let first = frame(&mut t);
+        c.zero(
+            "incremental wraps, pinned picks and funded ASCII/LF extremes",
+            || {
+                let frames = ["a", "\n", "b", "\n"].map(|s| {
+                    assert!(append(s).unwrap() && inbox.collect(&mut t));
+                    frame(&mut t)
+                });
+                let pick = |s: &paint::Scene, y| {
+                    s.navigation
+                        .as_ref()
+                        .unwrap()
+                        .pick(key, [1e7, y], false, false)
+                };
+                for (n, s) in std::iter::once(&first).chain(&frames).enumerate() {
+                    assert!(matches!(pick(s,1e7),Some(editor::Pick::Caret(i,false)) if i==n));
+                }
+                drop(frames);
+                for value in [&lines, &letters] {
+                    inbox.pick(key, &field, editor::Pick::Caret(0, false));
+                    inbox.pick(key, &field, editor::Pick::Caret(editor::LIMIT, true));
+                    assert!(append(value).unwrap() && inbox.collect(&mut t));
+                    let last = frame(&mut t);
+                    assert!(matches!(
+                        pick(&last, 1e7),
+                        Some(editor::Pick::Caret(editor::LIMIT, false))
+                    ));
+                    assert!(matches!(
+                        pick(&first, 1e7),
+                        Some(editor::Pick::Caret(0, false))
+                    ));
+                    assert_eq!(
+                        append("!"),
+                        Err("multiline value exceeds 65535 UTF-8 bytes")
+                    );
+                    let shapes = t.layers.text.shapes;
+                    inbox.pick(key, &field, editor::Pick::Caret(0, true));
+                    assert!(inbox.collect(&mut t));
+                    drop(frame(&mut t));
+                    assert_eq!(t.layers.text.shapes, shapes);
+                }
+            },
+        );
+    });
 }

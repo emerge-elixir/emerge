@@ -363,6 +363,7 @@ impl Output {
             draw.scope = space.line_scope(outer, scope, mask);
             let run = l.runs[source];
             for f in line {
+                let points = draw.positions.len();
                 let start = draw.ids.len();
                 for (id, pos) in l.text.word_glyphs(run, f.first as usize..f.end as usize) {
                     draw.ids.push(id);
@@ -382,6 +383,7 @@ impl Output {
                         size: run.metrics.size,
                         color: brush,
                         range: start..draw.ids.len(),
+                        points,
                     });
                     draw.rules(
                         source_ctx.rules,

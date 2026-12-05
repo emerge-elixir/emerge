@@ -137,6 +137,7 @@ define_shapes!(
     el::El,
     text_leaf::Text,
     text_input::TextInput,
+    multiline::Multiline,
     paragraph::Paragraph,
     text_column::TextColumn,
     image::Image,
@@ -144,6 +145,12 @@ define_shapes!(
 );
 
 impl Shape {
+    pub fn editor(self) -> bool {
+        matches!(self, Self::TextInput | Self::Multiline)
+    }
+    pub fn wrap_width(self) -> bool {
+        matches!(self, Self::Paragraph | Self::Multiline)
+    }
     pub fn check_children(self, count: usize) -> Result<(), String> {
         match with_shape!(self, |S| PayloadOf::<S>::MAX_CHILDREN) {
             max if count <= max => Ok(()),

@@ -13,9 +13,17 @@ use slotmap::{SlotMap, new_key_type};
 use std::hash::{DefaultHasher, Hash, Hasher};
 new_key_type! { struct SharedKey; }
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) enum Break {
+    #[default]
+    None,
+    Hard,
+    Space,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Glyph {
     pub id: u16,
     anchor: bool,
+    pub line_break: Break,
     pub pos: Point,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -115,6 +123,13 @@ impl Strike {
             *g = Glyph {
                 id,
                 anchor: ch == '\u{200b}',
+                line_break: if ch == '\n' {
+                    Break::Hard
+                } else if ch.is_whitespace() {
+                    Break::Space
+                } else {
+                    Break::None
+                },
                 pos: Point::new(pos, 0.),
             };
             let mut rect = self.bounds[id as usize];
@@ -275,6 +290,15 @@ impl TextStore {
         let s = self.strike(run);
         let id = s.face.cmap().map(' ').map_or(0, |g| g.to_u32() as usize);
         s.widths[id] * s.scale
+    }
+    pub fn lines(&self, run: Run) -> super::multiline::Source<'_> {
+        let strike = self.strike(run);
+        super::multiline::Source {
+            glyphs: self.glyphs.get(&run.span),
+            widths: &strike.widths,
+            scale: strike.scale,
+            height: run.metrics.height.max(run.metrics.size).max(1.),
+        }
     }
     pub fn word_width(&self, run: Run, range: std::ops::Range<usize>) -> f32 {
         let s = self.strike(run);

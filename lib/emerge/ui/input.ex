@@ -152,8 +152,8 @@ defmodule Emerge.UI.Input do
 
   `Input.multiline/2` defaults to a minimum height of one text line. When no
   explicit `height(...)` attr is present, it grows vertically to fit its
-  wrapped content. When you do provide `height(...)`, the element remains
-  multiline but stops auto-growing.
+  wrapped content. `height(content())` also requests content sizing. Use a
+  fixed height such as `height(px(80))` to wrap without growing the box.
 
   Like `Input.text/2`, pair it with `Emerge.UI.Event.on_change/1` and treat the
   second argument as the source of truth for the currently rendered content.

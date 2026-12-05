@@ -47,9 +47,11 @@ impl Subtree {
         let b = a.sizing;
         let local_reflows = !matches!(b.height, Length::Px(_))
             && match shape {
-                Shape::WrappedRow | Shape::WrappedColumn | Shape::Paragraph | Shape::TextColumn => {
-                    true
-                }
+                Shape::Multiline
+                | Shape::WrappedRow
+                | Shape::WrappedColumn
+                | Shape::Paragraph
+                | Shape::TextColumn => true,
                 Shape::El | Shape::Row | Shape::Column => kids.reflows_height,
                 Shape::Image => b.height_from_width(),
                 Shape::TextInput | Shape::Text | Shape::Empty => false,
@@ -67,7 +69,7 @@ impl Subtree {
             && ((pack && (self.direct > 1 || kids.projects_offer))
                 || ((shape.passes_cross_height() || shape == Shape::Column) && kids.packed_share));
         let reads_width = b.width.weight().is_some()
-            || (shape == Shape::Paragraph && !b.width.definite())
+            || (shape.wrap_width() && !b.width.definite())
             || (matches!(shape, Shape::Column | Shape::TextColumn)
                 && b.width == Length::Auto
                 && kids.fills_width);
@@ -88,6 +90,7 @@ impl Subtree {
         // independent height slot. A WrappedRow can also read width through
         // membership, without a single width-sensitive child.
         let slot_reads_width = match shape {
+            Shape::Multiline => true,
             Shape::Paragraph | Shape::TextColumn => self.direct != 0,
             Shape::WrappedRow => self.direct > 1 || kids.width_sensitive_fit,
             Shape::El | Shape::Row | Shape::WrappedColumn => kids.width_sensitive_fit,
