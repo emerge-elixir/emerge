@@ -10,8 +10,7 @@ use wayland_client::protocol::wl_touch::WlTouch;
 struct Contact {
     id: u64,
     surface: (f64, f64),
-    down_ms: u32,
-    down_at: Instant,
+    clock: ContactClock,
 }
 impl Contact {
     fn event(self, phase: TouchPhase, mapping: Mapping) -> InputEvent {
@@ -22,9 +21,6 @@ impl Contact {
             x,
             y,
         }
-    }
-    fn at(self, ms: u32) -> Instant {
-        self.down_at + Duration::from_millis(u64::from(ms.wrapping_sub(self.down_ms)))
     }
 }
 #[derive(Default)]
@@ -46,7 +42,7 @@ impl Contacts {
 }
 impl WindowApp {
     fn cancel_touches(&mut self) {
-        self.display.input.interrupt_momentum();
+        self.display.input.interrupt_momentum(&self.owner);
         let contacts = std::mem::take(&mut self.touch.active);
         if let Some(m) = self.installed {
             for (_, c) in contacts {
@@ -88,11 +84,13 @@ impl TouchHandler for WindowApp {
         let contact = Contact {
             id: self.touch.serial,
             surface: position,
-            down_ms: time,
-            down_at: Instant::now(),
+            clock: ContactClock::new(time),
         };
         self.touch.active.insert(id, contact);
-        self.input_at(contact.event(TouchPhase::Down, mapping), contact.down_at);
+        self.input_at(
+            contact.event(TouchPhase::Down, mapping),
+            contact.clock.down_at,
+        );
     }
     fn motion(
         &mut self,
@@ -109,7 +107,7 @@ impl TouchHandler for WindowApp {
         if let Some((c, m)) = self.touch.active.get_mut(&id).zip(self.installed) {
             c.surface = position;
             let c = *c;
-            self.input_at(c.event(TouchPhase::Move, m), c.at(time));
+            self.input_at(c.event(TouchPhase::Move, m), c.clock.at(time));
         }
     }
     fn up(
@@ -124,7 +122,7 @@ impl TouchHandler for WindowApp {
         if self.touch.owns(t)
             && let Some((c, m)) = self.touch.active.remove(&id).zip(self.installed)
         {
-            self.input_at(c.event(TouchPhase::Up, m), c.at(time));
+            self.input_at(c.event(TouchPhase::Up, m), c.clock.at(time));
         }
     }
     fn cancel(&mut self, _: &Connection, _: &QueueHandle<Self>, t: &WlTouch) {

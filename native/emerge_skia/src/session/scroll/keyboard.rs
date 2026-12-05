@@ -46,6 +46,7 @@ impl Driver {
         };
         if let Some((p, next)) = chosen.or(horizontal.filter(|_| !vertical)) {
             self.interrupt();
+            self.stop_elastic(cx.owner, None);
             self.commit(p, next, cx);
         }
     }

@@ -111,6 +111,7 @@ impl SeatHandler for WindowApp {
     ) {
         if cap == Capability::Pointer && self.pointer.as_ref().is_some_and(|(s, _)| s == &seat) {
             self.pointer.take();
+            self.pointer_clock = None;
             self.input(CursorEntered { entered: false });
         }
         if cap == Capability::Keyboard && self.keyboard.as_ref().is_some_and(|(s, _)| s == &seat) {
@@ -282,8 +283,14 @@ impl PointerHandler for WindowApp {
                     self.input(CursorEntered { entered: true });
                     self.input(CursorPos { x, y });
                 }
-                PointerEventKind::Leave { .. } => self.input(CursorEntered { entered: false }),
-                PointerEventKind::Motion { .. } => self.input(CursorPos { x, y }),
+                PointerEventKind::Leave { .. } => {
+                    self.pointer_clock = None;
+                    self.input(CursorEntered { entered: false });
+                }
+                PointerEventKind::Motion { time } => {
+                    let at = self.pointer_clock.map_or_else(Instant::now, |c| c.at(time));
+                    self.input_at(CursorPos { x, y }, at);
+                }
                 PointerEventKind::Axis {
                     horizontal,
                     vertical,
@@ -296,18 +303,42 @@ impl PointerHandler for WindowApp {
                         self.input(CursorScroll { dx, dy, x, y });
                     }
                 }
-                PointerEventKind::Press { button: 0x110, .. }
-                | PointerEventKind::Release { button: 0x110, .. } => self.input(CursorButton {
-                    button: input::pointer::BUTTON_LEFT.into(),
-                    action: if matches!(e.kind, PointerEventKind::Press { .. }) {
-                        input::ACTION_PRESS
+                PointerEventKind::Press {
+                    button: 0x110,
+                    time,
+                    ..
+                }
+                | PointerEventKind::Release {
+                    button: 0x110,
+                    time,
+                    ..
+                } => {
+                    let (action, at) = if matches!(e.kind, PointerEventKind::Press { .. }) {
+                        let clock = ContactClock::new(time);
+                        self.pointer_clock = Some(clock);
+                        (input::ACTION_PRESS, clock.down_at)
                     } else {
-                        input::ACTION_RELEASE
-                    },
-                    mods: self.mods,
-                    x,
-                    y,
-                }),
+                        (
+                            input::ACTION_RELEASE,
+                            self.pointer_clock
+                                .take()
+                                .map_or_else(Instant::now, |c| c.at(time)),
+                        )
+                    };
+                    self.input_at(
+                        CursorButton {
+                            button: input::pointer::BUTTON_LEFT.into(),
+                            action,
+                            mods: self.mods,
+                            x,
+                            y,
+                        },
+                        at,
+                    );
+                }
+                PointerEventKind::Press { .. } => {
+                    self.display.input.interrupt_momentum(&self.owner)
+                }
                 _ => (),
             }
         }
@@ -337,4 +368,10 @@ fn wheel_units_choose_one_source_per_axis_and_precise_uses_the_installed_ratio()
     assert_eq!(axis(sample, 45., precise), -45.);
     sample.discrete = 0;
     assert_eq!(axis(sample, 45., precise), -(3.5 * 113. / 75.) as f32);
+}
+
+#[test]
+fn batched_pointer_events_use_protocol_elapsed_time_across_wrap() {
+    let c = ContactClock::new(u32::MAX - 2);
+    assert_eq!(c.at(5) - c.down_at, Duration::from_millis(8));
 }

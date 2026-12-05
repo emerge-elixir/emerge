@@ -5,11 +5,12 @@ use super::{
     dispatch::{Context, Position},
     *,
 };
+mod elastic;
 mod keyboard;
 mod kinetic;
 use crate::tree::{
     Attachment, Scene, ScrollHit,
-    scroll::{Progress, Update},
+    scroll::{Elastic, Progress, Update, VisualInput},
 };
 pub(super) use kinetic::Velocity;
 use std::collections::HashMap;
@@ -19,17 +20,18 @@ pub(super) struct Inbox(Mutex<HashMap<Attachment, Update>>);
 impl Inbox {
     fn post(
         &self,
-        key: Attachment,
+        p: ScrollHit,
+        elastic: Option<Elastic>,
         axes: [Progress; 2],
         moved: [bool; 2],
         callback: Option<Instant>,
     ) {
-        self.0
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .entry(key)
-            .or_default()
-            .record(axes, moved, callback);
+        let mut inbox = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        let entry = inbox.entry(p.key).or_default();
+        entry.record(axes, moved, callback);
+        if elastic.is_some() {
+            Self::merge_visual(entry, elastic::stamp(p), None, elastic);
+        }
     }
     fn hover(&self, old: Option<(Attachment, usize)>, next: Option<(Attachment, usize)>) {
         let mut inbox = self.0.lock().unwrap_or_else(|p| p.into_inner());
@@ -62,13 +64,18 @@ enum Capture {
         axis: usize,
         epoch: u64,
         grip: f32,
+        thumb: bool,
     },
     Pan {
         key: Attachment,
         epochs: [u64; 2],
         start: [f32; 2],
         last: [f32; 2],
-        active: bool,
+        // Port-local launch axis, chosen once at promotion; direct movement
+        // stays biaxial unless a competing swipe locked a screen axis.
+        primary: Option<usize>,
+        raw: [f64; 2],
+        version: u64,
         locked: Option<usize>,
     },
 }
@@ -78,6 +85,8 @@ pub(super) struct Driver {
     cursor: Option<[f32; 2]>,
     hover: Option<(Attachment, usize)>,
     predicted: HashMap<Attachment, [Progress; 2]>,
+    elastic_owner: Option<elastic::Stamp>,
+    held: Option<elastic::Stamp>,
     serial: u64,
     fling: Option<kinetic::Fling>,
 }
@@ -104,6 +113,15 @@ impl Driver {
     }
     pub fn has_capture(&self) -> bool {
         self.capture.is_some()
+    }
+    pub fn panning(&self) -> bool {
+        matches!(
+            self.capture,
+            Some(Capture::Pan {
+                primary: Some(_),
+                ..
+            })
+        )
     }
     pub fn pointer_at(&mut self, at: [f32; 2]) {
         self.cursor = Some(at);
@@ -158,9 +176,15 @@ impl Driver {
         self.reconcile_fling(scene);
         if !self.capture.is_none_or(|c| match c {
             Capture::Thumb {
-                key, axis, epoch, ..
+                key,
+                axis,
+                epoch,
+                thumb,
+                ..
             } => scene.hits.scroll_port(key).is_some_and(|p| {
-                p.view.axes[axis].epoch == epoch && p.bar(axis).is_some_and(|b| b.travel > 0.)
+                p.view.axes[axis].epoch == epoch
+                    && p.bar(axis)
+                        .is_some_and(|b| b.travel > 0. && b.target(thumb))
             }),
             Capture::Pan { key, epochs, .. } => scene
                 .hits
@@ -171,21 +195,37 @@ impl Driver {
         }
     }
     fn commit(&mut self, p: ScrollHit, next: [f64; 2], cx: &Context<'_, '_>) {
+        self.commit_pose(p, next, None, cx);
+    }
+    fn commit_pose(
+        &mut self,
+        p: ScrollHit,
+        next: [f64; 2],
+        elastic: Option<Elastic>,
+        cx: &Context<'_, '_>,
+    ) {
         let mut axes = self.axes(p);
         let moved = std::array::from_fn(|i| next[i].is_finite() && axes[i].pos != next[i]);
-        if moved == [false; 2] {
+        let logical = moved != [false; 2];
+        if !logical && elastic.is_none() {
             return;
         }
-        self.serial += 1;
-        for (i, a) in axes.iter_mut().enumerate().filter(|(i, _)| moved[*i]) {
-            a.pos = next[i];
-            a.input = self.serial;
+        if let Some(e) = elastic {
+            self.elastic_owner =
+                (e.offset != [0.; 2] || e.velocity.is_some()).then(|| elastic::stamp(p));
         }
-        self.predicted.insert(p.key, axes);
-        let to = cx.pid.filter(|_| p.view.emit);
+        if logical {
+            self.serial += 1;
+            for (i, a) in axes.iter_mut().enumerate().filter(|(i, _)| moved[*i]) {
+                a.pos = next[i];
+                a.input = self.serial;
+            }
+            self.predicted.insert(p.key, axes);
+        }
+        let to = cx.pid.filter(|_| logical && p.view.emit);
         cx.owner
             .scroll
-            .post(p.key, axes, moved, to.map(|_| Instant::now()));
+            .post(p, elastic, axes, moved, to.map(|_| Instant::now()));
         cx.owner.actor.notify();
         if to.is_some() {
             cx.payload(p.id, scroll(), Position::from(axes.map(|p| p.pos)));
@@ -193,16 +233,9 @@ impl Driver {
     }
     fn moved(&self, p: ScrollHit, delta: [f32; 2]) -> [f64; 2] {
         let axes = self.axes(p);
-        std::array::from_fn(|i| {
-            if p.view.range[i] > 0. && delta[i].is_finite() {
-                (axes[i].pos - f64::from(delta[i]) / f64::from(p.view.range[i])).clamp(0., 1.)
-            } else {
-                axes[i].pos
-            }
-        })
+        std::array::from_fn(|i| moved_axis(axes[i].pos, delta[i], p.view.range[i]))
     }
     pub fn wheel(&mut self, s: &Scene, at: [f32; 2], delta: [f32; 2], cx: &Context<'_, '_>) {
-        self.interrupt();
         self.pointer_at(at);
         // Route the two device components independently (e.g. a horizontal
         // strip inside a vertical page); combine them before notifying a port.
@@ -235,7 +268,12 @@ impl Driver {
     }
     pub fn press(&mut self, s: &Scene, x: f32, y: f32, cx: &Context<'_, '_>) -> bool {
         self.cancel();
-        let Some((p, axis)) = s.hits.region_at(s.viewport, x, y) else {
+        let region = s.hits.region_at(s.viewport, x, y);
+        self.stop_elastic(
+            cx.owner,
+            region.and_then(|(p, axis)| axis.is_none().then_some(p)),
+        );
+        let Some((p, axis)) = region else {
             return false;
         };
         if let Some(axis) = axis {
@@ -246,7 +284,7 @@ impl Driver {
             // uninstalled successor. A track press centers it on the pointer.
             let grip = (point - bar.start - (p.view.axes[axis].pos * f64::from(bar.travel)) as f32)
                 / bar.length;
-            let grip = if (0.0..=1.0).contains(&grip) {
+            let grip = if bar.thumb_hit(p.point(x, y)) {
                 grip
             } else {
                 if let Some(f) = bar.fraction(point, 0.5) {
@@ -260,6 +298,7 @@ impl Driver {
                 axis,
                 epoch: p.view.axes[axis].epoch,
                 grip,
+                thumb: bar.thumb_hit(p.point(x, y)),
             });
             return true;
         }
@@ -268,7 +307,9 @@ impl Driver {
             epochs: p.view.axes.map(|a| a.epoch),
             start: [x, y],
             last: [x, y],
-            active: false,
+            primary: None,
+            raw: elastic::initial(p),
+            version: p.view.visual_epoch,
             locked: None,
         });
         false
@@ -300,7 +341,9 @@ impl Driver {
                 key,
                 start,
                 last,
-                active,
+                primary,
+                mut raw,
+                version,
                 locked,
                 ..
             }) => {
@@ -308,42 +351,74 @@ impl Driver {
                     self.cancel();
                     return false;
                 };
-                if !active && (x - start[0]).hypot(y - start[1]) < PAN_SLOP {
+                if primary.is_none() && (x - start[0]).hypot(y - start[1]) < PAN_SLOP {
                     return false;
                 }
                 // Choose the accepting ancestor only after the gesture has a
                 // direction. Once captured it remains the owner up to release.
                 let delta = [x - last[0], y - last[1]];
                 let dominant = usize::from(delta[1].abs() >= delta[0].abs());
-                let choose = |axis: Option<usize>| {
-                    let [dx, dy] = components(delta, axis);
-                    s.hits
-                        .ancestors(Some(p))
-                        .find(|&p| self.moved(p, p.vector(dx, dy)) != self.axes(p).map(|a| a.pos))
-                };
-                let port = if active {
-                    Some(p)
-                } else {
-                    choose(Some(dominant))
-                        .or_else(|| (!competing_swipe).then(|| choose(None)).flatten())
-                };
-                let Some(p) = port else { return false };
                 let locked = locked.or_else(|| competing_swipe.then_some(dominant));
                 let [dx, dy] = components(delta, locked);
-                let next = self.moved(p, p.vector(dx, dy));
-                self.commit(p, next, cx);
+                let choose = |axis| {
+                    let [px, py] = components(delta, axis);
+                    let candidate = |p: ScrollHit, fitting: bool| {
+                        let pos = self.axes(p).map(|a| a.pos);
+                        let probe = p.vector(px, py);
+                        let accepts = |i: usize, d: f32| {
+                            d != 0.
+                                && p.view.enabled[i]
+                                && (moved_axis(pos[i], d, p.view.range[i]) != pos[i]
+                                    || p.view.policy.bounce && (p.view.range[i] > 0. || fitting))
+                        };
+                        if !(0..2).any(|i| accepts(i, probe[i])) {
+                            return None;
+                        }
+                        // Rank the actual local movement, not the screen-space
+                        // component used to probe nested ports.
+                        let local = p.vector(dx, dy);
+                        (0..2)
+                            .filter(|&i| accepts(i, local[i]))
+                            .max_by(|&a, &b| local[a].abs().total_cmp(&local[b].abs()))
+                            .map(|axis| (p, axis))
+                    };
+                    s.hits
+                        .ancestors(Some(p))
+                        .find_map(|p| candidate(p, false))
+                        .or_else(|| s.hits.ancestors(Some(p)).find_map(|p| candidate(p, true)))
+                };
+                let accepted = primary.map(|axis| (p, axis)).or_else(|| {
+                    choose(Some(dominant))
+                        .or_else(|| (!competing_swipe).then(|| choose(None)).flatten())
+                });
+                let Some((p, primary)) = accepted else {
+                    return false;
+                };
+                if key != p.key || version != p.view.visual_epoch {
+                    raw = elastic::initial(p);
+                }
+                self.drag_pixels(p, p.vector(dx, dy), &mut raw, cx);
                 self.capture = Some(Capture::Pan {
                     key: p.key,
                     epochs: p.view.axes.map(|a| a.epoch),
                     start,
                     last: [x, y],
-                    active: true,
+                    primary: Some(primary),
+                    raw,
+                    version: p.view.visual_epoch,
                     locked,
                 });
                 true
             }
             None => false,
         }
+    }
+}
+fn moved_axis(pos: f64, delta: f32, range: f32) -> f64 {
+    if range > 0. && delta.is_finite() {
+        (pos - f64::from(delta) / f64::from(range)).clamp(0., 1.)
+    } else {
+        pos
     }
 }
 fn components(mut d: [f32; 2], axis: Option<usize>) -> [f32; 2] {

@@ -1,5 +1,5 @@
 //! One physical source owns a contact. Mouse and touch share decisions, not
-//! synthetic raw events. Only a touch pan can pass velocity to the scroll driver.
+//! synthetic raw events. Only an accepted content pan can launch momentum.
 use super::*;
 use crate::{
     input::TouchPhase,
@@ -71,6 +71,9 @@ fn direction([dx, dy]: [f32; 2]) -> Option<usize> {
     }
 }
 impl Gesture {
+    pub(super) fn interrupt_velocity(&mut self) {
+        self.velocity = Velocity::new(Instant::now(), self.last);
+    }
     pub(super) fn suppress(&mut self) {
         self.mode = Mode::Suppressed;
         self.listener = None;
@@ -133,6 +136,7 @@ impl Dispatcher {
         {
             drag_event(cx, h, input::cancel());
         }
+        self.scroll.stop_elastic(cx.owner, None);
         self.scroll.cancel();
     }
     pub(super) fn contact(
@@ -159,6 +163,7 @@ impl Dispatcher {
             let mode = if chrome {
                 Mode::Scroll
             } else if let Some(t) = listener.filter(|t| t.actions.drag()) {
+                self.scroll.stop_elastic(cx.owner, None);
                 self.scroll.cancel();
                 drag_event(cx, t, start());
                 Mode::Drag
@@ -187,8 +192,9 @@ impl Dispatcher {
         }
         // A contact up may carry its last displacement without a separate move.
         // Never synthesize a drag :move or a hover from that release.
-        if at != g.last && (phase == Move || source != Source::Mouse && phase == Up) {
-            g.velocity.moved(now, at);
+        if at != g.last
+            && (phase == Move || phase == Up && (source != Source::Mouse || self.scroll.panning()))
+        {
             match g.mode {
                 Mode::Pending | Mode::Scroll => {
                     let swipes = g.listener.is_some_and(|t| t.actions.swipes());
@@ -199,6 +205,7 @@ impl Dispatcher {
                     let intent = direction([dx, dy]);
                     if matches!(g.mode, Mode::Scroll) || !swipes || intent.is_some() {
                         if self.scroll.motion(s, x, y, swipes, cx) {
+                            g.velocity.moved(now, at);
                             g.mode = Mode::Scroll;
                         } else if !g.tap {
                             let axis = intent.unwrap_or(usize::from(dy.abs() >= dx.abs()));
@@ -232,12 +239,10 @@ impl Dispatcher {
         self.gesture = None;
         match g.mode {
             Mode::Scroll => {
-                let velocity = if source == Source::Mouse {
-                    [0.; 2]
-                } else {
-                    g.velocity.released(now)
-                };
-                self.scroll.release(s, velocity, now);
+                // The protocol timestamp preserves input intervals even if a
+                // queued press reached us late. Never arm a future trajectory.
+                self.scroll
+                    .release(s, g.velocity.released(now), now.min(Instant::now()), cx);
             }
             Mode::Drag => {
                 if let Some(t) = g.target(s, at) {

@@ -77,6 +77,19 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
         ])
       end
 
+      def render(%{pose: {:rail, mode, route}}) do
+        el(
+          [Scroll.config(thumb: :never, track: [visibility: mode, color: :green, width: 10])],
+          el(
+            [width(px(64)), height(px(64)), scrollbar_y(), Event.on_scroll(route)],
+            el(
+              [width(px(64)), height(px(200)), Background.color(:red), Event.on_click(route)],
+              none()
+            )
+          )
+        )
+      end
+
       def render(%{pose: :fling}),
         do:
           el(
@@ -218,27 +231,46 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
     end
 
     if @api == :headless do
-      test "a release trajectory waits for installation rather than queuing missed ticks", %{
-        v: v,
-        r: r
-      } do
-        send(v, {:pose, :fling})
+      for source <- [:mouse, :touch] do
+        @source source
+        test "a #{@source} release trajectory waits for installation rather than queuing missed ticks",
+             %{
+               v: v,
+               r: r
+             } do
+          send(v, {:pose, :fling})
+          stage(:installed, 3)
+          gate(r, :opportunity, true)
+
+          contact = fn phase, y ->
+            assert :ok == Emerge.TestSupport.Headless.contact(r, @source, phase, 5, y)
+          end
+
+          contact.(:down, 45)
+          Process.sleep(16)
+          contact.(:move, -155)
+          assert_receive {:routed, {:pan, %{y: 0.02}}}
+          contact.(:up, -155)
+          assert_receive {:routed, {:pan, %{y: first}}} when first > 0.02, 1_000
+          refute_receive {:routed, {:pan, _}}, 120
+          gate(r, :opportunity, false)
+          assert_receive {:routed, {:pan, %{y: next}}} when next > first, 1_000
+        end
+      end
+
+      test "a staged inherited rail does not claim its gutter until installed", %{v: v, r: r} do
+        send(v, {:pose, {:rail, :never, :old}})
         stage(:installed, 3)
         gate(r, :opportunity, true)
-
-        contact = fn phase, y ->
-          assert :ok == EmergeSkia.send_input(r, {:touch, {7, phase, {5, y}}})
-        end
-
-        contact.(:down, 45)
-        Process.sleep(16)
-        contact.(:move, -155)
-        assert_receive {:routed, {:pan, %{y: 0.02}}}
-        contact.(:up, -155)
-        assert_receive {:routed, {:pan, %{y: first}}} when first > 0.02, 1_000
-        refute_receive {:routed, {:pan, _}}, 120
+        send(v, {:pose, {:rail, :always, :new}})
+        stage(:ready, 4)
+        click_point(r, {60.0, 45.0})
+        assert_receive {:routed, {:old, %{x: 60.0, y: 45.0}}}
         gate(r, :opportunity, false)
-        assert_receive {:routed, {:pan, %{y: next}}} when next > first, 1_000
+        stage(:installed, 4)
+        click_point(r, {60.0, 45.0})
+        assert_receive {:routed, {:new, %{y: pos}}} when pos > 0.0 and pos <= 1.0
+        refute_received {:routed, {:new, %{x: 60.0}}}
       end
 
       test "a held focus registry cannot change payload-free key routes until installation", %{

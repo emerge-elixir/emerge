@@ -288,26 +288,29 @@ defmodule EmergeSkia.ScrollInputsTest do
     refute_received {:application, _}
   end
 
-  test "release advances a touch pan to the range edge then stops producing frames" do
-    {_, r} =
-      Headless.mount({90, 60}, fn ->
-        el(
-          [width(px(90)), height(px(60)), scrollbar_y(), Event.on_scroll(:pan)],
-          box(80, 260, [Event.on_click(:tap)])
-        )
-      end)
+  for source <- [:mouse, :touch] do
+    @source source
+    test "release advances a #{@source} pan to the range edge then stops producing frames" do
+      {_, r} =
+        Headless.mount({90, 60}, fn ->
+          el(
+            [width(px(90)), height(px(60)), scrollbar_y(), Event.on_scroll(:pan)],
+            box(80, 260, [Event.on_click(:tap)])
+          )
+        end)
 
-    Headless.pixels()
-    :ok = touch(r, 1, :down, 20, 50)
-    Process.sleep(16)
-    :ok = touch(r, 1, :move, 20, -130)
-    assert_receive {:application, {:pan, %{y: 0.9}}}
-    :ok = touch(r, 1, :up, 20, -130)
-    assert_receive {:application, {:pan, %{y: 1.0}}}, 1000
-    refute_receive {:application, {:pan, _}}, 80
-    refute_received {:application, {:tap, _}}
-    drain_frames()
-    refute_receive {:emerge_skia_frame, _}, 80
+      Headless.pixels()
+      :ok = Headless.contact(r, @source, :down, 20, 50)
+      Process.sleep(16)
+      :ok = Headless.contact(r, @source, :move, 20, -130)
+      assert_receive {:application, {:pan, %{y: 0.9}}}
+      :ok = Headless.contact(r, @source, :up, 20, -130)
+      assert_receive {:application, {:pan, %{y: 1.0}}}, 1000
+      refute_receive {:application, {:pan, _}}, 80
+      refute_received {:application, {:tap, _}}
+      drain_frames()
+      refute_receive {:emerge_skia_frame, _}, 80
+    end
   end
 
   test "an echo preserves a contact; replacement cancels both a running fling and a stale release" do
@@ -352,6 +355,70 @@ defmodule EmergeSkia.ScrollInputsTest do
     :ok = touch(r, 2, :up, 20, 40)
     refute_receive {:application, {:pan, :white, _}}, 80
     refute_received {:application, {:tap, _}}
+  end
+
+  test "a mouse can release at a new position, but a held pan, a tap and chrome do not coast" do
+    {_, r} =
+      Headless.mount({90, 60}, fn ->
+        el(
+          [width(px(90)), height(px(60)), scrollbar_y(), Event.on_scroll(:pan)],
+          box(80, 460, [Event.on_click(:tap)])
+        )
+      end)
+
+    Headless.pixels()
+    :ok = Headless.button(r, :press, 20, 50)
+    :ok = Headless.move(r, 20, 10)
+    assert_receive {:application, {:pan, %{y: 0.1}}}
+    Process.sleep(120)
+    :ok = Headless.button(r, :release, 20, 6)
+    assert_receive {:application, {:pan, %{y: y}}} when abs(y - 0.11) < 1.0e-9
+    refute_receive {:application, {:pan, _}}, 80
+    refute_received {:application, {:tap, _}}
+    :ok = Headless.button(r, :press, 20, 15)
+    :ok = Headless.button(r, :release, 20, 15)
+    assert_receive {:application, {:tap, _}}
+    # Track press followed by a fast thumb drag (within the scroll range).
+    :ok = Headless.button(r, :press, 89, 29)
+    assert_receive {:application, {:pan, _}}
+    Process.sleep(16)
+    :ok = Headless.move(r, 89, 42)
+    assert_receive {:application, {:pan, %{y: thumb}}} when thumb > 0.5 and thumb < 1.0
+    :ok = Headless.button(r, :release, 89, 42)
+    refute_receive {:application, {:pan, _}}, 80
+  end
+
+  test "a turned biaxial port coasts on its activation axis, not the last move's axis" do
+    {_, r} =
+      Headless.mount({80, 80}, fn ->
+        el(
+          [
+            width(px(80)),
+            height(px(80)),
+            Transform.rotate(180),
+            scrollbar_x(),
+            scrollbar_y(),
+            Event.on_scroll(:pan)
+          ],
+          box(2080, 2080)
+        )
+      end)
+
+    Headless.pixels()
+    :ok = Headless.button(r, :press, 40, 40)
+    Process.sleep(16)
+    :ok = Headless.move(r, 40, 100)
+    assert_receive {:application, {:pan, %{y: first}}} when first > 0.0
+    Process.sleep(16)
+    :ok = Headless.move(r, 340, 140)
+    assert_receive {:application, {:pan, %{x: x, y: y}}} when x > 0.0 and y > first
+    :ok = Headless.button(r, :release, 340, 140)
+    assert_receive {:application, {:pan, %{x: ^x, y: coast}}} when coast > y, 1000
+    :ok = Headless.button(r, :press, 40, 40)
+    # Barrier: the new contact has reached the same ordered input stream.
+    :ok = Headless.move(r, 40, -3000)
+    assert_receive {:application, {:pan, %{y: back}}} when back == 0.0
+    refute_receive {:application, {:pan, _}}, 80
   end
 
   defp drain_frames do

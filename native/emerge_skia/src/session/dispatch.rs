@@ -208,6 +208,7 @@ impl Dispatcher {
             g.suppress();
             self.scroll.cancel();
         }
+        self.scroll.sync_hold(owner, Some(s));
         let nav = s.navigation.as_ref();
         self.focus = self.focus.filter(|&k| nav.and_then(|n| n.get(k)).is_some());
         if let Some((stamp, key)) = nav.and_then(|n| n.autofocus())
@@ -242,8 +243,11 @@ impl Dispatcher {
             self.scroll.reveal(nav, stop, cx);
         }
     }
-    #[cfg(all(target_os = "linux", feature = "wayland"))]
-    pub fn interrupt_momentum(&mut self) {
+    pub fn interrupt_momentum(&mut self, owner: &super::Owner) {
+        self.scroll.stop_elastic(owner, None);
+        if let Some(g) = &mut self.gesture {
+            g.interrupt_velocity();
+        }
         self.scroll.interrupt();
     }
     pub fn kinetic(&self) -> bool {
@@ -256,13 +260,18 @@ impl Dispatcher {
         f: &super::Bundle,
         now: Instant,
     ) -> Option<Instant> {
-        self.scroll
-            .tick(&f.scene, &Context::new(owner, env, self.target, f), now)
+        let deadline = self
+            .scroll
+            .tick(&f.scene, &Context::new(owner, env, self.target, f), now);
+        self.scroll.sync_hold(owner, Some(&f.scene));
+        deadline
     }
-    pub fn set_target(&mut self, target: Option<LocalPid>) {
+    pub fn set_target(&mut self, owner: &super::Owner, target: Option<LocalPid>) {
         self.gesture = None;
         self.focus = None;
         self.scroll.cancel();
+        self.scroll.stop_elastic(owner, None);
+        self.scroll.sync_hold(owner, None);
         self.target = target;
     }
     pub fn dispatch(
@@ -308,11 +317,18 @@ impl Dispatcher {
                     &cx,
                 );
             }
+            CursorButton {
+                action: input::ACTION_PRESS,
+                ..
+            } => self.interrupt_momentum(owner),
             CursorPos { x, y } => {
                 self.scroll.cursor(owner, s, Some([x, y]));
                 self.contact(s, Source::Mouse, Move, [x, y], at, &cx);
             }
-            CursorScroll { dx, dy, x, y } => self.scroll.wheel(s, [x, y], [dx, dy], &cx),
+            CursorScroll { dx, dy, x, y } => {
+                self.interrupt_momentum(owner);
+                self.scroll.wheel(s, [x, y], [dx, dy], &cx);
+            }
             CursorEntered { entered: false } => {
                 self.scroll.cursor(owner, s, None);
                 self.cancel_contact(s, Some(Source::Mouse), &cx);
@@ -343,6 +359,7 @@ impl Dispatcher {
             }
             _ => (),
         }
+        self.scroll.sync_hold(owner, Some(s));
     }
 }
 fn same_navigation(a: &Scene, b: &Scene) -> bool {

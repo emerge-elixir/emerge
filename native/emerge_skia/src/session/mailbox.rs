@@ -57,7 +57,7 @@ impl Envelope {
                     atoms::ok().encode(e)
                 }
                 Command::InputTarget(target) => {
-                    s.input.set_target(target);
+                    s.input.set_target(owner, target);
                     atoms::ok().encode(e)
                 }
                 Command::LogTarget(target) => {

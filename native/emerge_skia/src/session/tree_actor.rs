@@ -71,6 +71,7 @@ pub(super) struct Pipeline {
     pub clock: timing::Clock,
     pub submit_open: bool,
     last_drawn: u64,
+    installed_serial: u64,
 }
 impl Pipeline {
     pub fn new(interval: Option<Duration>) -> Self {
@@ -83,6 +84,7 @@ impl Pipeline {
             clock: Default::default(),
             submit_open: true,
             last_drawn: 0,
+            installed_serial: 0,
         }
     }
     fn next_draw(&mut self, now: Instant) -> (Option<Frame<Bundle>>, Option<Instant>) {
@@ -184,6 +186,7 @@ impl Owner {
         let retired = {
             let mut p = lock(&self.pipe)?;
             if p.generation == id.generation {
+                p.installed_serial = id.serial;
                 p.clock.progress(at, Some(cost));
                 let opportunity = p.clock.opportunity();
                 (
@@ -222,6 +225,8 @@ fn run_tree(owner: &Owner, wake: &Wake) -> Result<(), String> {
     let mut sample = None;
     let mut deadline = None;
     let mut needs_pack = false;
+    let mut visual_gate = 0;
+    let mut visual_sample = false;
     let mut accepted = None;
     let mut scroll = Default::default();
     while !owner.lifecycle.stop.load(Ordering::Acquire) {
@@ -256,14 +261,14 @@ fn run_tree(owner: &Owner, wake: &Wake) -> Result<(), String> {
             c.request |= c.tree.needs_images();
         }
         let started = Instant::now();
-        let (view, tick, wake_at) = {
+        let (view, tick, wake_at, period, installed) = {
             let mut p = lock(&owner.pipe)?;
             let due = p.cadence.due(started);
             let view = p.view;
             let (tick, wake_at) = p
                 .clock
                 .poll(view.is_some() && motion.active(), started, due);
-            (view, tick, wake_at)
+            (view, tick, wake_at, p.clock.period(), p.installed_serial)
         };
         deadline = wake_at;
         if let Some(t) = tick {
@@ -277,8 +282,17 @@ fn run_tree(owner: &Owner, wake: &Wake) -> Result<(), String> {
         let Some(view) = view else { continue };
         if generation != view.generation {
             generation = view.generation;
+            visual_gate = 0;
             // Binary headless has no drawable until the first accepted edit.
             c.request |= !matches!(wake, Wake::Binary(_)) || serial != 0;
+        }
+        if !visual_sample && visual_gate <= installed {
+            let (changed, next) = c.tree.sample_scroll(started, period);
+            c.request |= changed;
+            visual_sample = changed;
+            if !changed {
+                deadline = deadline.into_iter().chain(next).min();
+            }
         }
         c.tree.reclaim_frames();
         if std::mem::take(&mut c.request) {
@@ -326,6 +340,9 @@ fn run_tree(owner: &Owner, wake: &Wake) -> Result<(), String> {
         };
         needs_pack = false;
         serial += 1;
+        if std::mem::take(&mut visual_sample) {
+            visual_gate = serial;
+        }
         let id = Id { generation, serial };
         let sample = sample.filter(|s| s.output_generation == generation);
         let queued = owner.stats.now();

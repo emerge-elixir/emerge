@@ -57,9 +57,29 @@ reveal offscreen controls through their enclosing scrollports. You do not need
 to listen for raw keys or rebuild the list to reveal a row.
 
 Plain arrows scroll one configured line. Page Up/Down scroll by the port size;
-Home/End go to an endpoint. A touch pan stays with the port that accepted it
-and can coast after release. A mouse pan or thumb drag stops at release. Neither
-pan delivers a click. Observe progress with `Event.on_scroll/1` as for a wheel.
+Home/End go to an endpoint. Mouse and touch pans stay with the port that accepted them. A fast pan
+can coast after release; pause before releasing to stop. A scrollbar thumb stops
+where you release it. A pan does not click. Observe progress with `Event.on_scroll/1` as for a wheel.
+
+On these backends, use `Scroll.config/1` to configure a whole subtree or a single
+port without changing the viewport's input settings. A child overrides only
+the leaves it supplies. For example:
+
+~~~elixir
+row([Scroll.config(thumb: [visibility: :while_scrolling, width: 4, gap: 4],
+                   track: [visibility: :while_scrolling, width: 8, gap: 2],
+                   hide_after: 800, fade: 250)], [
+  column([height(fill()), scrollbar_y(), Scroll.config(deceleration: :ios, rubber_band: true)], notes),
+  column([height(fill()), scrollbar_y(), Scroll.config(thumb: [color: color(:amber, 400)])], trips)
+])
+~~~
+
+Here both indicators wait 800 milliseconds after scrolling stops and then fade
+for 250 milliseconds. A hidden or transparent painted part lets clicks through;
+the default unpainted `:hit_only` track accepts clicks while its thumb shows.
+Width and gap are logical pixels measured across the scrollbar; neither reduces
+the scroll range. A rubber-band stretch moves content and its click coordinates
+together, but does not change the fraction reported by `on_scroll`.
 
 ## Swipe coordinates and duration
 

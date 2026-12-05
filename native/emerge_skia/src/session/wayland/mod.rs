@@ -79,6 +79,23 @@ use wayland_client::{
 pub(super) use wayland_protocols::xdg::shell::client::xdg_toplevel::XdgToplevel as Toplevel;
 rustler::atoms! {emerge_skia_close, window_close_requested}
 
+// Wayland batches events; dispatch latency is not the time between samples.
+#[derive(Clone, Copy)]
+struct ContactClock {
+    down_ms: u32,
+    down_at: Instant,
+}
+impl ContactClock {
+    fn new(down_ms: u32) -> Self {
+        Self {
+            down_ms,
+            down_at: Instant::now(),
+        }
+    }
+    fn at(self, ms: u32) -> Instant {
+        self.down_at + Duration::from_millis(u64::from(ms.wrapping_sub(self.down_ms)))
+    }
+}
 struct WindowApp {
     owner: Arc<Owner>,
     display: Display,
@@ -95,6 +112,7 @@ struct WindowApp {
     shm: Shm,
     pointer: Option<(wl_seat::WlSeat, pointer::Pointer)>,
     keyboard: Option<(wl_seat::WlSeat, wl_keyboard::WlKeyboard)>,
+    pointer_clock: Option<ContactClock>,
     key_focus: bool,
     loop_handle: sctk::reexports::calloop::LoopHandle<'static, WindowApp>,
     touch: touch::Contacts,
@@ -184,6 +202,7 @@ pub(super) fn run(
         seats: SeatState::new(&globals, &qh),
         shm,
         pointer: None,
+        pointer_clock: None,
         keyboard: None,
         key_focus: false,
         loop_handle: events.handle(),

@@ -105,6 +105,11 @@ defmodule Emerge.TestSupport.Headless do
 
   def move(renderer, x, y), do: EmergeSkia.send_input(renderer, {:pointer_move, {x, y}})
 
+  def contact(r, :mouse, :down, x, y), do: button(r, :press, x, y)
+  def contact(r, :mouse, :move, x, y), do: move(r, x, y)
+  def contact(r, :mouse, :up, x, y), do: button(r, :release, x, y)
+  def contact(r, :touch, phase, x, y), do: EmergeSkia.send_input(r, {:touch, {1, phase, {x, y}}})
+
   def button(renderer, action, x, y),
     do: EmergeSkia.send_input(renderer, {:pointer_button, {:left, action, [], {x, y}}})
 end
