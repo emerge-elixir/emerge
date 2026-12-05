@@ -493,10 +493,25 @@ pub(super) fn compose(l: &mut Layers, e: &Elements, k: Key, requested: Outputs) 
         && let Some(line) = editor_line::Line::new(e, l, k, *ctx)
     {
         let run = run.unwrap();
-        let basis = Some(line.basis(*ctx, run.revision));
-        if e.slots[k].shape == Shape::TextInput {
+        if let Some(cache) = &field.wrap {
+            let offset = if !field.defer_reveal
+                && e.editor_focus == Some(Attachment(k, e.slots[k].attachment))
+            {
+                cache.borrow_mut().reveal(
+                    l.text.lines(*run),
+                    run.revision,
+                    line.inner,
+                    field.selection.cursor,
+                    field.reveal.get(),
+                )
+            } else {
+                0.
+            };
+            field.reveal.set(offset);
+        } else {
             line.settle(field, run.metrics.left);
         }
+        let basis = Some(line.basis(*ctx, run.revision, field));
         l.editor_lines_changed |= field.geometry.replace(basis) != basis;
     }
     let parts = &mut l.parts;

@@ -10,7 +10,9 @@ Click or drag to select using the installed glyph positions; Shift extends the s
 
 ## Retained multiline geometry
 
-`Input.multiline/2` is one focused editor, not a column of fields. Its installed row table maps local y to a visual line, then local x to a scalar caret or word. Hard newlines consume one scalar; a soft break consumes none. An empty last line after LF has its own caret position. Replacing the width or route affects picks only after installation. Text commits use the mounted prediction and one binary change callback; a selection or width change sends none. Enter, Up/Down and internal scroll reveal are the next [input parity step](../../plans/input-parity.md).
+`Input.multiline/2` is one focused editor, not a column of fields. Its installed row table maps local y to a visual line, then local x to a scalar caret or word. Hard newlines consume one scalar; a soft break consumes none. An empty last line after LF has its own caret position. Replacing the width or route affects picks only after installation. Text commits use the mounted prediction and one binary change callback; a selection or width change sends none.
+
+Enter and Shift+Enter replace the selection with one LF unless an installed keydown binding intercepts them. Up/Down choose the nearest pen on the adjacent visual row; Home/End stay line-based, and Shift extends across hard or soft breaks. If a keystroke precedes presentation of the previous edit, it uses predicted text but **installed** width and advances. Pointer picks always use visible rows. A constrained field reveals the caret inside its padding; selection, glyphs and inverse hits move together without an application scroll callback. Mouse drag selects; touch tap picks on up, and a touch pan belongs to the enclosing port. See [step 5](../../plans/input-parity.md#step-5-multiline-editing-and-internal-scrolling).
 
 ## Retained focused keys
 

@@ -158,7 +158,10 @@ defmodule Emerge.UI.Input do
   Like `Input.text/2`, pair it with `Emerge.UI.Event.on_change/1` and treat the
   second argument as the source of truth for the currently rendered content.
 
-  Content wraps to the resolved width of the element.
+  Up/Down move to the nearest caret position on the adjacent wrapped line.
+  Home/End move to the boundaries of the current line. Hold Shift to extend
+  the selection. A fixed-height field reveals the caret within its own box;
+  this does not change an enclosing scrollport's position.
 
   By default, both `Enter` and `Shift+Enter` insert a newline.
 

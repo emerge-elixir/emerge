@@ -7,11 +7,17 @@ use CanonicalKey as Key;
 use Phase::{Down, Press, Up};
 rustler::atoms! { key_down,key_up,key_press }
 const KEYS: usize = Key::Unknown as usize + 1;
+struct PendingCommit {
+    key: Key,
+    mods: u8,
+    count: usize,
+    newline: bool,
+}
 #[derive(Default)]
 pub(super) struct Keyboard {
     // Release follows arm order even if modifiers change between repeats.
     armed: arrayvec::ArrayVec<(Key, arrayvec::ArrayVec<u8, 32>), KEYS>,
-    pending: Option<(Key, u8, usize)>,
+    pending: Option<PendingCommit>,
 }
 fn bindings(scene: Option<&Scene>, focus: Option<Attachment>) -> Bindings<'_> {
     scene
@@ -39,15 +45,16 @@ impl Keyboard {
         });
     }
     pub fn consume(&mut self, text: &str, mods: u8) -> bool {
-        let Some((key, m, n)) = self.pending.take() else {
+        let Some(mut p) = self.pending.take() else {
             return false;
         };
         let mut chars = text.chars();
-        let matched = m == mods
-            && chars.next().is_some_and(|ch| key.corresponds(ch))
-            && chars.next().is_none();
-        if matched && n > 1 {
-            self.pending = Some((key, m, n - 1));
+        let matched = p.mods == mods
+            && ((chars.next().is_some_and(|ch| p.key.corresponds(ch)) && chars.next().is_none())
+                || (p.newline && text == "\r\n"));
+        if matched && p.count > 1 {
+            p.count -= 1;
+            self.pending = Some(p);
         }
         matched
     }
@@ -57,6 +64,7 @@ impl Keyboard {
         key: Key,
         mods: u8,
         editor: bool,
+        newline: bool,
         mut emit: impl FnMut(&str),
     ) -> bool {
         let down = b.winner(key, Down, mods);
@@ -75,17 +83,27 @@ impl Keyboard {
         let previous = self.pending.take();
         if let Some(m) = down {
             b.routes(key, Down, m).for_each(&mut emit);
-            if editor && mods & (input::MOD_CTRL | input::MOD_META) == 0 && key.emits_text() {
-                let n = previous
-                    .filter(|(k, m, _)| (*k, *m) == (key, mods))
-                    .map_or(1, |(_, _, n)| n.saturating_add(1));
-                self.pending = Some((key, mods, n));
-            }
+        }
+        if newline
+            || (down.is_some()
+                && editor
+                && mods & (input::MOD_CTRL | input::MOD_META) == 0
+                && key.emits_text())
+        {
+            let n = previous
+                .filter(|p| (p.key, p.mods) == (key, mods))
+                .map_or(1, |p| p.count.saturating_add(1));
+            self.pending = Some(PendingCommit {
+                key,
+                mods,
+                count: n,
+                newline,
+            });
         }
         down.is_some() || (!editor && slot.is_some())
     }
     fn up(&mut self, b: Bindings, key: Key, mods: u8, mut emit: impl FnMut(Phase, &str)) {
-        if self.pending.is_some_and(|(k, _, _)| k == key) {
+        if self.pending.as_ref().is_some_and(|p| p.key == key) {
             self.pending = None;
         }
         if let Some(m) = b.winner(key, Up, mods) {
@@ -159,13 +177,28 @@ impl Dispatcher {
             self.keyboard.pending = None;
             return Ok(());
         }
+        let multiline = editor
+            && mods & !input::MOD_SHIFT == 0
+            && stop
+                .and_then(|t| nav?.editor(t.key))
+                .is_some_and(|f| f.multiline());
+        let newline = multiline && key == Key::Enter;
         if self
             .keyboard
-            .down(b, key, mods, editor, |r| emit(key_down(), r))
+            .down(b, key, mods, editor, newline, |r| emit(key_down(), r))
         {
             return Ok(());
         }
-        if editor && let Some(cmd) = Command::key(key, mods) {
+        if newline {
+            self.edit_command(s, Command::Newline, cx)?;
+        } else if multiline
+            && let Some(m) = crate::tree::editor::Motion::key(key)
+            && let Some((n, t)) = nav.zip(stop)
+        {
+            if n.navigate(t.key, m, mods != 0, &cx.owner.editors) {
+                cx.owner.actor.notify();
+            }
+        } else if editor && let Some(cmd) = Command::key(key, mods) {
             self.edit_command(s, cmd, cx)?;
         } else if mods == 0
             && key == Key::Enter

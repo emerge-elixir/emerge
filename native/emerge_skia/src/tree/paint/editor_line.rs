@@ -69,11 +69,16 @@ impl<'a> Line<'a> {
             caret_width,
         })
     }
-    pub fn basis(&self, ctx: PaintContext, revision: u64) -> multiline::Basis {
+    pub fn basis(
+        &self,
+        ctx: PaintContext,
+        revision: u64,
+        field: &editor::Mounted,
+    ) -> multiline::Basis {
         multiline::Basis {
             revision,
             left: self.origin - ctx.frame.x,
-            top: self.inner.y - ctx.frame.y,
+            top: (self.inner.y - ctx.frame.y) - field.vertical_offset(),
             width: self.inner.width,
             scale: ctx.scale,
             align: ctx.text_align,
@@ -94,8 +99,9 @@ impl<'a> Line<'a> {
 // always be filled privately. Position-only changes share the pen array.
 #[derive(Default)]
 struct Pens {
-    x: Vec<f32>,
-    rows: Vec<multiline::Row>,
+    steps: Vec<f32>,
+    font: Option<(text::Face, f32)>,
+    stops: multiline::Stops,
 }
 struct Cache {
     basis: Option<(Attachment, u64, f32)>,
@@ -106,13 +112,16 @@ impl Cache {
     fn new(readers: usize, multi: bool) -> Result<Self, String> {
         let versions = (0..=readers)
             .map(|_| {
-                let mut edges = Vec::new();
-                pool::reserve(&mut edges, editor::LIMIT + 1)?;
-                let mut rows = Vec::new();
+                let stops = multiline::Stops::new(multi)?;
+                let mut steps = Vec::new();
                 if multi {
-                    pool::reserve(&mut rows, editor::LIMIT + 1)?;
+                    pool::reserve(&mut steps, text::Face::max_glyphs())?;
                 }
-                Ok(Arc::new(Pens { x: edges, rows }))
+                Ok(Arc::new(Pens {
+                    stops,
+                    steps,
+                    font: None,
+                }))
             })
             .collect::<Result<_, String>>()?;
         Ok(Self {
@@ -133,22 +142,26 @@ impl Cache {
                 .enumerate()
                 .find_map(|(i, b)| Arc::get_mut(b).map(|p| (i, p)))
                 .expect("one spare beyond every line reader");
-            buf.x.clear();
-            buf.rows.clear();
+            buf.stops.clear();
             if multi {
                 let src = l.text.lines(run);
+                let font = Some((run.metrics.face, run.metrics.size));
+                if buf.font != font {
+                    buf.steps.clear();
+                    buf.steps.extend(src.widths.iter().map(|w| w * src.scale));
+                    buf.font = font;
+                }
                 src.each(
                     e.editors.get(&k),
                     run.revision,
                     line.inner.width,
                     |_, row| {
-                        buf.rows.push(row);
-                        buf.x.resize(row.start as usize, 0.);
-                        buf.x.extend(src.positions(row).map(|(_, x)| x));
+                        buf.stops.row(row, src.positions(row).map(|(_, x)| x));
                     },
                 );
             } else {
-                buf.x
+                buf.stops
+                    .x
                     .extend(line.glyphs.iter().map(|g| g.pos.x).chain([line.end]));
             }
             self.current = i;
@@ -158,6 +171,7 @@ impl Cache {
     }
 }
 struct Entry {
+    value_revision: u64,
     pens: Arc<Pens>,
     basis: multiline::Basis,
     height: f32,
@@ -165,6 +179,25 @@ struct Entry {
 #[derive(Default)]
 pub(super) struct Lines(HashMap<Attachment, Entry>);
 impl Lines {
+    pub(super) fn target(
+        &self,
+        key: Attachment,
+        m: editor::Motion,
+        text: &str,
+        rev: u64,
+        cursor: usize,
+        predicted: &mut multiline::Predicted,
+    ) -> Option<usize> {
+        let e = self.0.get(&key)?;
+        let p = &e.pens;
+        let stops = if e.value_revision == rev {
+            &p.stops
+        } else {
+            let font = p.font?;
+            predicted.stops(text, rev, font, e.basis.width, &p.steps)
+        };
+        stops.target(m, cursor)
+    }
     pub fn pick(
         &self,
         key: Attachment,
@@ -175,15 +208,19 @@ impl Lines {
         let entry = self.0.get(&key)?;
         let b = entry.basis;
         let mut x = xy[0] as f32 * b.scale - b.left;
-        let (base, edges, end) = if entry.pens.rows.is_empty() {
-            let (end, edges) = entry.pens.x.split_last()?;
+        let (base, edges, end) = if entry.pens.stops.rows.is_empty() {
+            let (end, edges) = entry.pens.stops.x.split_last()?;
             (0, edges, *end)
         } else {
             let y = xy[1] as f32 * b.scale - b.top;
-            let i = ((y / entry.height).floor() as usize).min(entry.pens.rows.len() - 1);
-            let row = entry.pens.rows[i];
+            let i = ((y / entry.height).floor() as usize).min(entry.pens.stops.rows.len() - 1);
+            let row = entry.pens.stops.rows[i];
             x -= b.align.offset(b.width, row.width);
-            (row.start as usize, &entry.pens.x[row.range()], row.width)
+            (
+                row.start as usize,
+                &entry.pens.stops.x[row.range()],
+                row.width,
+            )
         };
         let n = edges.len();
         let i = if x >= end {
@@ -264,7 +301,8 @@ impl Bank {
                 Attachment(k, e.slots[k].attachment),
                 Entry {
                     pens,
-                    basis: line.basis(ctx, l.runs[k].revision),
+                    value_revision: e.editors[&k].revision,
+                    basis: line.basis(ctx, l.runs[k].revision, &e.editors[&k]),
                     height: l.runs[k].metrics.height.max(l.runs[k].metrics.size).max(1.),
                 },
             );
@@ -284,7 +322,10 @@ pub(in crate::tree) fn bank_credit(single: usize, multi: usize, readers: usize) 
     let (n, copies) = (n as u128, readers as u128 + 1);
     array::<true, Cache>(single as u128)
         + array::<true, Cache>(multi as u128)
-        + multi as u128 * copies * array::<true, multiline::Row>((editor::LIMIT + 1) as u128)
+        + multi as u128
+            * copies
+            * (array::<true, multiline::Row>((editor::LIMIT + 1) as u128)
+                + array::<true, f32>(text::Face::max_glyphs() as u128))
         + n * (array::<true, Arc<Pens>>(copies)
             + copies
                 * (array::<true, f32>((editor::LIMIT + 1) as u128)

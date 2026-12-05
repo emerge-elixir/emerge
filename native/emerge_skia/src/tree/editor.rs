@@ -14,14 +14,16 @@ pub(super) const LIMIT: usize = u16::MAX as usize;
 mod commands;
 mod receipts;
 mod selection;
-pub(crate) use commands::Command;
 pub(super) use commands::Shelf;
+pub(crate) use commands::{Command, Motion};
 pub(crate) use selection::Pick;
 use selection::Selection;
 const ENDPOINT_CHARGE: usize = 3 * (LIMIT + 1) + 1024;
 pub(super) const RESIDENT: usize = ENDPOINT_CHARGE + receipts::CHARGE;
 type Link = Option<(Attachment, Arc<Endpoint>)>;
 struct Prediction {
+    defer_reveal: bool,
+    lines: Option<multiline::Predicted>,
     value: String,
     sequence: u64,
     selection: Selection,
@@ -38,16 +40,29 @@ pub(crate) struct Endpoint {
     shelf: Shelf,
     _grant: storage::Grant,
 }
+impl Endpoint {
+    pub(crate) fn multiline(&self) -> bool {
+        self.multiline
+    }
+}
 pub(super) struct Mounted {
     pub input: Arc<Endpoint>,
     pub value: String,
     pub selection: Selection,
     pub reveal: std::cell::Cell<f32>,
+    pub defer_reveal: bool,
     pub geometry: std::cell::Cell<Option<multiline::Basis>>,
     pub wrap: Option<std::cell::RefCell<multiline::Cache>>,
-    revision: u64,
+    pub revision: u64,
 }
 impl Mounted {
+    pub fn vertical_offset(&self) -> f32 {
+        if self.wrap.is_some() {
+            self.reveal.get()
+        } else {
+            0.
+        }
+    }
     pub fn prepare(
         value: &str,
         fresh: bool,
@@ -75,6 +90,7 @@ impl Mounted {
                 .transpose()?
                 .map(std::cell::RefCell::new),
             reveal: Default::default(),
+            defer_reveal: false,
             geometry: Default::default(),
             revision: 0,
             value: buffer(),
@@ -84,6 +100,8 @@ impl Mounted {
                 shelf: shelf.clone(),
                 history,
                 state: Mutex::new(Prediction {
+                    defer_reveal: false,
+                    lines: multi.then(multiline::Predicted::new).transpose()?,
                     value: buffer(),
                     sequence: 0,
                     scalars: selection.cursor,
@@ -191,7 +209,9 @@ impl Prediction {
         self.scratch.extend(chars());
         self.scratch.push_str(&self.value[bytes.end..]);
         if self.scratch == self.value {
-            return Ok(false);
+            let old = self.selection;
+            self.selection = Selection::at(r.start + added);
+            return Ok(self.selection != old);
         }
         self.sequence = if note.emit {
             note.field
@@ -232,7 +252,7 @@ impl Inbox {
         emit: bool,
         send: impl FnOnce(&str),
     ) -> Result<bool, &'static str> {
-        self.update(key, field, |p| {
+        self.caret(key, field, |p| {
             if text.is_empty()
                 || text
                     .chars()
@@ -252,11 +272,12 @@ impl Inbox {
             )
         })
     }
-    pub fn collapse(&self, key: Attachment, field: &Arc<Endpoint>) {
+    pub fn collapse(&self, key: Attachment, field: &Arc<Endpoint>, defer_reveal: bool) {
         self.update(key, field, |p| {
             let old = p.selection;
             p.selection = Selection::at(old.cursor);
-            Ok(p.selection != old)
+            let was = std::mem::replace(&mut p.defer_reveal, defer_reveal);
+            Ok(p.selection != old || was != defer_reveal)
         })
         .expect("infallible selection");
     }
@@ -267,9 +288,33 @@ impl Inbox {
             if old != p.selection {
                 field.shelf.write().primary(p);
             }
-            Ok(old != p.selection)
+            // Even a tap at the same scalar ends deferred touch reveal.
+            Ok(std::mem::take(&mut p.defer_reveal) || old != p.selection)
         })
         .expect("infallible selection")
+    }
+    pub(super) fn navigate(
+        &self,
+        key: Attachment,
+        field: &Arc<Endpoint>,
+        extend: bool,
+        target: impl FnOnce(&str, u64, usize, &mut multiline::Predicted) -> Option<usize>,
+    ) -> bool {
+        self.caret(key, field, |p| {
+            let old = p.selection;
+            let Some(lines) = p.lines.as_mut() else {
+                return Ok(false);
+            };
+            let Some(n) = target(&p.value, p.revision, old.cursor, lines) else {
+                return Ok(false);
+            };
+            p.selection.move_to(n, extend);
+            if old != p.selection {
+                field.shelf.write().primary(p);
+            }
+            Ok(old != p.selection)
+        })
+        .expect("infallible movement")
     }
     pub fn command(
         &self,
@@ -278,8 +323,25 @@ impl Inbox {
         note: Note<'_, impl FnOnce(&str)>,
     ) -> Result<bool, &'static str> {
         let field = note.field;
-        self.update(key, field, |p| {
+        self.caret(key, field, |p| {
             p.command(cmd, &mut field.shelf.write(), note)
+        })
+    }
+    // Touch focus on down must not shift the text underneath a pending tap.
+    // The first actual caret operation (including a tap at the same scalar)
+    // resumes reveal. A refused splice changes neither selection nor pose.
+    fn caret(
+        &self,
+        key: Attachment,
+        field: &Arc<Endpoint>,
+        f: impl FnOnce(&mut Prediction) -> Result<bool, &'static str>,
+    ) -> Result<bool, &'static str> {
+        self.update(key, field, |p| {
+            let changed = f(p)?;
+            if changed {
+                p.defer_reveal = false;
+            }
+            Ok(changed)
         })
     }
     fn update(
@@ -313,7 +375,8 @@ impl Inbox {
             if let Some(v) = t.elements.editors.get_mut(&key.0)
                 && Arc::ptr_eq(&v.input, &field)
             {
-                let moved = v.selection != p.selection;
+                let moved = v.selection != p.selection || v.defer_reveal != p.defer_reveal;
+                v.defer_reveal = p.defer_reveal;
                 v.selection = p.selection;
                 let edited = v.revision != p.revision;
                 if edited {

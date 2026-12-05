@@ -107,19 +107,8 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
             "x"
           )
 
-      def render(%{pose: {:wrapped_field, w, route}}),
-        do:
-          Input.multiline(
-            [
-              key(:memo),
-              width(px(w)),
-              height(fill()),
-              Font.family(:monospace),
-              Font.size(14),
-              Event.on_change(route)
-            ],
-            "abcdefg"
-          )
+      def render(%{pose: {:wrapped_reset, text}}), do: wrapped(38, :new, text)
+      def render(%{pose: {:wrapped_field, w, route}}), do: wrapped(w, route, "abcdefg")
 
       def render(%{pose: {:edit_geometry, size, route}}),
         do:
@@ -246,6 +235,20 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
             none()
           )
 
+      defp wrapped(w, route, text),
+        do:
+          Input.multiline(
+            [
+              key(:memo),
+              width(px(w)),
+              height(fill()),
+              Font.family(:monospace),
+              Font.size(14),
+              Event.on_change(route)
+            ],
+            text
+          )
+
       def handle_input(e, s),
         do:
           (
@@ -339,6 +342,49 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
       click_point(r, {0.5, 23.0})
       assert :ok = EmergeSkia.send_input(r, {:text_commit, {"?", []}})
       assert_receive {:routed, {:new, "ab!c?defg"}}
+      refute_received {:routed, _}
+    end
+
+    test "navigation can outrun presentation but not the installed wrap width", %{v: v, r: r} do
+      send(v, {:pose, {:wrapped_field, 20, :old}})
+      stage(:installed, 3)
+      gate(r, :opportunity, true)
+      send(v, {:pose, {:wrapped_field, 38, :new}})
+      stage(:ready, 4)
+      click_point(r, {0.5, 3.0})
+      commit = fn s -> assert :ok == EmergeSkia.send_input(r, {:text_commit, {s, []}}) end
+      press = fn k -> assert :ok == EmergeSkia.send_input(r, {:key, {k, :press, []}}) end
+      commit.("XYZ")
+      assert_receive {:routed, {:old, "XYZabcdefg"}}
+      press.(:arrow_down)
+      commit.("!")
+      assert_receive {:routed, {:old, "XYZab!cdefg"}}
+      gate(r, :opportunity, false)
+      stage(:installed, 4)
+      press.(:home)
+      press.(:end)
+      commit.("?")
+      assert_receive {:routed, {:new, "XYZab!cd?efg"}}
+      refute_received {:routed, _}
+    end
+
+    test "a pending editor touch cannot pick into a replacement", %{v: v, r: r} do
+      send(v, {:pose, {:wrapped_field, 38, :old}})
+      stage(:installed, 3)
+
+      touch = fn phase ->
+        assert :ok == EmergeSkia.send_input(r, {:touch, {1, phase, {0.0, 5.0}}})
+      end
+
+      touch.(:down)
+      gate(r, :opportunity, true)
+      send(v, {:pose, {:wrapped_reset, "XYZ"}})
+      stage(:ready, 4)
+      gate(r, :opportunity, false)
+      stage(:installed, 4)
+      touch.(:up)
+      assert :ok == EmergeSkia.send_input(r, {:text_commit, {"!", []}})
+      assert_receive {:routed, {:new, "XYZ!"}}
       refute_received {:routed, _}
     end
 

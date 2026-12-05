@@ -56,13 +56,13 @@ The [reference comparisons](image-sizing-and-codecs.md#red-controls-before-imple
 
 - **Single-line input:** [Step 1](input-parity.md#step-1-single-line-controlled-edit) mounts `Input.text/2`, inserts a text commit and reconciles the binary `on_change` echo. [Step 2](input-parity.md#step-2-single-line-selection-and-editing) adds scalar caret movement, pointer selection, horizontal reveal, deletion and display-local clipboard commands. This is not yet a keyboard/IME text source on Wayland.
 
-- **Multiline geometry:** [Step 4](input-parity.md#step-4-multiline-geometry) wraps one editor leaf at its final inner width. Automatic height follows edits and resize; fixed-height fields clip without moving their siblings. Installed rows drive selection paint and pointer lookup.
+- **Multiline geometry:** [Step 4](input-parity.md#step-4-multiline-geometry) wraps one editor leaf at its final inner width. Automatic height follows edits and resize; fixed-height fields clip without moving their siblings. Installed rows drive selection paint and pointer lookup. [Step 5](input-parity.md#step-5-multiline-editing-and-internal-scrolling) adds newline insertion, wrapped-line navigation, cross-line selection and editor-local caret reveal.
 
 #### Remaining
 
-[Input control parity roadmap](input-parity.md): next is multiline editing and internal scrolling. Later steps cover Wayland text, slider, related listeners and interactive states; they are not parallel active ports.
+[Input control parity roadmap](input-parity.md): next is Wayland text, composition and clipboard. Later steps cover slider, related listeners and interactive states; they are not parallel active ports.
 
-- **Text inputs (`Input.text/2`, `Input.multiline/2`):** Multiline Enter, vertical navigation and internal caret reveal, native Wayland keyboard text/IME and the system clipboard.
+- **Text inputs (`Input.text/2`, `Input.multiline/2`):** Native Wayland keyboard text, IME composition and the system clipboard.
 - **Sliders (`Input.slider/2`, `Input.Slider.config/0,1`):** Controlled range, value and step; track, filled track and thumb; delivery of value changes.
 - **Video (`video/2`):** Size and fit a named video target and paint its latest frame. Sending headless frames *out* does not implement video input.
 - **Fonts:** Letter spacing, word spacing, custom font loading.

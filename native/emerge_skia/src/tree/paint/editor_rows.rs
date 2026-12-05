@@ -70,9 +70,10 @@ pub(super) fn paint(
     };
     let selection = field.filter(|_| rules & CARET != 0).map(|v| v.selection);
     let bits = rules & 3;
+    let offset = field.map_or(0., |v| v.reveal.get());
     let visit = |f: &mut dyn FnMut(multiline::Row, f32, f32)| {
         src.each(field, run.revision, inner.width, |i, r| {
-            let y = inner.y + i as f32 * src.height;
+            let y = inner.y + (i as f32 * src.height - offset);
             let x = inner.x + ctx.text_align.offset(inner.width, r.width);
             f(r, x, y)
         })

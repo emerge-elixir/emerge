@@ -74,7 +74,10 @@ fn direction([dx, dy]: [f32; 2]) -> Option<usize> {
 impl Gesture {
     pub(super) fn editing(&self) -> Option<Attachment> {
         self.listener
-            .filter(|_| matches!(self.mode, Mode::Editor))
+            .filter(|t| {
+                matches!(self.mode, Mode::Editor)
+                    || (matches!(self.mode, Mode::Pending) && t.actions.has(Actions::EDITOR))
+            })
             .map(|l| l.key)
     }
     pub(super) fn interrupt_velocity(&mut self) {
@@ -165,7 +168,7 @@ impl Dispatcher {
             let listener = s.hits.listener_at(s.viewport, x, y);
             if !chrome {
                 let focus = listener.and_then(|t| s.navigation.as_ref()?.get(t.key));
-                self.focus_to(s, focus, cx);
+                self.focus_field(s, focus, source != Source::Mouse, cx);
             }
             let mode = if chrome {
                 Mode::Scroll

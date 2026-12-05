@@ -2350,7 +2350,12 @@ fn fitting_multiline_extremes_and_five_installed_line_tables_use_no_heap() {
                 block(&[px(1, 80.), px(2, 64.), vec![8, 1], vec![47, 1], vec![48, 1]]),
                 &[2],
             ),
-            node(2, 12, block(&[px(1, 1.), text("")[2..].to_vec()]), &[]),
+            node(
+                2,
+                12,
+                block(&[px(1, 1.), px(2, 20.), text("")[2..].to_vec()]),
+                &[],
+            ),
         ]);
         let mut t = Tree::for_session(0);
         Publisher::new(0).apply(&full, 1.).unwrap().install(&mut t);
@@ -2389,7 +2394,13 @@ fn fitting_multiline_extremes_and_five_installed_line_tables_use_no_heap() {
                 for value in [&lines, &letters] {
                     inbox.pick(key, &field, editor::Pick::Caret(0, false));
                     inbox.pick(key, &field, editor::Pick::Caret(editor::LIMIT, true));
-                    assert!(append(value).unwrap() && inbox.collect(&mut t));
+                    assert!(append(value).unwrap());
+                    // Still targeting the first, empty scene: navigate the largest
+                    // prediction at its installed width without a fresh frame.
+                    let nav = first.navigation.as_ref().unwrap();
+                    assert!(nav.navigate(key, editor::Motion::Up, true, &inbox));
+                    inbox.pick(key, &field, editor::Pick::Caret(editor::LIMIT, false));
+                    assert!(inbox.collect(&mut t));
                     let last = frame(&mut t);
                     assert!(matches!(
                         pick(&last, 1e7),
@@ -2404,6 +2415,12 @@ fn fitting_multiline_extremes_and_five_installed_line_tables_use_no_heap() {
                         Err("multiline value exceeds 65535 UTF-8 bytes")
                     );
                     let shapes = t.layers.text.shapes;
+                    assert!(last.navigation.as_ref().unwrap().navigate(
+                        key,
+                        editor::Motion::Up,
+                        true,
+                        &inbox
+                    ));
                     inbox.pick(key, &field, editor::Pick::Caret(0, true));
                     assert!(inbox.collect(&mut t));
                     drop(frame(&mut t));

@@ -19,6 +19,17 @@ pub(super) enum Break {
     Hard,
     Space,
 }
+impl Break {
+    pub fn of(ch: char) -> Self {
+        if ch == '\n' {
+            Self::Hard
+        } else if ch.is_whitespace() {
+            Self::Space
+        } else {
+            Self::None
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Glyph {
     pub id: u16,
@@ -123,13 +134,7 @@ impl Strike {
             *g = Glyph {
                 id,
                 anchor: ch == '\u{200b}',
-                line_break: if ch == '\n' {
-                    Break::Hard
-                } else if ch.is_whitespace() {
-                    Break::Space
-                } else {
-                    Break::None
-                },
+                line_break: Break::of(ch),
                 pos: Point::new(pos, 0.),
             };
             let mut rect = self.bounds[id as usize];

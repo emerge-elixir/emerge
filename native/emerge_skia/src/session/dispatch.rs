@@ -223,6 +223,7 @@ impl Dispatcher {
             && g.editing().is_some_and(|k| !same_editor(&k))
         {
             g.suppress();
+            self.scroll.cancel();
         }
         self.scroll.installed(owner, s, changed);
         if let Some(g) = self.gesture.as_mut().filter(|g| !g.valid(s, &self.scroll)) {
@@ -254,6 +255,9 @@ impl Dispatcher {
         }
     }
     fn focus_to(&mut self, s: &Scene, next: Option<Stop>, cx: &Context<'_, '_>) {
+        self.focus_field(s, next, false, cx);
+    }
+    fn focus_field(&mut self, s: &Scene, next: Option<Stop>, touch: bool, cx: &Context<'_, '_>) {
         if self.focus == next.map(|t| t.key) {
             return;
         }
@@ -270,11 +274,16 @@ impl Dispatcher {
         if old.is_some_and(editor) || self.focus.is_some_and(editor) {
             for k in [old, self.focus].into_iter().flatten() {
                 if let Some(field) = nav.and_then(|n| n.editor(k)) {
-                    cx.owner.editors.collapse(k, field);
+                    cx.owner.editors.collapse(
+                        k,
+                        field,
+                        touch && self.focus == Some(k) && field.multiline(),
+                    );
                 }
             }
             if let Some(g) = self.gesture.as_mut().filter(|g| g.editing().is_some()) {
                 g.suppress();
+                self.scroll.cancel();
             }
             cx.owner.editors.focus(self.focus.filter(|&k| editor(k)));
             cx.owner.actor.notify();

@@ -4,11 +4,30 @@ use crate::{
     keys::CanonicalKey,
 };
 #[derive(Clone, Copy)]
+pub(crate) enum Motion {
+    Up,
+    Down,
+    Home,
+    End,
+}
+impl Motion {
+    pub fn key(key: CanonicalKey) -> Option<Self> {
+        Some(match key {
+            CanonicalKey::ArrowUp => Self::Up,
+            CanonicalKey::ArrowDown => Self::Down,
+            CanonicalKey::Home => Self::Home,
+            CanonicalKey::End => Self::End,
+            _ => return None,
+        })
+    }
+}
+#[derive(Clone, Copy)]
 pub(crate) enum Command {
     Left(bool),
     Right(bool),
     Home(bool),
     End(bool),
+    Newline,
     All,
     Copy,
     Cut,
@@ -85,6 +104,7 @@ impl Prediction {
         let r = old.range();
         let len = self.scalars;
         match cmd {
+            Newline => return self.splice(r, "\n", note),
             Left(ext) => self.selection.move_to(
                 if !ext && !r.is_empty() {
                     r.start

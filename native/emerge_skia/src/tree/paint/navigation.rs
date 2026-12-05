@@ -76,6 +76,20 @@ impl Navigation {
     ) -> Option<editor::Pick> {
         self.lines.as_ref()?.pick(key, xy, word, extend)
     }
+    pub fn navigate(
+        &self,
+        key: Attachment,
+        m: editor::Motion,
+        extend: bool,
+        inbox: &editor::Inbox,
+    ) -> bool {
+        let Some((field, lines)) = self.editor(key).zip(self.lines.as_ref()) else {
+            return false;
+        };
+        inbox.navigate(key, field, extend, |text, rev, cursor, predicted| {
+            lines.target(key, m, text, rev, cursor, predicted)
+        })
+    }
     pub fn bindings(&self, key: Attachment) -> key_bindings::Bindings<'_> {
         if self.order.bound.is_empty() {
             return Default::default();

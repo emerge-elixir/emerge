@@ -56,6 +56,29 @@ impl Face {
     pub fn bytes(self) -> &'static [u8] {
         BUNDLED_FONTS[self.index()]
     }
+    pub(in crate::tree) fn glyph_steps(
+        self,
+        text: &str,
+    ) -> impl Iterator<Item = (super::Break, usize)> + Clone {
+        let cmap = self.cmap();
+        text.chars().map(move |ch| {
+            (
+                super::Break::of(ch),
+                cmap.map(ch).map_or(0, |g| g.to_u32() as usize),
+            )
+        })
+    }
+    pub(in crate::tree) fn max_glyphs() -> usize {
+        use skrifa::raw::TableProvider;
+        static N: OnceLock<usize> = OnceLock::new();
+        *N.get_or_init(|| {
+            BUNDLED_FONTS
+                .iter()
+                .map(|b| FontRef::new(b).unwrap().maxp().unwrap().num_glyphs() as usize)
+                .max()
+                .unwrap()
+        })
+    }
     pub(super) fn cmap(self) -> &'static Charmap<'static> {
         static MAPS: [OnceLock<Charmap>; 8] = [const { OnceLock::new() }; 8];
         MAPS[self.index()]

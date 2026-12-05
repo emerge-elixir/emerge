@@ -267,3 +267,38 @@ fn multiline_reflows_at_viewport_width_and_same_length_edits_match_cold_frames()
     assert_eq!(r.tree.encode(), full);
     assert_eq!(t.encode(), full);
 }
+
+#[test]
+fn five_revealed_carets_pick_their_own_installed_row_without_reshaping() {
+    let full = upload(&[node(
+        1,
+        12,
+        block(&[
+            px(1, 80.),
+            px(2, 12.),
+            number(16, 16.),
+            text("A\n猫\n\nB\nC")[2..].to_vec(),
+        ]),
+        &[],
+    )]);
+    let mut t = Tree::for_session(0);
+    Publisher::new(0).apply(&full, 1.5).unwrap().install(&mut t);
+    let k = t.elements.ids[&1];
+    let key = Attachment(k, t.elements.slots[k].attachment);
+    let field = t.elements.editors[&k].input.clone();
+    let inbox = editor::Inbox::default();
+    inbox.focus(Some(key));
+    let rows = [0, 2, 4, 5, 7];
+    let scenes = rows.map(|start| {
+        inbox.pick(key, &field, editor::Pick::Caret(start, false));
+        assert!(inbox.collect(&mut t));
+        t.refresh(120., 60., 1.5).unwrap();
+        (t.layers.text.shapes, t.seal().unwrap())
+    });
+    for (row, (shapes, s)) in rows.into_iter().zip(&scenes) {
+        assert_eq!(*shapes, scenes[0].0);
+        assert!(
+            matches!(s.navigation.as_ref().unwrap().pick(key,[0.,5.],false,false),Some(editor::Pick::Caret(i,false)) if i==row)
+        );
+    }
+}
