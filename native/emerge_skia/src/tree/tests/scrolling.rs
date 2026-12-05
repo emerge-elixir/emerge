@@ -386,6 +386,11 @@ fn malformed_positions_refuse_both_ingresses_and_growth_keeps_live_progress() {
         fraction(86, -0.1),
         fraction(85, 1.1),
         fraction(86, f64::NAN),
+        vec![89, 0x10, 0],        // reserved mask bit
+        vec![89, 0, 1, 2],        // unknown curve
+        vec![89, 0, 4, 255, 255], // excessive delay
+        vec![89, 0, 16, 3],       // hit-only thumb
+        vec![89, 0, 64, 0],       // truncated width
     ] {
         let p = set(1, 3, block(&[bad]));
         assert!(w.apply(&p, 1.).is_err());
@@ -430,4 +435,65 @@ fn malformed_positions_refuse_both_ingresses_and_growth_keeps_live_progress() {
         158.
     );
     assert_eq!(t.layers.scroll.view(t.elements.ids[&1]).axes[1].pos, 0.75);
+}
+
+#[test]
+fn a_nearby_port_inherits_from_its_installed_owner_after_a_move_and_removal() {
+    let host = |ios: bool| block(&[px(1, 60.), px(2, 60.), vec![89, 0, 1, u8::from(ios)]]);
+    let wire = upload(&[
+        node(1, 1, box_attrs(120., 60.), &[2, 3]),
+        mounted(node(2, 4, host(true), &[]), &[(6, 4)]),
+        node(3, 4, host(false), &[]),
+        node(
+            4,
+            4,
+            block(&[px(1, 60.), px(2, 60.), vec![7, 1], vec![89, 0, 2, 1]]),
+            &[5],
+        ),
+        node(5, 4, box_attrs(60., 180.), &[]),
+    ]);
+    let mut t = Tree::for_session(0);
+    let mut w = Publisher::new(0);
+    let mut install = |t: &mut Tree, wire: &[u8]| {
+        w.apply(wire, 1.).unwrap().install(t);
+        t.refresh(120., 60., 1.).unwrap();
+        t.seal().unwrap()
+    };
+    let a = install(&mut t, &wire);
+    let key = |t: &Tree| {
+        let k = t.elements.ids[&4];
+        Attachment(k, t.elements.slots[k].attachment)
+    };
+    let original = key(&t);
+    let b = install(
+        &mut t,
+        &patch(
+            1,
+            1,
+            &[
+                edges(1, 1, &[2, 3]),
+                edges(2, 4, &[]),
+                mounted(edges(3, 4, &[]), &[(6, 4)]),
+            ],
+        ),
+    );
+    let moved = key(&t);
+    let c = install(&mut t, &set(3, 4, host(true)));
+    assert!(
+        t.layers
+            .trace
+            .iter()
+            .all(|(p, _, _)| matches!(p, PaintContext | Compose | Project))
+    );
+    let d = install(&mut t, &set(3, 4, box_attrs(60., 60.)));
+    for (scene, key, ios) in [
+        (&a, original, true),
+        (&b, moved, false),
+        (&c, moved, true),
+        (&d, moved, false),
+    ] {
+        let effective = scene.hits.scroll_port(key).unwrap().view.policy;
+        assert_eq!(effective.ios, ios);
+        assert!(effective.bounce);
+    }
 }

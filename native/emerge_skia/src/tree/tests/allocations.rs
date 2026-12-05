@@ -105,6 +105,68 @@ fn scroll_projection(c: &Counter) {
         );
     }
 }
+fn scroll_visual_samples(c: &Counter) {
+    use std::time::{Duration, Instant};
+    // Bounce + timed thumb and track, zero hold, 120ms fade, both axes.
+    let attrs = block(&[
+        px(1, 60.),
+        px(2, 60.),
+        vec![7, 1],
+        vec![8, 1],
+        vec![89, 1, 30, 1, 0, 0, 0, 120, 1, 1],
+    ]);
+    let bytes = upload(&[
+        node(1, 4, attrs, &[2]),
+        node(2, 4, block(&[px(1, 180.), px(2, 180.), vec![40, 1]]), &[]),
+    ]);
+    let mut t = Tree::for_session(0);
+    Publisher::new(0).apply(&bytes, 1.).unwrap().install(&mut t);
+    t.refresh(60., 60., 1.).unwrap();
+    let idle = t.seal().unwrap();
+    let k = t.elements.ids[&1];
+    let key = Attachment(k, t.elements.slots[k].attachment);
+    let v = t.layers.scroll.view(k);
+    let mut u = scroll::Update::default();
+    u.visual = Some(scroll::VisualInput {
+        epochs: v.axes.map(|p| p.epoch),
+        version: v.visual_epoch,
+        held: Some(false),
+        elastic: Some(scroll::Elastic {
+            offset: [16., 20.],
+            velocity: Some([10., 30.]),
+        }),
+    });
+    let frame = |t: &mut Tree| {
+        t.refresh(60., 60., 1.).unwrap();
+        t.seal().unwrap()
+    };
+    c.zero(
+        "active-key insertion, spring, fade and idle with five readers",
+        || {
+            assert!(t.scroll_input(key, u));
+            let now = Instant::now();
+            let dt = Duration::from_millis(8);
+            let first = frame(&mut t);
+            let poses = [16, 1300, 1360].map(|ms| {
+                assert!(t.sample_scroll(now + Duration::from_millis(ms), dt).0);
+                frame(&mut t)
+            });
+            assert!((127..=128).contains(&poses[2].hits.scroll_port(key).unwrap().view.activity));
+            assert_eq!(idle.hits.scroll_port(key).unwrap().view.activity, 0);
+            assert_eq!(
+                first.hits.scroll_port(key).unwrap().view.elastic,
+                [16., 20.]
+            );
+            drop(poses);
+            assert_eq!(
+                t.sample_scroll(now + Duration::from_secs(2), dt),
+                (true, None)
+            );
+            let end = frame(&mut t);
+            assert_eq!(end.hits.scroll_port(key).unwrap().view.activity, 0);
+        },
+    );
+}
 fn scroll_anchor(c: &Counter) {
     let bytes = scrolling::anchors::corner_scene();
     let mut detached = Tree::default();
@@ -1751,6 +1813,7 @@ fn fitting_wire(c: Counter) {
     nearby_layout(&c);
     empty_exporters(&c);
     scroll_projection(&c);
+    scroll_visual_samples(&c);
     scroll_anchor(&c);
     long_scroll_window(&c);
     pinned_scroll_bindings(&c);

@@ -188,7 +188,8 @@ defmodule Emerge.UI do
   This imports the core constructors from `Emerge.UI` and the frequently used
   helpers from `Color`, `Size`, `Space`, `Scroll`, and `Align`. It also aliases
   the grouped styling and behavior modules such as `Background`, `Border`,
-  `Font`, `Input`, `Slider`, `Event`, and `Nearby`.
+  `Font`, `Input`, `Slider`, `Scroll`, `Event`, and `Nearby`. Use `Scroll.config/1`
+  qualified; no bare `config` helper is imported.
   """
   @spec __using__(term()) :: Macro.t()
   defmacro __using__(_opts) do
@@ -199,7 +200,8 @@ defmodule Emerge.UI do
       import Emerge.UI.Color
       import Emerge.UI.Size
       import Emerge.UI.Space
-      import Emerge.UI.Scroll
+      import Emerge.UI.Scroll, except: [config: 0, config: 1]
+      alias Emerge.UI.Scroll
       import Emerge.UI.Align
 
       alias Emerge.UI.{

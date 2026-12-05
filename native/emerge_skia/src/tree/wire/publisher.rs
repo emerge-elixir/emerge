@@ -106,7 +106,7 @@ impl Capacity {
                 t.scrolls,
                 tree.stops.total() as usize,
                 t.materials
-                    + 2 * t.scrolls
+                    + 4 * t.scrolls
                     + tree.extra_commands()?
                     + t.images
                     + 2 * t.groups

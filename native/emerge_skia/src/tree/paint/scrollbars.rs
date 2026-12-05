@@ -5,7 +5,9 @@ use skia_safe::Matrix;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Bar {
-    track: Rect,
+    pub(super) track: Rect,
+    pub(super) colors: [u32; 2],
+    hit_track: bool,
     pub(super) thumb: Rect,
     pub start: f32,
     pub length: f32,
@@ -26,31 +28,66 @@ impl Bar {
         let length = length.max(24.).min(size);
         let travel = size - length;
         let at = (view.axes[axis].pos * f64::from(travel)) as f32;
-        let thickness = cross.min(if view.hover == Some(axis) { 7. } else { 5. });
-        let rect = |offset, len| {
+        let rect = |part: scroll::Part, offset, len| {
+            let scaled =
+                |n: f32| (f64::from(n) * f64::from(view.scale)).min(f64::from(cross)) as f32;
+            let gap = scaled(part.gap);
+            let thickness = (cross - gap).min(if part.width != 0. {
+                scaled(part.width)
+            } else if view.hover == Some(axis) {
+                7.
+            } else {
+                5.
+            });
             if axis == 0 {
                 Rect {
                     x: frame.x + offset,
-                    y: frame.y + cross - thickness,
+                    y: frame.y + cross - gap - thickness,
                     width: len,
                     height: thickness,
                 }
             } else {
                 Rect {
-                    x: frame.x + cross - thickness,
+                    x: frame.x + cross - gap - thickness,
                     y: frame.y + offset,
                     width: thickness,
                     height: len,
                 }
             }
         };
+        use scroll::Visibility::*;
+        let colors = [view.policy.track, view.policy.thumb].map(|p| {
+            let visibility = match p.mode {
+                Always => 255,
+                Active => view.activity,
+                HitOnly | Never => 0,
+            };
+            (p.color & !255) | (((p.color & 255) * u32::from(visibility) + 127) / 255)
+        });
+        let thumb = rect(view.policy.thumb, at, length);
         Some(Self {
-            track: rect(0., size),
-            thumb: rect(at, length),
+            colors,
+            hit_track: colors[0] as u8 != 0
+                || view.policy.track.mode == HitOnly
+                    && colors[1] as u8 != 0
+                    && thumb.width > 0.
+                    && thumb.height > 0.,
+            track: rect(view.policy.track, 0., size),
+            thumb,
             start: [frame.x, frame.y][axis],
             length,
             travel,
         })
+    }
+    pub fn thumb_hit(self, [x, y]: [f32; 2]) -> bool {
+        self.colors[1] as u8 != 0 && self.thumb.contains(x, y)
+    }
+    pub fn target(self, thumb: bool) -> bool {
+        if thumb {
+            self.thumb.width > 0. && self.thumb.height > 0. && self.colors[1] as u8 != 0
+        } else {
+            self.track.width > 0. && self.track.height > 0. && self.hit_track
+        }
     }
     pub fn fraction(self, point: f32, grip: f32) -> Option<f64> {
         (self.travel > 0.).then(|| {
@@ -87,9 +124,10 @@ impl ScrollHit {
         Bar::new(self.frame, axis, self.view)
     }
     pub(super) fn track(self, x: f32, y: f32) -> Option<usize> {
-        [0, 1]
-            .into_iter()
-            .find(|&i| self.bar(i).is_some_and(|b| b.track.contains(x, y)))
+        [0, 1].into_iter().find(|&i| {
+            self.bar(i)
+                .is_some_and(|b| b.thumb_hit([x, y]) || b.hit_track && b.track.contains(x, y))
+        })
     }
     pub fn point(self, x: f32, y: f32) -> [f32; 2] {
         self.inverse.map_or([x, y], |m| {
@@ -276,7 +314,7 @@ impl HitFrame {
             return None;
         };
         let [x, y] = p.point(x, y);
-        p.bar(axis)?.thumb.contains(x, y).then_some((p.key, axis))
+        p.bar(axis)?.thumb_hit([x, y]).then_some((p.key, axis))
     }
 }
 impl Output {
@@ -300,11 +338,15 @@ impl Output {
             let view = l.scroll.view(k);
             for axis in [1, 0] {
                 if let Some(bar) = Bar::new(ctx.frame, axis, view) {
-                    draw.push(if l.scroll.recorded(k).is_some() {
-                        Command::ScrollThumb(k, ctx.frame, ctx.clip, axis)
+                    if l.scroll.recorded(k).is_some() {
+                        draw.push(Command::ScrollThumb(k, ctx.frame, ctx.clip, axis));
                     } else {
-                        Command::Thumb(bar.thumb, ctx.clip)
-                    });
+                        for (r, c) in [bar.track, bar.thumb].into_iter().zip(bar.colors) {
+                            if c as u8 != 0 {
+                                draw.push(Command::Thumb(r, ctx.clip, c));
+                            }
+                        }
+                    }
                 }
             }
         } else if let Some(rect) = ctx.frame.intersection(ctx.clip) {
@@ -321,4 +363,51 @@ impl Output {
             });
         }
     }
+}
+
+#[test]
+fn installed_scale_sets_thickness_not_travel_and_effective_alpha_controls_hits() {
+    let mut v = scroll::View {
+        scale: 1.5,
+        range: [200., 200.],
+        activity: 128,
+        ..Default::default()
+    };
+    v.policy.track = scroll::Part {
+        mode: scroll::Visibility::Active,
+        width: 2.,
+        gap: 8.,
+        color: 0xffffff80,
+    };
+    v.policy.thumb = scroll::Part {
+        mode: scroll::Visibility::Always,
+        width: 8.,
+        gap: 1.,
+        color: 0x123456ff,
+    };
+    let frame = Rect {
+        x: 0.,
+        y: 0.,
+        width: 100.,
+        height: 100.,
+    };
+    for axis in 0..2 {
+        let b = Bar::new(frame, axis, v).unwrap();
+        assert_eq!(b.colors, [0xffffff40, 0x123456ff]);
+        let cross = |r: Rect| {
+            if axis == 0 {
+                (r.y, r.height)
+            } else {
+                (r.x, r.width)
+            }
+        };
+        assert_eq!(cross(b.track), (85., 3.));
+        assert_eq!(cross(b.thumb), (86.5, 12.));
+        assert!(b.thumb_hit(if axis == 0 { [10., 96.] } else { [96., 10.] }));
+        assert_eq!(b.fraction(b.start + b.travel, 0.), Some(1.));
+    }
+    v.policy.thumb.gap = 100.;
+    v.policy.track.mode = scroll::Visibility::HitOnly;
+    let clipped = Bar::new(frame, 1, v).unwrap();
+    assert!(!clipped.target(true) && !clipped.target(false));
 }

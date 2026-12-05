@@ -265,6 +265,10 @@ impl Window {
                 self.view == b.view
             } else {
                 self.view.offset() == b.view.offset()
+                    && self.view.policy == b.view.policy
+                    && self.view.activity == b.view.activity
+                    && self.view.scale == b.view.scale
+                    && self.view.axes.map(|p| p.pos) == b.view.axes.map(|p| p.pos)
                     && self.view.hover == b.view.hover
                     && self.view.range == b.view.range
             })

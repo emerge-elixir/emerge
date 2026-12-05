@@ -25,6 +25,7 @@ defmodule Emerge.UI.Internal.Validation do
                       :scrollbar_x,
                       :scroll_position_x,
                       :scroll_position_y,
+                      :scroll_config,
                       :align_x,
                       :align_y,
                       :background,
@@ -143,6 +144,12 @@ defmodule Emerge.UI.Internal.Validation do
                   end)
 
                 {acc, nearby}
+
+              :scroll_config when map_size(value) == 0 ->
+                {acc, nearby}
+
+              :scroll_config ->
+                {Map.update(acc, key, value, &Map.merge(&1, value)), nearby}
 
               :box_shadow ->
                 {put_attr(clear_change_policy(acc, key), key, value, false), nearby}
@@ -358,6 +365,9 @@ defmodule Emerge.UI.Internal.Validation do
 
   defp skip_nil_or(nil, _fun), do: :skip
   defp skip_nil_or(_value, fun), do: fun.()
+
+  defp validate_public_attr_value!(_owner, :scroll_config, value),
+    do: Emerge.UI.Scroll.Options.validate!(value)
 
   defp validate_public_attr_value!(_attrs_owner, :key, _value), do: :ok
 

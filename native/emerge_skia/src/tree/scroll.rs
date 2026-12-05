@@ -1,12 +1,16 @@
 //! Layout boxes stay unscrolled. A port projects its live fraction onto the
 //! latest range; the display gets only an immutable receipt and geometry.
 use super::*;
+mod policy;
 mod visibility;
+mod visual;
+pub(crate) use policy::{Part, Policy, Visibility};
 use std::{
     collections::VecDeque,
     time::{Duration, Instant},
 };
 pub(super) use visibility::{BandPart, Extent, Facts, Query, Reach, delegated, order_port};
+pub(crate) use visual::{Elastic, VisualInput};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Proposal {
@@ -52,6 +56,12 @@ pub(crate) struct Progress {
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct View {
+    pub policy: Policy,
+    pub scale: f32,
+    pub activity: u8,
+    pub visual_epoch: u64,
+    pub elastic: [f32; 2],
+    pub enabled: [bool; 2],
     pub axes: [Progress; 2],
     pub range: [f32; 2],
     pub emit: bool,
@@ -59,7 +69,9 @@ pub(crate) struct View {
 }
 impl View {
     pub(super) fn offset(self) -> [f32; 2] {
-        std::array::from_fn(|i| (self.axes[i].pos * f64::from(self.range[i])) as f32)
+        std::array::from_fn(|i| {
+            (self.axes[i].pos * f64::from(self.range[i])) as f32 - self.elastic[i]
+        })
     }
 }
 
@@ -101,6 +113,7 @@ impl Echoes {
 /// before processing; no frame, Elixir term or tree is borrowed by dispatch.
 #[derive(Default)]
 pub(crate) struct Update {
+    pub visual: Option<VisualInput>,
     latest: [Option<Progress>; 2],
     pub hover: Option<Option<usize>>,
     echoes: [Echoes; 2],
@@ -119,11 +132,14 @@ impl Update {
 }
 #[derive(Default)]
 struct State {
+    visual: visual::Visual,
     visible_children: visibility::Window,
     recording: paint::Window,
     view: View,
     spec: Spec,
     read_range: bool,
+    read_policy: bool,
+    extent: [f32; 2],
     echoes: [Echoes; 2],
 }
 impl State {
@@ -135,6 +151,7 @@ impl State {
 #[derive(Default)]
 pub(super) struct Ports {
     states: HashMap<Key, State>,
+    active: Vec<Key>,
     entries: SecondaryMap<Key, visibility::Entry>,
     #[cfg(test)]
     pub exhaustive: bool,
@@ -144,6 +161,7 @@ pub(super) struct Ports {
 }
 impl Ports {
     pub fn reserve(&mut self, n: usize, keys: usize) -> Result<(), String> {
+        pool::reserve(&mut self.active, n)?;
         if n != 0 {
             self.entries
                 .try_set_capacity(keys)
@@ -154,7 +172,9 @@ impl Ports {
             .map_err(pool::capacity_error)
     }
     pub fn remove(&mut self, k: Key) {
-        self.states.remove(&k);
+        if self.states.remove(&k).is_some_and(|s| s.visual.listed) {
+            self.active.retain(|a| *a != k);
+        }
     }
     pub fn evict(&mut self, k: Key) {
         self.remove(k);
@@ -162,6 +182,11 @@ impl Ports {
     }
     pub fn inherit(&mut self, old: &mut Self, version: &declaration::Records) {
         self.serial = old.serial;
+        self.active.extend(old.active.drain(..).filter(|k| {
+            version
+                .get(*k)
+                .is_some_and(|r| r.block.attrs.scroll.tracked())
+        }));
         self.states.extend(
             old.states
                 .drain()
@@ -172,11 +197,27 @@ impl Ports {
                 })
                 .map(|(k, mut s)| {
                     s.read_range = true;
+                    s.read_policy = true;
                     s.visible_children = Default::default();
                     s.recording = Default::default();
                     (k, s)
                 }),
         );
+    }
+    pub(super) fn changed_policies<'a>(
+        &'a mut self,
+        e: &'a Elements,
+    ) -> impl Iterator<Item = Key> + 'a {
+        self.states.iter_mut().filter_map(|(&k, s)| {
+            if e.slots.get(k).is_some_and(|m| m.detached.is_none())
+                && s.view.policy != Policy::resolve(e, k)
+            {
+                s.read_policy = true;
+                Some(k)
+            } else {
+                None
+            }
+        })
     }
     pub fn resize(&mut self, k: Key) {
         if let Some(s) = self.states.get_mut(&k) {
@@ -208,6 +249,13 @@ impl Ports {
             return View::default();
         }
         let state = self.states.entry(k).or_default();
+        let old_policy = state.view.policy;
+        let was_enabled = state.view.enabled;
+        if std::mem::take(&mut state.read_policy) || state.view.scale == 0. {
+            state.view.policy = Policy::resolve(e, k);
+        }
+        let old_range = state.view.range;
+        let extent = [local.width, local.height];
         let [t, r, b, l] = e.attrs[k].sizing.padding.map(|v| scale::pixels(v, scale));
         if std::mem::take(&mut state.read_range) || state.spec.enabled != spec.enabled {
             // Only the changed scrollport reads its direct children. A nested
@@ -234,6 +282,19 @@ impl Ports {
                         })
                     });
         }
+        if state.view.scale != scale
+            || old_policy.bounce != state.view.policy.bounce
+            || (state.view.policy.bounce
+                && (state.extent != extent || state.view.range != old_range))
+        {
+            self.serial += 1;
+            state.view.visual_epoch = self.serial;
+            state.visual.reset(&mut state.view);
+        }
+        state.extent = extent;
+        state.view.scale = scale;
+        state.view.enabled = spec.enabled;
+        let mut jumped = false;
         for i in 0..2 {
             let range = f64::from(state.view.range[i]);
             let p = &mut state.view.axes[i];
@@ -260,6 +321,7 @@ impl Ports {
             // An equivalent proposal (including a target already at this
             // edge) must not cancel a gesture on the installed epoch.
             if state.spec.enabled[i] != spec.enabled[i] || jump.is_some_and(|v| v != p.pos) {
+                jumped = true;
                 self.serial += 1;
                 p.epoch = self.serial;
                 p.pos = jump.unwrap_or(0.);
@@ -267,7 +329,20 @@ impl Ports {
         }
         state.view.emit = spec.emit;
         state.spec = spec;
-        state.view
+        if jumped {
+            state.visual.reset(&mut state.view);
+            if was_enabled != [false; 2] {
+                state.visual.activity(Instant::now(), &mut state.view);
+            }
+        }
+        if old_policy != state.view.policy {
+            state
+                .visual
+                .sample(&mut state.view, Instant::now(), Duration::ZERO);
+        }
+        let view = state.view;
+        self.schedule(k);
+        view
     }
 }
 fn fraction(offset: f64, range: f64) -> f64 {
@@ -305,6 +380,11 @@ impl Tree {
             return false;
         };
         let mut changed = false;
+        let before = s.view;
+        let now = Instant::now();
+        if let Some(input) = update.visual {
+            s.visual.update(input, &mut s.view, now);
+        }
         if let Some(hover) = update.hover
             && hover != s.view.hover
         {
@@ -320,22 +400,28 @@ impl Tree {
                 && p.input > s.view.axes[i].input
             {
                 s.view.axes[i] = p;
+                s.visual.activity(now, &mut s.view);
                 changed = true;
             }
         }
+        changed |= s.view != before;
+        self.layers.scroll.schedule(k);
         if changed {
-            if self.output.fits.has_drafts() {
-                self.output.cancel_fits(&mut self.elements);
-            }
-            self.layers.enqueue(Pass::PaintContext, k, &self.elements);
-            if self.layers.scroll.recorded(k).is_some() {
-                self.layers.enqueue(Pass::Project, k, &self.elements);
-            } else {
-                self.layers
-                    .invalidate_composition(k, self.elements.depth(k), paint::Outputs::Both);
-            }
+            self.scroll_pixels_changed(k);
         }
         changed
+    }
+    fn scroll_pixels_changed(&mut self, k: Key) {
+        if self.output.fits.has_drafts() {
+            self.output.cancel_fits(&mut self.elements);
+        }
+        self.layers.enqueue(Pass::PaintContext, k, &self.elements);
+        if self.layers.scroll.recorded(k).is_some() {
+            self.layers.enqueue(Pass::Project, k, &self.elements);
+        } else {
+            self.layers
+                .invalidate_composition(k, self.elements.depth(k), paint::Outputs::Both);
+        }
     }
 }
 impl Ports {
@@ -352,6 +438,7 @@ impl Ports {
             } else {
                 secondary::<FUNDED, visibility::Entry>(keys)
                     + hash::<FUNDED, Key, State>(ports)
+                    + base_price::array::<FUNDED, Key>(ports)
                     + queue::WorkSet::<paint::Outputs>::base_bytes::<FUNDED>(keys, owners)
                     + secondary::<FUNDED, paint::ProjectionSlot>(keys)
             }

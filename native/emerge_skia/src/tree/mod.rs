@@ -362,6 +362,7 @@ struct Attrs {
     image_host_clip: bool,
     clip_nearby: bool,
     scroll: scroll::Spec,
+    scroll_policy: decoration::Bytes,
     opacity: Option<u8>,
     decor: decoration::Decor,
     font_gradient: decoration::Bytes,

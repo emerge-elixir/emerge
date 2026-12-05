@@ -43,9 +43,9 @@ defmodule Emerge.UI.Scroll do
   use installed port order. Key releases and modified shortcuts do not scroll.
 
   A tap can activate a control. A pan stays with the port that accepted the
-  movement; it does not click on release. A fast direct-touch pan can coast
-  after release, unlike a mouse pan or a scrollbar drag. No raw input
-  subscription is needed for these controls.
+  movement; it does not click on release. A fast primary-button or direct-touch
+  pan can coast after release. Pause before releasing to stop. Dragging a
+  scrollbar thumb never starts momentum. No raw input subscription is needed.
 
   ## Controlled scrolling
 
@@ -106,7 +106,31 @@ defmodule Emerge.UI.Scroll do
   @type scrollbar_x_attr :: {:scrollbar_x, true}
   @type position :: float() | Emerge.UI.key()
   @type position_attr :: {:scroll_position_x | :scroll_position_y, position()}
-  @type t :: scrollbar_y_attr() | scrollbar_x_attr() | position_attr()
+  @type t :: scrollbar_y_attr() | scrollbar_x_attr() | position_attr() | {:scroll_config, map()}
+
+  @type visibility :: :always | :while_scrolling | :never
+  @type part_option ::
+          {:visibility, visibility() | :hit_only}
+          | {:color, Emerge.UI.Color.solid_input()}
+          | {:width, :auto | number()}
+          | {:gap, number()}
+  @type option ::
+          {:deceleration, :ios | :android}
+          | {:rubber_band, boolean()}
+          | {:thumb, visibility() | [part_option()]}
+          | {:track, :hit_only | visibility() | [part_option()]}
+          | {:hide_after | :fade, 0..60_000}
+
+  @doc """
+  Configure this element and its descendants by field. `deceleration` selects
+  `:android` (default) or `:ios`; `rubber_band: true` enables elastic edges.
+  `thumb` and `track` accept `:always`, `:while_scrolling`, `:never` or a list
+  of `visibility`, solid `color`, cross-axis `width` and outer-edge `gap`.
+  The default track is `:hit_only`. `hide_after` and `fade` are milliseconds
+  (defaults 800 and 250). This attribute does not enable a scroll axis.
+  """
+  @spec config([option()]) :: {:scroll_config, map()}
+  def config(opts \\ []), do: {:scroll_config, Emerge.UI.Scroll.Options.normalize(opts)}
 
   @doc """
   Set horizontal scroll progress (`0.0` to `1.0`) or align a keyed descendant's

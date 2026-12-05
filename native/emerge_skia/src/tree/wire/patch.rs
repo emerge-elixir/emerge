@@ -437,7 +437,7 @@ impl Tree {
             d.materials
                 + markers
                 + d.images
-                + 2 * d.scrolls
+                + 4 * d.scrolls
                 + tree.extra_commands()?
                 + 2 * d.groups
                 + if d.groups > 0 { 2 * words } else { 0 }

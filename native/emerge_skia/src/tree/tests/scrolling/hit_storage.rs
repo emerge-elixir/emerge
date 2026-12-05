@@ -943,3 +943,55 @@ fn port_owned_hits_follow_inkless_rows_not_the_draw_selection() {
         }
     }
 }
+
+#[test]
+fn five_resisted_poses_keep_qualified_pixels_and_hits_with_their_own_frame() {
+    let (mut tree, mut writer) = setup(true);
+    let mut oracle = Tree::with_headroom(80);
+    oracle.layers.scroll.exhaustive = true;
+    let bytes = document(256, true, true, true);
+    let config = set(
+        1,
+        3,
+        block(&[px(1, 320.), px(2, 176.), vec![7, 1], vec![89, 0, 2, 1]]),
+    );
+    apply(&mut tree, &mut writer, &bytes);
+    apply(&mut tree, &mut writer, &config);
+    oracle.upload(&bytes).unwrap();
+    oracle.patch(&config).unwrap();
+    let mut pinned = Vec::new();
+    for dy in [0., 12., 31., 49., 76.] {
+        let install = |t: &mut Tree| {
+            if dy != 0. {
+                let k = t.elements.ids[&1];
+                let v = t.layers.scroll.view(k);
+                let mut update = scroll::Update::default();
+                update.visual = Some(scroll::VisualInput {
+                    epochs: v.axes.map(|p| p.epoch),
+                    version: v.visual_epoch,
+                    held: Some(true),
+                    elastic: Some(scroll::Elastic {
+                        offset: [0., dy],
+                        velocity: None,
+                    }),
+                });
+                assert!(t.scroll_input(Attachment(k, t.elements.slots[k].attachment), update));
+            }
+            t.refresh(320., 176., 1.).unwrap();
+            t.seal().unwrap()
+        };
+        let next = install(&mut tree);
+        let other = install(&mut oracle);
+        assert_eq!(next.rasterize().unwrap(), other.rasterize().unwrap());
+        pinned.push((dy, next));
+    }
+    for (dy, s) in pinned {
+        assert_eq!(
+            s.hits.listener_at(s.viewport, 5., dy + 5.).unwrap().local,
+            [5., 5.]
+        );
+        if dy > 0. {
+            assert!(s.hits.listener_at(s.viewport, 5., 5.).is_none());
+        }
+    }
+}

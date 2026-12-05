@@ -281,6 +281,14 @@ fn attrs(raw: &[u8], shape: Shape) -> Result<Attrs> {
                     v => return Err(format!("invalid scroll position variant {v}")),
                 });
             }
+            89 => {
+                let start = r.0;
+                if a.scroll_policy.len != 0 {
+                    return Err("duplicate scroll config".into());
+                }
+                scroll::Policy::default().read(&mut r, &mut 0)?;
+                a.scroll_policy = decoration::Bytes::of(raw, &start[..start.len() - r.0.len()]);
+            }
             87 => a.scroll.emit = r.flag()?,
             30 => a.text_align = Some(r.alignment("text alignment")?),
             12 => match r.byte()? {

@@ -88,7 +88,8 @@ defmodule Emerge.Engine.AttrCodec do
     scroll_position_x: 85,
     scroll_position_y: 86,
     on_scroll: 87,
-    on_drag: 88
+    on_drag: 88,
+    scroll_config: 89
   }
 
   @tag_type Map.new(@type_tag, fn {type, tag} -> {tag, type} end)
@@ -166,6 +167,9 @@ defmodule Emerge.Engine.AttrCodec do
     {value, rest} = decode_value(key, rest)
     decode_pairs(rest, count - 1, [{key, value} | acc])
   end
+
+  defp encode_value(:scroll_config, v),
+    do: Emerge.UI.Scroll.Options.encode(v)
 
   defp encode_value(:width, value), do: encode_length(value)
   defp encode_value(:height, value), do: encode_length(value)
@@ -258,6 +262,9 @@ defmodule Emerge.Engine.AttrCodec do
   defp encode_value(:on_change, _value), do: encode_bool(true)
   defp encode_value(:on_focus, _value), do: encode_bool(true)
   defp encode_value(:on_blur, _value), do: encode_bool(true)
+
+  defp decode_value(:scroll_config, v),
+    do: Emerge.UI.Scroll.Options.decode(v)
 
   defp decode_value(:width, rest), do: decode_length(rest)
   defp decode_value(:height, rest), do: decode_length(rest)

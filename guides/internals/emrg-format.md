@@ -69,6 +69,14 @@ ordinary attrs.
 - nearby attrs are stripped before encoding
 - nearby structure is carried by node-level mount refs instead
 
+Scroll config (attribute 89) is an authored override, not a resolved port. A
+big-endian u16 presence mask is followed by present fields in low-bit order:
+curve (0 Android, 1 iOS) and bounce (boolean), each u8; hold and fade (u16
+milliseconds, at most 60,000); then thumb and track, each with visibility
+(u8: always/active/never = 0/1/2; 3 = hit-only, track only), RGBA (four
+bytes), width and gap (nonnegative f64 logical pixels; +0 means automatic
+width). Bits 12–15 are reserved. Empty config is omitted by the producer.
+
 ## Type Tags
 
 ```text

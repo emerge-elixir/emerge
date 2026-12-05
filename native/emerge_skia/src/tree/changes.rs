@@ -134,6 +134,7 @@ impl Layers {
         if !e.touched.is_empty() {
             self.invalidation_passes += 1;
         }
+        let mut check_policies = false;
         while let Some(k) = e.touched.pop() {
             out.prepare_material(e, k);
             let depth = e.depth(k);
@@ -143,6 +144,7 @@ impl Layers {
             let moved = change
                 .old_parent
                 .is_some_and(|(p, s)| p != m.parent || s.is_some() != m.slot.is_some());
+            check_policies |= moved || change.reattached;
             let role = m.slot;
             let slot_change = change
                 .old_parent
@@ -334,11 +336,16 @@ impl Layers {
                 }
             }
             if let Some((old, source)) = &change.pose_before {
+                check_policies |= old.scroll_policy.len != 0 || e.attrs[k].scroll_policy.len != 0;
                 self.invalidate_attrs(e, k, old, &source.raw);
             }
             if let Some((before, next)) = shared {
                 if !std::sync::Arc::ptr_eq(&before.block, &next.block) {
                     let (a, b) = (&before.block, &next.block);
+                    check_policies |=
+                        a.attrs
+                            .scroll_policy
+                            .differs(&a.raw, b.attrs.scroll_policy, &b.raw);
                     if a.attrs
                         .font_gradient
                         .differs(&a.raw, b.attrs.font_gradient, &b.raw)
@@ -356,6 +363,11 @@ impl Layers {
             if let Some(id) = change.attrs {
                 let block = &e.attrs.blocks[id];
                 let (before, span) = (&block.attrs, block.raw);
+                check_policies |= before.scroll_policy.differs(
+                    e.bytes.get(&span),
+                    e.attrs[k].scroll_policy,
+                    e.raw(k),
+                );
                 if before.font_gradient.differs(
                     e.bytes.get(&span),
                     e.attrs[k].font_gradient,
@@ -370,6 +382,9 @@ impl Layers {
                 self.invalidate_order(e, k, e.orders.get(span), change.membership);
                 e.orders.release(span);
             }
+        }
+        if check_policies {
+            self.invalidate_scroll_policies(e);
         }
     }
     fn invalidate_attrs(&mut self, e: &Elements, k: Key, old: &Attrs, old_raw: &[u8]) {

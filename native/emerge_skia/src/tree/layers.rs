@@ -687,6 +687,11 @@ impl Layers {
         self.paint.remove(k);
         self.parts.remove(k);
     }
+    pub(super) fn invalidate_scroll_policies(&mut self, e: &Elements) {
+        for k in self.scroll.changed_policies(e) {
+            self.jobs[PaintContext as usize].push(e.depth(k), k, Outputs::Both);
+        }
+    }
     pub(super) fn enqueue(&mut self, p: Pass, k: Key, e: &Elements) {
         let [depth, rank] = e.depths(k);
         if (p as usize) < PaintContext as usize && rank != self.rank {
@@ -1793,13 +1798,21 @@ impl Layers {
             .settle(e, k, self.local_frames[k], &self.frames, scale);
         if !e.slots[k].stats.stops.is_empty()
             && (view.range != previous.range
+                || view.policy != previous.policy
+                || view.scale != previous.scale
                 || view.emit != previous.emit
                 || view.axes.map(|p| p.epoch) != previous.axes.map(|p| p.epoch))
         {
             self.focus_ports_changed = true;
         }
         if view != previous {
-            let draw = view.range != previous.range || view.offset() != previous.offset();
+            if self.scroll.recorded(k).is_some() {
+                self.enqueue(Project, k, e);
+            }
+            let draw = view.policy != previous.policy
+                || view.scale != previous.scale
+                || view.range != previous.range
+                || view.offset() != previous.offset();
             self.invalidate_composition(
                 k,
                 e.depth(k),
@@ -1839,7 +1852,7 @@ impl Layers {
             scale,
             content_scroll: view.offset(),
             scrollport: a.scroll.port(),
-            bars: view.range != [0.; 2],
+            bars: view.range != [0.; 2] || (a.scroll.port() && view.policy.bounce),
             transformed: a.posed() || inherited.is_some_and(|p| p.transformed),
             zoom: inherited.map_or(1., |p| p.zoom) * a.pose.zoom.abs(),
             text_align: ctx.text_align,

@@ -120,7 +120,7 @@ impl Drawing {
                 Command::Fill(rect, _)
                 | Command::LocalRule(rect, _, _)
                 | Command::ScrollThumb(_, rect, _, _)
-                | Command::Thumb(rect, _) => sk(*rect).with_outset((1., 1.)),
+                | Command::Thumb(rect, _, _) => sk(*rect).with_outset((1., 1.)),
                 Command::Box {
                     rect,
                     material,

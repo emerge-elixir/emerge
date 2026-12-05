@@ -733,7 +733,7 @@ enum Command {
     ScrollThumb(Key, Rect, Rect, usize),
     Fill(Rect, Brush),
     LocalRule(Rect, Brush, Rect), // snap the owner clip after placement
-    Thumb(Rect, Rect),            // full pill and its stationary clip, not a layout child
+    Thumb(Rect, Rect, u32),       // full pill and its stationary clip, not a layout child
     Image(image::Sample),
     Group {
         alpha: u8,
@@ -2656,30 +2656,35 @@ fn replay_inner(
                         draw.materials.draw(canvas, *material, *rect, *clip, *phase);
                     }
                     Command::Order { .. } => unreachable!(),
-                    Command::Thumb(_, _) | Command::ScrollThumb(_, _, _, _) => {
-                        let (r, clip) = match cmd {
-                            Command::Thumb(r, clip) => (*r, *clip),
+                    Command::Thumb(..) | Command::ScrollThumb(..) => {
+                        let pill = |r: Rect, clip: Rect, color: u32| {
+                            if color as u8 == 0 || r.width <= 0. || r.height <= 0. {
+                                return;
+                            }
+                            let _restore = skia_safe::AutoCanvasRestore::guard(canvas, true);
+                            canvas.clip_rect(sk(clip), None, false);
+                            let radius = r.width.min(r.height) * 0.5;
+                            canvas.draw_round_rect(
+                                sk(r),
+                                radius,
+                                radius,
+                                &draw.materials.paint(Brush::Solid(color)),
+                            );
+                        };
+                        match cmd {
+                            Command::Thumb(r, clip, color) => pill(*r, *clip, *color),
                             Command::ScrollThumb(k, frame, clip, axis) => {
-                                let Some(bar) = scrollbars::Bar::new(
+                                if let Some(b) = scrollbars::Bar::new(
                                     *frame,
                                     *axis,
                                     replay.tables.get(*k, 0).expect("sealed chrome").view,
-                                ) else {
-                                    return Ok(());
-                                };
-                                (bar.thumb, *clip)
+                                ) {
+                                    pill(b.track, *clip, b.colors[0]);
+                                    pill(b.thumb, *clip, b.colors[1]);
+                                }
                             }
                             _ => unreachable!(),
-                        };
-                        let _restore = skia_safe::AutoCanvasRestore::guard(canvas, true);
-                        canvas.clip_rect(sk(clip), None, false);
-                        let radius = r.width.min(r.height) * 0.5;
-                        canvas.draw_round_rect(
-                            sk(r),
-                            radius,
-                            radius,
-                            &draw.materials.paint(Brush::Solid(0xD0D5DC99)),
-                        );
+                        }
                     }
                     Command::Fill(r, brush) | Command::LocalRule(r, brush, _) => {
                         let r = match cmd {
