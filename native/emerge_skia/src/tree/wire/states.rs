@@ -192,7 +192,7 @@ impl States {
                                 }
                             }
                             30 => next.text_align = Some(r.alignment("text alignment")?),
-                            13..=15 | 17 | 31..=35 | 47 | 48 | 51 | 52 => {
+                            13..=15 | 17 | 31..=35 | 47..=52 => {
                                 r.decorative(tag, raw, shape, &mut next, true, layout_angle)?
                             }
                             _ => {
@@ -236,6 +236,13 @@ impl Reader<'_> {
                 a.image_host_clip = true;
             }
             15 => (a.decor.border_color, a.decor.border_gradient) = self.ink(raw)?,
+            49 | 50 => {
+                let slot = &mut a.font_spacing[(tag - 49) as usize];
+                if !nested && slot.is_some() {
+                    return Err("duplicate font spacing".into());
+                }
+                *slot = Some(self.signed()?);
+            }
             51 => {
                 a.decor.style = self.byte()?;
                 if a.decor.style > 2 {

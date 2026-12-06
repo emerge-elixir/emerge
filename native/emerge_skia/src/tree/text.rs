@@ -22,6 +22,8 @@ pub(super) enum Break {
     Hard,
     Space,
 }
+mod spacing;
+pub(super) use spacing::{Pen, Spacing};
 impl Break {
     pub fn of(ch: char) -> Self {
         if ch == '\n' {
@@ -42,6 +44,7 @@ pub(super) struct Glyph {
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Metrics {
+    pub spacing: Spacing,
     pub face: Face,
     pub size: f32,
     pub width: f32,
@@ -233,28 +236,43 @@ impl Strike {
             .custom()
             .then(|| self.paths.lock().expect("immutable prepared paths"))
     }
-    fn shape(&self, text: &str, data: &mut [Glyph]) -> Metrics {
+    fn shape<const SPACED: bool>(
+        &self,
+        text: &str,
+        data: &mut [Glyph],
+        spacing: Spacing,
+    ) -> Metrics {
         let mut ink = skia_safe::Rect::default();
-        let (mut width, mut pos) = (0., 0.);
+        let mut width = 0.;
+        let mut pen = Pen::default();
         let cmap = self.source.cmap();
         for (i, (ch, g)) in text.chars().zip(data).enumerate() {
             let id = self.glyph(&cmap, ch);
+            let br = Break::of(ch);
+            let w = self.widths[id as usize];
+            let pos = if SPACED {
+                pen.step((br, w * self.scale), spacing)
+            } else {
+                let x = pen.end;
+                pen.end += w * self.scale;
+                x
+            };
             *g = Glyph {
                 id,
                 anchor: ch == '\u{200b}',
-                line_break: Break::of(ch),
+                line_break: br,
                 pos: Point::new(pos, 0.),
             };
             let mut rect = self.bounds[id as usize];
-            rect.offset((width, 0.));
+            rect.offset((if SPACED { pos / self.scale } else { width }, 0.));
             if i == 0 {
                 ink = rect
             } else {
                 ink.join(rect)
             }
-            let w = self.widths[id as usize];
-            width += w;
-            pos += w * self.scale;
+            if !SPACED {
+                width += w;
+            }
         }
         width *= self.scale;
         let left = (-ink.left * self.scale).max(0.);
@@ -264,10 +282,15 @@ impl Strike {
         Metrics {
             face: self.face,
             size: self.size,
-            width: width + left + (right - width).max(0.),
+            spacing,
+            width: if SPACED {
+                pen.end
+            } else {
+                width + left + (right - width).max(0.)
+            },
             height: self.descent - self.ascent,
             ascent: -self.ascent,
-            left,
+            left: if SPACED { 0. } else { left },
             ink: Rect {
                 x,
                 y,
@@ -346,14 +369,29 @@ impl TextStore {
         self.strings.ensure(4 * peak, n, b)?;
         self.glyphs.ensure(peak, n, b)
     }
-    pub fn measure(&mut self, text: &str, n: usize, face: Face, size: f32, run: &mut Run) -> bool {
+    pub fn measure(
+        &mut self,
+        text: &str,
+        n: usize,
+        face: Face,
+        size: f32,
+        spacing: Spacing,
+        run: &mut Run,
+    ) -> bool {
         let mut h = DefaultHasher::new();
         (text, face, size.to_bits()).hash(&mut h);
+        if spacing.active() {
+            spacing
+                .0
+                .map(|n| if n == 0. { 0 } else { n.to_bits() })
+                .hash(&mut h);
+        }
         let slot = h.finish() as usize % self.lookup.len();
         let key = if let Some(k) = self.lookup[slot].filter(|&k| {
             self.values.get(k).is_some_and(|s| {
                 s.metrics.face == face
                     && s.metrics.size == size
+                    && s.metrics.spacing == spacing
                     && self.strings.get(&s.text) == text.as_bytes()
             })
         }) {
@@ -362,7 +400,12 @@ impl TextStore {
         } else {
             let strike = self.strikes.get(StrikeKey::new(face, size));
             let glyphs = self.glyphs.alloc(n);
-            let metrics = strike.shape(text, self.glyphs.write(glyphs));
+            let buffer = self.glyphs.write(glyphs);
+            let metrics = if spacing.active() {
+                strike.shape::<true>(text, buffer, spacing)
+            } else {
+                strike.shape::<false>(text, buffer, spacing)
+            };
             #[cfg(test)]
             {
                 self.shapes += 1;
@@ -409,10 +452,13 @@ impl TextStore {
         super::multiline::Source {
             glyphs: self.glyphs.get(&run.span),
             widths: &strike.widths,
+            spacing: run.metrics.spacing,
             scale: strike.scale,
             height: run.metrics.height.max(run.metrics.size).max(1.),
         }
     }
+    // Paragraphs on the reference measure and paint isolated words (and a
+    // plain separator), not slices of a standalone tracked glyph run.
     pub fn word_width(&self, run: Run, range: std::ops::Range<usize>) -> f32 {
         let s = self.strike(run);
         let mut ink = skia_safe::Rect::default();

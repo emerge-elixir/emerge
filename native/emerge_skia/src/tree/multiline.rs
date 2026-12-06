@@ -22,30 +22,51 @@ pub(super) struct Source<'a> {
     pub glyphs: &'a [text::Glyph],
     pub widths: &'a [f32],
     pub scale: f32,
+    pub spacing: text::Spacing,
     pub height: f32,
+}
+use text::Pen;
+fn edges<I: Iterator<Item = (text::Break, f32)>>(
+    steps: I,
+    spacing: text::Spacing,
+) -> impl Iterator<Item = f32> {
+    steps.scan(Pen::default(), move |p, s| {
+        let x = p.end;
+        p.step(s, spacing);
+        Some(x)
+    })
 }
 impl Source<'_> {
     fn advance(self, i: usize) -> f32 {
         self.widths[self.glyphs[i].id as usize] * self.scale
     }
     pub fn positions(self, row: Row) -> impl Iterator<Item = (u16, f32)> {
-        row.range().scan(0., move |x, i| {
-            let pen = *x;
-            *x += self.advance(i);
-            Some((self.glyphs[i].id, pen))
+        row.range().scan(Pen::default(), move |p, i| {
+            Some((
+                self.glyphs[i].id,
+                p.step((self.glyphs[i].line_break, self.advance(i)), self.spacing),
+            ))
         })
+    }
+    pub fn stops(self, row: Row) -> impl Iterator<Item = f32> {
+        edges(
+            row.range()
+                .map(move |i| (self.glyphs[i].line_break, self.advance(i))),
+            self.spacing,
+        )
     }
     pub fn edge(self, row: Row, i: usize) -> f32 {
         if i >= row.end as usize {
             row.width
         } else {
-            (row.start as usize..i).map(|i| self.advance(i)).sum()
+            self.stops(row).nth(i - row.start as usize).unwrap()
         }
     }
     pub fn rows(self, width: f32) -> impl Iterator<Item = Row> {
         wrap(
             (0..self.glyphs.len()).map(move |i| (self.glyphs[i].line_break, self.advance(i))),
             width,
+            self.spacing,
         )
         .map(|(r, _)| r)
     }
@@ -56,29 +77,31 @@ impl Source<'_> {
 fn wrap<I: Iterator<Item = (text::Break, f32)> + Clone>(
     mut steps: I,
     width: f32,
+    spacing: text::Spacing,
 ) -> impl Iterator<Item = (Row, I)> {
     let mut start = Some(0usize);
     std::iter::from_fn(move || {
         let first = start?;
         let row_start = steps.clone();
         let mut space = None;
-        let mut pen = 0.;
+        let mut pen = Pen::default();
         let mut i = first;
         let (end, w, next) = loop {
             let before = steps.clone();
             match steps.next() {
-                None => break (i, pen, None),
-                Some((text::Break::Hard, _)) => break (i, pen, Some(i + 1)),
+                None => break (i, pen.end, None),
+                Some((text::Break::Hard, _)) => break (i, pen.end, Some(i + 1)),
                 Some((br, advance)) => {
-                    if width > 0. && pen + advance > width + 0.001 && i > first {
-                        let (end, w, rest) = space.unwrap_or((i, pen, before));
+                    let previous = pen.end;
+                    pen.step((br, advance), spacing);
+                    if width > 0. && pen.end > width + 0.001 && i > first {
+                        let (end, w, rest) = space.unwrap_or((i, previous, before));
                         steps = rest;
                         break (end, w, Some(end));
                     }
                     i += 1;
-                    pen += advance;
                     if br == text::Break::Space {
-                        space = Some((i, pen, steps.clone()));
+                        space = Some((i, pen.end, steps.clone()));
                     }
                 }
             }
@@ -104,6 +127,7 @@ pub(super) fn row_index(rows: &[Row], cursor: usize) -> usize {
 /// when input outruns presentation, the editor's private prediction.
 #[derive(Default)]
 pub(super) struct Stops {
+    pub spacing: text::Spacing,
     pub rows: Vec<Row>,
     pub x: Vec<f32>,
 }
@@ -141,6 +165,10 @@ impl Stops {
             self.x[cursor]
         };
         let edges = &self.x[other.range()];
+        if self.spacing.active() {
+            let target = other.start as usize + self.spacing.pick(edges, other.width, x);
+            return (target != cursor).then_some(target);
+        }
         let right = edges.partition_point(|&v| v < x);
         let nearest = right
             - usize::from(
@@ -171,21 +199,20 @@ impl Predicted {
         rev: u64,
         strike: &std::sync::Arc<text::Advances>,
         width: f32,
+        spacing: text::Spacing,
     ) -> &Stops {
         let basis = Some((rev, width));
-        if self.basis != basis || self.strike.as_ptr() != std::sync::Arc::as_ptr(strike) {
+        if self.basis != basis
+            || self.stops.spacing != spacing
+            || self.strike.as_ptr() != std::sync::Arc::as_ptr(strike)
+        {
             self.strike = std::sync::Arc::downgrade(strike);
             self.stops.clear();
             let steps = strike.advances(text);
-            for (row, start) in wrap(steps, width) {
-                self.stops.row(
-                    row,
-                    start.take(row.range().len()).scan(0., |x, (_, a)| {
-                        let pen = *x;
-                        *x += a;
-                        Some(pen)
-                    }),
-                );
+            self.stops.spacing = spacing;
+            for (row, start) in wrap(steps, width, spacing) {
+                self.stops
+                    .row(row, edges(start.take(row.range().len()), spacing));
             }
             self.basis = basis;
         }
@@ -260,4 +287,35 @@ pub(super) struct Basis {
     pub width: f32,
     pub scale: f32,
     pub align: Alignment,
+}
+
+#[cfg(test)]
+mod spacing_tests {
+    use super::*;
+    #[test]
+    fn row_prefix_stops_and_signed_midpoints_match_the_reference() {
+        let spacing = text::Spacing([2., 3.]);
+        let steps = |s: &'static str| s.chars().map(|c| (text::Break::of(c), 1.));
+        let lines = |s, width, gaps| {
+            wrap(steps(s), width, gaps)
+                .map(|(r, it)| {
+                    edges(it.take(r.range().len()), gaps)
+                        .chain([r.width])
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            lines("a b\nc", 40., spacing),
+            [vec![0., 1., 4., 10.], vec![0., 1.]]
+        );
+        assert_eq!(
+            lines("a b\nc", 6., spacing),
+            [vec![0., 1., 4.], vec![0., 1.], vec![0., 1.]]
+        );
+        let reversed = text::Spacing([-3., 0.]);
+        assert_eq!(lines("abb", 40., reversed), [vec![0., 1., -1., -3.]]);
+        assert_eq!(reversed.pick(&[0., 1., -1.], -3., 0.5), 0);
+        assert_eq!(reversed.pick(&[0., 1., -1.], -3., 0.6), 3);
+    }
 }

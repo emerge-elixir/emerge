@@ -2004,11 +2004,12 @@ impl Output {
             {
                 let span = mark.range();
                 let x = line.edge(span.start);
+                let end = line.edge(span.end);
                 draw.rules(
                     1,
                     brush,
-                    [x, glyphs.pos[1]],
-                    line.edge(span.end) - x,
+                    [x.min(end), glyphs.pos[1]],
+                    (end - x).abs(),
                     run.metrics.size,
                     (clip.unwrap_or_default(), snap_owner),
                 );

@@ -354,6 +354,7 @@ struct Attrs {
     italic: Option<bool>,
     text_align: Option<Alignment>,
     font_size: Option<f64>,
+    font_spacing: [Option<f64>; 2],
     layout_scale: Option<f64>,
     color: Option<u32>,
     background: Option<u32>,

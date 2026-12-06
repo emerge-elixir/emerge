@@ -459,6 +459,7 @@ impl Layers {
             || old.weight != next.weight
             || old.italic != next.italic
             || old.font_size != next.font_size
+            || old.font_spacing != next.font_spacing
             || old.text_align != next.text_align
             || old.layout_scale != next.layout_scale
         {

@@ -57,9 +57,9 @@ impl Style {
                     };
                     let h = (size * 0.06).max(1.);
                     fill(Rect {
-                        x: p.x + a,
+                        x: p.x + a.min(b),
                         y: p.y + ascent + size * 0.08 - h / 2.,
-                        width: b - a,
+                        width: (b - a).abs(),
                         height: h,
                     });
                 }
@@ -135,14 +135,15 @@ pub(super) fn paint(
                 let a = range.start.max(selected.start);
                 let b = range.end.min(selected.end);
                 if a < b {
-                    sel = Point::new(src.edge(r, a), src.edge(r, b));
+                    let (a, b) = (src.edge(r, a), src.edge(r, b));
+                    sel = Point::new(a.min(b), a.max(b));
                 }
             }
             let covered = mark
                 .as_ref()
                 .map(|m| range.start.max(m.start)..range.end.min(m.end))
                 .filter(|r| !r.is_empty());
-            if r.width > 0. && (bits != 0 || sel.x < sel.y || covered.is_some()) {
+            if (bits != 0 && r.width > 0.) || sel.x < sel.y || covered.is_some() {
                 if let Some(span) = covered {
                     let i = draw.positions.len();
                     let (points, edges) =

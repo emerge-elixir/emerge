@@ -74,7 +74,7 @@ The [reference comparisons](image-sizing-and-codecs.md#red-controls-before-imple
 
 - **Text inputs (`Input.text/2`, `Input.multiline/2`):** Verify candidate placement, typing and cut/paste on a **physical** Wayland seat with a real IME. Socket protocol and headless tests do not establish this.
 - **Video (`video/2`):** Size and fit a named video target and paint its latest frame. Sending headless frames *out* does not implement video input.
-- **Fonts:** [Implementation plan](fonts.md) for renderer-local custom fonts, letter spacing and word spacing. Configured faces render on the first frame. Later registration/replacement remeasures an idle tree without changing the application revision. Installed input and old scenes retain their own metrics. Letter and word spacing remain.
+- **Fonts:** [Implementation plan](fonts.md) for renderer-local custom fonts, letter spacing and word spacing. Configured faces render on the first frame. Later registration/replacement remeasures an idle tree without changing the application revision. Installed input and old scenes retain their own metrics. Signed letter/word spacing works in standalone text and editors. Paragraph fragments keep their reference word widths. Release screenshot comparison and combined editor qualification remain.
 - **Animation (`Animation`):** `animate`, enter, exit and `change` policies. Animated lengths need reflow. Hit tests must follow moving elements, and frames must be paced until the animation reaches its endpoint and becomes idle.
 
 ## Viewports, configuration and renderer services

@@ -1,6 +1,6 @@
 # Retained fonts
 
-**Steps 1–2 implemented.** The first binary headless frame renders `priv/test_assets/Lobster-Regular.ttf` under an application family, matches a one-shot render with that registration and **differs** from bundled fallback.
+**Steps 1–3 implemented.** The first binary headless frame renders `priv/test_assets/Lobster-Regular.ttf` under an application family, matches a one-shot render with that registration and **differs** from bundled fallback.
 
 Scope: the remaining Fonts row in [API parity](api-parity.md): custom families/variants, `load_font_file/5`, letter spacing and word spacing. Target retained binary headless, Wayland and one-shot pixels/PNG. Keep the existing Elixir API, EMRG v10/v11 and bundled-font fast path. No system font discovery, new shaping engine, SVG typography, animations, backend port or demo edits. `measure_text/2` has no renderer or family argument: leave its default metrics alone.
 
@@ -29,6 +29,22 @@ On `main@1807828`, `successful_font_load_notifies_and_remeasures_an_idle_tree` c
 Tests compare all nine exact italic variants against the source faces, change the inherited active hover font, and hold five sealed readers with their original pixels and editor picks. The headless stage test holds display installation after a replacement is ready; edits still pick with the installed font. A private Wayland socket peer checks raster presentation against the registered one-shot result. Neither this test nor outline replay is physical GL/Vulkan qualification. Letter/word spacing and the combined editor/release gate remain open.
 
 Step 2 verification: 462 native tests passed (4 ignored), Clippy clean, no-default and Wayland Vulkan profiles checked. The 13 focused Mix, 36 headless stage and 8 Wayland protocol tests passed. Full seed 17: 1,041/1,066 passed, 21 excluded, the same 25 failing names as step 1 on rerun. The first run also saw a 100 ms raw-pointer timeout in WrappedRowFillTest; its isolated rerun passed. The original demo's Todo → Showcase → Interaction smoke passed. Both default-limit/80% row controls delivered; the release sparse edit gate stayed at zero allocator calls from prepared apply through seal. Docs and screenshot checks still stop on unsupported attribute 49. No baselines changed.
+
+## Signed spacing checkpoint
+
+Full and sparse EMRG tags 49/50 (including interaction overrides) resolve independently at the declaring scale. An explicit zero resets just that gap. The publisher checks dormant variants too, including a conservative finite-pen bound for two inherited gaps across a u16-length run. Spacing is part of the shared **run**, not the strike. Both painters consume the same positioned glyphs; zero spacing keeps visual-width measurement and the bundled draw path. A spacing change needs no extra commands per glyph.
+
+Reference probes on `main@1807828` distinguish three behaviors:
+
+- Standalone Text and single-line editors advance between scalars, with an additional gap after whitespace, never after the final scalar. Single-line editing stops at the next glyph origin or the final advance.
+- Multiline editors restart at hard **and soft** breaks. Glyphs include the preceding gap; caret stops are completed prefix widths. With unit advances and gaps (2, 3), `"a b"` has stops [0, 1, 4, 10]. The first matching midpoint wins, including on decreasing lines. Installed and predicted navigation use the same wrap and stops.
+- Paragraph fragments use visual word widths and ordinary spaces, including across adjacent spans. A four-word, two-span wrap on the reference has identical glyph commands/positions with and without gaps of 12. The retained fragment and pixel test preserves this behavior inside a TextColumn; gaps are not injected between its fragments.
+
+Tests exercise both ingresses on rejection, independent inheritance and reset, combining marks, spacing on whitespace-only decorated text, sparse edits, hover under both policies, a held-ready single-line edit, and five pinned custom multiline scenes with different wraps/picks. Outline replay checks the translated glyph pixels; a private Wayland peer checks a spaced preedit wrapping onto the next line and a candidate rectangle moving back after a width patch. These are not physical GL/Vulkan, IME or pointer trials.
+
+Step 3 verification: 468 native tests passed (4 ignored), Clippy clean; no-default and Wayland Vulkan profiles checked. The 31 focused Mix, 38 headless stage and 9 private Wayland tests passed, including custom-font drag selection in both editors, negative horizontal reveal and predicted Shift+Down before replacement installation. Full seed 17: 1,046/1,070 passed, 21 excluded, 24 known failures. No new failing names; the public color-consumer gradient test now passes. Default-limit/80% 256- and 20,000-row controls delivered, and the release sparse edit gate stayed at zero allocator calls from prepared apply through seal (prepare: first 26 calls/7,728 B; later 5/1,976 or 7/4,536 B). Three original-demo Showcase/dropdown tests and all five retained-demo tests including full-scale tab replacements passed.
+
+Step 4 is **not** release-qualified. In an isolated checkout, `mix docs` rendered the examples and built the site; `mix docs.screenshots --check` compared images rather than failing on tag 49. It reports 26 missing or out-of-date PNG paths, including font examples. Diagnose those differences before changing any baseline. The physical display/IME qualification is separate from the socket test.
 
 ## Delivery order
 

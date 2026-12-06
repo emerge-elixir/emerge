@@ -317,9 +317,10 @@ defmodule Emerge.UI.Font do
   def strike, do: {:font_strike, true}
 
   @doc """
-  Add extra spacing between letters.
-
-  This changes both text measurement and final glyph placement.
+  Add a signed gap in logical pixels between Unicode scalars, with no trailing
+  gap. This affects the width and glyph positions of standalone text and editors.
+  The value inherits independently of word spacing; use zero to reset it.
+  Paragraphs retain their word-fragment metrics rather than tracking each glyph.
 
   ## Example
 
@@ -331,9 +332,10 @@ defmodule Emerge.UI.Font do
   def letter_spacing(value) when is_number(value), do: {:font_letter_spacing, value}
 
   @doc """
-  Add extra spacing between words.
-
-  This changes both text measurement and final glyph placement.
+  Add a signed gap in logical pixels after a whitespace scalar when another
+  scalar follows on the same line. This adds to letter spacing in standalone
+  text and editors. It inherits independently and does not change paragraph
+  word-fragment layout.
 
   ## Example
 

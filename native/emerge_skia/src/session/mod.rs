@@ -671,6 +671,10 @@ fn renderer_assets_nif(
     }
     job
 }
+#[rustler::nif]
+fn font_spacing_nif() -> bool {
+    true
+}
 #[rustler::nif(name = "registered_fonts_nif")]
 fn registered_fonts() -> bool {
     true

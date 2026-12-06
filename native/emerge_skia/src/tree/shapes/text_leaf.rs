@@ -62,7 +62,9 @@ pub(super) fn glyph_paint<P: Payload>(
             .paint_clip(ctx.transformed);
         // A focused empty or whitespace-only run still owns visible caret ink.
         let visible = ink.intersection(clip);
-        if visible.is_some() || caret {
+        // A spaced whitespace run can have a nonempty decoration but no glyph ink.
+        let rule = m.spacing.active() && ctx.rules != 0 && m.width > 0. && clip.width > 0.;
+        if visible.is_some() || caret || rule {
             own.text = Some(paint::GlyphPaint {
                 pos,
                 color: ctx.color,

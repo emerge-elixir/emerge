@@ -22,8 +22,9 @@ into a partial UI instead of rejecting a known missing feature:
 %Emerge.Config{output: output, renderer: [unsupported_features: :warn_and_skip]}
 ```
 
-An unsupported attribute such as `Font.letter_spacing/1` is left off its owner, including inside an interaction style; other
-attributes and callbacks still work. An unsupported element such as video is
+An unsupported animation policy is left off its owner; other attributes and
+callbacks still work. Both policies keep font families and letter/word spacing,
+including inside interaction styles. An unsupported element such as video is
 omitted together with its children and Nearby panels. Each skipped feature logs
 once per renderer. Both policies use registered fonts on the first frame. An unregistered
 family falls back to the default face; an unreadable or invalid font file fails startup. Leave the option out (or use `:reject`) in CI

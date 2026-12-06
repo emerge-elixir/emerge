@@ -176,6 +176,21 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
       def render(%{pose: {:wrapped_reset, text}}), do: wrapped(38, :new, text)
       def render(%{pose: {:wrapped_field, w, route}}), do: wrapped(w, route, "abcdefg")
 
+      def render(%{pose: {:spaced_editor, kind, w, gap, route}}),
+        do:
+          apply(Input, kind, [
+            [
+              key(:query),
+              width(px(w)),
+              height(fill()),
+              Font.family("spaced"),
+              Font.size(16),
+              Font.letter_spacing(gap),
+              Event.on_change(route)
+            ],
+            "iiii"
+          ])
+
       def render(%{pose: :font_notice}),
         do:
           Input.text(
@@ -504,6 +519,61 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
     end
 
     if @api == :headless do
+      defp register_mono(r) do
+        mono =
+          Path.expand(
+            "../../native/emerge_skia/src/fonts/jetbrains-mono/JetBrainsMonoNL-Regular.ttf",
+            __DIR__
+          )
+
+        :ok = EmergeSkia.load_font_file(r, "spaced", 400, false, mono)
+        stage(:installed, 2)
+      end
+
+      test "predicted multiline selection uses the installed spacing, strike and width", %{
+        r: r,
+        v: v
+      } do
+        register_mono(r)
+        send(v, {:pose, {:spaced_editor, :multiline, 36, 4, :old}})
+        stage(:installed, 3)
+        gate(r, :opportunity, true)
+        send(v, {:pose, {:spaced_editor, :multiline, 64, 0, :new}})
+        stage(:ready, 4)
+        click_point(r, {0.0, 3.0})
+        :ok = EmergeSkia.send_input(r, {:text_commit, {"XYZ", []}})
+        assert_receive {:routed, {:old, "XYZiiii"}}
+        # Old lines: XY | Zi | ii | i. The new width/spacing would fit six.
+        :ok = EmergeSkia.send_input(r, {:key, {:arrow_down, :press, [:shift]}})
+        :ok = EmergeSkia.send_input(r, {:text_commit, {"!", []}})
+        assert_receive {:routed, {:old, "XYZ!ii"}}
+        gate(r, :opportunity, false)
+        stage(:installed, 4)
+        :ok = EmergeSkia.send_input(r, {:key, {:end, :press, []}})
+        :ok = EmergeSkia.send_input(r, {:text_commit, {"?", []}})
+        assert_receive {:routed, {:new, "XYZ!ii?"}}
+      end
+
+      test "ready letter spacing leaves the installed custom editor stops and route alone", %{
+        r: r,
+        v: v
+      } do
+        register_mono(r)
+        send(v, {:pose, {:spaced_editor, :text, 64, 0, :old}})
+        stage(:installed, 3)
+        gate(r, :opportunity, true)
+        send(v, {:pose, {:spaced_editor, :text, 64, 10, :new}})
+        stage(:ready, 4)
+        click_point(r, {16.0, 5.0})
+        :ok = EmergeSkia.send_input(r, {:text_commit, {"!", []}})
+        assert_receive {:routed, {:old, "ii!ii"}}
+        gate(r, :opportunity, false)
+        stage(:installed, 4)
+        click_point(r, {22.0, 5.0})
+        :ok = EmergeSkia.send_input(r, {:text_commit, {"?", []}})
+        assert_receive {:routed, {:new, "i?i!ii"}}
+      end
+
       test "a ready font notice cannot change installed editor picks", %{v: v, r: r} do
         send(v, {:pose, :font_notice})
         installed = stage(:installed, 3)

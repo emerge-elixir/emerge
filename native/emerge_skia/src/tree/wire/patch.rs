@@ -275,6 +275,7 @@ impl Tree {
                         || a.weight != e.attrs[k].weight
                         || a.italic != e.attrs[k].italic
                         || a.font_size != e.attrs[k].font_size
+                        || a.font_spacing != e.attrs[k].font_spacing
                         || a.layout_scale != e.attrs[k].layout_scale)
                 {
                     l.bounds.context_dirty = true;

@@ -44,6 +44,24 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
         ])
       end
 
+      def render(%{kind: :spaced_ime, field: {size, value}}) do
+        Input.multiline(
+          [
+            key(:field),
+            width(px(if(size == :wide, do: 80, else: 38))),
+            height(fill()),
+            Font.family("peer"),
+            Font.size(16),
+            Font.letter_spacing(4),
+            Font.word_spacing(9),
+            focus_on_mount(),
+            Event.on_focus(:focused),
+            Event.on_change(:edited)
+          ],
+          value
+        )
+      end
+
       def render(%{kind: :font_notice}) do
         Input.button(
           [
@@ -335,6 +353,39 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
       assert_receive {:routed, {:volume, 70.0}}, 2000
       await_changed(r, base, System.monotonic_time(:millisecond) + 2000)
       refute_received {:routed, {:volume, _}}
+      stop(p)
+    end
+
+    test "IME rectangle follows custom spaced preedit across a visual break and a wider patch" do
+      {p, v, r} = start("ime", :spaced_ime)
+      reported(p, "ENABLE")
+      reported(p, "TEXT 0 0 ")
+
+      mono =
+        Path.expand(
+          "../../native/emerge_skia/src/fonts/jetbrains-mono/JetBrainsMonoNL-Regular.ttf",
+          __DIR__
+        )
+
+      assert :ok = EmergeSkia.load_font_file(r, "peer", 400, false, mono)
+      cmd(p, "commit b ")
+      cmd(p, "done")
+      assert_receive {:routed, {:edited, "b "}}, 2000
+      reported(p, "TEXT 2 2 b ")
+      # Two 9.6 px advances plus one letter gap. No final gap after the space.
+      assert_receive {^p, {:data, {:eol, "RECT 23 0 " <> _}}}, 2000
+      cmd(p, "pre 1 1 b")
+      cmd(p, "done")
+      assert_receive {^p, {:data, {:eol, "RECT 9 " <> row}}}, 2000
+      assert [y, _, _] = row |> String.split() |> Enum.map(&String.to_integer/1)
+      assert y > 0
+      refute_received {:routed, {:edited, _}}
+      cmd(p, "commit b")
+      cmd(p, "done")
+      assert_receive {:routed, {:edited, "b b"}}, 2000
+      send(v, {:field, {:wide, "b b"}})
+      # 28.8 + two letter gaps of 4 and a word gap of 9, now on one row.
+      assert_receive {^p, {:data, {:eol, "RECT 45 0 " <> _}}}, 2000
       stop(p)
     end
 

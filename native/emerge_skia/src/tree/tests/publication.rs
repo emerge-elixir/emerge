@@ -623,16 +623,26 @@ fn a_surviving_editor_moves_with_its_unacknowledged_text_but_a_remount_has_no_re
 #[test]
 fn geometry_painter_replays_registered_outlines_from_the_sealed_frame() {
     let family = "same-name";
-    let tag = [18, 1]
+    let tag: Bytes = [18, 1]
         .into_iter()
         .chain((family.len() as u16).to_be_bytes())
         .chain(family.bytes())
         .collect();
-    let doc = upload(&[
-        node(1, 4, block(&[tag, number(16, 24.)]), &[2]),
-        node(2, 5, text("Ink"), &[]),
-    ]);
-    let scene = |bytes: &[u8]| {
+    let scene = |bytes: &[u8], gap| {
+        let doc = upload(&[
+            node(
+                1,
+                4,
+                block(&[
+                    tag.clone(),
+                    number(16, 24.),
+                    number(49, gap),
+                    number(50, gap),
+                ]),
+                &[2],
+            ),
+            node(2, 5, text("H H"), &[]),
+        ]);
         let mut fonts = Catalog::new(true);
         fonts
             .register(
@@ -650,10 +660,12 @@ fn geometry_painter_replays_registered_outlines_from_the_sealed_frame() {
         tree.refresh(120., 36., 1.).unwrap();
         tree.seal().unwrap()
     };
-    let a = scene(include_bytes!(
-        "../../../../../priv/test_assets/Lobster-Regular.ttf"
-    ));
-    let b = scene(text::BUNDLED_FONTS[4]);
+    let a = scene(
+        include_bytes!("../../../../../priv/test_assets/Lobster-Regular.ttf"),
+        0.,
+    );
+    let b = scene(text::BUNDLED_FONTS[4], 0.);
+    let spaced = scene(text::BUNDLED_FONTS[4], 3.);
     let mut painter = GeometryPainter::default();
     let mut draw = |scene: &paint::Scene| {
         let mut surface = skia_safe::surfaces::raster_n32_premul((120, 36)).unwrap();
@@ -662,7 +674,17 @@ fn geometry_painter_replays_registered_outlines_from_the_sealed_frame() {
     };
     let first = draw(&a);
     assert!(first.iter().any(|&v| v != 0));
-    assert_ne!(first, draw(&b));
+    let mono = draw(&b);
+    assert_ne!(first, mono);
+    let shifted = draw(&spaced);
+    assert_ne!(shifted, mono);
+    for (a, b) in mono
+        .chunks_exact(120 * 4)
+        .zip(shifted.chunks_exact(120 * 4))
+    {
+        assert_eq!(&a[..20 * 4], &b[..20 * 4]);
+        assert_eq!(&a[20 * 4..111 * 4], &b[29 * 4..]);
+    }
     assert_eq!(first, draw(&a));
 }
 

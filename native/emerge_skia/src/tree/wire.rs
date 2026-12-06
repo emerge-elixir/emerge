@@ -390,7 +390,7 @@ fn decode_funded(
             87 => a.scroll.emit = r.flag()?,
             30 => a.text_align = Some(r.alignment("text alignment")?),
             12 => r.background(&mut a, raw, shape)?,
-            tag @ (13..=15 | 17 | 31..=35 | 47 | 48 | 51 | 52) => {
+            tag @ (13..=15 | 17 | 31..=35 | 47..=52) => {
                 paint_angle |= tag == 33;
                 paint_scale |= tag == 34;
                 r.decorative(tag, raw, shape, &mut a, false, false)?;
@@ -466,7 +466,18 @@ fn decode_funded(
             return Err("template color requires an SVG leaf".into());
         }
     }
-    a.largest_length_px = largest_px[0].max(largest_px[1]);
+    // Each gap can include both independently inherited spacings. Prove a
+    // finite spacing contribution even for a full u16 run (including
+    // unacknowledged edits); leave headroom for f32 summation rounding.
+    let pen_extent = |attrs: &Attrs| {
+        attrs
+            .font_spacing
+            .into_iter()
+            .flatten()
+            .map(|n| n.abs() * (4. * u16::MAX as f64))
+            .fold(0., f64::max)
+    };
+    a.largest_length_px = largest_px[0].max(largest_px[1]).max(pen_extent(&a));
     if states.any() {
         let source = a.clone();
         for v in states.variants(&source, raw, shape, layout_angle, catalog) {
@@ -485,7 +496,9 @@ fn decode_funded(
                 .chain(v.decor.border)
                 .chain([v.decor.max_shadow])
                 .chain(v.sizing.padding)
-                .fold(a.largest_length_px, |m, v| m.max(v.abs()));
+                .fold(a.largest_length_px.max(pen_extent(&v)), |m, v| {
+                    m.max(v.abs())
+                });
         }
         a.actions.styles(states.present());
         a.states = states::Handle::new(states, quota)?;

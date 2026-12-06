@@ -214,6 +214,7 @@ impl Placement {
 #[derive(Clone, Copy, PartialEq)]
 struct LayoutContext {
     inputs: Inputs,
+    spacing: text::Spacing,
     // Inline text is measured but placed by its paragraph, not in a block slot.
     inline_host: Option<Key>,
     // Only definite inherited offers on branches with an early width projection.
@@ -303,11 +304,13 @@ impl Measuring<'_> {
         };
         let run = l.runs.entry(k).unwrap().or_default();
         let font_size = ctx.font_size();
+        let spacing = l.context[k].spacing;
         let changed = (run.invalid
             || run.revision == 0
             || run.metrics.face != ctx.face
-            || run.metrics.size != font_size)
-            && l.text.measure(text, len, ctx.face, font_size, run);
+            || run.metrics.size != font_size
+            || run.metrics.spacing != spacing)
+            && l.text.measure(text, len, ctx.face, font_size, spacing, run);
         let size = Demand {
             min_w: run.metrics.width,
             w: run.metrics.width,
@@ -1132,11 +1135,20 @@ impl Layers {
         let old = self.context.get(k).copied();
         let old_scale = old.map(|c| c.inputs.scale);
         let scale_changed = old_scale != Some(ctx.scale);
-        let inputs_changed = old.is_none_or(|c| c.inputs != ctx);
+        let spacing = text::Spacing::inherit(
+            e.slots[k]
+                .parent
+                .map(|p| self.context[p].spacing)
+                .unwrap_or_default(),
+            e.attrs[k].font_spacing,
+            ctx.scale,
+        );
+        let inputs_changed = old.is_none_or(|c| c.inputs != ctx || c.spacing != spacing);
         let height_changed = old.and_then(|c| c.inner_offer) != inner;
         let site_changed = old.is_some_and(|c| c.inline_host != inline_host);
         let next = LayoutContext {
             inputs: ctx,
+            spacing,
             inline_host,
             inner_offer: inner,
             text_align,

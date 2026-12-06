@@ -42,6 +42,10 @@ impl<'a> Line<'a> {
         let focused = e.editor_focus == Some(Attachment(k, e.slots[k].attachment));
         let origin = if e.slots[k].shape == Shape::Multiline {
             0. // Multiline alignment is per visual row, never per unwrapped run.
+        } else if focused && m.spacing.may_reverse() && (caret < 0. || caret > end) {
+            // A signed interior stop can lie outside both endpoints. Reveal
+            // the actual caret rather than clamping it to the final advance.
+            (aligned + m.left).clamp(-caret, inner.width - caret_width - caret)
         } else if focused && m.width + caret_width > inner.width {
             let pen = m.left + caret;
             let offset = field
@@ -138,6 +142,7 @@ impl Cache {
                 .find_map(|(i, b)| Arc::get_mut(b).map(|p| (i, p)))
                 .expect("one spare beyond every line reader");
             buf.stops.clear();
+            buf.stops.spacing = run.metrics.spacing;
             if multi {
                 let src = l.text.lines(run);
                 buf.strike = Some(l.text.strike(run).pens.clone());
@@ -146,7 +151,7 @@ impl Cache {
                     run.revision,
                     line.inner.width,
                     |_, row| {
-                        buf.stops.row(row, src.positions(row).map(|(_, x)| x));
+                        buf.stops.row(row, src.stops(row));
                     },
                 );
             } else {
@@ -184,7 +189,13 @@ impl Lines {
         let stops = if e.value_revision == rev && e.marked.is_none() {
             &p.stops
         } else {
-            predicted.stops(text, rev, p.strike.as_ref()?, e.basis.width)
+            predicted.stops(
+                text,
+                rev,
+                p.strike.as_ref()?,
+                e.basis.width,
+                p.stops.spacing,
+            )
         };
         stops.target(m, cursor)
     }
@@ -213,12 +224,25 @@ impl Lines {
             )
         };
         let n = edges.len();
+        let committed = |i| entry.marked.map_or(i, |m| m.committed(i));
+        if entry.pens.stops.spacing.active() {
+            let caret = entry.pens.stops.spacing.pick(edges, end, x);
+            return Some(if word {
+                let i = if caret > 0 && x < edges.get(caret).copied().unwrap_or(end) {
+                    caret - 1
+                } else {
+                    caret
+                };
+                editor::Pick::Word(committed(base + i.min(n.saturating_sub(1))))
+            } else {
+                editor::Pick::Caret(committed(base + caret), extend)
+            });
+        }
         let i = if x >= end {
             n
         } else {
             edges.partition_point(|&v| v <= x).saturating_sub(1)
         };
-        let committed = |i| entry.marked.map_or(i, |m| m.committed(i));
         Some(if word {
             editor::Pick::Word(committed(base + i.min(n.saturating_sub(1))))
         } else {

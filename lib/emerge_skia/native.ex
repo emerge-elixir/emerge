@@ -128,6 +128,15 @@ defmodule EmergeSkia.Native do
     :error, :nif_not_loaded -> false
   end
 
+  @doc false
+  def font_spacing? do
+    font_spacing_nif()
+  catch
+    :error, :nif_not_loaded -> false
+  end
+
+  defp font_spacing_nif, do: :erlang.nif_error(:nif_not_loaded)
+
   defp registered_fonts_nif, do: :erlang.nif_error(:nif_not_loaded)
 
   @doc false

@@ -207,7 +207,7 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     end
   end
 
-  test "animation change keeps its target width; letter spacing is removed without swallowing virtual keys or adjacent events" do
+  test "animation change keeps its target width; supported spacing, virtual keys and adjacent events survive" do
     r = start(config(:warn_and_skip))
 
     child =
@@ -224,10 +224,8 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     {_, assigned} = EmergeSkia.upload_tree(r, child)
     assert %{width: {:px, 7}, on_focus: _, virtual_key: _} = assigned.attrs
 
-    refute Enum.any?(
-             [:animate_change, :font_letter_spacing],
-             &Map.has_key?(assigned.attrs, &1)
-           )
+    assert assigned.attrs.font_letter_spacing == 1
+    refute Map.has_key?(assigned.attrs, :animate_change)
 
     Headless.pixels()
   end
@@ -279,18 +277,23 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
         none()
       )
 
-    assert_raise RuntimeError, ~r/renderer_upload failed:/, fn ->
-      EmergeSkia.upload_tree(strict, tree)
-    end
+    EmergeSkia.upload_tree(strict, tree)
+    assert is_binary(Headless.pixels())
 
     log =
       capture_log(fn ->
         {_, assigned} = EmergeSkia.upload_tree(skip, tree)
-        assert assigned.attrs.mouse_over == %{background: :red, font: "custom"}
+
+        assert assigned.attrs.mouse_over == %{
+                 background: :red,
+                 font: "custom",
+                 font_word_spacing: 2
+               }
+
         assert is_binary(Headless.pixels())
       end)
 
-    assert log =~ "Font.word_spacing/1"
+    refute log =~ "Font.word_spacing/1"
     refute log =~ "custom font unavailable"
     refute log =~ "skipping unsupported Interactive"
   end

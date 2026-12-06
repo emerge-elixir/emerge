@@ -1,0 +1,126 @@
+defmodule EmergeSkia.FontSpacingTest do
+  use ExUnit.Case, async: true
+  use Emerge.UI
+  alias Emerge.TestSupport.Headless
+
+  @w 120
+  @h 36
+
+  defp view(attrs) do
+    el(
+      [width(fill()), height(fill()), Font.size(20), Font.family(:monospace) | attrs],
+      text("H H")
+    )
+  end
+
+  # In the bundled mono face the H occupies less than 16 px and the second
+  # starts after x=16. Check the actual translated mask, not just changed ink.
+  defp shift_second(base, shift) do
+    for y <- 0..(@h - 1), x <- 0..(@w - 1), into: <<>> do
+      source =
+        cond do
+          x < 16 -> x
+          x - shift >= 16 -> x - shift
+          true -> nil
+        end
+
+      if source, do: binary_part(base, 4 * (y * @w + source), 4), else: <<0::32>>
+    end
+  end
+
+  defp mono_renderer(kind, w, h, gap, value) do
+    {v, r} =
+      Headless.mount({w, h}, fn ->
+        apply(Input, kind, [
+          [
+            width(fill()),
+            height(fill()),
+            Font.size(20),
+            Font.family("local"),
+            Font.color(:black),
+            Background.color(:white),
+            Font.letter_spacing(gap),
+            Font.word_spacing(3),
+            Event.on_change(:edit)
+          ],
+          value
+        ])
+      end)
+
+    Headless.pixels()
+    Headless.accepted_state(v, 1)
+
+    mono =
+      Path.expand(
+        "../../native/emerge_skia/src/fonts/jetbrains-mono/JetBrainsMonoNL-Regular.ttf",
+        __DIR__
+      )
+
+    :ok = EmergeSkia.load_font_file(r, "local", 400, false, mono)
+    Headless.pixels()
+    r
+  end
+
+  for {kind, w, h, value, {x, y}, expected} <- [
+        {:text, 50, 32, "A BCD", {35, 5}, "A!BCD"},
+        {:multiline, 45, 94, "A BC D", {12, 34}, "A!C D"}
+      ] do
+    test "custom spaced #{kind} drag selects a scalar range" do
+      r = mono_renderer(unquote(kind), unquote(w), unquote(h), 4, unquote(value))
+      :ok = Headless.button(r, :press, 16, 5)
+      :ok = Headless.move(r, unquote(x), unquote(y))
+      :ok = Headless.button(r, :release, unquote(x), unquote(y))
+      :ok = EmergeSkia.send_input(r, {:text_commit, {"!", []}})
+      assert_receive {:application, {:edit, unquote(expected)}}
+    end
+  end
+
+  test "a reversed single-line run privately reveals a negative caret and its selection" do
+    r = mono_renderer(:text, 50, 32, -20, "iiii")
+    :ok = EmergeSkia.send_input(r, {:key, {:tab, :press, []}})
+    # Four 12 px advances and three -20 px gaps: last origin -24, end -12.
+    :ok = EmergeSkia.send_input(r, {:key, {:arrow_left, :press, [:shift]}})
+
+    Headless.pixels_matching(fn p ->
+      <<red, green, blue, 255>> = binary_part(p, 4 * (50 + 6), 4)
+      red < green && green < blue
+    end)
+
+    :ok = EmergeSkia.send_input(r, {:text_commit, {"!", []}})
+    assert_receive {:application, {:edit, "iii!"}}
+  end
+
+  test "both policies move glyphs by inherited gaps on a sparse edit and on hover" do
+    base =
+      EmergeSkia.TreeRenderer.render_to_pixels(
+        view([]),
+        [otp_app: :emerge, width: @w, height: @h],
+        5_000
+      )
+
+    # two letter gaps of 3, one word gap of 5
+    expected = shift_second(base, 11)
+    refute expected == base
+
+    for policy <- [:reject, :warn_and_skip] do
+      {v, r} = Headless.mount({@w, @h}, fn -> view([]) end, [], unsupported_features: policy)
+      assert Headless.pixels() == base
+
+      send(
+        v,
+        {:scene,
+         fn ->
+           view([
+             Font.letter_spacing(3),
+             Font.word_spacing(5),
+             Interactive.mouse_over([Font.letter_spacing(0)])
+           ])
+         end}
+      )
+
+      assert Headless.pixels() == expected
+      :ok = Headless.move(r, 3, 3)
+      assert Headless.pixels() == shift_second(base, 5)
+    end
+  end
+end

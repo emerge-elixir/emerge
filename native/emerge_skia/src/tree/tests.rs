@@ -10,6 +10,7 @@ mod document;
 mod el_alignment;
 mod el_child;
 mod font_publication;
+mod font_spacing;
 mod identity;
 mod images;
 pub(crate) fn image_fixture(name: &str) -> Vec<u8> {
