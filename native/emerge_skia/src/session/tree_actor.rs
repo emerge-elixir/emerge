@@ -236,7 +236,7 @@ fn run_tree(owner: &Owner, wake: &Wake) -> Result<(), String> {
             break;
         }
         let turn = owner.stats.now();
-        let before = c.revision;
+        let mut installed_publication = false;
         for edit in owner.admission.prefix() {
             env.run(|env| owner.admission.credit(env, owner.lifecycle.id));
             if let Some(at) = edit.at {
@@ -246,16 +246,17 @@ fn run_tree(owner: &Owner, wake: &Wake) -> Result<(), String> {
             owner.stats.measure(stats::Metric::Patch, || {
                 edit.declaration.install(&mut c.tree)
             });
+            installed_publication = true;
             c.route = edit.route;
             c.revision = edit.revision;
             c.request = true;
         }
-        if c.revision != before {
+        if installed_publication {
             owner.admission.collected();
         }
         // A controller echo can only be accepted after dispatch posted the
         // corresponding input. Take the inbox after the accepted prefix.
-        c.request |= owner.styles.collect(&mut c.tree, c.revision != before);
+        c.request |= owner.styles.collect(&mut c.tree, installed_publication);
         c.request |= owner.editors.collect(&mut c.tree);
         c.request |= owner.sliders.collect(&mut c.tree);
         c.request |= owner.scroll.collect(&mut c.tree, &mut scroll);

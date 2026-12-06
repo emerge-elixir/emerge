@@ -248,7 +248,9 @@ column(
 `Font.family/1` selects the family; `Font.bold/0` or `Font.weight(700)` selects
 the registered bold variant; `Font.italic/0` selects the italic variant.
 Register the variants you use rather than expecting a regular file to provide
-all weights and styles. Font registrations require a new viewport to change.
+all weights and styles. To add or replace a variant in a running retained viewport,
+call `EmergeSkia.load_font_file/5` with its renderer and a file path. A changed
+registration schedules a new frame; an identical registration needs no redraw.
 
 ## Load user-selected files
 

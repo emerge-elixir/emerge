@@ -24,8 +24,8 @@ defmodule Emerge.Config.Font do
   The family/weight/italic combination must be unique in the font list. Registering
   a weight does not synthesize a different font file. Retained sessions accept up to
   32 variants, 16 MiB per file and 64 MiB of font files in total, subject to admission.
-  Fonts require a new viewport
-  to change. See [Use assets](use_assets.html) for registering multiple variants.
+  The list is startup configuration. To add or replace a retained renderer's
+  variant after startup, use `EmergeSkia.load_font_file/5`. See [Use assets](use_assets.html) for registering multiple variants.
   """
   defstruct family: nil,
             source: nil,

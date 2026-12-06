@@ -65,6 +65,7 @@ impl Batch {
         strikes: &mut std::sync::Arc<text::Strikes>,
         display: f32,
         declarations: usize,
+        fresh_fonts: bool,
     ) -> Result<()> {
         let base = Inputs::display(display);
         if let Some(root) = self.root {
@@ -73,7 +74,7 @@ impl Batch {
                 .and_then(|s| s.attrs.map(|i| &self.definitions[i].attrs))
                 .unwrap_or_else(|| e.attrs.authored(e.ids[&root]));
             let nested = declarations > usize::from(attrs.layout_scale.is_some());
-            self.walk_domains(e, root, base, nested, strikes)?;
+            self.walk_domains(e, root, base, nested, strikes, fresh_fonts)?;
             for j in 0..self.post.len() {
                 let edit = &self.entries[self.post[j]];
                 if edit.inputs.is_none() {
@@ -82,7 +83,7 @@ impl Batch {
                             .and_then(|s| s.inputs)
                             .unwrap_or_else(|| e.slots[e.ids[&id]].admitted)
                     });
-                    self.walk_domains(e, edit.id, parent, nested, strikes)?;
+                    self.walk_domains(e, edit.id, parent, nested, strikes, fresh_fonts)?;
                 }
             }
         }
@@ -125,6 +126,7 @@ impl Batch {
         inherited: Inputs,
         nested: bool,
         strikes: &text::Strikes,
+        fresh_fonts: bool,
     ) -> Result<()> {
         self.domains.stack.push((root, inherited));
         while let Some((id, parent)) = self.domains.stack.pop() {
@@ -143,6 +145,7 @@ impl Batch {
             }
             if a.states.fonts.any() || strikes.styled() {
                 let prev = old
+                    .filter(|_| !fresh_fonts)
                     .map(|k| {
                         e.attrs
                             .authored(k)
@@ -154,12 +157,16 @@ impl Batch {
                 self.domains
                     .font_change(strikes, prev, a.states.fonts.at(next.scale))?;
             }
-            if old_inputs == Some(next) {
+            if old_inputs != Some(next) {
+                self.domains.changed.push((id, next))
+            } else if !fresh_fonts {
                 continue;
             }
-            self.domains.changed.push((id, next));
             if shape.uses_glyphs() {
-                let delta = (old_inputs.map(StrikeKey::from), Some(next.into()));
+                let delta = (
+                    old_inputs.filter(|_| !fresh_fonts).map(StrikeKey::from),
+                    Some(next.into()),
+                );
                 if delta.0 != delta.1 {
                     self.domains.deltas.push(delta);
                 }

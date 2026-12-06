@@ -524,11 +524,32 @@ impl Publisher {
     pub(crate) fn set_fonts(&mut self, catalog: text::Catalog) {
         // A cancelled first proof may have warmed a strike under the old registration.
         debug_assert!(self.root.is_none());
-        if !self.batch.catalog.same(&catalog) {
-            self.batch.catalog = catalog.clone();
-            self.strikes = Default::default();
-            Arc::get_mut(&mut self.strikes).unwrap().catalog = catalog;
-        }
+        self.batch.catalog = catalog.clone();
+        self.strikes = text::Strikes::for_catalog(catalog);
+    }
+    pub(crate) fn fonts(&self) -> &text::Catalog {
+        &self.strikes.catalog
+    }
+    pub(crate) fn has_root(&self) -> bool {
+        self.root.is_some()
+    }
+    /// A font notice is not an authored edit. Reuse its occurrence keys, orders,
+    /// input routes and revision; only a successfully proven draft can publish.
+    pub(crate) fn prepare_fonts(
+        &mut self,
+        catalog: text::Catalog,
+        scale: f32,
+        height: Option<f32>,
+    ) -> Result<Draft> {
+        let rows = stream::Stream::bounded(0, &self.storage)?.finish()?;
+        // Drop the exceptional whole-tree scratch at the end of this proof;
+        // don't enlarge the ordinary sparse writer's persistent buffers.
+        let normal = std::mem::take(&mut self.batch);
+        self.batch.live = true;
+        self.batch.catalog = catalog;
+        let result = self.stage(rows, scale, height);
+        self.batch = normal;
+        result
     }
     pub fn trim_if_pressured(&mut self) {
         if self.storage.trim_pages() {
@@ -558,6 +579,19 @@ impl Publisher {
         let b = &mut self.batch;
         let e = &mut self.elements;
         rows.validate(b, e, self.root, self.budget)?;
+        let font_notice = !self.strikes.catalog.same(&b.catalog);
+        // Ordinary edits stay sparse. Only an explicit font notice walks the
+        // retained declaration, and only a newly known name can change ordinals.
+        let _font_scratch = if font_notice {
+            Some(rows.rebind_fonts(
+                b,
+                e,
+                self.budget,
+                b.catalog.family_count() != self.strikes.catalog.family_count(),
+            )?)
+        } else {
+            None
+        };
         let media = media::Changes::for_batch(e, b, |r| rows.raw(r), &rows.defs)?;
         if media.extent > self.storage.media.single_limit() {
             return Err(storage::LIMIT.into());
@@ -577,10 +611,11 @@ impl Publisher {
         for s in b.entries.iter_mut().filter(|s| s.attached) {
             let old = e.live(s.id);
             new += usize::from(old.is_none());
-            if s.attrs
-                .as_ref()
-                .zip(old)
-                .is_some_and(|(&i, k)| e.raw(k) == rows.raw(&b.definitions[i].range))
+            if !font_notice
+                && s.attrs
+                    .as_ref()
+                    .zip(old)
+                    .is_some_and(|(&i, k)| e.raw(k) == rows.raw(&b.definitions[i].range))
             {
                 s.attrs = None;
             }
@@ -634,9 +669,13 @@ impl Publisher {
         // A refused/cancelled growth can leave spare allocation on the writer.
         // If no new keys will be issued, the accepted extent is still a proof
         // for every attachment in this edit (including sparse survivors).
-        let mut strikes = self.strikes.clone();
+        let mut strikes = if font_notice {
+            text::Strikes::for_catalog(b.catalog.clone())
+        } else {
+            self.strikes.clone()
+        };
         text::Strikes::with_images(&mut strikes, media.extent);
-        b.prepare_domains(e, &mut strikes, scale, t.scales)?;
+        b.prepare_domains(e, &mut strikes, scale, t.scales, font_notice)?;
         b.commit_strikes(&mut strikes);
         if media.extent + strikes.media_credit() > self.storage.media.single_limit() {
             return Err(storage::LIMIT.into());
@@ -662,7 +701,10 @@ impl Publisher {
             e.slots.capacity()
         };
         let demand = Capacity::for_tree(t, keys, tree, framed, height, scale)?;
-        let growth = self.capacity.grow(demand, self.budget);
+        let growth = self
+            .capacity
+            .grow(demand, self.budget)
+            .or_else(|| font_notice.then_some(self.capacity));
         let workspace = growth
             .map(|c| c.provision(&self.storage.workspace))
             .transpose()?;
@@ -1076,6 +1118,7 @@ impl Publisher {
         self.root = d.root;
         self.totals = d.totals;
         self.shelf = d.shelf;
+        self.batch.catalog = d.strikes.catalog.clone();
         self.strikes = d.strikes;
         if let Some(g) = d.growth {
             self.capacity = g;

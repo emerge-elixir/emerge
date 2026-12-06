@@ -150,7 +150,7 @@ impl Batch {
         });
         Ok(i)
     }
-    fn old(&mut self, e: &Elements, k: Key, b: Budget) -> Result<usize> {
+    pub(super) fn old(&mut self, e: &Elements, k: Key, b: Budget) -> Result<usize> {
         let m = &e.slots[k];
         if let Some(i) = self.position(m.id) {
             return Ok(i);

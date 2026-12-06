@@ -1,6 +1,6 @@
 # Retained fonts
 
-**Step 1 implemented.** The first binary headless frame renders `priv/test_assets/Lobster-Regular.ttf` under an application family, matches a one-shot render with that registration and **differs** from bundled fallback.
+**Steps 1–2 implemented.** The first binary headless frame renders `priv/test_assets/Lobster-Regular.ttf` under an application family, matches a one-shot render with that registration and **differs** from bundled fallback.
 
 Scope: the remaining Fonts row in [API parity](api-parity.md): custom families/variants, `load_font_file/5`, letter spacing and word spacing. Target retained binary headless, Wayland and one-shot pixels/PNG. Keep the existing Elixir API, EMRG v10/v11 and bundled-font fast path. No system font discovery, new shaping engine, SVG typography, animations, backend port or demo edits. `measure_text/2` has no renderer or family argument: leave its default metrics alone.
 
@@ -16,11 +16,19 @@ Pin comparisons to `main@1807828`. Use its outputs, not its cache architecture.
 
 Both startup registration and one-shot export use the same validated, renderer-local font catalog. A binary headless test compares the **first** Lobster frame to a registered export and an unregistered export. A second session registers JetBrains Mono under the same name; truncated/oversize replacements leave its first frame intact. Both compatibility policies preserve the authored family (including inside interaction styles); older NIFs keep the previous projection. File and strike grants use the media account. A catalog has at most 32 variants, 16 MiB per file and 64 MiB total file bytes; those maxima do not guarantee admission.
 
-Only registration **before first accepted submission** is enabled at this checkpoint. The reference test `prepared_font_environment_survives_load_until_next_frame_and_remeasures_then` on `main@1807828` demonstrates that loading after frame preparation does not change that prepared result; the next layout opportunity changes the metrics epoch and width. It does not show registration itself wakes an idle display. Post-upload replacement must admit re-resolution of already mounted definitions and dormant variants; merely swapping a typeface in a cache is not correct. No change to spacing support yet.
+Step 1 enabled registration only **before first accepted submission**. The reference test `prepared_font_environment_survives_load_until_next_frame_and_remeasures_then` on `main@1807828` demonstrates that loading after frame preparation does not change that prepared result; the next layout opportunity changes the metrics epoch and width. It does not show registration itself wakes an idle display. Post-upload replacement must admit re-resolution of already mounted definitions and dormant variants; merely swapping a typeface in a cache is not correct. No change to spacing support yet.
 
 The native geometry-painter test replays sealed custom outlines to a raster canvas. This is coverage of the Wayland draw path, not physical Wayland GL/Vulkan presentation.
 
 Verification: 460 native tests passed (4 ignored), Clippy clean. The matched seed-17 Mix suite passed 1,038/1,063 with 21 excluded: four formerly failing tests now pass and there are no new failure names. The original demo's Todo → Showcase → Interaction smoke passed without demo changes. Default-limit 256- and 20,000-row controls delivered frames at 80% headroom; the release sparse-edit gate observed no allocation, reallocation or free from prepared apply through seal. Both `mix docs` and `mix docs.screenshots --check` stop on still-unsupported letter spacing (attribute 49); screenshot baselines were not updated.
+
+## Live registration and replacement
+
+On `main@1807828`, `successful_font_load_notifies_and_remeasures_an_idle_tree` confirms registration itself wakes an idle tree. A changed retained registration now goes through the publisher's admission and display-change check. It rebuilds strikes and resolves newly known families from retained declarations, including dormant states. It publishes at the **same application revision**, with the same route, occurrence keys and editor endpoints. The call returns after admission, not installation. Failed or identical registrations publish nothing. The exceptional whole-tree proof does not enlarge the ordinary sparse writer's scratch buffers.
+
+Tests compare all nine exact italic variants against the source faces, change the inherited active hover font, and hold five sealed readers with their original pixels and editor picks. The headless stage test holds display installation after a replacement is ready; edits still pick with the installed font. A private Wayland socket peer checks raster presentation against the registered one-shot result. Neither this test nor outline replay is physical GL/Vulkan qualification. Letter/word spacing and the combined editor/release gate remain open.
+
+Step 2 verification: 462 native tests passed (4 ignored), Clippy clean, no-default and Wayland Vulkan profiles checked. The 13 focused Mix, 36 headless stage and 8 Wayland protocol tests passed. Full seed 17: 1,041/1,066 passed, 21 excluded, the same 25 failing names as step 1 on rerun. The first run also saw a 100 ms raw-pointer timeout in WrappedRowFillTest; its isolated rerun passed. The original demo's Todo → Showcase → Interaction smoke passed. Both default-limit/80% row controls delivered; the release sparse edit gate stayed at zero allocator calls from prepared apply through seal. Docs and screenshot checks still stop on unsupported attribute 49. No baselines changed.
 
 ## Delivery order
 

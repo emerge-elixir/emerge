@@ -532,8 +532,11 @@ defmodule EmergeSkia do
   Load different variants (bold, italic) with separate calls using appropriate weight/italic params.
 
   The registration belongs only to `renderer` and does not change any other
-  renderer or offscreen render. On retained Wayland and binary headless, register
-  before submitting the first tree. A later call returns an error.
+  renderer or offscreen render. On retained Wayland and binary headless, a
+  changed registration remeasures the current tree without another submission.
+  Success means the renderer accepted the font, not that it has displayed it.
+  Input and pixel reads use the installed frame until the replacement is shown.
+  A busy renderer or a refused replacement returns an error and keeps the prior font.
 
   ## Parameters
   - `renderer` - Renderer returned by `start/1`
@@ -544,7 +547,7 @@ defmodule EmergeSkia do
 
   ## Example
 
-      # Load font variants before the first tree submission on retained renderers
+      # Load font variants before submission to use them on the first frame
       :ok = EmergeSkia.load_font_file(renderer, "my-font", 400, false, "priv/fonts/MyFont-Regular.ttf")
       :ok = EmergeSkia.load_font_file(renderer, "my-font", 700, false, "priv/fonts/MyFont-Bold.ttf")
       :ok = EmergeSkia.load_font_file(renderer, "my-font", 400, true, "priv/fonts/MyFont-Italic.ttf")

@@ -325,6 +325,65 @@ impl Stream {
     }
 }
 impl Rows {
+    /// Called only on an empty internal font notice (no membership changes).
+    /// Replay raw font declarations once per shared block, not once per owner.
+    pub(super) fn rebind_fonts(
+        &mut self,
+        b: &mut batch::Batch,
+        e: &Elements,
+        budget: Budget,
+        new_name: bool,
+    ) -> Result<Vec<storage::Grant>> {
+        let n = e.slots.len();
+        let version = e.attrs.version.as_ref().unwrap();
+        // Only unknown names (formerly decoded as Sans) may have gained an
+        // ordinal. A new variant of a known name needs no block copies.
+        let candidates = || {
+            e.slots.iter().filter_map(|(k, m)| {
+                let block = &version.get(k).unwrap().block;
+                (block.attrs.family == Some(Family::Sans)
+                    || block.attrs.states.fonts.faces & Family::Sans.bit() != 0)
+                    .then_some((k, m, block))
+            })
+        };
+        let owners = if new_name { candidates().count() } else { 0 };
+        let scratch = batch::Batch::display_bytes::<true>(n as u128)
+            + budget.capacity(owners) as u128 * (size_of::<batch::Edit>() + 512) as u128;
+        let mut grants = vec![
+            self.document
+                .reserve(usize::try_from(scratch).map_err(|_| storage::LIMIT)?)?,
+        ];
+        if owners != 0 {
+            b.reserve(owners)?;
+        }
+        b.reserve_display(n)?;
+        if owners == 0 {
+            return Ok(grants);
+        }
+        let mut indices = HashMap::new();
+        for (k, m, block) in candidates() {
+            let index = match indices.entry(std::sync::Arc::as_ptr(block)) {
+                std::collections::hash_map::Entry::Occupied(o) => *o.get(),
+                std::collections::hash_map::Entry::Vacant(v) => {
+                    grants.push(
+                        self.document
+                            .reserve(block.raw.len() + 2 * size_of::<batch::Definition>() + 256)?,
+                    );
+                    let parsed =
+                        decode_funded(&block.raw, m.shape, Some(&mut self.document), &b.catalog)?;
+                    let at = self.blocks.len();
+                    self.blocks.push(RawBlock {
+                        tag: m.shape as u8,
+                        raw: block.raw.clone(),
+                    });
+                    *v.insert(b.define(m.shape, parsed, at..at + 1))
+                }
+            };
+            let i = b.old(e, k, budget)?;
+            b.reference(i, index, block.raw.len())?;
+        }
+        Ok(grants)
+    }
     pub(super) fn raw(&self, r: &Range<usize>) -> &[u8] {
         &self.blocks[r.start].raw
     }

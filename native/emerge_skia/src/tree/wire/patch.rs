@@ -93,7 +93,7 @@ impl Tree {
                     .ensure(l.bounds.context_peak(), l.owners, self.budget)?;
             }
             let scales = l.scale_declarations;
-            b.prepare_domains(&self.elements, &mut l.text.strikes, display, scales)?;
+            b.prepare_domains(&self.elements, &mut l.text.strikes, display, scales, false)?;
             b.publish_domains(&mut self.elements, l);
             l.prepared_scale = display;
             Ok(())
@@ -488,6 +488,7 @@ impl Tree {
             &mut self.layers.text.strikes,
             scale,
             d.scales,
+            false,
         )?;
         Ok(d)
     }

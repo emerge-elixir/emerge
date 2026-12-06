@@ -184,7 +184,7 @@ impl Lines {
         let stops = if e.value_revision == rev && e.marked.is_none() {
             &p.stops
         } else {
-            predicted.stops(text, rev, p.strike.as_deref()?, e.basis.width)
+            predicted.stops(text, rev, p.strike.as_ref()?, e.basis.width)
         };
         stops.target(m, cursor)
     }

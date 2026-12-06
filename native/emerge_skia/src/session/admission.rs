@@ -12,6 +12,12 @@ const FEED: u8 = 0;
 const PROVE: u8 = 1;
 const APPLY: u8 = 2;
 const DONE: u8 = 3;
+mod fonts;
+use fonts::{FONT, FontLoad};
+enum Job {
+    Edit(Arc<Pending>),
+    Font(FontLoad),
+}
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
 const PROSPECTIVE: u8 = 0;
@@ -88,13 +94,13 @@ struct Pending {
     data: Mutex<Data>,
 }
 pub(super) struct Admission {
-    fonts: Mutex<crate::tree::Catalog>,
+    outlines: bool,
     pub accepted: AtomicU64,
     state: AtomicU64,
     display: AtomicU64,
     percent: u16,
     storage: storage::Storage,
-    jobs: (Sender<Arc<Pending>>, Receiver<Arc<Pending>>),
+    jobs: (Sender<Job>, Receiver<Job>),
     pub event: Signal,
     entries: Sender<Accepted>,
     prefix: Receiver<Accepted>,
@@ -114,7 +120,7 @@ impl Admission {
         let wake = event.clone();
         let storage = storage::Storage::new(workspace_limit, move || wake.notify())?;
         Ok(Self {
-            fonts: Mutex::new(crate::tree::Catalog::new(outlines)),
+            outlines,
             percent,
             storage,
             state: Default::default(),
@@ -129,21 +135,6 @@ impl Admission {
             credits: Default::default(),
             collected: Default::default(),
         })
-    }
-    pub(super) fn load_font(
-        &self,
-        name: &str,
-        weight: u32,
-        italic: bool,
-        data: &[u8],
-    ) -> Result<(), String> {
-        let mut fonts = lock(&self.fonts)?;
-        if self.accepted.load(Ordering::Acquire) != 0 || self.state.load(Ordering::Acquire) != 0 {
-            return Err(
-                "font registration requires an idle renderer before first submission".into(),
-            );
-        }
-        fonts.register(name, weight, italic, data, &self.storage.media)
     }
     pub fn geometry(&self, view: Option<((u32, u32), f32)>) {
         let bits = view.map_or_else(
@@ -206,12 +197,15 @@ impl Admission {
         }
     }
     fn release(&self, env: Env, session: u64) {
-        self.state.fetch_and(CLOSED, Ordering::AcqRel);
+        if self.state.fetch_and(CLOSED, Ordering::AcqRel) & CLOSED != 0 {
+            self.event.notify()
+        }
         self.credit(env, session);
     }
     pub fn serve(&self, owner: &Owner) -> Result<(), String> {
         let session = owner.lifecycle.id;
         let mut writer = Publisher::with_storage(self.percent, self.storage.clone());
+        writer.set_fonts(crate::tree::Catalog::new(self.outlines));
         let mut env = OwnedEnv::new();
         let mut route = Route::initial(&self.event);
         let mut retired: Vec<(u64, Arc<Subscriber>)> = Vec::new();
@@ -233,7 +227,13 @@ impl Admission {
                 },
             );
             let job = match self.jobs.1.try_recv() {
-                Ok(j) => j,
+                Ok(Job::Edit(j)) => j,
+                Ok(Job::Font(load)) => {
+                    let outcome = self.register(&load, owner, &mut writer, &route);
+                    env.run(|e| self.release(e, session));
+                    let _ = load.reply.send(outcome);
+                    continue;
+                }
                 Err(_) => {
                     if self.state.load(Ordering::Acquire) == CLOSED {
                         break;
@@ -276,9 +276,7 @@ impl Admission {
                         .take()
                         .ok_or("edit stream already finished")?;
                     let began = owner.stats.now();
-                    if self.accepted.load(Ordering::Acquire) == 0 {
-                        writer.set_fonts(lock(&self.fonts)?.clone());
-                    }
+
                     match stream.finish().and_then(|rows| {
                         let h = f32::from_bits((job.display >> 32) as u32);
                         writer.prepare_at(
@@ -501,7 +499,7 @@ fn renderer_begin_nif(
     let id = NEXT
         .fetch_add(1, Ordering::Relaxed)
         .checked_mul(4)
-        .filter(|v| *v < CLOSED)
+        .filter(|v| *v < FONT)
         .ok_or_else(|| reason("edit tickets exhausted"))?;
     if a.entries.is_full()
         || a.state
@@ -549,7 +547,10 @@ fn renderer_begin_nif(
         owner: r.owner.clone(),
         job: job.clone(),
     });
-    a.jobs.0.try_send(job).expect("reserved writer service");
+    a.jobs
+        .0
+        .try_send(Job::Edit(job))
+        .expect("reserved writer service");
     a.event.notify();
     if ticket.monitor(Some(env), &env.pid()).is_none() {
         ticket.cancel();

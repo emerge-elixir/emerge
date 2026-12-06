@@ -112,9 +112,6 @@ impl Advances {
             )
         })
     }
-    pub(super) fn basis(&self) -> (Face, f32) {
-        (self.face, self.size)
-    }
 }
 impl std::ops::Deref for Strike {
     type Target = Advances;

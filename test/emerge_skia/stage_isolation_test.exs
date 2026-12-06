@@ -176,6 +176,20 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
       def render(%{pose: {:wrapped_reset, text}}), do: wrapped(38, :new, text)
       def render(%{pose: {:wrapped_field, w, route}}), do: wrapped(w, route, "abcdefg")
 
+      def render(%{pose: :font_notice}),
+        do:
+          Input.text(
+            [
+              key(:query),
+              width(fill()),
+              height(fill()),
+              Font.family("late"),
+              Font.size(20),
+              Event.on_change(:edit)
+            ],
+            "iiii"
+          )
+
       def render(%{pose: {:edit_geometry, size, route}}),
         do:
           Input.text(
@@ -490,6 +504,31 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
     end
 
     if @api == :headless do
+      test "a ready font notice cannot change installed editor picks", %{v: v, r: r} do
+        send(v, {:pose, :font_notice})
+        installed = stage(:installed, 3)
+        assert {:ok, prior} = EmergeSkia.render_to_pixels(r)
+        gate(r, :opportunity, true)
+
+        path =
+          Path.expand(
+            "../../native/emerge_skia/src/fonts/jetbrains-mono/JetBrainsMonoNL-Regular.ttf",
+            __DIR__
+          )
+
+        assert :ok = EmergeSkia.load_font_file(r, "late", 400, false, path)
+        assert_receive {:emerge_stage, :ready, serial, 3} when serial > installed, 5000
+        assert {:ok, ^prior} = EmergeSkia.render_to_pixels(r)
+        click_point(r, {10.0, 5.0})
+        assert :ok = EmergeSkia.send_input(r, {:text_commit, {"!", []}})
+        assert_receive {:routed, {:edit, "ii!ii"}}
+        gate(r, :opportunity, false)
+        stage(:installed, 3)
+        click_point(r, {17.0, 5.0})
+        assert :ok = EmergeSkia.send_input(r, {:text_commit, {"?", []}})
+        assert_receive {:routed, {:edit, "i?i!ii"}}
+      end
+
       test "virtual taps use the installed descriptor; a changed key cancels the pending tap", %{
         r: r,
         v: v

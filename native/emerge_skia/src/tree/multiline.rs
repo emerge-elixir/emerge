@@ -153,20 +153,28 @@ impl Stops {
 }
 
 pub(super) struct Predicted {
-    basis: Option<(u64, text::Face, f32, f32)>,
+    basis: Option<(u64, f32)>,
+    strike: std::sync::Weak<text::Advances>,
     stops: Stops,
 }
 impl Predicted {
     pub fn new() -> Result<Self, String> {
         Ok(Self {
             basis: None,
+            strike: Default::default(),
             stops: Stops::new(true)?,
         })
     }
-    pub fn stops(&mut self, text: &str, rev: u64, strike: &text::Advances, width: f32) -> &Stops {
-        let font = strike.basis();
-        let basis = Some((rev, font.0, font.1, width));
-        if self.basis != basis {
+    pub fn stops(
+        &mut self,
+        text: &str,
+        rev: u64,
+        strike: &std::sync::Arc<text::Advances>,
+        width: f32,
+    ) -> &Stops {
+        let basis = Some((rev, width));
+        if self.basis != basis || self.strike.as_ptr() != std::sync::Arc::as_ptr(strike) {
+            self.strike = std::sync::Arc::downgrade(strike);
             self.stops.clear();
             let steps = strike.advances(text);
             for (row, start) in wrap(steps, width) {

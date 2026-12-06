@@ -43,7 +43,7 @@ impl Catalog {
             ..Default::default()
         }
     }
-    pub(in crate::tree) fn same(&self, other: &Self) -> bool {
+    pub(crate) fn same(&self, other: &Self) -> bool {
         match (&self.entries, &other.entries) {
             (None, None) => true,
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
@@ -160,7 +160,7 @@ impl Catalog {
         self.credit = credit;
         Ok(())
     }
-    fn family_count(&self) -> u8 {
+    pub(in crate::tree) fn family_count(&self) -> u8 {
         self.entries()
             .iter()
             .map(|e| e.family.index() as u8 + 1)

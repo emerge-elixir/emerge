@@ -684,19 +684,23 @@ fn claim_feature_warnings(r: ResourceArc<Session>, mask: u32) -> u32 {
     mask & !r.owner.warnings.fetch_or(mask, Ordering::Relaxed)
 }
 
-#[rustler::nif(schedule = "DirtyCpu")]
+#[rustler::nif(schedule = "DirtyIo")]
 fn load_font_nif(
+    env: Env,
     r: ResourceArc<Session>,
     name: &str,
     weight: u32,
     italic: bool,
     data: Binary,
 ) -> NifResult<Atom> {
-    submitted(
-        r.owner
-            .admission
-            .load_font(name, weight, italic, data.as_slice()),
-    )
+    submitted(r.owner.admission.load_font(
+        env,
+        r.owner.lifecycle.id,
+        name,
+        weight,
+        italic,
+        data.as_slice(),
+    ))
 }
 #[rustler::nif]
 fn is_running(r: ResourceArc<Session>) -> bool {

@@ -44,6 +44,20 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
         ])
       end
 
+      def render(%{kind: :font_notice}) do
+        Input.button(
+          [
+            width(fill()),
+            height(fill()),
+            Font.size(21),
+            Font.family("peer"),
+            focus_on_mount(),
+            Event.on_focus(:focused)
+          ],
+          text("Ink 123")
+        )
+      end
+
       def render(%{kind: :styles}) do
         row([width(fill()), height(fill())], [
           Input.button(
@@ -198,6 +212,41 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
       cmd(p, "key 14 0")
       assert_receive {:routed, {:edit, "a"}}, 2000
       refute_received {:routed, _}
+      stop(p)
+    end
+
+    test "Wayland raster presents a registered face on an idle toplevel" do
+      {p, _, r} = start("slider", :font_notice)
+      reported(p, "FRAME")
+      assert {:ok, base} = EmergeSkia.render_to_pixels(r)
+      source = "test_assets/Lobster-Regular.ttf"
+
+      expected =
+        EmergeSkia.TreeRenderer.render_to_pixels(
+          View.render(%{kind: :font_notice}),
+          [
+            otp_app: :emerge,
+            width: 96,
+            height: 48,
+            assets: [fonts: [[family: "peer", source: source]]]
+          ],
+          5_000
+        )
+
+      refute base == expected
+
+      assert :ok =
+               EmergeSkia.load_font_file(
+                 r,
+                 "peer",
+                 400,
+                 false,
+                 Application.app_dir(:emerge, "priv/" <> source)
+               )
+
+      await_changed(r, base, System.monotonic_time(:millisecond) + 2_000)
+      assert {:ok, ^expected} = EmergeSkia.render_to_pixels(r)
+      refute_received {:routed, :focused}
       stop(p)
     end
 

@@ -2341,8 +2341,16 @@ impl Scene {
                 _ => false,
             }
     }
+    pub fn same_fonts(&self, other: &Self) -> bool {
+        match (&self.fonts, &other.fonts) {
+            (None, None) => true,
+            (Some(a), Some(b)) => a.catalog.same(&b.catalog),
+            _ => false,
+        }
+    }
     pub fn same_drawing(&self, other: &Self) -> bool {
         self.viewport == other.viewport
+            && self.same_fonts(other)
             && self.hits.tables().same_picture(other.hits.tables())
             && (Arc::ptr_eq(&self.drawing, &other.drawing) || self.drawing == other.drawing)
     }

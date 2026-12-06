@@ -76,6 +76,7 @@ impl Dispatcher {
             let reconcile_only = old.is_some_and(|o| {
                 o.revision == f.revision
                     && o.id.generation == f.id.generation
+                    && o.scene.same_fonts(s)
                     && o.scene.hover_epoch != s.hover_epoch
             });
             let mut over = Self::hover(s, self.mouse.position);

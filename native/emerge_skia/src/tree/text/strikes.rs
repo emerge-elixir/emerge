@@ -34,6 +34,12 @@ pub(in crate::tree) struct Strikes {
     line_heights: [f32; 2],
 }
 impl Strikes {
+    pub(in crate::tree) fn for_catalog(catalog: Catalog) -> std::sync::Arc<Self> {
+        std::sync::Arc::new(Self {
+            catalog,
+            ..Default::default()
+        })
+    }
     pub(in crate::tree) fn with_images(this: &mut std::sync::Arc<Self>, extent: usize) {
         if this.catalog.custom() && this.image_credit != extent {
             std::sync::Arc::make_mut(this).image_credit = extent;
