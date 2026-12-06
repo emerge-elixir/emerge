@@ -10,9 +10,10 @@ impl Driver {
         s: &Scene,
         focus: Option<Stop>,
         key: Key,
-        line: f32,
+        pointer: Option<[f32; 2]>,
         cx: &Context<'_, '_>,
     ) {
+        let line = cx.owner.line_pixels;
         let axis = match key {
             Key::ArrowLeft | Key::ArrowRight => Some(0),
             Key::ArrowUp | Key::ArrowDown => Some(1),
@@ -38,7 +39,7 @@ impl Driver {
         let chosen = if let Some((first, nav)) = context {
             std::iter::successors(Some(first), |(link, _)| nav.enclosure(link.parent?))
                 .find_map(|(_, p)| step(p))
-        } else if let Some([x, y]) = self.cursor {
+        } else if let Some([x, y]) = pointer {
             let first = s.hits.region_at(s.viewport, x, y).map(|(p, _)| p);
             s.hits.ancestors(first).find_map(step)
         } else {

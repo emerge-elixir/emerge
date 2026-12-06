@@ -2575,15 +2575,30 @@ fn five_mouse_readers_keep_their_own_hover_ancestry_and_release_geometry() {
     use interaction::Actions;
     heap_test(|c| {
         let parent = |on| block(&[px(1, 64.), px(2, 32.), vec![43, on]]);
-        let child = |width| block(&[px(1, width), px(2, 32.), vec![42, 1], vec![44, 1]]);
+        let child = |width, leave| {
+            block(&[
+                px(1, width),
+                px(2, 32.),
+                vec![42, 1],
+                vec![43, 1],
+                vec![44, leave],
+            ])
+        };
         let mut writer = Publisher::new(0);
         let mut tree = Tree::for_session(0);
-        let frames = [(8., 1), (16., 0), (24., 1), (32., 0), (40., 1)].map(|(width, on)| {
+        let frames = [
+            (8., 1, 0),
+            (16., 1, 1),
+            (24., 0, 0),
+            (32., 0, 1),
+            (40., 1, 0),
+        ]
+        .map(|(width, on, leave)| {
             let wire = if tree.root.is_none() {
                 upload(&[
                     node(1, 4, parent(1), &[2]),
                     node(2, 4, parent(on), &[3]),
-                    node(3, 4, child(width), &[]),
+                    node(3, 4, child(width, leave), &[]),
                 ])
             } else {
                 patch(
@@ -2591,7 +2606,7 @@ fn five_mouse_readers_keep_their_own_hover_ancestry_and_release_geometry() {
                     2,
                     &[
                         node(2, 4, parent(on), &[3]),
-                        attr_record(3, 4, child(width)),
+                        attr_record(3, 4, child(width, leave)),
                     ],
                 )
             };
@@ -2600,16 +2615,17 @@ fn five_mouse_readers_keep_their_own_hover_ancestry_and_release_geometry() {
                 tree.refresh(64., 32., 1.).unwrap();
                 tree.seal().unwrap()
             });
-            (width as f32, on, scene)
+            (width as f32, on, leave, scene)
         });
         c.zero(
             "read all five installed hover paths and release locations",
             || {
-                for (width, on, s) in &frames {
+                for (width, on, leave, s) in &frames {
                     let nav = s.navigation.as_ref().unwrap();
                     assert!(nav.tab(None, false).is_none());
                     let at = |x, mask| s.hits.match_at(s.viewport, x, 3., mask);
                     let leaf = at(*width - 1., Actions::HOVER).unwrap();
+                    assert_eq!(nav.listens_for_leave(leaf.key), *leave != 0);
                     let parent = at(*width + 1., Actions::HOVER).unwrap();
                     assert_eq!(parent.id, if *on == 1 { 2 } else { 1 });
                     let mut path = nav.hover_chain(leaf.key);

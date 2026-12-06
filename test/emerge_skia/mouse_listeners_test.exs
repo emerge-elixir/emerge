@@ -141,4 +141,78 @@ defmodule EmergeSkia.MouseListenersTest do
     :ok = Headless.button(r, :release, 20, 4)
     refute_receive {:application, {:up, _, _}}
   end
+
+  test "rebinding leave isn't a crossing; displacement uses the newly installed handler" do
+    build = fn route, dx, color ->
+      fn ->
+        el(
+          [
+            key(:button),
+            width(px(40)),
+            height(px(40)),
+            Background.color(color),
+            Transform.move_x(dx),
+            Event.on_mouse_leave(route),
+            Event.on_mouse_move(:move)
+          ],
+          none()
+        )
+      end
+    end
+
+    {v, r} = Headless.mount({80, 40}, build.(:original, 0, :red))
+    Headless.pixels()
+    :ok = Headless.move(r, 10, 10)
+    assert_receive {:application, {:move, _}}
+    send(v, {:scene, build.(:rebound, 0, :green)})
+    Headless.pixels_matching(&(binary_part(&1, 0, 4) == <<0, 255, 0, 255>>))
+    refute_receive {:application, _}
+    send(v, {:scene, build.(:installed, 40, :blue)})
+    assert_receive {:application, {:installed, %{x: 10.0, y: 10.0}}}
+    refute_receive {:application, _}
+  end
+
+  for trigger <- [false, true] do
+    @trigger trigger
+    test "withdrawing leave under a stationary mouse (dropdown trigger: #{trigger})" do
+      build = fn armed, color ->
+        fn ->
+          attrs =
+            if @trigger,
+              do: [
+                Event.on_press(:toggle),
+                Interactive.mouse_over([Font.color(:red)]),
+                Nearby.below(if(armed, do: none(), else: pad(:menu)))
+              ],
+              else: []
+
+          el(
+            [
+              key(:same),
+              width(px(40)),
+              height(px(40)),
+              Background.color(color),
+              if(armed, do: Event.on_mouse_leave(:close)) | attrs
+            ],
+            none()
+          )
+        end
+      end
+
+      {v, r} = Headless.mount({80, 80}, build.(true, :red))
+      Headless.pixels()
+      :ok = Headless.move(r, 10, 10)
+      for phase <- [:press, :release], do: :ok = Headless.button(r, phase, 10, 10)
+      if @trigger, do: assert_receive({:application, :toggle})
+      send(v, {:scene, build.(false, :green)})
+      Headless.pixels_matching(&(binary_part(&1, 0, 4) == <<0, 255, 0, 255>>))
+      :ok = Headless.move(r, 70, 10)
+      refute_receive {:application, {:close, _}}
+      send(v, {:scene, build.(true, :blue)})
+      Headless.pixels_matching(&(binary_part(&1, 0, 4) == <<0, 0, 255, 255>>))
+      :ok = Headless.move(r, 10, 10)
+      :ok = Headless.move(r, 70, 10)
+      assert_receive {:application, {:close, %{x: 70.0, y: 10.0}}}
+    end
+  end
 end

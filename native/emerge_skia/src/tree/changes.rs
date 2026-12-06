@@ -412,8 +412,10 @@ impl Layers {
         let next = &e.attrs[k];
         let depth = e.depth(k);
         let shape = e.slots[k].shape;
-        self.navigation_changed |= old.actions.has(interaction::Actions::HOVER_PATH)
-            != next.actions.has(interaction::Actions::HOVER_PATH)
+        self.navigation_changed |= old.actions.has(interaction::Actions::MOUSE_LEAVE)
+            != next.actions.has(interaction::Actions::MOUSE_LEAVE)
+            || old.actions.has(interaction::Actions::HOVER_PATH)
+                != next.actions.has(interaction::Actions::HOVER_PATH)
             || old.actions.any() != next.actions.any() && self.has_hover_styles
             || old.actions.has(interaction::Actions::STYLE_OVER)
                 != next.actions.has(interaction::Actions::STYLE_OVER)

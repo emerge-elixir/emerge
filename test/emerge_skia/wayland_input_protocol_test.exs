@@ -34,7 +34,9 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
         ])
       end
 
-      def render(%{kind: :mouse}) do
+      def render(%{kind: kind}) when kind in [:mouse, :mouse_unsubscribed] do
+        subscribed? = kind == :mouse
+
         row([width(fill()), height(fill())], [
           Input.button(
             [
@@ -43,8 +45,9 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
               focus_on_mount(),
               Event.on_focus(:focused),
               Event.on_mouse_down(:down),
-              Event.on_mouse_enter(:enter),
-              Event.on_mouse_leave(:leave)
+              Background.color(if(subscribed?, do: :red, else: :green)),
+              if(subscribed?, do: Event.on_mouse_enter(:enter)),
+              if(subscribed?, do: Event.on_mouse_leave(:leave))
             ],
             none()
           ),
@@ -94,6 +97,9 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
       end
 
       def handle_info({:field, f}, s), do: {:noreply, Viewport.rerender(%{s | field: f})}
+
+      def handle_info(:unsubscribe, s),
+        do: {:noreply, Viewport.rerender(%{s | kind: :mouse_unsubscribed})}
 
       def handle_info(msg, s) do
         send(s.to, {:routed, msg})
@@ -177,7 +183,7 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
     end
 
     test "wl_pointer routes left events at listener coordinates; other buttons remain raw" do
-      {p, _, _} = start("slider", :mouse)
+      {p, v, r} = start("slider", :mouse)
       for device <- ["POINTER", "FRAME"], do: reported(p, device)
       cmd(p, "mouse_enter 16")
       assert_receive {:routed, {:enter, %{x: 16.0, y: 24.0}}}, 2000
@@ -204,6 +210,13 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
       assert_receive {:routed, {:move, %{x: 17.0, y: 24.0}}}, 2000
       cmd(p, "button 0")
       assert_receive {:routed, {:up, %{x: 17.0, y: 24.0}}}, 2000
+
+      cmd(p, "mouse_move 16")
+      assert_receive {:routed, {:enter, _}}, 2000
+      send(v, :unsubscribe)
+      pixel(r, 16, <<0, 255, 0, 255>>)
+      cmd(p, "mouse_move 65")
+      assert_receive {:routed, {:move, _}}, 2000
       refute_received {:routed, _}
       stop(p)
     end

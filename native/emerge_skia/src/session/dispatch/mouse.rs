@@ -82,7 +82,7 @@ impl Mouse {
             CursorEntered { entered: false } | Focused { focused: false } => None,
             _ => return,
         };
-        self.transition(event.is_some(), (scene, cx), (scene, cx), event);
+        self.transition(event.is_some(), scene, scene, cx, event);
         if event.is_none() {
             self.position = None;
         }
@@ -92,7 +92,7 @@ impl Mouse {
         self.remapped_from = self.position;
         self.position = self.position.map(map);
     }
-    pub fn install(&mut self, old: &Scene, next: &Scene, old_cx: &Context, cx: &Context) {
+    pub fn install(&mut self, old: &Scene, next: &Scene, cx: &Context) {
         // A draw-only animation is not a reason to search an unchanged hit
         // program. A new point (including a pre-install point) still needs a pick.
         if self.position.is_some()
@@ -100,14 +100,15 @@ impl Mouse {
                 || self.remapped_from.is_some()
                 || !old.same_hover_frame(next))
         {
-            self.transition(true, (old, old_cx), (next, cx), None);
+            self.transition(true, old, next, cx, None);
         }
     }
     fn transition(
         &mut self,
         inside: bool,
-        (old, old_cx): (&Scene, &Context),
-        (next, cx): (&Scene, &Context),
+        old: &Scene,
+        next: &Scene,
+        cx: &Context,
         event: Option<(u32, Atom)>,
     ) {
         let Some(xy) = self.position else { return };
@@ -147,12 +148,14 @@ impl Mouse {
         let before = &before[..before.len() - shared];
         let after = &after[..after.len() - shared];
         for k in before.iter().rev().filter(|k| !after.contains(k)) {
-            if let Some(l) = old
-                .hits
-                .captured(*k, old_xy[0], old_xy[1])
-                .filter(|l| l.actions.has(Actions::MOUSE_LEAVE))
+            // The old path supplies departure coordinates, never a subscription.
+            if next
+                .navigation
+                .as_ref()
+                .is_some_and(|n| n.listens_for_leave(*k))
+                && let Some(l) = old.hits.captured(*k, old_xy[0], old_xy[1])
             {
-                emit(old_cx, l, mouse_leave());
+                emit(cx, l, mouse_leave());
             }
         }
         dispatch_at(next, xy, cx, event);

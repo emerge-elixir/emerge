@@ -39,6 +39,7 @@ fn mapped(m: Matrix, r: Rect) -> Rect {
 struct HoverLink {
     parent: Option<Attachment>,
     styled: bool,
+    leave: bool,
 }
 type SliderStop = (usize, Arc<slider::Endpoint>, [f64; 2]);
 #[derive(Default)]
@@ -63,6 +64,9 @@ pub(crate) struct Navigation {
 impl Navigation {
     pub fn hover_chain(&self, leaf: Attachment) -> impl Iterator<Item = Attachment> + '_ {
         std::iter::successors(Some(leaf), |key| self.order.hover.get(key)?.parent)
+    }
+    pub fn listens_for_leave(&self, key: Attachment) -> bool {
+        self.order.hover.get(&key).is_some_and(|l| l.leave)
     }
     pub fn styled_chain(&self, leaf: Attachment) -> impl Iterator<Item = Attachment> + '_ {
         self.hover_chain(leaf)
@@ -159,7 +163,14 @@ impl Order {
         let styled = actions.has(Actions::STYLE_OVER);
         let tracks = actions.has(Actions::HOVER_PATH);
         if tracks || inside && actions.any() {
-            self.hover.insert(key, HoverLink { parent, styled });
+            self.hover.insert(
+                key,
+                HoverLink {
+                    parent,
+                    styled,
+                    leave: actions.has(Actions::MOUSE_LEAVE),
+                },
+            );
         }
         let parent = if tracks { Some(key) } else { parent };
         let inside = inside || styled;

@@ -43,6 +43,38 @@ defmodule EmergeSkia.ScrollInputsTest do
     refute_received {:raw, _}
   end
 
+  test "unfocused keyboard scrolling uses the last pointer sample, not a stale scroll cursor" do
+    {_, r} =
+      Headless.mount({160, 60}, fn ->
+        row(
+          [],
+          for id <- [:left, :right] do
+            el([width(px(80)), height(px(60)), scrollbar_y(), Event.on_scroll(id)], box(70, 300))
+          end
+        )
+      end)
+
+    Headless.pixels()
+    # No motion event: the wheel and button carry their own pointer samples.
+    :ok = EmergeSkia.send_input(r, {:pointer_scroll, {{0, 10}, {5, 5}}})
+    :ok = key_input(r, :end)
+    assert_receive {:application, {:left, %{y: 1.0}}}
+    :ok = Headless.button(r, :release, 100, 5)
+    :ok = key_input(r, :end)
+    assert_receive {:application, {:right, %{y: 1.0}}}
+
+    :ok = Headless.move(r, 5, 5)
+    :ok = EmergeSkia.send_input(r, {:pointer_enter, false})
+    :ok = key_input(r, :home)
+    assert_receive {:application, {:right, %{y: pos}}} when pos == 0.0
+
+    :ok = Headless.move(r, 5, 5)
+    :ok = EmergeSkia.set_input_target(r, self())
+    :ok = key_input(r, :end)
+    # Left is already at its end. Only a fresh pointerless pick (right) can scroll.
+    assert_receive {:emerge_skia_routed, _, {_, :scroll, %{y: 1.0}}}
+  end
+
   test "Tab wraps past unpainted rows, reveals, and sends unwrapped messages; autofocus belongs to a mount" do
     build = fn name, auto ->
       column(

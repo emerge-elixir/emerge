@@ -715,9 +715,10 @@ defmodule Emerge.UI.Event do
 
   Delivers `%{x: float(), y: float()}` through `wrap_payload/3`, in this listener's
   logical pixels. Values are not clamped and can be outside the box. A stationary
-  pointer can leave after layout or transform changes. Leaving only the element's
-  box does not cancel an `on_drag/1` capture. Window leave does cancel capture and
-  uses the last known pointer position.
+  pointer can leave after layout or transform changes. Removing the handler or
+  its element does not send a final leave. Leaving only the element's box does
+  not cancel an `on_drag/1` capture. Window leave does cancel capture and uses
+  the last known pointer position.
   """
   @spec on_mouse_leave(payload() | term()) :: mouse_leave_attr()
   def on_mouse_leave({pid, _msg} = payload) when is_pid(pid), do: {:on_mouse_leave, payload}

@@ -197,6 +197,24 @@ defmodule EmergeSkia.RetainedTreeSliceTest do
     assert_receive {:application, {:box, %{x: 5.0, y: 5.0}}}
   end
 
+  test "first install picks the pre-frame pointer without replaying its motion" do
+    r = start_renderer()
+    :ok = EmergeSkia.set_input_target(r, self())
+    :ok = Headless.move(r, 7, 9)
+
+    EmergeSkia.upload_tree(
+      r,
+      el(
+        [width(fill()), height(fill()), Event.on_mouse_enter(:enter), Event.on_mouse_move(:move)],
+        none()
+      )
+    )
+
+    receive_pixels()
+    assert_receive {:emerge_skia_event, {_, :mouse_enter, %{x: 7.0, y: 9.0}}}
+    refute_receive {:emerge_skia_event, {_, :mouse_move, _}}
+  end
+
   test "a pending edit does not retarget input, and an accepted absence cancels an old press" do
     # A normal frame cap keeps the accepted patch pending. Public renderer
     # input and capture must still agree with the first frame, not the edit.

@@ -239,7 +239,7 @@ impl Dispatcher {
         {
             cx.bare(t.id, press());
         } else if mods == 0 {
-            self.scroll.key(s, stop, key, cx.owner.line_pixels, cx);
+            self.scroll.key(s, stop, key, self.mouse.position, cx);
         }
         Ok(())
     }

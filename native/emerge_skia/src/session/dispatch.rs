@@ -237,15 +237,8 @@ impl Dispatcher {
         old: Option<&super::Bundle>,
     ) {
         let s = &f.scene;
-        {
-            let old = old.unwrap_or(f);
-            self.mouse.install(
-                &old.scene,
-                s,
-                &Context::new(owner, env, self.target, old),
-                &Context::new(owner, env, self.target, f),
-            );
-        }
+        let cx = Context::new(owner, env, self.target, f);
+        self.mouse.install(&old.unwrap_or(f).scene, s, &cx);
         self.install_style(s, old, f, owner);
         let changed = old.is_none_or(|o| {
             o.revision != f.revision
@@ -275,7 +268,8 @@ impl Dispatcher {
         {
             g.suppress();
         }
-        self.scroll.installed(owner, s, changed);
+        self.scroll.hover(owner, s, self.mouse.position);
+        self.scroll.installed(s, changed);
         if let Some(g) = self.gesture.as_mut().filter(|g| !g.valid(s, &self.scroll)) {
             g.suppress();
             self.scroll.cancel();
@@ -296,11 +290,7 @@ impl Dispatcher {
         {
             self.autofocus_mount = stamp;
             if !self.blurred {
-                self.focus_to(
-                    s,
-                    nav.and_then(|n| n.get(key)),
-                    &Context::new(owner, env, self.target, f),
-                );
+                self.focus_to(s, nav.and_then(|n| n.get(key)), &cx);
             }
         }
     }
@@ -393,6 +383,9 @@ impl Dispatcher {
         self.scroll.stop_elastic(owner, None);
         self.scroll.sync_hold(owner, None);
         self.mouse = mouse::Mouse::default();
+        if let Some(f) = frame {
+            self.scroll.hover(owner, &f.scene, None);
+        }
         self.target = target;
     }
     pub fn dispatch(
@@ -476,7 +469,6 @@ impl Dispatcher {
                 y,
                 ..
             } if button == input::pointer::BUTTON_LEFT => {
-                self.scroll.pointer_at([x, y]);
                 self.contact(
                     s,
                     Source::Mouse,
@@ -514,7 +506,7 @@ impl Dispatcher {
                 ..
             } => self.interrupt_momentum(owner),
             CursorPos { x, y } => {
-                self.scroll.cursor(owner, s, Some([x, y]));
+                self.scroll.hover(owner, s, self.mouse.position);
                 self.contact(s, Source::Mouse, Move, [x, y], at, &cx)?;
             }
             CursorScroll { dx, dy, x, y } => {
@@ -522,11 +514,11 @@ impl Dispatcher {
                 self.scroll.wheel(s, [x, y], [dx, dy], &cx);
             }
             CursorEntered { entered: false } => {
-                self.scroll.cursor(owner, s, None);
+                self.scroll.hover(owner, s, self.mouse.position);
                 self.cancel_contact(s, Some(Source::Mouse), &cx);
             }
             Focused { focused: false } => {
-                self.scroll.cursor(owner, s, None);
+                self.scroll.hover(owner, s, self.mouse.position);
                 self.cancel_contact(s, None, &cx);
                 self.focus_to(s, None, &cx);
             }

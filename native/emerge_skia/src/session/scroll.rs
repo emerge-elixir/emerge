@@ -82,7 +82,6 @@ enum Capture {
 #[derive(Default)]
 pub(super) struct Driver {
     capture: Option<Capture>,
-    cursor: Option<[f32; 2]>,
     hover: Option<(Attachment, usize)>,
     predicted: HashMap<Attachment, [Progress; 2]>,
     elastic_owner: Option<elastic::Stamp>,
@@ -93,7 +92,6 @@ pub(super) struct Driver {
 impl Driver {
     #[cfg(all(target_os = "linux", feature = "wayland"))]
     pub fn remap(&mut self, map: impl Fn([f32; 2]) -> [f32; 2]) {
-        self.cursor = self.cursor.map(&map);
         if let Some(Capture::Pan { start, last, .. }) = &mut self.capture {
             *start = map(*start);
             *last = map(*last);
@@ -123,13 +121,6 @@ impl Driver {
             })
         )
     }
-    pub fn pointer_at(&mut self, at: [f32; 2]) {
-        self.cursor = Some(at);
-    }
-    pub fn cursor(&mut self, owner: &Owner, scene: &Scene, at: Option<[f32; 2]>) {
-        self.cursor = at;
-        self.hover(owner, scene);
-    }
     fn axes(&self, p: ScrollHit) -> [Progress; 2] {
         let installed = p.view.axes;
         self.predicted.get(&p.key).map_or(installed, |pending| {
@@ -142,18 +133,15 @@ impl Driver {
             })
         })
     }
-    fn hover(&mut self, owner: &Owner, scene: &Scene) {
-        let hover = self
-            .cursor
-            .and_then(|[x, y]| scene.hits.thumb_at(scene.viewport, x, y));
+    pub fn hover(&mut self, owner: &Owner, scene: &Scene, pointer: Option<[f32; 2]>) {
+        let hover = pointer.and_then(|[x, y]| scene.hits.thumb_at(scene.viewport, x, y));
         if hover != self.hover {
             owner.scroll.hover(self.hover, hover);
             owner.actor.notify();
             self.hover = hover;
         }
     }
-    pub fn installed(&mut self, owner: &Owner, scene: &Scene, changed: bool) {
-        self.hover(owner, scene);
+    pub fn installed(&mut self, scene: &Scene, changed: bool) {
         // A hidden focus ancestor can receive a reveal before its wheel region
         // is visible. Keep newer predictions until another declaration/geometry
         // snapshot supersedes or acknowledges them. Never scan all past ports on a pan.
@@ -236,7 +224,6 @@ impl Driver {
         std::array::from_fn(|i| moved_axis(axes[i].pos, delta[i], p.view.range[i]))
     }
     pub fn wheel(&mut self, s: &Scene, at: [f32; 2], delta: [f32; 2], cx: &Context<'_, '_>) {
-        self.pointer_at(at);
         // Route the two device components independently (e.g. a horizontal
         // strip inside a vertical page); combine them before notifying a port.
         let [x, y] = at;

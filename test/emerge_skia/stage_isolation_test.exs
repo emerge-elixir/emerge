@@ -501,7 +501,7 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
         await_pixel(r, 4, {5, 5, 1, 1}, <<0, 255, 0, 255>>)
       end
 
-      test "hover leaves the retired route before entering the installed replacement, without a move",
+      test "a ready replacement cannot withdraw an installed listener; removal sends no final leave",
            %{v: v, r: r} do
         send(v, {:pose, {:mouse_row, [:a, :b]}})
         stage(:installed, 3)
@@ -513,10 +513,13 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
         stage(:ready, 4)
         button_at(r, :release, {39.5, 7.0})
         assert_receive {:routed, {:up, :b, %{x: 7.5, y: 7.0}}}
-        refute_received {:routed, _}
+        assert :ok = EmergeSkia.send_input(r, {:pointer_enter, false})
+        assert_receive {:routed, {:leave, :b, %{x: 7.5, y: 7.0}}}
+        assert :ok = EmergeSkia.send_input(r, {:pointer_move, {39.5, 7.0}})
+        assert_receive {:routed, {:move, :b, _}}
+        assert_receive {:routed, {:enter, :b, _}}
         gate(r, :opportunity, false)
         stage(:installed, 4)
-        assert_receive {:routed, {:leave, :b, %{x: 7.5, y: 7.0}}}
         assert_receive {:routed, {:enter, :replacement, %{x: 7.5, y: 7.0}}}
         button_at(r, :release, {39.5, 7.0})
         assert_receive {:routed, {:up, :replacement, _}}
