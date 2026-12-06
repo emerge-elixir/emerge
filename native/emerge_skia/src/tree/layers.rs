@@ -1912,7 +1912,7 @@ impl Layers {
             scale,
             content_scroll: view.offset(),
             scrollport: a.scroll.port(),
-            bars: view.range != [0.; 2] || (a.scroll.port() && view.policy.bounce),
+            bars: view.range != [0.; 2],
             transformed: a.posed() || inherited.is_some_and(|p| p.transformed),
             zoom: inherited.map_or(1., |p| p.zoom) * a.pose.zoom.abs(),
             text_align: ctx.text_align,

@@ -61,7 +61,6 @@ pub(crate) struct View {
     pub activity: u8,
     pub visual_epoch: u64,
     pub elastic: [f32; 2],
-    pub enabled: [bool; 2],
     pub axes: [Progress; 2],
     pub range: [f32; 2],
     pub emit: bool,
@@ -250,7 +249,7 @@ impl Ports {
         }
         let state = self.states.entry(k).or_default();
         let old_policy = state.view.policy;
-        let was_enabled = state.view.enabled;
+        let was_enabled = state.spec.enabled;
         if std::mem::take(&mut state.read_policy) || state.view.scale == 0. {
             state.view.policy = Policy::resolve(e, k);
         }
@@ -293,7 +292,6 @@ impl Ports {
         }
         state.extent = extent;
         state.view.scale = scale;
-        state.view.enabled = spec.enabled;
         let mut jumped = false;
         for i in 0..2 {
             let range = f64::from(state.view.range[i]);

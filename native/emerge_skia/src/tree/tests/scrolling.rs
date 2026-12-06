@@ -438,6 +438,45 @@ fn malformed_positions_refuse_both_ingresses_and_growth_keeps_live_progress() {
 }
 
 #[test]
+fn fitting_ports_install_no_scroll_hits_even_with_rubber_banding() {
+    let mut t = Tree::for_session(0);
+    let port = block(&[
+        vec![1, 0],
+        vec![2, 0],
+        vec![7, 1],
+        vec![8, 1],
+        vec![89, 0, 2, 1],
+    ]);
+    Publisher::new(0)
+        .apply(
+            &upload(&[
+                node(1, 4, port, &[2]),
+                node(2, 4, box_attrs(120., 60.), &[]),
+            ]),
+            1.,
+        )
+        .unwrap()
+        .install(&mut t);
+    let [x, y, fitting] = [(80., 60.), (160., 40.), (120., 60.)].map(|(width, height)| {
+        t.refresh(width, height, 1.).unwrap();
+        t.seal().unwrap()
+    });
+    for (s, range) in [(&x, [40., 0.]), (&y, [0., 20.])] {
+        let port = s.hits.keyboard_ports().next().unwrap();
+        assert_eq!(port.view.range, range);
+        assert_eq!([0, 1].map(|a| port.bar(a).is_some()), range.map(|r| r > 0.));
+    }
+    assert_eq!(fitting.hits.keyboard_ports().count(), 0);
+    assert!(fitting.hits.region_at(fitting.viewport, 10., 10.).is_none());
+    assert!(
+        fitting
+            .hits
+            .listener_at(fitting.viewport, 10., 10.)
+            .is_some()
+    );
+}
+
+#[test]
 fn a_nearby_port_inherits_from_its_installed_owner_after_a_move_and_removal() {
     let host = |ios: bool| block(&[px(1, 60.), px(2, 60.), vec![89, 0, 1, u8::from(ios)]]);
     let wire = upload(&[

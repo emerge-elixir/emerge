@@ -134,7 +134,7 @@ impl Driver {
         let old = *raw;
         let pos = self.axes(p).map(|p| p.pos);
         let next = std::array::from_fn(|i| {
-            if !p.view.policy.bounce || !p.view.enabled[i] {
+            if !p.view.policy.bounce || p.view.range[i] <= 0. {
                 raw[i] = 0.;
                 return moved_axis(pos[i], delta[i], p.view.range[i]);
             }

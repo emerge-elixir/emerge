@@ -20,6 +20,8 @@ defmodule Emerge.UI.Scroll do
   - `scrollbar_x/0` enables horizontal scrolling when content is wider than the container
   - you can enable both axes on the same element
   - scrollbars only appear when content actually overflows
+  - an axis with no overflow does not handle scroll input, even with rubber banding;
+    a drag on that axis can still reach a swipe handler
 
   Use scrolling on containers that already have a size constraint, such as a
   fixed `height(px(...))`, a fixed `width(px(...))`, or a parent that gives the

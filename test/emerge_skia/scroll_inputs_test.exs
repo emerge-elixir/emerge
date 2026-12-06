@@ -285,6 +285,51 @@ defmodule EmergeSkia.ScrollInputsTest do
     refute_received {:application, {:page, _}}
   end
 
+  test "a fitting horizontal strip leaves mouse drags to swipe even with rubber banding" do
+    build = fn width, color ->
+      fn ->
+        column([width(px(120)), height(px(80)), scrollbar_y(), Event.on_scroll(:page)], [
+          el(
+            [
+              width(px(100)),
+              height(px(55)),
+              scrollbar_x(),
+              Scroll.config(rubber_band: true),
+              Event.on_scroll(:strip)
+            ],
+            box(width, 50, [
+              Background.color(color),
+              Event.on_swipe_left(:left),
+              Event.on_swipe_right(:right)
+            ])
+          ),
+          box(100, 160)
+        ])
+      end
+    end
+
+    {v, r} = Headless.mount({120, 80}, build.(100, :red))
+
+    drag = fn x, dx ->
+      :ok = Headless.button(r, :press, x, 20)
+      :ok = Headless.move(r, x + dx, 21)
+      :ok = Headless.button(r, :release, x + dx, 21)
+    end
+
+    Headless.pixels()
+    drag.(70, -35)
+    assert_receive {:application, {:left, %{start: %{x: 70.0}, end: %{x: 35.0}}}}
+    drag.(35, 35)
+    assert_receive {:application, {:right, %{start: %{x: 35.0}, end: %{x: 70.0}}}}
+    refute_received {:application, _}
+
+    send(v, {:scene, build.(200, :blue)})
+    Headless.pixels_matching(&(pixel(&1, 120, 10, 10) == <<0, 0, 255, 255>>))
+    drag.(70, -35)
+    assert_receive {:application, {:strip, %{x: 0.35}}}
+    refute_received {:application, {:left, _}}
+  end
+
   test "orthogonal nested ports compete once; an ambiguous diagonal never becomes a tap" do
     {_, r} =
       Headless.mount({80, 60}, fn ->

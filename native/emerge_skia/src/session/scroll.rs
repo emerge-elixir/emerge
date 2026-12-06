@@ -349,14 +349,14 @@ impl Driver {
                 let [dx, dy] = components(delta, locked);
                 let choose = |axis| {
                     let [px, py] = components(delta, axis);
-                    let candidate = |p: ScrollHit, fitting: bool| {
+                    s.hits.ancestors(Some(p)).find_map(|p| {
                         let pos = self.axes(p).map(|a| a.pos);
                         let probe = p.vector(px, py);
                         let accepts = |i: usize, d: f32| {
                             d != 0.
-                                && p.view.enabled[i]
+                                && p.view.range[i] > 0.
                                 && (moved_axis(pos[i], d, p.view.range[i]) != pos[i]
-                                    || p.view.policy.bounce && (p.view.range[i] > 0. || fitting))
+                                    || p.view.policy.bounce)
                         };
                         if !(0..2).any(|i| accepts(i, probe[i])) {
                             return None;
@@ -368,11 +368,7 @@ impl Driver {
                             .filter(|&i| accepts(i, local[i]))
                             .max_by(|&a, &b| local[a].abs().total_cmp(&local[b].abs()))
                             .map(|axis| (p, axis))
-                    };
-                    s.hits
-                        .ancestors(Some(p))
-                        .find_map(|p| candidate(p, false))
-                        .or_else(|| s.hits.ancestors(Some(p)).find_map(|p| candidate(p, true)))
+                    })
                 };
                 let accepted = primary.map(|axis| (p, axis)).or_else(|| {
                     choose(Some(dominant))
