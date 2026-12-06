@@ -52,7 +52,7 @@ defmodule EmergeSkia.Compatibility do
             seen: MapSet.new(),
             count: 0,
             warnings: 0,
-            regular_turns?: Native.regular_turns?(),
+            regular_scope: regular_scope(),
             legacy_fonts?: not Native.registered_fonts?(),
             legacy_spacing?: not Native.font_spacing?()
           },
@@ -190,16 +190,16 @@ defmodule EmergeSkia.Compatibility do
   defp check_shape!(_, children) when is_list(children), do: :ok
 
   defp attributes(%{attrs: attrs, type: kind}, %{
-         regular_turns?: turns?,
+         regular_scope: scope,
          legacy_fonts?: legacy_fonts?,
          legacy_spacing?: legacy_spacing?
        }) do
     {kept, mask} =
       Enum.reduce(attrs, {attrs, 0}, fn
-        {:animate, val}, {kept, mask} when turns? ->
+        {:animate, val}, {kept, mask} when scope != :none ->
           spec = Emerge.Engine.AttrValidation.normalize_animation!(val)
 
-          if regular_turn?(kind, attrs, spec),
+          if regular?(kind, attrs, spec, scope),
             do: {kept, mask},
             else: {Map.delete(kept, :animate), mask ||| @bits.animate}
 
@@ -232,13 +232,36 @@ defmodule EmergeSkia.Compatibility do
     end
   end
 
+  defp regular_scope do
+    cond do
+      Native.regular_transforms?() -> :transforms
+      Native.regular_turns?() -> :turns
+      true -> :none
+    end
+  end
+
   # Normalization already requires identical key sets across keyframes.
-  defp regular_turn?(:el, %{width: {:px, _}, height: {:px, _}} = attrs, %{keyframes: [first | _]}) do
-    Map.keys(first) in [[:rotate], [:layout_rotate]] and
+  defp regular?(:el, attrs, %{keyframes: [first | _]}, scope) do
+    fixed? = match?(%{width: {:px, _}, height: {:px, _}}, attrs)
+
+    supported? =
+      case scope do
+        :turns ->
+          fixed? and Map.keys(first) in [[:rotate], [:layout_rotate]]
+
+        :transforms ->
+          (fixed? or not Map.has_key?(first, :layout_rotate)) and
+            Enum.all?(
+              Map.keys(first),
+              &(&1 in [:move_x, :move_y, :rotate, :layout_rotate, :scale, :alpha])
+            )
+      end
+
+    supported? and
       Enum.all?(@states, fn key -> Map.get(attrs, key, %{}) == %{} end)
   end
 
-  defp regular_turn?(_, _, _), do: false
+  defp regular?(_, _, _, _), do: false
 
   defp project_paint(style, legacy_fonts?, legacy_spacing?) do
     Enum.reduce(style, {style, 0}, fn

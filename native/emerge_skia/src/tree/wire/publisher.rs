@@ -15,7 +15,7 @@ struct Totals {
     editors: usize,
     sliders: usize,
     styled: usize,
-    turns: usize,
+    animations: usize,
     multiline: usize,
     bound: usize,
     hover: usize,
@@ -39,7 +39,7 @@ impl Totals {
         let count = |n: &mut usize, v: usize| if add { *n += v } else { *n -= v };
         count(&mut self.nodes, 1);
         count(&mut self.styled, usize::from(a.states.any()));
-        count(&mut self.turns, usize::from(a.turn_at != 0));
+        count(&mut self.animations, usize::from(a.animation_at != 0));
         count(&mut self.raw, raw);
         count(
             &mut self.bound,
@@ -153,7 +153,7 @@ impl Capacity {
                 t.sliders,
                 tree.hover_links(t.hover),
                 t.styled.min(interaction::styles::MAX_ACTIVE),
-                t.turns,
+                t.animations,
             ],
             window,
         })
@@ -214,7 +214,7 @@ impl Capacity {
             sliders,
             hover,
             styled,
-            turns,
+            animations,
         ] = self.dimensions;
         let editors = single + multi;
         let hits = paint::HitDemand {
@@ -372,7 +372,7 @@ impl Capacity {
                         + base_price::array::<true, skia_safe::Point>(band_points as u128)
                             * (SESSION_READERS + 1) as u128
                         + interaction::styles::credit(styled)
-                        + motion::Motion::credit(turns)
+                        + motion::Motion::credit(animations)
                         + paint::hover_credit(hover, SESSION_READERS)
                         + paint::slider_credit(sliders, SESSION_READERS)
                         + paint::bound_stop_credit(bound, SESSION_READERS),
@@ -392,7 +392,7 @@ impl Capacity {
         let mut t = Tree::for_session(0);
         t.workspace = Some(Arc::new(std::sync::Mutex::new(grant)));
         base_room.reserve(&mut t)?;
-        t.elements.attrs.motion.reserve(turns)?;
+        t.elements.attrs.motion.reserve(animations)?;
         t.elements
             .editors
             .try_reserve(editors)
@@ -1284,7 +1284,7 @@ impl Publication {
                 if self
                     .version
                     .get(c.key)
-                    .is_some_and(|r| r.block.attrs.turn_at == 0)
+                    .is_some_and(|r| r.block.attrs.animation_at == 0)
                     && e.slots.contains_key(c.key)
                 {
                     e.attrs.motion.withdraw(c.key, &mut e.slots[c.key].change);

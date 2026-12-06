@@ -46,6 +46,10 @@ impl Decor {
                 .differs(raw, other.background_gradient, next)
     }
 }
+pub(super) fn opacity(value: f64) -> Option<u8> {
+    let a = (value.clamp(0., 1.) as f32 * 255.).round() as u8;
+    (a != 255).then_some(a)
+}
 impl Attrs {
     pub fn material(&self) -> bool {
         self.decor.active() || self.font_gradient.len != 0 || self.svg_gradient.len != 0
@@ -72,7 +76,7 @@ impl Attrs {
         self.has_rules() || self.states.rules
     }
     pub fn priced_group(&self) -> bool {
-        self.opacity.is_some() || self.states.group
+        self.animated_alpha || self.opacity.is_some() || self.states.group
     }
     pub fn priced_pose(&self) -> bool {
         self.pose_declared || self.states.pose

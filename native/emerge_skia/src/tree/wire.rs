@@ -297,8 +297,8 @@ fn validate_skipped_attributes(kind: u8, raw: rustler::Binary) -> Result<bool> {
 fn attrs(raw: &[u8], shape: Shape) -> Result<Attrs> {
     Ok(decode_attrs(raw, shape)?.0)
 }
+pub(super) mod regular;
 pub(super) mod states;
-pub(super) mod turn;
 fn decode_attrs(raw: &[u8], shape: Shape) -> Result<(Attrs, key_bindings::Offsets)> {
     decode_funded(raw, shape, None, &Default::default())
 }
@@ -314,7 +314,7 @@ fn decode_funded(
     let mut a = Attrs::default();
     let mut largest_px = [0.; 2];
     let mut pixel_axes = [false; 2];
-    let mut turn = None;
+    let mut regular = None;
     let (mut layout_angle, mut paint_angle, mut paint_scale) = (false, false, false);
     for _ in 0..r.count()? {
         match r.byte()? {
@@ -405,9 +405,9 @@ fn decode_funded(
             28 | 29 => {
                 r.flag()?;
             }
-            65 if turn.is_none() => {
-                a.turn_at = (raw.len() - r.0.len()) as u32;
-                turn = Some(turn::Turn::decode(raw, r.block()?)?);
+            65 if regular.is_none() => {
+                a.animation_at = (raw.len() - r.0.len()) as u32;
+                regular = Some(regular::Spec::decode(raw, r.block()?)?);
             }
             79 => {
                 layout_angle = true;
@@ -462,19 +462,28 @@ fn decode_funded(
     if a.actions.drag() && a.actions.has_competitor() {
         return Err("on_drag conflicts with activation or swipe".into());
     }
-    if let Some(t) = turn {
-        if shape != Shape::El || pixel_axes != [true, true] || states.any() {
+    if let Some((spec, reach)) = regular {
+        if shape != Shape::El || states.any() {
             return Err(
-                "rotation animation requires a fixed-size El without interaction overrides".into(),
+                "regular transform animation requires an El without interaction overrides".into(),
             );
         }
-        // Every intermediate occupied axis fits inside the border-box diagonal.
-        if t.layout() {
-            largest_px[0] = largest_px[0].hypot(largest_px[1]);
+        if reach.has(79) && pixel_axes != [true, true] {
+            return Err("animated layout rotation requires fixed axes".into());
         }
-        layout_angle |= t.layout();
-        paint_angle |= !t.layout();
-        t.sample(raw, std::time::Duration::ZERO).0.apply(&mut a);
+        if reach.has(79) {
+            largest_px[0] = largest_px[0].hypot(largest_px[1]);
+            layout_angle = true;
+        }
+        paint_angle |= reach.has(33);
+        paint_scale |= reach.has(34);
+        a.animated_alpha = reach.has(35);
+        largest_px[0] = a
+            .offset
+            .into_iter()
+            .map(f64::abs)
+            .fold(largest_px[0].max(reach.largest_offset()), f64::max);
+        spec.apply(raw, 0., &mut a);
     }
     a.pose_declared = layout_angle || paint_angle || paint_scale;
     if layout_angle && paint_angle || a.layout_scale.is_some() && paint_scale {

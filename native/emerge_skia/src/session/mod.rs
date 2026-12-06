@@ -672,6 +672,10 @@ fn renderer_assets_nif(
     job
 }
 #[rustler::nif]
+fn regular_transforms_nif() -> bool {
+    true
+}
+#[rustler::nif]
 fn regular_turns_nif() -> bool {
     true
 }

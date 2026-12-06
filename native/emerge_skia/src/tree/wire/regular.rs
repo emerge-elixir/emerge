@@ -1,0 +1,205 @@
+//! Regular numeric keyframes share one clock. Equal field sets give rows a
+//! fixed wire stride; field *order* is not part of the declaration contract.
+use super::*;
+use std::time::{Duration, Instant};
+
+const LAYOUT_TURN: u8 = 79;
+const PAINT_TURN: u8 = 33;
+const ZOOM: u8 = 34;
+const ALPHA: u8 = 35;
+const FIELDS: usize = 6;
+fn index(tag: u8) -> Result<usize> {
+    match tag {
+        31..=35 => Ok((tag - 31) as usize),
+        LAYOUT_TURN => Ok(5),
+        _ => Err("unsupported animation keyframe field".into()),
+    }
+}
+#[derive(Clone, Copy, Debug)]
+pub(in crate::tree) struct Spec {
+    bytes: decoration::Bytes,
+    frames: u16,
+    stride: usize,
+    curve: Curve,
+    ms: f64,
+    cycles: Option<u32>,
+}
+#[derive(Clone, Copy, Debug)]
+enum Curve {
+    Linear,
+    In,
+    Out,
+    InOut,
+}
+#[derive(Default)]
+pub(super) struct Reach {
+    fields: u8,
+    max_offset: f64,
+}
+impl Reach {
+    pub fn has(&self, tag: u8) -> bool {
+        self.fields & (1 << index(tag).unwrap()) != 0
+    }
+    pub fn largest_offset(&self) -> f64 {
+        self.max_offset
+    }
+}
+impl Spec {
+    pub(super) fn decode(raw: &[u8], data: &[u8]) -> Result<(Self, Reach)> {
+        let mut r = Reader(data);
+        let mut reach = Reach::default();
+        for _ in 0..r.count()? {
+            let mut k = Reader(r.block()?);
+            let mut fields = 0;
+            let n = k.count()?;
+            if !(1..=FIELDS).contains(&n) {
+                return Err("unsupported animation keyframe fields".into());
+            }
+            for _ in 0..n {
+                let tag = k.byte()?;
+                let bit = 1 << index(tag)?;
+                if fields & bit != 0 {
+                    return Err("duplicate animation keyframe field".into());
+                }
+                fields |= bit;
+                let value = k.signed()?;
+                match tag {
+                    31 | 32 => reach.max_offset = reach.max_offset.max(value.abs()),
+                    ZOOM if !(value as f32).is_finite() => {
+                        return Err("paint scale exceeds device range".into());
+                    }
+                    _ => (),
+                }
+            }
+            if reach.fields != 0 && reach.fields != fields {
+                return Err("inconsistent animation keyframes".into());
+            }
+            reach.fields = fields;
+            if !k.0.is_empty() {
+                return Err("trailing animation keyframe bytes".into());
+            }
+        }
+        let spec = Self::read(raw, data)?;
+        let total =
+            Duration::try_from_secs_f64(spec.ms * f64::from(spec.cycles.unwrap_or(1)) / 1000.)
+                .map_err(|_| "invalid animation duration")?;
+        if total.is_zero() || spec.cycles == Some(0) || Instant::now().checked_add(total).is_none()
+        {
+            return Err("invalid animation duration or repeat".into());
+        }
+        Ok((spec, reach))
+    }
+    pub fn from_attrs(a: &Attrs, raw: &[u8]) -> Self {
+        let data = Reader(&raw[a.animation_at as usize..]).block().unwrap();
+        Self::read(raw, data).expect("validated regular spec")
+    }
+    fn read(raw: &[u8], data: &[u8]) -> Result<Self> {
+        let mut r = Reader(data);
+        let frames = r.count()? as u16;
+        if frames < 2 {
+            return Err("animation needs at least two keyframes".into());
+        }
+        let stride = 4 + r.block()?.len();
+        r.take((usize::from(frames) - 1) * stride)?;
+        let ms = r.number()?;
+        let curve = match r.string()? {
+            "linear" => Curve::Linear,
+            "ease_in" => Curve::In,
+            "ease_out" => Curve::Out,
+            "ease_in_out" => Curve::InOut,
+            _ => return Err("invalid animation curve".into()),
+        };
+        let cycles = match r.byte()? {
+            0 => Some(1),
+            1 => None,
+            2 => Some(r.long()? as u32),
+            _ => return Err("invalid animation repeat".into()),
+        };
+        if !r.0.is_empty() {
+            return Err("trailing animation bytes".into());
+        }
+        Ok(Self {
+            bytes: decoration::Bytes::of(raw, data),
+            frames,
+            stride,
+            curve,
+            ms,
+            cycles,
+        })
+    }
+    pub fn same(self, raw: &[u8], other: Self, next: &[u8]) -> bool {
+        let (a, b) = (self.bytes.get(raw), other.bytes.get(next));
+        if a == b {
+            return true;
+        }
+        if self.frames != other.frames || self.stride != other.stride {
+            return false;
+        }
+        let tail = 2 + usize::from(self.frames) * self.stride;
+        a[tail..] == b[tail..]
+            && (0..usize::from(self.frames)).all(|i| {
+                let mut values = [None; FIELDS];
+                for (tag, x) in self.fields(raw, i) {
+                    values[index(tag).unwrap()] = Some(x);
+                }
+                other
+                    .fields(next, i)
+                    .all(|(tag, x)| values[index(tag).unwrap()] == Some(x))
+            })
+    }
+    pub fn position(self, elapsed: Duration) -> (f64, bool) {
+        let elapsed = elapsed.as_secs_f64() * 1000.;
+        let done = self
+            .cycles
+            .is_some_and(|n| elapsed >= self.ms * f64::from(n));
+        let phase = if done {
+            1.
+        } else {
+            (elapsed % self.ms) / self.ms
+        };
+        (phase * f64::from(self.frames - 1), done)
+    }
+    fn fields(self, raw: &[u8], i: usize) -> impl Iterator<Item = (u8, f64)> + '_ {
+        let row = self.bytes.start as usize + 2 + i * self.stride;
+        raw[row + 6..row + self.stride]
+            .as_chunks::<9>()
+            .0
+            .iter()
+            .map(|p| (p[0], f64::from_be_bytes(p[1..].try_into().unwrap())))
+    }
+    pub fn apply(self, raw: &[u8], pos: f64, a: &mut Attrs) -> bool {
+        let i = (pos as usize).min(usize::from(self.frames) - 2);
+        let t = pos - i as f64;
+        let u = match self.curve {
+            Curve::Linear => t,
+            Curve::In => t * t * t,
+            Curve::Out => 1. - (1. - t).powi(3),
+            Curve::InOut if t < 0.5 => 4. * t * t * t,
+            Curve::InOut => 1. - (-2. * t + 2.).powi(3) / 2.,
+        };
+        let mut start = [0.; FIELDS];
+        for (tag, x) in self.fields(raw, i) {
+            start[index(tag).unwrap()] = x;
+        }
+        let before = (a.offset, a.rotation, a.pose, a.opacity);
+        for (tag, y) in self.fields(raw, i + 1) {
+            let x = start[index(tag).unwrap()];
+            let value = if u == 1. {
+                y
+            } else if x.signum() == y.signum() {
+                x + (y - x) * u
+            } else {
+                x * (1. - u) + y * u
+            };
+            match tag {
+                31 | 32 => a.offset[(tag - 31) as usize] = value,
+                PAINT_TURN => a.pose.degrees = (value % 360.) as f32,
+                LAYOUT_TURN => (a.pose.degrees, a.rotation) = Rotation::degrees(value),
+                ZOOM => a.pose.zoom = value as f32,
+                ALPHA => a.opacity = decoration::opacity(value),
+                _ => unreachable!(),
+            }
+        }
+        before != (a.offset, a.rotation, a.pose, a.opacity)
+    }
+}

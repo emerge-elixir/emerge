@@ -270,10 +270,7 @@ impl Reader<'_> {
                     .into());
                 }
             }
-            35 => {
-                let alpha = (self.signed()?.clamp(0., 1.) as f32 * 255.).round() as u8;
-                a.opacity = (alpha != 255).then_some(alpha);
-            }
+            35 => a.opacity = decoration::opacity(self.signed()?),
             31 => a.offset[0] = self.signed()?,
             32 => a.offset[1] = self.signed()?,
             47 => a.underline = Some(self.flag()?),

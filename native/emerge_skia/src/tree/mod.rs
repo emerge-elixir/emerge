@@ -338,7 +338,8 @@ enum ImageAxis {
 }
 #[derive(Clone, Debug, Default)]
 struct Attrs {
-    turn_at: u32,
+    animation_at: u32,
+    animated_alpha: bool,
     states: wire::states::Handle,
     sizing: BoxStyle,
     // Guaranteed floor of a fill width, as a clamp of preferred outer width.

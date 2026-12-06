@@ -57,7 +57,8 @@ impl HitTopology {
         self.largest_child = self.largest_child.max(sites);
     }
     pub(in crate::tree) fn owner(&mut self, shape: Shape, a: &Attrs) {
-        let plain = !a.states.any()
+        let plain = a.animation_at == 0
+            && !a.states.any()
             && a.layout_scale.is_none()
             && !a.pose_declared
             && a.rotation == rotation::Rotation::default()
@@ -87,6 +88,7 @@ impl HitTopology {
         self.mouse = self.child_mouse | a.actions.mouse_bits();
         self.own = a.actions.any() || a.scroll.tracked() || shape == Shape::Paragraph;
         self.complex = self.complex_children
+            || a.animation_at != 0
             || a.states.any()
             || a.pose_declared
             || a.material()

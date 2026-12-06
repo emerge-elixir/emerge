@@ -207,6 +207,38 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     end
   end
 
+  test "a mixed unsupported regular policy never becomes a partial movement" do
+    motion =
+      Animation.animate(
+        [[width(px(5)), Transform.move_x(20)], [width(fill()), Transform.move_x(40)]],
+        100,
+        :linear
+      )
+
+    tree =
+      el(
+        [width(px(12)), height(px(10)), Background.color(:red), Event.on_click(:click), motion],
+        none()
+      )
+
+    strict = start(config(:reject))
+
+    assert_raise RuntimeError, ~r/unsupported animation keyframe field/, fn ->
+      EmergeSkia.upload_tree(strict, tree)
+    end
+
+    permissive = start(config(:warn_and_skip))
+
+    assert capture_log(fn ->
+             {_, assigned} = EmergeSkia.upload_tree(permissive, tree)
+             assert %{width: {:px, 12}, on_click: _} = assigned.attrs
+             refute Map.has_key?(assigned.attrs, :animate)
+             frame = Headless.pixels()
+             assert binary_part(frame, 0, 4) == <<255, 0, 0, 255>>
+             assert binary_part(frame, 20 * 4, 4) == <<0, 0, 0, 0>>
+           end) =~ "skipping unsupported"
+  end
+
   test "animation change keeps its target width; supported spacing, virtual keys and adjacent events survive" do
     r = start(config(:warn_and_skip))
 

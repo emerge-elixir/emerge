@@ -22,11 +22,13 @@ into a partial UI instead of rejecting a known missing feature:
 %Emerge.Config{output: output, renderer: [unsupported_features: :warn_and_skip]}
 ```
 
-On retained Wayland and binary headless, both policies run a regular
-`Animation.animate/4` whose keyframes each set only `rotate/1` (or only
-`Transform.rotate/1`) on an `el` with pixel width and height and no interaction-style
-declarations of its own. Layout rotation moves siblings; paint rotation leaves
-their slots unchanged. Other animation policies are still unsupported: in
+On retained Wayland and binary headless, both policies run `Animation.animate/4`
+on an `el` with no interaction-style overrides of its own. Each keyframe may
+combine `Transform.move_x/1`, `move_y/1`, `rotate/1`, `scale/1` and `alpha/1`
+from `Emerge.UI.Transform`. These change paint without moving sibling slots.
+Use `Emerge.UI.rotate/1` instead of `Transform.rotate/1` to also change the
+space occupied in layout; this requires pixel width and height. All keyframes
+must set the same fields. Other animation declarations are still unsupported: in
 `:warn_and_skip` they are left off their owner; other attributes and callbacks
 still work. Both policies keep font families and letter/word spacing,
 including inside interaction styles. An unsupported element such as video is

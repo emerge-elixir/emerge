@@ -29,7 +29,8 @@ impl DrawTopology {
         if shape == Shape::Text {
             self.glyphs = a.glyph_count as u32;
         }
-        let plain = !a.states.any()
+        let plain = a.animation_at == 0
+            && !a.states.any()
             && !a.has_art()
             && !a.material()
             && a.opacity.is_none()

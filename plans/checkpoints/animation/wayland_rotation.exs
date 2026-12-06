@@ -17,15 +17,41 @@ defmodule WaylandRotation do
       {state, _} = EmergeSkia.upload_tree(r, scene(rotate(0)))
       await(&(&1 == 80))
 
-      EmergeSkia.patch_tree(
-        r,
-        state,
-        scene(Animation.animate([[rotate(0)], [rotate(90)]], 1000, :linear))
-      )
+      {state, _} =
+        EmergeSkia.patch_tree(
+          r,
+          state,
+          scene(Animation.animate([[rotate(0)], [rotate(90)]], 1000, :linear))
+        )
 
       middle = await(&(&1 in 30..70))
       await(&(&1 == 24))
       IO.puts("#{api}: compositor marker x=80 → #{middle} → 24")
+
+      first = [Transform.move_x(0), Transform.alpha(1)]
+      last = [Transform.move_x(32), Transform.alpha(0.5)]
+      EmergeSkia.patch_tree(r, state, scene(Animation.animate([first, last], 1000, :linear)))
+
+      read = fn ->
+        colors = strip()
+        x = Enum.find_index(colors, fn {r, g, b} -> r == 255 and g < 255 and g == b end)
+        {x, Enum.at(colors, 50), Enum.at(colors, 84)}
+      end
+
+      {mx, _, _} =
+        wait(read, fn
+          {x, {255, g, b}, blue} ->
+            x in 8..24 and g == b and abs(g - 4 * x) <= 5 and blue == {0, 0, 255}
+
+          _ ->
+            false
+        end)
+
+      wait(read, &(&1 == {32, {255, 127, 127}, {0, 0, 255}}))
+
+      IO.puts(
+        "#{api}: moving left edge x=#{mx} with matching opacity and stationary sibling; endpoint x=32"
+      )
     after
       EmergeSkia.stop(r)
     end
@@ -38,16 +64,21 @@ defmodule WaylandRotation do
         el([width(px(12)), height(px(16)), Background.color(:blue)], none())
       ])
 
-  defp await(test), do: await(test, System.monotonic_time(:millisecond) + 4000)
-
-  defp await(test, deadline) do
+  defp strip do
     {"P6\n100 1\n255\n" <> rgb, 0} = System.cmd("grim", ["-g", "0,6 100x1", "-t", "ppm", "-"])
-    x = for(<<r, g, b <- rgb>>, do: {r, g, b}) |> Enum.find_index(&(&1 == {0, 0, 255}))
+    for <<r, g, b <- rgb>>, do: {r, g, b}
+  end
+
+  defp await(test), do: wait(fn -> Enum.find_index(strip(), &(&1 == {0, 0, 255})) end, test)
+  defp wait(read, test), do: wait(read, test, System.monotonic_time(:millisecond) + 4000)
+
+  defp wait(read, test, deadline) do
+    x = read.()
 
     cond do
       test.(x) -> x
       System.monotonic_time(:millisecond) >= deadline -> raise "marker at #{inspect(x)}"
-      true -> await(test, deadline)
+      true -> wait(read, test, deadline)
     end
   end
 end

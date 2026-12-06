@@ -1,5 +1,7 @@
 # First retained animation slice: regular rotation
 
+Subsequent slice: [composed transforms and alpha](transforms.md) closes the move-loop and alpha-clamp cases below; layout scale is still open.
+
 A regular `Animation.animate/4` on an `el` with literal `width(px(...))` and `height(px(...))` can animate **one** `rotate/1` or `Transform.rotate/1`, with no nonempty interaction overrides on that owner. Children can have their own handlers and styles. Existing curves and repeat options work. Both policies keep this subset; older NIFs keep the prior explicit skip. This is not support for a Showcase page or for arbitrary animation declarations. Fixed axes avoid a changing intrinsic-dependency summary; the rest of the [roadmap](../../animation.md) remains open.
 
 The immutable block owns the original EMRG bytes. Both decoders validate every frame; one-shot export uses frame zero. Live sampling reads just the two needed rows. Per-occurrence clocks and terminal poses survive a workspace change; removing the spec restores plain attrs. One active-key list feeds `Elements::touch` and the normal classifier. The layout turn changes the occupied box; the paint turn does not. No endpoint layout, Elixir updates, hover events fabricated by the sampler or new draw commands. Admission prices pose and endpoint storage, disables plain-row visibility discounts at the turning site and checks the scaled diagonal for a layout turn. A discarded candidate can't acknowledge the final pose for its run or a newer mount.

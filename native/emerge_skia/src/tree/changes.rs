@@ -354,7 +354,7 @@ impl Layers {
             }
             if let Some((old, source)) = &change.pose_before {
                 let mut prior = source.attrs.clone();
-                old.apply(&mut prior);
+                old.apply(&mut prior, &source.raw, None);
                 check_policies |= prior.scroll_policy.len != 0 || e.attrs[k].scroll_policy.len != 0;
                 self.invalidate_attrs(e, k, &prior, &source.raw);
             }

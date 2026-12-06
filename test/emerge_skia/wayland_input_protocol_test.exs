@@ -62,6 +62,36 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
         )
       end
 
+      def render(%{kind: :paint_motion, field: {phase, _}}) do
+        start = [Transform.move_x(0), Transform.move_y(0), Transform.scale(1), Transform.alpha(0)]
+
+        goal = [
+          Transform.move_x(60),
+          Transform.move_y(4),
+          Transform.scale(-1),
+          Transform.alpha(1)
+        ]
+
+        attrs =
+          if phase == :running, do: [Animation.animate([start, goal], 300, :linear)], else: start
+
+        row([width(fill()), height(fill())], [
+          Input.button(
+            [
+              width(px(20)),
+              height(px(32)),
+              Background.color(:blue),
+              focus_on_mount(),
+              Event.on_focus(:focused),
+              Event.on_mouse_enter(:over),
+              Event.on_mouse_down(:press),
+              Event.on_mouse_move(:move) | attrs
+            ],
+            none()
+          )
+        ])
+      end
+
       def render(%{kind: :rotor}) do
         row([width(fill()), height(fill())], [
           el(
@@ -255,6 +285,22 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
       cmd(p, "key 14 0")
       assert_receive {:routed, {:edit, "a"}}, 2000
       refute_received {:routed, _}
+      stop(p)
+    end
+
+    test "wl_pointer under a still cursor sees the installed moved, mirrored button" do
+      {p, v, r} = start("slider", :paint_motion)
+      for device <- ["POINTER", "FRAME"], do: reported(p, device)
+      cmd(p, "mouse_enter 70")
+      send(v, {:field, {:running, ""}})
+      assert_receive {:routed, {:over, _}}, 2000
+      pixel(r, 70, <<0, 0, 255, 255>>)
+      refute_received {:routed, {:move, _}}
+      cmd(p, "button 1")
+      assert_receive {:routed, {:press, %{x: x, y: y}}}, 2000
+      assert_in_delta x, 10, 0.2
+      assert_in_delta y, 12, 0.2
+      cmd(p, "button 0")
       stop(p)
     end
 

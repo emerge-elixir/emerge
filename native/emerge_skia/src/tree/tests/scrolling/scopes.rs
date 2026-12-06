@@ -1,5 +1,5 @@
 use super::*;
-use crate::tree::motion::Property;
+use crate::tree::tests::motion::scalar_spec;
 
 fn shadow(x: f64, y: f64) -> Bytes {
     [52, 1]
@@ -32,22 +32,24 @@ fn a_sampled_shadowed_wrapper_does_not_repaint_or_steal_the_fixed_header() {
             node(
                 5,
                 4,
-                block(&[px(1, 40.), px(2, 40.), number(33, angle), number(35, alpha)]),
+                block(&[
+                    px(1, 40.),
+                    px(2, 40.),
+                    number(33, angle),
+                    number(35, alpha),
+                    scalar_spec(31, &[4., 16.], 48., "linear", &[0]),
+                ]),
                 &[6],
             ),
             node(6, 4, tile(40., 40., [255, 0, 0], &[shadow(0., 6.)]), &[]),
             node(7, 4, block(&[px(1, 100.), px(2, 90.)]), &[]),
         ]);
         let mut t = Tree::for_session(0);
-        Publisher::new(0).apply(&bytes, 1.).unwrap().install(&mut t);
         let start = Instant::now();
-        t.linear(
-            t.elements.ids[&5],
-            Property::OffsetX(4., 16.),
-            start,
-            Duration::from_millis(48),
-            false,
-        );
+        Publisher::new(0)
+            .apply(&bytes, 1.)
+            .unwrap()
+            .install_at(&mut t, start);
         let paint = |c: [u8; 3]| {
             if alpha == 1. {
                 [c[0], c[1], c[2], 255]

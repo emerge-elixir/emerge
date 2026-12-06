@@ -1,21 +1,31 @@
 use super::*;
 use crate::tree::motion::Property;
 use std::time::{Duration, Instant};
-fn tree() -> Tree {
+mod transforms;
+fn tree(start: Instant, extra: &[Bytes]) -> Tree {
     let mut t = Tree::for_session(0);
-    let a = block(&[px(1, 8.), px(2, 8.), color([255, 0, 0]), vec![40, 1]]);
+    let a = block(
+        &[
+            &[px(1, 8.), px(2, 8.), color([255, 0, 0]), vec![40, 1]][..],
+            extra,
+        ]
+        .concat(),
+    );
     let wire = upload(&[
         node(1, 1, block(&[px(1, 96.), px(2, 12.)]), &[2]),
         node(2, 4, a, &[]),
     ]);
-    Publisher::new(0).apply(&wire, 1.).unwrap().install(&mut t);
+    Publisher::new(0)
+        .apply(&wire, 1.)
+        .unwrap()
+        .install_at(&mut t, start);
     t.refresh(96., 12., 1.).unwrap();
     t
 }
 #[test]
 fn absolute_samples_move_pixels_and_hits_together_without_an_authored_revision() {
-    let mut t = tree();
     let start = Instant::now();
+    let mut t = tree(start, &[scalar_spec(31, &[0., 48.], 48., "linear", &[0])]);
     let key = t.elements.ids[&2];
     let version = t
         .elements
@@ -26,13 +36,6 @@ fn absolute_samples_move_pixels_and_hits_together_without_an_authored_revision()
         .get(key)
         .unwrap()
         .clone();
-    t.linear(
-        key,
-        Property::OffsetX(0., 48.),
-        start,
-        Duration::from_millis(48),
-        false,
-    );
     let installed = t.seal().unwrap();
     for ms in [16, 16, 48] {
         t.sample_motion(start + Duration::from_millis(ms));
@@ -72,7 +75,7 @@ fn absolute_samples_move_pixels_and_hits_together_without_an_authored_revision()
 #[test]
 fn an_unsampled_frame_cannot_acknowledge_either_endpoint() {
     let start = Instant::now();
-    let mut t = tree();
+    let mut t = tree(start, &[]);
     let key = t.elements.ids[&2];
     t.linear(key, Property::Width(12., 32.), start, Duration::ZERO, true);
     t.motion_endpoints().observe(start); // An authored frame, before the first sample.
@@ -101,7 +104,7 @@ fn first_pose_anchors_only_at_progress_and_width_not_background_reads_measure() 
             false,
         ),
     ] {
-        let mut t = tree();
+        let mut t = tree(start, &[]);
         let key = t.elements.ids[&2];
         t.linear(key, property, start, Duration::from_millis(24), true);
         t.sample_motion(start);
@@ -121,13 +124,26 @@ fn first_pose_anchors_only_at_progress_and_width_not_background_reads_measure() 
     }
 }
 
-fn rotation_spec(tag: u8, degrees: &[f64], ms: f64, curve: &str, repeat: &[u8]) -> Bytes {
-    let body: Bytes = (degrees.len() as u16)
+pub(super) fn scalar_spec(tag: u8, degrees: &[f64], ms: f64, curve: &str, repeat: &[u8]) -> Bytes {
+    keyframes(
+        &degrees
+            .iter()
+            .map(|&d| block(&[number(tag, d)]))
+            .collect::<Vec<_>>(),
+        ms,
+        curve,
+        repeat,
+    )
+}
+pub(super) fn keyframes(rows: &[Bytes], ms: f64, curve: &str, repeat: &[u8]) -> Bytes {
+    let body: Bytes = (rows.len() as u16)
         .to_be_bytes()
         .into_iter()
-        .chain(degrees.iter().flat_map(|&d| {
-            let frame = block(&[number(tag, d)]);
-            (frame.len() as u32).to_be_bytes().into_iter().chain(frame)
+        .chain(rows.iter().flat_map(|frame| {
+            (frame.len() as u32)
+                .to_be_bytes()
+                .into_iter()
+                .chain(frame.iter().copied())
         }))
         .chain(ms.to_be_bytes())
         .chain((curve.len() as u16).to_be_bytes())
@@ -166,7 +182,7 @@ fn rotating_child_matches_direct_edit_in_pixels_peer_slot_and_local_hits() {
     for tag in [33, 79] {
         let mut t = Tree::for_session(0);
         let mut p = Publisher::new(0);
-        let spec = rotation_spec(tag, &[0., 90.], 100., "linear", &[0]);
+        let spec = scalar_spec(tag, &[0., 90.], 100., "linear", &[0]);
         p.apply(&rotation_row(spec.clone()), 1.)
             .unwrap()
             .install_at(&mut t, start);
@@ -271,7 +287,7 @@ fn regular_turn_frames_follow_segment_curves_cycles_and_terminal_phase() {
         ("ease_in_out", 0.0625),
     ] {
         run(
-            rotation_spec(33, &[-12., 12., -28.], 800., name, &[0]),
+            scalar_spec(33, &[-12., 12., -28.], 800., name, &[0]),
             &[
                 (0, -12., true),
                 (100, -12. + 24. * u, true),
@@ -281,7 +297,7 @@ fn regular_turn_frames_follow_segment_curves_cycles_and_terminal_phase() {
             ],
         );
     }
-    let spec = |repeat: &[u8]| rotation_spec(33, &[0., 30., 60., 90.], 900., "linear", repeat);
+    let spec = |repeat: &[u8]| scalar_spec(33, &[0., 30., 60., 90.], 900., "linear", repeat);
     run(
         spec(&[0]),
         &[
@@ -304,7 +320,7 @@ fn regular_turn_frames_follow_segment_curves_cycles_and_terminal_phase() {
 
 #[test]
 fn refused_turn_edits_leave_the_accepted_run_and_one_shot_pose_alone() {
-    let spec = rotation_spec(79, &[0., 90.], 100., "linear", &[0]);
+    let spec = scalar_spec(79, &[0., 90.], 100., "linear", &[0]);
     let wire = rotation_row(spec.clone());
     let start = Instant::now();
     let mut t = Tree::for_session(0);
@@ -314,7 +330,7 @@ fn refused_turn_edits_leave_the_accepted_run_and_one_shot_pose_alone() {
     detached.upload(&wire).unwrap();
     let accepted = detached.encode();
     let bad = |angles: &[f64], ms, curve, repeat: &[u8]| {
-        rotor(rotation_spec(79, angles, ms, curve, repeat))
+        rotor(scalar_spec(79, angles, ms, curve, repeat))
     };
     let mut truncated = spec.clone();
     truncated.pop();
@@ -376,7 +392,7 @@ fn five_rotation_scenes_keep_their_own_hit_geometry_through_blocked_completion_a
     let mut t = Tree::for_session(0);
     let mut p = Publisher::new(0);
     let start = Instant::now();
-    let wire = rotation_row(rotation_spec(79, &[0., 90.], 100., "linear", &[0]));
+    let wire = rotation_row(scalar_spec(79, &[0., 90.], 100., "linear", &[0]));
     p.apply(&wire, 1.).unwrap().install_at(&mut t, start);
     let hit = |s: &paint::Scene| {
         s.hits
@@ -425,10 +441,7 @@ fn sharing_a_turn_definition_does_not_share_the_mount_clock_on_workspace_growth(
     use super::attribute_table::{record, table};
     let defs = [
         (1, block(&[])),
-        (
-            4,
-            rotor(rotation_spec(79, &[0., 90.], 100., "linear", &[0])),
-        ),
+        (4, rotor(scalar_spec(79, &[0., 90.], 100., "linear", &[0]))),
     ];
     let wire = |target, kids: &[u64]| {
         table(

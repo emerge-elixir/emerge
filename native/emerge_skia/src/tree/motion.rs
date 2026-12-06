@@ -5,7 +5,7 @@ use std::{
     sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
-use wire::turn::Turn;
+use wire::regular::Spec;
 
 type Point = Arc<OnceLock<Instant>>;
 #[derive(Clone, Default)]
@@ -19,9 +19,7 @@ impl Endpoints {
 }
 #[derive(Clone, Copy)]
 pub(super) enum Property {
-    Turn(Turn),
-    #[cfg(test)]
-    OffsetX(f64, f64),
+    Regular(Spec),
     #[cfg(test)]
     Width(f64, f64),
     #[cfg(test)]
@@ -29,28 +27,32 @@ pub(super) enum Property {
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Sample {
-    Base,
-    Layout(f32),
-    Paint(f32),
+    Phase(f64),
     #[cfg(test)]
-    OffsetX(f32),
+    Base,
     #[cfg(test)]
     Width(f32),
     #[cfg(test)]
     Background(u32),
 }
 impl Sample {
-    pub fn apply(self, a: &mut Attrs) {
+    pub fn apply(self, a: &mut Attrs, raw: &[u8], cached: Option<Spec>) -> bool {
         match self {
-            Self::Base => (),
-            Self::Layout(d) => (a.pose.degrees, a.rotation) = Rotation::degrees(d.into()),
-            Self::Paint(d) => a.pose.degrees = d,
+            Self::Phase(pos) => cached
+                .unwrap_or_else(|| Spec::from_attrs(a, raw))
+                .apply(raw, pos, a),
             #[cfg(test)]
-            Self::OffsetX(x) => a.offset[0] = x.into(),
+            Self::Base => false,
             #[cfg(test)]
-            Self::Width(x) => a.sizing.width = Length::Px(x.into()),
+            Self::Width(x) => {
+                a.sizing.width = Length::Px(x.into());
+                true
+            }
             #[cfg(test)]
-            Self::Background(c) => a.background = Some(c),
+            Self::Background(c) => {
+                a.background = Some(c);
+                true
+            }
         }
     }
 }
@@ -66,6 +68,15 @@ struct Track {
     current: Sample,
     terminal: bool,
     slot: Option<usize>,
+}
+impl Property {
+    fn spec(self) -> Option<Spec> {
+        match self {
+            Self::Regular(spec) => Some(spec),
+            #[cfg(test)]
+            _ => None,
+        }
+    }
 }
 impl Track {
     fn remember(&self, change: &mut changes::Change) {
@@ -89,7 +100,10 @@ impl Track {
             },
         );
         match self.property {
-            Property::Turn(turn) => turn.sample(&self.source.raw, elapsed),
+            Property::Regular(spec) => {
+                let (pos, done) = spec.position(elapsed);
+                (Sample::Phase(pos), done)
+            }
             #[cfg(test)]
             _ => {
                 let u = if self.first.as_ref().is_some_and(|p| p.get().is_none()) {
@@ -101,14 +115,13 @@ impl Track {
                 };
                 let lerp = |x, y| x + (y - x) * u;
                 let sample = match self.property {
-                    Property::OffsetX(x, y) => Sample::OffsetX(lerp(x, y) as f32),
                     Property::Width(x, y) => Sample::Width(lerp(x, y) as f32),
                     Property::Background(x, y) => {
                         Sample::Background(u32::from_be_bytes(std::array::from_fn(|i| {
                             lerp(f64::from(x[i]), f64::from(y[i])).round() as u8
                         })))
                     }
-                    Property::Turn(_) => unreachable!(),
+                    Property::Regular(_) => unreachable!(),
                 };
                 (sample, u == 1.)
             }
@@ -174,7 +187,7 @@ impl Motion {
         for (k, t) in old
             .tracks
             .drain()
-            .filter(|(k, _)| v.get(*k).is_some_and(|r| r.block.attrs.turn_at != 0))
+            .filter(|(k, _)| v.get(*k).is_some_and(|r| r.block.attrs.animation_at != 0))
         {
             let running = t.slot.is_some();
             self.insert(k, t, running);
@@ -193,22 +206,22 @@ impl Motion {
         change: &mut changes::Change,
         at: Instant,
     ) {
-        if source.attrs.turn_at == 0 {
+        if source.attrs.animation_at == 0 {
             return;
         }
-        let turn = Turn::from_block(source);
+        let spec = Spec::from_attrs(&source.attrs, &source.raw);
         if let Some(t) = self.tracks.get_mut(&k) {
             if Arc::ptr_eq(&t.source, source) {
                 return;
             }
             t.remember(change);
-            #[allow(irrefutable_let_patterns)]
-            if let Property::Turn(old) = t.property
-                && old.same(&t.source.raw, turn, &source.raw)
+            if t.property
+                .spec()
+                .is_some_and(|old| old.same(&t.source.raw, spec, &source.raw))
             {
                 t.pose.clone_from(&source.attrs);
-                t.current.apply(&mut t.pose);
-                t.property = Property::Turn(turn);
+                t.current.apply(&mut t.pose, &source.raw, Some(spec));
+                t.property = Property::Regular(spec);
                 t.source = source.clone();
                 return;
             }
@@ -219,13 +232,13 @@ impl Motion {
             Track {
                 source: source.clone(),
                 pose: source.attrs.clone(),
-                property: Property::Turn(turn),
+                property: Property::Regular(spec),
                 start: at,
                 #[cfg(test)]
                 duration: Duration::ZERO,
                 first: None,
                 end: Default::default(),
-                current: turn.sample(&source.raw, Duration::ZERO).0,
+                current: Sample::Phase(0.),
                 terminal: false,
                 slot: None,
             },
@@ -252,11 +265,15 @@ impl Tree {
             let (v, done) = t.value(at);
             t.terminal = done;
             if t.current != v {
-                t.remember(&mut e.slots[k].change);
-                v.apply(&mut t.pose);
+                let dirty = v.apply(&mut t.pose, &t.source.raw, t.property.spec());
+                if dirty {
+                    t.remember(&mut e.slots[k].change);
+                }
                 t.current = v;
-                e.touch(k);
-                changed = true;
+                if dirty {
+                    e.touch(k);
+                    changed = true;
+                }
             }
         }
         changed
@@ -268,11 +285,14 @@ impl Tree {
             .iter()
             .filter_map(|k| {
                 let t = &m.tracks[k];
-                t.first
-                    .as_ref()
-                    .filter(|p| t.current != Sample::Base && p.get().is_none())
-                    .or_else(|| (t.terminal && t.end.get().is_none()).then_some(&t.end))
-                    .cloned()
+                #[cfg(test)]
+                if let Some(first) = &t.first
+                    && t.current != Sample::Base
+                    && first.get().is_none()
+                {
+                    return Some(first.clone());
+                }
+                (t.terminal && t.end.get().is_none()).then(|| t.end.clone())
             })
             .collect();
         Endpoints((!points.is_empty()).then(|| points.into()))

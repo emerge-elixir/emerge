@@ -1,6 +1,6 @@
 # Retained animation: interpolate layout allocations, not screenshots
 
-**Partially implemented.** The first [regular rotation slice](checkpoints/animation/rotation.md) runs on the retained tree. The remaining fields, symbolic lengths and transient lifecycle below are still planned. Match the observable behavior of `main@1807828` on binary headless and retained Wayland; match deterministic one-shot pixels/PNG separately. Keep the four Elixir helpers and EMRG v10/v11. No per-frame Elixir patches, demo edits, renderer-wide mutable registry, new easing API or backend port. The default implementation is an ordinary native attribute update. Only sizing transitions that need resolved allocations get special layout handling.
+**Partially implemented.** [Regular rotation](checkpoints/animation/rotation.md) and [composed paint transforms](checkpoints/animation/transforms.md) run on the retained tree. The remaining fields, symbolic lengths and transient lifecycle below are still planned. Match the observable behavior of `main@1807828` on binary headless and retained Wayland; match deterministic one-shot pixels/PNG separately. Keep the four Elixir helpers and EMRG v10/v11. No per-frame Elixir patches, demo edits, renderer-wide mutable registry, new easing API or backend port. The default implementation is an ordinary native attribute update. Only sizing transitions that need resolved allocations get special layout handling.
 
 ## What the reference does
 
