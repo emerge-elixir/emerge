@@ -22,6 +22,7 @@ static Res *surface, *xdg, *top, *keyboard, *ime, *frame, *buffer, *device,
     *source, *pointer, *touch;
 static int slider_mode, configured, entered, pasting = -1;
 static uint32_t serial, saved;
+static int save_before_text;
 static void destroy(Client *c, Res *r) { wl_resource_destroy(r); }
 static void string(Client *c, Res *r, const char *s) {}
 static void number(Client *c, Res *r, uint32_t n) {}
@@ -143,6 +144,10 @@ static void bind_seat(Client *c, void *data, uint32_t v, uint32_t id) {
 static void enable(Client *c, Res *r) { puts("ENABLE"); }
 static void disable(Client *c, Res *r) { puts("DISABLE"); }
 static void surround(Client *c, Res *r, const char *s, int a, int b) {
+  if (save_before_text) {
+    saved = serial;
+    save_before_text = 0;
+  }
   printf("TEXT %d %d %s\n", a, b, s);
 }
 static void rect(Client *c, Res *r, int x, int y, int w, int h) {
@@ -266,6 +271,8 @@ static int command(int fd, uint32_t flags, void *p) {
     zwp_text_input_v3_send_commit_string(ime, line + 7);
   else if (sscanf(line, "del %u %u", &b, &a) == 2)
     zwp_text_input_v3_send_delete_surrounding_text(ime, b, a);
+  else if (!strcmp(line, "save_before_text"))
+    save_before_text = 1;
   else if (!strcmp(line, "save"))
     saved = serial;
   else if (!strcmp(line, "old"))

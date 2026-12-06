@@ -212,9 +212,12 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
       reported(p, "TEXT 4 4 new!")
       # Serial at the key press distinguishes its duplicate from the next
       # independent IM commit. Plain keys also work if no IM handles them.
-      cmd(p, "save")
+      # A caret-only rectangle commit may still be in flight. Use the actual
+      # serial preceding the key's new surrounding text, not the last one read here.
+      cmd(p, "save_before_text")
       cmd(p, "key 30 0")
       assert_receive {:routed, {:edited, "new!a"}}, 1000
+      reported(p, "TEXT 5 5 new!a")
       cmd(p, "commit a")
       cmd(p, "old")
       cmd(p, "commit 猫")
