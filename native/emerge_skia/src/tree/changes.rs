@@ -556,7 +556,9 @@ impl Layers {
         {
             self.enqueue(Pass::PaintContext, k, e)
         }
-        let paint_changed = old.clip_nearby != next.clip_nearby
+        let paint_changed = old.animated_ink == AnimatedInk::Material
+            || next.animated_ink == AnimatedInk::Material
+            || old.clip_nearby != next.clip_nearby
             || old.has_art() != next.has_art()
             || old.image_fit != next.image_fit
             || old.opacity != next.opacity

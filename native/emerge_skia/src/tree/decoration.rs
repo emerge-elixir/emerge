@@ -1,6 +1,8 @@
 //! Fixed fields and borrowed ranges into one validated attribute block. A
 //! prepared drawing copies variable inputs once per contributing owner.
 use super::*;
+// Bound replay scratch for animated gradients. Static gradients can still spill.
+pub(super) const INLINE_STOPS: usize = 256;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Bytes {
     pub start: u32,
@@ -76,7 +78,7 @@ impl Attrs {
         self.has_rules() || self.states.rules
     }
     pub fn priced_group(&self) -> bool {
-        self.animated_alpha || self.opacity.is_some() || self.states.group
+        self.animated_ink == AnimatedInk::Alpha || self.opacity.is_some() || self.states.group
     }
     pub fn priced_pose(&self) -> bool {
         self.pose_declared || self.states.pose

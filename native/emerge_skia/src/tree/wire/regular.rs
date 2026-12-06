@@ -1,6 +1,8 @@
-//! Regular numeric keyframes share one clock. Equal field sets give rows a
+//! Regular keyframes share one clock. Equal field sets give rows a
 //! fixed wire stride; field *order* is not part of the declaration contract.
 use super::*;
+mod material;
+pub(in crate::tree) use material::{Blend, Kind as Material};
 use std::time::{Duration, Instant};
 
 const LAYOUT_TURN: u8 = 79;
@@ -20,6 +22,7 @@ fn index(tag: u8) -> Result<usize> {
 pub(in crate::tree) struct Spec {
     bytes: decoration::Bytes,
     frames: u16,
+    pub(in crate::tree) material: Option<Material>,
     stride: usize,
     curve: Curve,
     ms: f64,
@@ -37,6 +40,7 @@ pub(super) struct Reach {
     fields: u8,
     max_offset: f64,
     pub(super) max_px: [f64; 2],
+    pub(super) shadow_extent: f64,
 }
 impl Reach {
     pub fn has(&self, tag: u8) -> bool {
@@ -50,8 +54,22 @@ impl Spec {
     pub(super) fn decode(raw: &[u8], data: &[u8]) -> Result<(Self, Reach)> {
         let mut r = Reader(data);
         let mut reach = Reach::default();
+        let mut schema = None;
         for _ in 0..r.count()? {
-            let mut k = Reader(r.block()?);
+            let row = r.block()?;
+            if let Some(kind) = Material::of(row) {
+                let (n, format, extent) = kind.check(&row[3..])?;
+                let signature = (kind, n, format);
+                if reach.fields != 0 || schema.replace(signature).is_some_and(|s| s != signature) {
+                    return Err("inconsistent material keyframes".into());
+                }
+                reach.shadow_extent = reach.shadow_extent.max(extent);
+                continue;
+            }
+            if schema.is_some() {
+                return Err("inconsistent material keyframes".into());
+            }
+            let mut k = Reader(row);
             let mut fields = 0;
             let n = k.count()?;
             if !(1..=FIELDS).contains(&n) {
@@ -113,7 +131,9 @@ impl Spec {
         if frames < 2 {
             return Err("animation needs at least two keyframes".into());
         }
-        let stride = 4 + r.block()?.len();
+        let row = r.block()?;
+        let material = Material::of(row);
+        let stride = 4 + row.len();
         r.take((usize::from(frames) - 1) * stride)?;
         let ms = r.number()?;
         let curve = match r.string()? {
@@ -135,6 +155,7 @@ impl Spec {
         Ok(Self {
             bytes: decoration::Bytes::of(raw, data),
             frames,
+            material,
             stride,
             curve,
             ms,
@@ -145,6 +166,9 @@ impl Spec {
         let (a, b) = (self.bytes.get(raw), other.bytes.get(next));
         if a == b {
             return true;
+        }
+        if self.material.is_some() || other.material.is_some() {
+            return false;
         }
         if self.frames != other.frames || self.stride != other.stride {
             return false;
@@ -184,7 +208,7 @@ impl Spec {
             Some((tag, f64::from_be_bytes(bytes.try_into().unwrap())))
         })
     }
-    pub fn apply(self, raw: &[u8], pos: f64, a: &mut Attrs) -> bool {
+    fn segment(self, pos: f64) -> (usize, f64) {
         let i = (pos as usize).min(usize::from(self.frames) - 2);
         let t = pos - i as f64;
         let u = match self.curve {
@@ -194,6 +218,31 @@ impl Spec {
             Curve::InOut if t < 0.5 => 4. * t * t * t,
             Curve::InOut => 1. - (-2. * t + 2.).powi(3) / 2.,
         };
+        (i, u)
+    }
+    fn payload(self, raw: &[u8], i: usize) -> &[u8] {
+        let row = self.bytes.start as usize + 2 + i * self.stride;
+        &raw[row + 7..row + self.stride]
+    }
+    pub(super) fn material_span(self, raw: &[u8]) -> decoration::Bytes {
+        decoration::Bytes::of(raw, self.payload(raw, 0))
+    }
+    pub fn blend(self, raw: &[u8], pos: f64) -> Option<Blend<'_>> {
+        let kind = self.material?;
+        let (i, u) = self.segment(pos);
+        Some(Blend {
+            kind,
+            from: self.payload(raw, i),
+            to: self.payload(raw, i + 1),
+            u,
+        })
+    }
+    pub fn apply(self, raw: &[u8], pos: f64, a: &mut Attrs) -> bool {
+        // Material values are copied at the sampled phase directly into the scene.
+        if self.material.is_some() {
+            return true;
+        }
+        let (i, u) = self.segment(pos);
         let mut start = [0.; FIELDS];
         for (tag, x) in self.fields(raw, i) {
             start[index(tag).unwrap()] = x;

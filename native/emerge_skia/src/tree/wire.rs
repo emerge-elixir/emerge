@@ -463,8 +463,27 @@ fn decode_funded(
         return Err("on_drag conflicts with activation or swipe".into());
     }
     if let Some((spec, reach)) = regular {
-        if shape != Shape::El || states.any() {
-            return Err("regular animation requires an El without interaction overrides".into());
+        let owner_ok = match spec.material {
+            Some(regular::Material::Svg) => shape == Shape::Image && a.svg_expected,
+            _ => shape == Shape::El,
+        };
+        if states.any() || !owner_ok {
+            return Err("unsupported regular animation owner or interaction overrides".into());
+        }
+        if let Some(kind) = spec.material {
+            a.animated_ink = AnimatedInk::Material;
+            let span = spec.material_span(raw);
+            match kind {
+                regular::Material::Svg => {
+                    a.svg_color = None;
+                    a.svg_gradient = span;
+                }
+                regular::Material::Shadows => {
+                    a.decor.shadows = span;
+                    a.decor.max_shadow = reach.shadow_extent;
+                    largest_px[0] = largest_px[0].max(reach.shadow_extent * 4.);
+                }
+            }
         }
         let size_track = reach.has(1) || reach.has(2);
         if size_track && a.scroll.port() {
@@ -483,7 +502,9 @@ fn decode_funded(
         }
         paint_angle |= reach.has(33);
         paint_scale |= reach.has(34);
-        a.animated_alpha = reach.has(35);
+        if reach.has(35) {
+            a.animated_ink = AnimatedInk::Alpha;
+        }
         largest_px[0] = a
             .offset
             .into_iter()

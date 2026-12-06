@@ -672,6 +672,10 @@ fn renderer_assets_nif(
     job
 }
 #[rustler::nif]
+fn regular_materials_nif() -> bool {
+    true
+}
+#[rustler::nif]
 fn regular_pixel_sizes_nif() -> bool {
     true
 }

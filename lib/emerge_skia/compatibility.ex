@@ -234,10 +234,25 @@ defmodule EmergeSkia.Compatibility do
 
   defp regular_scope do
     cond do
+      Native.regular_materials?() -> :materials
       Native.regular_pixel_sizes?() -> :pixels
       Native.regular_transforms?() -> :transforms
       Native.regular_turns?() -> :turns
       true -> :none
+    end
+  end
+
+  defp regular?(kind, attrs, %{keyframes: [first | _] = rows}, :materials) do
+    case {kind, Map.keys(first)} do
+      {:image, [:svg_color]} ->
+        attrs[:svg_expected] == true and no_overrides?(attrs) and
+          uniform_colors?(rows, :svg_color)
+
+      {:el, [:box_shadow]} ->
+        no_overrides?(attrs) and uniform_colors?(rows, :box_shadow)
+
+      _ ->
+        regular?(kind, attrs, %{keyframes: rows}, :pixels)
     end
   end
 
@@ -261,11 +276,42 @@ defmodule EmergeSkia.Compatibility do
             pixel_rows?(sizes, mode, attrs, rows)
       end
 
-    supported? and
-      Enum.all?(@states, fn key -> Map.get(attrs, key, %{}) == %{} end)
+    supported? and no_overrides?(attrs)
   end
 
   defp regular?(_, _, _, _), do: false
+
+  # The native sampler addresses equal-size rows directly. Do not retain a
+  # partial track when the wire format or stop count changes between rows.
+  defp uniform_colors?(rows, key) do
+    [first | _] = rows
+
+    colors = fn row ->
+      case row[key] do
+        {:color_gradient, stops, _} when key == :svg_color and length(stops) <= 256 -> stops
+        shadows when key == :box_shadow -> Enum.map(shadows, & &1.color)
+        _ -> :unsupported
+      end
+    end
+
+    case colors.(first) do
+      [{format, _} | _] when format in [:color_rgba, :color_rgb] ->
+        Enum.all?(rows, fn row ->
+          case colors.(row) do
+            values when is_list(values) -> Enum.all?(values, &match?({^format, _}, &1))
+            _ -> false
+          end
+        end)
+
+      [] when key == :box_shadow ->
+        Enum.all?(rows, &(&1[key] == []))
+
+      _ ->
+        false
+    end
+  end
+
+  defp no_overrides?(attrs), do: Enum.all?(@states, fn key -> Map.get(attrs, key, %{}) == %{} end)
 
   defp pixel_rows?([], _, _, _), do: true
 

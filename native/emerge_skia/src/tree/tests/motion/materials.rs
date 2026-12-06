@@ -1,0 +1,415 @@
+use super::*;
+
+pub(in crate::tree::tests) fn shadow(x: f64, y: f64, rgba: [u8; 4]) -> Bytes {
+    [52, 1]
+        .into_iter()
+        .chain([x, y, 12., 2.].into_iter().flat_map(f64::to_be_bytes))
+        .chain([1])
+        .chain(rgba)
+        .chain([0])
+        .collect()
+}
+pub(in crate::tree::tests) fn gradient(colors: &[[u8; 4]], angle: f64) -> Bytes {
+    [63, 3]
+        .into_iter()
+        .chain((colors.len() as u32).to_be_bytes())
+        .chain(colors.iter().flat_map(|c| [1, c[0], c[1], c[2], c[3]]))
+        .chain(angle.to_be_bytes())
+        .collect()
+}
+fn spec(rows: &[Bytes], ms: f64, repeat: &[u8]) -> Bytes {
+    keyframes(
+        &rows
+            .iter()
+            .map(|f| block(std::slice::from_ref(f)))
+            .collect::<Vec<_>>(),
+        ms,
+        "linear",
+        repeat,
+    )
+}
+fn frame(t: &mut Tree, at: Instant, w: f32, h: f32) -> paint::Scene {
+    t.sample_motion(at);
+    t.refresh(w, h, 1.).unwrap();
+    t.seal().unwrap()
+}
+
+#[test]
+fn a_shadow_loop_matches_ordinary_edits_without_layout_or_moving_the_hit() {
+    for alpha_range in [0., 80.] {
+        let color_at = |u: f64| [15, 23, 42, (96. + alpha_range * u).round() as u8];
+        let field = |u| shadow(12. * u, -12. + 12. * u, color_at(u));
+        let doc = |f| {
+            upload(&[node(
+                1,
+                4,
+                block(&[px(1, 120.), px(2, 64.), vec![40, 1], color([96, 43, 12]), f]),
+                &[],
+            )])
+        };
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut t = Tree::for_session(0);
+        Publisher::new(0)
+            .apply(&doc(spec(&[field(0.), field(1.)], 100., &[1])), 1.)
+            .unwrap()
+            .install_at(&mut t, start);
+        let pins = [0, 25, 50, 75, 100].map(|ms| {
+            let s = frame(&mut t, at(ms), 800., 600.);
+            if ms > 0 {
+                assert!(t.motion_active());
+                assert_eq!(
+                    t.layers.frames[t.elements.ids[&1]],
+                    Rect {
+                        x: 0.,
+                        y: 0.,
+                        width: 120.,
+                        height: 64.
+                    }
+                );
+                assert!(
+                    !t.layers
+                        .trace
+                        .iter()
+                        .any(|(pass, _, _)| matches!(pass, Measure | Flow | Place | Reflow))
+                );
+            }
+            let mut d = Tree::default();
+            d.upload(&doc(field((ms % 100) as f64 / 100.))).unwrap();
+            d.refresh(800., 600., 1.).unwrap();
+            (s, d.seal().unwrap().rasterize().unwrap())
+        });
+        assert!(pins[0].1 != pins[1].1);
+        for (s, expected) in pins {
+            assert!(s.rasterize().unwrap() == expected);
+            assert!(s.hits.target_at(s.viewport, 122., 40.).is_none());
+        }
+    }
+}
+
+#[test]
+fn dense_nearby_tint_is_periodic_after_days_and_never_reappears_after_removal() {
+    use super::super::{images::image_loader, nearby::mounted};
+    const PERIOD: u64 = 18_000;
+    let rows = (-1..=1)
+        .flat_map(|sign| {
+            (0..=180).map(move |position| {
+                let stops = (0..=180)
+                    .map(|stop| {
+                        [
+                            255,
+                            255,
+                            255,
+                            match position - stop - 1 {
+                                -2 | 0 => 230,
+                                -1 => 255,
+                                1 => 179,
+                                2 => 128,
+                                3 => 77,
+                                4 => 51,
+                                5 => 26,
+                                _ => 0,
+                            },
+                        ]
+                    })
+                    .collect::<Vec<_>>();
+                gradient(
+                    &stops,
+                    60. * sign as f64 * (1. - position as f64 / 120.).max(0.),
+                )
+            })
+        })
+        .collect::<Vec<_>>();
+    let xml=br##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32"><path d="M0 0H64L32 32Z" fill="#804020"/></svg>"##;
+    let id = crate::raster_assets::digest(xml);
+    let src = |define| {
+        if define {
+            [&[53, 3][..], &id, &(xml.len() as u32).to_be_bytes(), xml].concat()
+        } else {
+            [&[53, 4][..], &id].concat()
+        }
+    };
+    let root = |children: &[u64]| {
+        node(
+            1,
+            3,
+            block(&[vec![1, 0], vec![2, 0], color([0, 0, 0])]),
+            children,
+        )
+    };
+    let marker = node(
+        5,
+        4,
+        block(&[
+            px(1, 8.),
+            px(2, 8.),
+            color([0, 0, 255]),
+            scalar_spec(31, &[0., 40., 0.], PERIOD as f64, "linear", &[1]),
+        ]),
+        &[],
+    );
+    let wire = upload(&[
+        root(&[2, 5]),
+        mounted(
+            node(2, 4, block(&[px(1, 64.), px(2, 32.)]), &[3]),
+            &[(6, 4)],
+        ),
+        node(3, 9, block(&[src(true), px(1, 64.), px(2, 32.)]), &[]),
+        node(
+            4,
+            9,
+            block(&[
+                src(false),
+                vec![64, 1],
+                px(1, 64.),
+                px(2, 32.),
+                spec(&rows, PERIOD as f64, &[1]),
+            ]),
+            &[],
+        ),
+        marker.clone(),
+    ]);
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    p.apply(&wire, 1.).unwrap().install_at(&mut t, start);
+    let mut l = image_loader(true, 0);
+    while let Some((ticket, request)) = t.next_image() {
+        assert!(l.fulfill(request, |s| t.complete_image(&ticket, s)));
+    }
+    let offsets = [0, 16, 1000, 3000, 6000, 12000, PERIOD - 1];
+    let pixels = |t: &mut Tree, ms| frame(t, at(ms), 64., 64.).rasterize().unwrap();
+    let expected = offsets.map(|ms| pixels(&mut t, ms));
+    // The top half contains the title only, not the other moving box.
+    assert!(
+        expected
+            .windows(2)
+            .any(|p| p[0][..64 * 32 * 4] != p[1][..64 * 32 * 4])
+    );
+    for hours in [12, 24, 72] {
+        for (ms, bytes) in offsets.iter().zip(&expected) {
+            assert!(pixels(&mut t, hours * 3600000 + ms) == *bytes);
+        }
+    }
+    let end = 72 * 3600000 + PERIOD;
+    p.apply(&order(1, 3, &[5]), 1.)
+        .unwrap()
+        .install_at(&mut t, at(end));
+    let mut clean = Tree::for_session(0);
+    Publisher::new(0)
+        .apply(&upload(&[root(&[5]), marker]), 1.)
+        .unwrap()
+        .install_at(&mut clean, at(end));
+    for ms in (0..2 * PERIOD).step_by(300) {
+        assert!(pixels(&mut t, end + ms) == pixels(&mut clean, end + ms));
+    }
+}
+
+#[test]
+fn scrolling_a_shadow_loop_keeps_the_scroll_and_shadow_on_the_same_frame() {
+    use super::super::scrolling::set_input;
+    let field = |u| shadow(12. * u, 12. * u - 12., [15, 23, 42, 96]);
+    let doc = |f| {
+        upload(&[
+            node(1, 4, block(&[px(1, 100.), px(2, 64.), vec![7, 1], f]), &[2]),
+            node(
+                2,
+                4,
+                block(&[px(1, 80.), px(2, 200.), color([90, 30, 10]), vec![40, 1]]),
+                &[],
+            ),
+        ])
+    };
+    let now = Instant::now();
+    let mut t = Tree::for_session(0);
+    Publisher::new(0)
+        .apply(&doc(spec(&[field(0.), field(1.)], 100., &[1])), 1.)
+        .unwrap()
+        .install_at(&mut t, now);
+    let mut d = Tree::for_session(0);
+    Publisher::new(0)
+        .apply(&doc(field(0.25)), 1.)
+        .unwrap()
+        .install_at(&mut d, now);
+    for t in [&mut t, &mut d] {
+        t.refresh(800., 600., 1.).unwrap();
+        assert_eq!(t.layers.scroll.view(t.elements.ids[&1]).range[1], 136.);
+        assert!(set_input(t, 1, [0., 24. / 136.], 1, None));
+    }
+    let got = frame(&mut t, now + Duration::from_millis(25), 800., 600.);
+    assert!(t.motion_active());
+    assert!(
+        !t.layers
+            .trace
+            .iter()
+            .any(|(pass, _, _)| matches!(pass, Measure | Flow | Place | Reflow))
+    );
+    assert_eq!(t.layers.scroll.view(t.elements.ids[&1]).offset()[1], 24.);
+    assert!(got.rasterize().unwrap() == frame(&mut d, now, 800., 600.).rasterize().unwrap());
+}
+
+#[test]
+fn malformed_material_rows_cannot_replace_the_accepted_scene_or_clock() {
+    use super::super::attribute_table::{record, table};
+    let good = shadow(1., 2., [0, 0, 0, 96]);
+    let s = |fields: &[Bytes]| {
+        block(&[
+            px(1, 16.),
+            px(2, 16.),
+            color([90, 30, 10]),
+            spec(fields, 100., &[1]),
+        ])
+    };
+    let ok = s(&[good.clone(), shadow(21., 2., [0, 0, 0, 96])]);
+    let doc = |attrs: Bytes| upload(&[node(1, 4, attrs, &[])]);
+    let now = Instant::now();
+    let mut t = Tree::for_session(0);
+    let mut p = Publisher::new(0);
+    p.apply(&doc(ok.clone()), 4.)
+        .unwrap()
+        .install_at(&mut t, now);
+    let mut d = Tree::default();
+    d.upload_scaled(&doc(ok), 4.).unwrap();
+    let saved = d.encode();
+    let pin = frame(&mut t, now, 128., 128.);
+    let old = pin.rasterize().unwrap();
+    let mut bad_flag = good.clone();
+    *bad_flag.last_mut().unwrap() = 2;
+    for invalid in [
+        shadow(f64::NAN, 0., [0; 4]),
+        shadow(1e38, 0., [0; 4]),
+        bad_flag,
+        vec![52, 0],
+        vec![52, 1, 1],
+        gradient(&[[0; 4]; 2], 0.),
+    ] {
+        let attrs = s(&[good.clone(), invalid]);
+        for wire in [
+            set(1, 4, attrs.clone()),
+            table(1, 1, &[(4, attrs.clone())], &[record(1, 0, 4, &[])]),
+            doc(attrs.clone()),
+            table(0, 1, &[(4, attrs)], &[record(1, 0, 4, &[])]),
+        ] {
+            assert!(p.apply(&wire, 4.).is_err());
+            assert!(d.patch(&wire).is_err());
+            assert_eq!(d.encode(), saved);
+        }
+    }
+    let actual = frame(&mut t, now + Duration::from_millis(50), 128., 128.)
+        .rasterize()
+        .unwrap();
+    assert!(actual != old);
+    assert!(old == pin.rasterize().unwrap());
+}
+
+#[test]
+fn a_text_shadow_patch_during_a_shadow_pulse_matches_both_ordinary_edits() {
+    let field = |u| shadow(12. * u, 12. * u - 12., [15, 23, 42, 96]);
+    let child = |offset: Option<f64>| {
+        let fields = [text("Hello")[2..].to_vec(), number(16, 16.)];
+        block(
+            &fields
+                .into_iter()
+                .chain(offset.map(|x| {
+                    [52, 1]
+                        .into_iter()
+                        .chain([x, 3., 8., 4.].into_iter().flat_map(f64::to_be_bytes))
+                        .chain([2, 0, 3, b'r', b'e', b'd', 0])
+                        .collect()
+                }))
+                .collect::<Vec<_>>(),
+        )
+    };
+    let doc = |f, a| {
+        upload(&[
+            node(1, 4, block(&[px(1, 120.), px(2, 64.), f]), &[2]),
+            node(2, 5, a, &[]),
+        ])
+    };
+    // First-time shadow storage may require a new workspace. Also exercise the fitting edit.
+    for before in [None, Some(0.)] {
+        let start = Instant::now();
+        let mut t = Tree::for_session(0);
+        let mut p = Publisher::new(80);
+        p.apply(
+            &doc(spec(&[field(0.), field(1.)], 100., &[1]), child(before)),
+            1.,
+        )
+        .unwrap()
+        .install_at(&mut t, start);
+        let initial = frame(&mut t, start, 800., 600.);
+        let id = t.elements.ids[&2];
+        let r = t.layers.frames[id];
+        let now = start + Duration::from_millis(25);
+        p.apply(&set(2, 5, child(Some(7.))), 1.)
+            .unwrap()
+            .install_at(&mut t, now);
+        let after = frame(&mut t, now, 800., 600.);
+        assert_eq!(t.layers.frames[id], r);
+        if before.is_some() {
+            assert!(
+                !t.layers
+                    .trace
+                    .iter()
+                    .any(|(pass, _, _)| matches!(pass, Measure | Flow | Place | Reflow))
+            );
+        }
+        let mut fresh = Tree::default();
+        fresh.upload(&doc(field(0.25), child(Some(7.)))).unwrap();
+        let pixels = after.rasterize().unwrap();
+        assert!(pixels == frame(&mut fresh, now, 800., 600.).rasterize().unwrap());
+        assert!(pixels != initial.rasterize().unwrap());
+    }
+}
+
+#[test]
+fn halfway_tint_matches_an_ordinary_edit_of_every_stop_and_angle() {
+    use super::super::images::{image_loader, load, path};
+    let stops = [
+        [[0, 0, 0, 255], [20, 40, 60, 0], [255, 0, 0, 255]],
+        [[255, 255, 255, 255], [40, 80, 120, 200], [0, 0, 255, 255]],
+    ];
+    let mid = [[128, 128, 128, 255], [30, 60, 90, 100], [128, 0, 128, 255]];
+    let doc = |field| {
+        upload(&[node(
+            1,
+            9,
+            block(&[
+                path("test_assets/gradient_mask.svg"),
+                vec![64, 1],
+                px(1, 80.),
+                px(2, 40.),
+                field,
+            ]),
+            &[],
+        )])
+    };
+    let start = Instant::now();
+    let mut t = Tree::for_session(0);
+    let fields = [gradient(&stops[0], -90.), gradient(&stops[1], 450.)];
+    let mut p = Publisher::new(0);
+    p.apply(&doc(spec(&fields, 100., &[0])), 1.)
+        .unwrap()
+        .install_at(&mut t, start);
+    let bad = doc(spec(
+        &[fields[0].clone(), gradient(&stops[1][..2], 0.)],
+        100.,
+        &[0],
+    ));
+    assert!(p.apply(&bad, 1.).is_err());
+    assert!(Tree::default().upload(&bad).is_err());
+    let mut l = image_loader(true, 0);
+    load(&mut t, &mut l);
+    for (ms, ink) in [
+        (0, fields[0].clone()),
+        (50, gradient(&mid, 180.)),
+        (100, fields[1].clone()),
+    ] {
+        let mut d = Tree::default();
+        d.upload(&doc(ink)).unwrap();
+        load(&mut d, &mut l);
+        let actual = frame(&mut t, start + Duration::from_millis(ms), 80., 40.);
+        assert!(actual.rasterize().unwrap() == frame(&mut d, start, 80., 40.).rasterize().unwrap());
+    }
+}

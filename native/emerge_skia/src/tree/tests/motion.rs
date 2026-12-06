@@ -1,6 +1,7 @@
 use super::*;
 use crate::tree::motion::Property;
 use std::time::{Duration, Instant};
+pub(super) mod materials;
 mod pixels;
 mod transforms;
 fn tree(start: Instant, extra: &[Bytes]) -> Tree {

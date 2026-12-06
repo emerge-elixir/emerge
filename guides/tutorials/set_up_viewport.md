@@ -32,7 +32,16 @@ owner or in the keyframes. On an `el` that isn't itself a scrollport, keyframes
 can also set `width(px(...))` and `height(px(...))`. These resize the box and
 reflow its siblings; they don't stretch the painted image. All keyframes must
 set the same fields. `fill()` and `content()` aren't supported as keyframe
-endpoints yet. Other animation declarations are still unsupported: in
+endpoints yet.
+
+Two paint-only tracks can also run on an owner without interaction-style overrides:
+`Svg.color(gradient(...))` on `svg`, and a list of box shadows on `el`. Each
+keyframe must set only that property, with the same number of stops (2–256)
+or shadows throughout. Use all `color_rgb` or all `color_rgba` values across
+the track; named colors, gradient shadow inks and solid-to-gradient transitions
+are not yet supported in keyframes. This does not limit static gradients.
+
+Other animation declarations are still unsupported: in
 `:warn_and_skip` they are left off their owner; other attributes and callbacks
 still work. Both policies keep font families and letter/word spacing,
 including inside interaction styles. An unsupported element such as video is

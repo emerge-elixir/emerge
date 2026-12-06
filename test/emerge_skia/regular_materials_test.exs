@@ -1,0 +1,56 @@
+defmodule EmergeSkia.RegularMaterialsTest do
+  use ExUnit.Case, async: true
+  use Emerge.UI
+  alias Emerge.TestSupport.Headless
+
+  defp sample(:shadow, n) do
+    Border.shadow(offset: {n, 3}, size: 2, blur: 4, color: color_rgb(40, 100, 200))
+  end
+
+  defp sample(:svg, n) do
+    Svg.color(gradient([color_rgb(20 + 6 * n, 30, 200), color_rgb(100, 180, 90)], 6 * n))
+  end
+
+  defp scene(kind, field) do
+    attrs = [width(px(40)), height(px(20)), field]
+
+    child =
+      case kind do
+        :svg -> svg(attrs, "test_assets/gradient_mask.svg")
+        :shadow -> el([Background.color(:black) | attrs], none())
+      end
+
+    el([width(px(80)), height(px(40)), Background.color(:white)], child)
+  end
+
+  defp pixels(tree),
+    do:
+      EmergeSkia.TreeRenderer.render_to_pixels(
+        tree,
+        [otp_app: :emerge, width: 80, height: 40],
+        5000
+      )
+
+  for kind <- [:shadow, :svg], policy <- [:reject, :warn_and_skip] do
+    test "#{policy} installs intermediate #{kind} pixels, then the ordinary final material" do
+      kind = unquote(kind)
+      first = sample(kind, 0)
+      last = sample(kind, 18)
+      motion = scene(kind, Animation.animate([[first], [last]], 350, :linear))
+      a = pixels(scene(kind, first))
+      b = pixels(scene(kind, last))
+      assert a != b
+      assert pixels(motion) == a
+
+      {pid, _} =
+        Headless.mount({80, 40}, fn -> scene(kind, first) end, [],
+          unsupported_features: unquote(policy)
+        )
+
+      Headless.pixels_matching(&(&1 == a))
+      send(pid, {:scene, fn -> motion end})
+      Headless.pixels_matching(&(&1 != a and &1 != b))
+      Headless.pixels_matching(&(&1 == b))
+    end
+  end
+end

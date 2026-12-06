@@ -1,0 +1,124 @@
+//! Fixed-shape material rows. Interpolate directly into the scene's existing
+//! material bank, not a mutable copy of a shared attribute definition.
+use super::*;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(in crate::tree) enum Kind {
+    Shadows,
+    Svg,
+}
+impl Kind {
+    pub(super) fn of(row: &[u8]) -> Option<Self> {
+        match row.get(..3)? {
+            [0, 1, 52] => Some(Self::Shadows),
+            [0, 1, 63] => Some(Self::Svg),
+            _ => None,
+        }
+    }
+    // Uniform RGB or RGBA across the table makes both the field and the row
+    // stride exact. No offset table or stop list per occurrence.
+    pub(super) fn check(self, data: &[u8]) -> Result<(usize, u8, f64)> {
+        let mut r = Reader(data);
+        let n = match self {
+            Self::Shadows => usize::from(r.byte()?),
+            Self::Svg => {
+                if r.byte()? != 3 {
+                    return Err("animated SVG tint requires a gradient".into());
+                }
+                let n = r.long()?;
+                if n > decoration::INLINE_STOPS {
+                    return Err("animated SVG gradient exceeds 256 stops".into());
+                }
+                if n < 2 {
+                    return Err("invalid gradient stop count".into());
+                }
+                n
+            }
+        };
+        let mut format = None;
+        let mut max = 0f64;
+        for _ in 0..n {
+            if self == Self::Shadows {
+                for v in [r.signed()?, r.signed()?, r.number()?, r.signed()?] {
+                    max = max.max(v.abs());
+                }
+            }
+            let tag = r.byte()?;
+            if tag > 1 || format.replace(tag).is_some_and(|s| s != tag) {
+                return Err("animated material requires uniform RGB or RGBA colors".into());
+            }
+            r.take(3 + usize::from(tag))?;
+            if self == Self::Shadows {
+                r.flag()?;
+            }
+        }
+        if self == Self::Svg {
+            r.signed()?;
+        }
+        if !r.0.is_empty() {
+            return Err("trailing animated material bytes".into());
+        }
+        Ok((n, format.unwrap_or(0), max))
+    }
+}
+
+pub(in crate::tree) struct Blend<'a> {
+    pub(super) kind: Kind,
+    pub(super) from: &'a [u8],
+    pub(super) to: &'a [u8],
+    pub(super) u: f64,
+}
+impl Blend<'_> {
+    pub(in crate::tree) fn visit(self, mut emit: impl FnMut(&[u8])) {
+        let Self { kind, from, to, u } = self;
+        if u == 1. {
+            return emit(to);
+        }
+        if u == 0. || from == to {
+            return emit(from);
+        }
+        let mut a = Reader(from);
+        let mut b = Reader(to);
+        let head = if kind == Kind::Svg { 5 } else { 1 };
+        emit(a.take(head).unwrap());
+        b.take(head).unwrap();
+        let scalar = |a: &mut Reader, b: &mut Reader| {
+            let (x, y) = (a.signed().unwrap(), b.signed().unwrap());
+            if x == y {
+                x
+            } else if (y - x).is_finite() {
+                x + (y - x) * u
+            } else {
+                x * (1. - u) + y * u
+            }
+        };
+        let tail = usize::from(kind == Kind::Svg) * 8;
+        while a.0.len() > tail {
+            if kind == Kind::Shadows {
+                for _ in 0..4 {
+                    emit(&scalar(&mut a, &mut b).to_be_bytes());
+                }
+            }
+            let tag = a.byte().unwrap();
+            b.byte().unwrap();
+            let channels = 3 + usize::from(tag);
+            let mut color = [tag; 5];
+            for (v, (&x, &y)) in color[1..].iter_mut().zip(
+                a.take(channels)
+                    .unwrap()
+                    .iter()
+                    .zip(b.take(channels).unwrap()),
+            ) {
+                *v = (f64::from(x) + (f64::from(y) - f64::from(x)) * u).round() as u8;
+            }
+            emit(&color[..1 + channels]);
+            if kind == Kind::Shadows {
+                emit(a.take(1).unwrap());
+                b.byte().unwrap();
+            }
+        }
+        if kind == Kind::Svg {
+            emit(&scalar(&mut a, &mut b).to_be_bytes());
+        }
+    }
+}

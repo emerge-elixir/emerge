@@ -36,6 +36,13 @@ pub(super) enum Sample {
     Background(u32),
 }
 impl Sample {
+    fn phase(self) -> Option<f64> {
+        match self {
+            Self::Phase(pos) => Some(pos),
+            #[cfg(test)]
+            _ => None,
+        }
+    }
     pub fn apply(self, a: &mut Attrs, raw: &[u8], cached: Option<Spec>) -> bool {
         match self {
             Self::Phase(pos) => cached
@@ -332,5 +339,29 @@ impl Tree {
             },
             true,
         );
+    }
+}
+
+impl Elements {
+    // Only the animated span is sampled. Other materials on the same owner
+    // (e.g. a gradient border) still read the immutable declaration directly.
+    pub(super) fn visit_material(
+        &self,
+        k: Key,
+        span: decoration::Bytes,
+        mut emit: impl FnMut(&[u8]),
+    ) {
+        if let Some(t) = self.attrs.motion.tracks.get(&k)
+            && let Some(spec) = t.property.spec()
+            && let Some(kind) = spec.material
+            && match kind {
+                wire::regular::Material::Svg => t.pose.svg_gradient,
+                wire::regular::Material::Shadows => t.pose.decor.shadows,
+            } == span
+            && let Some(pos) = t.current.phase()
+        {
+            return spec.blend(&t.source.raw, pos).unwrap().visit(emit);
+        }
+        emit(span.get(self.raw(k)));
     }
 }

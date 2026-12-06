@@ -336,10 +336,17 @@ enum ImageAxis {
     Fill,
     FillContent,
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum AnimatedInk {
+    #[default]
+    Static,
+    Alpha,
+    Material,
+}
 #[derive(Clone, Debug, Default)]
 struct Attrs {
     animation_at: u32,
-    animated_alpha: bool,
+    animated_ink: AnimatedInk,
     states: wire::states::Handle,
     sizing: BoxStyle,
     // Guaranteed floor of a fill width, as a clamp of preferred outer width.

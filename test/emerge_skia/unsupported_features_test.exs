@@ -239,6 +239,38 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
            end) =~ "skipping unsupported"
   end
 
+  test "unqualified material tables are rejected or skipped without changing the base ink" do
+    rgb = color_rgb(40, 100, 200)
+    rgba = color_rgba(40, 100, 200, 1)
+    source = "test_assets/gradient_mask.svg"
+
+    for {first, last} <- [
+          {gradient([rgb, rgb]), gradient([rgba, rgba])},
+          {gradient(List.duplicate(rgb, 257)), gradient(List.duplicate(rgb, 257), 90)},
+          {rgb, gradient([rgb, rgb])}
+        ] do
+      strict = start(config(:reject))
+      permissive = start(config(:warn_and_skip))
+
+      tree =
+        svg(
+          [
+            Svg.color(:red),
+            Animation.animate([[Svg.color(first)], [Svg.color(last)]], 250, :linear)
+          ],
+          source
+        )
+
+      assert_raise RuntimeError, ~r/material keyframes|gradient|uniform RGB/, fn ->
+        EmergeSkia.upload_tree(strict, tree)
+      end
+
+      {_, assigned} = EmergeSkia.upload_tree(permissive, tree)
+      refute Map.has_key?(assigned.attrs, :animate)
+      assert assigned.attrs.svg_color == tree.attrs.svg_color
+    end
+  end
+
   test "a regular pixel-size policy on a scrollport is rejected or skipped as a whole" do
     motion =
       Animation.animate(

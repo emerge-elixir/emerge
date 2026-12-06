@@ -30,8 +30,11 @@ impl Swatch {
                 start,
                 len: span.len,
             };
-            start += b.len;
-            same &= saved.get(b.start as usize..start as usize) == Some(span.get(e.raw(k)));
+            e.visit_material(k, span, |part| {
+                let next = start + part.len() as u32;
+                same &= saved.get(start as usize..next as usize) == Some(part);
+                start = next;
+            });
             b
         });
         same && style == self.style
@@ -85,7 +88,7 @@ impl Swatches {
                         return Bytes::default();
                     }
                     let start = raw.len() as u32;
-                    raw.extend_from_slice(s.get(e.raw(k)));
+                    e.visit_material(k, s, |part| raw.extend_from_slice(part));
                     Bytes { start, len: s.len }
                 }));
             })

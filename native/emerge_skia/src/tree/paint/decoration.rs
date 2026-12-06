@@ -81,7 +81,7 @@ impl Materials {
                 return Bytes::default();
             }
             let start = self.bytes.len() as u32;
-            self.bytes.extend_from_slice(span.get(e.raw(k)));
+            e.visit_material(k, span, |part| self.bytes.extend_from_slice(part));
             Bytes {
                 start,
                 len: span.len,
@@ -260,7 +260,8 @@ fn ink(value: Option<u32>, gradient: Bytes, raw: &[u8], r: Rect) -> Paint {
     let mut s = Reader(gradient.get(raw));
     let _ = s.byte().expect("validated gradient");
     let n = s.long().unwrap();
-    let colors: Vec<skia_safe::Color4f> = (0..n).map(|_| rgba(s.color().unwrap()).into()).collect();
+    let colors: smallvec::SmallVec<[skia_safe::Color4f; crate::tree::decoration::INLINE_STOPS]> =
+        (0..n).map(|_| rgba(s.color().unwrap()).into()).collect();
     if colors.iter().all(|c| *c == colors[0]) {
         let mut p = Paint::default();
         p.set_anti_alias(true);

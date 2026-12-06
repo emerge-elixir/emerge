@@ -2711,15 +2711,22 @@ fn five_readers_pin_the_selected_style_not_the_next_pointer_or_document() {
 fn a_warm_composed_transform_pulse_through_seal_needs_no_heap() {
     use std::time::{Duration, Instant};
     heap_test(|c| {
-        for resize in [false, true] {
+        for kind in ["paint", "pixels", "shadows", "svg"] {
             let values = |x, y, alpha| {
+                if kind == "svg" {
+                    let stops = std::array::from_fn::<_, 181, _>(|i| [i as u8, x as u8, 255, 255]);
+                    return block(&[super::motion::materials::gradient(&stops, x)]);
+                }
+                if kind == "shadows" {
+                    return block(&[super::motion::materials::shadow(x, y, [15, 23, 42, 96])]);
+                }
                 let mut fields = vec![
                     number(31, x),
                     number(32, y),
                     number(35, alpha),
                     number(33, x),
                 ];
-                if resize {
+                if kind == "pixels" {
                     fields.push(px(1, 40. + x));
                     fields.push(px(2, 20. + y));
                 }
@@ -2735,12 +2742,20 @@ fn a_warm_composed_transform_pulse_through_seal_needs_no_heap() {
                 node(1, 1, block(&[px(1, 150.), px(2, 80.)]), &[2, 3]),
                 node(
                     2,
-                    4,
+                    if kind == "svg" { 9 } else { 4 },
                     block(&[
                         px(1, 40.),
                         px(2, 20.),
-                        color([255, 0, 0]),
-                        vec![40, 1],
+                        if kind == "svg" {
+                            super::images::path("test_assets/gradient_mask.svg")
+                        } else {
+                            color([255, 0, 0])
+                        },
+                        if kind == "svg" {
+                            vec![64, 1]
+                        } else {
+                            vec![40, 1]
+                        },
                         spec,
                     ]),
                     &[],
@@ -2758,6 +2773,10 @@ fn a_warm_composed_transform_pulse_through_seal_needs_no_heap() {
                 .apply(&wire, 1.)
                 .unwrap()
                 .install_at(&mut t, start);
+            if kind == "svg" {
+                let mut loader = super::images::image_loader(true, 0);
+                super::images::load(&mut t, &mut loader);
+            }
             let pulse = |t: &mut Tree, ms| {
                 assert!(t.sample_motion(start + Duration::from_millis(ms)));
                 t.refresh(150., 80., 1.).unwrap();
