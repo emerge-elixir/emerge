@@ -54,12 +54,14 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
 
         {_, assigned} = EmergeSkia.upload_tree(permissive, tree)
         assert [%{key: :button, attrs: attrs}] = assigned.children
-        refute Map.has_key?(attrs, :on_mouse_move)
+        assert Map.has_key?(attrs, :on_mouse_move)
         assert Map.has_key?(attrs, :on_press)
         Headless.pixels()
       end)
 
-    for feature <- ["video/2", "Event.on_mouse_move/1", "Interactive.mouse_over/1"],
+    refute log =~ "Event.on_mouse_move/1"
+
+    for feature <- ["video/2", "Interactive.mouse_over/1"],
         do: assert(length(String.split(log, feature)) == 2)
 
     assert_raise RuntimeError, ~r/renderer_upload failed: unsupported/, fn ->

@@ -358,3 +358,21 @@ fn shared_slider_blocks_do_not_share_edits_and_a_moved_control_keeps_its_endpoin
     drop(scene);
     assert_eq!(storage.document.bytes().0, 0);
 }
+
+#[test]
+fn malformed_mouse_flags_never_replace_the_accepted_binding() {
+    let mut w = Publisher::new(0);
+    let mut d = Tree::default();
+    let mut live = Tree::for_session(0);
+    let full = upload(&[node(1, 4, block(&[vec![43, 1]]), &[])]);
+    d.upload(&full).unwrap();
+    w.apply(&full, 1.).unwrap().install(&mut live);
+    let before = live.encode();
+    for tag in 41..=45 {
+        let wire = set(1, 4, block(&[vec![tag, 2]]));
+        assert_eq!(d.patch(&wire).unwrap_err(), "invalid boolean 2");
+        assert_eq!(w.apply(&wire, 1.).err().unwrap(), "invalid boolean 2");
+        assert_eq!(d.encode(), full);
+        assert_eq!(live.encode(), before);
+    }
+}

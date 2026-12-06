@@ -125,10 +125,6 @@ impl Display {
         debug_assert!(self.installed.as_ref().is_none_or(
             |i| i.bundle.revision <= bundle.revision && i.bundle.id.serial < bundle.id.serial
         ));
-        bundle.route.installed_after(
-            self.installed.as_ref().map(|i| i.bundle.route.as_ref()),
-            owner.lifecycle.id,
-        );
         if let Some(span) = handoff {
             owner.handed_off(&bundle, &span);
             #[cfg(all(target_os = "linux", feature = "wayland"))]
@@ -147,6 +143,12 @@ impl Display {
             self.input
                 .after_draw(owner, e, new, previous.as_ref().map(|i| &i.bundle))
         });
+        // A stationary pointer can leave an attachment on the retiring route.
+        // Send its final leave before telling the viewport to discard that epoch.
+        new.route.installed_after(
+            previous.as_ref().map(|i| i.bundle.route.as_ref()),
+            owner.lifecycle.id,
+        );
         env.clear();
         drop(previous);
         drop(old);

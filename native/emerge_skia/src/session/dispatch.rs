@@ -11,6 +11,7 @@ use std::time::Instant;
 mod editing;
 mod gesture;
 mod keyboard;
+mod mouse;
 mod text_click;
 use crate::tree::editor::Command;
 use gesture::{Gesture, Source};
@@ -157,6 +158,7 @@ pub(super) struct Dispatcher {
     gesture: Option<Gesture>,
     focus: Option<Attachment>,
     clicks: text_click::TextClicks,
+    mouse: mouse::Mouse,
     keyboard: keyboard::Keyboard,
     #[cfg(all(target_os = "linux", feature = "wayland"))]
     pub(super) clipboard: Option<super::wayland::ClipboardRequest>,
@@ -233,6 +235,15 @@ impl Dispatcher {
         old: Option<&super::Bundle>,
     ) {
         let s = &f.scene;
+        {
+            let old = old.unwrap_or(f);
+            self.mouse.install(
+                &old.scene,
+                s,
+                &Context::new(owner, env, self.target, old),
+                &Context::new(owner, env, self.target, f),
+            );
+        }
         let changed = old.is_none_or(|o| {
             o.revision != f.revision
                 || o.id.generation != f.id.generation
@@ -377,6 +388,7 @@ impl Dispatcher {
         self.scroll.cancel();
         self.scroll.stop_elastic(owner, None);
         self.scroll.sync_hold(owner, None);
+        self.mouse = mouse::Mouse::default();
         self.target = target;
     }
     pub fn dispatch(
@@ -395,6 +407,7 @@ impl Dispatcher {
         if let InputEvent::Focused { focused } = event {
             self.blurred = !focused;
         }
+        self.mouse.observe(&event, frame.is_some());
         let Some(f) = frame else { return Ok(()) };
         self.clicks.begin_input(&event);
         let cx = Context {
@@ -405,6 +418,7 @@ impl Dispatcher {
             ..Context::new(owner, env, self.target, f)
         };
         let s = &f.scene;
+        self.mouse.input(s, &cx, &event);
         use input::{InputEvent::*, TouchPhase::*};
         match event {
             TextCommit { text, mods }

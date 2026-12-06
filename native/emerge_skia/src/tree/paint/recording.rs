@@ -292,7 +292,7 @@ impl Window {
         &self,
         x: f32,
         y: f32,
-        capture: Option<Attachment>,
+        query: HitQuery,
         outer: [f32; 2],
     ) -> Option<(Hit, f32, f32)> {
         let clip = Rect {
@@ -301,16 +301,16 @@ impl Window {
             ..self.clip
         };
         let shift = [outer[0] + self.shift[0], outer[1] + self.shift[1]];
-        if capture.is_none() && !clip.contains(x, y) {
+        if matches!(query, HitQuery::Point(_)) && !clip.contains(x, y) {
             return None;
         }
         if let Some(rows) = &self.members {
-            return rows.rfind(|row| row.hit(x, y, clip, capture, shift));
+            return rows.rfind(|row| row.hit(x, y, clip, query, shift));
         }
         if self.host == self.key {
-            self.children(1).hit(x, y, clip, capture, shift)
+            self.children(1).hit(x, y, clip, query, shift)
         } else {
-            self.shell[1].hit_with(x, y, clip, capture, shift, self.children(1))
+            self.shell[1].hit_with(x, y, clip, query, shift, self.children(1))
         }
     }
     fn children(&self, s: usize) -> Children<'_> {

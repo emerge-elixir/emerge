@@ -9,7 +9,7 @@ pub(super) use editor_line::bank_credit as editor_bank_credit;
 mod navigation;
 use interaction::Actions;
 pub(crate) use navigation::{Navigation, Stop};
-pub(super) use navigation::{bound_stop_credit, slider_credit};
+pub(super) use navigation::{bound_stop_credit, hover_credit, slider_credit};
 mod buffers;
 mod pages;
 mod recording;
@@ -891,6 +891,7 @@ pub(super) struct Output {
     pub poses: usize,
     pub clip_nearby: usize,
     pub scrolls: usize,
+    pub hover: usize,
     bands: Bands,
     ancestry: Groups,
     index: MaterialIndex,
@@ -1744,7 +1745,9 @@ impl Output {
             };
             // This loop sees front siblings first, before their entries exist.
             // Never use this frame's occlusion inside a reusable local program.
+            // A site covering a sibling for presses need not cover it for up/hover.
             let mut remaining = (side == 1
+                && e.slots[k].stats.hit.mouse_mask() == 0
                 && !self.packing_local
                 && !paragraph
                 && e.children(k).len() > 1
@@ -2129,6 +2132,16 @@ impl Output {
         }
     }
 }
+#[derive(Clone, Copy)]
+enum HitQuery {
+    Point(u32),
+    Capture(Attachment),
+}
+impl HitQuery {
+    fn accepts(self, h: &Hit) -> bool {
+        !matches!(self, Self::Point(mask) if h.kind == HitKind::Listener && !h.actions.has(mask))
+    }
+}
 impl HitFrame {
     fn tables(&self) -> &Tables {
         self.maps.as_deref().unwrap_or(&Tables::EMPTY)
@@ -2182,7 +2195,7 @@ impl HitFrame {
                 h.kind,
                 HitKind::Content | HitKind::Owner | HitKind::Segment(_)
             ) {
-                let (h, x, y) = self.program_hit(h, px, py, Some(key), shift)?;
+                let (h, x, y) = self.program_hit(h, px, py, HitQuery::Capture(key), shift)?;
                 Some(h.listener(x, y))
             } else {
                 Some(h.shifted_listener(px, py, shift))
@@ -2194,11 +2207,11 @@ impl HitFrame {
         h: &Hit,
         x: f32,
         y: f32,
-        capture: Option<Attachment>,
+        query: HitQuery,
         shift: [f32; 2],
     ) -> Option<(Hit, f32, f32)> {
         if h.kind == HitKind::Content {
-            self.tables().get(h.key.0, 1)?.hit(x, y, capture, shift)
+            self.tables().get(h.key.0, 1)?.hit(x, y, query, shift)
         } else {
             let rect = if let Some(p) = self.planes.installed(h.scope.plane, self.tables(), 1) {
                 p.visible(h.rect)?
@@ -2214,11 +2227,11 @@ impl HitFrame {
                 self.tables()
                     .get(h.key.0, 1)?
                     .segment(1, s)
-                    .hit(x, y, rect, capture, shift)
+                    .hit(x, y, rect, query, shift)
             } else {
                 self.tables()
                     .owner(h.key.0, 1)?
-                    .hit(x, y, rect, capture, shift)
+                    .hit(x, y, rect, query, shift)
             }
         }
     }
@@ -2228,16 +2241,21 @@ impl HitFrame {
             .unwrap_or((local.0, local.1, [0.; 2]))
     }
     pub(crate) fn listener_at(&self, v: Rect, px: f32, py: f32) -> Option<Listener> {
+        self.match_at(v, px, py, !Actions::MOUSE)
+    }
+    pub(crate) fn match_at(&self, v: Rect, px: f32, py: f32, mask: u32) -> Option<Listener> {
+        let query = HitQuery::Point(mask);
         self.at(v, px, py, self.tables())
             .find_map(|(h, x, y)| match h.kind {
                 HitKind::Port => None,
                 HitKind::Content | HitKind::Owner | HitKind::Segment(_) => {
                     let (x, y, shift) = self.point_basis(h, (px, py), (x, y));
-                    self.program_hit(h, x, y, None, shift)
-                        .map(|(h, x, y)| h.actions.any().then(|| h.listener(x, y)))
+                    self.program_hit(h, x, y, query, shift)
+                        .map(|(h, x, y)| h.actions.has(mask).then(|| h.listener(x, y)))
                 }
                 HitKind::Bars => self.scroll_port(h.key)?.track(x, y).map(|_| None),
-                _ => Some(h.actions.any().then(|| {
+                _ if !query.accepts(h) => None,
+                _ => Some(h.actions.has(mask).then(|| {
                     let (x, y, shift) = self.point_basis(h, (px, py), (x, y));
                     h.shifted_listener(x, y, shift)
                 })),
@@ -2276,6 +2294,7 @@ fn local_point(x: f32, y: f32, origin: [f32; 2], scale: f32) -> [f64; 2] {
 /// No occurrence table, pool span, writable pixel target or mutable device state escapes.
 #[derive(Clone, Default)]
 pub(crate) struct Scene {
+    pub mouse_mask: u32,
     #[cfg(all(feature = "wayland", target_os = "linux"))]
     pub ime_caret: Option<(Attachment, Rect)>,
     _workspace: Option<Arc<std::sync::Mutex<storage::Grant>>>,
@@ -2303,6 +2322,17 @@ impl Scene {
     }
     pub fn rasterize(&self) -> Result<Vec<u8>, String> {
         rasterize(self.viewport, &self.drawing, self.hits.tables())
+    }
+    pub fn same_hover_frame(&self, other: &Self) -> bool {
+        self.viewport == other.viewport
+            && self.mouse_mask == other.mouse_mask
+            && Arc::ptr_eq(&self.hits.base, &other.hits.base)
+            && std::ptr::eq(self.hits.tables(), other.hits.tables())
+            && match (&self.navigation, &other.navigation) {
+                (Some(a), Some(b)) => a.same_order(b),
+                (None, None) => true,
+                _ => false,
+            }
     }
     pub fn same_drawing(&self, other: &Self) -> bool {
         self.viewport == other.viewport
@@ -2422,13 +2452,13 @@ impl Tree {
                 )
             })
         };
-        let focus_root = self
+        let indexed_root = self
             .root
-            .filter(|&k| !self.elements.slots[k].stats.stops.is_empty());
+            .filter(|&k| self.elements.slots[k].stats.indexed());
         if !o.local.maps.available()
             || (stamp(0) != o.installed[0] && !o.draw.available())
             || (stamp(1) != o.installed[1] && !o.hits.available())
-            || (focus_root.is_some()
+            || (indexed_root.is_some()
                 && o.navigation
                     .as_ref()
                     .is_some_and(|b| !b.available(&self.layers)))
@@ -2439,7 +2469,7 @@ impl Tree {
         self.collect_output();
         let o = &mut self.output;
         if !o.fits.waiting()
-            && let Some((k, bank)) = focus_root.zip(o.navigation.as_mut())
+            && let Some((k, bank)) = indexed_root.zip(o.navigation.as_mut())
         {
             bank.prepare(&self.elements, &mut self.layers, k);
         }
@@ -2457,7 +2487,7 @@ impl Tree {
         o.fits.bind(&mut o.draw.build);
         let navigation = if let Some(root) = self
             .root
-            .filter(|&k| !self.elements.slots[k].stats.stops.is_empty())
+            .filter(|&k| self.elements.slots[k].stats.indexed())
             && let Some(bank) = &mut o.navigation
         {
             // Detached refresh can also be sealed directly, without a live
@@ -2472,6 +2502,9 @@ impl Tree {
         };
         o.install();
         let scene = Scene {
+            mouse_mask: self
+                .root
+                .map_or(0, |k| self.elements.slots[k].stats.hit.mouse_mask()),
             #[cfg(all(feature = "wayland", target_os = "linux"))]
             ime_caret: editor_line::candidate(&self.elements, &self.layers, navigation.as_ref()),
             navigation,

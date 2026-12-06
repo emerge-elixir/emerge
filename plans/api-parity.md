@@ -54,6 +54,8 @@ The [reference comparisons](image-sizing-and-codecs.md#red-controls-before-imple
 - **Scrolling (`Scroll`):** `scrollbar_x/0`, `scrollbar_y/0`, fraction or keyed `scroll_x/1` / `scroll_y/1`, wheel, pointer pan, track and thumb input. `Event.on_scroll/1` routes native progress independently of raw input. [Echoes, resize, nested regions and held frames](scrolling.md#verification).
 - **Keyboard and gestures:** [Tab/Shift+Tab, one-time mount focus, arrows, paging and endpoints](other-scroll-inputs.md) use installed controls and their scroll ancestry. `on_focus`, `on_blur` and `on_press` deliver payload-free messages. Enter activates a focused press handler. [Focused key bindings](input-parity.md#step-3-focused-keys-and-button-activation) match installed down/up/press routes independently of raw subscriptions. `on_click`, `on_drag` and four directional swipes deliver local positions; a captured pan cannot click. `Input.button/2` builds an El, not a separate element type.
 
+- **Element mouse listeners:** [Step 9](input-parity.md#step-9-element-mouse-listeners) routes down/up/move/enter/leave with listener-local positions on binary headless and retained Wayland. A stationary pointer can cross a target on frame installation without a move callback.
+
 - **Single-line input:** [Step 1](input-parity.md#step-1-single-line-controlled-edit) mounts `Input.text/2`, inserts a text commit and reconciles the binary `on_change` echo. [Step 2](input-parity.md#step-2-single-line-selection-and-editing) adds scalar caret movement, pointer selection, horizontal reveal, deletion and display-local clipboard commands. [Step 6](input-parity.md#step-6-wayland-text-composition-and-clipboard) connects ordinary Wayland keyboard text, text-input-v3 and the seat clipboard to both editors.
 
 - **Multiline geometry:** [Step 4](input-parity.md#step-4-multiline-geometry) wraps one editor leaf at its final inner width. Automatic height follows edits and resize; fixed-height fields clip without moving their siblings. Installed rows drive selection paint and pointer lookup. [Step 5](input-parity.md#step-5-multiline-editing-and-internal-scrolling) adds newline insertion, wrapped-line navigation, cross-line selection and editor-local caret reveal.
@@ -62,13 +64,12 @@ The [reference comparisons](image-sizing-and-codecs.md#red-controls-before-imple
 
 #### Remaining
 
-[Input control parity roadmap](input-parity.md): next is the remaining mouse listeners. Later steps cover related listeners and interactive states; they are not parallel active ports.
+[Input control parity roadmap](input-parity.md): next are interaction styles, followed by virtual keys.
 
 - **Text inputs (`Input.text/2`, `Input.multiline/2`):** Verify candidate placement, typing and cut/paste on a **physical** Wayland seat with a real IME. Socket protocol and headless tests do not establish this.
 - **Video (`video/2`):** Size and fit a named video target and paint its latest frame. Sending headless frames *out* does not implement video input.
 - **Fonts:** Letter spacing, word spacing, custom font loading.
-- **Remaining element events (`Event`):** Mouse down/up/enter/leave/move and `virtual_key`.
-  Deliver each event to the installed element's callback, with [local pointer coordinates](../test/emerge/pointer_drag_test.exs) where applicable, custom `wrap_payload/3` and external PID targets.
+- **Remaining element events (`Event`):** `virtual_key` tap, hold and repeat.
 - **Interactive styles and animation (`Interactive`, `Animation`):** Hover, mouse-down and focused styles; `animate`, enter, exit and `change` policies. Animated lengths need reflow. Hit tests must follow moving elements, and frames must be paced until the animation reaches its endpoint and becomes idle.
 
 ## Viewports, configuration and renderer services

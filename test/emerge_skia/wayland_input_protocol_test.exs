@@ -12,8 +12,30 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
          %Emerge.Config{
            output: %Emerge.Config.Window{backend: :wayland, size: {96, 48}},
            renderer: [api: :raster, raster_present: :cpu],
+           input: [events: if(opts[:kind] == :mouse, do: [:pointer_button], else: [])],
            assets: [otp_app: :emerge]
          }}
+      end
+
+      def render(%{kind: :mouse}) do
+        row([width(fill()), height(fill())], [
+          Input.button(
+            [
+              width(px(48)),
+              height(fill()),
+              focus_on_mount(),
+              Event.on_focus(:focused),
+              Event.on_mouse_down(:down),
+              Event.on_mouse_enter(:enter),
+              Event.on_mouse_leave(:leave)
+            ],
+            none()
+          ),
+          Input.text(
+            [width(px(48)), height(fill()), Event.on_mouse_move(:move), Event.on_mouse_up(:up)],
+            ""
+          )
+        ])
       end
 
       def render(%{kind: :slider}) do
@@ -47,6 +69,11 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
           ],
           value
         ])
+      end
+
+      def handle_input(event, s) do
+        send(s.to, {:raw, event})
+        {:noreply, s}
       end
 
       def handle_info({:field, f}, s), do: {:noreply, Viewport.rerender(%{s | field: f})}
@@ -103,6 +130,38 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
           cmd(p, "done")
           await_context(p, text, deadline)
       end
+    end
+
+    test "wl_pointer routes left events at listener coordinates; other buttons remain raw" do
+      {p, _, _} = start("slider", :mouse)
+      for device <- ["POINTER", "FRAME"], do: reported(p, device)
+      cmd(p, "mouse_enter 16")
+      assert_receive {:routed, {:enter, %{x: 16.0, y: 24.0}}}, 2000
+
+      for {code, button} <- [
+            {273, :right},
+            {274, :middle},
+            {275, :back},
+            {276, :forward},
+            {277, :forward},
+            {278, :back},
+            {279, :other}
+          ],
+          {state, phase} <- [{1, :press}, {0, :release}] do
+        cmd(p, "raw_button #{code} #{state}")
+        assert_receive {:raw, {:pointer_button, {^button, ^phase, [], {16.0, 24.0}}}}, 2000
+      end
+
+      refute_received {:routed, _}
+      cmd(p, "button 1")
+      assert_receive {:routed, {:down, %{x: 16.0, y: 24.0}}}, 2000
+      cmd(p, "mouse_move 65")
+      assert_receive {:routed, {:leave, %{x: 65.0, y: 24.0}}}, 2000
+      assert_receive {:routed, {:move, %{x: 17.0, y: 24.0}}}, 2000
+      cmd(p, "button 0")
+      assert_receive {:routed, {:up, %{x: 17.0, y: 24.0}}}, 2000
+      refute_received {:routed, _}
+      stop(p)
     end
 
     test "wl_pointer and wl_touch capture the slider; focused wl_keyboard starts at its predicted value" do

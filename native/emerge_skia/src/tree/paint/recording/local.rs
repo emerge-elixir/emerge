@@ -74,7 +74,7 @@ impl Member {
         x: f32,
         y: f32,
         mut view: Rect,
-        capture: Option<Attachment>,
+        query: HitQuery,
         shift: [f32; 2],
     ) -> Option<(Hit, f32, f32)> {
         let [dx, dy] = [self.base[0] + shift[0], self.base[1] + shift[1]];
@@ -85,13 +85,15 @@ impl Member {
             width: s.size[0],
             height: s.size[1],
         };
-        if let Some(key) = capture {
+        if let HitQuery::Capture(key) = query {
             view.x -= dx;
             view.y -= dy;
             if key != self.key || !sk(rect).intersects(sk(view)) {
                 return None;
             }
-        } else if !rect.contains(x - dx, y - dy) {
+        } else if matches!(query, HitQuery::Point(mask) if !s.actions.has(mask))
+            || !rect.contains(x - dx, y - dy)
+        {
             return None;
         }
         Some((
@@ -215,10 +217,10 @@ impl Local {
         x: f32,
         y: f32,
         clip: Rect,
-        capture: Option<Attachment>,
+        query: HitQuery,
         shift: [f32; 2],
     ) -> Option<(Hit, f32, f32)> {
-        self.hit_with(x, y, clip, capture, shift, self.children())
+        self.hit_with(x, y, clip, query, shift, self.children())
     }
     pub(super) fn draw(
         &self,
@@ -287,12 +289,12 @@ impl Local {
         x: f32,
         y: f32,
         mut view: Rect,
-        capture: Option<Attachment>,
+        query: HitQuery,
         shift: [f32; 2],
         children: Children<'_>,
     ) -> Option<(Hit, f32, f32)> {
         let Body::Program(hits) = &self.body else {
-            return self.member()?.hit(x, y, view, capture, shift);
+            return self.member()?.hit(x, y, view, query, shift);
         };
         let (dx, dy) = (self.origin[0] + shift[0], self.origin[1] + shift[1]);
         view.x -= dx;
@@ -300,7 +302,10 @@ impl Local {
         let screen = (x, y);
         let (x, y) = (x - dx, y - dy);
         hits.items.iter().rev().find_map(|h| {
-            let (x, y) = if let Some(key) = capture {
+            if !query.accepts(h) {
+                return None;
+            }
+            let (x, y) = if let HitQuery::Capture(key) = query {
                 if h.kind != HitKind::Children && (h.key != key || !h.actions.any()) {
                     return None;
                 }
@@ -347,11 +352,11 @@ impl Local {
                             y: r.y + dy,
                             ..r
                         },
-                        capture,
+                        query,
                         [dx, dy],
                     )
                 } else {
-                    children.hit(x, y, r, capture, [0.; 2])
+                    children.hit(x, y, r, query, [0.; 2])
                 }
             } else if h.scope.plane == 0 {
                 // Keep the original sample through translation-only edges. The
@@ -419,12 +424,10 @@ impl Children<'_> {
         x: f32,
         y: f32,
         view: Rect,
-        capture: Option<Attachment>,
+        query: HitQuery,
         shift: [f32; 2],
     ) -> Option<(Hit, f32, f32)> {
-        self.find(true, |r| {
-            r.hit_with(x, y, view, capture, shift, r.children())
-        })
+        self.find(true, |r| r.hit_with(x, y, view, query, shift, r.children()))
     }
 }
 // In a bounded draw window, the immutable order is the owner, not a second

@@ -420,7 +420,7 @@ fn decode_attrs(raw: &[u8], shape: Shape) -> Result<(Attrs, key_bindings::Offset
                     s => return Err(format!("unsupported font style {s}")),
                 })
             }
-            tag @ (40 | 57 | 58 | 61 | 71..=74 | 88) => a.actions.set(tag, r.flag()?),
+            tag @ (40..=45 | 57 | 58 | 61 | 71..=74 | 88) => a.actions.set(tag, r.flag()?),
             76 => a.autofocus = r.flag()?,
             tag => shape.decode_attr(tag, &mut r, raw, &mut a)?,
         }

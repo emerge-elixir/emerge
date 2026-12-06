@@ -380,10 +380,21 @@ impl PointerHandler for WindowApp {
                         at,
                     );
                 }
-                PointerEventKind::Press { button: 0x112, .. }
-                | PointerEventKind::Release { button: 0x112, .. } => {
+                PointerEventKind::Press { button, .. }
+                | PointerEventKind::Release { button, .. } => {
                     self.input(CursorButton {
-                        button: input::pointer::BUTTON_MIDDLE.into(),
+                        button: match button {
+                            sctk::seat::pointer::BTN_RIGHT => input::pointer::BUTTON_RIGHT,
+                            sctk::seat::pointer::BTN_MIDDLE => input::pointer::BUTTON_MIDDLE,
+                            sctk::seat::pointer::BTN_SIDE | sctk::seat::pointer::BTN_BACK => {
+                                input::pointer::BUTTON_BACK
+                            }
+                            sctk::seat::pointer::BTN_EXTRA | sctk::seat::pointer::BTN_FORWARD => {
+                                input::pointer::BUTTON_FORWARD
+                            }
+                            _ => input::pointer::BUTTON_OTHER,
+                        }
+                        .into(),
                         action: if matches!(e.kind, PointerEventKind::Press { .. }) {
                             input::ACTION_PRESS
                         } else {
@@ -394,10 +405,6 @@ impl PointerHandler for WindowApp {
                         y,
                     });
                 }
-                PointerEventKind::Press { .. } => {
-                    self.display.input.interrupt_momentum(&self.owner)
-                }
-                _ => (),
             }
         }
     }

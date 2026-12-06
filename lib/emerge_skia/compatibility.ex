@@ -10,11 +10,6 @@ defmodule EmergeSkia.Compatibility do
   # Only whole, known features without a retained implementation. This is not a
   # rescue around encode/submit. Remove entries when the renderer gains support.
   @attributes [
-    on_mouse_down: "Event.on_mouse_down/1",
-    on_mouse_up: "Event.on_mouse_up/1",
-    on_mouse_enter: "Event.on_mouse_enter/1",
-    on_mouse_leave: "Event.on_mouse_leave/1",
-    on_mouse_move: "Event.on_mouse_move/1",
     mouse_over: "Interactive.mouse_over/1",
     focused: "Interactive.focused/1",
     mouse_down: "Interactive.mouse_down/1",
@@ -25,6 +20,13 @@ defmodule EmergeSkia.Compatibility do
     virtual_key: "Event.virtual_key/1",
     font_letter_spacing: "Font.letter_spacing/1",
     font_word_spacing: "Font.word_spacing/1"
+  ]
+  @mouse_listeners [
+    :on_mouse_down,
+    :on_mouse_up,
+    :on_mouse_enter,
+    :on_mouse_leave,
+    :on_mouse_move
   ]
   @omitted Keyword.keys(@attributes)
   @kinds [:video]
@@ -179,8 +181,12 @@ defmodule EmergeSkia.Compatibility do
     {kept, mask} =
       Enum.reduce(attrs, {attrs, 0}, fn
         {key, val}, {kept, mask} when key in @omitted ->
-          Validation.validate_omitted!(key, val)
+          Validation.validate_projection_attr!(key, val)
           {Map.delete(kept, key), mask ||| Map.fetch!(@bits, key)}
+
+        {key, val}, state when key in @mouse_listeners ->
+          Validation.validate_projection_attr!(key, val)
+          state
 
         {:font, f}, {kept, mask} when f not in @bundled ->
           name = if is_atom(f) and not is_nil(f), do: Atom.to_string(f), else: f

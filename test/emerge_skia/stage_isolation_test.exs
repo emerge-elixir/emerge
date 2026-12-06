@@ -77,6 +77,26 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
         ])
       end
 
+      def render(%{pose: {:mouse_row, order}}) do
+        row(
+          [],
+          Enum.map(order, fn id ->
+            el(
+              [
+                key(id),
+                width(px(32)),
+                height(px(32)),
+                Event.on_mouse_enter({:enter, id}),
+                Event.on_mouse_leave({:leave, id}),
+                Event.on_mouse_up({:up, id}),
+                Event.on_mouse_move({:move, id})
+              ],
+              none()
+            )
+          end)
+        )
+      end
+
       def render(%{pose: {:controlled_slider, max_value, width, value, route}}) do
         Input.slider(
           [
@@ -446,6 +466,28 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
     end
 
     if @api == :headless do
+      test "hover leaves the retired route before entering the installed replacement, without a move",
+           %{v: v, r: r} do
+        send(v, {:pose, {:mouse_row, [:a, :b]}})
+        stage(:installed, 3)
+        assert :ok = EmergeSkia.send_input(r, {:pointer_move, {39.5, 7.0}})
+        assert_receive {:routed, {:enter, :b, %{x: 7.5, y: 7.0}}}
+        assert_receive {:routed, {:move, :b, _}}
+        gate(r, :opportunity, true)
+        send(v, {:pose, {:mouse_row, [:new, :replacement]}})
+        stage(:ready, 4)
+        button_at(r, :release, {39.5, 7.0})
+        assert_receive {:routed, {:up, :b, %{x: 7.5, y: 7.0}}}
+        refute_received {:routed, _}
+        gate(r, :opportunity, false)
+        stage(:installed, 4)
+        assert_receive {:routed, {:leave, :b, %{x: 7.5, y: 7.0}}}
+        assert_receive {:routed, {:enter, :replacement, %{x: 7.5, y: 7.0}}}
+        button_at(r, :release, {39.5, 7.0})
+        assert_receive {:routed, {:up, :replacement, _}}
+        refute_received {:routed, _}
+      end
+
       test "held slider uses installed rail, range and route, never writes through replacement",
            %{v: v, r: r} do
         send(v, {:pose, {:controlled_slider, 100, 64, 0, :old}})

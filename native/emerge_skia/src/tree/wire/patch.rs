@@ -12,6 +12,7 @@ struct Demand {
     tags: usize,
     clip_nearby: usize,
     scrolls: usize,
+    hover: usize,
     texts: usize,
     scales: usize,
     prose_hosts: usize,
@@ -40,6 +41,7 @@ impl Demand {
             tags: e.orders.tags.len(),
             clip_nearby: t.output.clip_nearby,
             scrolls: t.output.scrolls,
+            hover: t.output.hover,
             texts: t.layers.text_count,
             scales: t.layers.scale_declarations,
             prose_hosts: t.layers.paragraphs.hosts,
@@ -172,6 +174,7 @@ impl Tree {
                 d.prose_hosts -= usize::from(e.slots[k].shape.has_prose_sites());
                 d.images -= usize::from(e.attrs[k].has_art());
                 d.clip_nearby -= usize::from(e.attrs[k].clip_nearby);
+                d.hover -= usize::from(e.attrs[k].actions.has(interaction::Actions::HOVER));
                 d.scrolls -= usize::from(e.attrs[k].scroll.tracked());
                 d.groups -= usize::from(e.attrs[k].opacity.is_some());
                 d.poses -= usize::from(e.attrs[k].pose_declared);
@@ -248,6 +251,7 @@ impl Tree {
             d.prose_hosts += usize::from(s.shape.has_prose_sites());
             d.images += usize::from(a.has_art());
             d.clip_nearby += usize::from(a.clip_nearby);
+            d.hover += usize::from(a.actions.has(interaction::Actions::HOVER));
             d.scrolls += usize::from(a.scroll.tracked());
             d.groups += usize::from(a.opacity.is_some());
             d.poses += usize::from(a.pose_declared);
@@ -414,6 +418,7 @@ impl Tree {
         self.output.reserve_scrolls(sites, hits, self.budget)?;
         self.output
             .reserve_navigation(tree.stops.total() as usize, d.scrolls, self.budget)?;
+        self.output.reserve_hover(d.hover, self.budget)?;
         self.output.fits.reserve(d.images, self.budget)?;
         self.output.reserve_poses(
             d.poses * (1 + usize::from(tree.escapes != 0)) + 2 * d.scrolls,
@@ -510,7 +515,7 @@ impl Tree {
                 if let Some(&k) = e.ids.get(&s.id) {
                     // Its final parent can now contain *no* stops; don't rely
                     // on the parent's new summary to remove the old ordinal.
-                    self.layers.navigation_changed |= !e.slots[k].stats.stops.is_empty();
+                    self.layers.navigation_changed |= e.slots[k].stats.indexed();
                     self.layers.drop_recordings(k);
                     self.output.forget_material(k);
                     e.detach(k);
@@ -626,6 +631,7 @@ impl Tree {
         self.output.groups = d.groups;
         self.output.clip_nearby = d.clip_nearby;
         self.output.scrolls = d.scrolls;
+        self.output.hover = d.hover;
         self.output.poses = d.poses;
         e.images.active = d.images;
         self.layers.scale_declarations = d.scales;

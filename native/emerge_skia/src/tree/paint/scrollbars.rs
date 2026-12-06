@@ -302,7 +302,7 @@ impl HitFrame {
                 }
                 HitKind::Content | HitKind::Owner | HitKind::Segment(_) => {
                     let (x, y, shift) = self.point_basis(h, (px, py), (x, y));
-                    self.program_hit(h, x, y, None, shift)
+                    self.program_hit(h, x, y, HitQuery::Point(u32::MAX), shift)
                         .map(|_| self.enclosing(h.wheel).map(|p| (p, None)))
                 }
                 _ => Some(self.enclosing(h.wheel).map(|p| (p, None))),

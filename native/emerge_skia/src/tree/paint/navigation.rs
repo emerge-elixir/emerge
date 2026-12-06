@@ -42,6 +42,7 @@ struct Order {
     bound: Vec<(usize, Arc<key_bindings::Index>)>,
     editors: Vec<(usize, Arc<editor::Endpoint>)>,
     sliders: Vec<SliderStop>,
+    hover: HashMap<Attachment, Option<Attachment>>,
     by_key: HashMap<Attachment, usize>,
     ports: Vec<Enclosure>,
     by_port: HashMap<Attachment, usize>,
@@ -55,6 +56,14 @@ pub(crate) struct Navigation {
     views: Arc<Views>,
 }
 impl Navigation {
+    pub fn hover_chain(&self, leaf: Attachment) -> impl Iterator<Item = Attachment> + '_ {
+        std::iter::successors(Some(leaf), |key| {
+            self.order.hover.get(key).copied().flatten()
+        })
+    }
+    pub fn same_order(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.order, &other.order)
+    }
     pub fn same_receipts(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.views, &other.views)
     }
@@ -129,12 +138,28 @@ impl Navigation {
         };
         Some(stops[next])
     }
-    #[cfg(test)]
-    pub(in crate::tree) fn same_order(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.order, &other.order)
-    }
 }
 impl Order {
+    // Hover ancestry follows ownership, even across a scroll or Nearby edge.
+    // No geometry here: a pose change must not rebuild this index by itself.
+    fn visit_hover(&mut self, e: &Elements, k: Key, parent: Option<Attachment>) {
+        let m = &e.slots[k];
+        if m.stats.hit.mouse_mask() & Actions::HOVER == 0 {
+            return;
+        }
+        let parent = if e.attrs[k].actions.has(Actions::HOVER) {
+            let key = Attachment(k, m.attachment);
+            self.hover.insert(key, parent);
+            Some(key)
+        } else {
+            parent
+        };
+        if m.stats.hit.hover_children() {
+            for (_, child) in e.order(k).owned() {
+                self.visit_hover(e, child, parent);
+            }
+        }
+    }
     fn visit(
         &mut self,
         e: &Elements,
@@ -233,20 +258,24 @@ impl Order {
         }
     }
 }
-impl buffers::Packed<5> for Order {
-    fn capacities(&self) -> [usize; 5] {
+impl buffers::Packed<6> for Order {
+    fn capacities(&self) -> [usize; 6] {
         [
             self.stops.capacity().min(self.by_key.capacity()),
             self.ports.capacity().min(self.by_port.capacity()),
             self.editors.capacity(),
             self.bound.capacity(),
             self.sliders.capacity(),
+            self.hover.capacity(),
         ]
     }
     fn reserve(
         &mut self,
-        [stops, ports, editors, bound, sliders]: [usize; 5],
+        [stops, ports, editors, bound, sliders, hover]: [usize; 6],
     ) -> Result<(), String> {
+        self.hover
+            .try_reserve(hover.saturating_sub(self.hover.len()))
+            .map_err(pool::capacity_error)?;
         pool::reserve(&mut self.sliders, sliders)?;
         pool::reserve(&mut self.bound, bound)?;
         pool::reserve(&mut self.editors, editors)?;
@@ -264,6 +293,7 @@ impl buffers::Packed<5> for Order {
         self.sliders.clear();
         self.editors.clear();
         self.bound.clear();
+        self.hover.clear();
         self.by_key.clear();
         self.ports.clear();
         self.by_port.clear();
@@ -284,7 +314,7 @@ impl buffers::Packed<1> for Views {
     }
 }
 pub(super) struct Bank {
-    order: Buffers<Order, 5>,
+    order: Buffers<Order, 6>,
     lines: Option<editor_line::Bank>,
     views: Buffers<Views, 1>,
 }
@@ -303,6 +333,7 @@ impl Bank {
             lines.publish(e, l);
         }
         if l.navigation_changed {
+            self.order.build.visit_hover(e, root, None);
             self.order
                 .build
                 .visit(e, l, root, None, Matrix::new_identity());
@@ -329,6 +360,9 @@ impl Bank {
         }
     }
 }
+pub(in crate::tree) fn hover_credit(n: usize, readers: usize) -> u128 {
+    (readers + 1) as u128 * base_price::hash::<true, Attachment, Option<Attachment>>(n as u128)
+}
 pub(in crate::tree) fn slider_credit(n: usize, readers: usize) -> u128 {
     (readers + 1) as u128 * base_price::array::<true, SliderStop>(n as u128)
         + base_price::hash::<true, Key, slider::Mounted>(n as u128)
@@ -337,13 +371,28 @@ pub(in crate::tree) fn bound_stop_credit(n: usize, readers: usize) -> u128 {
     (readers + 1) as u128 * base_price::array::<true, (usize, Arc<key_bindings::Index>)>(n as u128)
 }
 impl Output {
+    fn navigation_bank(&mut self) -> &mut Bank {
+        self.navigation.get_or_insert_with(|| Bank {
+            order: Buffers::new(self.hits.readers()),
+            lines: None,
+            views: Buffers::new(self.hits.readers()),
+        })
+    }
+    pub(in crate::tree) fn reserve_hover(&mut self, n: usize, b: Budget) -> Result<(), String> {
+        if n != 0 {
+            self.navigation_bank()
+                .order
+                .reserve([0, 0, 0, 0, 0, n], b)?;
+        }
+        Ok(())
+    }
     pub(in crate::tree) fn reserve_slider_stops(&mut self, n: usize) -> Result<(), String> {
         if n > 0 {
             self.navigation
                 .as_mut()
                 .expect("slider stops")
                 .order
-                .reserve([0, 0, 0, 0, n], Budget(0))?;
+                .reserve([0, 0, 0, 0, n, 0], Budget(0))?;
         }
         Ok(())
     }
@@ -353,7 +402,7 @@ impl Output {
                 .as_mut()
                 .expect("bound stops")
                 .order
-                .reserve([0, 0, 0, n, 0], Budget(0))?;
+                .reserve([0, 0, 0, n, 0, 0], Budget(0))?;
         }
         Ok(())
     }
@@ -365,7 +414,7 @@ impl Output {
         let n = single + multi;
         if n > 0 {
             let bank = self.navigation.as_mut().expect("editor focus stops");
-            bank.order.reserve([0, 0, n, 0, 0], Budget(0))?;
+            bank.order.reserve([0, 0, n, 0, 0, 0], Budget(0))?;
             bank.lines = Some(editor_line::Bank::new(self.hits.readers(), single, multi)?);
         }
         Ok(())
@@ -377,12 +426,8 @@ impl Output {
         b: Budget,
     ) -> Result<(), String> {
         if stops > 0 {
-            let bank = self.navigation.get_or_insert_with(|| Bank {
-                order: Buffers::new(self.hits.readers()),
-                lines: None,
-                views: Buffers::new(self.hits.readers()),
-            });
-            bank.order.reserve([stops, ports, 0, 0, 0], b)?;
+            let bank = self.navigation_bank();
+            bank.order.reserve([stops, ports, 0, 0, 0, 0], b)?;
             bank.views.reserve([ports], b)?;
         }
         Ok(())

@@ -1,29 +1,58 @@
 //! Presence bits only. Application messages stay in the installed BEAM route.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Actions(u16);
+pub(crate) struct Actions([u8; 3]);
 impl Actions {
-    pub const CLICK: u16 = 1;
-    pub const FOCUS: u16 = 2;
-    pub const BLUR: u16 = 4;
-    pub const PRESS: u16 = 8;
-    pub const UP: u16 = 16;
-    pub const DOWN: u16 = 32;
-    pub const LEFT: u16 = 64;
-    pub const RIGHT: u16 = 128;
-    const DRAG: u16 = 256;
-    pub const EDITOR: u16 = 512;
-    pub const SLIDER: u16 = 4096;
-    pub(super) fn slider(&mut self) {
-        self.0 |= Self::SLIDER;
+    // Three bytes leave room for the escape discriminator in a 40-byte HitSite.
+    fn bits(self) -> u32 {
+        let [a, b, c] = self.0;
+        u32::from_le_bytes([a, b, c, 0])
     }
-    pub const KEYS: u16 = 2048;
-    pub const CHANGE: u16 = 1024;
+    fn update(&mut self, mask: u32, enabled: bool) {
+        let bits = if enabled {
+            self.bits() | mask
+        } else {
+            self.bits() & !mask
+        };
+        let [a, b, c, _] = bits.to_le_bytes();
+        self.0 = [a, b, c];
+    }
+    pub const MOUSE_DOWN: u32 = 1 << 13;
+    pub const MOUSE_UP: u32 = 1 << 14;
+    pub const MOUSE_ENTER: u32 = 1 << 15;
+    pub const MOUSE_LEAVE: u32 = 1 << 16;
+    pub const MOUSE_MOVE: u32 = 1 << 17;
+    pub const HOVER: u32 = Self::MOUSE_ENTER | Self::MOUSE_LEAVE;
+    pub const MOUSE: u32 = Self::MOUSE_DOWN | Self::MOUSE_UP | Self::HOVER | Self::MOUSE_MOVE;
+    // Down also competes with the existing focus/gesture/control press owners;
+    // move competes with all ordinary cursor owners. Up is location-only.
+    pub const PRIMARY_PRESS: u32 = !Self::MOUSE | Self::MOUSE_DOWN;
+    pub const CLICK: u32 = 1;
+    pub const FOCUS: u32 = 2;
+    pub const BLUR: u32 = 4;
+    pub const PRESS: u32 = 8;
+    pub const UP: u32 = 16;
+    pub const DOWN: u32 = 32;
+    pub const LEFT: u32 = 64;
+    pub const RIGHT: u32 = 128;
+    const DRAG: u32 = 256;
+    pub const EDITOR: u32 = 512;
+    pub const SLIDER: u32 = 4096;
+    pub(super) fn slider(&mut self) {
+        self.update(Self::SLIDER, true);
+    }
+    pub const KEYS: u32 = 2048;
+    pub const CHANGE: u32 = 1024;
     pub(super) fn editor(&mut self) {
-        self.0 |= Self::EDITOR;
+        self.update(Self::EDITOR, true);
     }
     pub(super) fn set(&mut self, tag: u8, enabled: bool) {
         let bit = match tag {
             40 => Self::CLICK,
+            41 => Self::MOUSE_DOWN,
+            42 => Self::MOUSE_UP,
+            43 => Self::MOUSE_ENTER,
+            44 => Self::MOUSE_LEAVE,
+            45 => Self::MOUSE_MOVE,
             56 => Self::CHANGE,
             57 => Self::FOCUS,
             58 => Self::BLUR,
@@ -36,20 +65,22 @@ impl Actions {
             88 => Self::DRAG,
             _ => unreachable!(),
         };
-        if enabled {
-            self.0 |= bit
-        } else {
-            self.0 &= !bit
-        }
+        self.update(bit, enabled);
     }
-    pub fn has(self, mask: u16) -> bool {
-        self.0 & mask != 0
+    pub fn has(self, mask: u32) -> bool {
+        self.bits() & mask != 0
     }
     pub fn focusable(self) -> bool {
         self.has(Self::FOCUS | Self::BLUR | Self::PRESS | Self::EDITOR | Self::SLIDER | Self::KEYS)
     }
+    pub(super) fn mouse_bits(self) -> u8 {
+        ((self.bits() & Self::MOUSE) >> 13) as u8
+    }
+    pub(super) fn mouse_mask(bits: u8) -> u32 {
+        u32::from(bits) << 13
+    }
     pub fn any(self) -> bool {
-        self.0 != 0
+        self.bits() != 0
     }
     pub fn drag(self) -> bool {
         self.has(Self::DRAG)

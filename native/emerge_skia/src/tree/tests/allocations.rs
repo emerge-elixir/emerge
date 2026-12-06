@@ -2569,3 +2569,57 @@ fn five_predicted_slider_values_share_the_stop_not_the_installed_thumb() {
         assert_eq!(first.hits.target_at(first.viewport, 5., 20.).unwrap().1, 4);
     });
 }
+
+#[test]
+fn five_mouse_readers_keep_their_own_hover_ancestry_and_release_geometry() {
+    use interaction::Actions;
+    heap_test(|c| {
+        let parent = |on| block(&[px(1, 64.), px(2, 32.), vec![43, on]]);
+        let child = |width| block(&[px(1, width), px(2, 32.), vec![42, 1], vec![44, 1]]);
+        let mut writer = Publisher::new(0);
+        let mut tree = Tree::for_session(0);
+        let frames = [(8., 1), (16., 0), (24., 1), (32., 0), (40., 1)].map(|(width, on)| {
+            let wire = if tree.root.is_none() {
+                upload(&[
+                    node(1, 4, parent(1), &[2]),
+                    node(2, 4, parent(on), &[3]),
+                    node(3, 4, child(width), &[]),
+                ])
+            } else {
+                patch(
+                    2,
+                    2,
+                    &[
+                        node(2, 4, parent(on), &[3]),
+                        attr_record(3, 4, child(width)),
+                    ],
+                )
+            };
+            writer.apply(&wire, 1.).unwrap().install(&mut tree);
+            let scene = c.zero("publish sparse hover parents and hit sites", || {
+                tree.refresh(64., 32., 1.).unwrap();
+                tree.seal().unwrap()
+            });
+            (width as f32, on, scene)
+        });
+        c.zero(
+            "read all five installed hover paths and release locations",
+            || {
+                for (width, on, s) in &frames {
+                    let nav = s.navigation.as_ref().unwrap();
+                    assert!(nav.tab(None, false).is_none());
+                    let at = |x, mask| s.hits.match_at(s.viewport, x, 3., mask);
+                    let leaf = at(*width - 1., Actions::HOVER).unwrap();
+                    let parent = at(*width + 1., Actions::HOVER).unwrap();
+                    assert_eq!(parent.id, if *on == 1 { 2 } else { 1 });
+                    let mut path = nav.hover_chain(leaf.key);
+                    assert_eq!(path.next(), Some(leaf.key));
+                    assert_eq!(path.next(), Some(parent.key));
+                    assert_eq!(path.count(), usize::from(*on));
+                    assert_eq!(at(*width - 1., Actions::MOUSE_UP).unwrap().id, 3);
+                    assert!(at(*width + 1., Actions::MOUSE_UP).is_none());
+                }
+            },
+        )
+    })
+}

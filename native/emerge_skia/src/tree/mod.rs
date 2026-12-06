@@ -50,7 +50,7 @@ pub(crate) use text::BUNDLED_FONTS;
 pub use text::{Family, TextMeasurer};
 new_key_type! { pub(crate) struct Key; }
 /// Root is at depth zero. Enforced during upload, before mounting.
-const MAX_DEPTH: usize = 512;
+pub(crate) const MAX_DEPTH: usize = 512;
 const SESSION_READERS: usize = 5;
 
 use shapes::{FlowInput, Shape};

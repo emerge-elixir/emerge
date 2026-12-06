@@ -16,6 +16,7 @@ struct Totals {
     sliders: usize,
     multiline: usize,
     bound: usize,
+    hover: usize,
     texts: usize,
     images: usize,
     groups: usize,
@@ -40,6 +41,10 @@ impl Totals {
             &mut self.bound,
             usize::from(a.actions.has(interaction::Actions::KEYS)),
         );
+        count(
+            &mut self.hover,
+            usize::from(a.actions.has(interaction::Actions::HOVER)),
+        );
         count(&mut self.sliders, usize::from(shape == Shape::Slider));
         count(&mut self.editors, usize::from(shape.editor()));
         count(&mut self.multiline, usize::from(shape == Shape::Multiline));
@@ -63,7 +68,7 @@ impl Totals {
 // A workspace is sent only on growth. Its arrays are provisioned against the
 // declaration, not borrowed from a computing tree. In steady state a turn
 // carries no computed stores. Two glyph generations can overlap in measure.
-const DIMENSIONS: usize = 24;
+const DIMENSIONS: usize = 25;
 #[derive(Default, Clone, Copy)]
 struct Capacity {
     // Already reserved by the writer for old and staged generational keys.
@@ -139,6 +144,7 @@ impl Capacity {
                 t.bound,
                 t.multiline,
                 t.sliders,
+                t.hover,
             ],
             window,
         })
@@ -197,6 +203,7 @@ impl Capacity {
             bound,
             multi,
             sliders,
+            hover,
         ] = self.dimensions;
         let editors = single + multi;
         let hits = paint::HitDemand {
@@ -239,6 +246,7 @@ impl Capacity {
             0,    // bound-stop vectors priced below on both funding paths
             2048, // multiline editor map and installed navigation handles
             0,    // slider map and navigation handles priced on both paths
+            0,    // sparse hover links priced below
         ];
         let legacy = std::iter::once(keys)
             .chain(self.dimensions)
@@ -350,6 +358,7 @@ impl Capacity {
                     paint::editor_bank_credit(single, multi, SESSION_READERS)
                         + base_price::array::<true, skia_safe::Point>(band_points as u128)
                             * (SESSION_READERS + 1) as u128
+                        + paint::hover_credit(hover, SESSION_READERS)
                         + paint::slider_credit(sliders, SESSION_READERS)
                         + paint::bound_stop_credit(bound, SESSION_READERS),
                 )
@@ -377,6 +386,7 @@ impl Capacity {
             .sliders
             .try_reserve(sliders)
             .map_err(pool::capacity_error)?;
+        t.output.reserve_hover(hover, Budget(0))?;
         t.output.reserve_slider_stops(sliders)?;
         t.output.reserve_bound_stops(bound)?;
         if scrolls != 0 {
@@ -1135,7 +1145,7 @@ impl Publication {
         let e = &mut t.elements;
         for &k in self.removed.iter() {
             if e.slots.contains_key(k) {
-                t.layers.navigation_changed |= !e.slots[k].stats.stops.is_empty();
+                t.layers.navigation_changed |= e.slots[k].stats.indexed();
                 t.layers.evict(k);
                 t.output.forget_material(k);
                 e.evict(k);

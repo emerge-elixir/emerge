@@ -252,6 +252,8 @@ static int command(int fd, uint32_t flags, void *p) {
   else if (sscanf(line, "mouse_move %d", &begin) == 1)
     wl_pointer_send_motion(pointer, 10, wl_fixed_from_int(begin),
                            wl_fixed_from_int(24));
+  else if (sscanf(line, "raw_button %u %u", &a, &b) == 2)
+    wl_pointer_send_button(pointer, wl_display_next_serial(display), 0, a, b);
   else if (sscanf(line, "button %u", &b) == 1)
     wl_pointer_send_button(pointer, wl_display_next_serial(display), 0, 0x110,
                            b);

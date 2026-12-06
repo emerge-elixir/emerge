@@ -19,11 +19,19 @@ pub(in crate::tree) struct HitTopology {
     branches: u32,
     largest_child: u32,
     own: bool,
+    mouse: u8,
+    child_mouse: u8,
     direct_port: bool,
     complex_children: bool,
     complex: bool,
 }
 impl HitTopology {
+    pub(super) fn mouse_mask(self) -> u32 {
+        Actions::mouse_mask(self.mouse)
+    }
+    pub(super) fn hover_children(self) -> bool {
+        Actions::mouse_mask(self.child_mouse) & Actions::HOVER != 0
+    }
     #[cfg(any(test, feature = "bench-diagnostics"))]
     fn scratch_bound_bytes(&self) -> usize {
         // Only used to bound hit compiler scratch. Omit row pitches and all
@@ -42,6 +50,7 @@ impl HitTopology {
             self.smallest.min(h)
         };
         self.largest = self.largest.max(h.max(1)); // also marks a seen, unproved child
+        self.child_mouse |= child.mouse;
         self.complex_children |= child.complex;
         self.descendants += sites;
         self.branches += child.branches + u32::from(child.descendants != 0);
@@ -74,6 +83,7 @@ impl HitTopology {
             && a.sizing.spacing[1] == 0.
             && !a.space_evenly;
         // Ports, prose and escaping edges can emit even without actions.
+        self.mouse = self.child_mouse | a.actions.mouse_bits();
         self.own = a.actions.any() || a.scroll.tracked() || shape == Shape::Paragraph;
         self.complex = self.complex_children
             || a.pose_declared
@@ -84,12 +94,18 @@ impl HitTopology {
     }
 }
 impl Subtree {
+    pub(in crate::tree) fn indexed(self) -> bool {
+        !self.stops.is_empty() || self.hit.mouse_mask() & Actions::HOVER != 0
+    }
     // The packed stop count summarizes actions.focusable() (focus/blur/press)
     // for navigation and its admission. Even a click-only mount reserves
     // the field. Do not charge the surrounding shared topology to input.
     #[cfg(any(test, feature = "bench-diagnostics"))]
     pub(in crate::tree) fn listener_summary_bytes(&self) -> usize {
-        self.hit.scratch_bound_bytes() + size_of_val(&self.stops)
+        self.hit.scratch_bound_bytes()
+            + size_of_val(&self.stops)
+            + size_of_val(&self.hit.mouse)
+            + size_of_val(&self.hit.child_mouse)
     }
     pub(super) fn has_row_targets(self) -> bool {
         self.hit.descendants != 0

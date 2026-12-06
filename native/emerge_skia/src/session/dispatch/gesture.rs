@@ -51,7 +51,7 @@ fn drag_event(cx: &Context<'_, '_>, t: Listener, phase: Atom) {
     let [x, y] = t.local;
     cx.payload(t.id, drag(), Drag { phase, x, y });
 }
-fn swipe_direction(axis: usize, d: f32) -> (u16, Atom) {
+fn swipe_direction(axis: usize, d: f32) -> (u32, Atom) {
     match (axis, d > 0.) {
         (0, false) => (Actions::LEFT, swipe_left()),
         (0, true) => (Actions::RIGHT, swipe_right()),
@@ -126,6 +126,7 @@ impl Dispatcher {
         map: impl Fn([f32; 2]) -> [f32; 2],
         contact: impl FnOnce(u64) -> Option<[f32; 2]>,
     ) {
+        self.mouse.remap(&map);
         self.scroll.remap(&map);
         if let Some(g) = &mut self.gesture {
             let last = match g.source {
@@ -169,12 +170,19 @@ impl Dispatcher {
     ) -> Result<(), &'static str> {
         use TouchPhase::*;
         let [x, y] = at;
+        let press_target = || {
+            if source == Source::Mouse {
+                s.hits.match_at(s.viewport, x, y, Actions::PRIMARY_PRESS)
+            } else {
+                s.hits.listener_at(s.viewport, x, y)
+            }
+        };
         if phase == Down {
             if self.gesture.is_some() {
                 return Ok(());
             }
             let chrome = self.scroll.press(s, x, y, cx);
-            let listener = s.hits.listener_at(s.viewport, x, y);
+            let listener = press_target();
             if !chrome {
                 let focus = listener.and_then(|t| s.navigation.as_ref()?.get(t.key));
                 self.focus_field(s, focus, source != Source::Mouse, cx);
@@ -320,7 +328,7 @@ impl Dispatcher {
             Mode::Pending | Mode::Editor => {
                 self.scroll.cancel();
                 if g.tap
-                    && let Some((a, b)) = g.listener.zip(s.hits.listener_at(s.viewport, x, y))
+                    && let Some((a, b)) = g.listener.zip(press_target())
                     && a.key == b.key
                 {
                     if source != Source::Mouse && b.actions.has(Actions::EDITOR) {

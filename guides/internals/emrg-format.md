@@ -131,6 +131,8 @@ A full export includes one definition per distinct inline payload. An incrementa
 The attr block continues to use the typed attr encoding from
 `Emerge.Engine.AttrCodec`, but nearby tags are no longer present in v6.
 
+The retained readers accept tags `41`–`45` (mouse down, up, enter, leave, move respectively) as single boolean bytes (`0` or `1`). These are presence flags only: local coordinates come from the installed hit geometry, and callback addresses stay in the application route registry.
+
 Notable tag coverage includes:
 
 ```text

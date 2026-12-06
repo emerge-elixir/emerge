@@ -652,10 +652,10 @@ defmodule Emerge.UI.Internal.Validation do
   end
 
   @doc false
-  def validate_omitted!(:animate_change, value),
+  def validate_projection_attr!(:animate_change, value),
     do: AttrValidation.normalize_change_policies!(value)
 
-  def validate_omitted!(:virtual_key, value) do
+  def validate_projection_attr!(:virtual_key, value) do
     %{tap: tap, hold_ms: hold, repeat_ms: repeat} = Event.normalize_virtual_key!(value)
 
     text =
@@ -670,7 +670,7 @@ defmodule Emerge.UI.Internal.Validation do
            do: raise(ArgumentError, "invalid virtual key text or duration")
   end
 
-  def validate_omitted!(key, value) do
+  def validate_projection_attr!(key, value) do
     if is_nil(value), do: raise(ArgumentError, "invalid nil #{key} declaration")
     validate_attr_entry!("retained declaration", {key, value}, MapSet.new())
   end
