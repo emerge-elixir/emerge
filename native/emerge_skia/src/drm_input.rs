@@ -776,6 +776,11 @@ fn evdev_key_to_kind(key: Key) -> Option<KeyKind> {
         Key::KEY_NUMLOCK => KeyKind::Key(CanonicalKey::NumLock),
         Key::KEY_SYSRQ => KeyKind::Key(CanonicalKey::PrintScreen),
         Key::KEY_PAUSE => KeyKind::Key(CanonicalKey::Pause),
+        Key::KEY_OK => KeyKind::Key(CanonicalKey::Ok),
+        Key::KEY_EXIT => KeyKind::Key(CanonicalKey::Exit),
+        Key::KEY_BACK => KeyKind::Key(CanonicalKey::Back),
+        Key::KEY_PLAYCD => KeyKind::Key(CanonicalKey::PlayCd),
+        Key::KEY_FORWARD => KeyKind::Key(CanonicalKey::Forward),
         Key::KEY_MENU => KeyKind::Key(CanonicalKey::ContextMenu),
         Key::KEY_LEFTSHIFT | Key::KEY_RIGHTSHIFT => KeyKind::Key(CanonicalKey::Shift),
         Key::KEY_LEFTCTRL | Key::KEY_RIGHTCTRL => KeyKind::Key(CanonicalKey::Control),
@@ -1083,6 +1088,49 @@ mod tests {
             ..Default::default()
         });
         assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn cec_remote_keys_deliver_press_repeat_and_release_without_text() {
+        let (mut input, rx, _) = test_input(16);
+        let key_event = |key: Key, state| Event {
+            kind: 2, // libinput keyboard key, not a pointer button
+            device: 1,
+            code: key.code().into(),
+            state,
+            ..Default::default()
+        };
+        let assert_edge = |name, expected| {
+            assert!(
+                matches!(rx.try_recv(), Ok(EventMsg::InputEvent(InputEvent::Key { key, action, mods: 0 }))
+                if key.atom_name() == name && action == expected),
+                "missing {name} edge {expected}"
+            );
+            assert!(rx.try_recv().is_err(), "unexpected extra event for {name}");
+        };
+
+        for (code, name) in [
+            (Key::KEY_OK, "ok"),
+            (Key::KEY_EXIT, "exit"),
+            (Key::KEY_BACK, "back"),
+            (Key::KEY_PLAYCD, "play_cd"),
+            (Key::KEY_FORWARD, "forward"),
+        ] {
+            input.dispatch_event(key_event(code, 1));
+            assert_edge(name, ACTION_PRESS);
+            let deadline = input.repeat_key.as_ref().unwrap().deadline;
+            input.repeat_keyboard(deadline);
+            assert_edge(name, ACTION_PRESS);
+            input.dispatch_event(key_event(code, 0));
+            assert_edge(name, ACTION_RELEASE);
+            input.repeat_keyboard(deadline + Duration::from_secs(1));
+            assert!(input.repeat_key.is_none() && rx.try_recv().is_err());
+        }
+
+        for state in [1, 0] {
+            input.dispatch_event(key_event(Key::KEY_RESERVED, state));
+            assert!(input.repeat_key.is_none() && rx.try_recv().is_err());
+        }
     }
 
     #[test]

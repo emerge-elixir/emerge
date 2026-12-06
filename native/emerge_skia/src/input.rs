@@ -274,6 +274,11 @@ pub mod keyboard {
                 | CanonicalKey::PrintScreen
                 | CanonicalKey::Pause
                 | CanonicalKey::ContextMenu
+                | CanonicalKey::Ok
+                | CanonicalKey::Exit
+                | CanonicalKey::Back
+                | CanonicalKey::PlayCd
+                | CanonicalKey::Forward
                 | CanonicalKey::F1
                 | CanonicalKey::F2
                 | CanonicalKey::F3

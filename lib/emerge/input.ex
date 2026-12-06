@@ -25,6 +25,11 @@ defmodule Emerge.Input do
   lengths are UTF-8 bytes. A preedit cursor range is optional and is supplied by
   the platform's IME, not a selection in the application's committed text.
 
+  On the Linux DRM evdev input path, remote buttons `KEY_OK`, `KEY_EXIT`,
+  `KEY_BACK`, `KEY_PLAYCD` and `KEY_FORWARD` produce `:ok`, `:exit`, `:back`,
+  `:play_cd` and `:forward`, respectively. They send key presses and releases,
+  never text. For example, match `{:key, {:ok, :press, _mods}}` to select an item.
+
   Pointer positions are backend surface coordinates, not the logical positions
   delivered by `Emerge.UI.Event` mouse or drag handlers. Use element events for
   control-local coordinates and captured dragging; raw observers do not capture
@@ -177,6 +182,11 @@ defmodule Emerge.Input do
           | :f22
           | :f23
           | :f24
+          | :ok
+          | :exit
+          | :back
+          | :play_cd
+          | :forward
           | :unknown
   @type key_event :: {:key, {key(), action(), [modifier()]}}
   @type text_event ::

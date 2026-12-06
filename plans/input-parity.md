@@ -1,6 +1,6 @@
 # Input control parity, one behavior at a time
 
-**Steps 1–11 implemented. Steps 6, 8, 9, 10 and 11 have Wayland socket-protocol coverage; physical seat verification is outstanding. [Step 9’s hover listener withdrawal regression](hover-listener-withdrawal.md) is fixed. Step 12 (evdev remote keys) is next.** Scope: all four `Emerge.UI.Input` helpers, the element events and interaction styles they use, on binary headless and retained Wayland. `Input.button/2` already builds an ordinary El; focus, press, click, drag, swipe, Tab reveal and content scrolling are controls to preserve, not subsystems to port again. Step 12 also covers the five reported Linux evdev remote keys. Broader DRM parity, macOS, video, general animation, custom font registration and new gestures remain separate. Backend raw event coverage is not the same as an element callback.
+**Steps 1–12 implemented. Steps 6, 8, 9, 10 and 11 have Wayland socket-protocol coverage; physical seat verification is outstanding. [Step 9’s hover listener withdrawal regression](hover-listener-withdrawal.md) is fixed. Step 12 has evdev conversion coverage; the physical CEC remote check is outstanding.** Scope: all four `Emerge.UI.Input` helpers, the element events and interaction styles they use, on binary headless and retained Wayland. `Input.button/2` already builds an ordinary El; focus, press, click, drag, swipe, Tab reveal and content scrolling are controls to preserve, not subsystems to port again. Step 12 also covers the five reported Linux evdev remote keys. Broader DRM parity, macOS, video, general animation, custom font registration and new gestures remain separate. Backend raw event coverage is not the same as an element callback.
 
 Use the [public constructors](../lib/emerge/ui/input.ex), [slider options](../lib/emerge/ui/input/slider.ex) and [event contracts](../lib/emerge/ui/event.ex). Pin behavior comparisons to local `main@1807828`; the retained starting point is `97eb72b`. Useful reference code **on main**: `native/emerge_skia/src/events/{text_ops.rs,registry_builder.rs,runtime.rs}`, `events/runtime/tests/delayed/{text_echo,pointer}.rs`, `tree/render/tests/multiline.rs` and `backend/wayland/text_input.rs`. Run the same small declarations and input traces on both sides. Port behavior, not main's listener runtime. If the docs and the reference disagree, record the case before choosing a behavior.
 
@@ -158,3 +158,22 @@ The installed keyboard lookup serves both focused bindings and virtual descripto
 **Checks:** 456 native passed, 4 ignored; Clippy clean. 58 focused, 35 stage and 7 Wayland protocol tests passed. Full Mix seed 17: 1,031/1,060 passed, 21 excluded, the same 29 failing names as the preceding checkpoint. 256 and 20,000 rows delivered at the default limit and 80% headroom; original wire 470,200,320 base + 4,532,018 recording bytes. Release sparse prepare: 26 calls/7,536 B first, then 5/1,912 or 7/4,344 B. Zero alloc/realloc/free from prepared apply through sealing. These are not combined listener peak bytes.
 
 Original demo: the Showcase interaction workspace and dropdown smoke tests passed headless with the matched renderer. Repository-wide strict Credo still reports two number-formatting findings in unchanged files (`scroll/options.ex` and `single_line_selection_test.exs`).
+
+## Step 12: Linux evdev remote keys
+
+The DRM input owner maps `KEY_OK` → `:ok`, `KEY_EXIT` → `:exit`, `KEY_BACK` → `:back`, `KEY_PLAYCD` → `:play_cd` and `KEY_FORWARD` → `:forward`. These are distinct keys, not aliases for Enter, Escape, Backspace or pointer buttons. Applications can match them without invoking unrelated editor commands. Holding one follows normal keyboard repeat (`:press`); release stops repeat. None commits text.
+
+**Conversion check:** The [DRM owner regression](../native/emerge_skia/src/drm_input.rs) feeds each Linux code into `dispatch_event` as a keyboard event, advances the repeat deadline, then releases it. It checks every emitted edge by public name, no extra events, and no event or repeat for `KEY_RESERVED`. Before the fix it failed on the first `KEY_OK` press. The retained library does not link the DRM owner. To reproduce the 24 passing owner tests from the repository root, use a temporary copy of the reference host:
+
+```sh
+ref=$(mktemp -d)
+git archive 1807828 | tar -x -C "$ref"
+cp native/emerge_skia/src/{drm_input,input,keys}.rs "$ref/native/emerge_skia/src/"
+(cd "$ref/native/emerge_skia" && cargo test --locked --no-default-features --features drm --lib drm_input::tests)
+```
+
+**Public routing check:** The [headless focused-key test](../test/emerge_skia/focused_keys_test.exs) verifies all five atoms in raw observer events and focused bindings. It does not test Linux conversion, device discovery or HDMI-CEC transport.
+
+**Physical remote:** Not tested. On a DRM host with a CEC remote, compare the kernel's five evdev codes with `handle_input/2` key/text subscriptions; check press, held repeat, release and absence of text.
+
+**Checks:** 456 retained native tests passed (4 ignored), Clippy clean. All 14 focused-key and virtual-key Mix tests passed together. Full Mix seed 17 on rerun: 1,032/1,061 passed, 21 excluded, the same 29 failing names as step 11. The first run also timed out waiting for initial focus in an existing virtual-key test; it passed both the focused run and the full rerun.

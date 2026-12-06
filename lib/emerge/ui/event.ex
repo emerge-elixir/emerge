@@ -301,107 +301,7 @@ defmodule Emerge.UI.Event do
   @type key_match_mode :: :exact | :all
 
   @typedoc "Canonical key atoms accepted by keyboard event helpers."
-  @type key_name ::
-          :a
-          | :b
-          | :c
-          | :d
-          | :e
-          | :f
-          | :g
-          | :h
-          | :i
-          | :j
-          | :k
-          | :l
-          | :m
-          | :n
-          | :o
-          | :p
-          | :q
-          | :r
-          | :s
-          | :t
-          | :u
-          | :v
-          | :w
-          | :x
-          | :y
-          | :z
-          | :digit_0
-          | :digit_1
-          | :digit_2
-          | :digit_3
-          | :digit_4
-          | :digit_5
-          | :digit_6
-          | :digit_7
-          | :digit_8
-          | :digit_9
-          | :minus
-          | :equal
-          | :plus
-          | :asterisk
-          | :left_bracket
-          | :right_bracket
-          | :backslash
-          | :semicolon
-          | :apostrophe
-          | :grave
-          | :comma
-          | :period
-          | :slash
-          | :space
-          | :enter
-          | :tab
-          | :escape
-          | :backspace
-          | :insert
-          | :delete
-          | :home
-          | :end
-          | :page_up
-          | :page_down
-          | :arrow_left
-          | :arrow_right
-          | :arrow_up
-          | :arrow_down
-          | :shift
-          | :control
-          | :alt
-          | :alt_graph
-          | :super
-          | :caps_lock
-          | :num_lock
-          | :scroll_lock
-          | :print_screen
-          | :pause
-          | :context_menu
-          | :f1
-          | :f2
-          | :f3
-          | :f4
-          | :f5
-          | :f6
-          | :f7
-          | :f8
-          | :f9
-          | :f10
-          | :f11
-          | :f12
-          | :f13
-          | :f14
-          | :f15
-          | :f16
-          | :f17
-          | :f18
-          | :f19
-          | :f20
-          | :f21
-          | :f22
-          | :f23
-          | :f24
-          | :unknown
+  @type key_name :: Emerge.Input.key()
 
   @typedoc """
   Keyboard matcher accepted by `on_key_down/2`, `on_key_up/2`, and
@@ -603,6 +503,11 @@ defmodule Emerge.UI.Event do
     :f22,
     :f23,
     :f24,
+    :ok,
+    :exit,
+    :back,
+    :play_cd,
+    :forward,
     :unknown
   ]
 

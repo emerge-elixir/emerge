@@ -66,9 +66,11 @@ The [reference comparisons](image-sizing-and-codecs.md#red-controls-before-imple
 
 - **Virtual keys:** [Step 11](input-parity.md#step-11-virtual-keys) routes tap, hold and repeat to installed controls without taking editor focus.
 
+- **Evdev remote keys:** [Step 12](input-parity.md#step-12-linux-evdev-remote-keys) maps the five reported codes in the DRM input owner and verifies the public atoms independently on binary headless.
+
 #### Remaining
 
-[Input control parity roadmap](input-parity.md): next are the five Linux evdev remote key mappings.
+- **Physical CEC remote:** Verify kernel code delivery and application events on a DRM host. The retained renderer does not yet link that host.
 
 - **Text inputs (`Input.text/2`, `Input.multiline/2`):** Verify candidate placement, typing and cut/paste on a **physical** Wayland seat with a real IME. Socket protocol and headless tests do not establish this.
 - **Video (`video/2`):** Size and fit a named video target and paint its latest frame. Sending headless frames *out* does not implement video input.

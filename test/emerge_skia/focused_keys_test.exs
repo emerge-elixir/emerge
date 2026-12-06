@@ -16,6 +16,44 @@ defmodule EmergeSkia.FocusedKeysTest do
         value
       )
 
+  test "canonical remote keys reach the raw observer and focused bindings" do
+    remote_keys = [:ok, :exit, :back, :play_cd, :forward]
+
+    {_, r} =
+      Headless.mount(
+        {128, 30},
+        fn ->
+          bindings =
+            for k <- remote_keys,
+                binding <- [
+                  Event.on_key_down(k, {:down, k}),
+                  Event.on_key_press(k, {:pressed, k})
+                ],
+                do: binding
+
+          field(
+            [focus_on_mount(), Event.on_focus(:ready), Event.on_change(:edited) | bindings],
+            ""
+          )
+        end,
+        [:key, :text]
+      )
+
+    assert_receive {:application, :ready}
+
+    for k <- remote_keys do
+      key(r, k)
+      assert_receive {:raw, {:key, {^k, :press, []}}}
+      assert_receive {:application, {:down, ^k}}
+      key(r, k, :release)
+      assert_receive {:raw, {:key, {^k, :release, []}}}
+      assert_receive {:application, {:pressed, ^k}}
+    end
+
+    refute_received {:raw, _}
+    refute_received {:application, _}
+  end
+
   test "only the focused owner receives a key; repeat, release modifiers and bare button activation" do
     target = self()
     m = [key: :digit_1, mods: [:ctrl], match: :all]

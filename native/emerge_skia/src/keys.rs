@@ -102,6 +102,11 @@ pub enum CanonicalKey {
     F22,
     F23,
     F24,
+    Ok,
+    Exit,
+    Back,
+    PlayCd,
+    Forward,
     Unknown,
 }
 
@@ -247,6 +252,11 @@ impl CanonicalKey {
             CanonicalKey::F22 => "f22",
             CanonicalKey::F23 => "f23",
             CanonicalKey::F24 => "f24",
+            CanonicalKey::Ok => "ok",
+            CanonicalKey::Exit => "exit",
+            CanonicalKey::Back => "back",
+            CanonicalKey::PlayCd => "play_cd",
+            CanonicalKey::Forward => "forward",
             CanonicalKey::Unknown => "unknown",
         }
     }
@@ -352,6 +362,11 @@ impl CanonicalKey {
             "f22" => CanonicalKey::F22,
             "f23" => CanonicalKey::F23,
             "f24" => CanonicalKey::F24,
+            "ok" => CanonicalKey::Ok,
+            "exit" => CanonicalKey::Exit,
+            "back" => CanonicalKey::Back,
+            "play_cd" => CanonicalKey::PlayCd,
+            "forward" => CanonicalKey::Forward,
             "unknown" => CanonicalKey::Unknown,
             _ => return None,
         })
