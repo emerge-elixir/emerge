@@ -48,7 +48,7 @@ struct Order {
 #[derive(Clone)]
 pub(crate) struct Navigation {
     order: Arc<Order>,
-    lines: Option<Arc<editor_line::Lines>>,
+    pub(super) lines: Option<Arc<editor_line::Lines>>,
     // Same ordinals as order.ports; no lookup or pose copying to refresh these.
     views: Arc<Views>,
 }

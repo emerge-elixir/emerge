@@ -576,6 +576,16 @@ defmodule EmergeSkia.Native do
   defp bounded_input?({:text_commit, {text, mods}}),
     do: bounded_binary?(text, 65_536) and modifiers?(mods, 4)
 
+  defp bounded_input?({:text_preedit, {text, nil}}), do: bounded_binary?(text, 4000)
+
+  defp bounded_input?({:text_preedit, {text, {a, b}}}),
+    do: bounded_binary?(text, 4000) and u32?(a) and u32?(b)
+
+  defp bounded_input?(:text_preedit_clear), do: true
+
+  defp bounded_input?({:delete_surrounding, {before, after_bytes}}),
+    do: u32?(before) and u32?(after_bytes)
+
   defp bounded_input?({:touch, {id, phase, xy}}),
     do:
       is_integer(id) and id in 0..0xFFFF_FFFF_FFFF_FFFF and phase in [:down, :move, :up, :cancel] and
@@ -586,6 +596,7 @@ defmodule EmergeSkia.Native do
   defp bounded_input?({tag, b}) when tag in [:pointer_enter, :focus], do: is_boolean(b)
   defp bounded_input?(_), do: false
 
+  defp u32?(n), do: is_integer(n) and n in 0..0xFFFF_FFFF
   defp point?({x, y}), do: coord?(x) and coord?(y)
   defp point?(_), do: false
   defp coord?(n), do: is_float(n) or (is_integer(n) and n >= -3.403e38 and n <= 3.403e38)

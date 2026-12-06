@@ -91,6 +91,10 @@ impl SeatHandler for WindowApp {
                     self.loop_handle.clone(),
                     Box::new(|app, k, event| app.key(k, event, input::ACTION_PRESS)),
                 ) {
+                    self.clipboard.seat(qh, &seat);
+                    self.display.input.clipboard =
+                        self.clipboard.enabled().then_some(ClipboardRequest::Idle);
+                    self.ime.seat(qh, &seat);
                     self.keyboard = Some((seat, k));
                 }
             }
@@ -123,6 +127,9 @@ impl SeatHandler for WindowApp {
             self.key_focus = false;
             self.mods = 0;
             self.input(Focused { focused: false });
+            self.ime.release();
+            self.display.input.clipboard = None;
+            self.clipboard.release(&self.loop_handle);
         }
         if cap == Capability::Touch && self.touch.device.as_ref().is_some_and(|(s, _)| s == &seat) {
             self.remove_touch();
@@ -142,11 +149,41 @@ impl WindowApp {
                 .as_ref()
                 .is_some_and(|(_, current)| current == k)
         {
+            let key = key_from_keysym(event.keysym);
+            let utf8 = (action == input::ACTION_PRESS
+                && !self.ime.composing()
+                && !matches!(
+                    key,
+                    crate::keys::CanonicalKey::Tab | crate::keys::CanonicalKey::Enter
+                ))
+            .then_some(event.utf8.as_deref())
+            .flatten()
+            .and_then(|s| input::keyboard::text_commit_from_key_and_text(key, self.mods, s));
+            if action == input::ACTION_PRESS {
+                // Multiline Enter is spliced by the key dispatcher itself.
+                let newline = key == crate::keys::CanonicalKey::Enter
+                    && self.mods & !input::MOD_SHIFT == 0
+                    && !self.ime.composing()
+                    && self
+                        .display
+                        .installed
+                        .as_ref()
+                        .and_then(|i| self.display.input.field(&i.bundle))
+                        .is_some_and(|(_, f)| f.multiline());
+                self.ime
+                    .forwarded(utf8.clone().or_else(|| newline.then(|| "\n".into())));
+            }
             self.input(Key {
-                key: key_from_keysym(event.keysym),
+                key,
                 action,
                 mods: self.mods,
             });
+            if let Some(text) = utf8 {
+                self.input(TextCommit {
+                    text,
+                    mods: self.mods,
+                });
+            }
         }
     }
 }
@@ -195,9 +232,10 @@ impl KeyboardHandler for WindowApp {
         _: &Connection,
         _: &QueueHandle<Self>,
         k: &wl_keyboard::WlKeyboard,
-        _: u32,
+        serial: u32,
         event: KeyEvent,
     ) {
+        self.clipboard.serial = Some(serial);
         self.key(k, event, input::ACTION_PRESS);
     }
     fn repeat_key(

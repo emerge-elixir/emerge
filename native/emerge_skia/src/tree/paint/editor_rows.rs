@@ -5,7 +5,17 @@ use super::*;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Style {
     Selection,
-    Rules { bits: u8, ascent: f32, size: f32 },
+    // Only the first and last covered rows can be partially marked.
+    Mark {
+        edges: [f32; 2],
+        ascent: f32,
+        size: f32,
+    },
+    Rules {
+        bits: u8,
+        ascent: f32,
+        size: f32,
+    },
 }
 impl Style {
     pub fn replay(
@@ -22,6 +32,7 @@ impl Style {
                 canvas.draw_rect(sk(r), &paint);
             }
         };
+        let (first, end) = (points.start, points.end);
         for i in points.step_by(multiline::BAND_POINTS) {
             let p = draw.positions[i];
             let extent = draw.positions[i + 1];
@@ -33,6 +44,25 @@ impl Style {
                     width: sel.y - sel.x,
                     height: extent.y,
                 }),
+                Self::Mark {
+                    edges,
+                    ascent,
+                    size,
+                } => {
+                    let a = if i == first { edges[0] } else { 0. };
+                    let b = if i + multiline::BAND_POINTS == end {
+                        edges[1]
+                    } else {
+                        extent.x
+                    };
+                    let h = (size * 0.06).max(1.);
+                    fill(Rect {
+                        x: p.x + a,
+                        y: p.y + ascent + size * 0.08 - h / 2.,
+                        width: b - a,
+                        height: h,
+                    });
+                }
                 Self::Rules { bits, ascent, size } => {
                     let h = (size * 0.06).max(1.);
                     for (bit, off) in [(1, 0.08), (2, -0.3)] {
@@ -78,6 +108,11 @@ pub(super) fn paint(
             f(r, x, y)
         })
     };
+    let mark = field
+        .filter(|_| selection.is_some() && bits & 1 == 0)
+        .and_then(|v| v.marked)
+        .map(|m| m.range());
+    let mut marked: Option<(Range<usize>, [f32; 2])> = None;
     let mut caret = None;
     let start = draw.positions.len();
     if bits != 0 || selection.is_some() {
@@ -103,7 +138,18 @@ pub(super) fn paint(
                     sel = Point::new(src.edge(r, a), src.edge(r, b));
                 }
             }
-            if r.width > 0. && (bits != 0 || sel.x < sel.y) {
+            let covered = mark
+                .as_ref()
+                .map(|m| range.start.max(m.start)..range.end.min(m.end))
+                .filter(|r| !r.is_empty());
+            if r.width > 0. && (bits != 0 || sel.x < sel.y || covered.is_some()) {
+                if let Some(span) = covered {
+                    let i = draw.positions.len();
+                    let (points, edges) =
+                        marked.get_or_insert_with(|| (i..i, [src.edge(r, span.start), 0.]));
+                    points.end = i + multiline::BAND_POINTS;
+                    edges[1] = src.edge(r, span.end);
+                }
                 draw.positions.push(Point::new(x, y));
                 draw.positions.push(Point::new(r.width, src.height));
                 draw.positions.push(sel);
@@ -152,7 +198,21 @@ pub(super) fn paint(
             clip,
         });
     }
-    if let Some(r) = caret.and_then(|r| r.intersection(clip)) {
+    if let Some((points, edges)) = marked {
+        draw.push(Command::EditorBands {
+            points,
+            style: Style::Mark {
+                edges,
+                ascent: m.ascent,
+                size: m.size,
+            },
+            brush,
+            clip,
+        });
+    }
+    if !field.is_some_and(|f| f.marked.is_some_and(|m| m.hidden))
+        && let Some(r) = caret.and_then(|r| r.intersection(clip))
+    {
         draw.push(Command::LocalRule(r, brush, clip));
     }
 }

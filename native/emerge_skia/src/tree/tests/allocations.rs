@@ -2284,6 +2284,47 @@ fn fitting_editor_selection_and_five_installed_lines_use_no_heap() {
         };
         let first = frame(&mut t);
         let now = std::time::Instant::now();
+        let preedit = ["猫", "é", "に本", "abc"].map(|s| editor::ImeBatch {
+            preedit: Some(s.into()),
+            cursor: Some((0, 0)),
+            ..Default::default()
+        });
+        counter.zero(
+            "pinned preedits do not mutate a value or allocate during layout",
+            || {
+                let pins = preedit.each_ref().map(|b| {
+                    assert!(
+                        inbox
+                            .ime(
+                                key,
+                                b,
+                                editor::Note {
+                                    field: &field,
+                                    now,
+                                    emit: true,
+                                    send: |_: &str| unreachable!()
+                                }
+                            )
+                            .unwrap()
+                    );
+                    assert!(inbox.collect(&mut t));
+                    frame(&mut t)
+                });
+                for s in &pins {
+                    assert!(matches!(
+                        s.navigation
+                            .as_ref()
+                            .unwrap()
+                            .pick(key, [110., 5.], false, false),
+                        Some(editor::Pick::Caret(1, false))
+                    ));
+                }
+                assert!(inbox.cancel_preedit(key, &field));
+                assert!(inbox.collect(&mut t));
+                drop(pins);
+                drop(frame(&mut t));
+            },
+        );
         counter.zero("five distinct line readers and selection/replacement",||{
             let frames=["b","x","猫","z"].map(|s|{assert!(inbox.append(key,&field,s,now,true,|_|()).unwrap());assert!(inbox.collect(&mut t));frame(&mut t)});
             for (i,s) in std::iter::once(&first).chain(&frames).enumerate(){

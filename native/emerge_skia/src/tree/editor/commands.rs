@@ -62,7 +62,16 @@ impl Command {
 #[derive(Clone)]
 pub(in crate::tree) struct Shelf(Arc<Mutex<Clipboard>>);
 impl Shelf {
-    pub const CHARGE: usize = 2 * (LIMIT + 1) + 256;
+    // Optional Wayland data device: one bounded incoming pipe, one advertised
+    // immutable copy, up to two older copies being served, and replacement
+    // overlap. One shelf per renderer, not one transfer bank per field.
+    pub const CHARGE: usize = 2 * (LIMIT + 1)
+        + 256
+        + if cfg!(all(target_os = "linux", feature = "wayland")) {
+            5 * (LIMIT + 1 + 4096)
+        } else {
+            0
+        };
     pub fn new(funds: &mut storage::Allowance) -> Result<Self, String> {
         let grant = funds.reserve(Self::CHARGE)?;
         Ok(Self(Arc::new(Mutex::new(Clipboard {
@@ -90,6 +99,12 @@ impl Clipboard {
         if !r.is_empty() {
             Self::save(&mut self.primary, &p.value[selection::bytes(&p.value, r)]);
         }
+    }
+}
+#[cfg(all(target_os = "linux", feature = "wayland"))]
+impl Endpoint {
+    pub(crate) fn clipboard_copy(&self) -> Arc<str> {
+        Arc::from(self.shelf.write().regular.as_str())
     }
 }
 impl Prediction {

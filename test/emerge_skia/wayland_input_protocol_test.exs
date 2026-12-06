@@ -1,0 +1,199 @@
+# Opt-in socket test, not a physical seat. Build the small libwayland-server
+# peer as described in plans/input-parity.md, then run this file in its own VM.
+if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
+  defmodule EmergeSkia.WaylandInputProtocolTest do
+    use ExUnit.Case, async: false
+    @peer peer
+    defmodule View do
+      use Emerge
+
+      def mount(opts) do
+        {:ok, %{to: opts[:to], field: {:first, ""}, kind: opts[:kind]},
+         %Emerge.Config{
+           output: %Emerge.Config.Window{backend: :wayland, size: {96, 48}},
+           renderer: [api: :raster, raster_present: :cpu],
+           assets: [otp_app: :emerge]
+         }}
+      end
+
+      def render(%{field: {id, value}, kind: kind}) do
+        apply(Input, kind, [
+          [
+            key(id),
+            focus_on_mount(),
+            Event.on_focus(:focused),
+            width(fill()),
+            height(fill()),
+            padding(4),
+            Background.color(:white),
+            Font.color(:black),
+            Event.on_change(:edited),
+            Event.on_key_down(:z, :blocked)
+          ],
+          value
+        ])
+      end
+
+      def handle_info({:field, f}, s), do: {:noreply, Viewport.rerender(%{s | field: f})}
+
+      def handle_info(msg, s) do
+        send(s.to, {:routed, msg})
+        {:noreply, s}
+      end
+    end
+
+    defp start(mode, kind \\ :text) do
+      sock = System.fetch_env!("WAYLAND_DISPLAY")
+
+      assert Path.type(sock) == :absolute && !File.exists?(sock),
+             "supply an unused private socket path before starting Mix"
+
+      p =
+        Port.open({:spawn_executable, @peer}, [
+          :binary,
+          :exit_status,
+          {:line, 8192},
+          args: [sock, mode]
+        ])
+
+      assert_receive {^p, {:data, {:eol, "READY"}}}, 3000
+      v = start_supervised!({View, [to: self(), kind: kind]})
+      assert_receive {^p, {:data, {:eol, "FOCUS"}}}, 3000
+      assert_receive {:routed, :focused}, 3000
+      {p, v, Emerge.renderer(v)}
+    end
+
+    defp cmd(p, line), do: Port.command(p, line <> "\n")
+    # If the peer's done raced an in-flight client rectangle commit, v3
+    # requires the client to defer its state push until a matching done.
+    defp reported(p, "TEXT " <> _ = text),
+      do: await_context(p, text, System.monotonic_time(:millisecond) + 2000)
+
+    defp reported(p, s), do: assert_receive({^p, {:data, {:eol, ^s}}}, 2000)
+
+    defp await_context(p, text, deadline) do
+      receive do
+        {^p, {:data, {:eol, ^text}}} -> :ok
+      after
+        20 ->
+          assert System.monotonic_time(:millisecond) < deadline,
+                 "missing context #{inspect(text)}"
+
+          cmd(p, "done")
+          await_context(p, text, deadline)
+      end
+    end
+
+    test "multiline Enter belongs to the composition until acceptance" do
+      {p, _, _} = start("ime", :multiline)
+      reported(p, "ENABLE")
+      reported(p, "TEXT 0 0 ")
+      cmd(p, "pre 0 3 に")
+      cmd(p, "done")
+      cmd(p, "key 28 0")
+      cmd(p, "commit 日本")
+      cmd(p, "done")
+      assert_receive {:routed, {:edited, "日本"}}, 1000
+      reported(p, "TEXT 6 6 日本")
+      cmd(p, "key 28 0")
+      assert_receive {:routed, {:edited, "日本\n"}}, 1000
+      cmd(p, "commit 猫")
+      cmd(p, "done")
+      assert_receive {:routed, {:edited, "日本\n猫"}}, 1000
+      refute_received {:routed, {:edited, _}}
+      stop_supervised!(View)
+    end
+
+    test "wl_keyboard UTF-8 fallback without text-input-v3, including intercepted down" do
+      {p, _, _} = start("keyboard")
+      reported(p, "FRAME")
+      cmd(p, "key 44 0")
+      assert_receive {:routed, :blocked}, 1000
+      cmd(p, "key 30 1")
+      assert_receive {:routed, {:edited, "A"}}, 1000
+      refute_received {:routed, {:edited, _}}
+      stop_supervised!(View)
+    end
+
+    test "v3 done, surrounding bytes, cursor rectangle, seat clipboard and a stale batch" do
+      {p, v, r} = start("ime")
+      reported(p, "ENABLE")
+      reported(p, "TEXT 0 0 ")
+      assert_receive {^p, {:data, {:eol, "RECT " <> box}}}, 2000
+      assert [4, 4, w, h] = String.split(box) |> Enum.map(&String.to_integer/1)
+      assert w >= 1 && h > 8
+      assert {:ok, base} = EmergeSkia.render_to_pixels(r)
+      cmd(p, "pre 0 3 に")
+      cmd(p, "done")
+      reported(p, "FRAME")
+      await_changed(r, base, System.monotonic_time(:millisecond) + 2000)
+      refute_received {:routed, {:edited, _}}
+      cmd(p, "commit 日本")
+      cmd(p, "done")
+      assert_receive {:routed, {:edited, "日本"}}, 1000
+      reported(p, "TEXT 6 6 日本")
+      cmd(p, "del 3 0")
+      cmd(p, "commit 語")
+      cmd(p, "done")
+      assert_receive {:routed, {:edited, "日語"}}, 1000
+      reported(p, "TEXT 6 6 日語")
+      # Ctrl+A
+      cmd(p, "key 30 4")
+      reported(p, "TEXT 6 0 日語")
+      # Ctrl+X
+      cmd(p, "key 45 4")
+      assert_receive {:routed, {:edited, ""}}, 1000
+      assert_receive {^p, {:data, {:eol, "COPIED " <> _}}}, 2000
+      cmd(p, "read")
+      reported(p, "OFFER 日語")
+      cmd(p, "offer")
+      cmd(p, "key 47 4")
+      reported(p, "READ")
+      cmd(p, "send 日本")
+      assert_receive {:routed, {:edited, "日本"}}, 1000
+      reported(p, "TEXT 6 6 日本")
+      # Both a foreign pipe and a v3 batch are outstanding at replacement.
+      cmd(p, "save")
+      cmd(p, "commit stale")
+      cmd(p, "key 47 4")
+      reported(p, "READ")
+      send(v, {:field, {:replacement, "new"}})
+      reported(p, "DISABLE")
+      reported(p, "ENABLE")
+      reported(p, "TEXT 3 3 new")
+      cmd(p, "send late")
+      cmd(p, "old")
+      cmd(p, "commit !")
+      cmd(p, "done")
+      assert_receive {:routed, {:edited, "new!"}}, 2000
+      reported(p, "TEXT 4 4 new!")
+      # Serial at the key press distinguishes its duplicate from the next
+      # independent IM commit. Plain keys also work if no IM handles them.
+      cmd(p, "save")
+      cmd(p, "key 30 0")
+      assert_receive {:routed, {:edited, "new!a"}}, 1000
+      cmd(p, "commit a")
+      cmd(p, "old")
+      cmd(p, "commit 猫")
+      cmd(p, "done")
+      assert_receive {:routed, {:edited, "new!a猫"}}, 1000
+      cmd(p, "commit late")
+      cmd(p, "leave")
+      cmd(p, "old")
+      cmd(p, "enter")
+      reported(p, "ENABLE")
+      reported(p, "TEXT 8 8 new!a猫")
+      cmd(p, "commit ?")
+      cmd(p, "done")
+      assert_receive {:routed, {:edited, "new!a猫?"}}, 1000
+      refute_received {:routed, {:edited, _}}
+      stop_supervised!(View)
+    end
+
+    defp await_changed(r, base, deadline) do
+      assert System.monotonic_time(:millisecond) < deadline
+      assert {:ok, actual} = EmergeSkia.render_to_pixels(r)
+      if actual == base, do: await_changed(r, base, deadline)
+    end
+  end
+end

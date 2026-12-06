@@ -1,0 +1,272 @@
+/* One-client protocol peer for the opt-in Wayland input test. No display,
+ * libinput device, IM daemon or desktop clipboard is needed. stdin is the
+ * test driver; stdout reports actual requests made by the renderer. */
+#define _GNU_SOURCE
+#include "text-input-unstable-v3.h"
+#include "xdg-shell.h"
+#include <assert.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#include <wayland-server.h>
+#include <xkbcommon/xkbcommon.h>
+
+typedef struct wl_resource Res;
+typedef struct wl_client Client;
+static struct wl_display *display;
+static Res *surface, *xdg, *top, *keyboard, *ime, *frame, *buffer, *device,
+    *source;
+static int configured, entered, pasting = -1;
+static uint32_t serial, saved;
+static void destroy(Client *c, Res *r) { wl_resource_destroy(r); }
+static void string(Client *c, Res *r, const char *s) {}
+static void number(Client *c, Res *r, uint32_t n) {}
+static void pair(Client *c, Res *r, uint32_t a, uint32_t b) {}
+static void box(Client *c, Res *r, int x, int y, int w, int h) {}
+static Res *child(Client *c, uint32_t id, const struct wl_interface *iface,
+                  const void *impl) {
+  Res *r = wl_resource_create(c, iface, 1, id);
+  assert(r);
+  wl_resource_set_implementation(r, impl, NULL, NULL);
+  return r;
+}
+static void focus(void) {
+  if (!entered && keyboard && surface && configured) {
+    struct wl_array keys = {0};
+    wl_keyboard_send_enter(keyboard, wl_display_next_serial(display), surface,
+                           &keys);
+    entered = 1;
+    if (ime)
+      zwp_text_input_v3_send_enter(ime, surface);
+    puts("FOCUS");
+  }
+}
+static void commit_surface(Client *c, Res *r) {
+  if (!configured && xdg && top) {
+    struct wl_array states = {0};
+    xdg_toplevel_send_configure(top, 96, 48, &states);
+    xdg_surface_send_configure(xdg, wl_display_next_serial(display));
+    configured = 1;
+  }
+  if (frame) {
+    wl_callback_send_done(frame, 0);
+    wl_resource_destroy(frame);
+    frame = NULL;
+  }
+  if (buffer) {
+    wl_buffer_send_release(buffer);
+    buffer = NULL;
+    puts("FRAME");
+  }
+  focus();
+}
+static void callback(Client *c, Res *r, uint32_t id) {
+  frame = child(c, id, &wl_callback_interface, NULL);
+}
+static void attach(Client *c, Res *r, Res *b, int x, int y) { buffer = b; }
+static const struct wl_surface_interface surface_impl = {.destroy = destroy,
+                                                         .attach = attach,
+                                                         .commit =
+                                                             commit_surface,
+                                                         .damage = box,
+                                                         .frame = callback};
+static void make_surface(Client *c, Res *r, uint32_t id) {
+  surface = child(c, id, &wl_surface_interface, &surface_impl);
+}
+static const struct wl_compositor_interface compositor_impl = {
+    .create_surface = make_surface};
+static const struct xdg_toplevel_interface top_impl = {
+    .destroy = destroy, .set_title = string, .set_app_id = string};
+static void make_top(Client *c, Res *r, uint32_t id) {
+  top = child(c, id, &xdg_toplevel_interface, &top_impl);
+}
+static const struct xdg_surface_interface xdg_impl = {.destroy = destroy,
+                                                      .get_toplevel = make_top,
+                                                      .ack_configure = number,
+                                                      .set_window_geometry =
+                                                          box};
+static void make_xdg(Client *c, Res *r, uint32_t id, Res *s) {
+  xdg = child(c, id, &xdg_surface_interface, &xdg_impl);
+}
+static const struct xdg_wm_base_interface shell_impl = {
+    .destroy = destroy, .get_xdg_surface = make_xdg, .pong = number};
+static const struct wl_keyboard_interface key_impl = {.release = destroy};
+static void make_keyboard(Client *c, Res *r, uint32_t id) {
+  keyboard = child(c, id, &wl_keyboard_interface, &key_impl);
+  struct xkb_context *ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+  struct xkb_rule_names rules = {.layout = "us"};
+  struct xkb_keymap *map = xkb_keymap_new_from_names(ctx, &rules, 0);
+  char *text = xkb_keymap_get_as_string(map, XKB_KEYMAP_FORMAT_TEXT_V1);
+  size_t size = strlen(text) + 1;
+  int fd = memfd_create("test-keymap", MFD_CLOEXEC);
+  assert(fd >= 0 && write(fd, text, size) == (ssize_t)size);
+  wl_keyboard_send_keymap(keyboard, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, fd, size);
+  close(fd);
+  free(text);
+  xkb_keymap_unref(map);
+  xkb_context_unref(ctx);
+  focus();
+}
+static const struct wl_seat_interface seat_impl = {.get_keyboard =
+                                                       make_keyboard};
+static void bind_seat(Client *c, void *data, uint32_t v, uint32_t id) {
+  Res *r = child(c, id, &wl_seat_interface, &seat_impl);
+  wl_seat_send_capabilities(r, WL_SEAT_CAPABILITY_KEYBOARD);
+}
+static void enable(Client *c, Res *r) { puts("ENABLE"); }
+static void disable(Client *c, Res *r) { puts("DISABLE"); }
+static void surround(Client *c, Res *r, const char *s, int a, int b) {
+  printf("TEXT %d %d %s\n", a, b, s);
+}
+static void rect(Client *c, Res *r, int x, int y, int w, int h) {
+  printf("RECT %d %d %d %d\n", x, y, w, h);
+}
+static void commit_ime(Client *c, Res *r) {
+  ++serial;
+  printf("SERIAL %u\n", serial);
+}
+static const struct zwp_text_input_v3_interface ime_impl = {
+    .destroy = destroy,
+    .enable = enable,
+    .disable = disable,
+    .set_surrounding_text = surround,
+    .set_text_change_cause = number,
+    .set_content_type = pair,
+    .set_cursor_rectangle = rect,
+    .commit = commit_ime};
+static void make_ime(Client *c, Res *r, uint32_t id, Res *seat) {
+  ime = child(c, id, &zwp_text_input_v3_interface, &ime_impl);
+  if (entered)
+    zwp_text_input_v3_send_enter(ime, surface);
+}
+static const struct zwp_text_input_manager_v3_interface manager_impl = {
+    .destroy = destroy, .get_text_input = make_ime};
+static void receive_offer(Client *c, Res *r, const char *mime, int fd) {
+  assert(pasting < 0);
+  pasting = fd;
+  puts("READ");
+}
+static const struct wl_data_offer_interface offer_impl = {
+    .destroy = destroy, .receive = receive_offer};
+static const struct wl_data_source_interface source_impl = {.destroy = destroy,
+                                                            .offer = string};
+static void set_selection(Client *c, Res *r, Res *s, uint32_t key_serial) {
+  source = s;
+  printf("COPIED %u\n", key_serial);
+}
+static const struct wl_data_device_interface device_impl = {.set_selection =
+                                                                set_selection};
+static void make_source(Client *c, Res *r, uint32_t id) {
+  child(c, id, &wl_data_source_interface, &source_impl);
+}
+static void make_device(Client *c, Res *r, uint32_t id, Res *seat) {
+  device = child(c, id, &wl_data_device_interface, &device_impl);
+}
+static const struct wl_data_device_manager_interface data_impl = {
+    .create_data_source = make_source, .get_data_device = make_device};
+static void global(Client *c, void *data, uint32_t v, uint32_t id) {
+  const struct wl_interface *i = data;
+  const void *impl =
+      i == &wl_compositor_interface            ? (const void *)&compositor_impl
+      : i == &xdg_wm_base_interface            ? (const void *)&shell_impl
+      : i == &wl_data_device_manager_interface ? (const void *)&data_impl
+                                               : (const void *)&manager_impl;
+  child(c, id, i, impl);
+}
+static void external_offer(void) {
+  if (source) {
+    wl_data_source_send_cancelled(source);
+    source = NULL;
+  }
+  Res *o = child(wl_resource_get_client(device), 0, &wl_data_offer_interface,
+                 &offer_impl);
+  wl_data_device_send_data_offer(device, o);
+  wl_data_offer_send_offer(o, "text/plain;charset=utf-8");
+  wl_data_device_send_selection(device, o);
+}
+static struct wl_event_source *reader;
+static int copied(int fd, uint32_t flags, void *p) {
+  char buf[256];
+  ssize_t n = read(fd, buf, sizeof(buf) - 1);
+  assert(n > 0);
+  buf[n] = '\0';
+  printf("OFFER %s\n", buf);
+  wl_event_source_remove(reader);
+  close(fd);
+  return 0;
+}
+static int command(int fd, uint32_t flags, void *p) {
+  char line[512];
+  if (!fgets(line, sizeof(line), stdin)) {
+    wl_display_terminate(display);
+    return 0;
+  }
+  line[strcspn(line, "\n")] = 0;
+  unsigned key, mods, b, a;
+  int begin, end;
+  char text[256];
+  if (sscanf(line, "key %u %u", &key, &mods) == 2) {
+    wl_keyboard_send_modifiers(keyboard, wl_display_next_serial(display), mods,
+                               0, 0, 0);
+    wl_keyboard_send_key(keyboard, wl_display_next_serial(display), 0, key, 1);
+    wl_keyboard_send_key(keyboard, wl_display_next_serial(display), 0, key, 0);
+  } else if (sscanf(line, "pre %d %d %255s", &begin, &end, text) == 3)
+    zwp_text_input_v3_send_preedit_string(ime, text, begin, end);
+  else if (!strncmp(line, "commit ", 7))
+    zwp_text_input_v3_send_commit_string(ime, line + 7);
+  else if (sscanf(line, "del %u %u", &b, &a) == 2)
+    zwp_text_input_v3_send_delete_surrounding_text(ime, b, a);
+  else if (!strcmp(line, "save"))
+    saved = serial;
+  else if (!strcmp(line, "old"))
+    zwp_text_input_v3_send_done(ime, saved);
+  else if (!strcmp(line, "done"))
+    zwp_text_input_v3_send_done(ime, serial);
+  else if (!strcmp(line, "leave"))
+    zwp_text_input_v3_send_leave(ime, surface);
+  else if (!strcmp(line, "enter"))
+    zwp_text_input_v3_send_enter(ime, surface);
+  else if (!strcmp(line, "offer"))
+    external_offer();
+  else if (!strncmp(line, "send ", 5)) {
+    if (write(pasting, line + 5, strlen(line + 5)) < 0)
+      puts("CLOSED");
+    close(pasting);
+    pasting = -1;
+  } else if (!strcmp(line, "read")) {
+    int fds[2];
+    assert(!pipe(fds));
+    wl_data_source_send_send(source, "text/plain;charset=utf-8", fds[1]);
+    close(fds[1]);
+    reader = wl_event_loop_add_fd(wl_display_get_event_loop(display), fds[0],
+                                  WL_EVENT_READABLE, copied, NULL);
+  } else
+    abort();
+  return 0;
+}
+int main(int argc, char **argv) {
+  assert(argc == 3);
+  signal(SIGPIPE, SIG_IGN);
+  setbuf(stdout, NULL);
+  setbuf(stdin, NULL);
+  display = wl_display_create();
+  assert(display && wl_display_add_socket(display, argv[1]) == 0);
+  assert(wl_display_init_shm(display) == 0);
+  const struct wl_interface *globals[] = {
+      &wl_compositor_interface, &xdg_wm_base_interface,
+      &wl_data_device_manager_interface, &zwp_text_input_manager_v3_interface};
+  for (size_t n = 0; n < 3 + (!strcmp(argv[2], "ime")); n++)
+    assert(
+        wl_global_create(display, globals[n], 1, (void *)globals[n], global));
+  assert(wl_global_create(display, &wl_seat_interface, 1, NULL, bind_seat));
+  wl_event_loop_add_fd(wl_display_get_event_loop(display), 0, WL_EVENT_READABLE,
+                       command, NULL);
+  puts("READY");
+  wl_display_run(display);
+  wl_display_destroy_clients(display);
+  wl_display_destroy(display);
+}

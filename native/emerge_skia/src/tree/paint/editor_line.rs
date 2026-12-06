@@ -171,6 +171,7 @@ impl Cache {
     }
 }
 struct Entry {
+    marked: Option<editor::Marked>,
     value_revision: u64,
     pens: Arc<Pens>,
     basis: multiline::Basis,
@@ -190,7 +191,7 @@ impl Lines {
     ) -> Option<usize> {
         let e = self.0.get(&key)?;
         let p = &e.pens;
-        let stops = if e.value_revision == rev {
+        let stops = if e.value_revision == rev && e.marked.is_none() {
             &p.stops
         } else {
             let font = p.font?;
@@ -228,14 +229,17 @@ impl Lines {
         } else {
             edges.partition_point(|&v| v <= x).saturating_sub(1)
         };
+        let committed = |i| entry.marked.map_or(i, |m| m.committed(i));
         Some(if word {
-            editor::Pick::Word(base + i.min(n.saturating_sub(1)))
+            editor::Pick::Word(committed(base + i.min(n.saturating_sub(1))))
         } else {
             editor::Pick::Caret(
-                base + i
-                    + usize::from(
-                        i < n && x - edges[i] >= edges.get(i + 1).copied().unwrap_or(end) - x,
-                    ),
+                committed(
+                    base + i
+                        + usize::from(
+                            i < n && x - edges[i] >= edges.get(i + 1).copied().unwrap_or(end) - x,
+                        ),
+                ),
                 extend,
             )
         })
@@ -301,6 +305,7 @@ impl Bank {
                 Attachment(k, e.slots[k].attachment),
                 Entry {
                     pens,
+                    marked: e.editors[&k].marked,
                     value_revision: e.editors[&k].revision,
                     basis: line.basis(ctx, l.runs[k].revision, &e.editors[&k]),
                     height: l.runs[k].metrics.height.max(l.runs[k].metrics.size).max(1.),
@@ -332,4 +337,79 @@ pub(in crate::tree) fn bank_credit(single: usize, multi: usize, readers: usize) 
                     + allocation::<true>((size_of::<Pens>() + 2 * size_of::<usize>()) as u128)))
         + copies * (hash::<true, Attachment, Entry>(n) + allocation::<true>(256))
         + allocation::<true>(copies * 128)
+}
+
+// Seal only the active field. Start in unscrolled layout coordinates and
+// project out through exactly its own ancestry (including Nearby slot edges).
+#[cfg(all(feature = "wayland", target_os = "linux"))]
+pub(super) fn candidate(
+    e: &Elements,
+    l: &Layers,
+    nav: Option<&Navigation>,
+) -> Option<(Attachment, Rect)> {
+    let key = e.editor_focus?;
+    let mut k = key.0;
+    let field = e.editors.get(&k)?;
+    if key != Attachment(k, e.slots[k].attachment) {
+        return None;
+    }
+    let ctx = *l.paint.get(k)?;
+    let line = Line::new(e, l, k, ctx)?;
+    let run = *l.runs.get(k)?;
+    let n = field.selection.cursor;
+    let (x, y, h) = if field.wrap.is_some() {
+        let entry = nav?.lines.as_ref()?.0.get(&key)?;
+        let stops = &entry.pens.stops;
+        let i = multiline::row_index(&stops.rows, n);
+        let row = *stops.rows.get(i)?;
+        let pen = if n >= row.end as usize {
+            row.width
+        } else {
+            stops.x[n]
+        };
+        (
+            line.inner.x + ctx.text_align.offset(line.inner.width, row.width) + pen,
+            line.inner.y + (i as f32 * entry.height - field.reveal.get()),
+            entry.height,
+        )
+    } else {
+        (line.edge(n), line.inner.y, run.metrics.height)
+    };
+    let mut r = Rect {
+        x: x.clamp(
+            line.inner.x,
+            (line.inner.x + line.inner.width - line.caret_width).max(line.inner.x),
+        ),
+        y,
+        width: line.caret_width,
+        height: h,
+    }
+    .intersection(line.inner)?;
+    let mut m = skia_safe::Matrix::new_identity();
+    let mapped = |m: skia_safe::Matrix, r: Rect| {
+        let b = m.map_rect(sk(r)).0;
+        Rect {
+            x: b.left,
+            y: b.top,
+            width: b.width(),
+            height: b.height(),
+        }
+    };
+    loop {
+        let a = &e.attrs[k];
+        if a.posed() {
+            m = a.pose.matrix(l.paint[k].frame) * m;
+        }
+        let Some(p) = e.slots[k].parent else { break };
+        if e.slots[k].slot.is_none() && e.attrs[p].scroll.port() {
+            let [x, y] = l.scroll.view(p).offset();
+            r = mapped(m, r);
+            m = skia_safe::Matrix::new_identity();
+            r.x -= x;
+            r.y -= y;
+            r = r.intersection(e.attrs[p].decor.inner_rect(l.paint[p].frame, ctx.scale))?;
+        }
+        k = p;
+    }
+    Some((key, mapped(m, r).intersection(l.viewport)?))
 }

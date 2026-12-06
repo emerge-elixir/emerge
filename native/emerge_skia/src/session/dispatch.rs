@@ -60,6 +60,9 @@ fn point((x, y): (f32, f32)) -> NifResult<(f32, f32)> {
     }
 }
 pub(super) fn decode(raw: Term) -> NifResult<InputEvent> {
+    if raw.decode::<Atom>().ok() == Some(input::text_preedit_clear()) {
+        return Ok(InputEvent::TextPreeditClear);
+    }
     let (tag, payload): (Atom, Term) = raw.decode()?;
     Ok(if tag == pointer_move() {
         let (x, y) = point(payload.decode()?)?;
@@ -114,6 +117,23 @@ pub(super) fn decode(raw: Term) -> NifResult<InputEvent> {
         InputEvent::Focused {
             focused: payload.decode()?,
         }
+    } else if tag == input::text_preedit() {
+        let (text, cursor): (rustler::Binary, Option<(u32, u32)>) = payload.decode()?;
+        if text.len() > 4000 {
+            return Err(Error::BadArg);
+        }
+        InputEvent::TextPreedit {
+            text: std::str::from_utf8(text.as_slice())
+                .map_err(|_| Error::BadArg)?
+                .to_owned(),
+            cursor,
+        }
+    } else if tag == input::delete_surrounding() {
+        let (before_length, after_length) = payload.decode()?;
+        InputEvent::DeleteSurrounding {
+            before_length,
+            after_length,
+        }
     } else if tag == input::text_commit() {
         let (text, m): (rustler::Binary, Term) = payload.decode()?;
         if text.len() > 64 * 1024 {
@@ -138,6 +158,8 @@ pub(super) struct Dispatcher {
     focus: Option<Attachment>,
     clicks: text_click::TextClicks,
     keyboard: keyboard::Keyboard,
+    #[cfg(all(target_os = "linux", feature = "wayland"))]
+    pub(super) clipboard: Option<super::wayland::ClipboardRequest>,
     autofocus_mount: u64,
     blurred: bool,
     scroll: super::scroll::Driver,
@@ -319,7 +341,15 @@ impl Dispatcher {
         self.scroll.sync_hold(owner, Some(&f.scene));
         deadline
     }
-    pub fn set_target(&mut self, owner: &super::Owner, target: Option<LocalPid>) {
+    pub fn set_target(
+        &mut self,
+        owner: &super::Owner,
+        target: Option<LocalPid>,
+        frame: Option<&super::Bundle>,
+    ) {
+        if let Some((stop, f)) = frame.and_then(|f| self.field(f)) {
+            owner.editors.cancel_preedit(stop.key, f);
+        }
         self.gesture = None;
         self.clicks.reset();
         self.keyboard.clear();
@@ -379,6 +409,27 @@ impl Dispatcher {
                     owner.actor.notify();
                 }
             }
+            TextPreedit { text, cursor } => self.ime_edit(
+                f,
+                crate::tree::editor::ImeBatch {
+                    preedit: Some(text),
+                    cursor,
+                    ..Default::default()
+                },
+                &cx,
+            )?,
+            TextPreeditClear => self.ime_edit(f, Default::default(), &cx)?,
+            DeleteSurrounding {
+                before_length,
+                after_length,
+            } => self.ime_edit(
+                f,
+                crate::tree::editor::ImeBatch {
+                    delete: (before_length, after_length),
+                    ..Default::default()
+                },
+                &cx,
+            )?,
             Touch { id, phase, x, y } => self.contact(s, Source::Touch(id), phase, [x, y], at, &cx),
             CursorButton {
                 button,

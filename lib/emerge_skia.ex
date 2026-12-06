@@ -672,7 +672,9 @@ defmodule EmergeSkia do
   @doc """
   Sends raw input to a binary headless renderer, in backend surface coordinates.
 
-  Use the pointer, touch, key, text-commit or focus event shapes from `Emerge.Input`.
+  Use the pointer, touch, key, text or focus event shapes from `Emerge.Input`.
+  A preedit cursor range uses scalar offsets within the marked text (`nil` hides
+  the caret); delete-surrounding lengths are UTF-8 bytes outside the selection.
   For example, send `{:touch, {1, :down, {5, 45}}}` followed by
   `{:touch, {1, :up, {5, 45}}}`. Keep the contact ID until `:up` or `:cancel`.
 

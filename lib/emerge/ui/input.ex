@@ -30,6 +30,11 @@ defmodule Emerge.UI.Input do
   without moving the cursor or overwriting newer edits; a different application
   value is applied as a replacement.
 
+  On Wayland, input-method composition is visible before commit but does not
+  emit `on_change` or replace the application value. Copy, cut and paste use
+  the seat clipboard when available; middle-button paste uses the renderer’s
+  primary selection. No raw text subscription is required.
+
   For both text-input helpers, a matching `Emerge.UI.Event.on_key_down/2`
   handler suppresses the default keydown behavior for that input. For example,
   `on_key_down(:a, ...)` suppresses inserting `"a"`, and

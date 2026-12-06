@@ -12,16 +12,22 @@ use std::{
 // Fund both glyph generations and the output banks for worst-case ASCII.
 pub(super) const LIMIT: usize = u16::MAX as usize;
 mod commands;
+mod composition;
+pub(crate) use composition::ImeBatch;
+pub(super) use composition::Marked;
 mod receipts;
 mod selection;
 pub(super) use commands::Shelf;
 pub(crate) use commands::{Command, Motion};
 pub(crate) use selection::Pick;
 use selection::Selection;
-const ENDPOINT_CHARGE: usize = 3 * (LIMIT + 1) + 1024;
+const ENDPOINT_CHARGE: usize = 3 * (LIMIT + 1) + composition::MAX_CONTEXT + 4096 + 1024;
 pub(super) const RESIDENT: usize = ENDPOINT_CHARGE + receipts::CHARGE;
 type Link = Option<(Attachment, Arc<Endpoint>)>;
 struct Prediction {
+    #[cfg(all(feature = "wayland", target_os = "linux"))]
+    paste_epoch: u64,
+    composing: composition::Preedit,
     defer_reveal: bool,
     lines: Option<multiline::Predicted>,
     value: String,
@@ -41,11 +47,15 @@ pub(crate) struct Endpoint {
     _grant: storage::Grant,
 }
 impl Endpoint {
+    pub(crate) fn composing(&self) -> bool {
+        !self.state.lock().unwrap().composing.text.is_empty()
+    }
     pub(crate) fn multiline(&self) -> bool {
         self.multiline
     }
 }
 pub(super) struct Mounted {
+    pub marked: Option<Marked>,
     pub input: Arc<Endpoint>,
     pub value: String,
     pub selection: Selection,
@@ -84,6 +94,7 @@ impl Mounted {
         };
         let selection = Selection::at(value.chars().count());
         Ok(Self {
+            marked: None,
             selection,
             wrap: multi
                 .then(multiline::Cache::new)
@@ -100,6 +111,9 @@ impl Mounted {
                 shelf: shelf.clone(),
                 history,
                 state: Mutex::new(Prediction {
+                    #[cfg(all(feature = "wayland", target_os = "linux"))]
+                    paste_epoch: 0,
+                    composing: Default::default(),
                     defer_reveal: false,
                     lines: multi.then(multiline::Predicted::new).transpose()?,
                     value: buffer(),
@@ -144,23 +158,7 @@ impl Prediction {
         text: &str,
         note: Note<'_, impl FnOnce(&str)>,
     ) -> Result<bool, &'static str> {
-        let chars = || {
-            let mut cr = false;
-            text.chars().filter_map(move |ch| {
-                match (
-                    note.field.multiline,
-                    ch,
-                    std::mem::replace(&mut cr, ch == '\r'),
-                ) {
-                    (true, '\r', _) => Some('\n'),
-                    (true, '\n', true) => None,
-                    (true, '\n', false) => Some('\n'),
-                    (_, '\r' | '\n' | '\t', _) => Some(' '),
-                    _ if ch.is_control() => None,
-                    _ => Some(ch),
-                }
-            })
-        };
+        let chars = || composition::normalized(text, note.field.multiline);
         let at_end = r.start == self.scalars;
         let end = self.value.len();
         let bytes = if at_end {
@@ -208,10 +206,23 @@ impl Prediction {
         self.scratch.push_str(&self.value[..bytes.start]);
         self.scratch.extend(chars());
         self.scratch.push_str(&self.value[bytes.end..]);
+        self.finish_splice(
+            Selection::at(r.start + added),
+            self.scalars - r.len() + added,
+            rev,
+            note,
+        )
+    }
+    fn finish_splice(
+        &mut self,
+        selection: Selection,
+        scalars: usize,
+        rev: u64,
+        note: Note<'_, impl FnOnce(&str)>,
+    ) -> Result<bool, &'static str> {
         if self.scratch == self.value {
-            let old = self.selection;
-            self.selection = Selection::at(r.start + added);
-            return Ok(self.selection != old);
+            let old = std::mem::replace(&mut self.selection, selection);
+            return Ok(selection != old);
         }
         self.sequence = if note.emit {
             note.field
@@ -223,9 +234,9 @@ impl Prediction {
             0
         };
         std::mem::swap(&mut self.scratch, &mut self.value);
-        self.scalars = self.scalars - r.len() + added;
+        self.scalars = scalars;
         self.revision = rev;
-        self.selection = Selection::at(r.start + added);
+        self.selection = selection;
         if note.emit {
             (note.send)(&self.value)
         }
@@ -277,7 +288,7 @@ impl Inbox {
             let old = p.selection;
             p.selection = Selection::at(old.cursor);
             let was = std::mem::replace(&mut p.defer_reveal, defer_reveal);
-            Ok(p.selection != old || was != defer_reveal)
+            Ok(p.composing.clear() || p.selection != old || was != defer_reveal)
         })
         .expect("infallible selection");
     }
@@ -289,7 +300,8 @@ impl Inbox {
                 field.shelf.write().primary(p);
             }
             // Even a tap at the same scalar ends deferred touch reveal.
-            Ok(std::mem::take(&mut p.defer_reveal) || old != p.selection)
+            let resumed = std::mem::take(&mut p.defer_reveal);
+            Ok(p.composing.clear() || resumed || old != p.selection)
         })
         .expect("infallible selection")
     }
@@ -341,7 +353,7 @@ impl Inbox {
             if changed {
                 p.defer_reveal = false;
             }
-            Ok(changed)
+            Ok(p.composing.clear() || changed)
         })
     }
     fn update(
@@ -353,6 +365,10 @@ impl Inbox {
         let mut p = field.state.lock().unwrap();
         if !f(&mut p)? {
             return Ok(false);
+        }
+        #[cfg(all(feature = "wayland", target_os = "linux"))]
+        {
+            p.paste_epoch = p.paste_epoch.saturating_add(1);
         }
         drop(p);
         // Only the display produces; hold the list lock only to link an
@@ -375,14 +391,26 @@ impl Inbox {
             if let Some(v) = t.elements.editors.get_mut(&key.0)
                 && Arc::ptr_eq(&v.input, &field)
             {
-                let moved = v.selection != p.selection || v.defer_reveal != p.defer_reveal;
+                let (selection, mark) = p.composing.display(p.selection);
+                let moved = v.selection != selection
+                    || v.defer_reveal != p.defer_reveal
+                    || v.marked != mark;
+                t.layers.editor_lines_changed |= v.marked != mark;
+                v.marked = mark;
+                v.selection = selection;
                 v.defer_reveal = p.defer_reveal;
-                v.selection = p.selection;
-                let edited = v.revision != p.revision;
+                let edited = std::mem::take(&mut p.composing.dirty) || v.revision != p.revision;
                 if edited {
                     v.revision = p.revision;
                     v.value.clear();
-                    v.value.push_str(&p.value);
+                    if mark.is_some() {
+                        let r = selection::bytes(&p.value, p.selection.range());
+                        v.value.push_str(&p.value[..r.start]);
+                        v.value.push_str(&p.composing.text);
+                        v.value.push_str(&p.value[r.end..]);
+                    } else {
+                        v.value.push_str(&p.value);
+                    }
                 }
                 drop(p);
                 if edited {

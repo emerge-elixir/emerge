@@ -44,6 +44,14 @@ impl Keyboard {
             !slots.is_empty()
         });
     }
+    // The IME protocol doesn't carry keyboard modifiers. Match the armed
+    // key's own modifiers rather than sampling wl_keyboard later.
+    pub fn consume_ime(&mut self, text: &str) -> bool {
+        self.pending
+            .as_ref()
+            .map(|p| p.mods)
+            .is_some_and(|m| self.consume(text, m))
+    }
     pub fn consume(&mut self, text: &str, mods: u8) -> bool {
         let Some(mut p) = self.pending.take() else {
             return false;
@@ -177,16 +185,25 @@ impl Dispatcher {
             self.keyboard.pending = None;
             return Ok(());
         }
-        let multiline = editor
-            && mods & !input::MOD_SHIFT == 0
-            && stop
-                .and_then(|t| nav?.editor(t.key))
-                .is_some_and(|f| f.multiline());
-        let newline = multiline && key == Key::Enter;
+        let field = stop.filter(|_| editor).and_then(|t| nav?.editor(t.key));
+        let plain = mods & !input::MOD_SHIFT == 0;
+        let multiline = plain && field.is_some_and(|f| f.multiline());
+        let composing = plain && field.is_some_and(|f| f.composing());
+        let newline = multiline && key == Key::Enter && !composing;
         if self
             .keyboard
             .down(b, key, mods, editor, newline, |r| emit(key_down(), r))
         {
+            return Ok(());
+        }
+        if composing {
+            // The IM owns navigation, deletion and acceptance of its marked text.
+            if key == Key::Escape
+                && let Some((t, f)) = stop.zip(field)
+                && cx.owner.editors.cancel_preedit(t.key, f)
+            {
+                cx.owner.actor.notify();
+            }
             return Ok(());
         }
         if newline {

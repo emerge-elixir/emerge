@@ -118,7 +118,7 @@ impl Capacity {
                 paint::extra_clip_masks(t.clip_nearby, t.scrolls),
                 t.scrolls,
                 tree.stops.total() as usize,
-                t.materials + 2 * t.editors + 2 * t.multiline
+                t.materials + 3 * t.editors + 2 * t.multiline
                     + 4 * t.scrolls
                     + tree.extra_commands()?
                     + t.images

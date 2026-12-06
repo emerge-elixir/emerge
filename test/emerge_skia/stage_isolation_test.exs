@@ -286,8 +286,10 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
       gate(r, :opportunity, true)
       send(v, {:pose, {:editor, :new, "Z"}})
       stage(:ready, 4)
+      assert :ok = EmergeSkia.send_input(r, {:text_preedit, {"猫", {0, 1}}})
       assert :ok = EmergeSkia.send_input(r, {:text_commit, {"b", []}})
       assert_receive {:routed, {:old, "ab"}}
+      assert :ok = EmergeSkia.send_input(r, {:text_preedit, {"に", nil}})
       gate(r, :opportunity, false)
       stage(:installed, 4)
       assert :ok = EmergeSkia.send_input(r, {:text_commit, {"!", []}})

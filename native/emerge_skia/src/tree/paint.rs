@@ -1995,6 +1995,23 @@ impl Output {
                 points,
             });
             if glyphs.rules & CARET != 0
+                && ctx.rules & 1 == 0
+                && let Some(line) = &line
+                && let Some(mark) = e.editors[&k].marked
+            {
+                let span = mark.range();
+                let x = line.edge(span.start);
+                draw.rules(
+                    1,
+                    brush,
+                    [x, glyphs.pos[1]],
+                    line.edge(span.end) - x,
+                    run.metrics.size,
+                    (clip.unwrap_or_default(), snap_owner),
+                );
+            }
+            if glyphs.rules & CARET != 0
+                && !e.editors[&k].marked.is_some_and(|m| m.hidden)
                 && let Some(line) = &line
             {
                 let m = run.metrics;
@@ -2259,6 +2276,8 @@ fn local_point(x: f32, y: f32, origin: [f32; 2], scale: f32) -> [f64; 2] {
 /// No occurrence table, pool span, writable pixel target or mutable device state escapes.
 #[derive(Clone, Default)]
 pub(crate) struct Scene {
+    #[cfg(all(feature = "wayland", target_os = "linux"))]
+    pub ime_caret: Option<(Attachment, Rect)>,
     _workspace: Option<Arc<std::sync::Mutex<storage::Grant>>>,
     pub viewport: Rect,
     pub drawing: Arc<Drawing>,
@@ -2453,6 +2472,8 @@ impl Tree {
         };
         o.install();
         let scene = Scene {
+            #[cfg(all(feature = "wayland", target_os = "linux"))]
+            ime_caret: editor_line::candidate(&self.elements, &self.layers, navigation.as_ref()),
             navigation,
             _workspace: self.workspace.clone(),
             viewport: self.layers.viewport,

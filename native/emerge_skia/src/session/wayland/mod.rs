@@ -10,12 +10,15 @@ mod gpu;
 mod textures;
 #[cfg(any(feature = "opengl", feature = "vulkan"))]
 pub(super) use textures::Lease;
+mod clipboard;
 #[cfg(any(feature = "opengl", feature = "vulkan"))]
 #[path = "../../backend/wayland/handles.rs"]
 mod handles;
 mod pointer;
 mod shm;
+mod text;
 mod touch;
+pub(in crate::session) use clipboard::ClipboardRequest;
 #[cfg(feature = "vulkan")]
 mod vulkan;
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -114,6 +117,9 @@ struct WindowApp {
     keyboard: Option<(wl_seat::WlSeat, wl_keyboard::WlKeyboard)>,
     pointer_clock: Option<ContactClock>,
     key_focus: bool,
+    ime: text::TextInput,
+    clipboard: clipboard::Clipboard,
+    queue: QueueHandle<Self>,
     loop_handle: sctk::reexports::calloop::LoopHandle<'static, WindowApp>,
     touch: touch::Contacts,
     mods: u8,
@@ -205,6 +211,9 @@ pub(super) fn run(
         pointer_clock: None,
         keyboard: None,
         key_focus: false,
+        ime: text::TextInput::bind(&globals, &qh),
+        clipboard: clipboard::Clipboard::bind(&globals, &qh),
+        queue: qh.clone(),
         loop_handle: events.handle(),
         touch: Default::default(),
         mods: 0,
@@ -246,6 +255,8 @@ pub(super) fn run(
             .map_err(|_| "Wayland startup cancelled")?;
         while !owner.lifecycle.stop.load(Ordering::Acquire) {
             let wait = app.present(&conn, &qh)?;
+            app.sync_text();
+            app.check_paste();
             let until_report = app
                 .display
                 .report_due(owner)
@@ -424,9 +435,17 @@ impl WindowApp {
         self.input_at(event, Instant::now());
     }
     fn input_at(&mut self, event: InputEvent, at: Instant) {
-        if let Err(why) = self
+        let result = self
             .env
-            .run(|env| self.display.dispatch(&self.owner, env, event, at))
+            .run(|env| self.display.dispatch(&self.owner, env, event, at));
+        self.env.clear();
+        self.input_result(result);
+        self.sync_text();
+        self.check_paste();
+        self.clipboard_request();
+    }
+    fn input_result(&mut self, result: Result<(), &'static str>) {
+        if let Err(why) = result
             && let Some(pid) = self.owner.log.lock().ok().and_then(|l| *l)
         {
             let _ = self.env.send_and_clear(&pid, |_| {
