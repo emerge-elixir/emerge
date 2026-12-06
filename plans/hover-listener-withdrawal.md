@@ -1,0 +1,33 @@
+# Unsubscribing is not leaving
+
+**Status: planned, before input-parity step 11.** Fix the shared retained dispatcher (binary headless and Wayland), not the dropdown. No API, EMRG or compatibility-policy change.
+
+## Contract
+
+The reference probe on `main@1807828` hovered and clicked a 40×40 button at `(10, 10)`, then removed only its leave subscription on the same mount. Main delivered no leave on installation or subsequent exit. Reattaching the handler and moving outside delivered one leave. This held with and without a hover style. Retained `5067d36` instead called the withdrawn handler at `(10, 10)` on installation. In the original demo this sends `:close_menu` immediately after `:toggle_menu`.
+
+At installation, consider each attachment departing the **old hover path**, not just the winning leaf:
+
+| Old owner at the newly installed frame | Leave delivery |
+| --- | --- |
+| Same attachment, leave subscription withdrawn (even if it also moved) | None. Forget the departed tracking state. |
+| Same attachment, still subscribed, no longer hovered due to layout, clip, occlusion, scroll or reparent | One leave, using the departing frame’s logical coordinates and route epoch. |
+| Old attachment really retired, including a replacement reusing its public ID | Keep step 9’s final leave on the old route before route retirement; enter the replacement on its own route if applicable. This is intentionally distinct from main’s remount behavior. |
+| Owner remains in both paths; only its handler destination changed | No crossing. A subsequent real exit uses the installed handler. |
+
+Only installed frames count. An unsubscribe that is ready but not installed cannot suppress a real exit from the current frame. No installation generates a mouse move. Pointer motion, window exit/blur, ordinary down/up routing, capture and visual hover selection otherwise keep their existing behavior.
+
+## Implementation sequence
+
+1. **Land a failing renderer regression first.** In `test/emerge_skia/mouse_listeners_test.exs`, patch the same keyed button under a stationary mouse; wait for the changed pixels, not just writer acceptance. Cover leave as the last action (the survivor becomes completely passive), and leave alongside `on_press`/`Interactive.mouse_over`. Re-arm and exit to prove the fix does not disable real leaves. Include the original conditional trigger plus a `Nearby.below` menu. The simplified demo at `891ec96` alone cannot distinguish the two renderers.
+2. **Make the distinction observable at handoff.** `session/dispatch/mouse.rs::transition` currently diffs paths and calls `old.hits.captured` for every departure. Use that lookup for *departing coordinates*, not as proof of retirement. Nor does absence from the incoming hit/navigation path prove retirement: a surviving node can be passive, clipped or outside the recorded scroll window. Provide an internal install-only query answering **retired / still declares leave / still mounted without leave**, keyed by the full `Attachment`.
+3. **Fund a sparse lifetime proof.** Use incoming declaration-level hover links (`tree/paint/navigation.rs`) to identify leave subscribers independently of visibility; store an explicit leave bit, not “any hover action.” For the ambiguous absent case, prototype a retirement stamp for each leave owner in an outstanding reader’s sparse leave index. On actual detach in `Publication::install`, before workspace swap/eviction, stamp that exact attachment in the bounded set of still-readable indexes; do not stamp on unsubscribe, move, growth or rejected edits. Compare the stamp to the incoming bundle’s declaration revision, not the latest actor revision. Prove revision ordering across full uploads and workspace replacement (use a session-monotonic stamp if necessary). A later detach must not change the answer for an earlier sealed frame. Keep retirement metadata separate from paint/hit geometry. Do not retain document roots, mutable trees, routes or scenes just for this query.
+4. **Gate the design before integrating it.** Specify the lifetime and maximum number of indexes, including old and new workspaces, queued/claimed frames, five pinned readers, and spare/recycled banks. Do not invalidate the exclusive-slot reuse contract in `paint/buffers.rs`. Charge keys, stamps, bank handles, allocator slack and overlap at admission; reclaim on reader release/reuse. Use keyed probes on actual removals, not a scan of all mounts per edit or pointer event. No ever-subscribed history, global read lock or all-node liveness table. If the bound or generation/revision proof fails, redesign this part rather than guessing from hit absence or weakening the final-leave contract.
+5. **Filter only install-induced departures.** In `Mouse::install`/`transition`, suppress `survivor without leave` before emitting; still advance the hover path. Preserve old-leave → new-enter ordering, common ancestors, Wayland’s departing coordinate basis, and `Route::installed_after` ordering. Keep the unchanged-frame fast path. Do not solve this by dropping callbacks in the viewport or by consulting a pending writer.
+
+## Acceptance and rollout
+
+- Stage-gate unsubscribe before installation: a pointer exit injected against the old scene still delivers the old callback. Install while stationary: no stale callback. Reject or supersede a candidate: no effect from the never-installed subscription. Coalesce unsubscribe → remove/remount without an intervening install: old mount still gets its final leave. Also install the intermediate passive frame first: the later removal must not send a second or belated leave.
+- Keep the existing retired-route test, stationary transformed exit, nested listener coordinates, and no-synthetic-move controls. Exercise ancestor-only withdrawal, surviving reparent, a clipped/offscreen subscriber, equal-looking siblings, workspace growth and five pinned scenes on either side of retirement. Include a Wayland socket check; record physical seat testing separately.
+- Run native and Mix suites (seed 17, compare failure names), focused stage/peer tests, fitting allocation gates, and default-limit 256/20,000-row delivery at 80% headroom. Report actual credit/backing deltas; these checks do not establish the combined listener peak.
+- Verify the original `../emerge_demo` trigger **with its conditional handler restored in a test or disposable checkout**: open under a stationary pointer, enter the popup, dismiss by genuinely leaving, reopen and select Showcase. Keep the demo regression; no new demo workaround. Document the subscription rule in `Event.on_mouse_leave/1` and the step 9 checkpoint when shipped. Resume virtual keys separately.
