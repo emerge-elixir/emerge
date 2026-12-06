@@ -106,13 +106,13 @@ fn display_bits(height: Option<f32>, scale: f32) -> u64 {
     (u64::from(height.unwrap_or(f32::NAN).to_bits()) << 32) | u64::from(scale.to_bits())
 }
 impl Admission {
-    pub fn new(percent: u16) -> Self {
+    pub fn new(percent: u16, workspace_limit: usize) -> Result<Self, &'static str> {
         let (entries, prefix) = bounded(2);
         let (reader, waiting) = bounded(1);
         let event = Signal::default();
         let wake = event.clone();
-        let storage = storage::Storage::new(move || wake.notify());
-        Self {
+        let storage = storage::Storage::new(workspace_limit, move || wake.notify())?;
+        Ok(Self {
             percent,
             storage,
             state: Default::default(),
@@ -126,7 +126,7 @@ impl Admission {
             waiting,
             credits: Default::default(),
             collected: Default::default(),
-        }
+        })
     }
     pub fn geometry(&self, view: Option<((u32, u32), f32)>) {
         let bits = view.map_or_else(

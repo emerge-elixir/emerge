@@ -140,10 +140,16 @@ defmodule EmergeSkia do
 
     warn? = config.renderer.unsupported_features == :warn_and_skip
 
-    if warn? and
-         not (native_opts.backend == "wayland" or
-                (native_opts.backend == "headless" and native_opts.headless.mode == "binary")) do
-      raise ArgumentError, ":warn_and_skip requires retained Wayland or binary headless"
+    retained? =
+      native_opts.backend == "wayland" or
+        (native_opts.backend == "headless" and native_opts.headless.mode == "binary")
+
+    if warn? and not retained?,
+      do: raise(ArgumentError, ":warn_and_skip requires retained Wayland or binary headless")
+
+    if not retained? and
+         native_opts.workspace_limit_bytes != %Emerge.Config.Renderer{}.workspace_limit_bytes do
+      raise ArgumentError, "workspace_limit_bytes requires retained Wayland or binary headless"
     end
 
     native_opts = if warn?, do: Map.put(native_opts, :warn_and_skip, true), else: native_opts

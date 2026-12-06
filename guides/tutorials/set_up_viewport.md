@@ -30,6 +30,12 @@ or invalid font still fails startup. Leave the option out (or use `:reject`) in 
 and production for strict behavior. The policy does not repair malformed input,
 retry rejected transactions, or change raw EMRG decoding.
 
+For a large tree on either retained output, set the per-workspace credit limit
+when starting the viewport, for example `renderer: [workspace_limit_bytes: 1_073_741_824]`
+for 1 GiB instead of the default 512 MiB. Overlapping workspaces share a
+separate total of twice that limit. Neither limit is an RSS target. Tree
+headroom and all other admission checks still apply.
+
 ## Define the viewport
 
 Create a module that uses `Emerge`:

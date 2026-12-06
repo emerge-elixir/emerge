@@ -35,12 +35,19 @@ pub(super) fn job(
     Ok(atoms::ok())
 }
 #[rustler::nif(schedule = "DirtyIo")]
-fn renderer_start_nif(env: Env, opts: Start, observer: LocalPid, id: u64) -> NifResult<Atom> {
+fn renderer_start_nif(
+    env: Env,
+    opts: Start,
+    observer: LocalPid,
+    id: u64,
+    workspace_limit: usize,
+) -> NifResult<Atom> {
     let caller = env.pid();
     job(&STARTS, "emerge-start", move || {
-        let result =
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| start(observer, opts)))
-                .unwrap_or_else(|_| Err("renderer startup failed".into()));
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            start(observer, opts, workspace_limit)
+        }))
+        .unwrap_or_else(|_| Err("renderer startup failed".into()));
         let _ = OwnedEnv::new().send_and_clear(&caller, |_| (emerge_skia_reply(), id, result));
     })
 }

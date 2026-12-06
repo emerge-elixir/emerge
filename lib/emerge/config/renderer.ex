@@ -33,6 +33,13 @@ defmodule Emerge.Config.Renderer do
     unsupported controls, and warn once per feature per renderer. Valid custom
     fonts fall back to a bundled face. Invalid input and admission failures still
     reject the update. This is a startup-only policy, not a Mix environment switch.
+  - `workspace_limit_bytes` — startup credit limit for one retained layout/render
+    workspace, in bytes (1–1,073,741,824; default 536,870,912, or 512 MiB).
+    Retained Wayland and binary headless allow twice this amount across overlapping
+    workspaces. This is admission credit, not an upfront allocation or an RSS cap.
+    Document and media limits are separate.
+  - `tree_headroom_percent` — spare capacity reserved when tree storage grows
+    (default 80%, range 0–1000%). Headroom still counts against admission limits.
   - `cache` — `Emerge.Config.RendererCache`, controlling reuse of rendered content.
     Defaults to that record's settings; it is separate from image asset caching.
 
@@ -47,6 +54,7 @@ defmodule Emerge.Config.Renderer do
             raster_present: :auto,
             target_fps: nil,
             unsupported_features: :reject,
+            workspace_limit_bytes: 536_870_912,
             tree_headroom_percent: 80,
             cache: %Emerge.Config.RendererCache{}
 
@@ -62,6 +70,7 @@ defmodule Emerge.Config.Renderer do
           raster_present: raster_present(),
           target_fps: frame_rate() | nil,
           unsupported_features: :reject | :warn_and_skip,
+          workspace_limit_bytes: 1..1_073_741_824,
           tree_headroom_percent: 0..1000,
           cache: Emerge.Config.RendererCache.t() | Emerge.Config.RendererCache.options()
         }
@@ -72,6 +81,7 @@ defmodule Emerge.Config.Renderer do
           | {:raster_present, raster_present()}
           | {:target_fps, frame_rate() | nil}
           | {:unsupported_features, :reject | :warn_and_skip}
+          | {:workspace_limit_bytes, 1..1_073_741_824}
           | {:tree_headroom_percent, 0..1000}
           | {:cache, Emerge.Config.RendererCache.t() | Emerge.Config.RendererCache.options()}
         ]
@@ -82,6 +92,7 @@ defmodule Emerge.Config.Renderer do
           raster_present: raster_present(),
           target_fps: frame_rate() | nil,
           unsupported_features: :reject | :warn_and_skip,
+          workspace_limit_bytes: 1..1_073_741_824,
           tree_headroom_percent: 0..1000,
           cache: Emerge.Config.RendererCache.normalized_t()
         }
@@ -94,6 +105,7 @@ defmodule Emerge.Config.Renderer do
       raster_present: {:enum, [:auto, :cpu, :gpu_upload]},
       target_fps: {:optional, {:integer_range, 1, 4_294_967_295}},
       unsupported_features: {:enum, [:reject, :warn_and_skip]},
+      workspace_limit_bytes: {:integer_range, 1, 1_073_741_824},
       tree_headroom_percent: {:integer_range, 0, 1000},
       cache: {:record, Emerge.Config.RendererCache}
     ]

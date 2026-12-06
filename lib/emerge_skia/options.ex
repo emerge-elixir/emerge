@@ -77,6 +77,8 @@ defmodule EmergeSkia.Options do
       owner: normalize_owner!(Keyword.get(opts, :owner)),
       backend: backend,
       rendering_api: rendering_api,
+      workspace_limit_bytes:
+        Keyword.get(opts, :workspace_limit_bytes, %Emerge.Config.Renderer{}.workspace_limit_bytes),
       tree_headroom_percent: Keyword.get(opts, :tree_headroom_percent, 80),
       target_fps:
         opts |> Keyword.get(:target_fps) |> normalize_optional_positive_integer!(":target_fps"),

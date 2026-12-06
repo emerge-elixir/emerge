@@ -122,6 +122,56 @@ defmodule EmergeSkia.ConfigControlTest do
     assert {:error, _} = Native.start_opts(%{opts | tree_headroom_percent: 1001})
   end
 
+  test "workspace credits bound native admission per renderer, not headroom or live config", %{
+    renderer: normal,
+    config: config
+  } do
+    assert config.renderer.workspace_limit_bytes == 536_870_912
+    small = put_in(config.renderer.workspace_limit_bytes, 1_048_576)
+    {:ok, limited} = EmergeSkia.start(small)
+    on_exit(fn -> EmergeSkia.stop(limited) end)
+
+    tree = Emerge.UI.text("ok")
+    {installed, _} = EmergeSkia.upload_tree(limited, tree)
+    assert_receive {"config_frame", _}, 2_000
+    assert {:ok, before} = EmergeSkia.render_to_pixels(limited)
+
+    field = Emerge.UI.Input.text([], "too large for this workspace")
+
+    assert_raise RuntimeError, ~r/live transaction exceeds storage limit/, fn ->
+      EmergeSkia.patch_tree(limited, installed, field)
+    end
+
+    assert {:ok, ^before} = EmergeSkia.render_to_pixels(limited)
+    {next, _} = EmergeSkia.patch_tree(limited, installed, Emerge.UI.text("fits"))
+    assert next.accepted != installed.accepted
+    assert_receive {"config_frame", _}, 2_000
+    EmergeSkia.upload_tree(normal, field)
+    assert_receive {"config_frame", _}, 2_000
+
+    assert_raise ArgumentError, ~r/startup-only/, fn ->
+      EmergeSkia.configure(normal, config, small)
+    end
+
+    for bad <- [0, -1, 1.5, 1_073_741_825] do
+      assert_raise ArgumentError, ~r/config.renderer.workspace_limit_bytes/, fn ->
+        EmergeSkia.start(put_in(config.renderer.workspace_limit_bytes, bad))
+      end
+    end
+
+    opts = config |> Config.Native.options() |> EmergeSkia.Options.build_start_native_opts!()
+    assert {:error, _} = Native.start_opts(%{opts | workspace_limit_bytes: 0})
+
+    assert_raise ArgumentError, ~r/workspace_limit_bytes requires retained/, fn ->
+      EmergeSkia.start(%{small | output: %{small.output | frames: %Config.PrimeFrames{}}})
+    end
+
+    assert {:ok, large} =
+             EmergeSkia.start(put_in(config.renderer.workspace_limit_bytes, 1_073_741_824))
+
+    assert :ok = EmergeSkia.stop(large)
+  end
+
   defp await_completions(tokens) do
     if MapSet.size(tokens) > 0 do
       receive do

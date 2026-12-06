@@ -426,7 +426,11 @@ fn valid_size((w, h): (u32, u32)) -> bool {
         && w as f32 as u32 == w
         && h as f32 as u32 == h
 }
-fn start(caller: LocalPid, opts: Start) -> Result<ResourceArc<Session>, String> {
+fn start(
+    caller: LocalPid,
+    opts: Start,
+    workspace_limit: usize,
+) -> Result<ResourceArc<Session>, String> {
     if opts.tree_headroom_percent > 1000 {
         return Err("tree_headroom_percent exceeds 1000".into());
     }
@@ -436,6 +440,7 @@ fn start(caller: LocalPid, opts: Start) -> Result<ResourceArc<Session>, String> 
     if !opts.scroll_line_pixels.is_finite() || opts.scroll_line_pixels <= 0. {
         return Err("scroll_line_pixels must be finite and positive".into());
     }
+    let admission = admission::Admission::new(opts.tree_headroom_percent, workspace_limit)?;
     let driver = Driver::select(&opts)?;
     // Interrupt a compositor that accepts a connection but never answers the
     // registry roundtrip. A startup deadline must not strand a worker thread.
@@ -452,7 +457,7 @@ fn start(caller: LocalPid, opts: Start) -> Result<ResourceArc<Session>, String> 
         #[cfg(feature = "stage-probes")]
         probes: Default::default(),
         lifecycle: Lifecycle::default(),
-        admission: admission::Admission::new(opts.tree_headroom_percent),
+        admission,
         scroll: Default::default(),
         editors: Default::default(),
         sliders: Default::default(),

@@ -9,6 +9,8 @@ use std::sync::{
 pub(crate) const BUSY: &str = "live storage is pinned";
 pub(crate) const LIMIT: &str = "live transaction exceeds storage limit";
 const MIB: usize = 1 << 20;
+pub(crate) const DEFAULT_WORKSPACE_LIMIT: usize = 512 * MIB;
+pub(crate) const MAX_WORKSPACE_LIMIT: usize = 1024 * MIB;
 type Wake = Arc<dyn Fn() + Send + Sync + std::panic::RefUnwindSafe>;
 struct Account {
     limit: usize,
@@ -157,13 +159,19 @@ pub(crate) struct Storage {
     pub media: Quota,
 }
 impl Storage {
-    pub fn new(wake: impl Fn() + Send + Sync + std::panic::RefUnwindSafe + 'static) -> Self {
-        let wake: Wake = Arc::new(wake);
-        Self {
-            document: Quota::new(512 * MIB, wake.clone()),
-            workspace: Quota::new(1024 * MIB, wake.clone()),
-            media: Quota::new(256 * MIB, wake),
+    pub fn new(
+        workspace_limit: usize,
+        wake: impl Fn() + Send + Sync + std::panic::RefUnwindSafe + 'static,
+    ) -> Result<Self, &'static str> {
+        if !(1..=MAX_WORKSPACE_LIMIT).contains(&workspace_limit) {
+            return Err("workspace_limit_bytes must be between 1 and 1073741824");
         }
+        let wake: Wake = Arc::new(wake);
+        Ok(Self {
+            document: Quota::new(512 * MIB, wake.clone()),
+            workspace: Quota::new(2 * workspace_limit, wake.clone()),
+            media: Quota::new(256 * MIB, wake),
+        })
     }
     #[cfg(test)]
     pub fn with_limits(document: usize, workspace: usize, media: usize) -> Self {
@@ -183,12 +191,28 @@ impl Storage {
 }
 impl Default for Storage {
     fn default() -> Self {
-        Self::new(|| {})
+        Self::new(DEFAULT_WORKSPACE_LIMIT, || {}).expect("valid default workspace limit")
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn configured_workspace_limit_funds_two_grants_but_does_not_change_other_accounts() {
+        let cap = MAX_WORKSPACE_LIMIT;
+        let storage = Storage::new(cap, || {}).unwrap();
+        let q = &storage.workspace;
+        assert_eq!(storage.document.single_limit(), 256 * MIB);
+        assert_eq!(storage.media.single_limit(), 128 * MIB);
+        assert_eq!(q.reserve(cap + 1).unwrap_err(), LIMIT);
+        let a = q.reserve(cap).unwrap();
+        let _b = q.reserve(cap).unwrap();
+        assert_eq!(q.reserve(1).unwrap_err(), BUSY);
+        drop(a);
+        assert!(q.available());
+        assert!(q.reserve(cap).is_ok());
+        assert!(Storage::new(cap + 1, || {}).is_err());
+    }
     #[test]
     fn display_growth_preserves_writer_pressure_and_workspace_limits() {
         let q = Quota::new(100, Arc::new(|| {}));

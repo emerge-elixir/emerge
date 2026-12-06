@@ -248,6 +248,7 @@ defmodule EmergeSkia.Native do
             }
           },
           required(:target_fps) => pos_integer() | nil,
+          optional(:workspace_limit_bytes) => 1..1_073_741_824,
           required(:tree_headroom_percent) => 0..1000,
           required(:headless) => %{
             required(:target) => pid() | nil,
@@ -268,7 +269,7 @@ defmodule EmergeSkia.Native do
     with true <- bounded_start?(opts) || {:error, "invalid renderer startup fields"},
          opts = Map.put_new(opts, :warn_and_skip, false),
          {:ok, renderer} <-
-           await(6_000, "renderer startup timed out", &renderer_start_nif(opts, observer, &1)),
+           await(6_000, "renderer startup timed out", &start_with_limit(opts, observer, &1)),
          do: renderer
   end
 
@@ -290,6 +291,26 @@ defmodule EmergeSkia.Native do
     do: bounded_binary?(b, len) and bounded_list?(tail, n - 1, len)
 
   defp bounded_list?(_, _, _), do: false
+
+  # Older NIFs accept extra map fields silently. Never use their fixed
+  # quota when a caller explicitly requests a different one.
+  @default_workspace_limit %Emerge.Config.Renderer{}.workspace_limit_bytes
+  defp start_with_limit(opts, observer, id) do
+    bytes = Map.get(opts, :workspace_limit_bytes, @default_workspace_limit)
+
+    try do
+      renderer_start_nif(opts, observer, id, bytes)
+    catch
+      :error, :nif_not_loaded when bytes == @default_workspace_limit ->
+        renderer_start_nif(opts, observer, id)
+
+      :error, :nif_not_loaded ->
+        {:error, "installed native renderer does not support workspace_limit_bytes"}
+    end
+  end
+
+  defp renderer_start_nif(_opts, _observer, _id, _bytes),
+    do: :erlang.nif_error(:nif_not_loaded)
 
   defp renderer_start_nif(_opts, _observer, _id), do: :erlang.nif_error(:nif_not_loaded)
 
