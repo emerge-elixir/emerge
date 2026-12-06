@@ -7,29 +7,12 @@ impl ShapeMeta for Slider {
     type Paint = BoxPaint;
 }
 
-/// The exact authored doubles remain in the immutable block. Only the normalized
-/// fraction is needed during layout. Halve first if the finite endpoints span
-/// more than f64::MAX. A step below representable precision can't move the pen.
-impl Slider {
-    pub(in crate::tree) fn fraction(fields: [Option<f64>; 4]) -> Result<f32, String> {
-        let [Some(min), Some(max), Some(value), Some(step)] = fields else {
-            return Err("missing slider range, value or step".into());
-        };
-        if max <= min || step < 0. {
-            return Err("invalid slider range or step".into());
-        }
-        let value = value.clamp(min, max);
-        let (offset, span, step) = if (max - min).is_finite() {
-            (value - min, max - min, step)
-        } else {
-            (value * 0.5 - min * 0.5, max * 0.5 - min * 0.5, step * 0.5)
-        };
-        let offset = if step > 0. && (offset / step).is_finite() {
-            ((offset / step).round() * step).min(span)
-        } else {
-            offset
-        };
-        Ok((offset / span) as f32)
+impl Mounted<'_, Children> {
+    fn slider_fraction(&self) -> f32 {
+        self.elements.sliders.get(&self.key).map_or_else(|| {
+            let (range, value) = self.attrs().slider_params(self.elements.raw(self.key)).expect("validated slider");
+            range.fraction(value)
+        }, |m| m.fraction)
     }
 }
 impl LayoutBehaviour for Slider {
@@ -57,7 +40,7 @@ impl LayoutBehaviour for Slider {
         let thumb_width = cx.offer_thumb(thumb);
         let travel = (cx.inner - thumb_width).max(0.);
         cx.impose_width(track, travel);
-        cx.impose_width(filled, travel * node.attrs().slider_fraction);
+        cx.impose_width(filled, travel * node.slider_fraction());
     }
     fn reflow(node: Mounted<'_, Children>, cx: &mut ReflowCx<'_>) -> Heights {
         line_height(node.children(), cx)
@@ -70,7 +53,7 @@ impl LayoutBehaviour for Slider {
         let height = Constraint::Available(area.height);
         let thumb_width = cx.occupied_at(thumb, height).w;
         let start = area.x + thumb_width * 0.5;
-        let offset = (area.width - thumb_width).max(0.) * node.attrs().slider_fraction;
+        let offset = (area.width - thumb_width).max(0.) * node.slider_fraction();
         for (c, x) in [
             (track, start),
             (filled, start),

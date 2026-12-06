@@ -193,6 +193,7 @@ struct Owner {
     admission: admission::Admission,
     scroll: scroll::Inbox,
     editors: crate::tree::editor::Inbox,
+    sliders: crate::tree::slider::Inbox,
     loader: (
         Sender<crate::raster_assets::Loader>,
         Receiver<crate::raster_assets::Loader>,
@@ -454,6 +455,7 @@ fn start(caller: LocalPid, opts: Start) -> Result<ResourceArc<Session>, String> 
         admission: admission::Admission::new(opts.tree_headroom_percent),
         scroll: Default::default(),
         editors: Default::default(),
+        sliders: Default::default(),
         loader: bounded(1),
         configured_assets: Default::default(),
         capturing: Default::default(),

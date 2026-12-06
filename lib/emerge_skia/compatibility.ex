@@ -28,7 +28,7 @@ defmodule EmergeSkia.Compatibility do
   ]
   @omitted Keyword.keys(@attributes)
   @kinds [:video]
-  @features @omitted ++ [:slider_change] ++ @kinds ++ [:custom_font]
+  @features @omitted ++ @kinds ++ [:custom_font]
   @bits @features |> Enum.with_index() |> Map.new(fn {k, i} -> {k, 1 <<< i} end)
   @bundled [
     :default,
@@ -80,7 +80,6 @@ defmodule EmergeSkia.Compatibility do
   end
 
   defp description(:custom_font), do: "custom font unavailable; using a bundled font"
-  defp description(:slider_change), do: "skipping unsupported Event.on_change/1 on Input.slider/2"
   defp description(:video), do: "skipping unsupported video/2 subtree"
   defp description(key), do: "skipping unsupported #{Keyword.fetch!(@attributes, key)} attribute"
 
@@ -179,10 +178,6 @@ defmodule EmergeSkia.Compatibility do
   defp attributes(%{attrs: attrs, type: kind}) do
     {kept, mask} =
       Enum.reduce(attrs, {attrs, 0}, fn
-        {:on_change, val}, {kept, mask} when kind == :slider ->
-          Validation.validate_omitted!(:on_change, val)
-          {Map.delete(kept, :on_change), mask ||| @bits.slider_change}
-
         {key, val}, {kept, mask} when key in @omitted ->
           Validation.validate_omitted!(key, val)
           {Map.delete(kept, key), mask ||| Map.fetch!(@bits, key)}

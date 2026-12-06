@@ -196,6 +196,22 @@ impl Dispatcher {
         {
             return Ok(());
         }
+        if plain
+            && let Some(t) = stop.filter(|s| s.actions.has(Actions::SLIDER))
+            && let Some(edit) = crate::tree::slider::Edit::key(key)
+            && let Some((ep, _)) = nav.and_then(|n| n.slider(t.key))
+        {
+            if cx
+                .owner
+                .sliders
+                .edit(t.key, ep, edit, cx.change_receipt(t.actions), |v| {
+                    cx.payload(t.id, change(), v)
+                })?
+            {
+                cx.owner.actor.notify();
+            }
+            return Ok(());
+        }
         if composing {
             // The IM owns navigation, deletion and acceptance of its marked text.
             if key == Key::Escape

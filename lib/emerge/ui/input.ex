@@ -206,9 +206,15 @@ defmodule Emerge.UI.Input do
   @doc """
   Build a controlled numeric slider.
 
-  `value` is the current numeric value shown by the slider. On retained Wayland
-  and binary headless, changing this argument updates the layout. Dragging and
-  numeric `Emerge.UI.Event.on_change/1` delivery are not implemented there yet.
+  `value` supplies the application’s current value. Press or touch the track to
+  set the value, then drag to adjust it, even outside the slider. The thumb and
+  fill update without a handler. Add `Emerge.UI.Event.on_change/1` to receive
+  the new numeric value when it changes.
+
+  A focused slider accepts arrow keys (one step), Page Up/Down (ten steps),
+  and Home/End (range endpoints, subject to snapping). For a continuous slider,
+  one keyboard step is one percent of its range. A matching focused key binding
+  takes precedence.
 
   Configure the range and visual slots with `Slider.config/1`. Track, filled
   track, and thumb slots are regular Emerge elements. The slider owns track
@@ -221,7 +227,8 @@ defmodule Emerge.UI.Input do
   Input.slider(
     [
       width(fill()),
-      Slider.config(min: 0, max: 100, step: 5)
+      Slider.config(min: 0, max: 100, step: 5),
+      Event.on_change(:volume_changed)
     ],
     state.volume
   )

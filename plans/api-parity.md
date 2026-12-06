@@ -23,7 +23,7 @@ The [DSL](../lib/emerge/ui.ex), [attribute codec](../lib/emerge/engine/attr_code
 [retained decoder](../native/emerge_skia/src/tree/wire.rs) and
 [shape dispatch](../native/emerge_skia/src/tree/shapes.rs) distinguish what can
 be expressed from what can be drawn or receive input. **12 of 13** `main` kinds
-have retained support, including the two editors and slider layout. `svg/2` uses the existing Image kind; `wrapped_column/2` is a
+have retained support, including the two editors and the slider. `svg/2` uses the existing Image kind; `wrapped_column/2` is a
 retained-only addition. The [alignment roadmap](alignment.md) separates implemented box, inline, Nearby and scrollable Column sites from editor work.
 
 ### Image sources and sizing
@@ -58,17 +58,16 @@ The [reference comparisons](image-sizing-and-codecs.md#red-controls-before-imple
 
 - **Multiline geometry:** [Step 4](input-parity.md#step-4-multiline-geometry) wraps one editor leaf at its final inner width. Automatic height follows edits and resize; fixed-height fields clip without moving their siblings. Installed rows drive selection paint and pointer lookup. [Step 5](input-parity.md#step-5-multiline-editing-and-internal-scrolling) adds newline insertion, wrapped-line navigation, cross-line selection and editor-local caret reveal.
 
-- **Slider layout:** [Step 7](input-parity.md#step-7-slider-declaration-and-layout) places the track, filled track and thumb at the normalized authored value. Slot children retain their own routes.
+- **Sliders:** [Step 7](input-parity.md#step-7-slider-declaration-and-layout) places the track, filled track and thumb at the normalized authored value. Slot children retain their own routes. [Step 8](input-parity.md#step-8-controlled-slider-interaction) adds capture, focused keys and numeric `on_change` on the installed control.
 
 #### Remaining
 
-[Input control parity roadmap](input-parity.md): next is controlled slider interaction. Later steps cover related listeners and interactive states; they are not parallel active ports.
+[Input control parity roadmap](input-parity.md): next is the remaining mouse listeners. Later steps cover related listeners and interactive states; they are not parallel active ports.
 
 - **Text inputs (`Input.text/2`, `Input.multiline/2`):** Verify candidate placement, typing and cut/paste on a **physical** Wayland seat with a real IME. Socket protocol and headless tests do not establish this.
-- **Sliders (`Input.slider/2`, `Input.Slider.config/0,1`):** Press and drag, capture, predicted value, numeric change delivery and echo reconciliation.
 - **Video (`video/2`):** Size and fit a named video target and paint its latest frame. Sending headless frames *out* does not implement video input.
 - **Fonts:** Letter spacing, word spacing, custom font loading.
-- **Remaining element events (`Event`):** Mouse down/up/enter/leave/move, slider change and `virtual_key`. Slider focus and focused styles remain separate.
+- **Remaining element events (`Event`):** Mouse down/up/enter/leave/move and `virtual_key`.
   Deliver each event to the installed element's callback, with [local pointer coordinates](../test/emerge/pointer_drag_test.exs) where applicable, custom `wrap_payload/3` and external PID targets.
 - **Interactive styles and animation (`Interactive`, `Animation`):** Hover, mouse-down and focused styles; `animate`, enter, exit and `change` policies. Animated lengths need reflow. Hit tests must follow moving elements, and frames must be paced until the animation reaches its endpoint and becomes idle.
 

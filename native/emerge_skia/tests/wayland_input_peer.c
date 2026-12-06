@@ -19,8 +19,8 @@ typedef struct wl_resource Res;
 typedef struct wl_client Client;
 static struct wl_display *display;
 static Res *surface, *xdg, *top, *keyboard, *ime, *frame, *buffer, *device,
-    *source;
-static int configured, entered, pasting = -1;
+    *source, *pointer, *touch;
+static int slider_mode, configured, entered, pasting = -1;
 static uint32_t serial, saved;
 static void destroy(Client *c, Res *r) { wl_resource_destroy(r); }
 static void string(Client *c, Res *r, const char *s) {}
@@ -46,6 +46,8 @@ static void focus(void) {
   }
 }
 static void commit_surface(Client *c, Res *r) {
+  if (r != surface)
+    return; /* Cursor surfaces are not presentation targets. */
   if (!configured && xdg && top) {
     struct wl_array states = {0};
     xdg_toplevel_send_configure(top, 96, 48, &states);
@@ -67,7 +69,10 @@ static void commit_surface(Client *c, Res *r) {
 static void callback(Client *c, Res *r, uint32_t id) {
   frame = child(c, id, &wl_callback_interface, NULL);
 }
-static void attach(Client *c, Res *r, Res *b, int x, int y) { buffer = b; }
+static void attach(Client *c, Res *r, Res *b, int x, int y) {
+  if (r == surface)
+    buffer = b;
+}
 static const struct wl_surface_interface surface_impl = {.destroy = destroy,
                                                          .attach = attach,
                                                          .commit =
@@ -75,7 +80,7 @@ static const struct wl_surface_interface surface_impl = {.destroy = destroy,
                                                          .damage = box,
                                                          .frame = callback};
 static void make_surface(Client *c, Res *r, uint32_t id) {
-  surface = child(c, id, &wl_surface_interface, &surface_impl);
+  child(c, id, &wl_surface_interface, &surface_impl);
 }
 static const struct wl_compositor_interface compositor_impl = {
     .create_surface = make_surface};
@@ -90,6 +95,7 @@ static const struct xdg_surface_interface xdg_impl = {.destroy = destroy,
                                                       .set_window_geometry =
                                                           box};
 static void make_xdg(Client *c, Res *r, uint32_t id, Res *s) {
+  surface = s;
   xdg = child(c, id, &xdg_surface_interface, &xdg_impl);
 }
 static const struct xdg_wm_base_interface shell_impl = {
@@ -111,11 +117,28 @@ static void make_keyboard(Client *c, Res *r, uint32_t id) {
   xkb_context_unref(ctx);
   focus();
 }
+static void set_cursor(Client *c, Res *p, uint32_t serial, Res *s, int32_t x,
+                       int32_t y) {}
+static const struct wl_pointer_interface pointer_impl = {.set_cursor =
+                                                             set_cursor};
+static void make_pointer(Client *c, Res *r, uint32_t id) {
+  pointer = child(c, id, &wl_pointer_interface, &pointer_impl);
+  puts("POINTER");
+}
+static void make_touch(Client *c, Res *r, uint32_t id) {
+  touch = child(c, id, &wl_touch_interface, NULL);
+  puts("TOUCH");
+}
 static const struct wl_seat_interface seat_impl = {.get_keyboard =
-                                                       make_keyboard};
+                                                       make_keyboard,
+                                                   .get_pointer = make_pointer,
+                                                   .get_touch = make_touch};
 static void bind_seat(Client *c, void *data, uint32_t v, uint32_t id) {
   Res *r = child(c, id, &wl_seat_interface, &seat_impl);
-  wl_seat_send_capabilities(r, WL_SEAT_CAPABILITY_KEYBOARD);
+  wl_seat_send_capabilities(r, WL_SEAT_CAPABILITY_KEYBOARD |
+                                   (slider_mode ? (WL_SEAT_CAPABILITY_POINTER |
+                                                   WL_SEAT_CAPABILITY_TOUCH)
+                                                : 0));
 }
 static void enable(Client *c, Res *r) { puts("ENABLE"); }
 static void disable(Client *c, Res *r) { puts("DISABLE"); }
@@ -209,12 +232,35 @@ static int command(int fd, uint32_t flags, void *p) {
   unsigned key, mods, b, a;
   int begin, end;
   char text[256];
+  if (!strcmp(line, "quit")) {
+    wl_display_terminate(display);
+    return 0;
+  }
   if (sscanf(line, "key %u %u", &key, &mods) == 2) {
     wl_keyboard_send_modifiers(keyboard, wl_display_next_serial(display), mods,
                                0, 0, 0);
     wl_keyboard_send_key(keyboard, wl_display_next_serial(display), 0, key, 1);
     wl_keyboard_send_key(keyboard, wl_display_next_serial(display), 0, key, 0);
-  } else if (sscanf(line, "pre %d %d %255s", &begin, &end, text) == 3)
+  } else if (sscanf(line, "mouse_enter %d", &begin) == 1)
+    wl_pointer_send_enter(pointer, wl_display_next_serial(display), surface,
+                          wl_fixed_from_int(begin), wl_fixed_from_int(24));
+  else if (sscanf(line, "mouse_move %d", &begin) == 1)
+    wl_pointer_send_motion(pointer, 10, wl_fixed_from_int(begin),
+                           wl_fixed_from_int(24));
+  else if (sscanf(line, "button %u", &b) == 1)
+    wl_pointer_send_button(pointer, wl_display_next_serial(display), 0, 0x110,
+                           b);
+  else if (sscanf(line, "touch_down %d", &begin) == 1) {
+    wl_touch_send_down(touch, wl_display_next_serial(display), 10, surface, 7,
+                       wl_fixed_from_int(begin), wl_fixed_from_int(24));
+    wl_touch_send_frame(touch);
+  } else if (sscanf(line, "touch_move %d", &begin) == 1) {
+    wl_touch_send_motion(touch, 20, 7, wl_fixed_from_int(begin),
+                         wl_fixed_from_int(24));
+    wl_touch_send_frame(touch);
+  } else if (!strcmp(line, "touch_cancel"))
+    wl_touch_send_cancel(touch);
+  else if (sscanf(line, "pre %d %d %255s", &begin, &end, text) == 3)
     zwp_text_input_v3_send_preedit_string(ime, text, begin, end);
   else if (!strncmp(line, "commit ", 7))
     zwp_text_input_v3_send_commit_string(ime, line + 7);
@@ -250,6 +296,7 @@ static int command(int fd, uint32_t flags, void *p) {
 }
 int main(int argc, char **argv) {
   assert(argc == 3);
+  slider_mode = !strcmp(argv[2], "slider");
   signal(SIGPIPE, SIG_IGN);
   setbuf(stdout, NULL);
   setbuf(stdin, NULL);

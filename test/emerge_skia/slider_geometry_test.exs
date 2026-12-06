@@ -59,7 +59,7 @@ defmodule EmergeSkia.SliderGeometryTest do
     end
   end
 
-  test "compatibility keeps the slider, skips only the unavailable change handler" do
+  test "compatibility keeps slider change and independently actionable slots" do
     {pid, r} =
       Headless.mount({100, 32}, fn -> custom(20, [Event.on_change(:change)]) end, [],
         unsupported_features: :warn_and_skip
@@ -70,6 +70,8 @@ defmodule EmergeSkia.SliderGeometryTest do
     for phase <- [:press, :release], do: Headless.button(r, phase, 47.0, 12.0)
     assert_receive {:application, {:thumb, %{x: 2.0, y: 2.0}}}
     refute_received {:application, {:change, _}}
+    for phase <- [:press, :release], do: Headless.button(r, phase, 90.0, 15.0)
+    assert_receive {:application, {:change, 30.0}}
     # A missing slot stays empty; the following thumb cannot become a rail.
     send(
       pid,

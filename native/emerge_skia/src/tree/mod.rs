@@ -13,6 +13,7 @@ mod layers;
 mod multiline;
 mod nearby;
 mod paint;
+pub(crate) mod slider;
 use nearby::{Edges, OrderSpan, Orders, Slot};
 mod paragraph;
 mod pool;
@@ -343,7 +344,7 @@ struct Attrs {
     height_floor: Option<Bounds<f64>>,
     align: [Option<Alignment>; 2],
     space_evenly: bool,
-    slider_fraction: f32,
+    slider_at: [u32; 4],
     // Admission also checks operands masked by a tighter bound. This is not a layout input.
     largest_length_px: f64,
     family: Option<Family>,
@@ -377,8 +378,8 @@ struct Attrs {
     autofocus: bool,
     // Relative to the pooled wire block. No retained String or second copy of UTF-8.
     text: decoration::Bytes,
-    glyph_count: usize,
-    words: usize,
+    glyph_count: u16,
+    words: u16,
     multiline: bool,
 }
 #[derive(Clone, Copy, PartialEq)]
@@ -498,6 +499,7 @@ struct Mount {
 }
 #[derive(Default)]
 struct Elements {
+    sliders: HashMap<Key, slider::Mounted>,
     editors: HashMap<Key, editor::Mounted>,
     editor_focus: Option<Attachment>,
     slots: declaration::Mounts,

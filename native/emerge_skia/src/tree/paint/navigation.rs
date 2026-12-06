@@ -35,11 +35,13 @@ fn mapped(m: Matrix, r: Rect) -> Rect {
         height: b.height(),
     }
 }
+type SliderStop = (usize, Arc<slider::Endpoint>, [f64; 2]);
 #[derive(Default)]
 struct Order {
     stops: Vec<Stop>,
     bound: Vec<(usize, Arc<key_bindings::Index>)>,
     editors: Vec<(usize, Arc<editor::Endpoint>)>,
+    sliders: Vec<SliderStop>,
     by_key: HashMap<Attachment, usize>,
     ports: Vec<Enclosure>,
     by_port: HashMap<Attachment, usize>,
@@ -100,6 +102,11 @@ impl Navigation {
             .and_then(|i| self.order.bound.binary_search_by_key(i, |v| v.0).ok())
             .map(|i| key_bindings::Bindings::from_index(&self.order.bound[i].1))
             .unwrap_or_default()
+    }
+    pub fn slider(&self, key: Attachment) -> Option<(&Arc<slider::Endpoint>, [f64; 2])> {
+        let idx = self.order.by_key.get(&key)?;
+        let s = &self.order.sliders[self.order.sliders.binary_search_by_key(idx, |v| v.0).ok()?];
+        Some((&s.1, s.2))
     }
     pub fn editor(&self, key: Attachment) -> Option<&Arc<editor::Endpoint>> {
         let i = self.order.by_key.get(&key)?;
@@ -173,6 +180,15 @@ impl Order {
             {
                 self.editors.push((self.stops.len(), field.input.clone()));
             }
+            if m.shape == Shape::Slider
+                && let Some(v) = e.sliders.get(&k)
+            {
+                self.sliders.push((
+                    self.stops.len(),
+                    v.input.clone(),
+                    l.slider_track(e, k, ctx.scale),
+                ));
+            }
             self.by_key.insert(key, self.stops.len());
             self.stops.push(Stop {
                 key,
@@ -217,16 +233,21 @@ impl Order {
         }
     }
 }
-impl buffers::Packed<4> for Order {
-    fn capacities(&self) -> [usize; 4] {
+impl buffers::Packed<5> for Order {
+    fn capacities(&self) -> [usize; 5] {
         [
             self.stops.capacity().min(self.by_key.capacity()),
             self.ports.capacity().min(self.by_port.capacity()),
             self.editors.capacity(),
             self.bound.capacity(),
+            self.sliders.capacity(),
         ]
     }
-    fn reserve(&mut self, [stops, ports, editors, bound]: [usize; 4]) -> Result<(), String> {
+    fn reserve(
+        &mut self,
+        [stops, ports, editors, bound, sliders]: [usize; 5],
+    ) -> Result<(), String> {
+        pool::reserve(&mut self.sliders, sliders)?;
         pool::reserve(&mut self.bound, bound)?;
         pool::reserve(&mut self.editors, editors)?;
         pool::reserve(&mut self.stops, stops)?;
@@ -240,6 +261,7 @@ impl buffers::Packed<4> for Order {
     }
     fn clear(&mut self) {
         self.stops.clear();
+        self.sliders.clear();
         self.editors.clear();
         self.bound.clear();
         self.by_key.clear();
@@ -262,7 +284,7 @@ impl buffers::Packed<1> for Views {
     }
 }
 pub(super) struct Bank {
-    order: Buffers<Order, 4>,
+    order: Buffers<Order, 5>,
     lines: Option<editor_line::Bank>,
     views: Buffers<Views, 1>,
 }
@@ -307,17 +329,31 @@ impl Bank {
         }
     }
 }
+pub(in crate::tree) fn slider_credit(n: usize, readers: usize) -> u128 {
+    (readers + 1) as u128 * base_price::array::<true, SliderStop>(n as u128)
+        + base_price::hash::<true, Key, slider::Mounted>(n as u128)
+}
 pub(in crate::tree) fn bound_stop_credit(n: usize, readers: usize) -> u128 {
     (readers + 1) as u128 * base_price::array::<true, (usize, Arc<key_bindings::Index>)>(n as u128)
 }
 impl Output {
+    pub(in crate::tree) fn reserve_slider_stops(&mut self, n: usize) -> Result<(), String> {
+        if n > 0 {
+            self.navigation
+                .as_mut()
+                .expect("slider stops")
+                .order
+                .reserve([0, 0, 0, 0, n], Budget(0))?;
+        }
+        Ok(())
+    }
     pub(in crate::tree) fn reserve_bound_stops(&mut self, n: usize) -> Result<(), String> {
         if n != 0 {
             self.navigation
                 .as_mut()
                 .expect("bound stops")
                 .order
-                .reserve([0, 0, 0, n], Budget(0))?;
+                .reserve([0, 0, 0, n, 0], Budget(0))?;
         }
         Ok(())
     }
@@ -329,7 +365,7 @@ impl Output {
         let n = single + multi;
         if n > 0 {
             let bank = self.navigation.as_mut().expect("editor focus stops");
-            bank.order.reserve([0, 0, n, 0], Budget(0))?;
+            bank.order.reserve([0, 0, n, 0, 0], Budget(0))?;
             bank.lines = Some(editor_line::Bank::new(self.hits.readers(), single, multi)?);
         }
         Ok(())
@@ -346,7 +382,7 @@ impl Output {
                 lines: None,
                 views: Buffers::new(self.hits.readers()),
             });
-            bank.order.reserve([stops, ports, 0, 0], b)?;
+            bank.order.reserve([stops, ports, 0, 0, 0], b)?;
             bank.views.reserve([ports], b)?;
         }
         Ok(())

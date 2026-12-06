@@ -2498,3 +2498,74 @@ fn five_slider_layouts_keep_independent_thumb_hits_without_heap_traffic() {
         }
     });
 }
+
+#[test]
+fn five_predicted_slider_values_share_the_stop_not_the_installed_thumb() {
+    use crate::tree::slider::{Edit, Inbox};
+    heap_test(|c| {
+        let mut writer = Publisher::new(0);
+        let mut t = Tree::for_session(0);
+        writer.apply(&slider::tree(0.), 1.).unwrap().install(&mut t);
+        let frame = |t: &mut Tree| {
+            t.refresh(200., 40., 1.).unwrap();
+            t.seal().unwrap()
+        };
+        let first = frame(&mut t);
+        let nav = first.navigation.as_ref().unwrap();
+        let key = nav.tab(None, false).unwrap().key;
+        let (ep, track) = nav.slider(key).unwrap();
+        assert_eq!(track, [10., 180.]);
+        let inbox = Inbox::default();
+        c.zero(
+            "slider predictions, sparse handoff and five immutable scenes",
+            || {
+                let pins = [0.25, 0.5, 0.75, 1.].map(|r| {
+                    assert!(
+                        inbox
+                            .edit(
+                                key,
+                                ep,
+                                Edit::Point(r),
+                                Some(crate::tree::slider::DEFAULT_TTL),
+                                |v| assert_eq!(v, r * 100.)
+                            )
+                            .unwrap()
+                    );
+                    assert!(inbox.collect(&mut t));
+                    frame(&mut t)
+                });
+                for (i, s) in std::iter::once(&first).chain(&pins).enumerate() {
+                    assert!(nav.same_order(s.navigation.as_ref().unwrap()));
+                    let x = 5. + 45. * i as f32;
+                    assert_eq!(s.hits.target_at(s.viewport, x, 20.).unwrap().1, 4);
+                }
+            },
+        );
+        // An older tree echo keeps the endpoint's latest layout; a genuine
+        // reset makes even a later input from the old installed scene harmless.
+        for (v, expected) in [(50., 1.), (20., 0.2), (75., 0.2)] {
+            writer
+                .apply(&set(1, 13, slider::attrs(0., 100., v, 1.)), 1.)
+                .unwrap()
+                .install(&mut t);
+            if v == 20. {
+                assert!(
+                    inbox
+                        .edit(
+                            key,
+                            ep,
+                            Edit::Point(0.9),
+                            Some(crate::tree::slider::DEFAULT_TTL),
+                            |_| {}
+                        )
+                        .unwrap()
+                );
+                assert!(!inbox.collect(&mut t));
+            }
+            assert_eq!(t.elements.sliders[&key.0].fraction, expected);
+        }
+        let block = t.elements.raw(key.0);
+        assert_eq!(t.elements.attrs[key.0].slider_params(block).unwrap().1, 75.);
+        assert_eq!(first.hits.target_at(first.viewport, 5., 20.).unwrap().1, 4);
+    });
+}

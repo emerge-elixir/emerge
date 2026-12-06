@@ -16,6 +16,7 @@ pub(super) enum Source {
 enum Mode {
     Pending,
     Editor,
+    Slider,
     Scroll,
     Drag,
     Swipe(usize),
@@ -72,6 +73,11 @@ fn direction([dx, dy]: [f32; 2]) -> Option<usize> {
     }
 }
 impl Gesture {
+    pub(super) fn sliding(self) -> Option<Attachment> {
+        self.listener
+            .filter(|_| matches!(self.mode, Mode::Slider))
+            .map(|l| l.key)
+    }
     pub(super) fn editing(&self) -> Option<Attachment> {
         self.listener
             .filter(|t| {
@@ -93,6 +99,7 @@ impl Gesture {
             .captured(old.key, at[0], at[1])
             .filter(|h| match self.mode {
                 Mode::Drag => h.actions.drag(),
+                Mode::Slider => h.actions.has(Actions::SLIDER),
                 Mode::Editor => h.actions.has(Actions::EDITOR),
                 Mode::Swipe(_) => h.actions.swipes(),
                 _ => h.actions == old.actions,
@@ -105,7 +112,9 @@ impl Gesture {
                 (!self.port || driver.has_capture())
                     && (self.listener.is_none() || self.target(s, self.last).is_some())
             }
-            Mode::Swipe(_) | Mode::Drag | Mode::Editor => self.target(s, self.last).is_some(),
+            Mode::Swipe(_) | Mode::Drag | Mode::Editor | Mode::Slider => {
+                self.target(s, self.last).is_some()
+            }
             Mode::Suppressed => true,
         }
     }
@@ -157,12 +166,12 @@ impl Dispatcher {
         at: [f32; 2],
         now: Instant,
         cx: &Context<'_, '_>,
-    ) {
+    ) -> Result<(), &'static str> {
         use TouchPhase::*;
         let [x, y] = at;
         if phase == Down {
             if self.gesture.is_some() {
-                return;
+                return Ok(());
             }
             let chrome = self.scroll.press(s, x, y, cx);
             let listener = s.hits.listener_at(s.viewport, x, y);
@@ -172,6 +181,9 @@ impl Dispatcher {
             }
             let mode = if chrome {
                 Mode::Scroll
+            } else if listener.is_some_and(|t| t.actions.has(Actions::SLIDER)) {
+                self.scroll.cancel();
+                Mode::Slider
             } else if source == Source::Mouse
                 && let Some(t) = listener.filter(|t| t.actions.has(Actions::EDITOR))
             {
@@ -198,14 +210,17 @@ impl Dispatcher {
                 start: now,
                 velocity: Velocity::new(now, at),
             });
-            return;
+            if let Some(t) = listener.filter(|_| matches!(mode, Mode::Slider)) {
+                self.slider_point(s, t, cx)?;
+            }
+            return Ok(());
         }
         let Some(mut g) = self.gesture.filter(|g| g.source == source) else {
-            return;
+            return Ok(());
         };
         if phase == Cancel {
             self.cancel_contact(s, Some(source), cx);
-            return;
+            return Ok(());
         }
         // A contact up may carry its last displacement without a separate move.
         // Never synthesize a drag :move or a hover from that release.
@@ -244,6 +259,11 @@ impl Dispatcher {
                         }
                     }
                 }
+                Mode::Slider if phase == Move => {
+                    if let Some(t) = g.target(s, at) {
+                        self.slider_point(s, t, cx)?;
+                    }
+                }
                 Mode::Editor => {
                     if let Some(t) = g.target(s, at)
                         && !self.clicks.preserve_word(t.key, (x, y))
@@ -263,7 +283,7 @@ impl Dispatcher {
         }
         if phase != Up {
             self.gesture = Some(g);
-            return;
+            return Ok(());
         }
         self.gesture = None;
         match g.mode {
@@ -314,8 +334,29 @@ impl Dispatcher {
                     }
                 }
             }
-            Mode::Suppressed => (),
+            Mode::Slider | Mode::Suppressed => (),
         }
+        Ok(())
+    }
+    fn slider_point(
+        &self,
+        s: &Scene,
+        t: Listener,
+        cx: &Context<'_, '_>,
+    ) -> Result<(), &'static str> {
+        if let Some((ep, [start, w])) = s.navigation.as_ref().and_then(|n| n.slider(t.key))
+            && w > 0.
+            && cx.owner.sliders.edit(
+                t.key,
+                ep,
+                crate::tree::slider::Edit::Point((t.local[0] - start) / w),
+                cx.change_receipt(t.actions),
+                |v| cx.payload(t.id, change(), v),
+            )?
+        {
+            cx.owner.actor.notify();
+        }
+        Ok(())
     }
 }
 

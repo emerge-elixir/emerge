@@ -180,6 +180,7 @@ pub(super) struct Context<'a, 'env> {
     pub pid: Option<LocalPid>,
     env: Env<'env>,
     epoch: u64,
+    slider_receipt_window: std::time::Duration,
     mods: u8,
 }
 impl<'a, 'env> Context<'a, 'env> {
@@ -194,6 +195,7 @@ impl<'a, 'env> Context<'a, 'env> {
             env,
             pid,
             epoch: f.route.epoch,
+            slider_receipt_window: f.slider_receipt_window,
             mods: 0,
         }
     }
@@ -212,6 +214,9 @@ impl<'a, 'env> Context<'a, 'env> {
         if self.pid.is_some() {
             self.send((binary(self.env, &id.to_be_bytes()), kind, value));
         }
+    }
+    fn change_receipt(&self, actions: Actions) -> Option<std::time::Duration> {
+        (self.pid.is_some() && actions.has(Actions::CHANGE)).then_some(self.slider_receipt_window)
     }
     fn bare(&self, id: u64, kind: Atom) {
         if self.pid.is_some() {
@@ -246,6 +251,15 @@ impl Dispatcher {
         {
             g.suppress();
             self.scroll.cancel();
+        }
+        if let Some(g) = self.gesture.as_mut()
+            && let Some(k) = g.sliding()
+            && !old
+                .and_then(|o| o.scene.navigation.as_ref()?.slider(k))
+                .zip(s.navigation.as_ref().and_then(|n| n.slider(k)))
+                .is_some_and(|((a, _), (b, _))| std::sync::Arc::ptr_eq(a, b))
+        {
+            g.suppress();
         }
         self.scroll.installed(owner, s, changed);
         if let Some(g) = self.gesture.as_mut().filter(|g| !g.valid(s, &self.scroll)) {
@@ -282,6 +296,9 @@ impl Dispatcher {
     fn focus_field(&mut self, s: &Scene, next: Option<Stop>, touch: bool, cx: &Context<'_, '_>) {
         if self.focus == next.map(|t| t.key) {
             return;
+        }
+        if let Some(g) = self.gesture.as_mut().filter(|g| g.sliding().is_some()) {
+            g.suppress();
         }
         let nav = s.navigation.as_ref();
         if let Some(old) = self.focus.and_then(|k| nav?.get(k))
@@ -430,7 +447,9 @@ impl Dispatcher {
                 },
                 &cx,
             )?,
-            Touch { id, phase, x, y } => self.contact(s, Source::Touch(id), phase, [x, y], at, &cx),
+            Touch { id, phase, x, y } => {
+                self.contact(s, Source::Touch(id), phase, [x, y], at, &cx)?
+            }
             CursorButton {
                 button,
                 action,
@@ -450,7 +469,7 @@ impl Dispatcher {
                     [x, y],
                     at,
                     &cx,
-                );
+                )?;
             }
             CursorButton {
                 button,
@@ -477,7 +496,7 @@ impl Dispatcher {
             } => self.interrupt_momentum(owner),
             CursorPos { x, y } => {
                 self.scroll.cursor(owner, s, Some([x, y]));
-                self.contact(s, Source::Mouse, Move, [x, y], at, &cx);
+                self.contact(s, Source::Mouse, Move, [x, y], at, &cx)?;
             }
             CursorScroll { dx, dy, x, y } => {
                 self.interrupt_momentum(owner);

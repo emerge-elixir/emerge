@@ -287,3 +287,74 @@ fn a_refused_key_table_never_replaces_the_installed_binding() {
             .eq(["fits"])
     );
 }
+
+#[test]
+fn shared_slider_blocks_do_not_share_edits_and_a_moved_control_keeps_its_endpoint() {
+    use crate::tree::slider::{Edit, Inbox, RESIDENT};
+    let full = table(
+        0,
+        1,
+        &[
+            (3, block(&[])),
+            (13, slider::attrs(0., 100., 0., 1.)),
+            (4, block(&[px(2, 8.)])),
+            (4, block(&[px(1, 20.), px(2, 20.)])),
+        ],
+        &[
+            record(1, 0, 3, &[2, 6]),
+            record(2, 1, 13, &[3, 4, 5]),
+            record(6, 1, 13, &[7, 8, 9]),
+            record(3, 2, 4, &[]),
+            record(4, 2, 4, &[]),
+            record(5, 3, 4, &[]),
+            record(7, 2, 4, &[]),
+            record(8, 2, 4, &[]),
+            record(9, 3, 4, &[]),
+        ],
+    );
+    let storage = storage::Storage::default();
+    let mut w = Publisher::with_storage(0, storage.clone());
+    let mut t = Tree::for_session(0);
+    w.apply(&full, 1.).unwrap().install(&mut t);
+    t.refresh(120., 80., 1.).unwrap();
+    let scene = t.seal().unwrap();
+    let nav = scene.navigation.as_ref().unwrap();
+    let a = nav.tab(None, false).unwrap().key;
+    let b = nav.tab(Some(a), false).unwrap().key;
+    assert!(std::ptr::eq(&t.elements.attrs[a.0], &t.elements.attrs[b.0]));
+    let (ep, _) = nav.slider(a).unwrap();
+    assert!(!Arc::ptr_eq(ep, nav.slider(b).unwrap().0));
+    let inbox = Inbox::default();
+    assert!(
+        inbox
+            .edit(a, ep, Edit::Point(0.75), None, |_| unreachable!())
+            .unwrap()
+    );
+    let moved = patch(
+        1,
+        1,
+        &[
+            edges(1, 3, &[10, 6]),
+            node(10, 4, block(&[px(1, 120.)]), &[2]),
+        ],
+    );
+    w.apply(&moved, 1.).unwrap().install(&mut t);
+    assert!(inbox.collect(&mut t));
+    t.refresh(120., 80., 1.).unwrap();
+    assert_eq!(t.layers.frames[t.elements.ids[&4]].width, 75.);
+    assert_eq!(t.layers.frames[t.elements.ids[&8]].width, 0.);
+    // Two accepted resets in one layout turn return to the original authored
+    // bytes, NOT to the fraction painted by a listener-free native edit.
+    for value in [20., 0.] {
+        w.apply(&set(2, 13, slider::attrs(0., 100., value, 1.)), 1.)
+            .unwrap()
+            .install(&mut t);
+    }
+    t.refresh(120., 80., 1.).unwrap();
+    assert_eq!(t.layers.frames[t.elements.ids[&4]].width, 0.);
+    drop(t);
+    drop(w);
+    assert_eq!(storage.document.bytes().0, 2 * RESIDENT);
+    drop(scene);
+    assert_eq!(storage.document.bytes().0, 0);
+}

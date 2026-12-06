@@ -16,6 +16,21 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
          }}
       end
 
+      def render(%{kind: :slider}) do
+        thumb = el([width(px(16)), height(px(16)), Background.color(:white)], none())
+
+        Input.slider(
+          [
+            height(fill()),
+            Slider.config(max: 100, step: 5, thumb: thumb),
+            focus_on_mount(),
+            Event.on_focus(:focused),
+            Event.on_change(:volume)
+          ],
+          0
+        )
+      end
+
       def render(%{field: {id, value}, kind: kind}) do
         apply(Input, kind, [
           [
@@ -63,6 +78,12 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
       {p, v, Emerge.renderer(v)}
     end
 
+    defp stop(p) do
+      stop_supervised!(View)
+      cmd(p, "quit")
+      assert_receive {^p, {:exit_status, 0}}, 2000
+    end
+
     defp cmd(p, line), do: Port.command(p, line <> "\n")
     # If the peer's done raced an in-flight client rectangle commit, v3
     # requires the client to defer its state push until a matching done.
@@ -84,6 +105,28 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
       end
     end
 
+    test "wl_pointer and wl_touch capture the slider; focused wl_keyboard starts at its predicted value" do
+      {p, _, r} = start("slider", :slider)
+      for device <- ["POINTER", "TOUCH", "FRAME"], do: reported(p, device)
+      assert {:ok, base} = EmergeSkia.render_to_pixels(r)
+      cmd(p, "mouse_enter 48")
+      cmd(p, "button 1")
+      assert_receive {:routed, {:volume, 50.0}}, 2000
+      cmd(p, "mouse_move 110")
+      assert_receive {:routed, {:volume, 100.0}}, 2000
+      cmd(p, "button 0")
+      cmd(p, "touch_down 28")
+      assert_receive {:routed, {:volume, 25.0}}, 2000
+      cmd(p, "touch_move 68")
+      assert_receive {:routed, {:volume, 75.0}}, 2000
+      cmd(p, "touch_cancel")
+      cmd(p, "key 105 0")
+      assert_receive {:routed, {:volume, 70.0}}, 2000
+      await_changed(r, base, System.monotonic_time(:millisecond) + 2000)
+      refute_received {:routed, {:volume, _}}
+      stop(p)
+    end
+
     test "multiline Enter belongs to the composition until acceptance" do
       {p, _, _} = start("ime", :multiline)
       reported(p, "ENABLE")
@@ -101,7 +144,7 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
       cmd(p, "done")
       assert_receive {:routed, {:edited, "日本\n猫"}}, 1000
       refute_received {:routed, {:edited, _}}
-      stop_supervised!(View)
+      stop(p)
     end
 
     test "wl_keyboard UTF-8 fallback without text-input-v3, including intercepted down" do
@@ -112,7 +155,7 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
       cmd(p, "key 30 1")
       assert_receive {:routed, {:edited, "A"}}, 1000
       refute_received {:routed, {:edited, _}}
-      stop_supervised!(View)
+      stop(p)
     end
 
     test "v3 done, surrounding bytes, cursor rectangle, seat clipboard and a stale batch" do
@@ -187,7 +230,7 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
       cmd(p, "done")
       assert_receive {:routed, {:edited, "new!a猫?"}}, 1000
       refute_received {:routed, {:edited, _}}
-      stop_supervised!(View)
+      stop(p)
     end
 
     defp await_changed(r, base, deadline) do

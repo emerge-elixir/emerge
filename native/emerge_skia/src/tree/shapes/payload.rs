@@ -55,9 +55,9 @@ impl Payload for Utf8 {
         }
         let s = r.string()?;
         a.multiline = s.contains(['\r', '\n']);
-        a.words = s.split_whitespace().count().max(1);
+        a.words = s.split_whitespace().count().max(1) as u16;
         a.text = decoration::Bytes::of(raw, s.as_bytes());
-        a.glyph_count = s.chars().count();
+        a.glyph_count = s.chars().count() as u16;
         Ok(())
     }
 }

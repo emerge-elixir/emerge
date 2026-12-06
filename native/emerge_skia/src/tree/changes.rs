@@ -104,6 +104,9 @@ impl Elements {
         self.unlist(k);
         self.uncache(k);
         self.images.remove(k);
+        if self.slots[k].shape == Shape::Slider {
+            self.sliders.remove(&k);
+        }
         if self.slots[k].shape.editor() {
             self.editors.remove(&k);
         }
@@ -153,6 +156,16 @@ impl Layers {
                 .old_parent
                 .and_then(|(_, s)| s.zip(role))
                 .filter(|(a, b)| a != b);
+            // Native prediction or a coalesced app reset can change the
+            // painted fraction even when the final authored bytes compare equal.
+            if m.shape == Shape::Slider
+                && e.sliders
+                    .get_mut(&k)
+                    .is_some_and(|s| std::mem::take(&mut s.layout_dirty))
+            {
+                self.enqueue(Pass::Flow, k, e);
+                self.enqueue(Pass::Place, k, e);
+            }
             if change.image_draft {
                 self.invalidate_composition(k, depth, Outputs::Draw);
             }
@@ -422,7 +435,8 @@ impl Layers {
         }
         let mut invalidate = |pass| self.enqueue(pass, k, e);
         if shape == Shape::Slider
-            && (old.slider_fraction != next.slider_fraction
+            && (e.attrs.version.is_none()
+                && old.slider_params(old_raw) != next.slider_params(e.raw(k))
                 || old.sizing.padding != next.sizing.padding)
         {
             invalidate(Pass::Flow);

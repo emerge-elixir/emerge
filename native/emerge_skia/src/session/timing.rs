@@ -30,6 +30,9 @@ impl Clock {
     pub fn period(&self) -> Duration {
         self.period.unwrap_or(HEADLESS_PERIOD)
     }
+    pub fn slider_receipt_window(&self) -> Duration {
+        crate::tree::slider::receipt_window(self.period)
+    }
     pub fn cadence(&mut self, d: Duration) {
         self.period = Some(d);
         self.pending = None;

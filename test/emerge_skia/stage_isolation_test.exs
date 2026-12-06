@@ -77,6 +77,18 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
         ])
       end
 
+      def render(%{pose: {:controlled_slider, max_value, width, value, route}}) do
+        Input.slider(
+          [
+            width(px(width)),
+            height(px(32)),
+            Slider.config(max: max_value),
+            Event.on_change(route)
+          ],
+          value
+        )
+      end
+
       def render(%{pose: {:slider, value, route}}) do
         thumb =
           el(
@@ -434,6 +446,30 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
     end
 
     if @api == :headless do
+      test "held slider uses installed rail, range and route, never writes through replacement",
+           %{v: v, r: r} do
+        send(v, {:pose, {:controlled_slider, 100, 64, 0, :old}})
+        stage(:installed, 3)
+        button_at(r, :press, {9.0, 16.0})
+        gate(r, :opportunity, true)
+        send(v, {:pose, {:controlled_slider, 1, 50, 0, :new}})
+        stage(:ready, 4)
+        assert :ok = EmergeSkia.send_input(r, {:pointer_move, {32.0, 16.0}})
+        assert_receive {:routed, {:old, 50.0}}, 2000
+        gate(r, :opportunity, false)
+        stage(:installed, 4)
+
+        assert {:ok, <<255, 255, 255, 255>>} =
+                 EmergeSkia.render_to_pixels(r, region: {9, 16, 1, 1})
+
+        assert :ok = EmergeSkia.send_input(r, {:pointer_move, {41.0, 16.0}})
+        button_at(r, :release, {41.0, 16.0})
+        button_at(r, :press, {25.0, 16.0})
+        assert_receive {:routed, {:new, 0.5}}, 2000
+        button_at(r, :release, {25.0, 16.0})
+        refute_received {:routed, {:new, 1.0}}
+      end
+
       for source <- [:mouse, :touch] do
         @source source
         test "a #{@source} release trajectory waits for installation rather than queuing missed ticks",

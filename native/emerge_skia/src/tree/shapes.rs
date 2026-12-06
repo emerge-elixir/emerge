@@ -145,8 +145,6 @@ define_shapes!(
     empty::Empty
 );
 
-pub(super) use slider::Slider;
-
 impl Shape {
     pub fn editor(self) -> bool {
         matches!(self, Self::TextInput | Self::Multiline)

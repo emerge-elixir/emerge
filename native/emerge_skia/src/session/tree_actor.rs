@@ -36,6 +36,7 @@ pub(super) struct View {
 #[derive(Clone)]
 pub(super) struct Bundle {
     pub scene: Scene,
+    pub slider_receipt_window: Duration,
     pub id: Id,
     pub revision: u64,
     pub started: Instant,
@@ -255,6 +256,7 @@ fn run_tree(owner: &Owner, wake: &Wake) -> Result<(), String> {
         // A controller echo can only be accepted after dispatch posted the
         // corresponding input. Take the inbox after the accepted prefix.
         c.request |= owner.editors.collect(&mut c.tree);
+        c.request |= owner.sliders.collect(&mut c.tree);
         c.request |= owner.scroll.collect(&mut c.tree, &mut scroll);
         if let Ok(mut loader) = owner.loader.1.try_recv() {
             owner.stats.assets(&mut loader);
@@ -262,14 +264,21 @@ fn run_tree(owner: &Owner, wake: &Wake) -> Result<(), String> {
             c.request |= c.tree.needs_images();
         }
         let started = Instant::now();
-        let (view, tick, wake_at, period, installed) = {
+        let (view, tick, wake_at, period, slider_receipt_window, installed) = {
             let mut p = lock(&owner.pipe)?;
             let due = p.cadence.due(started);
             let view = p.view;
             let (tick, wake_at) = p
                 .clock
                 .poll(view.is_some() && motion.active(), started, due);
-            (view, tick, wake_at, p.clock.period(), p.installed_serial)
+            (
+                view,
+                tick,
+                wake_at,
+                p.clock.period(),
+                p.clock.slider_receipt_window(),
+                p.installed_serial,
+            )
         };
         deadline = wake_at;
         if let Some(t) = tick {
@@ -352,6 +361,7 @@ fn run_tree(owner: &Owner, wake: &Wake) -> Result<(), String> {
         }
         let bundle = Bundle {
             accepted: accepted.take(),
+            slider_receipt_window,
             queued,
             id,
             scene,

@@ -104,7 +104,7 @@ float offsets, glyph ranges or continuation hit boxes cross the wire.
 
 ### Retained slider layout
 
-Kind `13` requires exactly three ordinary child IDs in track, filled-track and thumb order, independent of Nearby mounts. Tags `80`–`83` each carry one finite big-endian `f64`: minimum, maximum, value and step. All four must appear exactly once; maximum must exceed minimum and step must be nonnegative (zero is continuous). Rail roots cannot declare a width. Clamp and snap relative to minimum for layout; keep the original bytes for roundtrip. Slider `on_change` is not yet a supported wire field.
+Kind `13` requires exactly three ordinary child IDs in track, filled-track and thumb order, independent of Nearby mounts. Tags `80`–`83` each carry one finite big-endian `f64`: minimum, maximum, value and step. All four must appear exactly once; maximum must exceed minimum and step must be nonnegative (zero is continuous). Rail roots cannot declare a width. Clamp and snap relative to minimum for layout; keep the original bytes for roundtrip. Optional tag `56` carries a boolean `on_change` presence byte, as on text editors. Slider changes deliver a number; neither native predictions nor acknowledgements add a new wire field.
 
 ### Static transforms on retained sites
 

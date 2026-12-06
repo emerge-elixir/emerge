@@ -77,7 +77,7 @@ fn invalid_slider_parameters_and_slot_edits_refuse_atomically_in_both_ingresses(
         set(1, 13, attrs(0., f64::INFINITY, 0., 0.)),
         with_extra(number(80, 0.)),
         with_extra(vec![88, 1]),
-        with_extra(vec![56, 1]),
+        with_extra(vec![56, 2]),
         set(1, 13, block(&[number(82, 5.)])),
         set(2, 4, block(&[vec![1, 1]])),
         order(1, 13, &[2, 4]),
@@ -114,4 +114,51 @@ fn turned_thumb_reserves_occupied_width_not_its_unturned_border_box() {
         assert_eq!(bounds(&r, 2).x, (200. - travel) / 2.);
         assert_eq!(bounds(&r, 4).x, travel / 2.);
     }
+}
+
+#[test]
+fn unfunded_slider_histories_refuse_the_whole_draft_before_changing_the_installed_grab() {
+    use crate::tree::slider::{Edit, Inbox};
+    let mut t = Tree::for_session(0);
+    let mut w =
+        Publisher::with_storage(0, storage::Storage::with_limits(1 << 20, 1 << 29, 1 << 20));
+    w.apply(&tree(0.), 1.).unwrap().install(&mut t);
+    t.refresh(200., 40., 1.).unwrap();
+    let scene = t.seal().unwrap();
+    let nav = scene.navigation.as_ref().unwrap();
+    let k = nav.tab(None, false).unwrap().key;
+    let (ep, _) = nav.slider(k).unwrap();
+    let ids: Vec<_> = (0..32).map(|i| 10 + 4 * i).collect();
+    let records = std::iter::once(node(500, 3, block(&[]), &ids))
+        .chain(ids.iter().flat_map(|&id| {
+            [
+                node(id, 13, attrs(0., 100., 50., 5.), &[id + 1, id + 2, id + 3]),
+                node(id + 1, 4, block(&[]), &[]),
+                node(id + 2, 4, block(&[]), &[]),
+                node(id + 3, 4, block(&[]), &[]),
+            ]
+        }))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        w.apply(&patch(1, 500, &records), 1.).err().as_deref(),
+        Some(storage::LIMIT)
+    );
+    let inbox = Inbox::default();
+    assert!(
+        inbox
+            .edit(
+                k,
+                ep,
+                Edit::Point(0.5),
+                Some(crate::tree::slider::DEFAULT_TTL),
+                |v| assert_eq!(v, 50.)
+            )
+            .unwrap()
+    );
+    w.apply(&set(1, 13, attrs(0., 100., 50., 1.)), 1.)
+        .unwrap()
+        .install(&mut t);
+    assert!(inbox.collect(&mut t));
+    t.refresh(200., 40., 1.).unwrap();
+    assert_eq!(t.layers.frames[t.elements.ids[&3]].width, 90.);
 }

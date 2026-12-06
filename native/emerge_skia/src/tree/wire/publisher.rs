@@ -13,6 +13,7 @@ struct Totals {
     raw: usize,
     glyphs: usize,
     editors: usize,
+    sliders: usize,
     multiline: usize,
     bound: usize,
     texts: usize,
@@ -39,10 +40,11 @@ impl Totals {
             &mut self.bound,
             usize::from(a.actions.has(interaction::Actions::KEYS)),
         );
+        count(&mut self.sliders, usize::from(shape == Shape::Slider));
         count(&mut self.editors, usize::from(shape.editor()));
         count(&mut self.multiline, usize::from(shape == Shape::Multiline));
         if !shape.editor() {
-            count(&mut self.glyphs, a.glyph_count);
+            count(&mut self.glyphs, usize::from(a.glyph_count));
         }
         count(&mut self.texts, usize::from(shape.uses_glyphs()));
         count(&mut self.images, usize::from(a.has_art()));
@@ -61,7 +63,7 @@ impl Totals {
 // A workspace is sent only on growth. Its arrays are provisioned against the
 // declaration, not borrowed from a computing tree. In steady state a turn
 // carries no computed stores. Two glyph generations can overlap in measure.
-const DIMENSIONS: usize = 23;
+const DIMENSIONS: usize = 24;
 #[derive(Default, Clone, Copy)]
 struct Capacity {
     // Already reserved by the writer for old and staged generational keys.
@@ -136,6 +138,7 @@ impl Capacity {
                 t.editors - t.multiline,
                 t.bound,
                 t.multiline,
+                t.sliders,
             ],
             window,
         })
@@ -193,6 +196,7 @@ impl Capacity {
             single,
             bound,
             multi,
+            sliders,
         ] = self.dimensions;
         let editors = single + multi;
         let hits = paint::HitDemand {
@@ -234,6 +238,7 @@ impl Capacity {
             2048, // editor map and installed navigation handles
             0,    // bound-stop vectors priced below on both funding paths
             2048, // multiline editor map and installed navigation handles
+            0,    // slider map and navigation handles priced on both paths
         ];
         let legacy = std::iter::once(keys)
             .chain(self.dimensions)
@@ -345,6 +350,7 @@ impl Capacity {
                     paint::editor_bank_credit(single, multi, SESSION_READERS)
                         + base_price::array::<true, skia_safe::Point>(band_points as u128)
                             * (SESSION_READERS + 1) as u128
+                        + paint::slider_credit(sliders, SESSION_READERS)
                         + paint::bound_stop_credit(bound, SESSION_READERS),
                 )
                 .map_err(|_| storage::LIMIT)?,
@@ -367,6 +373,11 @@ impl Capacity {
             .try_reserve(editors)
             .map_err(pool::capacity_error)?;
         t.output.reserve_editor_stops(single, multi)?;
+        t.elements
+            .sliders
+            .try_reserve(sliders)
+            .map_err(pool::capacity_error)?;
+        t.output.reserve_slider_stops(sliders)?;
         t.output.reserve_bound_stops(bound)?;
         if scrolls != 0 {
             t.output
@@ -393,6 +404,7 @@ pub(crate) struct Publication {
     root: Option<Key>,
     changes: SmallVec<[Change; 4]>,
     fields: Vec<(u64, editor::Mounted)>,
+    sliders: Vec<(u64, slider::Mounted)>,
     removed: Arc<[Key]>,
     workspace: Option<Box<Tree>>,
     totals: Totals,
@@ -639,6 +651,7 @@ impl Publisher {
                 t.editors
                     .checked_mul(editor::RESIDENT)
                     .and_then(|n| n.checked_add(t.multiline.checked_mul(multiline::CACHE_BYTES)?))
+                    .and_then(|n| n.checked_add(t.sliders.checked_mul(slider::RESIDENT)?))
                     .ok_or(storage::LIMIT)?,
             )
             .ok_or(storage::LIMIT)?;
@@ -722,6 +735,32 @@ impl Publisher {
                         &mut rows.document,
                     )
                     .map(|field| (id, field))
+                })
+                .collect::<Result<Vec<_>>>()?
+        };
+        let sliders = if t.sliders == 0 {
+            Vec::new()
+        } else {
+            b.entries
+                .iter()
+                .filter(|s| s.attached && s.shape == Shape::Slider)
+                .filter_map(|s| {
+                    let block = blocks[s.attrs?].as_ref().unwrap();
+                    let next = block
+                        .attrs
+                        .slider_params(&block.raw)
+                        .expect("validated slider");
+                    let old = e
+                        .live(s.id)
+                        .map(|k| e.attrs[k].slider_params(e.raw(k)).expect("accepted slider"));
+                    (old != Some(next)).then_some((
+                        s.id,
+                        next,
+                        old.is_none_or(|(r, _)| r != next.0),
+                    ))
+                })
+                .map(|(id, (r, v), fresh)| {
+                    slider::Mounted::prepare(r, v, fresh, &mut rows.document).map(|m| (id, m))
                 })
                 .collect::<Result<Vec<_>>>()?
         };
@@ -909,6 +948,7 @@ impl Publisher {
             version: Records::default(),
             changes,
             fields,
+            sliders,
             removed: removed.clone(),
             workspace,
             totals: t,
@@ -1070,6 +1110,12 @@ impl Publication {
                 .layers
                 .scroll
                 .inherit(&mut t.layers.scroll, &self.version);
+            workspace.elements.sliders.extend(
+                t.elements
+                    .sliders
+                    .drain()
+                    .filter(|(k, _)| self.version.get(*k).is_some()),
+            );
             workspace.elements.editor_focus = t.elements.editor_focus;
             workspace.elements.editors.extend(
                 t.elements
@@ -1144,6 +1190,16 @@ impl Publication {
             });
         }
         self.changes.iter().copied().for_each(bind);
+        for (id, mut slider) in self.sliders {
+            let k = e.ids[&id];
+            if e.sliders
+                .get(&k)
+                .is_none_or(|old| slider.replaces(old, std::time::Instant::now()))
+            {
+                e.sliders.insert(k, slider);
+                t.layers.navigation_changed = true;
+            }
+        }
         for (id, mut field) in self.fields {
             let k = e.ids[&id];
             if e.editors

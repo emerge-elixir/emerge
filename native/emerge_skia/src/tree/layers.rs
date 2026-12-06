@@ -298,7 +298,7 @@ impl Measuring<'_> {
         let len = if self.e.slots[k].shape.editor() {
             text.chars().count()
         } else {
-            self.e.attrs[k].glyph_count
+            usize::from(self.e.attrs[k].glyph_count)
         };
         let run = l.runs.entry(k).unwrap().or_default();
         let font_size = ctx.font_size();
@@ -1710,6 +1710,10 @@ impl Layers {
             }
         }
     }
+    pub(super) fn slider_track(&self, e: &Elements, k: Key, scale: f32) -> [f64; 2] {
+        let track = self.local_frames[e.children(k)[0]];
+        [track.x - self.local_frames[k].x, track.width].map(|v| f64::from(v) / f64::from(scale))
+    }
     fn place(&mut self, e: &Elements, k: Key, origin: [f32; 2]) {
         #[cfg(test)]
         if e.slots[k].shape == Shape::Paragraph {
@@ -1774,6 +1778,13 @@ impl Layers {
             local.y = coordinate(local.y + (slot.height - local.height) * 0.5);
         }
         let old = self.local_frames.insert(k, local);
+        if !e.sliders.is_empty()
+            && old.is_none_or(|f| f.x != local.x || f.width != local.width)
+            && e.layout_parent(k)
+                .is_some_and(|p| e.slots[p].shape == Shape::Slider && e.children(p)[0] == k)
+        {
+            self.navigation_changed = true;
+        }
         let origin_changed = old.is_none_or(|f| [f.x, f.y] != [local.x, local.y]);
         let Rect { width, height, .. } = local;
         if old != Some(local) {
@@ -1926,7 +1937,11 @@ impl Layers {
             return;
         }
         if !e.slots[k].stats.stops.is_empty()
-            && old.is_none_or(|p| p.frame != f || p.zoom != next.zoom)
+            && old.is_none_or(|p| {
+                p.frame != f
+                    || p.zoom != next.zoom
+                    || (e.slots[k].shape == Shape::Slider && p.scale != next.scale)
+            })
         {
             self.navigation_changed = true;
         }
