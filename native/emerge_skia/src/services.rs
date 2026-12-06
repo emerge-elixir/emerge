@@ -7,9 +7,11 @@ pub(crate) fn render_tree_offscreen(
     w: u32,
     h: u32,
     scale: f32,
+    fonts: crate::tree::Catalog,
     assets: impl FnOnce() -> Result<(crate::raster_assets::Settings, bool, std::time::Duration), String>,
 ) -> Result<Vec<u8>, String> {
     let mut raster = Raster::default();
+    raster.tree.set_fonts(fonts);
     raster.tree.upload_scaled(bytes, scale)?;
     if raster.tree.needs_images()
         && let (config, true, timeout) = assets()?

@@ -88,6 +88,7 @@ struct Pending {
     data: Mutex<Data>,
 }
 pub(super) struct Admission {
+    fonts: Mutex<crate::tree::Catalog>,
     pub accepted: AtomicU64,
     state: AtomicU64,
     display: AtomicU64,
@@ -106,13 +107,14 @@ fn display_bits(height: Option<f32>, scale: f32) -> u64 {
     (u64::from(height.unwrap_or(f32::NAN).to_bits()) << 32) | u64::from(scale.to_bits())
 }
 impl Admission {
-    pub fn new(percent: u16, workspace_limit: usize) -> Result<Self, &'static str> {
+    pub fn new(percent: u16, workspace_limit: usize, outlines: bool) -> Result<Self, &'static str> {
         let (entries, prefix) = bounded(2);
         let (reader, waiting) = bounded(1);
         let event = Signal::default();
         let wake = event.clone();
         let storage = storage::Storage::new(workspace_limit, move || wake.notify())?;
         Ok(Self {
+            fonts: Mutex::new(crate::tree::Catalog::new(outlines)),
             percent,
             storage,
             state: Default::default(),
@@ -127,6 +129,21 @@ impl Admission {
             credits: Default::default(),
             collected: Default::default(),
         })
+    }
+    pub(super) fn load_font(
+        &self,
+        name: &str,
+        weight: u32,
+        italic: bool,
+        data: &[u8],
+    ) -> Result<(), String> {
+        let mut fonts = lock(&self.fonts)?;
+        if self.accepted.load(Ordering::Acquire) != 0 || self.state.load(Ordering::Acquire) != 0 {
+            return Err(
+                "font registration requires an idle renderer before first submission".into(),
+            );
+        }
+        fonts.register(name, weight, italic, data, &self.storage.media)
     }
     pub fn geometry(&self, view: Option<((u32, u32), f32)>) {
         let bits = view.map_or_else(
@@ -259,6 +276,9 @@ impl Admission {
                         .take()
                         .ok_or("edit stream already finished")?;
                     let began = owner.stats.now();
+                    if self.accepted.load(Ordering::Acquire) == 0 {
+                        writer.set_fonts(lock(&self.fonts)?.clone());
+                    }
                     match stream.finish().and_then(|rows| {
                         let h = f32::from_bits((job.display >> 32) as u32);
                         writer.prepare_at(

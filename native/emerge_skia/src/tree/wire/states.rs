@@ -59,13 +59,14 @@ impl Handle {
         raw: &[u8],
         shape: Shape,
         backing: &mut storage::Grant,
+        catalog: &text::Catalog,
     ) {
         if let Some(info) = &self.0 {
             let grant = backing.split(info.spec.credit());
             let mut variants = Vec::with_capacity(info.spec.count());
             variants.extend(
                 info.spec
-                    .variants(a, raw, shape, false)
+                    .variants(a, raw, shape, false, catalog)
                     .map(|v| v.expect("validated interaction style").0),
             );
             info.variants
@@ -145,6 +146,7 @@ impl States {
         raw: &[u8],
         shape: Shape,
         layout_angle: bool,
+        catalog: &text::Catalog,
     ) -> impl Iterator<Item = Result<(Attrs, text::StyleFonts)>> {
         (1..8u8)
             .filter(move |m| m & !self.mask == 0)
@@ -177,14 +179,14 @@ impl States {
                                 (next.svg_color, next.svg_gradient) = r.ink(raw)?
                             }
                             16 | 18..=20 => {
-                                r.font_attr(tag, &mut next)?;
+                                r.font_attr(tag, &mut next, catalog)?;
                                 if tag == 16 {
                                     fonts.sizes[i] = next.font_size.unwrap().to_bits() + 1;
                                 } else {
                                     fonts.faces |= match tag {
-                                        18 => 1 << next.family.unwrap() as u8,
-                                        19 => 4 << next.weight.unwrap() as u8,
-                                        20 => 64 << u8::from(next.italic.unwrap()),
+                                        18 => next.family.unwrap().bit(),
+                                        19 => next.weight.unwrap().bit(),
+                                        20 => text::Face::slant_bit(next.italic.unwrap()),
                                         _ => unreachable!(),
                                     };
                                 }

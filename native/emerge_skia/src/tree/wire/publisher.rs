@@ -521,6 +521,15 @@ impl Publisher {
             budget: Budget(percent.into()),
         }
     }
+    pub(crate) fn set_fonts(&mut self, catalog: text::Catalog) {
+        // A cancelled first proof may have warmed a strike under the old registration.
+        debug_assert!(self.root.is_none());
+        if !self.batch.catalog.same(&catalog) {
+            self.batch.catalog = catalog.clone();
+            self.strikes = Default::default();
+            Arc::get_mut(&mut self.strikes).unwrap().catalog = catalog;
+        }
+    }
     pub fn trim_if_pressured(&mut self) {
         if self.storage.trim_pages() {
             self.pages.trim();
@@ -626,8 +635,12 @@ impl Publisher {
         // If no new keys will be issued, the accepted extent is still a proof
         // for every attachment in this edit (including sparse survivors).
         let mut strikes = self.strikes.clone();
+        text::Strikes::with_images(&mut strikes, media.extent);
         b.prepare_domains(e, &mut strikes, scale, t.scales)?;
         b.commit_strikes(&mut strikes);
+        if media.extent + strikes.media_credit() > self.storage.media.single_limit() {
+            return Err(storage::LIMIT.into());
+        }
         let framed = tree
             .framed_candidate()
             .then(|| b.framed_children(e))
@@ -723,7 +736,9 @@ impl Publisher {
                                 .expect("proven media")
                                 .clone()
                         });
-                    attrs.states.compile(&attrs, &raw, d.shape, &mut backing);
+                    attrs
+                        .states
+                        .compile(&attrs, &raw, d.shape, &mut backing, &b.catalog);
                     Arc::new(Block {
                         _grant: backing.split(BLOCK + raw.len()),
                         bindings: d.keys.compile(&raw, &mut backing),

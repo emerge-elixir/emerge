@@ -62,16 +62,17 @@ fn refused_definition_does_not_replace_a_live_source_or_an_outstanding_ticket() 
 #[test]
 fn expired_export_deadline_reports_timeout_without_publishing_pixels() {
     let bytes = upload(&[node(1, 9, block(&[source(svg(0).as_bytes(), true)]), &[])]);
-    let result = crate::services::render_tree_offscreen(&bytes, 16, 8, 1., || {
-        Ok((
-            crate::raster_assets::Settings {
-                sources: vec![format!("{}/../../priv", env!("CARGO_MANIFEST_DIR"))],
-                ..Default::default()
-            },
-            true,
-            std::time::Duration::ZERO,
-        ))
-    });
+    let result =
+        crate::services::render_tree_offscreen(&bytes, 16, 8, 1., Default::default(), || {
+            Ok((
+                crate::raster_assets::Settings {
+                    sources: vec![format!("{}/../../priv", env!("CARGO_MANIFEST_DIR"))],
+                    ..Default::default()
+                },
+                true,
+                std::time::Duration::ZERO,
+            ))
+        });
     let error = result.unwrap_err();
     assert!(error.contains("timed out"), "{error}");
 }

@@ -122,6 +122,15 @@ defmodule EmergeSkia.Native do
   def emrg_version, do: 10
 
   @doc false
+  def registered_fonts? do
+    registered_fonts_nif()
+  catch
+    :error, :nif_not_loaded -> false
+  end
+
+  defp registered_fonts_nif, do: :erlang.nif_error(:nif_not_loaded)
+
+  @doc false
   def skips_features?(_renderer), do: :erlang.nif_error(:nif_not_loaded)
   @doc false
   def claim_feature_warnings(_renderer, _mask), do: :erlang.nif_error(:nif_not_loaded)
@@ -454,10 +463,10 @@ defmodule EmergeSkia.Native do
 
   ## Example
       {:ok, data} = File.read("fonts/MyFont-Bold.ttf")
-      {:ok, true} = EmergeSkia.Native.load_font_nif(renderer, "my-font", 700, false, data)
+      :ok = EmergeSkia.Native.load_font_nif(renderer, "my-font", 700, false, data)
   """
   @spec load_font_nif(reference(), String.t(), non_neg_integer(), boolean(), binary()) ::
-          :skipped_font | {:ok, boolean()} | {:error, String.t()}
+          :ok | :skipped_font | {:ok, boolean()} | {:error, String.t()}
   def load_font_nif(_renderer, _name, _weight, _italic, _data),
     do: :erlang.nif_error(:nif_not_loaded)
 

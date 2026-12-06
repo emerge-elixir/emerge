@@ -16,7 +16,7 @@ use std::{
     },
 };
 
-mod files;
+pub(crate) mod files;
 mod format;
 mod input;
 mod sized;

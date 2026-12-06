@@ -4,25 +4,68 @@ use skia_safe::{Data, Font, FontHinting, FontMgr, Typeface, font::Edging};
 use skrifa::{FontRef, MetadataProvider, charmap::Charmap};
 use std::sync::OnceLock;
 
-#[derive(Clone, Copy, Debug, Default, Hash, Eq, PartialEq)]
-pub enum Family {
-    #[default]
-    Sans,
-    Mono,
+#[derive(Clone, Copy, Debug, Hash, Eq, PartialEq)]
+pub struct Family(std::num::NonZeroU8);
+impl Default for Family {
+    fn default() -> Self {
+        Self::Sans
+    }
+}
+#[allow(non_upper_case_globals)]
+impl Family {
+    pub const Sans: Self = Self::at(0);
+    pub const Mono: Self = Self::at(1);
+    pub(super) const fn at(i: u8) -> Self {
+        Self(std::num::NonZeroU8::new(i + 1).unwrap())
+    }
+    pub(in crate::tree) fn index(self) -> usize {
+        usize::from(self.0.get() - 1)
+    }
 }
 #[derive(Clone, Copy, Debug, Default, Hash, Eq, PartialEq)]
 pub(in crate::tree) enum Weight {
     #[default]
     Regular,
     Bold,
-    OtherLight,
-    OtherHeavy,
+    Thin,
+    ExtraLight,
+    Light,
+    Medium,
+    SemiBold,
+    ExtraBold,
+    Black,
 }
 #[derive(Clone, Copy, Debug, Default, Hash, Eq, PartialEq)]
 pub(in crate::tree) struct Face {
     pub family: Family,
     pub weight: Weight,
     pub italic: bool,
+}
+impl Weight {
+    pub(super) const ALL: [Self; 9] = [
+        Self::Thin,
+        Self::ExtraLight,
+        Self::Light,
+        Self::Regular,
+        Self::Medium,
+        Self::SemiBold,
+        Self::Bold,
+        Self::ExtraBold,
+        Self::Black,
+    ];
+    pub(super) fn number(self) -> u16 {
+        match self {
+            Self::Thin => 100,
+            Self::ExtraLight => 200,
+            Self::Light => 300,
+            Self::Regular => 400,
+            Self::Medium => 500,
+            Self::SemiBold => 600,
+            Self::Bold => 700,
+            Self::ExtraBold => 800,
+            Self::Black => 900,
+        }
+    }
 }
 impl From<Family> for Face {
     fn from(family: Family) -> Self {
@@ -44,8 +87,8 @@ pub(crate) const BUNDLED_FONTS: [&[u8]; 8] = [
 ];
 impl Face {
     pub fn synthetic(self) -> bool {
-        matches!(self.weight, Weight::OtherHeavy)
-            || (self.weight == Weight::OtherLight && self.italic)
+        !matches!(self.weight, Weight::Regular | Weight::Bold)
+            && (self.weight.number() >= 600 || self.italic)
     }
     fn index(self) -> usize {
         let real = matches!(self.weight, Weight::Regular | Weight::Bold);
@@ -56,19 +99,7 @@ impl Face {
     pub fn bytes(self) -> &'static [u8] {
         BUNDLED_FONTS[self.index()]
     }
-    pub(in crate::tree) fn glyph_steps(
-        self,
-        text: &str,
-    ) -> impl Iterator<Item = (super::Break, usize)> + Clone {
-        let cmap = self.cmap();
-        text.chars().map(move |ch| {
-            (
-                super::Break::of(ch),
-                cmap.map(ch).map_or(0, |g| g.to_u32() as usize),
-            )
-        })
-    }
-    pub(in crate::tree) fn max_glyphs() -> usize {
+    pub(in crate::tree) fn max_bundled_glyphs() -> usize {
         use skrifa::raw::TableProvider;
         static N: OnceLock<usize> = OnceLock::new();
         *N.get_or_init(|| {
@@ -91,14 +122,17 @@ impl Face {
                 .new_from_data(Data::new_with_owner(self.bytes()), 0)
                 .expect("bundled typeface")
         });
-        let mut f = Font::from_typeface(face.clone(), size);
+        self.styled_font(face, size, self.synthetic())
+    }
+    pub(super) fn styled_font(self, typeface: &Typeface, size: f32, synthetic: bool) -> Font {
+        let mut f = Font::from_typeface(typeface.clone(), size);
         f.set_subpixel(true);
         f.set_linear_metrics(true);
         f.set_baseline_snap(true);
         f.set_edging(Edging::SubpixelAntiAlias);
         f.set_hinting(FontHinting::Normal);
-        if self.synthetic() {
-            f.set_embolden(self.weight == Weight::OtherHeavy);
+        if synthetic {
+            f.set_embolden(self.weight.number() >= 600);
             if self.italic {
                 f.set_skew_x(-0.25);
             }

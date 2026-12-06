@@ -1,11 +1,14 @@
 //! Glyph and position calculation reads immutable Skia strike metrics. Preparing
 //! a strike provisions font inputs, not the width, bounds or layout of any string.
+use super::storage;
 use super::{
     Rect,
     pool::{Budget, Pool, Span},
 };
 use skia_safe::{FontHinting, Point, font::Edging};
+mod catalog;
 mod face;
+pub(crate) use catalog::{Catalog, MAX_FILE, MAX_VARIANTS};
 pub(crate) use face::BUNDLED_FONTS;
 pub use face::Family;
 pub(super) use face::{Face, Weight};
@@ -64,26 +67,73 @@ struct SharedRun {
 mod strikes;
 pub(in crate::tree) use strikes::{FontDemand, StyleFonts};
 pub(super) use strikes::{StrikeDelta, StrikeKey, Strikes};
-struct Strike {
-    face: Face,
-    size: f32,
-    scale: f32,
-    widths: Vec<f32>,
+pub(super) struct Strike {
+    pub(super) pens: std::sync::Arc<Advances>,
+    #[cfg_attr(
+        not(all(
+            target_os = "linux",
+            feature = "wayland",
+            any(feature = "opengl", feature = "vulkan")
+        )),
+        allow(dead_code)
+    )]
+    paths: std::sync::Mutex<Vec<Option<skia_safe::Path>>>,
+    _table_credit: Option<storage::Grant>,
     bounds: Vec<skia_safe::Rect>,
     inline_overhang: f32,
     ascent: f32,
     descent: f32,
 }
+// Editor predictions pin only immutable advances and their font, not ink or GPU paths.
+pub(super) struct Advances {
+    source: catalog::Resolved,
+    _credit: Option<storage::Grant>,
+    face: Face,
+    size: f32,
+    scale: f32,
+    widths: Vec<f32>,
+}
+impl Advances {
+    fn glyph(&self, cmap: &skrifa::charmap::Charmap<'_>, ch: char) -> u16 {
+        cmap.map(ch)
+            .map(|g| g.to_u32())
+            .filter(|&id| (id as usize) < self.widths.len())
+            .unwrap_or(0) as u16
+    }
+    pub(super) fn advances<'a>(
+        &'a self,
+        text: &'a str,
+    ) -> impl Iterator<Item = (Break, f32)> + Clone + 'a {
+        let cmap = self.source.cmap();
+        text.chars().map(move |ch| {
+            (
+                Break::of(ch),
+                self.widths[self.glyph(&cmap, ch) as usize] * self.scale,
+            )
+        })
+    }
+    pub(super) fn basis(&self) -> (Face, f32) {
+        (self.face, self.size)
+    }
+}
+impl std::ops::Deref for Strike {
+    type Target = Advances;
+    fn deref(&self) -> &Advances {
+        &self.pens
+    }
+}
 impl Strike {
     fn new(
         face: Face,
         size: f32,
-        reserve_bytes: impl FnOnce(usize) -> Result<(), String>,
+        catalog: &Catalog,
+        reserve_bytes: impl FnOnce(usize) -> Result<usize, String>,
     ) -> Result<Self, String> {
         // Same path canonicalization as SkStrikeSpec::MakeCanonicalized. Sum raw
         // advances before scaling bounds/width; positions scale each advance first.
         let path = size > 256.;
-        let mut font = face.font(if path { 64. } else { size });
+        let source = catalog.resolve(face);
+        let mut font = source.font(if path { 64. } else { size });
         let scale = if path { size / 64. } else { 1. };
         if path {
             font.set_embedded_bitmaps(false);
@@ -93,9 +143,21 @@ impl Strike {
         }
         let count = font.typeface().count_glyphs();
         // Charge the temporary IDs as well as both resident metric tables.
-        reserve_bytes(
-            count * (size_of::<f32>() + size_of::<skia_safe::Rect>() + size_of::<u16>()),
-        )?;
+        let tables = count * (size_of::<f32>() + size_of::<skia_safe::Rect>() + size_of::<u16>());
+        let media_room = reserve_bytes(tables)?;
+        let mut charged = tables + 512;
+        if charged > media_room {
+            return Err(storage::LIMIT.into());
+        }
+        // If a catalog is installed, a sealed scene can outlive the strike set
+        // that made it. Charge even bundled variants in that pinned table.
+        let mut table_credit = catalog
+            .quota()
+            .map(|q| q.reserve(tables + 512))
+            .transpose()?;
+        let pen_credit = table_credit
+            .as_mut()
+            .map(|g| g.split(count * size_of::<f32>() + 128));
         let (mut ids, mut widths, mut bounds) = (Vec::new(), Vec::new(), Vec::new());
         super::pool::reserve(&mut ids, count)?;
         super::pool::reserve(&mut widths, count)?;
@@ -114,24 +176,72 @@ impl Strike {
                 .max(m.ascent - r.top)
                 .max(r.bottom - m.descent)
         }) * scale;
-        face.cmap();
+
+        let mut paths = Vec::new();
+        if catalog.outlines && source.custom() {
+            let credit = table_credit.as_mut().expect("admitted font catalog");
+            let mut grow = |n| {
+                charged += n;
+                if charged > media_room {
+                    return Err(storage::LIMIT.into());
+                }
+                credit.grow(n)
+            };
+            grow(count * size_of::<Option<skia_safe::Path>>())?;
+            super::pool::reserve(&mut paths, count)?;
+            let display_font = source.font(size);
+            for id in ids {
+                let outline = display_font.get_path(id);
+                if let Some(p) = &outline {
+                    grow(p.approximate_bytes_used() + 64)?;
+                }
+                paths.push(outline);
+            }
+        }
         Ok(Self {
-            face,
-            size,
-            scale,
-            widths,
+            pens: std::sync::Arc::new(Advances {
+                source,
+                _credit: pen_credit,
+                face,
+                size,
+                scale,
+                widths,
+            }),
+            paths: paths.into(),
+            _table_credit: table_credit,
             bounds,
             inline_overhang,
             ascent: m.ascent * scale,
             descent: m.descent * scale,
         })
     }
+    fn credit(&self) -> usize {
+        self._table_credit.as_ref().map_or(0, storage::Grant::bytes)
+            + self.pens._credit.as_ref().map_or(0, storage::Grant::bytes)
+    }
+    pub(super) fn font(&self) -> skia_safe::Font {
+        self.source.font(self.size)
+    }
+    #[cfg(all(
+        target_os = "linux",
+        any(feature = "opengl", feature = "vulkan"),
+        feature = "wayland"
+    ))]
+    pub(super) fn outlines(
+        &self,
+    ) -> Option<std::sync::MutexGuard<'_, Vec<Option<skia_safe::Path>>>> {
+        // SkPath is Send, not Sync. Only geometry replay reads these prepared
+        // paths. Neither input nor the layout writer needs their lock.
+        self.source
+            .custom()
+            .then(|| self.paths.lock().expect("immutable prepared paths"))
+    }
     fn shape(&self, text: &str, data: &mut [Glyph]) -> Metrics {
         let mut ink = skia_safe::Rect::default();
         let (mut width, mut pos) = (0., 0.);
-        let cmap = self.face.cmap();
+        let cmap = self.source.cmap();
         for (i, (ch, g)) in text.chars().zip(data).enumerate() {
-            let id = cmap.map(ch).map_or(0, |v| v.to_u32() as u16);
+            let id = self.glyph(&cmap, ch);
             *g = Glyph {
                 id,
                 anchor: ch == '\u{200b}',
@@ -285,7 +395,7 @@ impl TextStore {
         self.release(old);
         changed
     }
-    fn strike(&self, run: Run) -> &Strike {
+    pub(super) fn strike(&self, run: Run) -> &std::sync::Arc<Strike> {
         self.strikes
             .get(StrikeKey::new(run.metrics.face, run.metrics.size))
     }
@@ -294,7 +404,7 @@ impl TextStore {
     }
     pub fn space_width(&self, run: Run) -> f32 {
         let s = self.strike(run);
-        let id = s.face.cmap().map(' ').map_or(0, |g| g.to_u32() as usize);
+        let id = s.glyph(&s.source.cmap(), ' ') as usize;
         s.widths[id] * s.scale
     }
     pub fn lines(&self, run: Run) -> super::multiline::Source<'_> {

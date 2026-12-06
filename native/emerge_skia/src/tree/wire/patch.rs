@@ -120,6 +120,7 @@ impl Tree {
         // Move the reusable scratch out only to split its borrow from the tree;
         // neither patch bytes nor a tree clone survives this synchronous call.
         let mut b = self.wire.patch.take().unwrap_or_default();
+        b.catalog = self.layers.text.strikes.catalog.clone();
         let result = b
             .validate(&self.elements, self.root, bytes, self.budget)
             .and_then(|()| {

@@ -355,7 +355,7 @@ impl Rows {
         for (index, block) in self.blocks.iter_mut().enumerate() {
             let shape = Shape::from_tag(block.tag)?;
             let raw = &mut block.raw;
-            let mut parsed = decode_funded(raw, shape, Some(&mut self.document))?;
+            let mut parsed = decode_funded(raw, shape, Some(&mut self.document), &b.catalog)?;
             if shape == Shape::Image {
                 let src = parsed.0.image_src.get(raw);
                 if src[0] == 3 {
@@ -388,7 +388,7 @@ impl Rows {
                         self.defs
                             .insert(id, Media::adopt(original.into_vec(), payload, lease));
                     }
-                    parsed = decode_funded(raw, shape, Some(&mut self.document))?;
+                    parsed = decode_funded(raw, shape, Some(&mut self.document), &b.catalog)?;
                 }
             }
             b.define(shape, parsed, index..index + 1);

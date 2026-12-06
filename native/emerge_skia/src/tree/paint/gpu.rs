@@ -89,16 +89,31 @@ impl GeometryPainter {
             &scene.drawing,
             recording::Replay::root(scene.hits.tables()),
             &mut |canvas, run, paint| {
+                let custom = scene
+                    .fonts
+                    .as_ref()
+                    .and_then(|f| f.get(text::StrikeKey::new(run.face, run.size)).outlines());
                 for (&id, p) in run.ids.iter().zip(run.positions) {
                     let key = (run.face, run.size.to_bits(), id);
-                    if !self.meshes.contains_key(&key) {
+                    if custom.is_none() && !self.meshes.contains_key(&key) {
                         let m = mesh(run.face, run.size, id)?;
                         if self.meshes.len() >= 256 {
                             self.meshes.clear();
                         }
                         self.meshes.insert(key, m);
                     }
-                    if let Some(m) = &self.meshes[&key] {
+                    let prepared;
+                    let outline = if let Some(paths) = &custom {
+                        prepared = paths
+                            .get(id as usize)
+                            .ok_or("custom glyph was not prepared")?
+                            .clone()
+                            .map(Outline::Synthetic);
+                        &prepared
+                    } else {
+                        &self.meshes[&key]
+                    };
+                    if let Some(m) = outline {
                         canvas.save();
                         let (x, y) = (run.origin[0] + p.x, run.origin[1] + p.y);
                         canvas.translate((x, y));

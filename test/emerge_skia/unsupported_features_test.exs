@@ -232,21 +232,24 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     Headless.pixels()
   end
 
-  test "valid font falls back at startup but a missing or invalid file still fails" do
+  test "both policies render a registered font; a missing or invalid file still fails" do
     font = fn path -> [[family: "custom", source: path, weight: 400]] end
     cfg = config(:warn_and_skip, font.("test_assets/Lobster-Regular.ttf"))
 
-    assert capture_log(fn ->
-             r = start(cfg)
-             tree = el([Font.family("custom")], text("Todo"))
-             {state, _} = EmergeSkia.upload_tree(r, tree)
-             pixels = Headless.pixels()
-             EmergeSkia.patch_tree(r, state, el([Font.family(:default)], text("Todo")))
-             assert {:ok, ^pixels} = EmergeSkia.render_to_pixels(r)
-           end) =~ "custom font unavailable"
+    refute capture_log(fn ->
+             frames =
+               for policy <- [:reject, :warn_and_skip] do
+                 r = start(%{cfg | renderer: [api: :raster, unsupported_features: policy]})
+                 tree = el([Font.family("custom")], text("Todo"))
+                 {state, _} = EmergeSkia.upload_tree(r, tree)
+                 custom = Headless.pixels()
+                 EmergeSkia.patch_tree(r, state, el([Font.family(:default)], text("Todo")))
+                 refute Headless.pixels() == custom
+                 custom
+               end
 
-    assert {:error, {:font_asset_load_failed, _}} =
-             EmergeSkia.start(%{cfg | renderer: [api: :raster]})
+             assert Enum.uniq(frames) |> length() == 1
+           end) =~ "custom font unavailable"
 
     assert {:error, {:font_asset_read_failed, _}} =
              EmergeSkia.start(config(:warn_and_skip, font.("no_file.ttf")))
@@ -283,12 +286,12 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     log =
       capture_log(fn ->
         {_, assigned} = EmergeSkia.upload_tree(skip, tree)
-        assert assigned.attrs.mouse_over == %{background: :red, font: :default}
+        assert assigned.attrs.mouse_over == %{background: :red, font: "custom"}
         assert is_binary(Headless.pixels())
       end)
 
     assert log =~ "Font.word_spacing/1"
-    assert log =~ "custom font unavailable"
+    refute log =~ "custom font unavailable"
     refute log =~ "skipping unsupported Interactive"
   end
 end

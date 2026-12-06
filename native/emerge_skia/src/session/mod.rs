@@ -441,7 +441,11 @@ fn start(
     if !opts.scroll_line_pixels.is_finite() || opts.scroll_line_pixels <= 0. {
         return Err("scroll_line_pixels must be finite and positive".into());
     }
-    let admission = admission::Admission::new(opts.tree_headroom_percent, workspace_limit)?;
+    let admission = admission::Admission::new(
+        opts.tree_headroom_percent,
+        workspace_limit,
+        opts.backend == "wayland" && opts.rendering_api.kind != "raster",
+    )?;
     let driver = Driver::select(&opts)?;
     // Interrupt a compositor that accepts a connection but never answers the
     // registry roundtrip. A startup deadline must not strand a worker thread.
@@ -667,6 +671,10 @@ fn renderer_assets_nif(
     }
     job
 }
+#[rustler::nif(name = "registered_fonts_nif")]
+fn registered_fonts() -> bool {
+    true
+}
 #[rustler::nif(name = "skips_features?")]
 fn skips_features(r: ResourceArc<Session>) -> bool {
     r.owner.warn_and_skip
@@ -679,21 +687,16 @@ fn claim_feature_warnings(r: ResourceArc<Session>, mask: u32) -> u32 {
 #[rustler::nif(schedule = "DirtyCpu")]
 fn load_font_nif(
     r: ResourceArc<Session>,
-    _name: Term,
-    _weight: u32,
-    _italic: bool,
+    name: &str,
+    weight: u32,
+    italic: bool,
     data: Binary,
 ) -> NifResult<Atom> {
-    if r.owner.warn_and_skip {
-        if skia_safe::FontMgr::new()
-            .new_from_data(skia_safe::Data::new_copy(data.as_slice()), 0)
-            .is_none()
-        {
-            return submitted(Err("invalid custom font data".into()));
-        }
-        return Ok(skipped_font());
-    }
-    submitted(Err("custom fonts are not in the first slice".into()))
+    submitted(
+        r.owner
+            .admission
+            .load_font(name, weight, italic, data.as_slice()),
+    )
 }
 #[rustler::nif]
 fn is_running(r: ResourceArc<Session>) -> bool {

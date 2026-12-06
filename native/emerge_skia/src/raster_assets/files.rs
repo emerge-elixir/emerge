@@ -42,7 +42,7 @@ struct Allowed {
     name: PathBuf,
     fd: File,
 }
-pub(super) struct Files {
+pub(crate) struct Files {
     root: Option<File>,
     allowed: Vec<Allowed>,
 }
@@ -86,6 +86,9 @@ impl Files {
             })
             .collect();
         Ok(Self { root, allowed })
+    }
+    pub(crate) fn font(&self, name: &str) -> Option<File> {
+        descend(self.root.as_ref()?, name)
     }
     pub fn read(&self, name: &str, runtime: bool, settings: &Settings) -> Option<(Format, Data)> {
         let (file, format, limit) = if runtime {

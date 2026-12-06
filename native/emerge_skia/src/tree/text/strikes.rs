@@ -11,7 +11,7 @@ const WARM: usize = 8;
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(in crate::tree) struct StrikeKey(Face, u32);
 impl StrikeKey {
-    pub(super) fn new(face: Face, size: f32) -> Self {
+    pub(in crate::tree) fn new(face: Face, size: f32) -> Self {
         Self(face, size.to_bits())
     }
 }
@@ -23,14 +23,25 @@ impl From<Inputs> for StrikeKey {
 pub(in crate::tree) type StrikeDelta = (Option<StrikeKey>, Option<StrikeKey>);
 #[derive(Default, Clone)]
 pub(in crate::tree) struct Strikes {
+    pub(in crate::tree) catalog: Catalog,
     entries: HashMap<StrikeKey, (std::sync::Arc<Strike>, usize)>,
     warm: Vec<StrikeKey>,
     bytes: usize,
+    table_credit: usize,
+    image_credit: usize,
     fonts: FontDemand,
     alternate: std::collections::HashSet<StrikeKey>,
     line_heights: [f32; 2],
 }
 impl Strikes {
+    pub(in crate::tree) fn with_images(this: &mut std::sync::Arc<Self>, extent: usize) {
+        if this.catalog.custom() && this.image_credit != extent {
+            std::sync::Arc::make_mut(this).image_credit = extent;
+        }
+    }
+    pub(in crate::tree) fn media_credit(&self) -> usize {
+        self.catalog.credit + self.table_credit
+    }
     pub(in crate::tree) fn line_heights(&self) -> [f32; 2] {
         self.line_heights
     }
@@ -41,6 +52,7 @@ impl Strikes {
         let (strike, refs) = self.entries.remove(&key).expect("resident strike");
         debug_assert_eq!(refs, 0);
         self.bytes -= Self::bytes(&strike);
+        self.table_credit -= strike.credit();
     }
     pub(in crate::tree) fn prepare(
         &mut self,
@@ -66,7 +78,8 @@ impl Strikes {
             .try_for_each(|key| {
                 if !self.entries.contains_key(&key) {
                     self.entries.try_reserve(1).map_err(pool::capacity_error)?;
-                    let strike = Strike::new(key.0, f32::from_bits(key.1), |required| {
+                    let catalog = self.catalog.clone();
+                    let strike = Strike::new(key.0, f32::from_bits(key.1), &catalog, |required| {
                         // Under pressure only: evict truly optional history, not a
                         // warm key promised to another reader in this same batch.
                         while self.bytes + required > limit {
@@ -78,8 +91,12 @@ impl Strikes {
                             let victim = self.warm.remove(i);
                             self.forget(victim);
                         }
-                        Ok(())
+                        Ok(catalog.quota().map_or(usize::MAX, |q| {
+                            q.single_limit()
+                                .saturating_sub(self.image_credit + self.media_credit())
+                        }))
                     })?;
+                    self.table_credit += strike.credit();
                     self.bytes += Self::bytes(&strike);
                     self.entries.insert(key, (std::sync::Arc::new(strike), 0));
                     added.push(key);
@@ -131,7 +148,7 @@ impl Strikes {
             .map(|(strike, _)| strike.descent - strike.ascent)
             .fold([f32::INFINITY, 0.], |[lo, hi], h| [lo.min(h), hi.max(h)]);
     }
-    pub(super) fn get(&self, key: StrikeKey) -> &Strike {
+    pub(in crate::tree) fn get(&self, key: StrikeKey) -> &std::sync::Arc<Strike> {
         &self.entries[&key].0
     }
     #[cfg(test)]

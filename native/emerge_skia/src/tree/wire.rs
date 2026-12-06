@@ -151,22 +151,21 @@ impl<'a> Reader<'a> {
         }
         Ok(())
     }
-    fn font_attr(&mut self, tag: u8, a: &mut Attrs) -> Result<()> {
+    fn font_attr(&mut self, tag: u8, a: &mut Attrs, catalog: &text::Catalog) -> Result<()> {
         match tag {
             16 => a.font_size = Some(self.number()?),
-            18 if self.byte()? <= 1 => {
-                a.family = Some(match self.string()? {
-                    "default" | "sans-serif" => Family::Sans,
-                    "monospace" | "JetBrains Mono NL" | "JetBrains Mono" => Family::Mono,
-                    v => return Err(format!("unported font family {v}")),
-                })
-            }
+            18 if self.byte()? <= 1 => a.family = Some(catalog.family(self.string()?)?),
             19 => {
                 a.weight = Some(match self.string()? {
                     "normal" | "regular" => text::Weight::Regular,
                     "bold" => text::Weight::Bold,
-                    "thin" | "extra_light" | "light" | "medium" => text::Weight::OtherLight,
-                    "semi_bold" | "extra_bold" | "black" => text::Weight::OtherHeavy,
+                    "thin" => text::Weight::Thin,
+                    "extra_light" => text::Weight::ExtraLight,
+                    "light" => text::Weight::Light,
+                    "medium" => text::Weight::Medium,
+                    "semi_bold" => text::Weight::SemiBold,
+                    "extra_bold" => text::Weight::ExtraBold,
+                    "black" => text::Weight::Black,
                     s => return Err(format!("unsupported font weight {s}")),
                 })
             }
@@ -300,12 +299,13 @@ fn attrs(raw: &[u8], shape: Shape) -> Result<Attrs> {
 }
 pub(super) mod states;
 fn decode_attrs(raw: &[u8], shape: Shape) -> Result<(Attrs, key_bindings::Offsets)> {
-    decode_funded(raw, shape, None)
+    decode_funded(raw, shape, None, &Default::default())
 }
 fn decode_funded(
     raw: &[u8],
     shape: Shape,
     quota: Option<&mut storage::Allowance>,
+    catalog: &text::Catalog,
 ) -> Result<(Attrs, key_bindings::Offsets)> {
     let mut states = states::States::default();
     let mut key_lists = key_bindings::Offsets::default();
@@ -405,7 +405,7 @@ fn decode_funded(
                 layout_angle = true;
                 (a.pose.degrees, a.rotation) = Rotation::degrees(r.signed()?);
             }
-            tag @ (16 | 18..=20) => r.font_attr(tag, &mut a)?,
+            tag @ (16 | 18..=20) => r.font_attr(tag, &mut a, catalog)?,
             77 => a.clip_nearby = r.flag()?,
             78 => {
                 let s = f64::from_be_bytes(r.array()?);
@@ -469,7 +469,7 @@ fn decode_funded(
     a.largest_length_px = largest_px[0].max(largest_px[1]);
     if states.any() {
         let source = a.clone();
-        for v in states.variants(&source, raw, shape, layout_angle) {
+        for v in states.variants(&source, raw, shape, layout_angle, catalog) {
             let (v, fonts) = v?;
             states.fonts.merge(fonts);
             states.art |= v.image_src != source.image_src;

@@ -1,6 +1,6 @@
 # Retained fonts
 
-**Proposed, not implemented. First deliverable:** register `priv/test_assets/Lobster-Regular.ttf` under an application family and render it in the first binary headless frame. The frame must match a one-shot render with that registration and **differ** from the bundled fallback. Merely accepting the family name does not pass.
+**Step 1 implemented.** The first binary headless frame renders `priv/test_assets/Lobster-Regular.ttf` under an application family, matches a one-shot render with that registration and **differs** from bundled fallback.
 
 Scope: the remaining Fonts row in [API parity](api-parity.md): custom families/variants, `load_font_file/5`, letter spacing and word spacing. Target retained binary headless, Wayland and one-shot pixels/PNG. Keep the existing Elixir API, EMRG v10/v11 and bundled-font fast path. No system font discovery, new shaping engine, SVG typography, animations, backend port or demo edits. `measure_text/2` has no renderer or family argument: leave its default metrics alone.
 
@@ -11,6 +11,16 @@ Pin comparisons to `main@1807828`. Use its outputs, not its cache architecture.
 - **Selection:** `native/emerge_skia/src/renderer.rs::resolve_typeface_with_fallback` looks up `(requested family, requested weight/slant)`, then `(default, requested weight/slant)`, then `(requested family, regular upright)`, then default regular. Only the last two branches synthesize bold (weight ≥600) or italic when requested. A valid but unregistered family falls back; an unreadable or corrupt **registration** is an error. Test the surprising case of a custom regular face with a missing bold variant. Keep bundled aliases and existing pixels.
 - **Lifetime:** `Config.Assets.fonts` is startup configuration; `load_font_file/5` is also a public renderer-local operation. One renderer's registration, replacement or stop must not change another renderer, an offscreen call or a previously sealed frame. Probe on `main` when a post-upload registration first becomes visible (idle, next tree submission, capture); record the result before choosing invalidation timing.
 - **Spacing:** `main`'s `tree/layout.rs::measure_text_width_with_spacing` adds letter spacing *between* Unicode scalars, plus word spacing if the preceding scalar is whitespace. No final gap. With 8 px advances, `"a b"`, letter `2` and word `3` measures `31`, not `33`. Zero spacing uses the existing visual-width path, not necessarily a sum of glyph advances. Pin paragraph span boundaries, hard/soft line breaks, trailing spaces, editor caret midpoints and negative spacing separately against `tree/text_layout.rs` and rendering tests; do not assume they are identical to standalone Text.
+
+## First-frame checkpoint
+
+Both startup registration and one-shot export use the same validated, renderer-local font catalog. A binary headless test compares the **first** Lobster frame to a registered export and an unregistered export. A second session registers JetBrains Mono under the same name; truncated/oversize replacements leave its first frame intact. Both compatibility policies preserve the authored family (including inside interaction styles); older NIFs keep the previous projection. File and strike grants use the media account. A catalog has at most 32 variants, 16 MiB per file and 64 MiB total file bytes; those maxima do not guarantee admission.
+
+Only registration **before first accepted submission** is enabled at this checkpoint. The reference test `prepared_font_environment_survives_load_until_next_frame_and_remeasures_then` on `main@1807828` demonstrates that loading after frame preparation does not change that prepared result; the next layout opportunity changes the metrics epoch and width. It does not show registration itself wakes an idle display. Post-upload replacement must admit re-resolution of already mounted definitions and dormant variants; merely swapping a typeface in a cache is not correct. No change to spacing support yet.
+
+The native geometry-painter test replays sealed custom outlines to a raster canvas. This is coverage of the Wayland draw path, not physical Wayland GL/Vulkan presentation.
+
+Verification: 460 native tests passed (4 ignored), Clippy clean. The matched seed-17 Mix suite passed 1,038/1,063 with 21 excluded: four formerly failing tests now pass and there are no new failure names. The original demo's Todo → Showcase → Interaction smoke passed without demo changes. Default-limit 256- and 20,000-row controls delivered frames at 80% headroom; the release sparse-edit gate observed no allocation, reallocation or free from prepared apply through seal. Both `mix docs` and `mix docs.screenshots --check` stop on still-unsupported letter spacing (attribute 49); screenshot baselines were not updated.
 
 ## Delivery order
 

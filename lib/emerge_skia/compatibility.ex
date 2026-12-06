@@ -44,7 +44,19 @@ defmodule EmergeSkia.Compatibility do
 
   def project(r, %Element{} = tree) when is_reference(r) do
     if enabled?(r) do
-      {projected, ctx} = visit(tree, %{seen: MapSet.new(), count: 0, warnings: 0}, 0, false)
+      {projected, ctx} =
+        visit(
+          tree,
+          %{
+            seen: MapSet.new(),
+            count: 0,
+            warnings: 0,
+            legacy_fonts?: not Native.registered_fonts?()
+          },
+          0,
+          false
+        )
+
       warn(r, ctx.warnings)
       # An initially absent viewport has no draw. A skipped root, on the
       # other hand, should present a blank frame even on the first upload.
@@ -92,7 +104,7 @@ defmodule EmergeSkia.Compatibility do
     tag = Patch.kind_tag!(e.type)
     ctx = claim(%{ctx | count: ctx.count + 1}, e.key)
     check_shape!(e.type, e.children)
-    {attrs, mask} = attributes(e)
+    {attrs, mask} = attributes(e, ctx.legacy_fonts?)
 
     {hidden?, warnings} =
       cond do
@@ -174,7 +186,7 @@ defmodule EmergeSkia.Compatibility do
   defp check_shape!(:el, [_, _ | _]), do: raise(ArgumentError, "El supports at most one child")
   defp check_shape!(_, children) when is_list(children), do: :ok
 
-  defp attributes(%{attrs: attrs, type: kind}) do
+  defp attributes(%{attrs: attrs, type: kind}, legacy_fonts?) do
     {kept, mask} =
       Enum.reduce(attrs, {attrs, 0}, fn
         {key, val}, {kept, mask} when key in @omitted ->
@@ -187,10 +199,10 @@ defmodule EmergeSkia.Compatibility do
 
         {key, style}, {kept, mask} when key in @states ->
           style = Emerge.Engine.AttrValidation.normalize_state_style!(key, style)
-          {next, warnings} = project_paint(style)
+          {next, warnings} = project_paint(style, legacy_fonts?)
           {Map.put(kept, key, next), mask ||| warnings}
 
-        {:font, f}, {kept, mask} when f not in @bundled ->
+        {:font, f}, {kept, mask} when legacy_fonts? and f not in @bundled ->
           {Map.put(kept, :font, fallback_font!(f)), mask ||| @bits.custom_font}
 
         _, state ->
@@ -205,12 +217,12 @@ defmodule EmergeSkia.Compatibility do
     end
   end
 
-  defp project_paint(style) do
+  defp project_paint(style, legacy_fonts?) do
     Enum.reduce(style, {style, 0}, fn
       {key, _}, {attrs, mask} when key in [:font_letter_spacing, :font_word_spacing] ->
         {Map.delete(attrs, key), mask ||| Map.fetch!(@bits, key)}
 
-      {:font, f}, {attrs, mask} when f not in @bundled ->
+      {:font, f}, {attrs, mask} when legacy_fonts? and f not in @bundled ->
         {Map.put(attrs, :font, fallback_font!(f)), mask ||| @bits.custom_font}
 
       _, state ->

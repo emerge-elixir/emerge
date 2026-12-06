@@ -163,18 +163,12 @@ impl Predicted {
             stops: Stops::new(true)?,
         })
     }
-    pub fn stops(
-        &mut self,
-        text: &str,
-        rev: u64,
-        font: (text::Face, f32),
-        width: f32,
-        advances: &[f32],
-    ) -> &Stops {
+    pub fn stops(&mut self, text: &str, rev: u64, strike: &text::Advances, width: f32) -> &Stops {
+        let font = strike.basis();
         let basis = Some((rev, font.0, font.1, width));
         if self.basis != basis {
             self.stops.clear();
-            let steps = font.0.glyph_steps(text).map(|(br, id)| (br, advances[id]));
+            let steps = strike.advances(text);
             for (row, start) in wrap(steps, width) {
                 self.stops.row(
                     row,

@@ -2294,6 +2294,7 @@ fn local_point(x: f32, y: f32, origin: [f32; 2], scale: f32) -> [f64; 2] {
 /// No occurrence table, pool span, writable pixel target or mutable device state escapes.
 #[derive(Clone, Default)]
 pub(crate) struct Scene {
+    fonts: Option<Arc<text::Strikes>>,
     pub hover_epoch: u64,
     pub mouse_mask: u32,
     #[cfg(all(feature = "wayland", target_os = "linux"))]
@@ -2322,7 +2323,12 @@ impl Scene {
         ]
     }
     pub fn rasterize(&self) -> Result<Vec<u8>, String> {
-        rasterize(self.viewport, &self.drawing, self.hits.tables())
+        rasterize(
+            self.viewport,
+            &self.drawing,
+            self.hits.tables(),
+            self.fonts.as_deref(),
+        )
     }
     pub fn same_hover_frame(&self, other: &Self) -> bool {
         self.viewport == other.viewport
@@ -2503,6 +2509,13 @@ impl Tree {
         };
         o.install();
         let scene = Scene {
+            fonts: self
+                .layers
+                .text
+                .strikes
+                .catalog
+                .custom()
+                .then(|| self.layers.text.strikes.clone()),
             hover_epoch: self.hover_epoch,
             mouse_mask: self
                 .root
@@ -2557,6 +2570,7 @@ impl Raster {
             self.tree.layers.viewport,
             self.tree.output.drawing(),
             &self.tree.output.local.maps.current,
+            Some(&self.tree.layers.text.strikes),
         )
         .unwrap()
     }
@@ -2607,6 +2621,7 @@ impl Raster {
                     v,
                     self.tree.output.drawing(),
                     &self.tree.output.local.maps.current,
+                    Some(&self.tree.layers.text.strikes),
                 )
             })
             .transpose()?;
@@ -2646,7 +2661,12 @@ impl Prepared<'_> {
         Ok(())
     }
 }
-fn rasterize(viewport: Rect, draw: &Drawing, tables: &Tables) -> Result<Vec<u8>, String> {
+fn rasterize(
+    viewport: Rect,
+    draw: &Drawing,
+    tables: &Tables,
+    fonts: Option<&text::Strikes>,
+) -> Result<Vec<u8>, String> {
     let w = viewport.width.ceil() as usize;
     let h = viewport.height.ceil() as usize;
     let len = w
@@ -2677,7 +2697,10 @@ fn rasterize(viewport: Rect, draw: &Drawing, tables: &Tables) -> Result<Vec<u8>,
                     run.ids,
                     run.positions,
                     (run.origin[0], run.origin[1]),
-                    &run.face.font(run.size),
+                    &fonts.filter(|f| f.catalog.custom()).map_or_else(
+                        || run.face.font(run.size),
+                        |f| f.get(text::StrikeKey::new(run.face, run.size)).font(),
+                    ),
                     paint,
                 );
                 Ok(())

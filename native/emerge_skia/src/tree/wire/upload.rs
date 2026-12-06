@@ -1,6 +1,9 @@
 use super::*;
 
 impl Tree {
+    pub(crate) fn set_fonts(&mut self, catalog: text::Catalog) {
+        std::sync::Arc::make_mut(&mut self.layers.text.strikes).catalog = catalog;
+    }
     pub(super) fn reserve_owners(&mut self, n: usize) -> Result<()> {
         let cap = self.budget.capacity(n);
         let e = &mut self.elements;

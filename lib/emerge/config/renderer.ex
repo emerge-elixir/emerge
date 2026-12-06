@@ -30,8 +30,8 @@ defmodule Emerge.Config.Renderer do
     application timers. It does not make an idle scene redraw continuously.
   - `unsupported_features` — `:reject` (default), or `:warn_and_skip` on retained
     Wayland and binary headless. Skip known unimplemented UI attributes or entire
-    unsupported controls, and warn once per feature per renderer. Valid custom
-    fonts fall back to a bundled face. Invalid input and admission failures still
+    unsupported controls, and warn once per feature per renderer. Registered fonts
+    work under either policy. Invalid input and admission failures still
     reject the update. This is a startup-only policy, not a Mix environment switch.
   - `workspace_limit_bytes` — startup credit limit for one retained layout/render
     workspace, in bytes (1–1,073,741,824; default 536,870,912, or 512 MiB).

@@ -614,3 +614,97 @@ fn a_surviving_editor_moves_with_its_unacknowledged_text_but_a_remount_has_no_re
         .install(&mut t);
     assert_eq!(t.elements.editors[&remount].value, "ab"); // not the old attachment's echo
 }
+
+#[cfg(all(
+    target_os = "linux",
+    feature = "wayland",
+    any(feature = "opengl", feature = "vulkan")
+))]
+#[test]
+fn geometry_painter_replays_registered_outlines_from_the_sealed_frame() {
+    let family = "same-name";
+    let tag = [18, 1]
+        .into_iter()
+        .chain((family.len() as u16).to_be_bytes())
+        .chain(family.bytes())
+        .collect();
+    let doc = upload(&[
+        node(1, 4, block(&[tag, number(16, 24.)]), &[2]),
+        node(2, 5, text("Ink"), &[]),
+    ]);
+    let scene = |bytes: &[u8]| {
+        let mut fonts = Catalog::new(true);
+        fonts
+            .register(
+                family,
+                400,
+                false,
+                bytes,
+                &storage::Quota::detached_inline(),
+            )
+            .unwrap();
+        let mut writer = Publisher::new(80);
+        writer.set_fonts(fonts);
+        let mut tree = Tree::for_session(0);
+        writer.apply(&doc, 1.).unwrap().install(&mut tree);
+        tree.refresh(120., 36., 1.).unwrap();
+        tree.seal().unwrap()
+    };
+    let a = scene(include_bytes!(
+        "../../../../../priv/test_assets/Lobster-Regular.ttf"
+    ));
+    let b = scene(text::BUNDLED_FONTS[4]);
+    let mut painter = GeometryPainter::default();
+    let mut draw = |scene: &paint::Scene| {
+        let mut surface = skia_safe::surfaces::raster_n32_premul((120, 36)).unwrap();
+        painter.record(surface.canvas(), scene).unwrap();
+        surface.peek_pixels().unwrap().bytes().unwrap().to_vec()
+    };
+    let first = draw(&a);
+    assert!(first.iter().any(|&v| v != 0));
+    assert_ne!(first, draw(&b));
+    assert_eq!(first, draw(&a));
+}
+
+#[test]
+fn a_refused_custom_strike_keeps_the_accepted_text_and_old_pixels() {
+    let lobster = include_bytes!("../../../../../priv/test_assets/Lobster-Regular.ttf");
+    let quota =
+        storage::Storage::with_limits(512 << 20, 1024 << 20, 2 * (lobster.len() * 2 + 150_000));
+    let mut fonts = Catalog::default();
+    fonts
+        .register("local", 400, false, lobster, &quota.media)
+        .unwrap();
+    let mut writer = Publisher::with_storage(80, quota);
+    writer.set_fonts(fonts);
+    let family = block(&[b"\x12\x01\x00\x05local".to_vec()]);
+    let first = upload(&[node(1, 3, family, &[2]), node(2, 5, text("Old"), &[])]);
+    let mut tree = Tree::for_session(0);
+    writer.apply(&first, 1.).unwrap().install(&mut tree);
+    tree.refresh(120., 36., 1.).unwrap();
+    let scene = tree.seal().unwrap();
+    let old = scene.rasterize().unwrap();
+    let children = (2..18).collect::<Vec<_>>();
+    let edits = std::iter::once(edges(1, 3, &children))
+        .chain(children.iter().skip(1).map(|&id| {
+            node(
+                id,
+                5,
+                block(&[number(16, id as f64), text("New")[2..].to_vec()]),
+                &[],
+            )
+        }))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        writer.apply(&patch(1, 1, &edits), 1.).err().as_deref(),
+        Some(storage::LIMIT)
+    );
+    assert_eq!(tree.encode(), first);
+    assert_eq!(scene.rasterize().unwrap(), old);
+    writer
+        .apply(&set(2, 5, text("Fine")), 1.)
+        .unwrap()
+        .install(&mut tree);
+    tree.refresh(120., 36., 1.).unwrap();
+    assert_ne!(tree.seal().unwrap().rasterize().unwrap(), old);
+}

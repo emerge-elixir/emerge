@@ -25,8 +25,8 @@ into a partial UI instead of rejecting a known missing feature:
 An unsupported attribute such as `Font.letter_spacing/1` is left off its owner, including inside an interaction style; other
 attributes and callbacks still work. An unsupported element such as video is
 omitted together with its children and Nearby panels. Each skipped feature logs
-once per renderer. A valid custom font falls back to a bundled face; an unreadable
-or invalid font still fails startup. Leave the option out (or use `:reject`) in CI
+once per renderer. Both policies use registered fonts on the first frame. An unregistered
+family falls back to the default face; an unreadable or invalid font file fails startup. Leave the option out (or use `:reject`) in CI
 and production for strict behavior. The policy does not repair malformed input,
 retry rejected transactions, or change raw EMRG decoding.
 

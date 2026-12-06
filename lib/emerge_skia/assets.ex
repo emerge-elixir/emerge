@@ -181,7 +181,7 @@ defmodule EmergeSkia.Assets do
     Enum.reduce_while(fonts, :ok, fn font, :ok ->
       absolute_path = Path.join(priv_dir, font.source)
 
-      case File.read(absolute_path) do
+      case read_font(transport, absolute_path) do
         {:ok, data} ->
           case normalize_transport_ok(
                  transport.load_font(renderer, font.family, font.weight, font.italic, data)
@@ -210,7 +210,7 @@ defmodule EmergeSkia.Assets do
   def load_font_file(renderer, name, weight, italic, path) do
     transport = Transport.for_renderer(renderer)
 
-    case File.read(path) do
+    case read_font(transport, path) do
       {:ok, data} ->
         normalize_transport_ok(transport.load_font(renderer, name, weight, italic, data))
 
@@ -218,6 +218,27 @@ defmodule EmergeSkia.Assets do
         {:error, reason}
     end
   end
+
+  @max_font_bytes 16 * 1024 * 1024
+  defp read_font(Transport.Native, path) do
+    if EmergeSkia.Native.registered_fonts?() do
+      # Bound the caller's binary too, including a file growing after open.
+      with {:ok, result} <-
+             File.open(path, [:read, :binary], fn io ->
+               case IO.binread(io, @max_font_bytes + 1) do
+                 data when is_binary(data) and byte_size(data) <= @max_font_bytes -> {:ok, data}
+                 data when is_binary(data) -> {:error, :file_too_large}
+                 :eof -> {:ok, <<>>}
+                 error -> error
+               end
+             end),
+           do: result
+    else
+      File.read(path)
+    end
+  end
+
+  defp read_font(_transport, path), do: File.read(path)
 
   defp configure_assets_for_renderer(renderer, asset_config, transport) do
     normalize_transport_ok(transport.configure_assets(renderer, asset_config))

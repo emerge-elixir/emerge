@@ -47,6 +47,7 @@ use pool::{Budget, Pool, Span};
 use slotmap::{SecondaryMap, SlotMap, new_key_type};
 use std::{cell::Cell, collections::HashMap, ops::Range};
 pub(crate) use text::BUNDLED_FONTS;
+pub(crate) use text::{Catalog, MAX_FILE, MAX_VARIANTS};
 pub use text::{Family, TextMeasurer};
 new_key_type! { pub(crate) struct Key; }
 /// Root is at depth zero. Enforced during upload, before mounting.

@@ -115,22 +115,75 @@ struct Offscreen<'a> {
     width: u32,
     height: u32,
     scale: f64,
-    fonts: Vec<Term<'a>>,
+    fonts: Term<'a>,
     asset_mode: &'a str,
     asset_timeout_ms: u64,
+}
+#[derive(rustler::NifMap)]
+struct FontAsset<'a> {
+    family: &'a str,
+    path: &'a str,
+    weight: u32,
+    italic: bool,
+}
+fn offscreen_fonts(opts: &Offscreen, assets: Term) -> Result<tree::Catalog, String> {
+    use std::{io::Read, path::Path};
+    let mut fonts = tree::Catalog::default();
+    let count = opts
+        .fonts
+        .list_length()
+        .map_err(|_| "invalid font asset list")?;
+    if count == 0 {
+        return Ok(fonts);
+    }
+    if count > tree::MAX_VARIANTS {
+        return Err("font registration exceeds storage limit".into());
+    }
+    let settings = assets
+        .decode::<raster_assets::Settings>()
+        .map_err(|_| "invalid asset options")?;
+    let files = raster_assets::files::Files::new(&settings)?;
+    let quota = tree::storage::Quota::detached_inline();
+    for spec in opts
+        .fonts
+        .into_list_iterator()
+        .map_err(|_| "invalid font asset list")?
+    {
+        let f = spec
+            .decode::<FontAsset>()
+            .map_err(|_| "invalid font asset")?;
+        let rel = Path::new(f.path)
+            .strip_prefix(&settings.sources[0])
+            .ok()
+            .and_then(Path::to_str)
+            .ok_or("invalid logical font path")?;
+        let file = files
+            .font(rel)
+            .ok_or_else(|| format!("cannot open font asset {rel}"))?;
+        let meta = file.metadata().map_err(|e| e.to_string())?;
+        if !meta.is_file() || meta.len() > tree::MAX_FILE as u64 {
+            return Err("invalid font asset size".into());
+        }
+        let _scratch = quota.reserve(meta.len() as usize)?;
+        let mut bytes = vec![0; meta.len() as usize];
+        file.take(meta.len())
+            .read_exact(&mut bytes)
+            .map_err(|e| e.to_string())?;
+        fonts.register(f.family, f.weight, f.italic, &bytes, &quota)?;
+    }
+    Ok(fonts)
 }
 fn offscreen(data: Binary, opts: &Offscreen, assets: Term) -> Result<Vec<u8>, String> {
     if !matches!(opts.asset_mode, "snapshot" | "await") {
         return Err(format!("unsupported asset mode: {}", opts.asset_mode));
     }
-    if !opts.fonts.is_empty() {
-        return Err("custom fonts are not in the first slice".into());
-    }
+    let fonts = offscreen_fonts(opts, assets)?;
     services::render_tree_offscreen(
         data.as_slice(),
         opts.width,
         opts.height,
         opts.scale as f32,
+        fonts,
         || {
             let config = assets
                 .decode::<raster_assets::Settings>()

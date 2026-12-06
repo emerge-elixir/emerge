@@ -22,7 +22,9 @@ defmodule Emerge.Config.Font do
   - `italic` — whether this registration is an italic variant; defaults to `false`.
 
   The family/weight/italic combination must be unique in the font list. Registering
-  a weight does not synthesize a different font file. Fonts require a new viewport
+  a weight does not synthesize a different font file. Retained sessions accept up to
+  32 variants, 16 MiB per file and 64 MiB of font files in total, subject to admission.
+  Fonts require a new viewport
   to change. See [Use assets](use_assets.html) for registering multiple variants.
   """
   defstruct family: nil,

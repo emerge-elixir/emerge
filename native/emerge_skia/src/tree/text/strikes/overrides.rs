@@ -5,7 +5,7 @@ use super::*;
 use std::collections::{BTreeMap, HashSet};
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::tree) struct StyleFonts {
-    pub(in crate::tree) faces: u8,
+    pub(in crate::tree) faces: u64,
     pub(in crate::tree) sizes: [u64; 3],
 }
 impl StyleFonts {
@@ -36,10 +36,18 @@ impl StyleFonts {
         }
     }
 }
-#[derive(Default, Clone)]
+#[derive(Clone)]
 pub(in crate::tree) struct FontDemand {
-    faces: [usize; 8],
+    faces: [usize; 45],
     sizes: BTreeMap<u32, usize>,
+}
+impl Default for FontDemand {
+    fn default() -> Self {
+        Self {
+            faces: [0; 45],
+            sizes: Default::default(),
+        }
+    }
 }
 const MAX_KEYS: usize = 1024;
 const STYLED_TABLE_BYTES: usize = TABLE_BYTES - (1 << 20);
@@ -70,7 +78,7 @@ impl FontDemand {
 }
 impl Strikes {
     pub fn styled(&self) -> bool {
-        self.fonts.faces != [0; 8] || !self.fonts.sizes.is_empty()
+        self.fonts.faces != [0; 45] || !self.fonts.sizes.is_empty()
     }
     pub fn font_demand(&self) -> FontDemand {
         self.fonts.clone()
@@ -90,7 +98,7 @@ impl Strikes {
             .faces
             .iter()
             .enumerate()
-            .fold(0u8, |mask, (i, n)| mask | (u8::from(*n != 0) << i));
+            .fold(0u64, |mask, (i, n)| mask | (u64::from(*n != 0) << i));
         if fonts.sizes.keys().any(|&s| !f32::from_bits(s).is_finite()) {
             return Err("styled font size exceeds device range".into());
         }
@@ -104,7 +112,7 @@ impl Strikes {
         };
         // A dynamic field either retains its base component or takes a declared
         // override. A bold style alone needn't prepare every bundled family.
-        for face in bundled_faces() {
+        for face in faces(&self.catalog) {
             let permitted = |base: Face| face.bits() & !(base.bits() | override_bits) == 0;
             if override_bits != 0 {
                 for base in live.clone().filter(|k| k.0 != face && permitted(k.0)) {
@@ -131,20 +139,26 @@ impl Strikes {
 }
 
 impl Face {
-    fn bits(self) -> u8 {
-        (1 << (self.family as u8)) | (4 << (self.weight as u8)) | (64 << u8::from(self.italic))
+    fn bits(self) -> u64 {
+        self.family.bit() | self.weight.bit() | Self::slant_bit(self.italic)
+    }
+    pub(in crate::tree) fn slant_bit(italic: bool) -> u64 {
+        1 << (43 + u8::from(italic))
     }
 }
-fn bundled_faces() -> impl Iterator<Item = Face> {
-    [Family::Sans, Family::Mono].into_iter().flat_map(|family| {
-        [
-            Weight::Regular,
-            Weight::Bold,
-            Weight::OtherHeavy,
-            Weight::OtherLight,
-        ]
-        .into_iter()
-        .flat_map(move |weight| {
+impl Family {
+    pub(in crate::tree) fn bit(self) -> u64 {
+        1 << self.index()
+    }
+}
+impl Weight {
+    pub(in crate::tree) fn bit(self) -> u64 {
+        1 << (34 + self as u8)
+    }
+}
+fn faces(catalog: &Catalog) -> impl Iterator<Item = Face> + '_ {
+    catalog.families().flat_map(|family| {
+        Weight::ALL.into_iter().flat_map(move |weight| {
             [false, true].map(|italic| Face {
                 family,
                 weight,

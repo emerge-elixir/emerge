@@ -99,8 +99,7 @@ impl<'a> Line<'a> {
 // always be filled privately. Position-only changes share the pen array.
 #[derive(Default)]
 struct Pens {
-    steps: Vec<f32>,
-    font: Option<(text::Face, f32)>,
+    strike: Option<Arc<text::Advances>>,
     stops: multiline::Stops,
 }
 struct Cache {
@@ -113,14 +112,10 @@ impl Cache {
         let versions = (0..=readers)
             .map(|_| {
                 let stops = multiline::Stops::new(multi)?;
-                let mut steps = Vec::new();
-                if multi {
-                    pool::reserve(&mut steps, text::Face::max_glyphs())?;
-                }
+
                 Ok(Arc::new(Pens {
                     stops,
-                    steps,
-                    font: None,
+                    strike: None,
                 }))
             })
             .collect::<Result<_, String>>()?;
@@ -145,12 +140,7 @@ impl Cache {
             buf.stops.clear();
             if multi {
                 let src = l.text.lines(run);
-                let font = Some((run.metrics.face, run.metrics.size));
-                if buf.font != font {
-                    buf.steps.clear();
-                    buf.steps.extend(src.widths.iter().map(|w| w * src.scale));
-                    buf.font = font;
-                }
+                buf.strike = Some(l.text.strike(run).pens.clone());
                 src.each(
                     e.editors.get(&k),
                     run.revision,
@@ -194,8 +184,7 @@ impl Lines {
         let stops = if e.value_revision == rev && e.marked.is_none() {
             &p.stops
         } else {
-            let font = p.font?;
-            predicted.stops(text, rev, font, e.basis.width, &p.steps)
+            predicted.stops(text, rev, p.strike.as_deref()?, e.basis.width)
         };
         stops.target(m, cursor)
     }
@@ -330,7 +319,8 @@ pub(in crate::tree) fn bank_credit(single: usize, multi: usize, readers: usize) 
         + multi as u128
             * copies
             * (array::<true, multiline::Row>((editor::LIMIT + 1) as u128)
-                + array::<true, f32>(text::Face::max_glyphs() as u128))
+                + array::<true, f32>(text::Face::max_bundled_glyphs() as u128)
+                + 256)
         + n * (array::<true, Arc<Pens>>(copies)
             + copies
                 * (array::<true, f32>((editor::LIMIT + 1) as u128)

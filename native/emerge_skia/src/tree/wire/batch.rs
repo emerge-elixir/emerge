@@ -36,6 +36,7 @@ pub(super) struct Edit {
 }
 #[derive(Default)]
 pub(super) struct Batch {
+    pub(super) catalog: text::Catalog,
     pub(super) live: bool,
     // Removing from an open-addressed HashMap leaves tombstones: reserving the
     // same high-water mark could reallocate on a fitting detach. These chains
@@ -297,7 +298,11 @@ impl Batch {
                 r.long()?
             } else {
                 let raw = r.block()?;
-                self.define(shape, decode_attrs(raw, shape)?, range(bytes, raw))
+                self.define(
+                    shape,
+                    decode_funded(raw, shape, None, &self.catalog)?,
+                    range(bytes, raw),
+                )
             };
             let len = self
                 .definitions
@@ -498,7 +503,11 @@ impl Batch {
             for _ in 0..count {
                 let shape = Shape::from_tag(r.byte()?)?;
                 let raw = r.block()?;
-                self.define(shape, decode_attrs(raw, shape)?, range(bytes, raw));
+                self.define(
+                    shape,
+                    decode_funded(raw, shape, None, &self.catalog)?,
+                    range(bytes, raw),
+                );
             }
         }
         for _ in 0..n {
