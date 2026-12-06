@@ -74,7 +74,7 @@ The [reference comparisons](image-sizing-and-codecs.md#red-controls-before-imple
 
 - **Text inputs (`Input.text/2`, `Input.multiline/2`):** Verify candidate placement, typing and cut/paste on a **physical** Wayland seat with a real IME. Socket protocol and headless tests do not establish this.
 - **Video (`video/2`):** Size and fit a named video target and paint its latest frame. Sending headless frames *out* does not implement video input.
-- **Fonts:** Letter spacing, word spacing, custom font loading.
+- **Fonts:** [Implementation plan](fonts.md) for renderer-local custom fonts, letter spacing and word spacing. First gate: the first live frame uses the registered face and matches a one-shot render, not bundled fallback.
 - **Animation (`Animation`):** `animate`, enter, exit and `change` policies. Animated lengths need reflow. Hit tests must follow moving elements, and frames must be paced until the animation reaches its endpoint and becomes idle.
 
 ## Viewports, configuration and renderer services
