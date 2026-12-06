@@ -257,7 +257,7 @@ pub(super) struct Attributes {
     local: SecondaryMap<Key, LocalKey>,
     pub blocks: slotmap::SlotMap<LocalKey, LocalBlock>,
     pub active: HashMap<Key, u8>,
-    pub poses: HashMap<Key, Arc<Attrs>>,
+    pub motion: motion::Motion,
     pub version: Option<Records>,
 }
 impl Attributes {
@@ -274,9 +274,7 @@ impl Attributes {
         }
     }
     pub fn get(&self, k: Key) -> Option<&Attrs> {
-        if !self.poses.is_empty()
-            && let Some(a) = self.poses.get(&k)
-        {
+        if let Some(a) = self.motion.get(k) {
             return Some(a);
         }
         match &self.version {
@@ -300,7 +298,7 @@ impl Attributes {
     pub fn remove(&mut self, k: Key) {
         self.local.remove(k);
         self.active.remove(&k);
-        self.poses.remove(&k);
+        self.motion.remove(k);
     }
     pub fn try_set_capacity(&mut self, n: usize) -> Result<(), std::collections::TryReserveError> {
         if self.version.is_some() {

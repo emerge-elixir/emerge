@@ -1,7 +1,7 @@
 use super::*;
 use std::sync::Arc;
 
-fn table(target: u64, root: u64, defs: &[(u8, Bytes)], nodes: &[Bytes]) -> Bytes {
+pub(super) fn table(target: u64, root: u64, defs: &[(u8, Bytes)], nodes: &[Bytes]) -> Bytes {
     b"EMRG\x0b"
         .iter()
         .copied()
@@ -17,7 +17,7 @@ fn table(target: u64, root: u64, defs: &[(u8, Bytes)], nodes: &[Bytes]) -> Bytes
         .chain(nodes.iter().flatten().copied())
         .collect()
 }
-fn record(id: u64, index: u32, kind: u8, kids: &[u64]) -> Bytes {
+pub(super) fn record(id: u64, index: u32, kind: u8, kids: &[u64]) -> Bytes {
     id.to_be_bytes()
         .into_iter()
         .chain([kind, 3])

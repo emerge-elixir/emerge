@@ -28,7 +28,7 @@ mod wire;
 pub(crate) use images::Ticket;
 mod motion;
 pub(crate) mod storage;
-pub(crate) use motion::{Endpoints, Motion};
+pub(crate) use motion::Endpoints;
 pub(crate) use wire::{
     media::Staged,
     publisher::{Draft, Publication, Publisher},
@@ -338,6 +338,7 @@ enum ImageAxis {
 }
 #[derive(Clone, Debug, Default)]
 struct Attrs {
+    turn_at: u32,
     states: wire::states::Handle,
     sizing: BoxStyle,
     // Guaranteed floor of a fill width, as a clamp of preferred outer width.

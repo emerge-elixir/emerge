@@ -41,8 +41,7 @@ fn a_sampled_shadowed_wrapper_does_not_repaint_or_steal_the_fixed_header() {
         let mut t = Tree::for_session(0);
         Publisher::new(0).apply(&bytes, 1.).unwrap().install(&mut t);
         let start = Instant::now();
-        let mut motion = Motion::default();
-        motion.linear(
+        t.linear(
             t.elements.ids[&5],
             Property::OffsetX(4., 16.),
             start,
@@ -62,7 +61,7 @@ fn a_sampled_shadowed_wrapper_does_not_repaint_or_steal_the_fixed_header() {
             }
         };
         for ms in [0, 24, 48] {
-            motion.sample(&mut t, start + Duration::from_millis(ms));
+            t.sample_motion(start + Duration::from_millis(ms));
             t.refresh(100., 100., 1.).unwrap();
             let scene = t.seal().unwrap();
             let pixels = scene.rasterize().unwrap();

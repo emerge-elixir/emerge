@@ -672,6 +672,10 @@ fn renderer_assets_nif(
     job
 }
 #[rustler::nif]
+fn regular_turns_nif() -> bool {
+    true
+}
+#[rustler::nif]
 fn font_spacing_nif() -> bool {
     true
 }

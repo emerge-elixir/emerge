@@ -52,6 +52,7 @@ defmodule EmergeSkia.Compatibility do
             seen: MapSet.new(),
             count: 0,
             warnings: 0,
+            regular_turns?: Native.regular_turns?(),
             legacy_fonts?: not Native.registered_fonts?(),
             legacy_spacing?: not Native.font_spacing?()
           },
@@ -189,11 +190,19 @@ defmodule EmergeSkia.Compatibility do
   defp check_shape!(_, children) when is_list(children), do: :ok
 
   defp attributes(%{attrs: attrs, type: kind}, %{
+         regular_turns?: turns?,
          legacy_fonts?: legacy_fonts?,
          legacy_spacing?: legacy_spacing?
        }) do
     {kept, mask} =
       Enum.reduce(attrs, {attrs, 0}, fn
+        {:animate, val}, {kept, mask} when turns? ->
+          spec = Emerge.Engine.AttrValidation.normalize_animation!(val)
+
+          if regular_turn?(kind, attrs, spec),
+            do: {kept, mask},
+            else: {Map.delete(kept, :animate), mask ||| @bits.animate}
+
         {key, val}, {kept, mask}
         when key in @omitted and (key not in @spacing or legacy_spacing?) ->
           Validation.validate_projection_attr!(key, val)
@@ -222,6 +231,14 @@ defmodule EmergeSkia.Compatibility do
       {Map.put(kept, :__attrs_hash, Attrs.attrs_hash(kept)), mask}
     end
   end
+
+  # Normalization already requires identical key sets across keyframes.
+  defp regular_turn?(:el, %{width: {:px, _}, height: {:px, _}} = attrs, %{keyframes: [first | _]}) do
+    Map.keys(first) in [[:rotate], [:layout_rotate]] and
+      Enum.all?(@states, fn key -> Map.get(attrs, key, %{}) == %{} end)
+  end
+
+  defp regular_turn?(_, _, _), do: false
 
   defp project_paint(style, legacy_fonts?, legacy_spacing?) do
     Enum.reduce(style, {style, 0}, fn

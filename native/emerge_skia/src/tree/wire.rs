@@ -298,6 +298,7 @@ fn attrs(raw: &[u8], shape: Shape) -> Result<Attrs> {
     Ok(decode_attrs(raw, shape)?.0)
 }
 pub(super) mod states;
+pub(super) mod turn;
 fn decode_attrs(raw: &[u8], shape: Shape) -> Result<(Attrs, key_bindings::Offsets)> {
     decode_funded(raw, shape, None, &Default::default())
 }
@@ -312,11 +313,14 @@ fn decode_funded(
     let mut r = Reader(raw);
     let mut a = Attrs::default();
     let mut largest_px = [0.; 2];
+    let mut pixel_axes = [false; 2];
+    let mut turn = None;
     let (mut layout_angle, mut paint_angle, mut paint_scale) = (false, false, false);
     for _ in 0..r.count()? {
         match r.byte()? {
             tag @ (1 | 2) => {
                 let i = usize::from(tag - 1);
+                pixel_axes[i] = r.0.first() == Some(&2);
                 let axis = (shape == Shape::Image).then_some(&mut a.image_axes[i]);
                 let (len, largest, floor) = r.length(raw, axis)?;
                 largest_px[i] = largest;
@@ -401,6 +405,10 @@ fn decode_funded(
             28 | 29 => {
                 r.flag()?;
             }
+            65 if turn.is_none() => {
+                a.turn_at = (raw.len() - r.0.len()) as u32;
+                turn = Some(turn::Turn::decode(raw, r.block()?)?);
+            }
             79 => {
                 layout_angle = true;
                 (a.pose.degrees, a.rotation) = Rotation::degrees(r.signed()?);
@@ -453,6 +461,20 @@ fn decode_funded(
     }
     if a.actions.drag() && a.actions.has_competitor() {
         return Err("on_drag conflicts with activation or swipe".into());
+    }
+    if let Some(t) = turn {
+        if shape != Shape::El || pixel_axes != [true, true] || states.any() {
+            return Err(
+                "rotation animation requires a fixed-size El without interaction overrides".into(),
+            );
+        }
+        // Every intermediate occupied axis fits inside the border-box diagonal.
+        if t.layout() {
+            largest_px[0] = largest_px[0].hypot(largest_px[1]);
+        }
+        layout_angle |= t.layout();
+        paint_angle |= !t.layout();
+        t.sample(raw, std::time::Duration::ZERO).0.apply(&mut a);
     }
     a.pose_declared = layout_angle || paint_angle || paint_scale;
     if layout_angle && paint_angle || a.layout_scale.is_some() && paint_scale {

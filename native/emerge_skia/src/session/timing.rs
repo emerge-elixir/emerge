@@ -18,11 +18,15 @@ pub(super) struct Clock {
     sampled: Option<Tick>,
     observed: Option<Instant>,
     cost: Duration,
+    retry_at: Option<Instant>,
+    retry_delay: Duration,
 }
 impl Clock {
     pub fn reset(&mut self, generation: u64) {
         self.generation = generation;
         self.opportunity = 1;
+        self.retry_at = None;
+        self.retry_delay = Duration::ZERO;
         self.pending = None;
         self.anchor = None;
         self.observed = None;
@@ -42,6 +46,8 @@ impl Clock {
     }
     pub fn progress(&mut self, at: Instant, work: Option<Duration>) {
         self.opportunity += 1;
+        self.retry_at = None;
+        self.retry_delay = Duration::ZERO;
         self.observed = Some(at);
         self.pending = None;
         if let Some(d) = work {
@@ -59,21 +65,45 @@ impl Clock {
         self.anchor = Some(at);
         self.pending = None;
     }
+    /// Failure returns draw credit, not output progress. Rearm only that
+    /// unobserved opportunity, without delaying an independent edit.
+    pub fn failed(&mut self, tick: Option<Tick>, now: Instant) -> Option<Instant> {
+        let t = tick?;
+        if self.sampled != tick
+            || (t.output_generation, t.opportunity_id) != (self.generation, self.opportunity)
+        {
+            return None;
+        }
+        if self.retry_at.is_none() {
+            self.retry_delay = (2 * self.retry_delay)
+                .max(Duration::from_millis(16))
+                .min(Duration::from_millis(250));
+            self.retry_at = Some(now + self.retry_delay);
+        }
+        self.retry_at
+    }
     pub fn poll(
         &mut self,
         active: bool,
         now: Instant,
         draw_at: Option<Instant>,
     ) -> (Option<Tick>, Option<Instant>) {
-        let Some((due, period)) = active.then_some(draw_at).flatten().zip(self.period) else {
+        let Some(due) = active.then_some(draw_at).flatten() else {
             self.pending = None;
             return (None, None);
         };
-        if self.sampled.is_some_and(|t| {
+        if let Some(retry) = self.retry_at {
+            if now < retry {
+                return (None, Some(retry));
+            }
+        } else if self.sampled.is_some_and(|t| {
             t.output_generation == self.generation && t.opportunity_id == self.opportunity
         }) {
             return (None, None);
         }
+        // Some compositors expose no refresh mode. A prediction still needs a
+        // period; this fallback is pacing, not measured presentation feedback.
+        let period = self.period();
         let lead = self.cost.min(period);
         // Layout can run *before* the next admissible draw. Charging the
         // entire lead after that deadline can turn a 60 Hz cap into 30 Hz.
@@ -111,6 +141,7 @@ impl Clock {
             return (None, Some(wake));
         }
         self.sampled = self.pending.take();
+        self.retry_at = None;
         (Some(tick), None)
     }
 }
@@ -145,6 +176,30 @@ mod tests {
         assert_eq!(
             c.poll(true, wake, Some(due)).0.unwrap().sample_at,
             predicted
+        );
+    }
+    #[test]
+    fn a_failed_opportunity_retries_without_progress_and_recovers_ordinary_pacing() {
+        let start = Instant::now();
+        let mut c = Clock::default();
+        c.reset(1);
+        c.progress(start, None);
+        let ms = |n| start + Duration::from_millis(n);
+        let mut tick = c.poll(true, ms(20), Some(ms(20))).0.unwrap();
+        let original = tick;
+        for delay in [16, 32, 64, 128, 250, 250] {
+            let now = tick.sample_at;
+            let due = now + Duration::from_millis(delay);
+            assert_eq!(c.failed(Some(tick), now), Some(due));
+            assert_eq!(c.poll(true, now, Some(now)), (None, Some(due)));
+            tick = c.poll(true, due, Some(due)).0.unwrap();
+            assert_eq!(tick.opportunity_id, original.opportunity_id);
+        }
+        c.progress(tick.sample_at, None);
+        assert_eq!(c.failed(Some(tick), tick.sample_at), None);
+        assert_eq!(
+            c.poll(false, tick.sample_at, Some(tick.sample_at)),
+            (None, None)
         );
     }
     #[test]

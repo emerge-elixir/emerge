@@ -22,8 +22,13 @@ into a partial UI instead of rejecting a known missing feature:
 %Emerge.Config{output: output, renderer: [unsupported_features: :warn_and_skip]}
 ```
 
-An unsupported animation policy is left off its owner; other attributes and
-callbacks still work. Both policies keep font families and letter/word spacing,
+On retained Wayland and binary headless, both policies run a regular
+`Animation.animate/4` whose keyframes each set only `rotate/1` (or only
+`Transform.rotate/1`) on an `el` with pixel width and height and no interaction-style
+declarations of its own. Layout rotation moves siblings; paint rotation leaves
+their slots unchanged. Other animation policies are still unsupported: in
+`:warn_and_skip` they are left off their owner; other attributes and callbacks
+still work. Both policies keep font families and letter/word spacing,
 including inside interaction styles. An unsupported element such as video is
 omitted together with its children and Nearby panels. Each skipped feature logs
 once per renderer. Both policies use registered fonts on the first frame. An unregistered

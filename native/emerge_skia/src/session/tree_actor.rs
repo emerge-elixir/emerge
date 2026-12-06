@@ -222,7 +222,6 @@ fn run_tree(owner: &Owner, wake: &Wake) -> Result<(), String> {
     let mut generation = 0;
     let mut serial = 0;
     let mut c = Compute::new(&owner.admission.event);
-    let mut motion = crate::tree::Motion::default();
     let mut sample = None;
     let mut deadline = None;
     let mut needs_pack = false;
@@ -266,13 +265,12 @@ fn run_tree(owner: &Owner, wake: &Wake) -> Result<(), String> {
             c.request |= c.tree.needs_images();
         }
         let started = Instant::now();
+        let active = c.tree.motion_active();
         let (view, tick, wake_at, period, slider_receipt_window, installed) = {
             let mut p = lock(&owner.pipe)?;
             let due = p.cadence.due(started);
             let view = p.view;
-            let (tick, wake_at) = p
-                .clock
-                .poll(view.is_some() && motion.active(), started, due);
+            let (tick, wake_at) = p.clock.poll(view.is_some() && active, started, due);
             (
                 view,
                 tick,
@@ -285,10 +283,8 @@ fn run_tree(owner: &Owner, wake: &Wake) -> Result<(), String> {
         deadline = wake_at;
         if let Some(t) = tick {
             sample = Some(t);
+            c.tree.sample_motion(t.sample_at);
             c.request = true;
-        }
-        if let Some(s) = sample {
-            c.request |= motion.sample(&mut c.tree, s.sample_at);
         }
         c.request |= c.drive_images(&owner.actor)?;
         let Some(view) = view else { continue };
@@ -325,6 +321,11 @@ fn run_tree(owner: &Owner, wake: &Wake) -> Result<(), String> {
                     let retry = Instant::now() + Duration::from_millis(50);
                     deadline = Some(deadline.map_or(retry, |d| d.min(retry)));
                     continue;
+                }
+                if active
+                    && let Some(retry) = lock(&owner.pipe)?.clock.failed(sample, Instant::now())
+                {
+                    deadline = Some(deadline.map_or(retry, |d| d.min(retry)));
                 }
                 owner.frame_error(&mut env, wake, e);
                 continue;
@@ -372,7 +373,7 @@ fn run_tree(owner: &Owner, wake: &Wake) -> Result<(), String> {
             view,
             started,
             sample,
-            endpoints: motion.endpoints(),
+            endpoints: c.tree.motion_endpoints(),
         };
         let frame = Frame {
             id,
@@ -455,6 +456,9 @@ fn run_cpu(owner: &Owner, wake: &Wake, mut cpu: Cpu) -> Result<(), String> {
             None => match times.time(|t| &mut t.draw, || frame.value.scene.rasterize()) {
                 Ok(v) => Arc::new(v),
                 Err(e) => {
+                    lock(&owner.pipe)?
+                        .clock
+                        .failed(frame.value.sample, Instant::now());
                     owner.frame_error(&mut env, wake, e);
                     owner.return_draw_credit(frame.id)?;
                     continue;

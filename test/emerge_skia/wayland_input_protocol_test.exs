@@ -62,6 +62,31 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
         )
       end
 
+      def render(%{kind: :rotor}) do
+        row([width(fill()), height(fill())], [
+          el(
+            [
+              width(px(40)),
+              height(px(16)),
+              Background.color(:red),
+              Animation.animate([[rotate(0)], [rotate(90)]], 300, :linear)
+            ],
+            none()
+          ),
+          Input.button(
+            [
+              width(px(16)),
+              height(px(32)),
+              focus_on_mount(),
+              Event.on_focus(:focused),
+              Event.on_mouse_down(:marker),
+              Background.color(:blue)
+            ],
+            none()
+          )
+        ])
+      end
+
       def render(%{kind: :font_notice}) do
         Input.button(
           [
@@ -230,6 +255,18 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
       cmd(p, "key 14 0")
       assert_receive {:routed, {:edit, "a"}}, 2000
       refute_received {:routed, _}
+      stop(p)
+    end
+
+    test "a regular layout turn moves the installed sibling and its wl_pointer origin" do
+      {p, _, r} = start("slider", :rotor)
+      for device <- ["POINTER", "FRAME"], do: reported(p, device)
+      # Probe the exact final left edge, not merely a pixel somewhere inside the marker.
+      pixel(r, 16, <<0, 0, 255, 255>>)
+      cmd(p, "mouse_enter 20")
+      cmd(p, "button 1")
+      assert_receive {:routed, {:marker, %{x: 4.0, y: 24.0}}}, 2000
+      cmd(p, "button 0")
       stop(p)
     end
 

@@ -15,6 +15,7 @@ struct Totals {
     editors: usize,
     sliders: usize,
     styled: usize,
+    turns: usize,
     multiline: usize,
     bound: usize,
     hover: usize,
@@ -38,6 +39,7 @@ impl Totals {
         let count = |n: &mut usize, v: usize| if add { *n += v } else { *n -= v };
         count(&mut self.nodes, 1);
         count(&mut self.styled, usize::from(a.states.any()));
+        count(&mut self.turns, usize::from(a.turn_at != 0));
         count(&mut self.raw, raw);
         count(
             &mut self.bound,
@@ -73,7 +75,7 @@ impl Totals {
 // A workspace is sent only on growth. Its arrays are provisioned against the
 // declaration, not borrowed from a computing tree. In steady state a turn
 // carries no computed stores. Two glyph generations can overlap in measure.
-const DIMENSIONS: usize = 26;
+const DIMENSIONS: usize = 27;
 #[derive(Default, Clone, Copy)]
 struct Capacity {
     // Already reserved by the writer for old and staged generational keys.
@@ -151,6 +153,7 @@ impl Capacity {
                 t.sliders,
                 tree.hover_links(t.hover),
                 t.styled.min(interaction::styles::MAX_ACTIVE),
+                t.turns,
             ],
             window,
         })
@@ -211,6 +214,7 @@ impl Capacity {
             sliders,
             hover,
             styled,
+            turns,
         ] = self.dimensions;
         let editors = single + multi;
         let hits = paint::HitDemand {
@@ -255,6 +259,7 @@ impl Capacity {
             0,    // slider map and navigation handles priced on both paths
             0,    // sparse hover links priced below
             0,    // active state masks priced below
+            0,    // sparse animation owners priced below
         ];
         let legacy = std::iter::once(keys)
             .chain(self.dimensions)
@@ -367,6 +372,7 @@ impl Capacity {
                         + base_price::array::<true, skia_safe::Point>(band_points as u128)
                             * (SESSION_READERS + 1) as u128
                         + interaction::styles::credit(styled)
+                        + motion::Motion::credit(turns)
                         + paint::hover_credit(hover, SESSION_READERS)
                         + paint::slider_credit(sliders, SESSION_READERS)
                         + paint::bound_stop_credit(bound, SESSION_READERS),
@@ -386,6 +392,7 @@ impl Capacity {
         let mut t = Tree::for_session(0);
         t.workspace = Some(Arc::new(std::sync::Mutex::new(grant)));
         base_room.reserve(&mut t)?;
+        t.elements.attrs.motion.reserve(turns)?;
         t.elements
             .editors
             .try_reserve(editors)
@@ -1182,6 +1189,9 @@ impl Publication {
         [bytes(installed), self.workspace.as_deref().map_or(0, bytes)]
     }
     pub fn install(self, t: &mut Tree) {
+        self.install_at(t, std::time::Instant::now());
+    }
+    pub(in crate::tree) fn install_at(self, t: &mut Tree, at: std::time::Instant) {
         #[cfg(feature = "bench-diagnostics")]
         if t.root.is_some() && std::env::var_os("ROWS_LISTENER_LEDGER").is_some() {
             let [old, new] = self.listener_handoff(t);
@@ -1225,6 +1235,11 @@ impl Publication {
                         (k, v)
                     }),
             );
+            workspace
+                .elements
+                .attrs
+                .motion
+                .inherit(&mut t.elements.attrs.motion, &self.version);
             workspace.output.fits.advance_from(&t.output.fits);
             *t = *workspace;
         }
@@ -1251,9 +1266,28 @@ impl Publication {
             for c in self.changes.iter() {
                 if (c.art == ArtChange::Withdraw
                     || !e.attrs.active.is_empty() && e.attrs.active.contains_key(&c.key))
-                    && !e.attrs[c.key].has_art()
+                    && !self
+                        .version
+                        .get(c.key)
+                        .unwrap()
+                        .block
+                        .styled(e.attrs.active.get(&c.key).copied().unwrap_or(0))
+                        .has_art()
                 {
                     e.withdraw_art(c.key);
+                }
+            }
+        }
+        // Withdraw before adding: replacements may reuse the entire admitted bank.
+        if !rebuild && e.attrs.motion.has_tracks() {
+            for c in self.changes.iter() {
+                if self
+                    .version
+                    .get(c.key)
+                    .is_some_and(|r| r.block.attrs.turn_at == 0)
+                    && e.slots.contains_key(c.key)
+                {
+                    e.attrs.motion.withdraw(c.key, &mut e.slots[c.key].change);
                 }
             }
         }
@@ -1265,6 +1299,7 @@ impl Publication {
                 e.ids.insert(r.id, k);
             }
             let m = &mut e.slots[k];
+            e.attrs.motion.bind(k, &r.block, &mut m.change, at);
             if (m.parent, m.slot) != (r.parent, r.slot) {
                 m.change.old_parent.get_or_insert((m.parent, m.slot));
             }

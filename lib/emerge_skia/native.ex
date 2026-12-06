@@ -129,6 +129,15 @@ defmodule EmergeSkia.Native do
   end
 
   @doc false
+  def regular_turns? do
+    regular_turns_nif()
+  catch
+    :error, :nif_not_loaded -> false
+  end
+
+  defp regular_turns_nif, do: :erlang.nif_error(:nif_not_loaded)
+
+  @doc false
   def font_spacing? do
     font_spacing_nif()
   catch

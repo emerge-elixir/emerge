@@ -54,7 +54,12 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
       end
 
       def render(%{pose: {:card, mode, msg}}) do
-        turn = if mode == :layout, do: rotate(90), else: Transform.rotate(90)
+        turn =
+          case mode do
+            :layout -> rotate(90)
+            :paint -> Transform.rotate(90)
+            :moving -> Animation.animate([[rotate(0)], [rotate(90)]], 180, :linear)
+          end
 
         row([width(px(64)), height(px(64)), Background.color(:white)], [
           el(
@@ -830,6 +835,27 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
       assert_receive {:routed, {:new_art, %{x: lx, y: ly}}}, 2000
       assert_in_delta lx, 16 - 19 / :math.sqrt(2), 0.002
       assert_in_delta ly, lx, 0.002
+    end
+
+    test "a ready animation cannot move the installed click route, even after a refused handoff",
+         %{v: v, r: r} do
+      gate(r, :opportunity, true)
+      send(v, {:pose, {:card, :moving, :child}})
+      stage(:ready, 3)
+      click(r, :a)
+      gate(r, :claimed, true)
+      gate(r, :opportunity, false)
+      claim = stage(:claimed, 3)
+      gate(r, :opportunity, true)
+      gate(r, :reject, true)
+      gate(r, :claimed, false)
+      assert stage(:reject, 3) == claim
+      click(r, :a)
+      gate(r, :opportunity, false)
+      await_pixel(r, 3, {16, 4, 1, 1}, <<0, 0, 255, 255>>)
+      click_point(r, {20.0, 4.0})
+      assert_receive {:routed, {:marker, %{x: x, y: 4.0}}}, 2000
+      assert_in_delta x, 4.0, 0.5
     end
 
     test "a refused layout turn cannot install its nested inverse or callback", %{v: v, r: r} do

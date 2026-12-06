@@ -17,7 +17,7 @@ pub(super) struct Change {
     pub attrs: Option<declaration::LocalKey>,
     pub order: Option<OrderSpan<Key>>,
     pub before: Option<std::sync::Arc<declaration::Record>>,
-    pub pose_before: Option<(std::sync::Arc<Attrs>, std::sync::Arc<declaration::Block>)>,
+    pub pose_before: Option<(motion::Sample, std::sync::Arc<declaration::Block>)>,
 }
 impl Mount {
     pub fn new(id: u64, shape: Shape, index: usize) -> Self {
@@ -353,8 +353,10 @@ impl Layers {
                 }
             }
             if let Some((old, source)) = &change.pose_before {
-                check_policies |= old.scroll_policy.len != 0 || e.attrs[k].scroll_policy.len != 0;
-                self.invalidate_attrs(e, k, old, &source.raw);
+                let mut prior = source.attrs.clone();
+                old.apply(&mut prior);
+                check_policies |= prior.scroll_policy.len != 0 || e.attrs[k].scroll_policy.len != 0;
+                self.invalidate_attrs(e, k, &prior, &source.raw);
             }
             if let Some((before, next)) = shared {
                 if !std::sync::Arc::ptr_eq(&before.block, &next.block)
