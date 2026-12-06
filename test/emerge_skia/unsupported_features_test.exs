@@ -1,0 +1,266 @@
+defmodule EmergeSkia.UnsupportedFeaturesTest do
+  use ExUnit.Case
+  use Emerge.UI
+  import ExUnit.CaptureLog
+  alias Emerge.Config
+  alias Emerge.TestSupport.Headless
+  alias EmergeSkia.Native
+
+  defp config(policy, fonts \\ []) do
+    %Config{
+      output: %Config.Headless{target: self(), size: {60, 24}},
+      renderer: [api: :raster, unsupported_features: policy],
+      assets: [otp_app: :emerge, fonts: fonts]
+    }
+  end
+
+  defp start(cfg) do
+    {:ok, r} = EmergeSkia.start(cfg)
+    on_exit(fn -> EmergeSkia.stop(r) end)
+    r
+  end
+
+  defp shown(color, msg) do
+    Input.button(
+      [
+        key(:button),
+        width(fill()),
+        height(fill()),
+        Background.color(color),
+        Event.on_press(msg),
+        Interactive.mouse_over([Background.color(:black)]),
+        Event.on_mouse_move(:move)
+      ],
+      none()
+    )
+  end
+
+  defp hidden do
+    overlay = el([width(px(60)), height(px(24)), Event.on_press(:overlay)], none())
+
+    Input.slider(
+      [
+        key(:slider),
+        Slider.config(thumb: el([Event.on_press(:thumb)], none())),
+        Nearby.in_front(overlay)
+      ],
+      0.5
+    )
+  end
+
+  test "policy belongs to the session; warnings are deduplicated across callers, raw EMRG stays strict" do
+    permissive = start(config(:warn_and_skip))
+    strict = start(%{config(:reject) | renderer: [api: :raster]})
+    tree = row([width(fill()), height(fill())], [hidden(), shown(:red, :ok)])
+
+    log =
+      capture_log(fn ->
+        1..4
+        |> Task.async_stream(fn _ -> EmergeSkia.Compatibility.project(permissive, tree) end)
+        |> Enum.each(fn {:ok, projected} -> assert length(projected.children) == 1 end)
+
+        {_, assigned} = EmergeSkia.upload_tree(permissive, tree)
+        assert [%{key: :button, attrs: attrs}] = assigned.children
+        refute Map.has_key?(attrs, :on_mouse_move)
+        assert Map.has_key?(attrs, :on_press)
+        Headless.pixels()
+      end)
+
+    for feature <- ["Input.slider/2", "Event.on_mouse_move/1", "Interactive.mouse_over/1"],
+        do: assert(length(String.split(log, feature)) == 2)
+
+    assert_raise RuntimeError, ~r/renderer_upload failed: unsupported/, fn ->
+      EmergeSkia.upload_tree(strict, tree)
+    end
+
+    {raw, _, _} = Emerge.Engine.encode_full(Emerge.Engine.diff_state_new(), tree)
+    assert {:error, detached} = Native.tree_upload(Native.tree_new(), raw)
+    assert detached =~ "unsupported"
+    fresh = start(config(:warn_and_skip))
+    assert {:error, ^detached} = Native.renderer_upload(fresh, raw)
+
+    assert capture_log(fn ->
+             EmergeSkia.upload_tree(fresh, hidden())
+             assert Headless.pixels() == :binary.copy(<<0, 0, 0, 0>>, 60 * 24)
+           end) =~ "Input.slider/2"
+  end
+
+  test "routed uploads and patches omit slider/video including Nearby, keep identity and install new callbacks" do
+    {pid, r} =
+      Headless.mount(
+        {60, 24},
+        fn -> row([width(fill()), height(fill())], [hidden(), shown(:red, :first)]) end,
+        [],
+        unsupported_features: :warn_and_skip
+      )
+
+    red = Headless.pixels()
+    assert binary_part(red, 0, 4) == <<255, 0, 0, 255>>
+    old = Headless.accepted_state(pid, 1)
+    assert [button] = old.vdom.children
+    assert map_size(old.event_registry) == 1
+    press(r)
+    assert_receive {:application, :first}
+    target = self()
+
+    log =
+      capture_log(fn ->
+        send(
+          pid,
+          {:scene,
+           fn ->
+             send(target, :invalid_scene)
+             row([], [hidden(), %{shown(:blue, :invalid) | key: :slider}])
+           end}
+        )
+
+        assert_receive :invalid_scene
+        assert Headless.accepted_state(pid, 1).accepted == old.accepted
+        assert {:ok, ^red} = EmergeSkia.render_to_pixels(r)
+        press(r)
+        assert_receive {:application, :first}
+      end)
+
+    assert log =~ "duplicate explicit key"
+
+    send(
+      pid,
+      {:scene,
+       fn ->
+         row([width(fill()), height(fill())], [shown(:blue, :second), video([key(:video)], :feed)])
+       end}
+    )
+
+    Headless.pixels_matching(&(&1 == :binary.copy(<<0, 0, 255, 255>>, 60 * 24)))
+    new = Headless.accepted_state(pid, 2)
+    assert [updated] = new.vdom.children
+    assert updated.id == button.id
+    assert map_size(new.event_registry) == 1
+    press(r)
+    assert_receive {:application, :second}
+    send(pid, {:scene, fn -> hidden() end})
+    assert Headless.pixels_matching(&(&1 == :binary.copy(<<0, 0, 0, 0>>, 60 * 24)))
+    assert Headless.accepted_state(pid, 3).event_registry == %{}
+    press(r)
+    refute_receive {:application, _}, 50
+  end
+
+  defp press(r) do
+    for phase <- [:press, :release], do: assert(:ok == Headless.button(r, phase, 4.0, 4.0))
+  end
+
+  test "invalid and over-limit edits leave accepted pixels and revision usable" do
+    r = start(config(:warn_and_skip))
+    {state, _} = EmergeSkia.upload_tree(r, shown(:red, :old))
+    red = Headless.pixels()
+    assert binary_part(red, 0, 4) == <<255, 0, 0, 255>>
+    slider = hidden()
+    malformed = %{slider | children: [%{text("x") | attrs: %{content: <<255>>}}, none(), none()]}
+
+    assert_raise ArgumentError, ~r/invalid skipped subtree/, fn ->
+      EmergeSkia.patch_tree(r, state, malformed)
+    end
+
+    assert_raise ArgumentError, ~r/duplicate explicit key/, fn ->
+      EmergeSkia.patch_tree(r, state, row([], [slider, %{shown(:red, :ok) | key: :slider}]))
+    end
+
+    bad = shown(:red, :ok)
+
+    assert_raise ArgumentError, fn ->
+      EmergeSkia.patch_tree(r, state, %{bad | attrs: Map.put(bad.attrs, :on_mouse_move, :bad)})
+    end
+
+    assert_raise KeyError, fn ->
+      EmergeSkia.patch_tree(r, state, %{bad | attrs: Map.put(bad.attrs, :unknown_field, 99)})
+    end
+
+    assert_raise RuntimeError, ~r/device range/, fn ->
+      EmergeSkia.patch_tree(r, state, el([width(px(1.0e100)), Interactive.focused([])], none()))
+    end
+
+    assert_raise ArgumentError, ~r/invalid virtual key/, fn ->
+      EmergeSkia.patch_tree(r, state, el([Event.virtual_key(tap: {:text, <<255>>})], none()))
+    end
+
+    many_editors = column([Interactive.focused([])], List.duplicate(Input.multiline([], ""), 24))
+
+    assert_raise RuntimeError, ~r/exceeds storage limit/, fn ->
+      EmergeSkia.patch_tree(r, state, many_editors)
+    end
+
+    assert {:ok, ^red} = EmergeSkia.render_to_pixels(r)
+    {next, _} = EmergeSkia.patch_tree(r, state, shown(:blue, :new))
+    assert elem(next.accepted, 1) == 2
+    assert Headless.pixels_matching(&(&1 != red))
+  end
+
+  test "policy is explicit, startup-only and limited to retained sessions" do
+    strict = Config.Normalize.config!(config(:reject))
+    skip = Config.Normalize.config!(config(:warn_and_skip))
+    assert_raise ArgumentError, ~r/startup-only/, fn -> Config.Changes.validate!(strict, skip) end
+
+    assert_raise ArgumentError, ~r/unsupported_features/, fn ->
+      EmergeSkia.start(config(:ignore))
+    end
+
+    prime = %{skip.output | frames: %Config.PrimeFrames{}}
+
+    assert_raise ArgumentError, ~r/:warn_and_skip requires/, fn ->
+      EmergeSkia.start(%{skip | output: prime})
+    end
+  end
+
+  test "animation change keeps its target width; virtual key and letter spacing are removed without swallowing adjacent events" do
+    r = start(config(:warn_and_skip))
+
+    child =
+      el(
+        [
+          Event.virtual_key(tap: {:text, "a"}),
+          Event.on_focus(:focus),
+          Font.letter_spacing(1),
+          Animation.change([width(px(7))], 100, :linear)
+        ],
+        none()
+      )
+
+    {_, assigned} = EmergeSkia.upload_tree(r, child)
+    assert %{width: {:px, 7}, on_focus: _} = assigned.attrs
+
+    refute Enum.any?(
+             [:animate_change, :font_letter_spacing, :virtual_key],
+             &Map.has_key?(assigned.attrs, &1)
+           )
+
+    Headless.pixels()
+  end
+
+  test "valid font falls back at startup but a missing or invalid file still fails" do
+    font = fn path -> [[family: "custom", source: path, weight: 400]] end
+    cfg = config(:warn_and_skip, font.("test_assets/Lobster-Regular.ttf"))
+
+    assert capture_log(fn ->
+             r = start(cfg)
+             tree = el([Font.family("custom")], text("Todo"))
+             {state, _} = EmergeSkia.upload_tree(r, tree)
+             pixels = Headless.pixels()
+             EmergeSkia.patch_tree(r, state, el([Font.family(:default)], text("Todo")))
+             assert {:ok, ^pixels} = EmergeSkia.render_to_pixels(r)
+           end) =~ "custom font unavailable"
+
+    assert {:error, {:font_asset_load_failed, _}} =
+             EmergeSkia.start(%{cfg | renderer: [api: :raster]})
+
+    assert {:error, {:font_asset_read_failed, _}} =
+             EmergeSkia.start(config(:warn_and_skip, font.("no_file.ttf")))
+
+    relative = "test_assets/invalid-#{System.unique_integer([:positive])}.ttf"
+    path = Application.app_dir(:emerge, "priv/" <> relative)
+    File.write!(path, "not a font", [:exclusive])
+    on_exit(fn -> File.rm!(path) end)
+
+    assert {:error, {:font_asset_load_failed, %{reason: "invalid custom font data"}}} =
+             EmergeSkia.start(config(:warn_and_skip, font.(relative)))
+  end
+end

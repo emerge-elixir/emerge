@@ -651,7 +651,32 @@ defmodule Emerge.UI.Internal.Validation do
           "#{attrs_owner} expects #{inspect(key)} to be a {pid, message} tuple, got: #{inspect(value)}"
   end
 
-  defp validate_attr_conflicts!(attrs, attrs_owner) do
+  @doc false
+  def validate_omitted!(:animate_change, value),
+    do: AttrValidation.normalize_change_policies!(value)
+
+  def validate_omitted!(:virtual_key, value) do
+    %{tap: tap, hold_ms: hold, repeat_ms: repeat} = Event.normalize_virtual_key!(value)
+
+    text =
+      case tap do
+        {:text, text} -> text
+        {:text_and_key, text, _, _} -> text
+        {:key, _, _} -> ""
+      end
+
+    unless byte_size(text) <= 65_535 and String.valid?(text) and
+             hold <= 0xFFFFFFFF and repeat <= 0xFFFFFFFF,
+           do: raise(ArgumentError, "invalid virtual key text or duration")
+  end
+
+  def validate_omitted!(key, value) do
+    if is_nil(value), do: raise(ArgumentError, "invalid nil #{key} declaration")
+    validate_attr_entry!("retained declaration", {key, value}, MapSet.new())
+  end
+
+  @doc false
+  def validate_attr_conflicts!(attrs, attrs_owner) do
     AttrValidation.validate_change_attrs!(attrs)
 
     if Map.has_key?(attrs, :virtual_key) and

@@ -4,6 +4,7 @@ defmodule EmergeSkia.Transport.Native do
   @behaviour EmergeSkia.Transport
 
   alias EmergeSkia.Assets
+  alias EmergeSkia.Compatibility
   alias EmergeSkia.HeadlessPrimeSession
   alias EmergeSkia.Native
 
@@ -85,7 +86,12 @@ defmodule EmergeSkia.Transport.Native do
 
   @impl true
   def load_font(renderer, family, weight, italic, data) do
-    Native.load_font_nif(native_renderer(renderer), family, weight, italic, data)
+    ref = native_renderer(renderer)
+
+    case Native.load_font_nif(ref, family, weight, italic, data) do
+      :skipped_font -> Compatibility.warn_font(ref)
+      result -> result
+    end
   end
 
   @impl true
@@ -120,8 +126,16 @@ defmodule EmergeSkia.Transport.Native do
 
   defp start_native_session(native_opts) do
     case Native.start_opts(native_opts) do
-      ref when is_reference(ref) -> {:ok, ref}
-      error -> {:error, error}
+      ref when is_reference(ref) ->
+        if native_opts[:warn_and_skip] && not Compatibility.enabled?(ref) do
+          stop_session(ref)
+          {:error, "installed native renderer does not support :warn_and_skip"}
+        else
+          {:ok, ref}
+        end
+
+      error ->
+        {:error, error}
     end
   end
 

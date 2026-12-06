@@ -16,6 +16,9 @@ defmodule Emerge.Engine.Patch do
   @type patch :: {:patch, non_neg_integer(), body()}
   @spec patch(non_neg_integer(), body()) :: patch()
   def patch(target, subtree), do: {:patch, target, subtree}
+  @doc false
+  def kind_tag!(kind), do: Map.fetch!(@tags, kind)
+
   def diff(%Element{} = old, %Element{} = new), do: Reconcile.diff_assigned(old, new)
 
   def full(%Element{} = n) do

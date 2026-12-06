@@ -36,7 +36,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-rustler::atoms! {emerge_skia_config,emerge_skia_log,emerge_skia_route_changes,emerge_skia_retire_routes,emerge_skia_routed,error,info}
+rustler::atoms! {skipped_font,emerge_skia_config,emerge_skia_log,emerge_skia_route_changes,emerge_skia_retire_routes,emerge_skia_routed,error,info}
 
 #[derive(rustler::NifMap)]
 struct Output {
@@ -65,6 +65,7 @@ struct Start {
     stats_enabled: bool,
     renderer_stats_log: bool,
     tree_headroom_percent: u16,
+    warn_and_skip: bool,
     scroll_line_pixels: f32,
 }
 #[derive(Clone)]
@@ -184,6 +185,8 @@ struct BinarySink {
     channels: Channels,
 }
 struct Owner {
+    warn_and_skip: bool,
+    warnings: std::sync::atomic::AtomicU32,
     #[cfg(feature = "stage-probes")]
     probes: probes::Probes,
     lifecycle: Lifecycle,
@@ -443,6 +446,8 @@ fn start(caller: LocalPid, opts: Start) -> Result<ResourceArc<Session>, String> 
     let headless = matches!(driver, Driver::Binary(_));
     let limit = interval(opts.target_fps)?;
     let owner = Arc::new(Owner {
+        warn_and_skip: opts.warn_and_skip,
+        warnings: Default::default(),
         #[cfg(feature = "stage-probes")]
         probes: Default::default(),
         lifecycle: Lifecycle::default(),
@@ -653,14 +658,32 @@ fn renderer_assets_nif(
     }
     job
 }
+#[rustler::nif(name = "skips_features?")]
+fn skips_features(r: ResourceArc<Session>) -> bool {
+    r.owner.warn_and_skip
+}
 #[rustler::nif]
+fn claim_feature_warnings(r: ResourceArc<Session>, mask: u32) -> u32 {
+    mask & !r.owner.warnings.fetch_or(mask, Ordering::Relaxed)
+}
+
+#[rustler::nif(schedule = "DirtyCpu")]
 fn load_font_nif(
-    _r: ResourceArc<Session>,
+    r: ResourceArc<Session>,
     _name: Term,
     _weight: u32,
     _italic: bool,
-    _data: Term,
+    data: Binary,
 ) -> NifResult<Atom> {
+    if r.owner.warn_and_skip {
+        if skia_safe::FontMgr::new()
+            .new_from_data(skia_safe::Data::new_copy(data.as_slice()), 0)
+            .is_none()
+        {
+            return submitted(Err("invalid custom font data".into()));
+        }
+        return Ok(skipped_font());
+    }
     submitted(Err("custom fonts are not in the first slice".into()))
 }
 #[rustler::nif]

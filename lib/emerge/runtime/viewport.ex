@@ -1089,7 +1089,18 @@ defmodule Emerge.Runtime.Viewport do
   end
 
   defp register_edit(state, rt, tree, candidate, base) do
-    {bytes, next, edits} = Emerge.Engine.DiffState.diff_and_encode_routed(candidate, tree)
+    # Validate/project and encode before reserving a route epoch or starting a
+    # writer. A failed declaration must not take down the installed viewport.
+    case safe_invoke(fn ->
+           tree = EmergeSkia.Compatibility.project(rt.renderer, tree)
+           Emerge.Engine.DiffState.diff_and_encode_routed(candidate, tree)
+         end) do
+      {:ok, edit} -> submit_edit(state, rt, candidate, base, edit)
+      {:error, _} = failure -> failure
+    end
+  end
+
+  defp submit_edit(state, rt, candidate, base, {bytes, next, edits}) do
     route? = is_nil(rt.diff_state) or map_size(edits) != 0
     epoch = if route?, do: elem(base, 1) + 1, else: candidate.route_epoch
     next = %{next | route_epoch: epoch}

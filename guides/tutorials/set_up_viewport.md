@@ -15,6 +15,21 @@ rendering API choices or build settings, see the
 It explains compile-time support versus runtime selection, target defaults,
 configuration examples, and inspecting/rebuilding native support.
 
+During development on retained Wayland or binary headless, a viewport can opt
+into a partial UI instead of rejecting a known missing feature:
+
+```elixir
+%Emerge.Config{output: output, renderer: [unsupported_features: :warn_and_skip]}
+```
+
+An unsupported attribute such as `Interactive.mouse_over/1` is left off its owner; other
+attributes and callbacks still work. An unsupported element such as a slider is
+omitted together with its children and Nearby panels. Each skipped feature logs
+once per renderer. A valid custom font falls back to a bundled face; an unreadable
+or invalid font still fails startup. Leave the option out (or use `:reject`) in CI
+and production for strict behavior. The policy does not repair malformed input,
+retry rejected transactions, or change raw EMRG decoding.
+
 ## Define the viewport
 
 Create a module that uses `Emerge`:

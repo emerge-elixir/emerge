@@ -3,7 +3,7 @@
 The target is what an application can do on Emerge `main`
 (`aef5e42fc789c396505f85c34810b2ca9c008586`). On the retained renderer an app can
 mount a viewport, draw and update a tree, and navigate or manipulate what was actually submitted.
-It **cannot** yet run the full `main` UI or renderer API. The
+It **cannot** yet run the full `main` UI or renderer API. A viewport may [warn and skip known missing features](unsupported-renderer-features.md); strict rejection remains the default. The
 [API parity tracker](api-parity.md) lists the remaining work. [Scroll clipping and automatic paint virtualization](scroll-paint-visibility.md) keeps the full layout but prepares only candidate rows for draw and hit packing. The [static Size qualification](size.md) covers document blocks and floats, height shares through nested containers, Row wrap charges and retained-only column packs. It supersedes the [special Row scheduler](row-independent-turn.md#result) while retaining its geometry controls. The [transform](static-layout-transforms.md) and [Image](image-sizing-and-codecs.md) checkpoints cover rotated slots, installed inverse hits, aspect and still codecs.
 
 | What works now | Boundary |

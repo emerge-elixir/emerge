@@ -11,7 +11,7 @@ defmodule Emerge.TestSupport.HeadlessViewport do
     {:ok, %{target: target, scene: Keyword.fetch!(opts, :scene)},
      %Emerge.Config{
        output: %Emerge.Config.Headless{target: target, size: Keyword.fetch!(opts, :size)},
-       renderer: [api: :raster] ++ Keyword.take(opts, [:target_fps]),
+       renderer: [api: :raster] ++ Keyword.take(opts, [:target_fps, :unsupported_features]),
        input: [events: Keyword.get(opts, :events, [])],
        assets: [otp_app: :emerge] ++ Keyword.take(opts, [:decode_at_size])
      }}

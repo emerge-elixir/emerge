@@ -224,6 +224,16 @@ pub(super) fn range(all: &[u8], part: &[u8]) -> Range<usize> {
     let start = part.as_ptr() as usize - all.as_ptr() as usize;
     start..start + part.len()
 }
+// Discarded UI descendants never enter a document. Still check their local
+// descriptors using the real codec, not a weaker copy of its numeric grammar.
+#[rustler::nif(schedule = "DirtyCpu")]
+fn validate_skipped_attributes(kind: u8, raw: rustler::Binary) -> Result<bool> {
+    if raw.len() > MAX_BYTES {
+        return Err("attribute block exceeds EMRG limit".into());
+    }
+    decode_attrs(raw.as_slice(), Shape::from_tag(kind)?)?;
+    Ok(true)
+}
 fn attrs(raw: &[u8], shape: Shape) -> Result<Attrs> {
     Ok(decode_attrs(raw, shape)?.0)
 }

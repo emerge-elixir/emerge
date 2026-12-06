@@ -122,6 +122,13 @@ defmodule EmergeSkia.Native do
   def emrg_version, do: 10
 
   @doc false
+  def skips_features?(_renderer), do: :erlang.nif_error(:nif_not_loaded)
+  @doc false
+  def claim_feature_warnings(_renderer, _mask), do: :erlang.nif_error(:nif_not_loaded)
+  @doc false
+  def validate_skipped_attributes(_kind, _raw), do: :erlang.nif_error(:nif_not_loaded)
+
+  @doc false
   def set_window_title(_renderer, _title), do: :erlang.nif_error(:nif_not_loaded)
 
   @doc false
@@ -259,6 +266,7 @@ defmodule EmergeSkia.Native do
     observer = self()
 
     with true <- bounded_start?(opts) || {:error, "invalid renderer startup fields"},
+         opts = Map.put_new(opts, :warn_and_skip, false),
          {:ok, renderer} <-
            await(6_000, "renderer startup timed out", &renderer_start_nif(opts, observer, &1)),
          do: renderer
@@ -428,7 +436,7 @@ defmodule EmergeSkia.Native do
       {:ok, true} = EmergeSkia.Native.load_font_nif(renderer, "my-font", 700, false, data)
   """
   @spec load_font_nif(reference(), String.t(), non_neg_integer(), boolean(), binary()) ::
-          {:ok, boolean()} | {:error, String.t()}
+          :skipped_font | {:ok, boolean()} | {:error, String.t()}
   def load_font_nif(_renderer, _name, _weight, _italic, _data),
     do: :erlang.nif_error(:nif_not_loaded)
 

@@ -138,6 +138,16 @@ defmodule EmergeSkia do
       raise ArgumentError, "drm_cursor is only supported with backend: :drm"
     end
 
+    warn? = config.renderer.unsupported_features == :warn_and_skip
+
+    if warn? and
+         not (native_opts.backend == "wayland" or
+                (native_opts.backend == "headless" and native_opts.headless.mode == "binary")) do
+      raise ArgumentError, ":warn_and_skip requires retained Wayland or binary headless"
+    end
+
+    native_opts = if warn?, do: Map.put(native_opts, :warn_and_skip, true), else: native_opts
+
     case Options.rendering_api_start_error(native_opts) do
       nil ->
         transport = Transport.for_backend(native_opts.backend)
