@@ -75,6 +75,40 @@ defmodule EmergeSkia.FontSpacingTest do
     end
   end
 
+  test "a custom spaced preedit underlines the two visual rows without editing the value" do
+    # At 12 px per glyph plus a 4 px gap, only two Hs fit in 36 px.
+    # Use explicit hard breaks, a bundled face and ordinary decoration as the
+    # pixel oracle for the registered face, soft break and composition mark.
+    expected =
+      EmergeSkia.TreeRenderer.render_to_pixels(
+        Input.multiline(
+          [
+            width(fill()),
+            height(fill()),
+            Font.family(:monospace),
+            Font.size(20),
+            Font.letter_spacing(4),
+            Font.underline(),
+            Font.color(:black),
+            Background.color(:white)
+          ],
+          "HH\nHH"
+        ),
+        [otp_app: :emerge, width: 36, height: 94],
+        5_000
+      )
+
+    r = mono_renderer(:multiline, 36, 94, 4, "old")
+    :ok = EmergeSkia.send_input(r, {:key, {:tab, :press, []}})
+    :ok = EmergeSkia.send_input(r, {:key, {:a, :press, [:ctrl]}})
+    :ok = EmergeSkia.send_input(r, {:text_preedit, {"HHHH", nil}})
+    Headless.pixels_matching(&(&1 == expected))
+    refute_received {:application, {:edit, _}}
+    :ok = EmergeSkia.send_input(r, {:text_commit, {"HHHH", []}})
+    assert_receive {:application, {:edit, "HHHH"}}
+    refute_received {:application, {:edit, _}}
+  end
+
   test "a reversed single-line run privately reveals a negative caret and its selection" do
     r = mono_renderer(:text, 50, 32, -20, "iiii")
     :ok = EmergeSkia.send_input(r, {:key, {:tab, :press, []}})
