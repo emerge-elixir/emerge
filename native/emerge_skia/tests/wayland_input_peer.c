@@ -265,6 +265,9 @@ static int command(int fd, uint32_t flags, void *p) {
     wl_touch_send_motion(touch, 20, 7, wl_fixed_from_int(begin),
                          wl_fixed_from_int(24));
     wl_touch_send_frame(touch);
+  } else if (!strcmp(line, "touch_up")) {
+    wl_touch_send_up(touch, wl_display_next_serial(display), 30, 7);
+    wl_touch_send_frame(touch);
   } else if (!strcmp(line, "touch_cancel"))
     wl_touch_send_cancel(touch);
   else if (sscanf(line, "pre %d %d %255s", &begin, &end, text) == 3)

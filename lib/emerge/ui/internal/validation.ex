@@ -656,18 +656,7 @@ defmodule Emerge.UI.Internal.Validation do
     do: AttrValidation.normalize_change_policies!(value)
 
   def validate_projection_attr!(:virtual_key, value) do
-    %{tap: tap, hold_ms: hold, repeat_ms: repeat} = Event.normalize_virtual_key!(value)
-
-    text =
-      case tap do
-        {:text, text} -> text
-        {:text_and_key, text, _, _} -> text
-        {:key, _, _} -> ""
-      end
-
-    unless byte_size(text) <= 65_535 and String.valid?(text) and
-             hold <= 0xFFFFFFFF and repeat <= 0xFFFFFFFF,
-           do: raise(ArgumentError, "invalid virtual key text or duration")
+    Event.normalize_virtual_key!(value)
   end
 
   def validate_projection_attr!(key, value) do

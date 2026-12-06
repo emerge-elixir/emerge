@@ -5,7 +5,7 @@ use super::*;
 use crate::input::TouchPhase;
 use crate::tree::interaction::styles::Path;
 impl Dispatcher {
-    fn post_style(&self, owner: &Owner) {
+    pub(super) fn post_style(&self, owner: &Owner) {
         if owner.styles.post(&self.styles) {
             owner.actor.notify();
         }
@@ -19,7 +19,7 @@ impl Dispatcher {
             self.post_style(owner)
         }
     }
-    fn hover(s: &Scene, xy: Option<[f32; 2]>) -> Path {
+    pub(super) fn hover(s: &Scene, xy: Option<[f32; 2]>) -> Path {
         xy.filter(|_| s.mouse_mask & Actions::STYLE_OVER != 0)
             .and_then(|[x, y]| s.hits.match_at(s.viewport, x, y, u32::MAX))
             .zip(s.navigation.as_ref())
@@ -27,19 +27,23 @@ impl Dispatcher {
             .flat_map(|(l, n)| n.styled_chain(l.key))
             .collect()
     }
+    pub(super) fn pressed_target(s: &Scene, [x, y]: [f32; 2]) -> Option<Attachment> {
+        if s.mouse_mask & Actions::STYLE_DOWN == 0 {
+            return None;
+        }
+        s.hits
+            .match_at(
+                s.viewport,
+                x,
+                y,
+                Actions::PRIMARY_PRESS | Actions::STYLE_DOWN,
+            )
+            .filter(|l| l.actions.has(Actions::STYLE_DOWN))
+            .map(|l| l.key)
+    }
     fn pressed(&mut self, s: &Scene, xy: Option<[f32; 2]>, press: bool) {
         if press || self.styles.down.is_some() {
-            let next = xy
-                .and_then(|[x, y]| {
-                    s.hits.match_at(
-                        s.viewport,
-                        x,
-                        y,
-                        Actions::PRIMARY_PRESS | Actions::STYLE_DOWN,
-                    )
-                })
-                .filter(|l| l.actions.has(Actions::STYLE_DOWN))
-                .map(|l| l.key);
+            let next = xy.and_then(|at| Self::pressed_target(s, at));
             self.styles.down = if press {
                 next
             } else {

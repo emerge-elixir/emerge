@@ -2351,6 +2351,7 @@ fn five_binding_readers_keep_their_own_key_routes_without_layout_allocations() {
                 px(1, 20.),
                 px(2, 20.),
                 key_list(68, &[(route, "digit_1", 2, 1)]),
+                soft_text(route),
             ]);
             let bytes = if t.root.is_none() {
                 upload(&[node(1, 4, raw, &[])])
@@ -2372,6 +2373,7 @@ fn five_binding_readers_keep_their_own_key_routes_without_layout_allocations() {
                 let n = scene.navigation.as_ref().unwrap();
                 let s = n.tab(None, false).unwrap();
                 let b = n.bindings(s.key);
+                assert_eq!(n.virtual_key(s.key).unwrap().text.as_deref(), Some(*route));
                 assert_eq!(b.winner(K::Digit1, Phase::Down, 3), Some(18));
                 assert!(b.routes(K::Digit1, Phase::Down, 18).eq([*route]));
             }

@@ -12,6 +12,7 @@ mod editing;
 mod gesture;
 mod keyboard;
 mod mouse;
+mod soft_keys;
 mod styles;
 mod text_click;
 use crate::tree::editor::Command;
@@ -160,6 +161,7 @@ pub(super) struct Dispatcher {
     focus: Option<Attachment>,
     clicks: text_click::TextClicks,
     mouse: mouse::Mouse,
+    soft: soft_keys::Contacts,
     styles: crate::tree::interaction::styles::Selection,
     keyboard: keyboard::Keyboard,
     #[cfg(all(target_os = "linux", feature = "wayland"))]
@@ -203,6 +205,9 @@ impl<'a, 'env> Context<'a, 'env> {
             mods: 0,
         }
     }
+    fn raw(&self, pid: LocalPid, event: InputEvent) {
+        let _ = self.env.send(&pid, (input::emerge_skia_event(), event));
+    }
     fn send(&self, event: impl Encoder) {
         if let Some(pid) = self.pid {
             if self.epoch == 0 {
@@ -239,6 +244,7 @@ impl Dispatcher {
         let s = &f.scene;
         let cx = Context::new(owner, env, self.target, f);
         self.mouse.install(&old.unwrap_or(f).scene, s, &cx);
+        self.install_soft(old, f, owner);
         self.install_style(s, old, f, owner);
         let changed = old.is_none_or(|o| {
             o.revision != f.revision
@@ -281,6 +287,7 @@ impl Dispatcher {
             .is_some_and(|k| nav.and_then(|n| n.get(k)).is_none())
         {
             self.keyboard.clear();
+            self.clear_soft(None, owner);
             self.focus = None;
             owner.editors.focus(None);
             owner.actor.notify();
@@ -312,6 +319,7 @@ impl Dispatcher {
         }
         let editor = |k| nav.and_then(|n| n.editor(k)).is_some();
         self.keyboard.clear();
+        self.clear_soft(None, cx.owner);
         let old = self.focus;
         self.focus = next.map(|t| t.key);
         self.style_focus(next, cx.owner);
@@ -347,8 +355,8 @@ impl Dispatcher {
         }
         self.scroll.interrupt();
     }
-    pub fn kinetic(&self) -> bool {
-        self.scroll.kinetic()
+    pub fn has_timer(&self) -> bool {
+        self.scroll.kinetic() || self.soft.deadline().is_some()
     }
     pub fn tick(
         &mut self,
@@ -357,11 +365,11 @@ impl Dispatcher {
         f: &super::Bundle,
         now: Instant,
     ) -> Option<Instant> {
-        let deadline = self
-            .scroll
-            .tick(&f.scene, &Context::new(owner, env, self.target, f), now);
+        let cx = Context::new(owner, env, self.target, f);
+        self.tick_soft(&f.scene, &cx, now);
+        let deadline = self.scroll.tick(&f.scene, &cx, now);
         self.scroll.sync_hold(owner, Some(&f.scene));
-        deadline
+        deadline.into_iter().chain(self.soft.deadline()).min()
     }
     pub fn set_target(
         &mut self,
@@ -382,6 +390,7 @@ impl Dispatcher {
         self.scroll.cancel();
         self.scroll.stop_elastic(owner, None);
         self.scroll.sync_hold(owner, None);
+        self.clear_soft(None, owner);
         self.mouse = mouse::Mouse::default();
         if let Some(f) = frame {
             self.scroll.hover(owner, &f.scene, None);
@@ -416,27 +425,18 @@ impl Dispatcher {
         };
         let s = &f.scene;
         self.mouse.input(s, &cx, &event);
-        self.pointer_style(s, &event, owner);
-        use input::{InputEvent::*, TouchPhase::*};
+        use input::InputEvent::*;
+        let contact = gesture::sample(&event);
+        let soft = match contact {
+            Some((source, phase, point)) => self.soft_contact(s, source, phase, point, at, &cx)?,
+            None => false,
+        };
+        if !soft {
+            self.pointer_style(s, &event, owner);
+        }
         match event {
-            TextCommit { text, mods }
-                if !self.blurred
-                    && !self.keyboard.consume(&text, mods)
-                    && mods & (input::MOD_CTRL | input::MOD_META) == 0 =>
-            {
-                if let Some((stop, field)) = s.navigation.as_ref().and_then(|n| {
-                    let k = self.focus?;
-                    Some((n.get(k)?, n.editor(k)?))
-                }) && owner.editors.append(
-                    stop.key,
-                    field,
-                    &text,
-                    Instant::now(),
-                    cx.pid.is_some() && stop.actions.has(Actions::CHANGE),
-                    |value| cx.payload(stop.id, change(), value),
-                )? {
-                    owner.actor.notify();
-                }
+            TextCommit { text, mods } if !self.blurred && !self.keyboard.consume(&text, mods) => {
+                self.commit_text(s, &text, mods, &cx)?
             }
             TextPreedit { text, cursor } => self.ime_edit(
                 f,
@@ -459,29 +459,6 @@ impl Dispatcher {
                 },
                 &cx,
             )?,
-            Touch { id, phase, x, y } => {
-                self.contact(s, Source::Touch(id), phase, [x, y], at, &cx)?
-            }
-            CursorButton {
-                button,
-                action,
-                x,
-                y,
-                ..
-            } if button == input::pointer::BUTTON_LEFT => {
-                self.contact(
-                    s,
-                    Source::Mouse,
-                    if action == input::ACTION_PRESS {
-                        Down
-                    } else {
-                        Up
-                    },
-                    [x, y],
-                    at,
-                    &cx,
-                )?;
-            }
             CursorButton {
                 button,
                 action: input::ACTION_PRESS,
@@ -504,10 +481,9 @@ impl Dispatcher {
             CursorButton {
                 action: input::ACTION_PRESS,
                 ..
-            } => self.interrupt_momentum(owner),
-            CursorPos { x, y } => {
+            } if contact.is_none() => self.interrupt_momentum(owner),
+            CursorPos { .. } => {
                 self.scroll.hover(owner, s, self.mouse.position);
-                self.contact(s, Source::Mouse, Move, [x, y], at, &cx)?;
             }
             CursorScroll { dx, dy, x, y } => {
                 self.interrupt_momentum(owner);
@@ -515,17 +491,22 @@ impl Dispatcher {
             }
             CursorEntered { entered: false } => {
                 self.scroll.hover(owner, s, self.mouse.position);
+                self.clear_soft(Some(Source::Mouse), owner);
                 self.cancel_contact(s, Some(Source::Mouse), &cx);
             }
             Focused { focused: false } => {
                 self.scroll.hover(owner, s, self.mouse.position);
+                self.clear_soft(None, owner);
                 self.cancel_contact(s, None, &cx);
                 self.focus_to(s, None, &cx);
             }
             Key { key, action, mods } if !self.blurred => {
-                self.key_event(s, key, action, mods, &cx)?
+                self.key_event(s, key, action, mods, &cx)?;
             }
             _ => (),
+        }
+        if !soft && let Some((source, phase, point)) = contact {
+            self.contact(s, source, phase, point, at, &cx)?;
         }
         self.clicks.end_input();
         self.scroll.sync_hold(owner, Some(s));

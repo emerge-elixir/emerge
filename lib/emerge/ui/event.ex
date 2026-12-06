@@ -921,7 +921,10 @@ defmodule Emerge.UI.Event do
 
   `virtual_key/1` cannot be combined with `on_click/1`, `on_press/1` or `on_drag/1`
   on the same element. Its hold event delivers the configured message unchanged,
-  without a pointer position payload.
+  without a pointer position payload. A tap types into the focused control; pressing
+  the soft key does not take focus. Sliding off cancels the tap and repeat, even
+  if the pointer slides back. Release after a hold does not add another tap.
+  Retained viewports accept up to 16 simultaneous mouse/touch soft-key contacts.
 
   ## Example
 
@@ -1061,20 +1064,28 @@ defmodule Emerge.UI.Event do
           "virtual_key expects a map or keyword spec, got: #{inspect(value)}"
   end
 
-  defp normalize_virtual_key_tap!({:text, text}) when is_binary(text), do: {:text, text}
+  defp normalize_virtual_key_tap!({:text, text}) when is_binary(text),
+    do: {:text, virtual_text!(text)}
 
   defp normalize_virtual_key_tap!({:key, key, mods}) do
     {:key, normalize_key_name!(key, :virtual_key), normalize_key_modifiers!(mods, :virtual_key)}
   end
 
   defp normalize_virtual_key_tap!({:text_and_key, text, key, mods}) when is_binary(text) do
-    {:text_and_key, text, normalize_key_name!(key, :virtual_key),
+    {:text_and_key, virtual_text!(text), normalize_key_name!(key, :virtual_key),
      normalize_key_modifiers!(mods, :virtual_key)}
   end
 
   defp normalize_virtual_key_tap!(other) do
     raise ArgumentError,
           "virtual_key expects :tap to be {:text, binary}, {:key, key, mods}, or {:text_and_key, text, key, mods}, got: #{inspect(other)}"
+  end
+
+  defp virtual_text!(text) do
+    if byte_size(text) > 65_535 or not String.valid?(text),
+      do: raise(ArgumentError, "invalid virtual key text")
+
+    text
   end
 
   defp normalize_virtual_key_hold!(nil), do: nil
@@ -1105,18 +1116,20 @@ defmodule Emerge.UI.Event do
           "virtual_key expects :hold to be nil, :none, :repeat, :event, or {:event, {pid, message}}, got: #{inspect(other)}"
   end
 
-  defp normalize_virtual_key_hold_ms!(value) when is_integer(value) and value >= 0, do: value
+  defp normalize_virtual_key_hold_ms!(value) when is_integer(value) and value in 0..0xFFFFFFFF,
+    do: value
 
   defp normalize_virtual_key_hold_ms!(value) do
     raise ArgumentError,
-          "virtual_key expects :hold_ms to be a non-negative integer, got: #{inspect(value)}"
+          "virtual_key expects :hold_ms to be an unsigned 32-bit integer, got: #{inspect(value)}"
   end
 
-  defp normalize_virtual_key_repeat_ms!(value) when is_integer(value) and value > 0, do: value
+  defp normalize_virtual_key_repeat_ms!(value) when is_integer(value) and value in 1..0xFFFFFFFF,
+    do: value
 
   defp normalize_virtual_key_repeat_ms!(value) do
     raise ArgumentError,
-          "virtual_key expects :repeat_ms to be a positive integer, got: #{inspect(value)}"
+          "virtual_key expects :repeat_ms to be a positive unsigned 32-bit integer, got: #{inspect(value)}"
   end
 
   defp build_key_binding!(event_type, matcher, payload) do

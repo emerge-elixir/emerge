@@ -41,7 +41,10 @@ impl Totals {
         count(&mut self.raw, raw);
         count(
             &mut self.bound,
-            usize::from(a.actions.has(interaction::Actions::KEYS)),
+            usize::from(
+                a.actions
+                    .has(interaction::Actions::KEYS | interaction::Actions::VIRTUAL),
+            ),
         );
         count(
             &mut self.hover,
@@ -147,7 +150,7 @@ impl Capacity {
                 t.multiline,
                 t.sliders,
                 tree.hover_links(t.hover),
-                t.styled.min(MAX_DEPTH + 3),
+                t.styled.min(interaction::styles::MAX_ACTIVE),
             ],
             window,
         })

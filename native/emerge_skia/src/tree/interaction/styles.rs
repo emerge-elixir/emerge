@@ -4,12 +4,15 @@ use crate::tree::{Attachment, MAX_DEPTH, Tree};
 use arrayvec::ArrayVec;
 use std::sync::Mutex;
 
+pub(crate) const SOFT_CONTACTS: usize = 16;
+pub(crate) const MAX_ACTIVE: usize = MAX_DEPTH + 3 + SOFT_CONTACTS;
 pub(crate) type Path = ArrayVec<Attachment, { MAX_DEPTH + 1 }>;
 #[derive(Default, Clone, PartialEq)]
 pub(crate) struct Selection {
     pub over: Path,
     pub focus: Option<Attachment>,
     pub down: Option<Attachment>,
+    pub soft_down: ArrayVec<Attachment, SOFT_CONTACTS>,
 }
 #[derive(Default)]
 pub(crate) struct Inbox(Mutex<(Selection, bool)>);
@@ -32,7 +35,7 @@ impl Inbox {
             p.0.clone()
         };
         let e = &mut t.elements;
-        let old: ArrayVec<_, { MAX_DEPTH + 3 }> = e
+        let old: ArrayVec<_, MAX_ACTIVE> = e
             .attrs
             .active
             .keys()
@@ -41,7 +44,7 @@ impl Inbox {
         let selected = |a: Attachment| {
             u8::from(selection.over.contains(&a))
                 | (u8::from(selection.focus == Some(a)) << 1)
-                | (u8::from(selection.down == Some(a)) << 2)
+                | (u8::from(selection.down == Some(a) || selection.soft_down.contains(&a)) << 2)
         };
         let mut changed = false;
         let mut hover_changed = false;
@@ -50,6 +53,7 @@ impl Inbox {
             .chain(selection.over.iter().copied())
             .chain(selection.focus)
             .chain(selection.down)
+            .chain(selection.soft_down.iter().copied())
         {
             let k = a.0;
             let Some(r) = e.attrs.version.as_ref().and_then(|v| v.get(k)) else {

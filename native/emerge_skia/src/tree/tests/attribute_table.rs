@@ -405,3 +405,37 @@ fn dormant_state_blocks_are_validated_atomically_on_both_ingresses() {
         assert_eq!(live.encode(), full);
     }
 }
+
+#[test]
+fn invalid_virtual_key_descriptors_refuse_the_whole_patch_on_both_ingresses() {
+    let mut detached = Tree::default();
+    let mut writer = Publisher::new(0);
+    let mut live = Tree::for_session(0);
+    let soft = soft_text("x");
+    let full = upload(&[node(1, 4, block(std::slice::from_ref(&soft)), &[])]);
+    detached.upload(&full).unwrap();
+    writer.apply(&full, 1.).unwrap().install(&mut live);
+    let before = live.encode();
+    let bad_byte = |i, value| {
+        let mut b = soft.clone();
+        b[i] = value;
+        vec![b]
+    };
+    for fields in [
+        bad_byte(5, 3),
+        bad_byte(6, 3),
+        bad_byte(14, 0),
+        bad_byte(17, 255),
+        bad_byte(16, 0),
+        vec![soft.clone(), soft.clone()],
+        vec![soft.clone(), vec![40, 1]],
+        vec![soft.clone(), vec![61, 1]],
+        vec![soft.clone(), vec![88, 1]],
+    ] {
+        let patch = set(1, 4, block(&fields));
+        assert!(writer.apply(&patch, 1.).is_err());
+        assert!(detached.patch(&patch).is_err());
+        assert_eq!(live.encode(), before);
+        assert_eq!(detached.encode(), full);
+    }
+}

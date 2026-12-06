@@ -154,7 +154,7 @@ impl Display {
     }
     fn input_deadline(&mut self, owner: &Owner, env: &mut OwnedEnv) -> Option<Instant> {
         let f = &self.installed.as_ref()?.bundle;
-        if !self.input.kinetic() {
+        if !self.input.has_timer() {
             return None;
         }
         let deadline = env.run(|e| self.input.tick(owner, e, f, Instant::now()));

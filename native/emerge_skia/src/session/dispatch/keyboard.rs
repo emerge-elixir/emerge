@@ -135,6 +135,7 @@ impl Keyboard {
     }
 }
 impl Dispatcher {
+    // True when this down handled the associated text (binding or multiline Enter).
     pub(super) fn key_event(
         &mut self,
         s: &Scene,
@@ -142,7 +143,7 @@ impl Dispatcher {
         action: u8,
         mods: u8,
         cx: &Context<'_, '_>,
-    ) -> Result<(), &'static str> {
+    ) -> Result<bool, &'static str> {
         let nav = s.navigation.as_ref();
         let stop = self.focus.and_then(|k| nav?.get(k));
         let b = stop
@@ -158,12 +159,12 @@ impl Dispatcher {
             self.keyboard.up(b, key, mods, |p, r| {
                 emit(if p == Up { key_up() } else { key_press() }, r)
             });
-            return Ok(());
+            return Ok(false);
         }
         if key == Key::Tab && (mods == 0 || mods == input::MOD_SHIFT) {
             self.keyboard.pending = None;
             self.focus_to(s, nav.and_then(|n| n.tab(self.focus, mods != 0)), cx);
-            return Ok(());
+            return Ok(false);
         }
         let editor = stop.is_some_and(|t| t.actions.has(Actions::EDITOR));
         // Ordinary on_press has higher precedence than an Enter binding on
@@ -175,7 +176,7 @@ impl Dispatcher {
         {
             self.keyboard.pending = None;
             cx.bare(t.id, press());
-            return Ok(());
+            return Ok(false);
         }
         if !editor
             && mods == 0
@@ -183,7 +184,7 @@ impl Dispatcher {
             && self.scroll.own_arrow(n, t, key, cx.owner.line_pixels, cx)
         {
             self.keyboard.pending = None;
-            return Ok(());
+            return Ok(false);
         }
         let field = stop.filter(|_| editor).and_then(|t| nav?.editor(t.key));
         let plain = mods & !input::MOD_SHIFT == 0;
@@ -194,7 +195,7 @@ impl Dispatcher {
             .keyboard
             .down(b, key, mods, editor, newline, |r| emit(key_down(), r))
         {
-            return Ok(());
+            return Ok(true);
         }
         if plain
             && let Some(t) = stop.filter(|s| s.actions.has(Actions::SLIDER))
@@ -210,7 +211,7 @@ impl Dispatcher {
             {
                 cx.owner.actor.notify();
             }
-            return Ok(());
+            return Ok(false);
         }
         if composing {
             // The IM owns navigation, deletion and acceptance of its marked text.
@@ -220,7 +221,7 @@ impl Dispatcher {
             {
                 cx.owner.actor.notify();
             }
-            return Ok(());
+            return Ok(false);
         }
         if newline {
             self.edit_command(s, Command::Newline, cx)?;
@@ -241,6 +242,6 @@ impl Dispatcher {
         } else if mods == 0 {
             self.scroll.key(s, stop, key, self.mouse.position, cx);
         }
-        Ok(())
+        Ok(newline)
     }
 }

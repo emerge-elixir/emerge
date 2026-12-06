@@ -64,14 +64,15 @@ The [reference comparisons](image-sizing-and-codecs.md#red-controls-before-imple
 
 - **Interaction styles:** [Step 10](input-parity.md#step-10-interaction-styles) combines hover, focus and pressed properties on binary headless and retained Wayland. Styling is independent of callbacks, focusability and capture.
 
+- **Virtual keys:** [Step 11](input-parity.md#step-11-virtual-keys) routes tap, hold and repeat to installed controls without taking editor focus.
+
 #### Remaining
 
-[Input control parity roadmap](input-parity.md): next are virtual keys, followed by the five Linux evdev remote key mappings.
+[Input control parity roadmap](input-parity.md): next are the five Linux evdev remote key mappings.
 
 - **Text inputs (`Input.text/2`, `Input.multiline/2`):** Verify candidate placement, typing and cut/paste on a **physical** Wayland seat with a real IME. Socket protocol and headless tests do not establish this.
 - **Video (`video/2`):** Size and fit a named video target and paint its latest frame. Sending headless frames *out* does not implement video input.
 - **Fonts:** Letter spacing, word spacing, custom font loading.
-- **Remaining element events (`Event`):** `virtual_key` tap, hold and repeat.
 - **Animation (`Animation`):** `animate`, enter, exit and `change` policies. Animated lengths need reflow. Hit tests must follow moving elements, and frames must be paced until the animation reaches its endpoint and becomes idle.
 
 ## Viewports, configuration and renderer services

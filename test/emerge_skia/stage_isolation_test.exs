@@ -77,6 +77,16 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
         ])
       end
 
+      def render(%{pose: {:soft, text}}) do
+        column([], [
+          Input.text(
+            [width(fill()), height(px(32)), focus_on_mount(), Event.on_change(:edit)],
+            ""
+          ),
+          el([width(fill()), height(px(32)), Event.virtual_key(tap: {:text, text})], none())
+        ])
+      end
+
       def render(%{pose: {:held_style, id, color}}) do
         el(
           [
@@ -480,6 +490,32 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
     end
 
     if @api == :headless do
+      test "virtual taps use the installed descriptor; a changed key cancels the pending tap", %{
+        r: r,
+        v: v
+      } do
+        touch = fn phase ->
+          assert :ok == EmergeSkia.send_input(r, {:touch, {1, phase, {12, 48}}})
+        end
+
+        send(v, {:pose, {:soft, "A"}})
+        stage(:installed, 3)
+        gate(r, :opportunity, true)
+        send(v, {:pose, {:soft, "B"}})
+        stage(:ready, 4)
+        touch.(:down)
+        touch.(:up)
+        assert_receive {:routed, {:edit, "A"}}
+        touch.(:down)
+        gate(r, :opportunity, false)
+        stage(:installed, 4)
+        touch.(:up)
+        touch.(:down)
+        touch.(:up)
+        assert_receive {:routed, {:edit, "AB"}}
+        refute_received {:routed, _}
+      end
+
       test "press selection on an installed attachment cannot style its ready replacement", %{
         r: r,
         v: v

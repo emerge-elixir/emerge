@@ -175,6 +175,8 @@ Both retained ingresses validate every reachable combination before accepting a 
 
 Tags `68`–`70` carry focused key down, up and completed-press bindings. Each is a big-endian `u32` payload length, then a `u16` entry count. In declaration order each entry has two `u16`-length UTF-8 strings (route, canonical key name), a modifier byte (shift/ctrl/alt/meta = bits 0–3), and a match byte (0 exact, 1 all required). Invalid framing, key names, mask bits or match modes reject the whole transaction. PIDs and callback messages remain on the BEAM.
 
+Tag `75` is a virtual key: `u32be` payload length, tap kind (0 text, 1 key, 2 text-and-key), hold kind (0 none, 1 repeat, 2 event), `u32be` hold and repeat milliseconds (repeat must be positive). Text precedes the key when both are present. Text and canonical key names are `u16be`-length UTF-8; a key ends with its modifier byte. Invalid tags, duplicate descriptors, trailing bytes and click/press/drag conflicts reject the transaction. Only the installed BEAM route carries the hold callback.
+
 Layout scale is tag `78` followed by a finite, positive big-endian `f64`.
 The wire contains the authored factor, never the product with an ancestor or
 the display. An attrs-only replacement can rescale a closed subtree without

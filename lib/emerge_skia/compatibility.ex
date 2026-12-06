@@ -14,7 +14,6 @@ defmodule EmergeSkia.Compatibility do
     animate: "Animation.animate/4",
     animate_enter: "Animation.animate_enter/4",
     animate_exit: "Animation.animate_exit/4",
-    virtual_key: "Event.virtual_key/1",
     font_letter_spacing: "Font.letter_spacing/1",
     font_word_spacing: "Font.word_spacing/1"
   ]
@@ -182,7 +181,7 @@ defmodule EmergeSkia.Compatibility do
           Validation.validate_projection_attr!(key, val)
           {Map.delete(kept, key), mask ||| Map.fetch!(@bits, key)}
 
-        {key, val}, state when key in @mouse_listeners ->
+        {key, val}, state when key in @mouse_listeners or key == :virtual_key ->
           Validation.validate_projection_attr!(key, val)
           state
 

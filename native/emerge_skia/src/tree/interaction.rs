@@ -17,6 +17,7 @@ impl Actions {
         let [a, b, c, _] = bits.to_le_bytes();
         self.0 = [a, b, c];
     }
+    pub const VIRTUAL: u32 = 1 << 21;
     pub const MOUSE_DOWN: u32 = 1 << 13;
     pub const MOUSE_UP: u32 = 1 << 14;
     pub const MOUSE_ENTER: u32 = 1 << 15;
@@ -73,6 +74,7 @@ impl Actions {
             72 => Self::DOWN,
             73 => Self::LEFT,
             74 => Self::RIGHT,
+            75 => Self::VIRTUAL,
             88 => Self::DRAG,
             _ => unreachable!(),
         };

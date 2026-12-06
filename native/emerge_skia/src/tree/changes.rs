@@ -419,6 +419,8 @@ impl Layers {
             || old.actions.any() != next.actions.any() && self.has_hover_styles
             || old.actions.has(interaction::Actions::STYLE_OVER)
                 != next.actions.has(interaction::Actions::STYLE_OVER)
+            || old.actions.has(interaction::Actions::VIRTUAL)
+                != next.actions.has(interaction::Actions::VIRTUAL)
             || old.actions.focusable() != next.actions.focusable()
             || (!e.slots[k].stats.stops.is_empty()
                 && (old.actions != next.actions

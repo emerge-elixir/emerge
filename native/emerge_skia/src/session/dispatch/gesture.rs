@@ -12,6 +12,29 @@ pub(super) enum Source {
     Mouse,
     Touch(u64),
 }
+pub(super) fn sample(event: &InputEvent) -> Option<(Source, TouchPhase, [f32; 2])> {
+    use TouchPhase::*;
+    Some(match event {
+        InputEvent::Touch { id, phase, x, y } => (Source::Touch(*id), *phase, [*x, *y]),
+        InputEvent::CursorButton {
+            button,
+            action,
+            x,
+            y,
+            ..
+        } if button == input::pointer::BUTTON_LEFT => (
+            Source::Mouse,
+            if *action == input::ACTION_PRESS {
+                Down
+            } else {
+                Up
+            },
+            [*x, *y],
+        ),
+        InputEvent::CursorPos { x, y } => (Source::Mouse, Move, [*x, *y]),
+        _ => return None,
+    })
+}
 #[derive(Clone, Copy)]
 enum Mode {
     Pending,
@@ -130,6 +153,7 @@ impl Dispatcher {
         contact: impl FnOnce(u64) -> Option<[f32; 2]>,
     ) {
         self.mouse.remap(&map);
+        self.soft.remap(&map);
         self.scroll.remap(&map);
         if let Some(g) = &mut self.gesture {
             let last = match g.source {

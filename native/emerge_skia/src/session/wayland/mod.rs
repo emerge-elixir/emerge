@@ -255,8 +255,6 @@ pub(super) fn run(
             .map_err(|_| "Wayland startup cancelled")?;
         while !owner.lifecycle.stop.load(Ordering::Acquire) {
             let wait = app.present(&conn, &qh)?;
-            app.sync_text();
-            app.check_paste();
             let until_report = app
                 .display
                 .report_due(owner)
@@ -264,6 +262,9 @@ pub(super) fn run(
                 .chain(app.display.input_deadline(owner, &mut app.env))
                 .min()
                 .map(|at| at.saturating_duration_since(Instant::now()));
+            app.sync_text();
+            app.check_paste();
+            app.clipboard_request();
             events
                 .dispatch(wait.into_iter().chain(until_report).min(), &mut app)
                 .map_err(err)?;

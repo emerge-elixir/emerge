@@ -45,7 +45,8 @@ type SliderStop = (usize, Arc<slider::Endpoint>, [f64; 2]);
 #[derive(Default)]
 struct Order {
     stops: Vec<Stop>,
-    bound: Vec<(usize, Arc<key_bindings::Index>)>,
+    bound: HashMap<Attachment, Arc<key_bindings::Index>>,
+    has_soft: bool,
     editors: Vec<(usize, Arc<editor::Endpoint>)>,
     sliders: Vec<SliderStop>,
     hover: HashMap<Attachment, HoverLink>,
@@ -113,15 +114,17 @@ impl Navigation {
         })
     }
     pub fn bindings(&self, key: Attachment) -> key_bindings::Bindings<'_> {
-        if self.order.bound.is_empty() {
-            return Default::default();
-        }
         self.order
-            .by_key
+            .bound
             .get(&key)
-            .and_then(|i| self.order.bound.binary_search_by_key(i, |v| v.0).ok())
-            .map(|i| key_bindings::Bindings::from_index(&self.order.bound[i].1))
+            .map(|i| key_bindings::Bindings::from_index(i))
             .unwrap_or_default()
+    }
+    pub fn has_virtual_keys(&self) -> bool {
+        self.order.has_soft
+    }
+    pub fn virtual_key(&self, key: Attachment) -> Option<&key_bindings::VirtualKey<Box<str>>> {
+        self.order.bound.get(&key)?.soft.as_ref()
     }
     pub fn slider(&self, key: Attachment) -> Option<(&Arc<slider::Endpoint>, [f64; 2])> {
         let idx = self.order.by_key.get(&key)?;
@@ -210,16 +213,17 @@ impl Order {
             return;
         }
         let key = Attachment(k, m.attachment);
+        if a.actions.has(Actions::KEYS | Actions::VIRTUAL)
+            && let Some(index) = e
+                .attrs
+                .version
+                .as_ref()
+                .and_then(|v| v.get(k)?.block.bindings.as_ref())
+        {
+            self.has_soft |= index.soft.is_some();
+            self.bound.insert(key, index.clone());
+        }
         if a.actions.focusable() && f.width > 0. && f.height > 0. {
-            if a.actions.has(Actions::KEYS)
-                && let Some(index) = e
-                    .attrs
-                    .version
-                    .as_ref()
-                    .and_then(|v| v.get(k)?.block.bindings.as_ref())
-            {
-                self.bound.push((self.stops.len(), index.clone()));
-            }
             if m.shape.editor()
                 && let Some(field) = e.editors.get(&k)
             {
@@ -297,7 +301,9 @@ impl buffers::Packed<6> for Order {
             .try_reserve(hover.saturating_sub(self.hover.len()))
             .map_err(pool::capacity_error)?;
         pool::reserve(&mut self.sliders, sliders)?;
-        pool::reserve(&mut self.bound, bound)?;
+        self.bound
+            .try_reserve(bound.saturating_sub(self.bound.len()))
+            .map_err(pool::capacity_error)?;
         pool::reserve(&mut self.editors, editors)?;
         pool::reserve(&mut self.stops, stops)?;
         pool::reserve(&mut self.ports, ports)?;
@@ -313,6 +319,7 @@ impl buffers::Packed<6> for Order {
         self.sliders.clear();
         self.editors.clear();
         self.bound.clear();
+        self.has_soft = false;
         self.hover.clear();
         self.by_key.clear();
         self.ports.clear();
@@ -388,7 +395,8 @@ pub(in crate::tree) fn slider_credit(n: usize, readers: usize) -> u128 {
         + base_price::hash::<true, Key, slider::Mounted>(n as u128)
 }
 pub(in crate::tree) fn bound_stop_credit(n: usize, readers: usize) -> u128 {
-    (readers + 1) as u128 * base_price::array::<true, (usize, Arc<key_bindings::Index>)>(n as u128)
+    (readers + 1) as u128
+        * base_price::hash::<true, Attachment, Arc<key_bindings::Index>>(n as u128)
 }
 impl Output {
     fn navigation_bank(&mut self) -> &mut Bank {

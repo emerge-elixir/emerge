@@ -15,14 +15,79 @@ pub(crate) enum Phase {
     Up,
     Press,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Hold {
+    None,
+    Repeat,
+    Event,
+}
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct VirtualKey<T> {
+    pub key: Option<CanonicalKey>,
+    pub mods: u8,
+    pub text: Option<T>,
+    pub hold: Hold,
+    pub hold_ms: u32,
+    pub repeat_ms: u32,
+}
+fn read_soft<'a, T>(
+    r: &mut Reader<'a>,
+    text: impl FnOnce(&'a str) -> T,
+) -> Result<VirtualKey<T>, String> {
+    let tag = r.byte()?;
+    let hold = match r.byte()? {
+        0 => Hold::None,
+        1 => Hold::Repeat,
+        2 => Hold::Event,
+        _ => return Err("invalid virtual key hold".into()),
+    };
+    let hold_ms = r.long()? as u32;
+    let repeat_ms = r.long()? as u32;
+    if tag > 2 || repeat_ms == 0 {
+        return Err("invalid virtual key tap or repeat interval".into());
+    }
+    let text = if tag != 1 {
+        Some(text(r.string()?))
+    } else {
+        None
+    };
+    let (key, mods) = if tag != 0 {
+        (
+            Some(CanonicalKey::from_atom_name(r.string()?).ok_or("invalid virtual key name")?),
+            r.byte()?,
+        )
+    } else {
+        (None, 0)
+    };
+    if mods > 15 || !r.0.is_empty() {
+        return Err("invalid virtual key modifiers or trailing bytes".into());
+    }
+    Ok(VirtualKey {
+        key,
+        mods,
+        text,
+        hold,
+        hold_ms,
+        repeat_ms,
+    })
+}
 const PHASES: [Phase; 3] = [Phase::Down, Phase::Up, Phase::Press];
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Offsets {
+    soft: (u32, u32),
     at: [u32; 3],
     count: u32,
     bytes: u32,
 }
 impl Offsets {
+    pub fn soft(&mut self, raw: &[u8], payload: &[u8]) -> Result<(), String> {
+        if self.soft.0 != 0 {
+            return Err("duplicate virtual key".into());
+        }
+        read_soft(&mut Reader(payload), |s| s)?;
+        self.soft = (wire::range(raw, payload).start as u32, payload.len() as u32);
+        Ok(())
+    }
     pub fn decode(&mut self, tag: u8, raw: &[u8], payload: &[u8]) -> Result<(), String> {
         let at = &mut self.at[(tag - 68) as usize];
         if *at != 0 {
@@ -49,17 +114,19 @@ impl Offsets {
         &raw[at..at + n]
     }
     pub fn credit(self) -> usize {
-        if self.count == 0 {
+        if self.count == 0 && self.soft.0 == 0 {
             0
         } else {
             size_of::<Index>()
                 + 3 * 64
                 + self.count as usize * size_of::<Entry>()
                 + self.bytes as usize
+                + self.soft.1 as usize
+                + usize::from(self.soft.0 != 0) * 64
         }
     }
     pub fn compile(self, raw: &[u8], backing: &mut storage::Grant) -> Option<Arc<Index>> {
-        if self.count == 0 {
+        if self.count == 0 && self.soft.0 == 0 {
             return None;
         }
         let grant = backing.split(self.credit());
@@ -93,6 +160,14 @@ impl Offsets {
             e.start = at as u32;
         }
         Some(Arc::new(Index {
+            soft: (self.soft.0 != 0).then(|| {
+                let (at, len) = self.soft;
+                read_soft(
+                    &mut Reader(&raw[at as usize..(at + len) as usize]),
+                    Box::<str>::from,
+                )
+                .expect("validated virtual key")
+            }),
             entries,
             routes,
             grant,
@@ -101,13 +176,14 @@ impl Offsets {
 }
 #[derive(Debug)]
 pub(super) struct Index {
+    pub soft: Option<VirtualKey<Box<str>>>,
     entries: Vec<Entry>,
     routes: String,
     pub grant: storage::Grant,
 }
 impl PartialEq for Index {
     fn eq(&self, other: &Self) -> bool {
-        self.entries == other.entries && self.routes == other.routes
+        self.entries == other.entries && self.routes == other.routes && self.soft == other.soft
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

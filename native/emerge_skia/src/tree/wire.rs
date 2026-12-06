@@ -370,6 +370,10 @@ fn decode_funded(
                 scroll::Policy::default().read(&mut r, &mut 0)?;
                 a.scroll_policy = decoration::Bytes::of(raw, &start[..start.len() - r.0.len()]);
             }
+            75 => {
+                key_lists.soft(raw, r.block()?)?;
+                a.actions.set(75, true);
+            }
             tag @ 68..=70 => {
                 key_lists.decode(tag, raw, r.block()?)?;
                 a.actions.set(tag, true);
@@ -438,6 +442,14 @@ fn decode_funded(
         )
     {
         return Err("scrollbars require a block container".into());
+    }
+    if a.actions.has(interaction::Actions::VIRTUAL)
+        && (a
+            .actions
+            .has(interaction::Actions::CLICK | interaction::Actions::PRESS)
+            || a.actions.drag())
+    {
+        return Err("virtual key conflicts with click, press or drag".into());
     }
     if a.actions.drag() && a.actions.has_competitor() {
         return Err("on_drag conflicts with activation or swipe".into());

@@ -608,3 +608,17 @@ fn key_list(tag: u8, bindings: &[(&str, &str, u8, u8)]) -> Bytes {
         .chain(payload)
         .collect()
 }
+
+fn soft_text(text: &str) -> Bytes {
+    let payload: Bytes = [0, 0]
+        .into_iter()
+        .chain(350u32.to_be_bytes())
+        .chain(40u32.to_be_bytes())
+        .chain((text.len() as u16).to_be_bytes())
+        .chain(text.bytes())
+        .collect();
+    [75].into_iter()
+        .chain((payload.len() as u32).to_be_bytes())
+        .chain(payload)
+        .collect()
+}

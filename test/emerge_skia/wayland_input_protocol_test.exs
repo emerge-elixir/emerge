@@ -17,6 +17,33 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
          }}
       end
 
+      def render(%{kind: :soft}) do
+        row([width(fill()), height(fill())], [
+          Input.multiline(
+            [
+              width(px(48)),
+              height(fill()),
+              focus_on_mount(),
+              Event.on_focus(:focused),
+              Event.on_change(:edit)
+            ],
+            ""
+          ),
+          el(
+            [
+              width(px(48)),
+              height(fill()),
+              Event.virtual_key(
+                tap: {:text_and_key, "a", :a, []},
+                hold: {:event, {self(), :held}},
+                hold_ms: 500
+              )
+            ],
+            none()
+          )
+        ])
+      end
+
       def render(%{kind: :styles}) do
         row([width(fill()), height(fill())], [
           Input.button(
@@ -153,6 +180,25 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
           cmd(p, "done")
           await_context(p, text, deadline)
       end
+    end
+
+    test "wl_pointer and wl_touch type into the focused editor without focusing the virtual key" do
+      {p, _, _} = start("slider", :soft)
+      for device <- ["POINTER", "TOUCH", "FRAME"], do: reported(p, device)
+      cmd(p, "mouse_enter 75")
+      cmd(p, "button 1")
+      cmd(p, "button 0")
+      assert_receive {:routed, {:edit, "a"}}, 2000
+      cmd(p, "touch_down 75")
+      cmd(p, "touch_up")
+      assert_receive {:routed, {:edit, "aa"}}, 2000
+      cmd(p, "touch_down 75")
+      assert_receive {:routed, :held}, 2000
+      cmd(p, "touch_up")
+      cmd(p, "key 14 0")
+      assert_receive {:routed, {:edit, "a"}}, 2000
+      refute_received {:routed, _}
+      stop(p)
     end
 
     test "Wayland press, outside release and hover transform install without mouse listeners" do

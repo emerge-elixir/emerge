@@ -371,6 +371,9 @@ impl InputHandler {
             InputEvent::Focused { .. } => INPUT_MASK_FOCUS,
         };
 
+        self.accepts_mask(event_mask)
+    }
+    pub(crate) fn accepts_mask(&self, event_mask: u32) -> bool {
         self.mask & event_mask != 0
     }
 }

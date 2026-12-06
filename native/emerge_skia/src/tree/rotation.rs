@@ -40,7 +40,8 @@ impl Subtree {
     pub fn with_layout(mut self, shape: Shape, a: &Attrs) -> Result<Self, String> {
         self.hit.owner(shape, a);
         self.draw.owner(shape, a);
-        self.stops.set_own(a.actions.focusable());
+        self.stops
+            .set_own(a.actions.focusable() || a.actions.has(interaction::Actions::VIRTUAL));
         self.group_runs = self.child_group_runs + if a.priced_group() { self.escapes } else { 0 };
         let kids = self.children;
         let b = a.sizing;

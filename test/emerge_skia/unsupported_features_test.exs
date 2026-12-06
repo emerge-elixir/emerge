@@ -207,7 +207,7 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     end
   end
 
-  test "animation change keeps its target width; virtual key and letter spacing are removed without swallowing adjacent events" do
+  test "animation change keeps its target width; letter spacing is removed without swallowing virtual keys or adjacent events" do
     r = start(config(:warn_and_skip))
 
     child =
@@ -222,10 +222,10 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
       )
 
     {_, assigned} = EmergeSkia.upload_tree(r, child)
-    assert %{width: {:px, 7}, on_focus: _} = assigned.attrs
+    assert %{width: {:px, 7}, on_focus: _, virtual_key: _} = assigned.attrs
 
     refute Enum.any?(
-             [:animate_change, :font_letter_spacing, :virtual_key],
+             [:animate_change, :font_letter_spacing],
              &Map.has_key?(assigned.attrs, &1)
            )
 

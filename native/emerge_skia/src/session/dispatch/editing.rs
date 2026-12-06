@@ -128,6 +128,30 @@ impl Dispatcher {
             cx.owner.actor.notify();
         }
     }
+    pub(super) fn commit_text(
+        &self,
+        s: &Scene,
+        text: &str,
+        mods: u8,
+        cx: &Context,
+    ) -> Result<(), &'static str> {
+        if mods & (input::MOD_CTRL | input::MOD_META) == 0
+            && let Some(n) = &s.navigation
+            && let Some(k) = self.focus
+            && let Some((stop, field)) = n.get(k).zip(n.editor(k))
+            && cx.owner.editors.append(
+                k,
+                field,
+                text,
+                Instant::now(),
+                cx.pid.is_some() && stop.actions.has(Actions::CHANGE),
+                |v| cx.payload(stop.id, change(), v),
+            )?
+        {
+            cx.owner.actor.notify();
+        }
+        Ok(())
+    }
     pub(super) fn edit_command(
         &mut self,
         s: &Scene,
