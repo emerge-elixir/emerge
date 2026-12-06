@@ -2711,58 +2711,65 @@ fn five_readers_pin_the_selected_style_not_the_next_pointer_or_document() {
 fn a_warm_composed_transform_pulse_through_seal_needs_no_heap() {
     use std::time::{Duration, Instant};
     heap_test(|c| {
-        let values = |x, y, alpha| {
-            block(&[
-                number(31, x),
-                number(32, y),
-                number(35, alpha),
-                number(33, x),
-            ])
-        };
-        let spec = super::motion::keyframes(
-            &[values(0., 0., 1.), values(40., 12., 0.25)],
-            100.,
-            "linear",
-            &[1],
-        );
-        let wire = upload(&[
-            node(1, 1, block(&[px(1, 150.), px(2, 80.)]), &[2, 3]),
-            node(
-                2,
-                4,
-                block(&[
-                    px(1, 40.),
-                    px(2, 20.),
-                    color([255, 0, 0]),
-                    vec![40, 1],
-                    spec,
-                ]),
-                &[],
-            ),
-            node(
-                3,
-                4,
-                block(&[px(1, 20.), px(2, 20.), color([0, 0, 255])]),
-                &[],
-            ),
-        ]);
-        let start = Instant::now();
-        let mut t = Tree::for_session(0);
-        Publisher::new(0)
-            .apply(&wire, 1.)
-            .unwrap()
-            .install_at(&mut t, start);
-        let pulse = |t: &mut Tree, ms| {
-            assert!(t.sample_motion(start + Duration::from_millis(ms)));
-            t.refresh(150., 80., 1.).unwrap();
-            (t.seal().unwrap(), t.motion_endpoints())
-        };
-        let (first, _) = pulse(&mut t, 10);
-        drop(pulse(&mut t, 20));
-        for ms in [30, 40, 50, 60] {
-            let (next, _) = c.zero("warm composed sample through seal", || pulse(&mut t, ms));
-            drop(next);
+        for resize in [false, true] {
+            let values = |x, y, alpha| {
+                let mut fields = vec![
+                    number(31, x),
+                    number(32, y),
+                    number(35, alpha),
+                    number(33, x),
+                ];
+                if resize {
+                    fields.push(px(1, 40. + x));
+                    fields.push(px(2, 20. + y));
+                }
+                block(&fields)
+            };
+            let spec = super::motion::keyframes(
+                &[values(0., 0., 1.), values(40., 12., 0.25)],
+                100.,
+                "linear",
+                &[1],
+            );
+            let wire = upload(&[
+                node(1, 1, block(&[px(1, 150.), px(2, 80.)]), &[2, 3]),
+                node(
+                    2,
+                    4,
+                    block(&[
+                        px(1, 40.),
+                        px(2, 20.),
+                        color([255, 0, 0]),
+                        vec![40, 1],
+                        spec,
+                    ]),
+                    &[],
+                ),
+                node(
+                    3,
+                    4,
+                    block(&[px(1, 20.), px(2, 20.), color([0, 0, 255])]),
+                    &[],
+                ),
+            ]);
+            let start = Instant::now();
+            let mut t = Tree::for_session(0);
+            Publisher::new(0)
+                .apply(&wire, 1.)
+                .unwrap()
+                .install_at(&mut t, start);
+            let pulse = |t: &mut Tree, ms| {
+                assert!(t.sample_motion(start + Duration::from_millis(ms)));
+                t.refresh(150., 80., 1.).unwrap();
+                (t.seal().unwrap(), t.motion_endpoints())
+            };
+            let (first, _) = pulse(&mut t, 10);
+            drop(pulse(&mut t, 20));
+            for ms in [30, 40, 50, 60] {
+                let (next, _) = c.zero("warm composed sample through seal", || pulse(&mut t, ms));
+                drop(next);
+            }
+            drop(first);
         }
-        drop(first);
     });
 }

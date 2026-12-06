@@ -27,8 +27,12 @@ on an `el` with no interaction-style overrides of its own. Each keyframe may
 combine `Transform.move_x/1`, `move_y/1`, `rotate/1`, `scale/1` and `alpha/1`
 from `Emerge.UI.Transform`. These change paint without moving sibling slots.
 Use `Emerge.UI.rotate/1` instead of `Transform.rotate/1` to also change the
-space occupied in layout; this requires pixel width and height. All keyframes
-must set the same fields. Other animation declarations are still unsupported: in
+space occupied in layout; this requires pixel width and height, set on the
+owner or in the keyframes. On an `el` that isn't itself a scrollport, keyframes
+can also set `width(px(...))` and `height(px(...))`. These resize the box and
+reflow its siblings; they don't stretch the painted image. All keyframes must
+set the same fields. `fill()` and `content()` aren't supported as keyframe
+endpoints yet. Other animation declarations are still unsupported: in
 `:warn_and_skip` they are left off their owner; other attributes and callbacks
 still work. Both policies keep font families and letter/word spacing,
 including inside interaction styles. An unsupported element such as video is

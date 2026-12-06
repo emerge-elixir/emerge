@@ -1,0 +1,311 @@
+use super::*;
+
+fn pixel_spec(axis: u8, endpoints: &[f64]) -> Bytes {
+    keyframes(
+        &endpoints
+            .iter()
+            .map(|&v| block(&[px(axis, v)]))
+            .collect::<Vec<_>>(),
+        1000.,
+        "linear",
+        &[0],
+    )
+}
+
+// 600x60 row (or transposed column), clickable red owner, invisible 80x20 child,
+// blue fill peer. Derive expected colors/targets from the requested size, not layout.
+fn strip(axis: u8, field: Bytes) -> Bytes {
+    let cross = 3 - axis;
+    upload(&[
+        node(
+            1,
+            if axis == 1 { 1 } else { 3 },
+            block(&[px(axis, 600.), px(cross, 60.)]),
+            &[2, 3],
+        ),
+        node(
+            2,
+            4,
+            block(&[field, vec![cross, 0], color([255, 0, 0]), vec![40, 1]]),
+            &[4],
+        ),
+        node(
+            3,
+            4,
+            block(&[vec![1, 0], vec![2, 0], color([0, 0, 255]), vec![40, 1]]),
+            &[],
+        ),
+        node(4, 4, block(&[px(axis, 80.), px(cross, 20.)]), &[]),
+    ])
+}
+
+#[test]
+fn pixel_dimensions_charge_the_row_or_column_like_an_ordinary_edit() {
+    let start = Instant::now();
+    for axis in [1, 2] {
+        for scale in [0.5, 1., 2.] {
+            for (from, to) in [(40., 40.), (40., 80.), (80., 40.)] {
+                let at = |us| start + Duration::from_micros(us);
+                let xy = |p, c| if axis == 1 { (p, c) } else { (c, p) };
+                let primary = (600. * scale) as usize;
+                let cross = (60. * scale) as usize;
+                let (w, h) = xy(primary, cross);
+                let wire = strip(axis, pixel_spec(axis, &[from, to]));
+                let mut t = Tree::for_session(0);
+                let mut p = Publisher::new(0);
+                p.apply(&wire, scale).unwrap().install_at(&mut t, start);
+                let mut pinned = None;
+                for us in [0, 250_000, 500_000, 750_000, 1_000_000] {
+                    t.sample_motion(at(us));
+                    t.refresh(w as f32, h as f32, scale).unwrap();
+                    let s = t.seal().unwrap();
+                    let logical = from + (to - from) * us as f64 / 1e6;
+                    let extent = (logical * f64::from(scale)) as usize;
+                    let pixels = s.rasterize().unwrap();
+                    let mut fresh = Tree::default();
+                    fresh
+                        .upload_scaled(&strip(axis, px(axis, logical)), scale)
+                        .unwrap();
+                    fresh.refresh(w as f32, h as f32, scale).unwrap();
+                    assert!(pixels == fresh.seal().unwrap().rasterize().unwrap());
+                    for n in 0..primary {
+                        let (x, y) = xy(n, cross / 2);
+                        let i = (y * w + x) * 4;
+                        assert_eq!(
+                            &pixels[i..i + 4],
+                            if n < extent {
+                                &[255, 0, 0, 255]
+                            } else {
+                                &[0, 0, 255, 255]
+                            }
+                        );
+                    }
+                    for (n, id) in [(extent / 2, 2), ((extent + primary) / 2, 3)] {
+                        let (x, y) = xy(n, cross / 2);
+                        assert_eq!(
+                            s.hits.target_at(s.viewport, x as f32, y as f32).unwrap().1,
+                            id
+                        );
+                    }
+                    if us == 0 {
+                        pinned = Some((s, pixels));
+                    }
+                    t.motion_endpoints().observe(at(us));
+                    assert_eq!(t.motion_active(), us < 1_000_000);
+                }
+                let (first, pixels) = pinned.unwrap();
+                assert!(pixels == first.rasterize().unwrap());
+            }
+        }
+    }
+}
+
+#[test]
+fn pixel_fields_interleave_with_transform_fields_and_keep_the_clock_on_reorder() {
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    // The base has no pixel axes. Both animated axes *are* fixed at every
+    // sample, so a layout turn can compose with them in the same row.
+    let fields = |u| {
+        [
+            px(1, 20. + 20. * u),
+            number(79, 15. + 30. * u),
+            number(31, 8. * u),
+            px(2, 30. - 20. * u),
+        ]
+    };
+    let animated = |order| {
+        let frames = [0., 1.].map(|u| {
+            let mut f = fields(u);
+            if order == (u == 0.) {
+                f.reverse();
+            }
+            block(&f)
+        });
+        block(&[
+            vec![1, 0],
+            vec![2, 1],
+            color([255, 0, 0]),
+            vec![40, 1],
+            keyframes(&frames, 100., "linear", &[0]),
+        ])
+    };
+    let doc = |raw| {
+        upload(&[
+            node(1, 1, block(&[]), &[2, 3]),
+            node(2, 4, raw, &[]),
+            node(
+                3,
+                4,
+                block(&[px(1, 12.), px(2, 10.), color([0, 0, 255]), vec![40, 1]]),
+                &[],
+            ),
+        ])
+    };
+    let mut t = Tree::for_session(0);
+    let mut p = Publisher::new(0);
+    p.apply(&doc(animated(false)), 2.)
+        .unwrap()
+        .install_at(&mut t, start);
+    for ms in [0, 25, 50, 100] {
+        if ms == 50 {
+            p.apply(&set(2, 4, animated(true)), 2.)
+                .unwrap()
+                .install_at(&mut t, at(ms));
+        }
+        let u = ms as f64 / 100.;
+        t.sample_motion(at(ms));
+        t.refresh(220., 120., 2.).unwrap();
+        let live = t.seal().unwrap();
+        let attrs = block(&[&fields(u)[..], &[color([255, 0, 0]), vec![40, 1]]].concat());
+        let mut control = Tree::default();
+        control.upload_scaled(&doc(attrs), 2.).unwrap();
+        control.refresh(220., 120., 2.).unwrap();
+        let s = control.seal().unwrap();
+        assert!(live.rasterize().unwrap() == s.rasterize().unwrap());
+        for x in (0..145).step_by(4) {
+            for y in (0..100).step_by(4) {
+                let hit = |s: &paint::Scene| {
+                    s.hits
+                        .target_at(s.viewport, x as f32, y as f32)
+                        .map(|(_, id, x, y)| (id, x, y))
+                };
+                assert_eq!(hit(&live), hit(&s));
+            }
+        }
+    }
+    let plain = block(&[vec![1, 0], vec![2, 1], color([255, 0, 0]), vec![40, 1]]);
+    p.apply(&set(2, 4, plain.clone()), 2.)
+        .unwrap()
+        .install(&mut t);
+    t.refresh(220., 120., 2.).unwrap();
+    let mut cold = Tree::default();
+    cold.upload_scaled(&doc(plain), 2.).unwrap();
+    cold.refresh(220., 120., 2.).unwrap();
+    assert!(t.seal().unwrap().rasterize().unwrap() == cold.seal().unwrap().rasterize().unwrap());
+}
+
+#[test]
+fn a_growing_child_reflows_a_wrapped_row_and_an_overflowing_axis_keeps_its_installed_range() {
+    let doc = |field| {
+        upload(&[
+            node(1, 3, block(&[px(1, 100.), px(2, 30.), vec![7, 1]]), &[2, 5]),
+            node(2, 2, block(&[vec![1, 0], vec![2, 1]]), &[3, 4]),
+            node(3, 4, block(&[field, px(2, 16.), color([255, 0, 0])]), &[]),
+            node(
+                4,
+                4,
+                block(&[px(1, 50.), px(2, 16.), color([0, 255, 0]), vec![40, 1]]),
+                &[],
+            ),
+            node(
+                5,
+                4,
+                block(&[px(1, 100.), px(2, 10.), color([0, 0, 255]), vec![40, 1]]),
+                &[],
+            ),
+        ])
+    };
+    let start = Instant::now();
+    let mut t = Tree::for_session(0);
+    Publisher::new(0)
+        .apply(&doc(pixel_spec(1, &[30., 70., 30.])), 1.)
+        .unwrap()
+        .install_at(&mut t, start);
+    let mut pins = Vec::new();
+    for (ms, width, range) in [
+        (0, 30., 0.),
+        (250, 50., 0.),
+        (500, 70., 12.),
+        (750, 50., 0.),
+        (1000, 30., 0.),
+    ] {
+        t.sample_motion(start + Duration::from_millis(ms));
+        t.refresh(100., 30., 1.).unwrap();
+        let s = t.seal().unwrap();
+        let mut cold = Tree::default();
+        cold.upload(&doc(px(1, width))).unwrap();
+        cold.refresh(100., 30., 1.).unwrap();
+        let fresh = cold.seal().unwrap();
+        assert!(s.rasterize().unwrap() == fresh.rasterize().unwrap());
+        pins.push((s, range));
+    }
+    for (s, range) in pins {
+        assert_eq!(
+            s.hits.keyboard_ports().next().map(|p| p.view.range[1]),
+            (range > 0.).then_some(range)
+        );
+        assert_eq!(
+            s.hits.target_at(s.viewport, 4., 19.).unwrap().1,
+            if range > 0. { 4 } else { 5 }
+        );
+    }
+}
+
+#[test]
+fn malformed_or_unfunded_pixel_rows_never_replace_the_accepted_run() {
+    use super::super::attribute_table::{record, table};
+    let good = pixel_spec(1, &[40., 80.]);
+    let start = Instant::now();
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    p.apply(&strip(1, good.clone()), 4.)
+        .unwrap()
+        .install_at(&mut t, start);
+    let mut d = Tree::default();
+    d.upload_scaled(&strip(1, good), 4.).unwrap();
+    d.refresh(800., 240., 4.).unwrap();
+    let saved = d.encode();
+    let policy =
+        |fields: &[Bytes]| keyframes(&[block(&[px(1, 10.)]), block(fields)], 100., "linear", &[0]);
+    for attrs in [
+        block(&[policy(&[vec![1, 0]])]),
+        block(&[policy(&[vec![1, 1]])]),
+        block(&[policy(&[px(1, -1.)])]),
+        block(&[policy(&[px(1, f64::NAN)])]),
+        block(&[policy(&[px(1, 1e38)])]),
+        block(&[policy(&[px(1, 4.), px(1, 5.)])]),
+        block(&[policy(&[px(2, 10.)])]),
+        block(&[policy(&[px(1, 15.)]), vec![8, 1]]),
+        block(&[policy(&[px(1, 8e37)]), px(2, 8e37), number(79, 45.)]),
+    ] {
+        for wire in [
+            set(2, 4, attrs.clone()),
+            table(2, 2, &[(4, attrs.clone())], &[record(2, 0, 4, &[4])]),
+            upload(&[node(1, 4, attrs.clone(), &[])]),
+            table(0, 1, &[(4, attrs)], &[record(1, 0, 4, &[])]),
+        ] {
+            assert!(p.apply(&wire, 4.).is_err());
+            assert!(d.patch(&wire).is_err());
+            assert_eq!(d.encode(), saved);
+        }
+    }
+    t.sample_motion(start + Duration::from_millis(500));
+    t.refresh(800., 240., 4.).unwrap();
+    assert_eq!(t.layers.frames[t.elements.ids[&2]].width, 240.);
+}
+
+#[test]
+fn a_larger_display_rechecks_even_the_unsampled_pixel_endpoint() {
+    let doc = strip(1, pixel_spec(1, &[40., 1e38]));
+    let mut t = Tree::for_session(0);
+    Publisher::new(0).apply(&doc, 1.).unwrap().install(&mut t);
+    t.refresh(600., 60., 1.).unwrap();
+    let old = t.seal().unwrap();
+    let hit = |s: &paint::Scene| {
+        s.hits
+            .target_at(s.viewport, 42., 20.)
+            .map(|(_, id, x, y)| (id, x, y))
+    };
+    assert_eq!(hit(&old), Some((3, 2., 20.)));
+    assert!(
+        t.refresh(600., 60., 4.)
+            .unwrap_err()
+            .contains("scaled length")
+    );
+    assert_eq!(hit(&old), Some((3, 2., 20.)));
+    t.refresh(600., 60., 1.).unwrap();
+    let next = t.seal().unwrap();
+    assert_eq!(hit(&next), hit(&old));
+    assert!(next.rasterize().unwrap() == old.rasterize().unwrap());
+}

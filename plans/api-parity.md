@@ -74,7 +74,7 @@ The [reference comparisons](image-sizing-and-codecs.md#red-controls-before-imple
 
 - **Text inputs (`Input.text/2`, `Input.multiline/2`):** Verify candidate placement, typing and cut/paste on a **physical** Wayland seat with a real IME. Socket protocol and headless tests do not establish this.
 - **Video (`video/2`):** Size and fit a named video target and paint its latest frame. Sending headless frames *out* does not implement video input.
-- **Animation (`Animation`), partial:** [Regular motion](checkpoints/animation/transforms.md) on `el` samples movement, paint scale, rotation and alpha together. Layout rotation requires fixed axes; paint transforms do not. Remaining: other `animate` fields and combinations, interaction overrides on the animated owner, enter, exit and `change` policies. Animated lengths need reflow. Hit tests must follow moving elements, and frames must be paced until the animation reaches its endpoint and becomes idle.
+- **Animation (`Animation`), partial:** [Regular motion](checkpoints/animation/transforms.md) on `el` samples movement, paint scale, rotation and alpha together. [Pixel width and height](checkpoints/animation/pixels.md) reflow through the ordinary layout passes on non-scrollport owners. Layout rotation requires fixed axes; paint transforms do not. Remaining: other `animate` fields and combinations, interaction overrides on the animated owner, enter, exit and `change` policies. Symbolic length transitions still need resolved parent allocations. Hit tests must follow moving elements, and frames must be paced until the animation reaches its endpoint and becomes idle.
 
 ## Viewports, configuration and renderer services
 

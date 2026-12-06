@@ -234,6 +234,7 @@ defmodule EmergeSkia.Compatibility do
 
   defp regular_scope do
     cond do
+      Native.regular_pixel_sizes?() -> :pixels
       Native.regular_transforms?() -> :transforms
       Native.regular_turns?() -> :turns
       true -> :none
@@ -241,20 +242,23 @@ defmodule EmergeSkia.Compatibility do
   end
 
   # Normalization already requires identical key sets across keyframes.
-  defp regular?(:el, attrs, %{keyframes: [first | _]}, scope) do
-    fixed? = match?(%{width: {:px, _}, height: {:px, _}}, attrs)
+  defp regular?(:el, attrs, %{keyframes: [first | _] = rows}, scope) do
+    fields = Map.keys(first)
+    sizes = Enum.filter(fields, &(&1 in [:width, :height]))
+    fixed? = fn axis -> axis in sizes or match?({:px, _}, Map.get(attrs, axis)) end
 
     supported? =
       case scope do
         :turns ->
-          fixed? and Map.keys(first) in [[:rotate], [:layout_rotate]]
+          fixed?.(:width) and fixed?.(:height) and fields in [[:rotate], [:layout_rotate]]
 
-        :transforms ->
-          (fixed? or not Map.has_key?(first, :layout_rotate)) and
+        mode when mode in [:transforms, :pixels] ->
+          (not Map.has_key?(first, :layout_rotate) or (fixed?.(:width) and fixed?.(:height))) and
             Enum.all?(
-              Map.keys(first),
+              fields -- sizes,
               &(&1 in [:move_x, :move_y, :rotate, :layout_rotate, :scale, :alpha])
-            )
+            ) and
+            pixel_rows?(sizes, mode, attrs, rows)
       end
 
     supported? and
@@ -262,6 +266,15 @@ defmodule EmergeSkia.Compatibility do
   end
 
   defp regular?(_, _, _, _), do: false
+
+  defp pixel_rows?([], _, _, _), do: true
+
+  defp pixel_rows?(axes, :pixels, attrs, rows) do
+    attrs[:scrollbar_x] != true and attrs[:scrollbar_y] != true and
+      Enum.all?(rows, fn row -> Enum.all?(axes, &match?({:px, _}, row[&1])) end)
+  end
+
+  defp pixel_rows?(_, _, _, _), do: false
 
   defp project_paint(style, legacy_fonts?, legacy_spacing?) do
     Enum.reduce(style, {style, 0}, fn

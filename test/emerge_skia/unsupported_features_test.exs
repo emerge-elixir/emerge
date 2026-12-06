@@ -239,6 +239,32 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
            end) =~ "skipping unsupported"
   end
 
+  test "a regular pixel-size policy on a scrollport is rejected or skipped as a whole" do
+    motion =
+      Animation.animate(
+        [[width(px(5)), Transform.alpha(0)], [width(px(50)), Transform.alpha(1)]],
+        100,
+        :linear
+      )
+
+    attrs = [scrollbar_x(), width(px(18)), height(px(10)), Background.color(:red), motion]
+    tree = el(attrs, none())
+    strict = start(config(:reject))
+
+    assert_raise RuntimeError, ~r/animated pixel sizes on a scrollport/, fn ->
+      EmergeSkia.upload_tree(strict, tree)
+    end
+
+    permissive = start(config(:warn_and_skip))
+
+    assert capture_log(fn ->
+             {_, assigned} = EmergeSkia.upload_tree(permissive, tree)
+             assert %{scrollbar_x: true, width: {:px, 18}} = assigned.attrs
+             refute Map.has_key?(assigned.attrs, :animate)
+             assert binary_part(Headless.pixels(), 10 * 4, 4) == <<255, 0, 0, 255>>
+           end) =~ "skipping unsupported"
+  end
+
   test "animation change keeps its target width; supported spacing, virtual keys and adjacent events survive" do
     r = start(config(:warn_and_skip))
 

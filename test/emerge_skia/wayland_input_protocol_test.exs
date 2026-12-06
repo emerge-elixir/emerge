@@ -92,14 +92,19 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
         ])
       end
 
-      def render(%{kind: :rotor}) do
+      def render(%{kind: kind}) when kind in [:rotor, :size_motion] do
+        rows =
+          if kind == :rotor,
+            do: [[rotate(0)], [rotate(90)]],
+            else: [[width(px(40))], [width(px(16))]]
+
         row([width(fill()), height(fill())], [
           el(
             [
               width(px(40)),
               height(px(16)),
               Background.color(:red),
-              Animation.animate([[rotate(0)], [rotate(90)]], 300, :linear)
+              Animation.animate(rows, 300, :linear)
             ],
             none()
           ),
@@ -312,6 +317,18 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
       cmd(p, "mouse_enter 20")
       cmd(p, "button 1")
       assert_receive {:routed, {:marker, %{x: 4.0, y: 24.0}}}, 2000
+      cmd(p, "button 0")
+      stop(p)
+    end
+
+    test "wl_pointer lands on the moved sibling after a regular pixel resize" do
+      {p, _, r} = start("slider", :size_motion)
+      for device <- ["POINTER", "FRAME"], do: reported(p, device)
+      pixel(r, 16, <<0, 0, 255, 255>>)
+      cmd(p, "mouse_enter 20")
+      cmd(p, "button 1")
+      assert_receive {:routed, {:marker, %{x: x, y: 24.0}}}, 2000
+      assert_in_delta x, 4, 0.5
       cmd(p, "button 0")
       stop(p)
     end

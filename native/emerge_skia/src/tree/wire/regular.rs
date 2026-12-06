@@ -7,11 +7,12 @@ const LAYOUT_TURN: u8 = 79;
 const PAINT_TURN: u8 = 33;
 const ZOOM: u8 = 34;
 const ALPHA: u8 = 35;
-const FIELDS: usize = 6;
+const FIELDS: usize = 8;
 fn index(tag: u8) -> Result<usize> {
     match tag {
         31..=35 => Ok((tag - 31) as usize),
         LAYOUT_TURN => Ok(5),
+        1 | 2 => Ok(5 + tag as usize),
         _ => Err("unsupported animation keyframe field".into()),
     }
 }
@@ -35,6 +36,7 @@ enum Curve {
 pub(super) struct Reach {
     fields: u8,
     max_offset: f64,
+    pub(super) max_px: [f64; 2],
 }
 impl Reach {
     pub fn has(&self, tag: u8) -> bool {
@@ -62,7 +64,19 @@ impl Spec {
                     return Err("duplicate animation keyframe field".into());
                 }
                 fields |= bit;
-                let value = k.signed()?;
+                let value = if matches!(tag, 1 | 2) {
+                    if k.byte()? != 2 {
+                        return Err(
+                            "unsupported animation keyframe field: expected pixel length".into(),
+                        );
+                    }
+                    let px = k.number()?;
+                    let largest = &mut reach.max_px[(tag - 1) as usize];
+                    *largest = largest.max(px);
+                    px
+                } else {
+                    k.signed()?
+                };
                 match tag {
                     31 | 32 => reach.max_offset = reach.max_offset.max(value.abs()),
                     ZOOM if !(value as f32).is_finite() => {
@@ -161,11 +175,14 @@ impl Spec {
     }
     fn fields(self, raw: &[u8], i: usize) -> impl Iterator<Item = (u8, f64)> + '_ {
         let row = self.bytes.start as usize + 2 + i * self.stride;
-        raw[row + 6..row + self.stride]
-            .as_chunks::<9>()
-            .0
-            .iter()
-            .map(|p| (p[0], f64::from_be_bytes(p[1..].try_into().unwrap())))
+        let mut data = &raw[row + 6..row + self.stride];
+        std::iter::from_fn(move || {
+            let (&tag, rest) = data.split_first()?;
+            let skip = usize::from(matches!(tag, 1 | 2)); // validated pixel discriminator
+            let (bytes, tail) = rest[skip..].split_at(8);
+            data = tail;
+            Some((tag, f64::from_be_bytes(bytes.try_into().unwrap())))
+        })
     }
     pub fn apply(self, raw: &[u8], pos: f64, a: &mut Attrs) -> bool {
         let i = (pos as usize).min(usize::from(self.frames) - 2);
@@ -181,6 +198,7 @@ impl Spec {
         for (tag, x) in self.fields(raw, i) {
             start[index(tag).unwrap()] = x;
         }
+        let mut changed = false;
         let before = (a.offset, a.rotation, a.pose, a.opacity);
         for (tag, y) in self.fields(raw, i + 1) {
             let x = start[index(tag).unwrap()];
@@ -192,6 +210,18 @@ impl Spec {
                 x * (1. - u) + y * u
             };
             match tag {
+                1 | 2 => {
+                    let (axis, floor) = if tag == 1 {
+                        (&mut a.sizing.width, &mut a.line_floor)
+                    } else {
+                        (&mut a.sizing.height, &mut a.height_floor)
+                    };
+                    // A plain pixel length has no intrinsic fill floor, even
+                    // when the underlying declaration was a bounded fill.
+                    changed |= *axis != Length::Px(value) || floor.is_some();
+                    *axis = Length::Px(value);
+                    *floor = None;
+                }
                 31 | 32 => a.offset[(tag - 31) as usize] = value,
                 PAINT_TURN => a.pose.degrees = (value % 360.) as f32,
                 LAYOUT_TURN => (a.pose.degrees, a.rotation) = Rotation::degrees(value),
@@ -200,6 +230,6 @@ impl Spec {
                 _ => unreachable!(),
             }
         }
-        before != (a.offset, a.rotation, a.pose, a.opacity)
+        changed || before != (a.offset, a.rotation, a.pose, a.opacity)
     }
 }

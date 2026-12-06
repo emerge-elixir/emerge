@@ -30,7 +30,9 @@ defmodule WaylandRotation do
 
       first = [Transform.move_x(0), Transform.alpha(1)]
       last = [Transform.move_x(32), Transform.alpha(0.5)]
-      EmergeSkia.patch_tree(r, state, scene(Animation.animate([first, last], 1000, :linear)))
+
+      {state, _} =
+        EmergeSkia.patch_tree(r, state, scene(Animation.animate([first, last], 1000, :linear)))
 
       read = fn ->
         colors = strip()
@@ -52,6 +54,16 @@ defmodule WaylandRotation do
       IO.puts(
         "#{api}: moving left edge x=#{mx} with matching opacity and stationary sibling; endpoint x=32"
       )
+
+      EmergeSkia.patch_tree(
+        r,
+        state,
+        scene(Animation.animate([[width(px(80))], [width(px(32))]], 1000, :linear))
+      )
+
+      mid = await(&(&1 in 44..68))
+      await(&(&1 == 32))
+      IO.puts("#{api}: shrinking pixel width moved blue sibling through x=#{mid} to x=32")
     after
       EmergeSkia.stop(r)
     end

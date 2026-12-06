@@ -464,16 +464,22 @@ fn decode_funded(
     }
     if let Some((spec, reach)) = regular {
         if shape != Shape::El || states.any() {
-            return Err(
-                "regular transform animation requires an El without interaction overrides".into(),
-            );
+            return Err("regular animation requires an El without interaction overrides".into());
         }
+        let size_track = reach.has(1) || reach.has(2);
+        if size_track && a.scroll.port() {
+            return Err("animated pixel sizes on a scrollport are unsupported".into());
+        }
+        for (i, max) in reach.max_px.into_iter().enumerate() {
+            largest_px[i] = largest_px[i].max(max);
+            pixel_axes[i] |= reach.has((1 + i) as u8);
+        }
+        layout_angle |= reach.has(79);
         if reach.has(79) && pixel_axes != [true, true] {
             return Err("animated layout rotation requires fixed axes".into());
         }
-        if reach.has(79) {
+        if reach.has(79) || (layout_angle && size_track) {
             largest_px[0] = largest_px[0].hypot(largest_px[1]);
-            layout_angle = true;
         }
         paint_angle |= reach.has(33);
         paint_scale |= reach.has(34);

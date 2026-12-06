@@ -129,6 +129,15 @@ defmodule EmergeSkia.Native do
   end
 
   @doc false
+  def regular_pixel_sizes? do
+    regular_pixel_sizes_nif()
+  catch
+    :error, :nif_not_loaded -> false
+  end
+
+  defp regular_pixel_sizes_nif, do: :erlang.nif_error(:nif_not_loaded)
+
+  @doc false
   def regular_transforms? do
     regular_transforms_nif()
   catch

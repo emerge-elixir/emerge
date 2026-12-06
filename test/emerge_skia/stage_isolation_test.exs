@@ -59,6 +59,7 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
             :layout -> rotate(90)
             :paint -> Transform.rotate(90)
             :moving -> Animation.animate([[rotate(0)], [rotate(90)]], 180, :linear)
+            :resize -> Animation.animate([[width(px(40))], [width(px(16))]], 180, :linear)
           end
 
         row([width(px(64)), height(px(64)), Background.color(:white)], [
@@ -839,8 +840,16 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
 
     test "a ready animation cannot move the installed click route, even after a refused handoff",
          %{v: v, r: r} do
+      check_ready_card(v, r, :moving)
+    end
+
+    test "a refused pixel resize leaves clicks on the installed scene", %{v: v, r: r} do
+      check_ready_card(v, r, :resize)
+    end
+
+    defp check_ready_card(v, r, mode) do
       gate(r, :opportunity, true)
-      send(v, {:pose, {:card, :moving, :child}})
+      send(v, {:pose, {:card, mode, :child}})
       stage(:ready, 3)
       click(r, :a)
       gate(r, :claimed, true)
