@@ -286,7 +286,7 @@ impl Tree {
                 if s.inserted
                     || (s.shape.uses_glyphs()
                         && input.is_some_and(|(a, r)| {
-                            e.text(k).as_bytes() != &bytes[r.clone()][a.text.clone()]
+                            e.text(k).as_bytes() != a.text.get(&bytes[r.clone()])
                         }))
                 {
                     set_bound(l, &mut b.undo, m.index, old_glyphs, a.glyph_count, true);

@@ -172,6 +172,7 @@ impl Batch {
         tags: impl Iterator<Item = Slot>,
         b: Budget,
     ) -> Result<()> {
+        self.entries[i].shape.check_children(len - mounted)?;
         self.orders.ensure(
             self.orders.keys.len() + len,
             self.orders.tags.len() + mounted,
@@ -189,7 +190,6 @@ impl Batch {
         mounts: &[[u8; 9]],
         b: Budget,
     ) -> Result<()> {
-        self.entries[i].shape.check_children(count)?;
         for m in mounts {
             Slot::decode(m[0])?;
         }
@@ -576,7 +576,7 @@ impl Batch {
                 self.ancestors(e, parent, b)?;
             }
         }
-        self.check_layout_sites(e)?;
+        self.check_layout_sites(e, parent)?;
         // Claims are complete. Retire only actual absences, stopping at moved
         // subtrees even when an old owner was removed before its new owner.
         while let Some(k) = self.displaced.pop() {

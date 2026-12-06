@@ -1,0 +1,81 @@
+defmodule EmergeSkia.SliderGeometryTest do
+  use ExUnit.Case, async: true
+  use Emerge.UI
+  alias Emerge.TestSupport.Headless
+
+  defp sample(bytes, w, x, y), do: binary_part(bytes, 4 * (w * y + x), 4)
+
+  defp custom(value, attrs \\ []) do
+    track = el([height(px(6)), Background.color(:red)], none())
+    filled = el([height(px(4)), Background.color(:blue)], none())
+
+    thumb =
+      el(
+        [width(px(10)), height(px(12)), Background.color(:white), Event.on_click(:thumb)],
+        none()
+      )
+
+    Input.slider(
+      [
+        width(px(100)),
+        height(px(32)),
+        padding(5),
+        Slider.config(min: 10, max: 30, step: 5, track: track, filled_track: filled, thumb: thumb)
+        | attrs
+      ],
+      value
+    )
+  end
+
+  test "padded custom slots follow min-relative steps and their own click routes" do
+    {pid, r} = Headless.mount({100, 32}, fn -> custom(9) end)
+    pixels = Headless.pixels()
+    assert sample(pixels, 100, 6, 16) == <<255, 255, 255, 255>>
+    assert sample(pixels, 100, 55, 16) == <<255, 0, 0, 255>>
+
+    for {v, thumb_x} <- [{18, 45}, {100, 85}] do
+      send(pid, {:scene, fn -> custom(v) end})
+      pixels = Headless.pixels_matching(&(sample(&1, 100, thumb_x, 16) == <<255, 255, 255, 255>>))
+      assert sample(pixels, 100, 12, 16) == <<0, 0, 255, 255>>
+      assert sample(pixels, 100, 12, 13) == <<255, 0, 0, 255>>
+      assert sample(pixels, 100, 2, 16) == <<0, 0, 0, 0>>
+      for phase <- [:press, :release], do: Headless.button(r, phase, thumb_x + 2.0, 12.0)
+      assert_receive {:application, {:thumb, %{x: 2.0, y: 2.0}}}
+    end
+  end
+
+  test "default continuous thumb and both tracks rotate with their host" do
+    {pid, _} =
+      Headless.mount({32, 100}, fn -> Input.slider([width(px(100)), rotate(90)], 0.0) end)
+
+    pixels = Headless.pixels()
+    assert sample(pixels, 32, 16, 9) == <<255, 255, 255, 255>>
+    assert sample(pixels, 32, 16, 50) == <<226, 232, 240, 255>>
+
+    for {v, y} <- [{0.25, 30}, {1.0, 91}] do
+      send(pid, {:scene, fn -> Input.slider([width(px(100)), rotate(90)], v) end})
+      pixels = Headless.pixels_matching(&(sample(&1, 32, 16, y) == <<255, 255, 255, 255>>))
+      assert sample(pixels, 32, 16, 12) == <<14, 165, 233, 255>>
+    end
+  end
+
+  test "compatibility keeps the slider, skips only the unavailable change handler" do
+    {pid, r} =
+      Headless.mount({100, 32}, fn -> custom(20, [Event.on_change(:change)]) end, [],
+        unsupported_features: :warn_and_skip
+      )
+
+    assert sample(Headless.pixels(), 100, 50, 16) == <<255, 255, 255, 255>>
+    assert Headless.accepted_state(pid, 1).vdom.kind == :slider
+    for phase <- [:press, :release], do: Headless.button(r, phase, 47.0, 12.0)
+    assert_receive {:application, {:thumb, %{x: 2.0, y: 2.0}}}
+    refute_received {:application, {:change, _}}
+    # A missing slot stays empty; the following thumb cannot become a rail.
+    send(
+      pid,
+      {:scene, fn -> Input.slider([Slider.config(filled_track: video([], :stream))], 1.0) end}
+    )
+
+    assert Headless.pixels_matching(&(sample(&1, 100, 91, 16) == <<255, 255, 255, 255>>))
+  end
+end

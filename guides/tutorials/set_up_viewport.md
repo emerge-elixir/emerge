@@ -23,7 +23,7 @@ into a partial UI instead of rejecting a known missing feature:
 ```
 
 An unsupported attribute such as `Interactive.mouse_over/1` is left off its owner; other
-attributes and callbacks still work. An unsupported element such as a slider is
+attributes and callbacks still work. An unsupported element such as video is
 omitted together with its children and Nearby panels. Each skipped feature logs
 once per renderer. A valid custom font falls back to a bundled face; an unreadable
 or invalid font still fails startup. Leave the option out (or use `:reject`) in CI

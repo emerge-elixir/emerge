@@ -28,6 +28,7 @@ mod row_height;
 mod scale;
 mod scrolling;
 mod size;
+mod slider;
 mod svg_pictures;
 mod text_align;
 mod topology;

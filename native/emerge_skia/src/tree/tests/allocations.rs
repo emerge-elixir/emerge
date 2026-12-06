@@ -2471,3 +2471,30 @@ fn fitting_multiline_extremes_and_five_installed_line_tables_use_no_heap() {
         );
     });
 }
+
+#[test]
+fn five_slider_layouts_keep_independent_thumb_hits_without_heap_traffic() {
+    heap_test(|c| {
+        let mut writer = Publisher::new(0);
+        let mut t = Tree::for_session(0);
+        writer.apply(&slider::tree(0.), 1.).unwrap().install(&mut t);
+        let pins = [0., 25., 50., 75., 100.].map(|v| {
+            let patch = set(1, 13, slider::attrs(0., 100., v, 1.));
+            writer.apply(&patch, 1.).unwrap().install(&mut t);
+            c.zero("slider reflow and immutable publication", || {
+                t.refresh(200., 40., 1.).unwrap();
+                t.seal().unwrap()
+            })
+        });
+        for (i, scene) in pins.iter().enumerate() {
+            assert_eq!(
+                scene
+                    .hits
+                    .target_at(scene.viewport, 5. + i as f32 * 45., 20.)
+                    .unwrap()
+                    .1,
+                4
+            );
+        }
+    });
+}

@@ -77,6 +77,16 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
         ])
       end
 
+      def render(%{pose: {:slider, value, route}}) do
+        thumb =
+          el(
+            [width(px(16)), height(px(16)), Background.color(:red), Event.on_click(route)],
+            none()
+          )
+
+        Input.slider([height(px(32)), Slider.config(thumb: thumb)], value)
+      end
+
       def render(%{pose: {:rail, mode, route}}) do
         el(
           [Scroll.config(thumb: :never, track: [visibility: mode, color: :green, width: 10])],
@@ -388,6 +398,22 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
       assert :ok == EmergeSkia.send_input(r, {:text_commit, {"!", []}})
       assert_receive {:routed, {:new, "XYZ!"}}
       refute_received {:routed, _}
+    end
+
+    test "slider slot pixels and click route move together at install", %{v: v, r: r} do
+      send(v, {:pose, {:slider, 0.0, :old}})
+      stage(:installed, 3)
+      gate(r, :opportunity, true)
+      send(v, {:pose, {:slider, 1.0, :new}})
+      stage(:ready, 4)
+      assert {:ok, <<255, 0, 0, 255>>} = EmergeSkia.render_to_pixels(r, region: {4, 12, 1, 1})
+      click_point(r, {4.0, 12.0})
+      assert_receive {:routed, {:old, %{x: 4.0, y: 4.0}}}, 2000
+      gate(r, :opportunity, false)
+      stage(:installed, 4)
+      assert {:ok, <<0, 0, 0, 0>>} = EmergeSkia.render_to_pixels(r, region: {4, 12, 1, 1})
+      click_point(r, {52.0, 12.0})
+      assert_receive {:routed, {:new, %{x: 4.0, y: 4.0}}}, 2000
     end
 
     test "pointer picks use the installed editor's pen positions and route", %{v: v, r: r} do

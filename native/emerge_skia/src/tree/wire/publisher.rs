@@ -702,7 +702,7 @@ impl Publisher {
                 .filter(|s| s.attached && s.shape.editor())
                 .filter_map(|s| {
                     let d = blocks[s.attrs?].as_ref().unwrap();
-                    let value = &d.raw[d.attrs.text.clone()];
+                    let value = d.attrs.text.get(&d.raw);
                     if e.live(s.id).is_some_and(|k| e.text(k).as_bytes() == value) {
                         return None;
                     }

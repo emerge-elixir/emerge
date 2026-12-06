@@ -206,9 +206,9 @@ defmodule Emerge.UI.Input do
   @doc """
   Build a controlled numeric slider.
 
-  `value` is the current numeric value shown by the slider. Pair it with
-  `Emerge.UI.Event.on_change/1` to receive updated numeric values and treat the
-  second argument as the source of truth for the currently rendered value.
+  `value` is the current numeric value shown by the slider. On retained Wayland
+  and binary headless, changing this argument updates the layout. Dragging and
+  numeric `Emerge.UI.Event.on_change/1` delivery are not implemented there yet.
 
   Configure the range and visual slots with `Slider.config/1`. Track, filled
   track, and thumb slots are regular Emerge elements. The slider owns track
@@ -221,8 +221,7 @@ defmodule Emerge.UI.Input do
   Input.slider(
     [
       width(fill()),
-      Slider.config(min: 0, max: 100, step: 5),
-      Event.on_change(:volume_changed)
+      Slider.config(min: 0, max: 100, step: 5)
     ],
     state.volume
   )

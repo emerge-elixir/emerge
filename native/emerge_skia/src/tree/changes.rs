@@ -421,6 +421,13 @@ impl Layers {
             self.enqueue(Pass::PaintContext, k, e);
         }
         let mut invalidate = |pass| self.enqueue(pass, k, e);
+        if shape == Shape::Slider
+            && (old.slider_fraction != next.slider_fraction
+                || old.sizing.padding != next.sizing.padding)
+        {
+            invalidate(Pass::Flow);
+            invalidate(Pass::Place);
+        }
         if old.family != next.family
             || old.weight != next.weight
             || old.italic != next.italic
@@ -542,7 +549,7 @@ impl Layers {
         if let Some(outputs) = output {
             self.invalidate_composition(k, depth, outputs)
         }
-        if shape.uses_glyphs() && &old_raw[old.text.clone()] != e.text(k).as_bytes() {
+        if shape.uses_glyphs() && old.text.get(old_raw) != e.text(k).as_bytes() {
             self.text_changed(k, e)
         }
         if let Some(p) = e.inline_host(k) {
@@ -551,7 +558,7 @@ impl Layers {
             if item_y_changed
                 || a.padding != b.padding
                 || old.rotation != next.rotation
-                || (shape == Shape::Text && &old_raw[old.text.clone()] != e.text(k).as_bytes())
+                || (shape == Shape::Text && old.text.get(old_raw) != e.text(k).as_bytes())
             {
                 self.enqueue(Pass::Reflow, p, e);
             }
@@ -787,7 +794,9 @@ impl Layers {
                 self.enqueue(Pass::Reflow, k, e);
             }
             if let Some(p) = parent.filter(|&p| {
-                e.slots[p].shape.offers_inner_height() && e.alignment(k, 1) != Alignment::Start
+                e.slots[p].shape == Shape::Slider
+                    || (e.slots[p].shape.offers_inner_height()
+                        && e.alignment(k, 1) != Alignment::Start)
             }) {
                 self.enqueue(Pass::Place, p, e);
             }

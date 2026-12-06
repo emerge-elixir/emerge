@@ -52,7 +52,7 @@ impl Subtree {
                 | Shape::WrappedColumn
                 | Shape::Paragraph
                 | Shape::TextColumn => true,
-                Shape::El | Shape::Row | Shape::Column => kids.reflows_height,
+                Shape::Slider | Shape::El | Shape::Row | Shape::Column => kids.reflows_height,
                 Shape::Image => b.height_from_width(),
                 Shape::TextInput | Shape::Text | Shape::Empty => false,
             };
@@ -93,6 +93,7 @@ impl Subtree {
             Shape::Multiline => true,
             Shape::Paragraph | Shape::TextColumn => self.direct != 0,
             Shape::WrappedRow => self.direct > 1 || kids.width_sensitive_fit,
+            Shape::Slider => kids.reflows_height, // either rail may reflow at its imposed width
             Shape::El | Shape::Row | Shape::WrappedColumn => kids.width_sensitive_fit,
             Shape::Column => kids.width_sensitive_slot,
             Shape::Image => b.height_from_width(),

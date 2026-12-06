@@ -138,11 +138,14 @@ define_shapes!(
     text_leaf::Text,
     text_input::TextInput,
     multiline::Multiline,
+    slider::Slider,
     paragraph::Paragraph,
     text_column::TextColumn,
     image::Image,
     empty::Empty
 );
+
+pub(super) use slider::Slider;
 
 impl Shape {
     pub fn editor(self) -> bool {
@@ -152,6 +155,9 @@ impl Shape {
         matches!(self, Self::Paragraph | Self::Multiline)
     }
     pub fn check_children(self, count: usize) -> Result<(), String> {
+        if self == Self::Slider && count != 3 {
+            return Err("slider requires three slots".into());
+        }
         match with_shape!(self, |S| PayloadOf::<S>::MAX_CHILDREN) {
             max if count <= max => Ok(()),
             0 => Err("leaf has children".into()),

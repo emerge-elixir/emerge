@@ -78,6 +78,17 @@ impl Batch {
         });
         old - removed + added
     }
+    fn check_slider_slots(&self, e: &Elements, id: u64) -> Result<()> {
+        if self
+            .layout_children(e, id)
+            .take(2)
+            .any(|c| self.declaration(e, c).1.sizing.width != Length::Auto)
+        {
+            Err("slider owns track widths".into())
+        } else {
+            Ok(())
+        }
+    }
     fn check_text_site(&self, e: &Elements, id: u64) -> Result<()> {
         let (shape, a) = self.declaration(e, id);
         if shape == Shape::Multiline || !a.multiline || self.inline_text(e, id) {
@@ -86,10 +97,18 @@ impl Batch {
             Err("multiline text is not in the first slice".into())
         }
     }
-    pub(super) fn check_layout_sites(&self, e: &Elements) -> Result<()> {
+    pub(super) fn check_layout_sites(&self, e: &Elements, outside: Option<Key>) -> Result<()> {
+        // Most edited rails are covered by the slider order below. An attrs-only
+        // patch may instead target a rail directly, outside its parent's record.
+        if let Some(p) = outside.filter(|&p| e.slots[p].shape == Shape::Slider) {
+            self.check_slider_slots(e, e.slots[p].id)?;
+        }
         // An inline El owns its panel(s); its ordinary Text only supplies
         // fragments. Check that source even on a closed move into prose.
         for s in &self.entries {
+            if s.shape == Shape::Slider && s.order.is_some() {
+                self.check_slider_slots(e, s.id)?;
+            }
             if s.stats.mounts == 0 || !self.inline_text(e, s.id) {
                 continue;
             }

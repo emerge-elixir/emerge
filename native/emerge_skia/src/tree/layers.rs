@@ -164,6 +164,7 @@ pub(super) enum Constraint {
     Natural,
     Available(f32),
     Assigned(f32),
+    Imposed(f32), // slider rail: overrides an automatic/content width without changing intrinsic demand
 }
 impl Constraint {
     fn for_height(self, policy: Length) -> Self {
@@ -180,7 +181,7 @@ impl Constraint {
         match self {
             Self::Natural => fit,
             Self::Available(n) => policy.at_offer(e, k, fit, n),
-            Self::Assigned(n) => n,
+            Self::Assigned(n) | Self::Imposed(n) => n,
         }
     }
 }
@@ -377,6 +378,9 @@ impl FlowCx<'_> {
                 self.offer(c, Constraint::Available(self.inner), false);
             }
         }
+    }
+    pub fn impose_width(&mut self, c: Key, w: f32) {
+        self.offer(c, Constraint::Imposed(w), false);
     }
     pub fn offer_intrinsic_width(&mut self, c: Key) {
         let width = self.layers.measures[c].local.w.min(self.inner);
@@ -632,13 +636,14 @@ impl Layers {
                 self.measures.get(b).map(|p| p.occupied),
             );
             measure |= old != new;
-            flow |= reads_offers
-                && (old.map(|m| m.w) != new.map(|m| m.w)
-                    || e.attrs.get(a).is_none_or(|v| {
-                        !v.sizing
-                            .width
-                            .same_split(e.raw(a), e.attrs[b].sizing.width, e.raw(b))
-                    }));
+            flow |= node.shape == Shape::Slider
+                || reads_offers
+                    && (old.map(|m| m.w) != new.map(|m| m.w)
+                        || e.attrs.get(a).is_none_or(|v| {
+                            !v.sizing
+                                .width
+                                .same_split(e.raw(a), e.attrs[b].sizing.width, e.raw(b))
+                        }));
         }
         if measure || (moved && node.shape == Shape::WrappedColumn) {
             self.enqueue(Measure, k, e)
@@ -785,7 +790,8 @@ impl Layers {
         if e.slots[k].shape.wrap_width() && !e.attrs[k].sizing.width.definite() {
             match edge {
                 Constraint::Natural => measured,
-                Constraint::Available(w) | Constraint::Assigned(w) => e.attrs[k]
+                Constraint::Available(w) | Constraint::Assigned(w) | Constraint::Imposed(w) => e
+                    .attrs[k]
                     .sizing
                     .width
                     .resolve(measured.min(w), || e.slots[k].admitted.scale),
@@ -804,7 +810,10 @@ impl Layers {
         if old != Some(next) {
             self.offers.insert(k, next);
             if old.is_none_or(|p| p.projected_height != next.projected_height)
-                || (old.is_none_or(|p| p.axis != axis) && self.reads_width_offer(e, k))
+                || (old.is_none_or(|p| p.axis != axis)
+                    && (matches!(axis, Constraint::Imposed(_))
+                        || old.is_some_and(|p| matches!(p.axis, Constraint::Imposed(_)))
+                        || self.reads_width_offer(e, k)))
             {
                 self.enqueue(Flow, k, e);
             }
@@ -1510,7 +1519,9 @@ impl Layers {
     fn width_for(&self, e: &Elements, k: Key, edge: Constraint, height: Option<f32>) -> Width {
         let b = e.attrs[k].sizing;
         let scale = self.context[k].inputs.scale;
-        let outer = if matches!(b.width, Length::Px(_)) {
+        let outer = if let Constraint::Imposed(w) = edge {
+            w
+        } else if matches!(b.width, Length::Px(_)) {
             // A pixel width needs no incoming offer, including before its Row's split.
             self.measures[k].local.w
         } else {
@@ -1525,7 +1536,7 @@ impl Layers {
             )
         };
         let [_, r, _, l] = b.padding.map(|v| pixels(v, scale));
-        let inner = if Self::uses_single_column(e, k) {
+        let inner = if !matches!(edge, Constraint::Imposed(_)) && Self::uses_single_column(e, k) {
             // Child offers use the single-column basis, never the packed width.
             let one = e
                 .children(k)
@@ -1660,7 +1671,8 @@ impl Layers {
                     {
                         self.enqueue(Reflow, p, e);
                     }
-                    if (height_changed && e.alignment(k, 1) != Alignment::Start)
+                    if (height_changed
+                        && (host == Shape::Slider || e.alignment(k, 1) != Alignment::Start))
                         || (old.is_none_or(|s| s.w != fit.w) && host.reads_placed_width(e, k))
                     {
                         self.enqueue(Place, p, e);

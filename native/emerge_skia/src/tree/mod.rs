@@ -343,6 +343,7 @@ struct Attrs {
     height_floor: Option<Bounds<f64>>,
     align: [Option<Alignment>; 2],
     space_evenly: bool,
+    slider_fraction: f32,
     // Admission also checks operands masked by a tighter bound. This is not a layout input.
     largest_length_px: f64,
     family: Option<Family>,
@@ -375,7 +376,7 @@ struct Attrs {
     actions: interaction::Actions,
     autofocus: bool,
     // Relative to the pooled wire block. No retained String or second copy of UTF-8.
-    text: Range<usize>,
+    text: decoration::Bytes,
     glyph_count: usize,
     words: usize,
     multiline: bool,
@@ -611,7 +612,7 @@ impl Elements {
         }
     }
     fn text(&self, key: Key) -> &str {
-        std::str::from_utf8(&self.raw(key)[self.attrs[key].text.clone()]).expect("validated UTF-8")
+        std::str::from_utf8(self.attrs[key].text.get(self.raw(key))).expect("validated UTF-8")
     }
 }
 

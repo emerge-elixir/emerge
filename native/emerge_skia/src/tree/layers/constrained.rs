@@ -543,6 +543,25 @@ impl Layers {
     }
 }
 impl FlowCx<'_> {
+    // Slider travel excludes the thumb's occupied (possibly turned) width.
+    pub fn offer_thumb(&mut self, c: Key) -> f32 {
+        let e = self.e;
+        let axis = Constraint::Available(self.inner);
+        let projected_height = self.heights.for_child(self.layers, e, c);
+        let edge = WidthOffer {
+            axis,
+            projected_height,
+            break_before: false,
+        };
+        self.offer_at(c, edge);
+        let rotation = e.attrs[c].rotation;
+        if rotation.mixes_axes() {
+            let fit = self.layers.measure_at(e, c, edge).local;
+            rotation.extent(fit.w, projected_height.unwrap_or(fit.h)).0
+        } else {
+            self.layers.width_for(e, c, axis, projected_height).outer
+        }
+    }
     pub(in crate::tree) fn offer_pack(&mut self, k: Key) -> bool {
         let e = self.e;
         if !e.slots[k].stats.children.height_reader {

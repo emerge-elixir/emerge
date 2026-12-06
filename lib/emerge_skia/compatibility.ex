@@ -27,8 +27,8 @@ defmodule EmergeSkia.Compatibility do
     font_word_spacing: "Font.word_spacing/1"
   ]
   @omitted Keyword.keys(@attributes)
-  @kinds [:slider, :video]
-  @features @omitted ++ @kinds ++ [:custom_font]
+  @kinds [:video]
+  @features @omitted ++ [:slider_change] ++ @kinds ++ [:custom_font]
   @bits @features |> Enum.with_index() |> Map.new(fn {k, i} -> {k, 1 <<< i} end)
   @bundled [
     :default,
@@ -80,7 +80,7 @@ defmodule EmergeSkia.Compatibility do
   end
 
   defp description(:custom_font), do: "custom font unavailable; using a bundled font"
-  defp description(:slider), do: "skipping unsupported Input.slider/2 subtree"
+  defp description(:slider_change), do: "skipping unsupported Event.on_change/1 on Input.slider/2"
   defp description(:video), do: "skipping unsupported video/2 subtree"
   defp description(key), do: "skipping unsupported #{Keyword.fetch!(@attributes, key)} attribute"
 
@@ -105,7 +105,8 @@ defmodule EmergeSkia.Compatibility do
 
     ctx = %{ctx | warnings: warnings}
     if hidden?, do: validate_hidden!(e, tag, attrs)
-    {children, ctx} = edges(e.children, ctx, depth, hidden?, :child)
+    group = if e.type == :slider, do: :slot, else: :child
+    {children, ctx} = edges(e.children, ctx, depth, hidden?, group)
     {nearby, ctx} = edges(e.nearby, ctx, depth, hidden?, :nearby)
     {if(!hidden?, do: %{e | attrs: attrs, children: children, nearby: nearby}), ctx}
   end
@@ -135,9 +136,18 @@ defmodule EmergeSkia.Compatibility do
 
         acc =
           cond do
-            is_nil(child) -> acc
-            group == :child -> [child | acc]
-            true -> [{slot, child} | acc]
+            # Preserve the three fixed positions, even when a slot is video.
+            is_nil(child) and group == :slot and not hidden? ->
+              [%{Emerge.UI.none() | key: e.key} | acc]
+
+            is_nil(child) ->
+              acc
+
+            group in [:child, :slot] ->
+              [child | acc]
+
+            true ->
+              [{slot, child} | acc]
           end
 
         {acc, ctx, keyed, n + 1}
@@ -146,14 +156,18 @@ defmodule EmergeSkia.Compatibility do
     {Enum.reverse(rev), ctx}
   end
 
-  defp edge(:child, %Element{} = e), do: {:child, e}
+  defp edge(group, %Element{} = e) when group in [:child, :slot], do: {:child, e}
 
   defp edge(:nearby, {slot, %Element{} = e}) do
     Nearby.slot_tag(slot)
     {slot, e}
   end
 
-  defp check_shape!(:slider, [_, _, _]), do: :ok
+  defp check_shape!(:slider, [track, filled, _]) do
+    if Map.has_key?(track.attrs, :width) or Map.has_key?(filled.attrs, :width),
+      do: raise(ArgumentError, "slider owns track widths")
+  end
+
   defp check_shape!(:slider, _), do: raise(ArgumentError, "slider requires three slots")
 
   defp check_shape!(k, [_ | _]) when k in [:none, :image, :text, :text_input, :multiline, :video],
@@ -165,6 +179,10 @@ defmodule EmergeSkia.Compatibility do
   defp attributes(%{attrs: attrs, type: kind}) do
     {kept, mask} =
       Enum.reduce(attrs, {attrs, 0}, fn
+        {:on_change, val}, {kept, mask} when kind == :slider ->
+          Validation.validate_omitted!(:on_change, val)
+          {Map.delete(kept, :on_change), mask ||| @bits.slider_change}
+
         {key, val}, {kept, mask} when key in @omitted ->
           Validation.validate_omitted!(key, val)
           {Map.delete(kept, key), mask ||| Map.fetch!(@bits, key)}
@@ -205,24 +223,6 @@ defmodule EmergeSkia.Compatibility do
             do: raise(ArgumentError, "invalid video target")
 
           {Patch.kind_tag!(:none), Map.drop(attrs, [:video_target, :image_fit])}
-
-        %{
-          type: :slider,
-          attrs: %{slider_min: min, slider_max: max, slider_step: step, slider_value: v},
-          children: [track, filled, _]
-        }
-        when is_number(min) and is_number(max) and max > min and is_number(step) and step >= 0 and
-               is_number(v) and v >= min and v <= max ->
-          if Map.has_key?(track.attrs, :width) or Map.has_key?(filled.attrs, :width),
-            do: raise(ArgumentError, "slider owns track width")
-
-          if Map.has_key?(attrs, :on_change),
-            do: Validation.validate_omitted!(:on_change, attrs.on_change)
-
-          Validation.validate_attr_conflicts!(attrs, "Input.slider/2")
-
-          {Patch.kind_tag!(:column),
-           Map.drop(attrs, [:slider_min, :slider_max, :slider_step, :slider_value, :on_change])}
 
         %{type: k} when k in @kinds ->
           raise ArgumentError, "invalid #{k} declaration"

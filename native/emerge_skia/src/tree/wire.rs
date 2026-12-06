@@ -242,6 +242,7 @@ fn decode_attrs(raw: &[u8], shape: Shape) -> Result<(Attrs, key_bindings::Offset
     let mut r = Reader(raw);
     let mut a = Attrs::default();
     let mut largest_px = [0.; 2];
+    let mut slider = [None; 4];
     let (mut layout_angle, mut paint_angle, mut paint_scale) = (false, false, false);
     for _ in 0..r.count()? {
         match r.byte()? {
@@ -306,6 +307,11 @@ fn decode_attrs(raw: &[u8], shape: Shape) -> Result<(Attrs, key_bindings::Offset
             tag @ 68..=70 => {
                 key_lists.decode(tag, raw, r.block()?)?;
                 a.actions.set(tag, true);
+            }
+            tag @ 80..=83 if shape == Shape::Slider => {
+                if slider[(tag - 80) as usize].replace(r.signed()?).is_some() {
+                    return Err("duplicate slider parameter".into());
+                }
             }
             56 if shape.editor() => a.actions.set(56, r.flag()?),
             87 => a.scroll.emit = r.flag()?,
@@ -419,6 +425,12 @@ fn decode_attrs(raw: &[u8], shape: Shape) -> Result<(Attrs, key_bindings::Offset
     }
     if !r.0.is_empty() {
         return Err("trailing attribute bytes".into());
+    }
+    if shape == Shape::Slider {
+        a.slider_fraction = shapes::Slider::fraction(slider)?;
+        if a.actions.drag() {
+            return Err("on_drag conflicts with slider".into());
+        }
     }
     if shape.editor() {
         a.actions.editor();

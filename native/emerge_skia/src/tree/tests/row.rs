@@ -207,7 +207,7 @@ fn row_rejects_unsupported_fields_and_malformed_shapes_without_losing_pending_ed
         (9, "image requires a source"),
         (10, "leaf has children"),
         (12, "leaf has children"),
-        (13, "unsupported element 13 in first slice"),
+        (13, "missing slider range, value or step"),
     ] {
         let full = upload(&[
             node(10, wire, block(&[]), &[20, 30]),

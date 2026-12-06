@@ -38,14 +38,7 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
   defp hidden do
     overlay = el([width(px(60)), height(px(24)), Event.on_press(:overlay)], none())
 
-    Input.slider(
-      [
-        key(:slider),
-        Slider.config(thumb: el([Event.on_press(:thumb)], none())),
-        Nearby.in_front(overlay)
-      ],
-      0.5
-    )
+    video([key(:video), Nearby.in_front(overlay)], :feed)
   end
 
   test "policy belongs to the session; warnings are deduplicated across callers, raw EMRG stays strict" do
@@ -66,7 +59,7 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
         Headless.pixels()
       end)
 
-    for feature <- ["Input.slider/2", "Event.on_mouse_move/1", "Interactive.mouse_over/1"],
+    for feature <- ["video/2", "Event.on_mouse_move/1", "Interactive.mouse_over/1"],
         do: assert(length(String.split(log, feature)) == 2)
 
     assert_raise RuntimeError, ~r/renderer_upload failed: unsupported/, fn ->
@@ -82,10 +75,10 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     assert capture_log(fn ->
              EmergeSkia.upload_tree(fresh, hidden())
              assert Headless.pixels() == :binary.copy(<<0, 0, 0, 0>>, 60 * 24)
-           end) =~ "Input.slider/2"
+           end) =~ "video/2"
   end
 
-  test "routed uploads and patches omit slider/video including Nearby, keep identity and install new callbacks" do
+  test "routed uploads and patches omit video including Nearby, keep identity and install new callbacks" do
     {pid, r} =
       Headless.mount(
         {60, 24},
@@ -110,7 +103,7 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
           {:scene,
            fn ->
              send(target, :invalid_scene)
-             row([], [hidden(), %{shown(:blue, :invalid) | key: :slider}])
+             row([], [hidden(), %{shown(:blue, :invalid) | key: :video}])
            end}
         )
 
@@ -154,15 +147,15 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     {state, _} = EmergeSkia.upload_tree(r, shown(:red, :old))
     red = Headless.pixels()
     assert binary_part(red, 0, 4) == <<255, 0, 0, 255>>
-    slider = hidden()
-    malformed = %{slider | children: [%{text("x") | attrs: %{content: <<255>>}}, none(), none()]}
+    skipped = hidden()
+    malformed = %{skipped | nearby: [{:in_front, %{text("x") | attrs: %{content: <<255>>}}}]}
 
     assert_raise ArgumentError, ~r/invalid skipped subtree/, fn ->
       EmergeSkia.patch_tree(r, state, malformed)
     end
 
     assert_raise ArgumentError, ~r/duplicate explicit key/, fn ->
-      EmergeSkia.patch_tree(r, state, row([], [slider, %{shown(:red, :ok) | key: :slider}]))
+      EmergeSkia.patch_tree(r, state, row([], [skipped, %{shown(:red, :ok) | key: :video}]))
     end
 
     bad = shown(:red, :ok)
