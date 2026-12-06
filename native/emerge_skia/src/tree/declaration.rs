@@ -22,6 +22,15 @@ pub(super) struct Block {
     pub raw: Raw,
     pub media: Option<Arc<crate::raster_assets::Media>>,
 }
+impl Block {
+    pub fn styled(&self, mask: u8) -> &Attrs {
+        if mask == 0 {
+            &self.attrs
+        } else {
+            self.attrs.states.get(mask).unwrap_or(&self.attrs)
+        }
+    }
+}
 #[derive(Debug)]
 pub(super) struct Order {
     pub keys: Box<[Key]>,
@@ -247,6 +256,7 @@ pub(super) struct LocalBlock {
 pub(super) struct Attributes {
     local: SecondaryMap<Key, LocalKey>,
     pub blocks: slotmap::SlotMap<LocalKey, LocalBlock>,
+    pub active: HashMap<Key, u8>,
     pub poses: HashMap<Key, Arc<Attrs>>,
     pub version: Option<Records>,
 }
@@ -257,6 +267,12 @@ impl Attributes {
             ..Self::default()
         }
     }
+    pub fn authored(&self, k: Key) -> &Attrs {
+        match &self.version {
+            Some(v) => &v.get(k).expect("declared").block.attrs,
+            None => &self.blocks[self.local[k]].attrs,
+        }
+    }
     pub fn get(&self, k: Key) -> Option<&Attrs> {
         if !self.poses.is_empty()
             && let Some(a) = self.poses.get(&k)
@@ -264,7 +280,14 @@ impl Attributes {
             return Some(a);
         }
         match &self.version {
-            Some(v) => Some(&v.get(k)?.block.attrs),
+            Some(v) => {
+                let b = &v.get(k)?.block;
+                Some(if b.attrs.states.any() {
+                    b.styled(self.active.get(&k).copied().unwrap_or(0))
+                } else {
+                    &b.attrs
+                })
+            }
             None => Some(&self.blocks[*self.local.get(k)?].attrs),
         }
     }
@@ -276,6 +299,7 @@ impl Attributes {
     }
     pub fn remove(&mut self, k: Key) {
         self.local.remove(k);
+        self.active.remove(&k);
         self.poses.remove(&k);
     }
     pub fn try_set_capacity(&mut self, n: usize) -> Result<(), std::collections::TryReserveError> {

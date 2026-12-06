@@ -7,12 +7,27 @@ use text::{StrikeDelta, StrikeKey};
 
 #[derive(Default)]
 pub(super) struct Domains {
+    fonts: Option<text::FontDemand>,
+    committed: bool,
     stack: Vec<(u64, Inputs)>,
     changed: Vec<(u64, Inputs)>,
     deltas: Vec<StrikeDelta>,
     added: Vec<StrikeKey>,
 }
 impl Domains {
+    fn font_change(
+        &mut self,
+        strikes: &text::Strikes,
+        old: text::StyleFonts,
+        next: text::StyleFonts,
+    ) -> Result<()> {
+        if old != next {
+            let f = self.fonts.get_or_insert_with(|| strikes.font_demand());
+            f.update(old, false)?;
+            f.update(next, true)?;
+        }
+        Ok(())
+    }
     pub(super) fn reserve(&mut self, n: usize) -> Result<()> {
         pool::reserve(&mut self.stack, n)?;
         pool::reserve(&mut self.changed, n)?;
@@ -20,6 +35,8 @@ impl Domains {
         pool::reserve(&mut self.added, n)
     }
     pub(super) fn clear(&mut self) {
+        self.committed = false;
+        self.fonts = None;
         self.stack.clear();
         self.changed.clear();
         self.deltas.clear();
@@ -54,9 +71,9 @@ impl Batch {
             let attrs = self
                 .get(root)
                 .and_then(|s| s.attrs.map(|i| &self.definitions[i].attrs))
-                .unwrap_or_else(|| &e.attrs[e.ids[&root]]);
+                .unwrap_or_else(|| e.attrs.authored(e.ids[&root]));
             let nested = declarations > usize::from(attrs.layout_scale.is_some());
-            self.walk_domains(e, root, base, nested)?;
+            self.walk_domains(e, root, base, nested, strikes)?;
             for j in 0..self.post.len() {
                 let edit = &self.entries[self.post[j]];
                 if edit.inputs.is_none() {
@@ -65,7 +82,7 @@ impl Batch {
                             .and_then(|s| s.inputs)
                             .unwrap_or_else(|| e.slots[e.ids[&id]].admitted)
                     });
-                    self.walk_domains(e, edit.id, parent, nested)?;
+                    self.walk_domains(e, edit.id, parent, nested, strikes)?;
                 }
             }
         }
@@ -76,6 +93,25 @@ impl Batch {
         {
             let old = e.slots[e.ids[&s.id]].admitted;
             self.domains.deltas.push((Some(old.into()), None));
+        }
+        if strikes.styled() || self.domains.fonts.is_some() {
+            for s in self.entries.iter().filter(|s| !s.attached) {
+                let k = e.ids[&s.id];
+                let old = e
+                    .attrs
+                    .authored(k)
+                    .states
+                    .fonts
+                    .at(e.slots[k].admitted.scale);
+                self.domains.font_change(strikes, old, Default::default())?;
+            }
+        }
+        if let Some(fonts) = self.domains.fonts.take().or_else(|| {
+            (strikes.styled() && !self.domains.deltas.is_empty()).then(|| strikes.font_demand())
+        }) {
+            *strikes = std::sync::Arc::new(strikes.with_fonts(fonts, &self.domains.deltas)?);
+            self.domains.committed = true;
+            return Ok(());
         }
         if self.domains.deltas.is_empty() {
             return Ok(());
@@ -88,6 +124,7 @@ impl Batch {
         root: u64,
         inherited: Inputs,
         nested: bool,
+        strikes: &text::Strikes,
     ) -> Result<()> {
         self.domains.stack.push((root, inherited));
         while let Some((id, parent)) = self.domains.stack.pop() {
@@ -97,12 +134,25 @@ impl Batch {
             let s = i.map(|i| &self.entries[i]);
             let a = s
                 .and_then(|s| s.attrs.map(|i| &self.definitions[i].attrs))
-                .unwrap_or_else(|| &e.attrs[e.ids[&id]]);
+                .unwrap_or_else(|| e.attrs.authored(e.ids[&id]));
             let shape = s.map_or_else(|| e.slots[old.unwrap()].shape, |s| s.shape);
             let next = parent.child(a, shape, nested)?;
             let order = s.and_then(|s| s.order);
             if let Some(i) = i {
                 self.entries[i].inputs = Some(next);
+            }
+            if a.states.fonts.any() || strikes.styled() {
+                let prev = old
+                    .map(|k| {
+                        e.attrs
+                            .authored(k)
+                            .states
+                            .fonts
+                            .at(e.slots[k].admitted.scale)
+                    })
+                    .unwrap_or_default();
+                self.domains
+                    .font_change(strikes, prev, a.states.fonts.at(next.scale))?;
             }
             if old_inputs == Some(next) {
                 continue;
@@ -133,7 +183,7 @@ impl Batch {
         &self,
         strikes: &mut std::sync::Arc<text::Strikes>,
     ) {
-        if !self.domains.deltas.is_empty() {
+        if !self.domains.committed && !self.domains.deltas.is_empty() {
             std::sync::Arc::make_mut(strikes).commit(&self.domains.deltas);
         }
     }

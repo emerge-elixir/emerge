@@ -4,6 +4,8 @@ use super::*;
 use crate::tree::{pool, scale::Inputs};
 use std::collections::HashMap;
 
+mod overrides;
+pub(in crate::tree) use overrides::{FontDemand, StyleFonts};
 const TABLE_BYTES: usize = 64 * 1024 * 1024;
 const WARM: usize = 8;
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -24,6 +26,8 @@ pub(in crate::tree) struct Strikes {
     entries: HashMap<StrikeKey, (std::sync::Arc<Strike>, usize)>,
     warm: Vec<StrikeKey>,
     bytes: usize,
+    fonts: FontDemand,
+    alternate: std::collections::HashSet<StrikeKey>,
     line_heights: [f32; 2],
 }
 impl Strikes {

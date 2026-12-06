@@ -62,15 +62,17 @@ The [reference comparisons](image-sizing-and-codecs.md#red-controls-before-imple
 
 - **Sliders:** [Step 7](input-parity.md#step-7-slider-declaration-and-layout) places the track, filled track and thumb at the normalized authored value. Slot children retain their own routes. [Step 8](input-parity.md#step-8-controlled-slider-interaction) adds capture, focused keys and numeric `on_change` on the installed control.
 
+- **Interaction styles:** [Step 10](input-parity.md#step-10-interaction-styles) combines hover, focus and pressed properties on binary headless and retained Wayland. Styling is independent of callbacks, focusability and capture.
+
 #### Remaining
 
-[Input control parity roadmap](input-parity.md): next are interaction styles, followed by virtual keys.
+[Input control parity roadmap](input-parity.md): next are virtual keys, followed by the five Linux evdev remote key mappings.
 
 - **Text inputs (`Input.text/2`, `Input.multiline/2`):** Verify candidate placement, typing and cut/paste on a **physical** Wayland seat with a real IME. Socket protocol and headless tests do not establish this.
 - **Video (`video/2`):** Size and fit a named video target and paint its latest frame. Sending headless frames *out* does not implement video input.
 - **Fonts:** Letter spacing, word spacing, custom font loading.
 - **Remaining element events (`Event`):** `virtual_key` tap, hold and repeat.
-- **Interactive styles and animation (`Interactive`, `Animation`):** Hover, mouse-down and focused styles; `animate`, enter, exit and `change` policies. Animated lengths need reflow. Hit tests must follow moving elements, and frames must be paced until the animation reaches its endpoint and becomes idle.
+- **Animation (`Animation`):** `animate`, enter, exit and `change` policies. Animated lengths need reflow. Hit tests must follow moving elements, and frames must be paced until the animation reaches its endpoint and becomes idle.
 
 ## Viewports, configuration and renderer services
 

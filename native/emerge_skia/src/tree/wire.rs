@@ -132,6 +132,67 @@ impl<'a> Reader<'a> {
             v => Err(format!("invalid boolean {v}")),
         }
     }
+    fn background(&mut self, a: &mut Attrs, raw: &[u8], shape: Shape) -> Result<()> {
+        match self.byte()? {
+            0 if !a.has_art() || shape == Shape::Image => {
+                (a.background, a.decor.background_gradient) = self.ink(raw)?
+            }
+            2 if matches!(
+                shape,
+                Shape::El | Shape::Row | Shape::Column | Shape::WrappedRow | Shape::WrappedColumn
+            ) && !a.has_art()
+                && a.background.is_none()
+                && a.decor.background_gradient.len == 0 =>
+            {
+                a.image_src = self.artwork(raw, false)?;
+                a.image_fit = self.image_fit(true)?;
+            }
+            _ => return Err("unsupported background declaration or site".into()),
+        }
+        Ok(())
+    }
+    fn font_attr(&mut self, tag: u8, a: &mut Attrs) -> Result<()> {
+        match tag {
+            16 => a.font_size = Some(self.number()?),
+            18 if self.byte()? <= 1 => {
+                a.family = Some(match self.string()? {
+                    "default" | "sans-serif" => Family::Sans,
+                    "monospace" | "JetBrains Mono NL" | "JetBrains Mono" => Family::Mono,
+                    v => return Err(format!("unported font family {v}")),
+                })
+            }
+            19 => {
+                a.weight = Some(match self.string()? {
+                    "normal" | "regular" => text::Weight::Regular,
+                    "bold" => text::Weight::Bold,
+                    "thin" | "extra_light" | "light" | "medium" => text::Weight::OtherLight,
+                    "semi_bold" | "extra_bold" | "black" => text::Weight::OtherHeavy,
+                    s => return Err(format!("unsupported font weight {s}")),
+                })
+            }
+            20 => {
+                a.italic = Some(match self.string()? {
+                    "italic" => true,
+                    "normal" => false,
+                    s => return Err(format!("unsupported font style {s}")),
+                })
+            }
+            _ => return Err("invalid font declaration".into()),
+        }
+        Ok(())
+    }
+    fn padding(&mut self) -> Result<[f64; 4]> {
+        Ok(match self.byte()? {
+            0 => [self.number()?; 4],
+            1 | 2 => [
+                self.number()?,
+                self.number()?,
+                self.number()?,
+                self.number()?,
+            ],
+            v => return Err(format!("unsupported padding {v}")),
+        })
+    }
     fn quad(&mut self) -> Result<[f64; 4]> {
         match self.byte()? {
             0 => Ok([self.number()?; 4]),
@@ -237,7 +298,16 @@ fn validate_skipped_attributes(kind: u8, raw: rustler::Binary) -> Result<bool> {
 fn attrs(raw: &[u8], shape: Shape) -> Result<Attrs> {
     Ok(decode_attrs(raw, shape)?.0)
 }
+pub(super) mod states;
 fn decode_attrs(raw: &[u8], shape: Shape) -> Result<(Attrs, key_bindings::Offsets)> {
+    decode_funded(raw, shape, None)
+}
+fn decode_funded(
+    raw: &[u8],
+    shape: Shape,
+    quota: Option<&mut storage::Allowance>,
+) -> Result<(Attrs, key_bindings::Offsets)> {
+    let mut states = states::States::default();
     let mut key_lists = key_bindings::Offsets::default();
     let mut r = Reader(raw);
     let mut a = Attrs::default();
@@ -258,11 +328,8 @@ fn decode_attrs(raw: &[u8], shape: Shape) -> Result<(Attrs, key_bindings::Offset
             }
             3 => {
                 a.image_host_clip = true;
-                a.sizing.padding = match r.byte()? {
-                    0 => [r.number()?; 4],
-                    1 | 2 => [r.number()?, r.number()?, r.number()?, r.number()?],
-                    v => return Err(format!("unsupported padding {v}")),
-                }
+                states.padding_at = (raw.len() - r.0.len()) as u32;
+                a.sizing.padding = r.padding()?
             }
             4 => a.sizing.spacing = [r.number()?; 2],
             36 => a.sizing.spacing = [r.number()?, r.number()?],
@@ -318,76 +385,23 @@ fn decode_attrs(raw: &[u8], shape: Shape) -> Result<(Attrs, key_bindings::Offset
             56 if shape.editor() || shape == Shape::Slider => a.actions.set(56, r.flag()?),
             87 => a.scroll.emit = r.flag()?,
             30 => a.text_align = Some(r.alignment("text alignment")?),
-            12 => match r.byte()? {
-                0 if !a.has_art() || shape == Shape::Image => {
-                    (a.background, a.decor.background_gradient) = r.ink(raw)?
-                }
-                2 if matches!(
-                    shape,
-                    Shape::El
-                        | Shape::Row
-                        | Shape::Column
-                        | Shape::WrappedRow
-                        | Shape::WrappedColumn
-                ) && !a.has_art()
-                    && a.background.is_none()
-                    && a.decor.background_gradient.len == 0 =>
-                {
-                    a.image_src = r.artwork(raw, false)?;
-                    a.image_fit = r.image_fit(true)?;
-                }
-                _ => return Err("unsupported background declaration or site".into()),
-            },
-            13 => {
-                a.decor.radius = r.quad()?;
-                a.image_host_clip = true;
+            12 => r.background(&mut a, raw, shape)?,
+            tag @ (13..=15 | 17 | 31..=35 | 47 | 48 | 51 | 52) => {
+                paint_angle |= tag == 33;
+                paint_scale |= tag == 34;
+                r.decorative(tag, raw, shape, &mut a, false, false)?;
             }
-            14 => {
-                a.decor.border = r.quad()?;
-                a.image_host_clip = true;
-            }
-            15 => (a.decor.border_color, a.decor.border_gradient) = r.ink(raw)?,
-            51 => {
-                a.decor.style = r.byte()?;
-                if a.decor.style > 2 {
-                    return Err("invalid border style".into());
-                }
-            }
-            52 => (a.decor.shadows, a.decor.max_shadow) = r.shadows(raw)?,
+            tag @ (46 | 59 | 60) => states.record(tag, raw, &mut r)?,
             // These legacy flags have no geometry or strike consumer on main.
             // Preserve the validated declaration in the original wire block.
             28 | 29 => {
                 r.flag()?;
             }
-            33 => {
-                paint_angle = true;
-                a.pose.degrees = (r.signed()? % 360.) as f32;
-            }
             79 => {
                 layout_angle = true;
                 (a.pose.degrees, a.rotation) = Rotation::degrees(r.signed()?);
             }
-            34 => {
-                paint_scale = true;
-                a.pose.zoom = r.signed()? as f32;
-                if !a.pose.zoom.is_finite() {
-                    return Err(if shape == Shape::Image {
-                        "image paint scale exceeds device range"
-                    } else {
-                        "paint scale exceeds device range"
-                    }
-                    .into());
-                }
-            }
-            35 => {
-                let alpha = (r.signed()?.clamp(0., 1.) as f32 * 255.).round() as u8;
-                a.opacity = (alpha != 255).then_some(alpha);
-            }
-            31 => a.offset[0] = r.signed()?,
-            32 => a.offset[1] = r.signed()?,
-            47 => a.underline = Some(r.flag()?),
-            48 => a.strike = Some(r.flag()?),
-            16 => a.font_size = Some(r.number()?),
+            tag @ (16 | 18..=20) => r.font_attr(tag, &mut a)?,
             77 => a.clip_nearby = r.flag()?,
             78 => {
                 let s = f64::from_be_bytes(r.array()?);
@@ -395,30 +409,6 @@ fn decode_attrs(raw: &[u8], shape: Shape) -> Result<(Attrs, key_bindings::Offset
                     return Err("layout scale must be finite and positive".into());
                 }
                 a.layout_scale = Some(s);
-            }
-            17 => (a.color, a.font_gradient) = r.ink(raw)?,
-            18 if r.byte()? <= 1 => {
-                a.family = Some(match r.string()? {
-                    "default" | "sans-serif" => Family::Sans,
-                    "monospace" | "JetBrains Mono NL" | "JetBrains Mono" => Family::Mono,
-                    v => return Err(format!("unported font family {v}")),
-                })
-            }
-            19 => {
-                a.weight = Some(match r.string()? {
-                    "normal" | "regular" => text::Weight::Regular,
-                    "bold" => text::Weight::Bold,
-                    "thin" | "extra_light" | "light" | "medium" => text::Weight::OtherLight,
-                    "semi_bold" | "extra_bold" | "black" => text::Weight::OtherHeavy,
-                    s => return Err(format!("unsupported font weight {s}")),
-                })
-            }
-            20 => {
-                a.italic = Some(match r.string()? {
-                    "italic" => true,
-                    "normal" => false,
-                    s => return Err(format!("unsupported font style {s}")),
-                })
             }
             tag @ (40..=45 | 57 | 58 | 61 | 71..=74 | 88) => a.actions.set(tag, r.flag()?),
             76 => a.autofocus = r.flag()?,
@@ -464,9 +454,32 @@ fn decode_attrs(raw: &[u8], shape: Shape) -> Result<(Attrs, key_bindings::Offset
             return Err("template color requires an SVG leaf".into());
         }
     }
+    a.largest_length_px = largest_px[0].max(largest_px[1]);
+    if states.any() {
+        let source = a.clone();
+        for v in states.variants(&source, raw, shape, layout_angle) {
+            let (v, fonts) = v?;
+            states.fonts.merge(fonts);
+            states.art |= v.image_src != source.image_src;
+            states.bytes = states.bytes.max(v.material_bytes() as u32);
+            states.material |= v.material();
+            states.group |= v.opacity.is_some();
+            states.rules |= v.has_rules();
+            states.pose |= v.posed();
+            a.largest_length_px = v
+                .offset
+                .into_iter()
+                .chain(v.decor.radius)
+                .chain(v.decor.border)
+                .chain([v.decor.max_shadow])
+                .chain(v.sizing.padding)
+                .fold(a.largest_length_px, |m, v| m.max(v.abs()));
+        }
+        a.actions.styles(states.present());
+        a.states = states::Handle::new(states, quota)?;
+    }
     // Layout reads padding plus the border inset; paint retains the border itself.
     a.sizing.padding = std::array::from_fn(|i| a.sizing.padding[i] + a.decor.border[i]);
-    a.largest_length_px = largest_px[0].max(largest_px[1]);
     Ok((a, key_lists))
 }
 impl Tree {

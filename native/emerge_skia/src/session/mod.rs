@@ -194,6 +194,7 @@ struct Owner {
     lifecycle: Lifecycle,
     admission: admission::Admission,
     scroll: scroll::Inbox,
+    styles: crate::tree::interaction::styles::Inbox,
     editors: crate::tree::editor::Inbox,
     sliders: crate::tree::slider::Inbox,
     loader: (
@@ -461,6 +462,7 @@ fn start(
         lifecycle: Lifecycle::default(),
         admission,
         scroll: Default::default(),
+        styles: Default::default(),
         editors: Default::default(),
         sliders: Default::default(),
         loader: bounded(1),

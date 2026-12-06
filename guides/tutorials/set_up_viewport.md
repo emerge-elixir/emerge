@@ -22,7 +22,7 @@ into a partial UI instead of rejecting a known missing feature:
 %Emerge.Config{output: output, renderer: [unsupported_features: :warn_and_skip]}
 ```
 
-An unsupported attribute such as `Interactive.mouse_over/1` is left off its owner; other
+An unsupported attribute such as `Font.letter_spacing/1` is left off its owner, including inside an interaction style; other
 attributes and callbacks still work. An unsupported element such as video is
 omitted together with its children and Nearby panels. Each skipped feature logs
 once per renderer. A valid custom font falls back to a bundled face; an unreadable

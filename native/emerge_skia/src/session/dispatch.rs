@@ -12,6 +12,7 @@ mod editing;
 mod gesture;
 mod keyboard;
 mod mouse;
+mod styles;
 mod text_click;
 use crate::tree::editor::Command;
 use gesture::{Gesture, Source};
@@ -159,6 +160,7 @@ pub(super) struct Dispatcher {
     focus: Option<Attachment>,
     clicks: text_click::TextClicks,
     mouse: mouse::Mouse,
+    styles: crate::tree::interaction::styles::Selection,
     keyboard: keyboard::Keyboard,
     #[cfg(all(target_os = "linux", feature = "wayland"))]
     pub(super) clipboard: Option<super::wayland::ClipboardRequest>,
@@ -244,6 +246,7 @@ impl Dispatcher {
                 &Context::new(owner, env, self.target, f),
             );
         }
+        self.install_style(s, old, f, owner);
         let changed = old.is_none_or(|o| {
             o.revision != f.revision
                 || o.id.generation != f.id.generation
@@ -321,6 +324,7 @@ impl Dispatcher {
         self.keyboard.clear();
         let old = self.focus;
         self.focus = next.map(|t| t.key);
+        self.style_focus(next, cx.owner);
         if old.is_some_and(editor) || self.focus.is_some_and(editor) {
             for k in [old, self.focus].into_iter().flatten() {
                 if let Some(field) = nav.and_then(|n| n.editor(k)) {
@@ -419,6 +423,7 @@ impl Dispatcher {
         };
         let s = &f.scene;
         self.mouse.input(s, &cx, &event);
+        self.pointer_style(s, &event, owner);
         use input::{InputEvent::*, TouchPhase::*};
         match event {
             TextCommit { text, mods }

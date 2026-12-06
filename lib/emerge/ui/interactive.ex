@@ -45,7 +45,10 @@ defmodule Emerge.UI.Interactive do
 
   When more than one state is active, their styles combine. If two active states
   set the same attr, `mouse_down` wins over `focused`, and `focused` wins over
-  `mouse_over`.
+  `mouse_over`. Properties not set by the winning state keep their earlier values.
+  On retained Wayland and binary headless, `focused/1` does not make an element a
+  Tab stop, and `mouse_down/1` does not give it a click handler or capture the
+  pointer. A press loses its styling on release or when the pointer leaves it.
 
   ## Examples
 

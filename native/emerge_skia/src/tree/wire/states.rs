@@ -1,0 +1,277 @@
+//! Counted decorative overrides; offsets always refer to the original block.
+//! The writer validates every reachable combination before publishing any.
+use super::*;
+use std::sync::{Arc, OnceLock};
+
+// Unstyled definitions pay one nullable pointer, never seven copies of Attrs.
+#[derive(Clone, Debug, Default)]
+pub(in crate::tree) struct Handle(Option<Arc<Info>>);
+#[derive(Debug)]
+struct Info {
+    spec: States,
+    grant: Option<storage::Grant>,
+    variants: OnceLock<(Box<[Attrs]>, storage::Grant)>,
+}
+impl std::ops::Deref for Handle {
+    type Target = States;
+    fn deref(&self) -> &States {
+        const EMPTY: States = States {
+            at: [0; 3],
+            padding_at: 0,
+            mask: 0,
+            pose: false,
+            art: false,
+            fonts: text::StyleFonts {
+                faces: 0,
+                sizes: [0; 3],
+            },
+            material: false,
+            group: false,
+            rules: false,
+            bytes: 0,
+        };
+        self.0.as_ref().map_or(&EMPTY, |i| &i.spec)
+    }
+}
+impl Handle {
+    pub fn any(&self) -> bool {
+        self.0.is_some()
+    }
+    pub(super) fn new(spec: States, quota: Option<&mut storage::Allowance>) -> Result<Self> {
+        let grant = quota
+            .map(|q| q.reserve(size_of::<Info>() + 64))
+            .transpose()?;
+        Ok(Self(Some(Arc::new(Info {
+            spec,
+            grant,
+            variants: OnceLock::new(),
+        }))))
+    }
+    pub(in crate::tree) fn metadata_credit(&self) -> usize {
+        self.0
+            .as_ref()
+            .and_then(|i| i.grant.as_ref())
+            .map_or(0, storage::Grant::bytes)
+    }
+    pub(in crate::tree) fn compile(
+        &self,
+        a: &Attrs,
+        raw: &[u8],
+        shape: Shape,
+        backing: &mut storage::Grant,
+    ) {
+        if let Some(info) = &self.0 {
+            let grant = backing.split(info.spec.credit());
+            let mut variants = Vec::with_capacity(info.spec.count());
+            variants.extend(
+                info.spec
+                    .variants(a, raw, shape, false)
+                    .map(|v| v.expect("validated interaction style").0),
+            );
+            info.variants
+                .set((variants.into_boxed_slice(), grant))
+                .expect("fresh definition");
+        }
+    }
+    pub(in crate::tree) fn get(&self, mask: u8) -> Option<&Attrs> {
+        let info = self.0.as_ref()?;
+        let i = info.spec.index(mask).checked_sub(1)?;
+        Some(&info.variants.get().expect("compiled live style").0[i])
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(in crate::tree) struct States {
+    at: [u32; 3],
+    pub(super) padding_at: u32,
+    pub(in crate::tree) pose: bool,
+    mask: u8,
+    pub(in crate::tree) art: bool,
+    pub(in crate::tree) fonts: text::StyleFonts,
+    pub(in crate::tree) material: bool,
+    pub(in crate::tree) group: bool,
+    pub(in crate::tree) rules: bool,
+    pub(in crate::tree) bytes: u32,
+}
+impl States {
+    pub(in crate::tree) fn present(self) -> u8 {
+        self.mask
+    }
+    pub(in crate::tree) fn any(self) -> bool {
+        self.mask != 0
+    }
+    pub(in crate::tree) fn index(self, mask: u8) -> usize {
+        let mut index = 0;
+        let mut bit = 1;
+        for i in 0..3 {
+            if self.mask & (1 << i) != 0 {
+                if mask & (1 << i) != 0 {
+                    index |= bit;
+                }
+                bit <<= 1;
+            }
+        }
+        index
+    }
+    fn count(self) -> usize {
+        (1usize << self.mask.count_ones()) - 1
+    }
+    pub(in crate::tree) fn credit(self) -> usize {
+        if self.any() {
+            self.count() * size_of::<Attrs>() + 64
+        } else {
+            0
+        }
+    }
+    pub(super) fn record(&mut self, tag: u8, raw: &[u8], r: &mut Reader) -> Result<()> {
+        let i = match tag {
+            46 => 0,
+            59 => 1,
+            _ => 2,
+        };
+        if self.at[i] != 0 {
+            return Err("duplicate interaction state".into());
+        }
+        self.at[i] = (raw.len() - r.0.len()) as u32;
+        let bytes = r.block()?;
+        if bytes != [0, 0] {
+            self.mask |= 1 << i;
+        }
+        Ok(())
+    }
+    pub(in crate::tree) fn variants(
+        self,
+        a: &Attrs,
+        raw: &[u8],
+        shape: Shape,
+        layout_angle: bool,
+    ) -> impl Iterator<Item = Result<(Attrs, text::StyleFonts)>> {
+        (1..8u8)
+            .filter(move |m| m & !self.mask == 0)
+            .map(move |mask| {
+                let mut next = a.clone();
+                next.states = Handle::default(); // compiled variants must not retain their own table
+                let mut fonts = text::StyleFonts::default();
+                for (i, at) in self.at.into_iter().enumerate() {
+                    if mask & (1 << i) == 0 {
+                        continue;
+                    }
+                    let mut r = Reader(Reader(&raw[at as usize..]).block()?);
+                    let mut seen = 0u64;
+                    for _ in 0..r.count()? {
+                        let tag = r.byte()?;
+                        if tag >= 64 || seen & (1u64 << tag) != 0 {
+                            return Err("invalid or duplicate interaction style attribute".into());
+                        }
+                        seen |= 1u64 << tag;
+                        match tag {
+                            12 => {
+                                if shape != Shape::Image {
+                                    next.image_src = Default::default();
+                                }
+                                next.background = None;
+                                next.decor.background_gradient = Default::default();
+                                r.background(&mut next, raw, shape)?;
+                            }
+                            63 if shape == Shape::Image && next.svg_expected => {
+                                (next.svg_color, next.svg_gradient) = r.ink(raw)?
+                            }
+                            16 | 18..=20 => {
+                                r.font_attr(tag, &mut next)?;
+                                if tag == 16 {
+                                    fonts.sizes[i] = next.font_size.unwrap().to_bits() + 1;
+                                } else {
+                                    fonts.faces |= match tag {
+                                        18 => 1 << next.family.unwrap() as u8,
+                                        19 => 4 << next.weight.unwrap() as u8,
+                                        20 => 64 << u8::from(next.italic.unwrap()),
+                                        _ => unreachable!(),
+                                    };
+                                }
+                            }
+                            30 => next.text_align = Some(r.alignment("text alignment")?),
+                            13..=15 | 17 | 31..=35 | 47 | 48 | 51 | 52 => {
+                                r.decorative(tag, raw, shape, &mut next, true, layout_angle)?
+                            }
+                            _ => {
+                                return Err(format!(
+                                    "unsupported interaction style attribute {tag}"
+                                ));
+                            }
+                        }
+                    }
+                    if !r.0.is_empty() {
+                        return Err("trailing interaction style bytes".into());
+                    }
+                }
+                let padding = if self.padding_at == 0 {
+                    [0.; 4]
+                } else {
+                    Reader(&raw[self.padding_at as usize..]).padding()?
+                };
+                next.sizing.padding = std::array::from_fn(|i| padding[i] + next.decor.border[i]);
+                Ok((next, fonts))
+            })
+    }
+}
+impl Reader<'_> {
+    pub(super) fn decorative(
+        &mut self,
+        tag: u8,
+        raw: &[u8],
+        shape: Shape,
+        a: &mut Attrs,
+        nested: bool,
+        layout_angle: bool,
+    ) -> Result<()> {
+        match tag {
+            13 => {
+                a.decor.radius = self.quad()?;
+                a.image_host_clip = true;
+            }
+            14 => {
+                a.decor.border = self.quad()?;
+                a.image_host_clip = true;
+            }
+            15 => (a.decor.border_color, a.decor.border_gradient) = self.ink(raw)?,
+            51 => {
+                a.decor.style = self.byte()?;
+                if a.decor.style > 2 {
+                    return Err("invalid border style".into());
+                }
+            }
+            52 => (a.decor.shadows, a.decor.max_shadow) = self.shadows(raw)?,
+            33 => {
+                if nested && layout_angle {
+                    return Err("conflicting layout and paint transforms".into());
+                }
+                a.pose.degrees = (self.signed()? % 360.) as f32;
+            }
+            34 => {
+                if nested && a.layout_scale.is_some() {
+                    return Err("conflicting layout and paint transforms".into());
+                }
+                a.pose.zoom = self.signed()? as f32;
+                if !a.pose.zoom.is_finite() {
+                    return Err(if shape == Shape::Image {
+                        "image paint scale exceeds device range"
+                    } else {
+                        "paint scale exceeds device range"
+                    }
+                    .into());
+                }
+            }
+            35 => {
+                let alpha = (self.signed()?.clamp(0., 1.) as f32 * 255.).round() as u8;
+                a.opacity = (alpha != 255).then_some(alpha);
+            }
+            31 => a.offset[0] = self.signed()?,
+            32 => a.offset[1] = self.signed()?,
+            47 => a.underline = Some(self.flag()?),
+            48 => a.strike = Some(self.flag()?),
+            17 => (a.color, a.font_gradient) = self.ink(raw)?,
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+}

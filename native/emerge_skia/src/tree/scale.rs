@@ -23,6 +23,17 @@ impl Inputs {
         self.declared_size
             .unwrap_or_else(|| pixels(16., self.scale))
     }
+    pub fn font(self, a: &Attrs, scale: f32) -> Self {
+        Self {
+            face: Face {
+                family: a.family.unwrap_or(self.face.family),
+                weight: a.weight.unwrap_or(self.face.weight),
+                italic: a.italic.unwrap_or(self.face.italic),
+            },
+            declared_size: a.font_size.map(|s| pixels(s, scale)).or(self.declared_size),
+            scale,
+        }
+    }
     pub fn child(self, a: &Attrs, shape: Shape, nested: bool) -> Result<Self, String> {
         let local = a.layout_scale.unwrap_or(1.);
         // Main's flat root path multiplies the wire f64 before narrowing. Its
@@ -35,15 +46,7 @@ impl Inputs {
         if !scale.is_finite() || scale <= 0. {
             return Err("layout scale exceeds device range".into());
         }
-        let next = Self {
-            face: Face {
-                family: a.family.unwrap_or(self.face.family),
-                weight: a.weight.unwrap_or(self.face.weight),
-                italic: a.italic.unwrap_or(self.face.italic),
-            },
-            declared_size: a.font_size.map(|s| pixels(s, scale)).or(self.declared_size),
-            scale,
-        };
+        let next = self.font(a, scale);
         if (a.font_size.is_some() || shape.uses_glyphs()) && !next.font_size().is_finite() {
             return Err("font size exceeds device range".into());
         }

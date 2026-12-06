@@ -240,6 +240,7 @@ pub(super) struct Layers {
     measures: Measurements,
     local_frames: SecondaryMap<Key, Rect>,
     pub(super) scroll: scroll::Ports,
+    pub(super) has_hover_styles: bool,
     pub(super) navigation_changed: bool,
     pub(super) editor_lines_changed: bool,
     pub(super) focus_ports_changed: bool,
@@ -1114,7 +1115,16 @@ impl Layers {
                 self.invalidate_early_heights(e, k);
             }
         }
-        let ctx = e.slots[k].admitted;
+        let admitted = e.slots[k].admitted;
+        let ctx = if self.text.strikes.styled() {
+            e.slots[k]
+                .parent
+                .map(|p| self.context[p].inputs)
+                .unwrap_or_default()
+                .font(&e.attrs[k], admitted.scale)
+        } else {
+            admitted
+        };
         let text_align = e.attrs[k]
             .text_align
             .or_else(|| e.slots[k].parent.map(|p| self.context[p].text_align))

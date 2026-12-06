@@ -11,6 +11,7 @@ pub(super) struct Change {
     pub membership: bool,
     pub old_parent: Option<(Option<Key>, Option<Slot>)>,
     pub image: Option<crate::raster_assets::Source>,
+    pub style_before: u8,
     pub image_draft: bool,
     pub layout_before: Option<rotation::Dependencies>,
     pub attrs: Option<declaration::LocalKey>,
@@ -266,7 +267,7 @@ impl Layers {
             }
             let shared_order =
                 shared.is_some_and(|(a, b)| !std::sync::Arc::ptr_eq(&a.children, &b.children));
-            if e.slots[k].stats.indexed()
+            if e.slots[k].stats.affects_navigation(self.has_hover_styles)
                 && (change.cold
                     || change.reattached
                     || moved
@@ -356,21 +357,24 @@ impl Layers {
                 self.invalidate_attrs(e, k, old, &source.raw);
             }
             if let Some((before, next)) = shared {
-                if !std::sync::Arc::ptr_eq(&before.block, &next.block) {
+                if !std::sync::Arc::ptr_eq(&before.block, &next.block)
+                    || change.style_before != e.attrs.active.get(&k).copied().unwrap_or(0)
+                {
                     let (a, b) = (&before.block, &next.block);
                     self.navigation_changed |= a.bindings != b.bindings;
                     check_policies |=
                         a.attrs
                             .scroll_policy
                             .differs(&a.raw, b.attrs.scroll_policy, &b.raw);
-                    if a.attrs
+                    let prior = a.styled(change.style_before);
+                    if prior
                         .font_gradient
-                        .differs(&a.raw, b.attrs.font_gradient, &b.raw)
+                        .differs(&a.raw, e.attrs[k].font_gradient, &b.raw)
                     {
                         e.slots[k].ink_revision += 1;
                     }
                     if change.pose_before.is_none() {
-                        self.invalidate_attrs(e, k, &a.attrs, &a.raw);
+                        self.invalidate_attrs(e, k, prior, &a.raw);
                     }
                 }
                 if shared_order {
@@ -408,8 +412,11 @@ impl Layers {
         let next = &e.attrs[k];
         let depth = e.depth(k);
         let shape = e.slots[k].shape;
-        self.navigation_changed |= old.actions.has(interaction::Actions::HOVER)
-            != next.actions.has(interaction::Actions::HOVER)
+        self.navigation_changed |= old.actions.has(interaction::Actions::HOVER_PATH)
+            != next.actions.has(interaction::Actions::HOVER_PATH)
+            || old.actions.any() != next.actions.any() && self.has_hover_styles
+            || old.actions.has(interaction::Actions::STYLE_OVER)
+                != next.actions.has(interaction::Actions::STYLE_OVER)
             || old.actions.focusable() != next.actions.focusable()
             || (!e.slots[k].stats.stops.is_empty()
                 && (old.actions != next.actions

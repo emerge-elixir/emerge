@@ -2623,3 +2623,68 @@ fn five_mouse_readers_keep_their_own_hover_ancestry_and_release_geometry() {
         )
     })
 }
+
+#[test]
+fn five_readers_pin_the_selected_style_not_the_next_pointer_or_document() {
+    use interaction::{
+        Actions,
+        styles::{Inbox, Selection},
+    };
+    heap_test(|c| {
+        let fields = block(&[
+            px(1, 16.),
+            px(2, 24.),
+            vec![61, 1],
+            state(46, &[number(31, 4.), number(16, 12.), color([0, 255, 0])]),
+            state(59, &[number(31, 8.), color([0, 0, 255])]),
+            state(60, &[number(31, 12.), color([255, 255, 255])]),
+        ]);
+        let wire = upload(&[
+            node(1, 4, block(&[px(1, 64.), px(2, 24.)]), &[2]),
+            node(2, 4, fields, &[3]),
+            node(3, 5, text("a"), &[]),
+        ]);
+        let mut writer = Publisher::new(0);
+        let mut tree = Tree::for_session(0);
+        writer.apply(&wire, 1.).unwrap().install(&mut tree);
+        let key = Attachment(tree.elements.ids[&2], 0);
+        let inbox = Inbox::default();
+        let frames = [0, 1, 3, 7, 2].map(|mask| {
+            let mut selected = Selection::default();
+            if mask & 1 != 0 {
+                selected.over.push(key);
+            }
+            selected.focus = (mask & 2 != 0).then_some(key);
+            selected.down = (mask & 4 != 0).then_some(key);
+            let s = c.zero("select, resolve inherited strike, refresh and seal", || {
+                inbox.post(&selected);
+                inbox.collect(&mut tree, false);
+                tree.refresh(64., 24., 1.).unwrap();
+                tree.seal().unwrap()
+            });
+            (mask, s)
+        });
+        for (mask, s) in frames {
+            let x = match mask {
+                0 => 0,
+                1 => 4,
+                2 | 3 => 8,
+                7 => 12,
+                _ => unreachable!(),
+            };
+            let at = |x| s.hits.match_at(s.viewport, x, 2., Actions::PRESS);
+            assert!(at(x as f32 - 1.).is_none());
+            assert_eq!(at(x as f32 + 2.).unwrap().key, key);
+            let expected = match mask {
+                0 => [0; 4],
+                1 => [0, 255, 0, 255],
+                2 | 3 => [0, 0, 255, 255],
+                7 => [255; 4],
+                _ => unreachable!(),
+            };
+            let i = (22 * 64 + x + 2) * 4;
+            assert_eq!(&s.rasterize().unwrap()[i..i + 4], &expected);
+        }
+        assert_eq!(tree.encode(), wire);
+    })
+}

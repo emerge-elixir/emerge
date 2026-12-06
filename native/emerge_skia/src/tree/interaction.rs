@@ -1,4 +1,5 @@
 //! Presence bits only. Application messages stay in the installed BEAM route.
+pub(crate) mod styles;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Actions([u8; 3]);
 impl Actions {
@@ -21,11 +22,21 @@ impl Actions {
     pub const MOUSE_ENTER: u32 = 1 << 15;
     pub const MOUSE_LEAVE: u32 = 1 << 16;
     pub const MOUSE_MOVE: u32 = 1 << 17;
+    pub const STYLE_OVER: u32 = 1 << 18;
+    pub const STYLE_DOWN: u32 = 1 << 19;
+    pub const STYLE_FOCUS: u32 = 1 << 20;
+    pub const STYLE: u32 = Self::STYLE_OVER | Self::STYLE_DOWN | Self::STYLE_FOCUS;
+    pub const HOVER_PATH: u32 = Self::HOVER | Self::STYLE_OVER;
+    pub(super) fn styles(&mut self, mask: u8) {
+        self.update(Self::STYLE_OVER, mask & 1 != 0);
+        self.update(Self::STYLE_FOCUS, mask & 2 != 0 && self.focusable());
+        self.update(Self::STYLE_DOWN, mask & 4 != 0);
+    }
     pub const HOVER: u32 = Self::MOUSE_ENTER | Self::MOUSE_LEAVE;
     pub const MOUSE: u32 = Self::MOUSE_DOWN | Self::MOUSE_UP | Self::HOVER | Self::MOUSE_MOVE;
     // Down also competes with the existing focus/gesture/control press owners;
     // move competes with all ordinary cursor owners. Up is location-only.
-    pub const PRIMARY_PRESS: u32 = !Self::MOUSE | Self::MOUSE_DOWN;
+    pub const PRIMARY_PRESS: u32 = !(Self::MOUSE | Self::STYLE) | Self::MOUSE_DOWN;
     pub const CLICK: u32 = 1;
     pub const FOCUS: u32 = 2;
     pub const BLUR: u32 = 4;
@@ -74,13 +85,16 @@ impl Actions {
         self.has(Self::FOCUS | Self::BLUR | Self::PRESS | Self::EDITOR | Self::SLIDER | Self::KEYS)
     }
     pub(super) fn mouse_bits(self) -> u8 {
-        ((self.bits() & Self::MOUSE) >> 13) as u8
+        ((self.bits() & (Self::MOUSE | Self::STYLE)) >> 13) as u8
     }
     pub(super) fn mouse_mask(bits: u8) -> u32 {
         u32::from(bits) << 13
     }
     pub fn any(self) -> bool {
         self.bits() != 0
+    }
+    pub fn same_behavior(self, other: Self) -> bool {
+        (self.bits() ^ other.bits()) & !Self::STYLE == 0
     }
     pub fn drag(self) -> bool {
         self.has(Self::DRAG)

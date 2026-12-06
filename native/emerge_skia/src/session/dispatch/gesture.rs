@@ -73,6 +73,9 @@ fn direction([dx, dy]: [f32; 2]) -> Option<usize> {
     }
 }
 impl Gesture {
+    pub(super) fn contact_sample(self) -> (Source, [f32; 2]) {
+        (self.source, self.last)
+    }
     pub(super) fn sliding(self) -> Option<Attachment> {
         self.listener
             .filter(|_| matches!(self.mode, Mode::Slider))
@@ -102,7 +105,7 @@ impl Gesture {
                 Mode::Slider => h.actions.has(Actions::SLIDER),
                 Mode::Editor => h.actions.has(Actions::EDITOR),
                 Mode::Swipe(_) => h.actions.swipes(),
-                _ => h.actions == old.actions,
+                _ => h.actions.same_behavior(old.actions),
             })
     }
     pub(super) fn valid(self, s: &Scene, driver: &Driver) -> bool {

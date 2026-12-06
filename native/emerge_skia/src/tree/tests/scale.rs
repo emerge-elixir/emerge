@@ -312,3 +312,45 @@ fn fractional_threshold_scales_a_length_before_narrowing_and_uses_the_actual_lin
     assert!(bounds(&r, 2).width > 40.);
     assert_eq!(bounds(&r, 3).y, 10.);
 }
+
+#[test]
+fn a_surviving_styled_font_uses_its_declaring_scale_after_move_and_display_rebase() {
+    use interaction::styles::{Inbox, Selection};
+    let full = upload(&[
+        node(1, 3, block(&[]), &[2, 3]),
+        node(2, 4, zoom(2.), &[4]),
+        node(3, 4, zoom(3.), &[]),
+        node(4, 4, block(&[state(46, &[number(16, 12.)])]), &[5]),
+        node(5, 5, text("a"), &[]),
+    ]);
+    let mut writer = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    writer.apply(&full, 1.).unwrap().install(&mut t);
+    let mut selection = Selection::default();
+    selection.over.push(Attachment(t.elements.ids[&4], 0));
+    let inbox = Inbox::default();
+    inbox.post(&selection);
+    assert!(inbox.collect(&mut t, false));
+    let check = |t: &mut Tree, scale, size| {
+        t.refresh(160., 160., scale).unwrap();
+        assert_eq!(t.layers.runs[t.elements.ids[&5]].metrics.size, size);
+    };
+    check(&mut t, 1., 24.);
+    check(&mut t, 2., 48.);
+    writer
+        .apply(
+            &patch(
+                1,
+                1,
+                &[edges(1, 3, &[2, 3]), edges(2, 4, &[]), edges(3, 4, &[4])],
+            ),
+            1.,
+        )
+        .unwrap()
+        .install(&mut t);
+    inbox.collect(&mut t, true);
+    check(&mut t, 2., 72.);
+    inbox.post(&Selection::default());
+    assert!(inbox.collect(&mut t, false));
+    check(&mut t, 2., 96.);
+}

@@ -8,7 +8,7 @@ rustler::atoms! { mouse_down, mouse_up, mouse_move, mouse_enter, mouse_leave }
 
 #[derive(Default)]
 pub(super) struct Mouse {
-    position: Option<[f32; 2]>,
+    pub(super) position: Option<[f32; 2]>,
     remapped_from: Option<[f32; 2]>,
     position_changed: bool,
     leaf: Option<Attachment>,
@@ -34,7 +34,7 @@ fn dispatch_at(scene: &Scene, xy: [f32; 2], cx: &Context, event: Option<(u32, At
                 xy[0],
                 xy[1],
                 match mask {
-                    Actions::MOUSE_MOVE => u32::MAX,
+                    Actions::MOUSE_MOVE => !Actions::STYLE,
                     Actions::MOUSE_DOWN => Actions::PRIMARY_PRESS,
                     _ => mask,
                 },

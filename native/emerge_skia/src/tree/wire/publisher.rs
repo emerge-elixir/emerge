@@ -14,6 +14,7 @@ struct Totals {
     glyphs: usize,
     editors: usize,
     sliders: usize,
+    styled: usize,
     multiline: usize,
     bound: usize,
     hover: usize,
@@ -36,6 +37,7 @@ impl Totals {
     fn count(&mut self, shape: Shape, a: &Attrs, raw: usize, add: bool) {
         let count = |n: &mut usize, v: usize| if add { *n += v } else { *n -= v };
         count(&mut self.nodes, 1);
+        count(&mut self.styled, usize::from(a.states.any()));
         count(&mut self.raw, raw);
         count(
             &mut self.bound,
@@ -43,7 +45,7 @@ impl Totals {
         );
         count(
             &mut self.hover,
-            usize::from(a.actions.has(interaction::Actions::HOVER)),
+            usize::from(a.actions.has(interaction::Actions::HOVER_PATH)),
         );
         count(&mut self.sliders, usize::from(shape == Shape::Slider));
         count(&mut self.editors, usize::from(shape.editor()));
@@ -52,23 +54,23 @@ impl Totals {
             count(&mut self.glyphs, usize::from(a.glyph_count));
         }
         count(&mut self.texts, usize::from(shape.uses_glyphs()));
-        count(&mut self.images, usize::from(a.has_art()));
+        count(&mut self.images, usize::from(a.possible_art()));
         count(&mut self.hosts, usize::from(shape.has_prose_sites()));
         count(&mut self.clip_nearby, usize::from(a.clip_nearby));
         count(&mut self.scrolls, usize::from(a.scroll.tracked()));
         self.had_scroll_callback |= add && a.scroll.emit;
-        count(&mut self.groups, usize::from(a.opacity.is_some()));
-        count(&mut self.poses, usize::from(a.pose_declared));
-        count(&mut self.materials, usize::from(a.material()));
-        count(&mut self.material_bytes, a.material_bytes());
+        count(&mut self.groups, usize::from(a.priced_group()));
+        count(&mut self.poses, usize::from(a.priced_pose()));
+        count(&mut self.materials, usize::from(a.priced_material()));
+        count(&mut self.material_bytes, a.priced_bytes());
         count(&mut self.scales, usize::from(a.layout_scale.is_some()));
-        count(&mut self.rules, usize::from(a.has_rules()));
+        count(&mut self.rules, usize::from(a.priced_rules()));
     }
 }
 // A workspace is sent only on growth. Its arrays are provisioned against the
 // declaration, not borrowed from a computing tree. In steady state a turn
 // carries no computed stores. Two glyph generations can overlap in measure.
-const DIMENSIONS: usize = 25;
+const DIMENSIONS: usize = 26;
 #[derive(Default, Clone, Copy)]
 struct Capacity {
     // Already reserved by the writer for old and staged generational keys.
@@ -144,7 +146,8 @@ impl Capacity {
                 t.bound,
                 t.multiline,
                 t.sliders,
-                t.hover,
+                tree.hover_links(t.hover),
+                t.styled.min(MAX_DEPTH + 3),
             ],
             window,
         })
@@ -204,6 +207,7 @@ impl Capacity {
             multi,
             sliders,
             hover,
+            styled,
         ] = self.dimensions;
         let editors = single + multi;
         let hits = paint::HitDemand {
@@ -247,6 +251,7 @@ impl Capacity {
             2048, // multiline editor map and installed navigation handles
             0,    // slider map and navigation handles priced on both paths
             0,    // sparse hover links priced below
+            0,    // active state masks priced below
         ];
         let legacy = std::iter::once(keys)
             .chain(self.dimensions)
@@ -358,6 +363,7 @@ impl Capacity {
                     paint::editor_bank_credit(single, multi, SESSION_READERS)
                         + base_price::array::<true, skia_safe::Point>(band_points as u128)
                             * (SESSION_READERS + 1) as u128
+                        + interaction::styles::credit(styled)
                         + paint::hover_credit(hover, SESSION_READERS)
                         + paint::slider_credit(sliders, SESSION_READERS)
                         + paint::bound_stop_credit(bound, SESSION_READERS),
@@ -385,6 +391,11 @@ impl Capacity {
         t.elements
             .sliders
             .try_reserve(sliders)
+            .map_err(pool::capacity_error)?;
+        t.elements
+            .attrs
+            .active
+            .try_reserve(2 * styled)
             .map_err(pool::capacity_error)?;
         t.output.reserve_hover(hover, Budget(0))?;
         t.output.reserve_slider_stops(sliders)?;
@@ -545,7 +556,7 @@ impl Publisher {
             if let Some(k) = e.live(s.id) {
                 let a = &e.attrs[k];
                 t.count(s.shape, a, e.raw(k).len(), false);
-                if let Some(n) = a.font_size {
+                for n in a.declared_font_sizes() {
                     t.sizes.remove(n);
                 }
             }
@@ -578,7 +589,7 @@ impl Publisher {
                         || e.attrs[k].image_src.differs(e.raw(k), a.image_src, raw)
                 });
             t.count(s.shape, a, raw.len(), true);
-            if let Some(n) = a.font_size {
+            for n in a.declared_font_sizes() {
                 t.sizes.add(n)?;
             }
         }
@@ -666,15 +677,20 @@ impl Publisher {
             )
             .ok_or(storage::LIMIT)?;
         let descriptors = rows.document.reserve(256 + touched * 96)?;
-        let blocks_extent = b
-            .definitions
-            .iter()
-            .filter(|d| d.owners != 0)
-            .map(|d| {
-                let raw = rows.raw(&d.range);
-                BLOCK + raw.len() + d.keys.credit()
-            })
-            .sum::<usize>();
+        let (blocks_extent, metadata_extent) =
+            b.definitions
+                .iter()
+                .filter(|d| d.owners != 0)
+                .fold((0, 0), |(blocks, meta), d| {
+                    (
+                        blocks
+                            + BLOCK
+                            + rows.raw(&d.range).len()
+                            + d.keys.credit()
+                            + d.attrs.states.credit(),
+                        meta + d.attrs.states.metadata_credit(),
+                    )
+                });
         let orders_extent = b
             .entries
             .iter()
@@ -704,6 +720,7 @@ impl Publisher {
                                 .expect("proven media")
                                 .clone()
                         });
+                    attrs.states.compile(&attrs, &raw, d.shape, &mut backing);
                     Arc::new(Block {
                         _grant: backing.split(BLOCK + raw.len()),
                         bindings: d.keys.compile(&raw, &mut backing),
@@ -789,11 +806,13 @@ impl Publisher {
         let mut withdrawals = SmallVec::<[Arc<Block>; 4]>::with_capacity(n);
         withdrawals.extend(old_blocks.cloned());
         withdrawals.sort_unstable_by_key(Arc::as_ptr);
-        version.extent += blocks_extent;
+        version.extent += blocks_extent + metadata_extent;
         for group in withdrawals.chunk_by(Arc::ptr_eq) {
             let block = &group[0];
             if group.len() == block.owners.load(std::sync::atomic::Ordering::Relaxed) {
                 version.extent -= block._grant.bytes()
+                    + block.attrs.states.metadata_credit()
+                    + block.attrs.states.credit()
                     + block.bindings.as_ref().map_or(0, |keys| keys.grant.bytes());
             }
         }
@@ -1112,6 +1131,12 @@ impl Publication {
         }
         let rebuild = self.workspace.is_some();
         if let Some(mut workspace) = self.workspace {
+            let e = &mut t.elements;
+            for &k in e.attrs.active.keys() {
+                if e.attrs.authored(k).states.art {
+                    e.images.remove(k);
+                }
+            }
             workspace
                 .elements
                 .images
@@ -1145,7 +1170,9 @@ impl Publication {
         let e = &mut t.elements;
         for &k in self.removed.iter() {
             if e.slots.contains_key(k) {
-                t.layers.navigation_changed |= e.slots[k].stats.indexed();
+                t.layers.navigation_changed |= e.slots[k]
+                    .stats
+                    .affects_navigation(t.layers.has_hover_styles);
                 t.layers.evict(k);
                 t.output.forget_material(k);
                 e.evict(k);
@@ -1160,8 +1187,13 @@ impl Publication {
         // Backgrounds can disappear without detaching their hosts. Withdraw
         // subscriptions before adding any new ones within the reserved count.
         if !rebuild && e.images.active != 0 {
-            for c in self.changes.iter().filter(|c| c.art == ArtChange::Withdraw) {
-                e.withdraw_art(c.key);
+            for c in self.changes.iter() {
+                if (c.art == ArtChange::Withdraw
+                    || !e.attrs.active.is_empty() && e.attrs.active.contains_key(&c.key))
+                    && !e.attrs[c.key].has_art()
+                {
+                    e.withdraw_art(c.key);
+                }
             }
         }
         let mut bind = |c: Change| {
@@ -1176,6 +1208,7 @@ impl Publication {
                 m.change.old_parent.get_or_insert((m.parent, m.slot));
             }
             if !m.change.cold && m.change.before.is_none() {
+                m.change.style_before = e.attrs.active.get(&k).copied().unwrap_or(0);
                 m.change.before = old.get(k).cloned();
             }
             m.parent = r.parent;
@@ -1183,9 +1216,20 @@ impl Publication {
             m.stats = r.stats;
             m.admitted = r.inputs;
             m.change.membership |= c.membership;
-            if c.art == ArtChange::Request
-                || (rebuild && r.block.attrs.has_art() && !e.images.bound(k))
+            let active = e.attrs.active.get(&k).copied().unwrap_or(0);
+            let request = if active != 0
+                && let Some(prev) = old.get(k)
             {
+                let a = prev.block.styled(active);
+                let b = r.block.styled(active);
+                b.has_art()
+                    && (a.svg_expected != b.svg_expected
+                        || a.image_src
+                            .differs(&prev.block.raw, b.image_src, &r.block.raw))
+            } else {
+                c.art == ArtChange::Request
+            };
+            if request || rebuild && r.block.attrs.has_art() && !e.images.bound(k) {
                 e.images.request(k);
             }
             e.touch(k);
@@ -1232,6 +1276,9 @@ impl Publication {
         }
         t.output.cancel_fits(e);
         t.output.scrolls = self.totals.scrolls;
+        t.layers.has_hover_styles = self.root.is_some_and(|k| {
+            e.slots[k].stats.hit.mouse_mask() & interaction::Actions::STYLE_OVER != 0
+        });
         t.root = self.root;
         t.layers.prepared_scale = self.scale;
         t.layers.text.strikes = self.strikes;

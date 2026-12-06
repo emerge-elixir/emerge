@@ -26,11 +26,11 @@ pub(in crate::tree) struct HitTopology {
     complex: bool,
 }
 impl HitTopology {
-    pub(super) fn mouse_mask(self) -> u32 {
+    pub(in crate::tree) fn mouse_mask(self) -> u32 {
         Actions::mouse_mask(self.mouse)
     }
     pub(super) fn hover_children(self) -> bool {
-        Actions::mouse_mask(self.child_mouse) & Actions::HOVER != 0
+        Actions::mouse_mask(self.child_mouse) & Actions::HOVER_PATH != 0
     }
     #[cfg(any(test, feature = "bench-diagnostics"))]
     fn scratch_bound_bytes(&self) -> usize {
@@ -57,7 +57,8 @@ impl HitTopology {
         self.largest_child = self.largest_child.max(sites);
     }
     pub(in crate::tree) fn owner(&mut self, shape: Shape, a: &Attrs) {
-        let plain = a.layout_scale.is_none()
+        let plain = !a.states.any()
+            && a.layout_scale.is_none()
             && !a.pose_declared
             && a.rotation == rotation::Rotation::default()
             && a.offset == [0.; 2];
@@ -86,6 +87,7 @@ impl HitTopology {
         self.mouse = self.child_mouse | a.actions.mouse_bits();
         self.own = a.actions.any() || a.scroll.tracked() || shape == Shape::Paragraph;
         self.complex = self.complex_children
+            || a.states.any()
             || a.pose_declared
             || a.material()
             || shape.has_prose_sites()
@@ -94,8 +96,18 @@ impl HitTopology {
     }
 }
 impl Subtree {
+    pub(in crate::tree) fn hover_links(self, tracked: usize) -> usize {
+        if self.hit.mouse_mask() & Actions::STYLE_OVER != 0 {
+            self.hit.sites() as usize
+        } else {
+            tracked
+        }
+    }
+    pub(in crate::tree) fn affects_navigation(self, styled: bool) -> bool {
+        self.indexed() || styled && self.hit.sites() != 0
+    }
     pub(in crate::tree) fn indexed(self) -> bool {
-        !self.stops.is_empty() || self.hit.mouse_mask() & Actions::HOVER != 0
+        !self.stops.is_empty() || self.hit.mouse_mask() & Actions::HOVER_PATH != 0
     }
     // The packed stop count summarizes actions.focusable() (focus/blur/press)
     // for navigation and its admission. Even a click-only mount reserves

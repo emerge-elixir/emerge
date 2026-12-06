@@ -62,6 +62,24 @@ impl Attrs {
         .map(|s| s.len as usize)
         .sum()
     }
+    pub fn priced_material(&self) -> bool {
+        self.material() || self.states.material
+    }
+    pub fn priced_bytes(&self) -> usize {
+        self.material_bytes().max(self.states.bytes as usize)
+    }
+    pub fn priced_rules(&self) -> bool {
+        self.has_rules() || self.states.rules
+    }
+    pub fn priced_group(&self) -> bool {
+        self.opacity.is_some() || self.states.group
+    }
+    pub fn priced_pose(&self) -> bool {
+        self.pose_declared || self.states.pose
+    }
+    pub fn declared_font_sizes(&self) -> impl Iterator<Item = f64> {
+        self.font_size.into_iter().chain(self.states.fonts.sizes())
+    }
     pub fn has_rules(&self) -> bool {
         self.underline == Some(true) || self.strike == Some(true)
     }

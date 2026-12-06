@@ -169,6 +169,10 @@ layout effect on El, Text, None, Paragraph or TextColumn. Calculated gaps are
 never serialized. A missing or non-boolean payload is refused before replacing
 the accepted tree.
 
+Tags `46` (hover), `59` (focus) and `60` (pressed) each contain a big-endian `u32` byte length and a complete attribute block (`u16` count, then tagged values). Each state may appear once. An empty block is valid and does not create a hit site. Nested tags use the same payloads and site restrictions as static ink: background (12), border/shadow (13–15, 51–52), font (16–20, 30, 47–48), SVG tint on SVG images (63) and paint transforms/opacity (31–35). Layout, events, Nearby, another state, duplicate nested tags and trailing bytes are not valid. Conflicting layout and paint transforms reject the declaration, including inactive overrides.
+
+Both retained ingresses validate every reachable combination before accepting a declaration. Apply only present properties, in base → hover → focus → pressed order. Selected attachments and effective values are runtime state, never encoded in the document.
+
 Tags `68`–`70` carry focused key down, up and completed-press bindings. Each is a big-endian `u32` payload length, then a `u16` entry count. In declaration order each entry has two `u16`-length UTF-8 strings (route, canonical key name), a modifier byte (shift/ctrl/alt/meta = bits 0–3), and a match byte (0 exact, 1 all required). Invalid framing, key names, mask bits or match modes reject the whole transaction. PIDs and callback messages remain on the BEAM.
 
 Layout scale is tag `78` followed by a finite, positive big-endian `f64`.

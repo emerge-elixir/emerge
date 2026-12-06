@@ -2241,7 +2241,7 @@ impl HitFrame {
             .unwrap_or((local.0, local.1, [0.; 2]))
     }
     pub(crate) fn listener_at(&self, v: Rect, px: f32, py: f32) -> Option<Listener> {
-        self.match_at(v, px, py, !Actions::MOUSE)
+        self.match_at(v, px, py, !(Actions::MOUSE | Actions::STYLE))
     }
     pub(crate) fn match_at(&self, v: Rect, px: f32, py: f32, mask: u32) -> Option<Listener> {
         let query = HitQuery::Point(mask);
@@ -2294,6 +2294,7 @@ fn local_point(x: f32, y: f32, origin: [f32; 2], scale: f32) -> [f64; 2] {
 /// No occurrence table, pool span, writable pixel target or mutable device state escapes.
 #[derive(Clone, Default)]
 pub(crate) struct Scene {
+    pub hover_epoch: u64,
     pub mouse_mask: u32,
     #[cfg(all(feature = "wayland", target_os = "linux"))]
     pub ime_caret: Option<(Attachment, Rect)>,
@@ -2502,6 +2503,7 @@ impl Tree {
         };
         o.install();
         let scene = Scene {
+            hover_epoch: self.hover_epoch,
             mouse_mask: self
                 .root
                 .map_or(0, |k| self.elements.slots[k].stats.hit.mouse_mask()),

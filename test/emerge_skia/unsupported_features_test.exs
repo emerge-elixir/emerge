@@ -28,7 +28,7 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
         height(fill()),
         Background.color(color),
         Event.on_press(msg),
-        Interactive.mouse_over([Background.color(:black)]),
+        Interactive.mouse_over([Font.underline()]),
         Event.on_mouse_move(:move)
       ],
       none()
@@ -56,13 +56,14 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
         assert [%{key: :button, attrs: attrs}] = assigned.children
         assert Map.has_key?(attrs, :on_mouse_move)
         assert Map.has_key?(attrs, :on_press)
+        assert Map.has_key?(attrs, :mouse_over)
         Headless.pixels()
       end)
 
     refute log =~ "Event.on_mouse_move/1"
 
-    for feature <- ["video/2", "Interactive.mouse_over/1"],
-        do: assert(length(String.split(log, feature)) == 2)
+    assert length(String.split(log, "video/2")) == 2
+    refute log =~ "Interactive.mouse_over/1"
 
     assert_raise RuntimeError, ~r/renderer_upload failed: unsupported/, fn ->
       EmergeSkia.upload_tree(strict, tree)
@@ -257,5 +258,37 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
 
     assert {:error, {:font_asset_load_failed, %{reason: "invalid custom font data"}}} =
              EmergeSkia.start(config(:warn_and_skip, font.(relative)))
+  end
+
+  test "nested paint keeps supported leaves while spacing and custom-family policies stay explicit" do
+    strict = start(config(:reject))
+    skip = start(config(:warn_and_skip))
+
+    tree =
+      el(
+        [
+          Interactive.mouse_over([
+            Background.color(:red),
+            Font.word_spacing(2),
+            Font.family("custom")
+          ])
+        ],
+        none()
+      )
+
+    assert_raise RuntimeError, ~r/renderer_upload failed:/, fn ->
+      EmergeSkia.upload_tree(strict, tree)
+    end
+
+    log =
+      capture_log(fn ->
+        {_, assigned} = EmergeSkia.upload_tree(skip, tree)
+        assert assigned.attrs.mouse_over == %{background: :red, font: :default}
+        assert is_binary(Headless.pixels())
+      end)
+
+    assert log =~ "Font.word_spacing/1"
+    assert log =~ "custom font unavailable"
+    refute log =~ "skipping unsupported Interactive"
   end
 end

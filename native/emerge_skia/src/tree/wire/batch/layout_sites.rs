@@ -138,7 +138,7 @@ impl Batch {
                         "scrollbars require a block container, not a paragraph continuation".into(),
                     );
                 }
-                if self.declaration(e, s.id).1.has_art() && self.inline_text(e, s.id) {
+                if self.declaration(e, s.id).1.possible_art() && self.inline_text(e, s.id) {
                     return Err("file backgrounds require a block box, not a paragraph span".into());
                 }
                 for c in self.layout_children(e, s.id) {

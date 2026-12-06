@@ -77,6 +77,20 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
         ])
       end
 
+      def render(%{pose: {:held_style, id, color}}) do
+        el(
+          [
+            key(id),
+            width(px(32)),
+            height(px(32)),
+            Background.color(color),
+            Event.on_mouse_down(id),
+            Interactive.mouse_down([Background.color(:green)])
+          ],
+          none()
+        )
+      end
+
       def render(%{pose: {:mouse_row, order}}) do
         row(
           [],
@@ -466,6 +480,27 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
     end
 
     if @api == :headless do
+      test "press selection on an installed attachment cannot style its ready replacement", %{
+        r: r,
+        v: v
+      } do
+        send(v, {:pose, {:held_style, :old, :red}})
+        stage(:installed, 3)
+        gate(r, :opportunity, true)
+        send(v, {:pose, {:held_style, :new, :blue}})
+        stage(:ready, 4)
+        button_at(r, :press, {5.0, 5.0})
+        assert_receive {:routed, {:old, %{x: 5.0, y: 5.0}}}
+        output(r, :red)
+        gate(r, :opportunity, false)
+        stage(:installed, 4)
+        output(r, :blue)
+        button_at(r, :release, {5.0, 5.0})
+        button_at(r, :press, {5.0, 5.0})
+        assert_receive {:routed, {:new, _}}
+        await_pixel(r, 4, {5, 5, 1, 1}, <<0, 255, 0, 255>>)
+      end
+
       test "hover leaves the retired route before entering the installed replacement, without a move",
            %{v: v, r: r} do
         send(v, {:pose, {:mouse_row, [:a, :b]}})

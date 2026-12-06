@@ -337,6 +337,7 @@ enum ImageAxis {
 }
 #[derive(Clone, Debug, Default)]
 struct Attrs {
+    states: wire::states::Handle,
     sizing: BoxStyle,
     // Guaranteed floor of a fill width, as a clamp of preferred outer width.
     // Only a wrapped edge reads this. None keeps the automatic minimum.
@@ -397,6 +398,9 @@ impl MainSpacing {
     }
 }
 impl Attrs {
+    fn possible_art(&self) -> bool {
+        self.has_art() || self.states.art
+    }
     fn has_art(&self) -> bool {
         self.image_src.len != 0
     }
@@ -650,6 +654,7 @@ impl Rect {
 }
 #[derive(Default)]
 pub struct Tree {
+    hover_epoch: u64,
     workspace: Option<std::sync::Arc<std::sync::Mutex<storage::Grant>>>,
     elements: Elements,
     root: Option<Key>,

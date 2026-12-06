@@ -51,6 +51,14 @@ fn block(fields: &[Bytes]) -> Bytes {
         .chain(fields.iter().flatten().copied())
         .collect()
 }
+fn state(tag: u8, fields: &[Bytes]) -> Bytes {
+    let raw = block(fields);
+    [tag]
+        .into_iter()
+        .chain((raw.len() as u32).to_be_bytes())
+        .chain(raw)
+        .collect()
+}
 fn number(tag: u8, v: f64) -> Bytes {
     [tag].into_iter().chain(v.to_be_bytes()).collect()
 }

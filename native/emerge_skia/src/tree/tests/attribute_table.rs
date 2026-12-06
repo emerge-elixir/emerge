@@ -376,3 +376,32 @@ fn malformed_mouse_flags_never_replace_the_accepted_binding() {
         assert_eq!(live.encode(), before);
     }
 }
+
+#[test]
+fn dormant_state_blocks_are_validated_atomically_on_both_ingresses() {
+    let mut d = Tree::default();
+    let mut w = Publisher::new(0);
+    let mut live = Tree::for_session(0);
+    let full = upload(&[node(1, 4, block(&[state(46, &[number(35, 0.5)])]), &[])]);
+    d.upload(&full).unwrap();
+    w.apply(&full, 1.).unwrap().install(&mut live);
+    for fields in [
+        vec![state(60, &[px(1, 10.)])],
+        vec![state(46, &[state(59, &[])])],
+        vec![state(59, &[vec![47, 2]])],
+        vec![state(46, &[vec![40, 1]])],
+        vec![state(60, &[number(31, 1e100)])],
+        vec![state(46, &[number(16, f64::INFINITY)])],
+        vec![state(46, &[number(16, 4.), number(16, 8.)])],
+        vec![state(59, &[]), state(59, &[])],
+        vec![vec![60, 0, 0, 0, 3, 0, 0, 0]],
+    ] {
+        let wire = set(1, 4, block(&fields));
+        assert_eq!(
+            d.patch(&wire).unwrap_err(),
+            w.apply(&wire, 1.).err().unwrap()
+        );
+        assert_eq!(d.encode(), full);
+        assert_eq!(live.encode(), full);
+    }
+}

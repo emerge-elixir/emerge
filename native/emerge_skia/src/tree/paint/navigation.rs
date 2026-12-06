@@ -35,6 +35,11 @@ fn mapped(m: Matrix, r: Rect) -> Rect {
         height: b.height(),
     }
 }
+#[derive(Clone, Copy)]
+struct HoverLink {
+    parent: Option<Attachment>,
+    styled: bool,
+}
 type SliderStop = (usize, Arc<slider::Endpoint>, [f64; 2]);
 #[derive(Default)]
 struct Order {
@@ -42,7 +47,7 @@ struct Order {
     bound: Vec<(usize, Arc<key_bindings::Index>)>,
     editors: Vec<(usize, Arc<editor::Endpoint>)>,
     sliders: Vec<SliderStop>,
-    hover: HashMap<Attachment, Option<Attachment>>,
+    hover: HashMap<Attachment, HoverLink>,
     by_key: HashMap<Attachment, usize>,
     ports: Vec<Enclosure>,
     by_port: HashMap<Attachment, usize>,
@@ -57,9 +62,11 @@ pub(crate) struct Navigation {
 }
 impl Navigation {
     pub fn hover_chain(&self, leaf: Attachment) -> impl Iterator<Item = Attachment> + '_ {
-        std::iter::successors(Some(leaf), |key| {
-            self.order.hover.get(key).copied().flatten()
-        })
+        std::iter::successors(Some(leaf), |key| self.order.hover.get(key)?.parent)
+    }
+    pub fn styled_chain(&self, leaf: Attachment) -> impl Iterator<Item = Attachment> + '_ {
+        self.hover_chain(leaf)
+            .filter(|k| self.order.hover.get(k).is_some_and(|l| l.styled))
     }
     pub fn same_order(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.order, &other.order)
@@ -142,21 +149,23 @@ impl Navigation {
 impl Order {
     // Hover ancestry follows ownership, even across a scroll or Nearby edge.
     // No geometry here: a pose change must not rebuild this index by itself.
-    fn visit_hover(&mut self, e: &Elements, k: Key, parent: Option<Attachment>) {
+    fn visit_hover(&mut self, e: &Elements, k: Key, parent: Option<Attachment>, inside: bool) {
         let m = &e.slots[k];
-        if m.stats.hit.mouse_mask() & Actions::HOVER == 0 {
+        if m.stats.hit.mouse_mask() & Actions::HOVER_PATH == 0 && !inside {
             return;
         }
-        let parent = if e.attrs[k].actions.has(Actions::HOVER) {
-            let key = Attachment(k, m.attachment);
-            self.hover.insert(key, parent);
-            Some(key)
-        } else {
-            parent
-        };
-        if m.stats.hit.hover_children() {
+        let actions = e.attrs[k].actions;
+        let key = Attachment(k, m.attachment);
+        let styled = actions.has(Actions::STYLE_OVER);
+        let tracks = actions.has(Actions::HOVER_PATH);
+        if tracks || inside && actions.any() {
+            self.hover.insert(key, HoverLink { parent, styled });
+        }
+        let parent = if tracks { Some(key) } else { parent };
+        let inside = inside || styled;
+        if m.stats.hit.hover_children() || inside && m.stats.has_row_targets() {
             for (_, child) in e.order(k).owned() {
-                self.visit_hover(e, child, parent);
+                self.visit_hover(e, child, parent, inside);
             }
         }
     }
@@ -333,7 +342,7 @@ impl Bank {
             lines.publish(e, l);
         }
         if l.navigation_changed {
-            self.order.build.visit_hover(e, root, None);
+            self.order.build.visit_hover(e, root, None, false);
             self.order
                 .build
                 .visit(e, l, root, None, Matrix::new_identity());
@@ -361,7 +370,7 @@ impl Bank {
     }
 }
 pub(in crate::tree) fn hover_credit(n: usize, readers: usize) -> u128 {
-    (readers + 1) as u128 * base_price::hash::<true, Attachment, Option<Attachment>>(n as u128)
+    (readers + 1) as u128 * base_price::hash::<true, Attachment, HoverLink>(n as u128)
 }
 pub(in crate::tree) fn slider_credit(n: usize, readers: usize) -> u128 {
     (readers + 1) as u128 * base_price::array::<true, SliderStop>(n as u128)

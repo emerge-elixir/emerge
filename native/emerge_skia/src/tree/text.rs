@@ -62,6 +62,7 @@ struct SharedRun {
     refs: usize,
 }
 mod strikes;
+pub(in crate::tree) use strikes::{FontDemand, StyleFonts};
 pub(super) use strikes::{StrikeDelta, StrikeKey, Strikes};
 struct Strike {
     face: Face,

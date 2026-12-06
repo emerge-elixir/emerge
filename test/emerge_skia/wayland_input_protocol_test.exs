@@ -17,6 +17,23 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
          }}
       end
 
+      def render(%{kind: :styles}) do
+        row([width(fill()), height(fill())], [
+          Input.button(
+            [
+              width(px(48)),
+              height(fill()),
+              focus_on_mount(),
+              Event.on_focus(:focused),
+              Interactive.focused([Background.color(:red)]),
+              Interactive.mouse_over([Transform.move_x(6)]),
+              Interactive.mouse_down([Background.color(:green)])
+            ],
+            none()
+          )
+        ])
+      end
+
       def render(%{kind: :mouse}) do
         row([width(fill()), height(fill())], [
           Input.button(
@@ -129,6 +146,33 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
 
           cmd(p, "done")
           await_context(p, text, deadline)
+      end
+    end
+
+    test "Wayland press, outside release and hover transform install without mouse listeners" do
+      {p, _, r} = start("slider", :styles)
+      for device <- ["POINTER", "FRAME"], do: reported(p, device)
+      pixel(r, 1, <<255, 0, 0, 255>>)
+      cmd(p, "mouse_enter 16")
+      pixel(r, 1, <<0, 0, 0, 0>>)
+      cmd(p, "button 1")
+      pixel(r, 16, <<0, 255, 0, 255>>)
+      cmd(p, "mouse_move 72")
+      pixel(r, 1, <<255, 0, 0, 255>>)
+      cmd(p, "button 0")
+      refute_receive {:routed, _}, 50
+      stop(p)
+    end
+
+    defp pixel(r, x, expected),
+      do: pixel(r, x, expected, System.monotonic_time(:millisecond) + 2000)
+
+    defp pixel(r, x, expected, deadline) do
+      assert System.monotonic_time(:millisecond) < deadline
+
+      unless EmergeSkia.render_to_pixels(r, region: {x, 12, 1, 1}) == {:ok, expected} do
+        Process.sleep(2)
+        pixel(r, x, expected, deadline)
       end
     end
 

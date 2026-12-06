@@ -10,9 +10,6 @@ defmodule EmergeSkia.Compatibility do
   # Only whole, known features without a retained implementation. This is not a
   # rescue around encode/submit. Remove entries when the renderer gains support.
   @attributes [
-    mouse_over: "Interactive.mouse_over/1",
-    focused: "Interactive.focused/1",
-    mouse_down: "Interactive.mouse_down/1",
     animate_change: "Animation.change/3",
     animate: "Animation.animate/4",
     animate_enter: "Animation.animate_enter/4",
@@ -21,6 +18,7 @@ defmodule EmergeSkia.Compatibility do
     font_letter_spacing: "Font.letter_spacing/1",
     font_word_spacing: "Font.word_spacing/1"
   ]
+  @states [:mouse_over, :focused, :mouse_down]
   @mouse_listeners [
     :on_mouse_down,
     :on_mouse_up,
@@ -188,13 +186,13 @@ defmodule EmergeSkia.Compatibility do
           Validation.validate_projection_attr!(key, val)
           state
 
+        {key, style}, {kept, mask} when key in @states ->
+          style = Emerge.Engine.AttrValidation.normalize_state_style!(key, style)
+          {next, warnings} = project_paint(style)
+          {Map.put(kept, key, next), mask ||| warnings}
+
         {:font, f}, {kept, mask} when f not in @bundled ->
-          name = if is_atom(f) and not is_nil(f), do: Atom.to_string(f), else: f
-
-          unless is_binary(name) and byte_size(name) in 1..65_535 and String.valid?(name),
-            do: raise(ArgumentError, "invalid font family")
-
-          {Map.put(kept, :font, :default), mask ||| @bits.custom_font}
+          {Map.put(kept, :font, fallback_font!(f)), mask ||| @bits.custom_font}
 
         _, state ->
           state
@@ -206,6 +204,28 @@ defmodule EmergeSkia.Compatibility do
       Validation.validate_attr_conflicts!(attrs, owner(kind))
       {Map.put(kept, :__attrs_hash, Attrs.attrs_hash(kept)), mask}
     end
+  end
+
+  defp project_paint(style) do
+    Enum.reduce(style, {style, 0}, fn
+      {key, _}, {attrs, mask} when key in [:font_letter_spacing, :font_word_spacing] ->
+        {Map.delete(attrs, key), mask ||| Map.fetch!(@bits, key)}
+
+      {:font, f}, {attrs, mask} when f not in @bundled ->
+        {Map.put(attrs, :font, fallback_font!(f)), mask ||| @bits.custom_font}
+
+      _, state ->
+        state
+    end)
+  end
+
+  defp fallback_font!(f) do
+    name = if is_atom(f) and not is_nil(f), do: Atom.to_string(f), else: f
+
+    unless is_binary(name) and byte_size(name) in 1..65_535 and String.valid?(name),
+      do: raise(ArgumentError, "invalid font family")
+
+    :default
   end
 
   defp owner(:slider), do: "Input.slider/2"

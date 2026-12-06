@@ -41,8 +41,7 @@ impl Subtree {
         self.hit.owner(shape, a);
         self.draw.owner(shape, a);
         self.stops.set_own(a.actions.focusable());
-        self.group_runs =
-            self.child_group_runs + if a.opacity.is_some() { self.escapes } else { 0 };
+        self.group_runs = self.child_group_runs + if a.priced_group() { self.escapes } else { 0 };
         let kids = self.children;
         let b = a.sizing;
         let local_reflows = !matches!(b.height, Length::Px(_))

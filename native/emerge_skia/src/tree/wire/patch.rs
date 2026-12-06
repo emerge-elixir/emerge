@@ -172,17 +172,17 @@ impl Tree {
                 }
                 d.texts -= usize::from(e.slots[k].shape.uses_glyphs());
                 d.prose_hosts -= usize::from(e.slots[k].shape.has_prose_sites());
-                d.images -= usize::from(e.attrs[k].has_art());
+                d.images -= usize::from(e.attrs[k].possible_art());
                 d.clip_nearby -= usize::from(e.attrs[k].clip_nearby);
-                d.hover -= usize::from(e.attrs[k].actions.has(interaction::Actions::HOVER));
+                d.hover -= usize::from(e.attrs[k].actions.has(interaction::Actions::HOVER_PATH));
                 d.scrolls -= usize::from(e.attrs[k].scroll.tracked());
-                d.groups -= usize::from(e.attrs[k].opacity.is_some());
-                d.poses -= usize::from(e.attrs[k].pose_declared);
-                d.materials -= usize::from(e.attrs[k].material());
-                d.material_bytes -= e.attrs[k].material_bytes();
-                d.rules -= usize::from(e.attrs[k].has_rules());
+                d.groups -= usize::from(e.attrs[k].priced_group());
+                d.poses -= usize::from(e.attrs[k].priced_pose());
+                d.materials -= usize::from(e.attrs[k].priced_material());
+                d.material_bytes -= e.attrs[k].priced_bytes();
+                d.rules -= usize::from(e.attrs[k].priced_rules());
                 d.scales -= usize::from(e.attrs[k].layout_scale.is_some());
-                if let Some(size) = e.attrs[k].font_size {
+                for size in e.attrs[k].declared_font_sizes() {
                     d.sizes.remove(size);
                 }
             }
@@ -249,17 +249,17 @@ impl Tree {
             }
             d.texts += usize::from(s.shape.uses_glyphs());
             d.prose_hosts += usize::from(s.shape.has_prose_sites());
-            d.images += usize::from(a.has_art());
+            d.images += usize::from(a.possible_art());
             d.clip_nearby += usize::from(a.clip_nearby);
-            d.hover += usize::from(a.actions.has(interaction::Actions::HOVER));
+            d.hover += usize::from(a.actions.has(interaction::Actions::HOVER_PATH));
             d.scrolls += usize::from(a.scroll.tracked());
-            d.groups += usize::from(a.opacity.is_some());
-            d.poses += usize::from(a.pose_declared);
-            d.materials += usize::from(a.material());
-            d.material_bytes += a.material_bytes();
-            d.rules += usize::from(a.has_rules());
+            d.groups += usize::from(a.priced_group());
+            d.poses += usize::from(a.priced_pose());
+            d.materials += usize::from(a.priced_material());
+            d.material_bytes += a.priced_bytes();
+            d.rules += usize::from(a.priced_rules());
             d.scales += usize::from(a.layout_scale.is_some());
-            if let Some(size) = a.font_size {
+            for size in a.declared_font_sizes() {
                 d.sizes.add(size)?;
             }
             if let Some(k) = existing {
@@ -418,7 +418,8 @@ impl Tree {
         self.output.reserve_scrolls(sites, hits, self.budget)?;
         self.output
             .reserve_navigation(tree.stops.total() as usize, d.scrolls, self.budget)?;
-        self.output.reserve_hover(d.hover, self.budget)?;
+        self.output
+            .reserve_hover(tree.hover_links(d.hover), self.budget)?;
         self.output.fits.reserve(d.images, self.budget)?;
         self.output.reserve_poses(
             d.poses * (1 + usize::from(tree.escapes != 0)) + 2 * d.scrolls,
@@ -515,7 +516,9 @@ impl Tree {
                 if let Some(&k) = e.ids.get(&s.id) {
                     // Its final parent can now contain *no* stops; don't rely
                     // on the parent's new summary to remove the old ordinal.
-                    self.layers.navigation_changed |= e.slots[k].stats.indexed();
+                    self.layers.navigation_changed |= e.slots[k]
+                        .stats
+                        .affects_navigation(self.layers.has_hover_styles);
                     self.layers.drop_recordings(k);
                     self.output.forget_material(k);
                     e.detach(k);
@@ -631,6 +634,9 @@ impl Tree {
         self.output.groups = d.groups;
         self.output.clip_nearby = d.clip_nearby;
         self.output.scrolls = d.scrolls;
+        self.layers.has_hover_styles = self.root.is_some_and(|k| {
+            e.slots[k].stats.hit.mouse_mask() & interaction::Actions::STYLE_OVER != 0
+        });
         self.output.hover = d.hover;
         self.output.poses = d.poses;
         e.images.active = d.images;
