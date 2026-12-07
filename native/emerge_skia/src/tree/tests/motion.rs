@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 mod labels;
 pub(super) mod materials;
 mod pixels;
+mod reveal;
 pub(super) mod sidebar;
 mod transforms;
 fn tree(start: Instant, extra: &[Bytes]) -> Tree {

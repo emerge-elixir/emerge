@@ -566,7 +566,9 @@ pub(super) fn compose(l: &mut Layers, e: &Elements, k: Key, requested: Outputs) 
             *changed |= unprojected;
             hit.is_some() || unprojected
         };
-        let scoped = ctx.bars || (side == 1 && a.decor.radius != [0.; 4]);
+        // A scroll recording can reuse the glyph body, but not child calls
+        // carrying the previous reveal window (even on a paintless host).
+        let scoped = a.changes_width() || ctx.bars || (side == 1 && a.decor.radius != [0.; 4]);
         *changed |= scoped || next.side(side).scoped;
         next.side_mut(side).scoped = scoped;
         let own = own || ctx.bars;

@@ -274,13 +274,16 @@ impl Shape {
     pub fn place_children(self, e: &Elements, k: Key, cx: &mut PlaceCx<'_>) {
         with_shape!(self, |S| S::place_children(Mounted::new(e, k), cx))
     }
-    pub fn clips_children(self) -> bool {
-        with_shape!(self, |S| {
-            <PaintOf<S> as PaintBehaviour<PayloadOf<S>>>::CLIP_CHILDREN
-        })
+    pub fn clips_children(self, a: &Attrs) -> bool {
+        // A width-change owner reveals its ordinary content inside its sampled
+        // frame. Keep an unqualified El's ordinary overflow behavior.
+        a.changes_width()
+            || with_shape!(self, |S| {
+                <PaintOf<S> as PaintBehaviour<PayloadOf<S>>>::CLIP_CHILDREN
+            })
     }
-    pub fn child_clip(self, inherited: Rect, frame: Rect) -> Rect {
-        if self.clips_children() {
+    pub fn child_clip(self, a: &Attrs, inherited: Rect, frame: Rect) -> Rect {
+        if self.clips_children(a) {
             inherited.intersection(frame).unwrap_or_default()
         } else {
             inherited

@@ -51,7 +51,9 @@ impl paint::PaintContext {
         });
         let outer = borrowed.map_or(clip, |p| {
             let host = parent.unwrap();
-            e.slots[p].shape.child_clip(host.clip, host.frame)
+            e.slots[p]
+                .shape
+                .child_clip(&e.attrs[p], host.clip, host.frame)
         });
         let clip = if a.posed() && shape != Shape::Image {
             a.pose.local_clip(f, outer)
@@ -88,7 +90,7 @@ impl paint::PaintContext {
         } else if a.clips_media() || self.scrollport {
             clip.intersection(inner).unwrap_or_default()
         } else {
-            shape.child_clip(clip, f)
+            shape.child_clip(a, clip, f)
         };
         self
     }

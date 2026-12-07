@@ -147,7 +147,7 @@ impl<'a> Geometry<'a> {
                 Scope::Ordinary => {
                     parent.scroll.port()
                         || parent.clips_media()
-                        || e.slots[p].shape.clips_children()
+                        || e.slots[p].shape.clips_children(parent)
                 }
                 Scope::Escape => parent.clip_nearby,
             };

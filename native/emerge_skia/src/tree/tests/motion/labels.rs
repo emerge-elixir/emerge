@@ -10,7 +10,10 @@ fn owner(width: Bytes, policy: bool, ms: f64) -> Bytes {
     )
 }
 fn label(a: Bytes, child: Bytes, root: bool) -> Bytes {
-    let mut nodes = vec![node(2, 4, a, &[4]), node(4, 5, child, &[])];
+    label_with_host(4, a, child, root)
+}
+fn label_with_host(shape: u8, a: Bytes, child: Bytes, root: bool) -> Bytes {
+    let mut nodes = vec![node(2, shape, a, &[4]), node(4, 5, child, &[])];
     if !root {
         nodes.insert(0, node(1, 1, block(&[px(1, 600.), px(2, 30.)]), &[2, 3]));
         nodes.push(node(
@@ -42,8 +45,10 @@ fn verify(
     assert!((t.layers.frames[t.elements.ids[&2]].width - width).abs() < 0.001);
     let s = t.seal().unwrap();
     let mut direct = Tree::default();
+    // Static Column with the same allocation is an independent clipping host.
     direct
-        .upload(&label(
+        .upload(&label_with_host(
+            3,
             owner(px(1, f64::from(width) / f64::from(scale)), false, 0.),
             text(word),
             root,

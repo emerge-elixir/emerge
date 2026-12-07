@@ -535,8 +535,10 @@ impl Layers {
         } else if a.height != b.height || a.spacing != b.spacing || a.padding != b.padding {
             invalidate(Pass::Reflow)
         }
-        let clip_changed =
-            old.decor.radius != next.decor.radius || old.decor.border != next.decor.border;
+        let reveal_changed = old.changes_width() != next.changes_width();
+        let clip_changed = reveal_changed
+            || old.decor.radius != next.decor.radius
+            || old.decor.border != next.decor.border;
         if clip_changed || old.pose != next.pose || old.clip_nearby != next.clip_nearby {
             self.outer_window_changed(e, k);
         }
@@ -561,7 +563,8 @@ impl Layers {
         {
             self.enqueue(Pass::PaintContext, k, e)
         }
-        let paint_changed = old.motion_effect == MotionEffect::Material
+        let paint_changed = reveal_changed
+            || old.motion_effect == MotionEffect::Material
             || next.motion_effect == MotionEffect::Material
             || old.clip_nearby != next.clip_nearby
             || old.has_art() != next.has_art()

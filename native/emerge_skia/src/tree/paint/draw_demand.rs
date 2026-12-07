@@ -49,7 +49,7 @@ impl DrawTopology {
             }
             Shape::Row
                 if plain
-                    && shape.clips_children()
+                    && shape.clips_children(a)
                     && !a.scroll.tracked()
                     && self.children & !LEAF == 0 =>
             {
