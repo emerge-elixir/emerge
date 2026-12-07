@@ -39,6 +39,31 @@ defmodule EmergeSkia.StillLengthsTest do
     end
   end
 
+  test "one-shot regular viewport keys resolve only row zero in pixels and PNG" do
+    for {wrap, dim, cross, w, h, stride} <- [
+          {&row/2, &width/1, &height/1, 80, 10, 4},
+          {&column/2, &height/1, &width/1, 10, 80, 40}
+        ],
+        {from, to, edge} <- [{fill(), px(40), 40}, {px(40), fill(), 20}] do
+      opts = [otp_app: :emerge, width: w, height: h]
+
+      kids =
+        for c <- [:red, :blue],
+            do: el([dim.(fill()), cross.(fill()), Background.color(c)], none())
+
+      run = Animation.animate([[dim.(from)], [dim.(to)]], 500, :linear)
+      active = wrap.([dim.(px(60)), cross.(fill()), run], kids)
+      plain = wrap.([dim.(from), cross.(fill())], kids)
+      pixels = TreeRenderer.render_to_pixels(active, opts, 5000)
+      assert binary_part(pixels, (edge - 1) * stride, 4) == <<255, 0, 0, 255>>
+      assert binary_part(pixels, edge * stride, 4) == <<0, 0, 255, 255>>
+      assert pixels == TreeRenderer.render_to_pixels(plain, opts, 5000)
+
+      assert TreeRenderer.render_to_png(active, opts, 5000) ==
+               TreeRenderer.render_to_png(plain, opts, 5000)
+    end
+  end
+
   test "two regular siblings export their joint source allocation, not either goal" do
     opts = [otp_app: :emerge, width: 80, height: 10]
 

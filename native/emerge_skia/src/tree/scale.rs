@@ -116,6 +116,10 @@ impl Inputs {
             return Err("layout scale exceeds device range".into());
         }
         let mut next = self.font(a, scale);
+        let viewport = a.motion_effect.viewport_axis();
+        if viewport.is_some() && self.height_site != HeightSite::Root {
+            return Err("viewport length keys require the viewport root".into());
+        }
         if a.motion_effect
             .keyframe_axis()
             .is_some_and(|axis| self.offers & (4 << axis) == 0)
@@ -134,7 +138,7 @@ impl Inputs {
             .fold(0u8, |mask, (i, l)| {
                 let fixed = matches!(l,Length::Px(v) if v<=super::wire::CHANGE_WIDTH_LIMIT);
                 let fill = plain && l == Length::Fill && self.offers & (1 << i) != 0;
-                mask | (u8::from(fixed || fill) << i)
+                mask | (u8::from(fixed || fill || viewport == Some(i)) << i)
             });
         // A pool on the distributing axis does not confer an independent
         // offer on its participants. Only the unary/cross path passes one on.

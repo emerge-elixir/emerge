@@ -138,11 +138,16 @@ defmodule EmergeSkia.Compatibility do
 
     ctx = %{ctx | warnings: warnings}
     if hidden?, do: validate_hidden!(e, tag, attrs)
+    # Derive offers from the surviving parent policy. Skipping a parent clock
+    # need not remove a legal child clock in the now-static pool.
+    e = if mask == 0, do: e, else: %{e | attrs: attrs}
     group = if e.type == :slider, do: :slot, else: :child
 
     child_site =
       cond do
-        allocation = (ctx.extensions &&& 16) != 0 and allocation_site(e, ctx.extensions, incoming) ->
+        allocation =
+            (ctx.extensions &&& 16) != 0 and
+              allocation_site(e, ctx.extensions, {host, incoming}) ->
           allocation
 
         wide? ->
@@ -296,7 +301,7 @@ defmodule EmergeSkia.Compatibility do
   defp bounded_edges?(t) when is_tuple(t), do: Enum.all?(Tuple.to_list(t), &bounded_edges?/1)
   defp bounded_edges?(_), do: false
 
-  defp allocation_site(%{type: kind, attrs: a, children: kids} = e, ext, incoming)
+  defp allocation_site(%{type: kind, attrs: a, children: kids} = e, ext, {host, incoming})
        when kind in [:row, :column] do
     {axis, change, regular, gate} =
       if kind == :row,
@@ -309,7 +314,7 @@ defmodule EmergeSkia.Compatibility do
       (ext &&& 134_217_728) != 0 and a[axis] == :fill and (incoming &&& axis_bit(axis)) != 0 and
         offer_host?(e)
 
-    moving? = main_pixels?(e, ext)
+    moving? = moving_main?(e, ext, host)
 
     bounded_moving? = moving? and Enum.count_until(kids, &is_nil(&1.attrs[:animate]), 2) < 2
 
@@ -363,18 +368,36 @@ defmodule EmergeSkia.Compatibility do
 
   defp allocation_site(_, _, _), do: nil
 
-  defp main_pixels?(%{type: k, attrs: %{animate: spec} = a}, ext)
+  defp moving_main?(%{type: k, attrs: %{animate: spec} = a} = e, ext, host)
        when k in [:row, :column] and (ext &&& 268_435_456) != 0 do
     axis = if k == :row, do: :width, else: :height
 
+    rows = Emerge.Engine.AttrValidation.normalize_animation!(spec).keyframes
+
+    viewport? =
+      host == :root and (ext &&& 1_073_741_824) != 0 and length(rows) <= 32 and
+        Enum.any?(rows, &(&1[axis] == :fill)) and e.nearby == [] and
+        Enum.all?(e.children, &viewport_cell?/1)
+
     is_nil(a[:layout_rotate]) and is_nil(a[:layout_scale]) and no_overrides?(a) and
       a[:scrollbar_x] != true and a[:scrollbar_y] != true and
-      Enum.all?(Emerge.Engine.AttrValidation.normalize_animation!(spec).keyframes, fn row ->
-        map_size(row) == 1 and match?({:px, v} when v <= 65_536, row[axis])
+      Enum.all?(rows, fn row ->
+        map_size(row) == 1 and
+          (match?({:px, v} when v <= 65_536, row[axis]) or (viewport? and row[axis] == :fill))
       end)
   end
 
-  defp main_pixels?(_, _), do: false
+  defp moving_main?(_, _, _), do: false
+
+  defp viewport_cell?(%{type: :el, attrs: a, children: kids, nearby: []}) do
+    is_nil(a[:layout_rotate]) and is_nil(a[:layout_scale]) and a[:scrollbar_x] != true and
+      a[:scrollbar_y] != true and
+      Enum.all?(kids, fn k ->
+        k.type == :none and k.children == [] and k.nearby == [] and offer_host?(k)
+      end)
+  end
+
+  defp viewport_cell?(_), do: false
 
   defp axis_bit(:width), do: 1
   defp axis_bit(:height), do: 2
@@ -626,7 +649,7 @@ defmodule EmergeSkia.Compatibility do
           spec = Emerge.Engine.AttrValidation.normalize_animation!(val)
 
           # The parent checked the whole pool, including each regular owner.
-          if site in [:keyframe_row, :keyframe_column] or main_pixels?(element, extensions) or
+          if site in [:keyframe_row, :keyframe_column] or moving_main?(element, extensions, host) or
                regular?(kind, attrs, spec, scope) or
                scaled_regular?(element, spec, extensions, host) or
                extended_regular?(kind, attrs, spec, extensions),

@@ -13,7 +13,14 @@ Compared to `1807828`, Rust paths below `native/emerge_skia/src/tree`. Reran the
 | `legacy_weight_sampling_cannot_switch_early_to_a_joint_final_box_without_a_jump` | `finite_regular_siblings_hold_the_joint_goal_while_passive_fill_keeps_its_reservation` includes weight 1→3 beside 40px→fill. At 1s the first holds 450, not the residual 505, while the second is 95. Pixel and inverse hit at 500 belong to the second child (local 50). Both axes, three scales and three rates; independent 1s/2s clocks. Single-segment, once only. |
 | `separate_child_groups_exchange_context_through_unanimated_ancestors` | Open: growth of the content sibling 40→200 changes the child in the fill sibling 560→400. A definite **cross**-axis offer through a passive wrapper does not prove a **distributing**-axis continuation. |
 
-`animation/lengths/tests/continuation.rs::{later_pixel_segments_preserve_dependent_curve_anchors_through_joint_completion,mixed_parent_clocks_preserve_dependent_anchors_and_native_release}`: still open. The former begins with **fill** on the parent and has a later 400→800px segment; the latter includes both directions on a looping symbolic parent. Neither is equivalent to a parent table of only pixels.
+## Viewport-root continuations
+
+Reference: `animation/lengths/tests/continuation.rs`.
+
+- `later_pixel_segments_preserve_dependent_curve_anchors_through_joint_completion` and `later_pixel_segments_follow_all_curves_rates_and_scales`: `a_later_pixel_root_segment_preserves_the_child_curve_at_each_rate_and_scale` compares parent, child and passive peer on both axes at every 30/60/120 Hz tick and scales 0.5/1/2. For linear easing the parent visits 600, 500, 400, 600, 800 and the child 40, 40, 40, 170, 400. The child keeps its own easing during the later 400→800 parent segment. Both clocks finish.
+- `mixed_parent_clocks_preserve_dependent_anchors_and_native_release`: `a_viewport_root_samples_fill_and_pixel_keys_before_its_child_allocates` checks 95/145 at 0.5s, 200 at 1s, 275/125 at 1.75s and wrap in both directions. The child finishes; its fill allocation keeps following the parent. Includes a resize and scale change at the same timestamp, installed local picks and a pinned old raster. These are geometry/clock checks, not assertions about main's private resolver objects.
+
+The parent in these fixtures is **the viewport root**. Content parents and exchange through unanimated ancestors above remain open; no projected layout or cross-level forecast was added.
 
 ## `layout/tests/dimension_samples.rs` (outside the name filter)
 

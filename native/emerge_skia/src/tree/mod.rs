@@ -358,8 +358,23 @@ enum MotionEffect {
     FrozenReveal,
     // Literal main-axis regular track on the allocating Row or Column itself.
     MainPixels,
+    ViewportWidth,
+    ViewportHeight,
 }
 impl MotionEffect {
+    fn viewport_axis(self) -> Option<usize> {
+        match self {
+            Self::ViewportWidth => Some(0),
+            Self::ViewportHeight => Some(1),
+            _ => None,
+        }
+    }
+    fn length_table(self) -> bool {
+        self.keyframe_axis().is_some() || self.viewport_axis().is_some()
+    }
+    fn moving_main(self) -> bool {
+        self == Self::MainPixels || self.viewport_axis().is_some()
+    }
     fn natural_key(self) -> bool {
         matches!(self, Self::RowKeyframes(true) | Self::ColumnKeyframes(true))
     }
@@ -374,8 +389,12 @@ impl MotionEffect {
         match self {
             Self::ContentWidth => Some(layers::Pass::Measure),
             Self::ContentHeight => Some(layers::Pass::Reflow),
-            Self::ShareHeight | Self::ColumnKeyframes(_) => Some(layers::Pass::Place),
-            Self::ShareWidth | Self::RowKeyframes(_) => Some(layers::Pass::Flow),
+            Self::ViewportHeight | Self::ShareHeight | Self::ColumnKeyframes(_) => {
+                Some(layers::Pass::Place)
+            }
+            Self::ViewportWidth | Self::ShareWidth | Self::RowKeyframes(_) => {
+                Some(layers::Pass::Flow)
+            }
             _ => None,
         }
     }

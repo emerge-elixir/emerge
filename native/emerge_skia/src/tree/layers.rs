@@ -896,7 +896,18 @@ impl Layers {
         // size. The viewport offers space, not alignment: the root offset is
         // always zero. Its own child placement still reads its declaration.
         let swap = e.attrs[root].rotation.swaps_axes();
-        let (local_w, local_h) = if swap { (h, w) } else { (w, h) };
+        let mut edges = if swap { [h, w] } else { [w, h] };
+        // A live symbolic root reads the viewport, not its previous box. Its
+        // children read the resulting ordinary edge; scene.viewport stays real.
+        if let Some(axis) = e.attrs[root].motion_effect.viewport_axis()
+            && e.attrs.version.is_some()
+        {
+            edges[axis] = e
+                .attrs
+                .motion
+                .viewport_extent(root, edges[axis], e.layout_scale(root));
+        }
+        let [local_w, local_h] = edges;
         self.offer_width(
             e,
             root,

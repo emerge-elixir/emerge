@@ -68,6 +68,39 @@ defmodule EmergeSkia.LiveLengthChangeTest do
     end
 
     for axis <- [:width, :height] do
+      test "#{policy} resolves a viewport #{axis} fill key before the child changes segment" do
+        {wrap, dim, cross, view, stride} = orientation(unquote(axis))
+
+        parent =
+          Animation.animate([[dim.(fill())], [dim.(px(40))], [dim.(px(80))]], 1100, :linear)
+
+        child = Animation.animate([[dim.(px(8))], [dim.(px(8))], [dim.(fill())]], 1100, :linear)
+
+        tree =
+          wrap.([dim.(px(72)), cross.(fill()), parent], [
+            el([dim.(fill()), cross.(fill()), child, Background.color(:red)], none()),
+            el([dim.(fill()), cross.(fill()), Background.color(:blue)], none())
+          ])
+
+        Headless.mount(view, fn -> tree end, [], unsupported_features: unquote(policy))
+        pixel = fn p, n -> binary_part(p, n * stride, 4) end
+
+        Headless.pixels_matching(fn p ->
+          pixel.(p, 7) == <<255, 0, 0, 255>> and pixel.(p, 8) == <<0, 0, 255, 255>> and
+            pixel.(p, 48) == <<0, 0, 0, 0>>
+        end)
+
+        Headless.pixels_matching(fn p ->
+          pixel.(p, 15) == <<255, 0, 0, 255>> and pixel.(p, 35) == <<0, 0, 255, 255>> and
+            pixel.(p, 70) == <<0, 0, 0, 0>>
+        end)
+
+        Headless.pixels_matching(fn p ->
+          pixel.(p, 39) == <<255, 0, 0, 255>> and pixel.(p, 40) == <<0, 0, 255, 255>> and
+            pixel.(p, 79) == <<0, 0, 255, 255>>
+        end)
+      end
+
       test "#{policy} follows a moving pixel #{axis} offer after the child finishes" do
         {wrap, dim, cross, view, stride} = orientation(unquote(axis))
         parent = Animation.animate([[dim.(px(40))], [dim.(px(80))]], 960, :linear)

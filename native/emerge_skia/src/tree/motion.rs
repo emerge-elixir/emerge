@@ -429,8 +429,8 @@ impl Motion {
             }
             t.remember(change);
             if t.property.spec().is_some_and(|old| {
-                if t.source.attrs.motion_effect.keyframe_axis().is_some()
-                    || source.attrs.motion_effect.keyframe_axis().is_some()
+                if t.source.attrs.motion_effect.length_table()
+                    || source.attrs.motion_effect.length_table()
                 {
                     t.source.attrs.motion_effect == source.attrs.motion_effect
                         && old.identical(&t.source.raw, spec, &source.raw)
@@ -545,12 +545,14 @@ impl Tree {
                 }
                 t.current = v;
                 t.terminal = done;
-                e.touch(k);
-                let owner = if matches!(pass, layers::Pass::Flow | layers::Pass::Place) {
+                let owner = if t.source.attrs.motion_effect.viewport_axis().is_none()
+                    && matches!(pass, layers::Pass::Flow | layers::Pass::Place)
+                {
                     e.layout_parent(k).unwrap()
                 } else {
                     k
                 };
+                e.touch(k);
                 self.layers.enqueue(pass, owner, e);
                 changed = true;
                 continue;

@@ -298,6 +298,41 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     refute Map.has_key?(attrs, :animate)
   end
 
+  test "a symbolic main-axis table needs the viewport itself, not just another definite offer" do
+    strict = start(config(:reject))
+
+    widget = fn keys ->
+      parent = Animation.animate(Enum.map(keys, &[width(&1)]), 300, :linear)
+      child = Animation.animate([[width(px(6))], [width(fill())]], 600, :linear)
+
+      row([width(px(45)), height(px(10)), parent, Event.on_click(:parent)], [
+        el([width(px(6)), height(fill()), child], none()),
+        el([width(fill()), height(fill())], none())
+      ])
+    end
+
+    bad_root = widget.([content(), px(20)])
+    nested = widget.([fill(), px(20)])
+
+    for {tree, nested?} <- [
+          {bad_root, false},
+          {%{nested | children: [hd(nested.children), el([width(fill())], text("dependent"))]},
+           false},
+          {widget.([px(20), fill(2)]), false},
+          {el([width(px(60))], nested), true}
+        ] do
+      assert_raise RuntimeError, ~r/renderer_upload failed:/, fn ->
+        EmergeSkia.upload_tree(strict, tree)
+      end
+
+      {_, projected} = EmergeSkia.upload_tree(start(config(:warn_and_skip)), tree)
+      kept = if nested?, do: hd(projected.children), else: projected
+      assert %{width: {:px, 45}, on_click: _} = kept.attrs
+      refute Map.has_key?(kept.attrs, :animate)
+      assert hd(kept.children).attrs.animate == hd(nested.children).attrs.animate
+    end
+  end
+
   test "unqualified material tables are rejected or skipped without changing the base ink" do
     rgb = color_rgb(40, 100, 200)
     rgba = color_rgba(40, 100, 200, 1)

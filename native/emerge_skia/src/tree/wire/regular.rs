@@ -329,7 +329,7 @@ impl Spec {
     fn pool_offset(mask: u32, i: usize) -> usize {
         8 * (i + (mask & ((1u32 << i) - 1)).count_ones() as usize)
     }
-    pub fn validate_pool(data: &[u8]) -> Result<(MotionEffect, u32, bool)> {
+    pub fn validate_pool(data: &[u8], shape: Shape) -> Result<(MotionEffect, u32, bool)> {
         let mut r = Reader(data);
         let n = r.count()?;
         if !(2..=32).contains(&n) {
@@ -356,6 +356,12 @@ impl Spec {
             {
                 return Err("expected bounded pixel, content or fill length".into());
             }
+            if shape != Shape::El
+                && !(matches!((shape, axis), (Shape::Row, 1) | (Shape::Column, 2))
+                    && (l == Length::Fill || matches!(l,Length::Px(v) if v<=ENTER_OFFSET_LIMIT)))
+            {
+                return Err("viewport keys require bounded main-axis pixels or fill".into());
+            }
             joint &= l.weight().is_some() || (i == 0 && matches!(l, Length::Px(_)));
             natural |= l == Length::Content;
             if row.len() == 12 {
@@ -372,7 +378,11 @@ impl Spec {
         let (ms, _, cycles) = timing(&mut r, false)?;
         check_duration(ms, cycles)?;
         Ok((
-            if axis == 1 {
+            if shape == Shape::Row {
+                MotionEffect::ViewportWidth
+            } else if shape == Shape::Column {
+                MotionEffect::ViewportHeight
+            } else if axis == 1 {
                 MotionEffect::RowKeyframes(natural)
             } else {
                 MotionEffect::ColumnKeyframes(natural)
@@ -446,7 +456,7 @@ impl Spec {
         Self::read_rows(
             raw,
             data,
-            a.motion_effect.keyframe_axis().map(|_| a.shape_at[3]),
+            a.motion_effect.length_table().then_some(a.shape_at[3]),
         )
         .expect("validated regular spec")
     }

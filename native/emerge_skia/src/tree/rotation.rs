@@ -25,6 +25,8 @@ impl Dependencies {
     const PACKED_SHARE: u8 = 1; // Column share read while deriving content width
     const PASSIVE: u8 = 2;
     const MANY_PASSIVE: u8 = 4;
+    const NONEMPTY: u8 = 8;
+    const COMPLEX_CELL: u8 = 16;
     fn packed_share(self) -> bool {
         self.pool & Self::PACKED_SHARE != 0
     }
@@ -125,7 +127,14 @@ impl Subtree {
                 0
             };
         let kids = self.children;
-        if a.motion_effect == MotionEffect::MainPixels
+        if a.motion_effect.viewport_axis().is_some()
+            && (self.mounts != 0
+                || kids.pool & Dependencies::COMPLEX_CELL != 0
+                || kids.height_reader)
+        {
+            return Err("viewport length keys require independent ordinary El leaves".into());
+        }
+        if a.motion_effect.moving_main()
             && (kids.regular_width() || kids.regular_height())
             && kids.pool & Dependencies::MANY_PASSIVE != 0
         {
@@ -142,7 +151,7 @@ impl Subtree {
                 || !(matches!(b.height,Length::Px(v) if v<=wire::CHANGE_WIDTH_LIMIT)
                     || kids.regular_height() && b.height == Length::Fill)
                 || a.animation.sampled()
-                    && !(kids.regular_height() && a.motion_effect == MotionEffect::MainPixels))
+                    && !(kids.regular_height() && a.motion_effect.moving_main()))
         {
             return Err("fill-height change requires a fixed-height Column with independent pixel or fill peers".into());
         }
@@ -155,7 +164,7 @@ impl Subtree {
                 || !(matches!(b.width,Length::Px(v) if v <= wire::CHANGE_WIDTH_LIMIT)
                     || kids.regular_width() && b.width == Length::Fill)
                 || a.animation.sampled()
-                    && !(kids.regular_width() && a.motion_effect == MotionEffect::MainPixels))
+                    && !(kids.regular_width() && a.motion_effect.moving_main()))
         {
             return Err(
                 "fill-width change requires a fixed-width Row with unrotated pixel or fill peers"
@@ -270,6 +279,12 @@ impl Subtree {
             u8::from(a.motion_effect.keyframe_axis() == Some(axis) && a.shape_at[2] == 0)
                 * Dependencies::SOLO
         };
+        let plain_geometry =
+            a.rotation == Rotation::default() && a.layout_scale.is_none() && !a.scroll.port();
+        let empty_leaf =
+            shape == Shape::Empty && self.count == 1 && plain_geometry && !a.animation.sampled();
+        let simple_cell =
+            shape == Shape::El && plain_geometry && kids.pool & Dependencies::NONEMPTY == 0;
         self.own = Dependencies {
             row_widths: solo(0)
                 | (u8::from(a.animation.0 & AnimationDecl::SCALE != 0) * Dependencies::SCALE)
@@ -293,7 +308,9 @@ impl Subtree {
             fit_after_share,
             reflows_height: local_reflows
                 || (mixes && (!matches!(b.width, Length::Px(_)) || b.height.weight().is_some())),
-            pool: (u8::from(packed_share) * Dependencies::PACKED_SHARE)
+            pool: (u8::from(!empty_leaf) * Dependencies::NONEMPTY)
+                | (u8::from(!simple_cell) * Dependencies::COMPLEX_CELL)
+                | (u8::from(packed_share) * Dependencies::PACKED_SHARE)
                 | (u8::from(a.motion_effect.keyframe_axis().is_none()) * Dependencies::PASSIVE),
             width_sensitive_fit,
             width_sensitive_slot: !b.height.independent_fill() && width_sensitive_fit,

@@ -1,11 +1,13 @@
 # On an isolated scale-1 1280x720 compositor with a fullscreen surface at (0,0):
 # MIX_ENV=test mix run plans/checkpoints/animation/wayland_pools.exs vulkan
 # Append offer for a unary offer, moving for a pixel parent, or joint for mixed sibling starts.
+# viewport-row and viewport-column exercise the actual window-root constraint.
 # One screencopy contains both edges; this does not measure scanout or FPS.
 defmodule WaylandPools do
   use Emerge.UI
 
-  def run(api, mode) when mode in [nil, "offer", "moving", "joint"] do
+  def run(api, mode)
+      when mode in [nil, "offer", "moving", "joint", "viewport-row", "viewport-column"] do
     {:ok, r} =
       EmergeSkia.start(%Emerge.Config{
         output: %Emerge.Config.Window{backend: :wayland, size: {1280, 720}},
@@ -17,6 +19,9 @@ defmodule WaylandPools do
       {:ok, %{rendering_api: %{selected: ^api}}} = EmergeSkia.renderer_info(r)
 
       cond do
+        mode in ["viewport-row", "viewport-column"] ->
+          viewport(r, api, mode)
+
         mode == "joint" ->
           {state, _} = EmergeSkia.upload_tree(r, joint(false))
           await(&(&1 == {560, 40}))
@@ -54,6 +59,53 @@ defmodule WaylandPools do
     after
       EmergeSkia.stop(r)
     end
+  end
+
+  defp viewport(r, api, mode) do
+    {wrap, dim, cross, extent, crop, header} =
+      if mode == "viewport-row",
+        do: {&row/2, &width/1, &height/1, 1280, "0,6 1280x1", "P6\n1280 1\n255\n"},
+        else: {&column/2, &height/1, &width/1, 720, "6,0 1x720", "P6\n1 720\n255\n"}
+
+    scene = fn active ->
+      parent =
+        if active,
+          do: [Animation.animate([[dim.(px(240))], [dim.(fill())]], 2000, :linear)],
+          else: []
+
+      child =
+        if active,
+          do: [Animation.animate([[dim.(px(40))], [dim.(fill())]], 1000, :linear)],
+          else: []
+
+      wrap.([dim.(px(240)), cross.(px(12)) | parent], [
+        el([dim.(px(40)), cross.(fill()), Background.color(:red) | child], none()),
+        el([dim.(fill()), cross.(fill()), Background.color(:blue)], none())
+      ])
+    end
+
+    capture = fn ->
+      {ppm, 0} = System.cmd("grim", ["-g", crop, "-t", "ppm", "-"])
+      n = byte_size(header)
+      <<^header::binary-size(^n), rgb::binary>> = ppm
+      colors = for <<r::24 <- rgb>>, do: r
+      {Enum.count(colors, &(&1 == 0xFF0000)), Enum.count(colors, &(&1 in [0xFF0000, 0x0000FF]))}
+    end
+
+    {state, _} = EmergeSkia.upload_tree(r, scene.(false))
+    await(&(&1 == {40, 240}), capture)
+    EmergeSkia.patch_tree(r, state, scene.(true))
+    # After the child finishes, it should still own half of the *moving* root.
+    held =
+      await(
+        fn {a, total} ->
+          total > div(extent + 240, 2) + 10 and total < extent - 10 and abs(2 * a - total) <= 2
+        end,
+        capture
+      )
+
+    terminal = await(&(&1 == {div(extent, 2), extent}), capture)
+    IO.inspect({api, mode, held, terminal}, label: "viewport child and root extents")
   end
 
   # Transpose and swap the children so each red band reports a different
@@ -156,10 +208,10 @@ defmodule WaylandPools do
     column([width(fill()), height(fill())], bands)
   end
 
-  defp await(pred) do
+  defp await(pred, capture \\ &capture/0) do
     until = System.monotonic_time(:millisecond) + 8000
 
-    Enum.reduce_while(Stream.repeatedly(&capture/0), nil, fn v, _ ->
+    Enum.reduce_while(Stream.repeatedly(capture), nil, fn v, _ ->
       cond do
         pred.(v) -> {:halt, v}
         System.monotonic_time(:millisecond) >= until -> raise "missing edge: last #{inspect(v)}"

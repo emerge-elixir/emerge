@@ -499,9 +499,12 @@ fn decode_funded(
                 let data = r.block()?;
                 match regular::Spec::decode(raw, data) {
                     Ok(s) => regular = Some(s),
-                    Err(e) if live && shape == Shape::El => {
+                    Err(e)
+                        if live && shape == Shape::El
+                            || matches!(shape, Shape::Row | Shape::Column) =>
+                    {
                         let (effect, mask, joint) =
-                            regular::Spec::validate_pool(data).map_err(|_| e)?;
+                            regular::Spec::validate_pool(data, shape).map_err(|_| e)?;
                         a.motion_effect = effect;
                         a.shape_at[3] = mask;
                         a.shape_at[2] = u32::from(joint);
@@ -574,6 +577,33 @@ fn decode_funded(
         } else {
             a.sizing.height = Length::Fill;
             a.height_floor = None;
+        }
+    }
+    if let Some(axis) = a.motion_effect.viewport_axis() {
+        if entrance.is_some()
+            || states.any()
+            || a.scroll.port()
+            || layout_angle
+            || a.layout_scale.is_some()
+        {
+            return Err("viewport length keys require a plain linear root".into());
+        }
+        largest_px[axis] = largest_px[axis].max(ENTER_OFFSET_LIMIT);
+        // Live layout interpolates the incoming root edge; detached layout uses only row zero.
+        let l = if live {
+            Length::Fill
+        } else {
+            regular::Spec::from_attrs(&a, raw).pool_lengths(raw, a.shape_at[3], 0.)[0]
+        };
+        a.declared_axes[axis] = if l == Length::Fill {
+            DeclaredAxis::Fill
+        } else {
+            DeclaredAxis::Pixel
+        };
+        if axis == 0 {
+            (a.sizing.width, a.line_floor) = (l, None);
+        } else {
+            (a.sizing.height, a.height_floor) = (l, None);
         }
     }
     if shape == Shape::Slider {
