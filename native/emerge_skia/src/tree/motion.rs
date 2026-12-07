@@ -126,12 +126,42 @@ impl Track {
             return;
         }
         let source = match &self.property {
-            Property::Enter(_, _) if self.terminal => return,
+            Property::Enter(_, _) if self.terminal => {
+                if self.source.attrs.animation.follows() {
+                    change.pose_before = Some((Sample::Value(0.), self.source.clone()));
+                }
+                return;
+            }
             Property::Enter(_, captured) => captured,
             _ => &self.source,
         };
+        change.enter_before = matches!(self.property, Property::Enter(..));
         change.exit_before = matches!(self.property, Property::Exit(..));
         change.pose_before = Some((self.current, source.clone()));
+    }
+    // The entrance release frame already contains frame zero of the successor.
+    // Only its installation may start that regular clock.
+    fn handoff(&mut self, installed: Instant) -> bool {
+        if !matches!(self.property, Property::Enter(..)) || !self.source.attrs.animation.follows() {
+            return false;
+        }
+        self.property = Property::Regular(Spec::from_attrs(&self.source.attrs, &self.source.raw));
+        self.first = None;
+        self.end = Some(Default::default());
+        self.start = installed;
+        self.current = Sample::Value(0.);
+        self.terminal = false;
+        true
+    }
+    fn release_enter(&mut self) {
+        self.pose.clone_from(&self.source.attrs);
+        if self.source.attrs.animation.follows() {
+            Spec::from_attrs(&self.source.attrs, &self.source.raw).apply(
+                &self.source.raw,
+                0.,
+                &mut self.pose,
+            );
+        }
     }
     fn value(&self, at: Instant) -> (Sample, bool) {
         let elapsed = self.first.as_ref().map_or_else(
@@ -330,6 +360,11 @@ impl Motion {
         mounted_enter: bool,
     ) {
         if let Some(t) = self.tracks.get_mut(&k)
+            && let Some(at) = t.end.as_ref().and_then(|p| p.get()).copied()
+        {
+            t.handoff(at);
+        }
+        if let Some(t) = self.tracks.get_mut(&k)
             && let Property::Enter(spec, captured) = &t.property
         {
             if !Arc::ptr_eq(&t.source, source) {
@@ -339,6 +374,10 @@ impl Motion {
                     t.current.apply(&mut t.pose, &captured.raw, Some(*spec));
                 }
                 t.source = source.clone();
+                if t.terminal {
+                    t.release_enter();
+                    t.end = Some(Default::default());
+                }
             }
             return;
         }
@@ -353,7 +392,11 @@ impl Motion {
             self.bind_size(k, source, change, at);
             return;
         }
-        let spec = Spec::from_attrs(&source.attrs, &source.raw);
+        let spec = if mounted_enter {
+            Spec::from_enter(&source.attrs, &source.raw)
+        } else {
+            Spec::from_attrs(&source.attrs, &source.raw)
+        };
         if let Some(t) = self.tracks.get_mut(&k) {
             if Arc::ptr_eq(&t.source, source) {
                 return;
@@ -379,6 +422,9 @@ impl Motion {
                 Some(Default::default()),
             )
         } else {
+            if source.attrs.animation.follows() {
+                spec.apply(&source.raw, 0., &mut pose);
+            }
             (Property::Regular(spec), None)
         };
         self.insert(
@@ -405,7 +451,12 @@ impl Tree {
     pub(crate) fn motion_active(&mut self) -> bool {
         let m = &mut self.elements.attrs.motion;
         for i in (0..m.active.len()).rev() {
-            let t = &m.tracks[&m.active[i]];
+            let t = m.tracks.get_mut(&m.active[i]).unwrap();
+            if let Some(at) = t.end.as_ref().and_then(|p| p.get()).copied()
+                && t.handoff(at)
+            {
+                continue;
+            }
             if t.end.as_ref().is_some_and(|p| p.get().is_some())
                 || t.property.size().is_some_and(|w| w.finished())
             {
@@ -451,7 +502,7 @@ impl Tree {
                     v.apply(&mut t.pose, &captured.raw, Some(*spec))
                 }
                 Property::Enter(_, _) => {
-                    t.pose.clone_from(&t.source.attrs);
+                    t.release_enter();
                     true
                 }
                 _ => v.apply(&mut t.pose, &t.source.raw, t.property.spec()),

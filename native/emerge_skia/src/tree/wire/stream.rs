@@ -372,8 +372,13 @@ impl Rows {
                         self.document
                             .reserve(block.raw.len() + 2 * size_of::<batch::Definition>() + 256)?,
                     );
-                    let parsed =
-                        decode_funded(&block.raw, m.shape, Some(&mut self.document), &b.catalog)?;
+                    let parsed = decode_funded(
+                        &block.raw,
+                        m.shape,
+                        Some(&mut self.document),
+                        &b.catalog,
+                        b.live,
+                    )?;
                     let at = self.blocks.len();
                     self.blocks.push(RawBlock {
                         tag: m.shape as u8,
@@ -417,7 +422,8 @@ impl Rows {
         for (index, block) in self.blocks.iter_mut().enumerate() {
             let shape = Shape::from_tag(block.tag)?;
             let raw = &mut block.raw;
-            let mut parsed = decode_funded(raw, shape, Some(&mut self.document), &b.catalog)?;
+            let mut parsed =
+                decode_funded(raw, shape, Some(&mut self.document), &b.catalog, b.live)?;
             if shape == Shape::Image {
                 let src = parsed.0.image_src.get(raw);
                 if src[0] == 3 {
@@ -450,7 +456,8 @@ impl Rows {
                         self.defs
                             .insert(id, Media::adopt(original.into_vec(), payload, lease));
                     }
-                    parsed = decode_funded(raw, shape, Some(&mut self.document), &b.catalog)?;
+                    parsed =
+                        decode_funded(raw, shape, Some(&mut self.document), &b.catalog, b.live)?;
                 }
             }
             b.define(shape, parsed, index..index + 1);

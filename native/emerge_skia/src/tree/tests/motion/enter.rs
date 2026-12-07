@@ -368,3 +368,62 @@ fn a_solid_paint_entrance_blends_channels_then_releases_to_the_latest_base() {
     check(&base, 11, [255, 255, 0]);
     check(&unseen, 0, [0, 0, 255]);
 }
+
+#[test]
+fn a_completed_entrance_installs_regular_frame_zero_before_starting_its_clock() {
+    let at = Instant::now();
+    let ms = |n| at + Duration::from_millis(n);
+    let red = [255, 0, 0];
+    let next = |end| scalar_spec(31, &[10., end], 100., "linear", &[1]);
+    let enter = enter(scalar_spec(35, &[0., 1.], 100., "linear", &[0]));
+    for swapped in [false, true] {
+        let attrs = |combo: bool, end| {
+            let mut fields = vec![
+                px(1, 8.),
+                px(2, 8.),
+                color(red),
+                number(31, 2.),
+                vec![40, 1],
+                next(end),
+            ];
+            if combo {
+                if swapped {
+                    fields.insert(0, enter.clone())
+                } else {
+                    fields.push(enter.clone())
+                }
+            }
+            block(&fields)
+        };
+        let doc = card(attrs(true, 30.));
+        let mut t = Tree::for_session(0);
+        let mut p = Publisher::new(0);
+        p.apply(&doc, 1.).unwrap().install_at(&mut t, at);
+        let mut d = Tree::default();
+        d.upload(&doc).unwrap();
+        check(&frame(&mut d, at), 10, red);
+        let first = frame(&mut t, ms(20));
+        assert_eq!(first.rasterize().unwrap()[2 * 4 + 3], 0);
+        assert_eq!(first.hits.target_at(first.viewport, 2.5, 2.).unwrap().1, 2);
+        t.motion_endpoints().observe(ms(20));
+        let half = frame(&mut t, ms(70));
+        let px = half.rasterize().unwrap();
+        assert_eq!(&px[2 * 4..3 * 4], &[128, 0, 0, 128]);
+        assert_eq!(px[12 * 4 + 3], 0);
+        // Drop the declaration of enter, but not the mounted occurrence. Change
+        // the successor while still entering. A discarded release isn't time.
+        p.apply(&set(2, 4, attrs(false, 50.)), 1.)
+            .unwrap()
+            .install_at(&mut t, ms(71));
+        let release = frame(&mut t, ms(170));
+        check(&release, 10, red);
+        drop(t.motion_endpoints());
+        assert!(t.motion_active());
+        check(&frame(&mut t, ms(250)), 10, red);
+        t.motion_endpoints().observe(ms(251));
+        assert!(t.motion_active());
+        check(&frame(&mut t, ms(301)), 30, red);
+        check(&frame(&mut t, ms(351)), 10, red);
+        assert_eq!(half.rasterize().unwrap(), px);
+    }
+}

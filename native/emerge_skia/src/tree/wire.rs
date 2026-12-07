@@ -339,13 +339,14 @@ impl Attrs {
 }
 pub(super) mod states;
 fn decode_attrs(raw: &[u8], shape: Shape) -> Result<(Attrs, key_bindings::Offsets)> {
-    decode_funded(raw, shape, None, &Default::default())
+    decode_funded(raw, shape, None, &Default::default(), false)
 }
 fn decode_funded(
     raw: &[u8],
     shape: Shape,
     quota: Option<&mut storage::Allowance>,
     catalog: &text::Catalog,
+    live: bool,
 ) -> Result<(Attrs, key_bindings::Offsets)> {
     let mut states = states::States::default();
     let mut key_lists = key_bindings::Offsets::default();
@@ -356,6 +357,7 @@ fn decode_funded(
     let mut literal_fill_width = false;
     let mut literal_content_height = false;
     let mut regular = None;
+    let mut entrance = None;
     let (mut layout_angle, mut paint_angle, mut paint_scale) = (false, false, false);
     for _ in 0..r.count()? {
         match r.byte()? {
@@ -454,7 +456,7 @@ fn decode_funded(
             28 | 29 => {
                 r.flag()?;
             }
-            84 if !a.animation.sampled() => {
+            84 if !a.animation.sampled() && entrance.is_none() => {
                 a.animation.set_offset(raw.len() - r.0.len());
                 let (field, duration, _) = change_size_timing(r.block()?)?;
                 if std::time::Instant::now().checked_add(duration).is_none() {
@@ -472,12 +474,20 @@ fn decode_funded(
                 }
                 a.animation.declare_exit();
             }
-            tag @ (65 | 66) if !a.animation.sampled() => {
-                if tag == 66 {
-                    a.motion_effect = MotionEffect::Enter;
-                }
+            65 if !a.animation.sampled() => {
                 a.animation.set_offset(raw.len() - r.0.len());
                 regular = Some(regular::Spec::decode(raw, r.block()?)?);
+            }
+            66 if entrance.is_none() && !a.changes_size() => {
+                let offset = raw.len() - r.0.len();
+                let (spec, reach) = regular::Spec::decode(raw, r.block()?)?;
+                if shape != Shape::El || !spec.supports_enter(&reach) {
+                    return Err(
+                        "unsupported enter animation: expected solid ink, translation or alpha"
+                            .into(),
+                    );
+                }
+                entrance = Some((offset, spec, reach));
             }
             79 => {
                 layout_angle = true;
@@ -572,6 +582,21 @@ fn decode_funded(
             largest_px[axis] = CHANGE_WIDTH_LIMIT;
         }
     }
+    if let Some((at, spec, reach)) = entrance {
+        if states.any() {
+            return Err("unsupported enter animation with interaction overrides".into());
+        }
+        if let Some((next, r)) = &regular {
+            if !next.supports_enter(r) {
+                return Err("unsupported enter handoff: expected a regular paint policy".into());
+            }
+            a.shape_at[1] = at as u32;
+        } else {
+            a.motion_effect = MotionEffect::Enter;
+            a.animation.set_offset(at);
+            regular = Some((spec, reach));
+        }
+    }
     let sampled_padding = regular.as_ref().is_some_and(|(_, r)| r.has(3));
     if let Some((spec, reach)) = regular {
         let owner_ok = match spec.material {
@@ -583,10 +608,8 @@ fn decode_funded(
             _ => shape == Shape::El,
         };
         let enter = a.motion_effect == MotionEffect::Enter;
-        if enter && !spec.supports_enter(&reach) {
-            return Err(
-                "unsupported enter animation: expected solid ink, translation or alpha".into(),
-            );
+        if !enter && spec.supports_enter(&reach) && shape == Shape::El {
+            a.animation.0 |= AnimationDecl::FOLLOW;
         }
         if !owner_ok
             || (states.any()
@@ -635,7 +658,7 @@ fn decode_funded(
             .into_iter()
             .map(f64::abs)
             .fold(largest_px[0].max(reach.largest_offset()), f64::max);
-        if !enter {
+        if !enter && !(live && a.animation.follows()) {
             spec.apply(raw, 0., &mut a);
         }
     }

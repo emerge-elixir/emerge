@@ -406,10 +406,10 @@ defmodule EmergeSkia.Compatibility do
         {:animate_enter, val}, {kept, mask} when enter? ->
           spec = Emerge.Engine.AttrValidation.normalize_animation!(:animate_enter, val)
 
-          if kind == :el and no_overrides?(attrs) and is_nil(attrs[:animate]) and
+          if kind == :el and no_overrides?(attrs) and successor?(attrs[:animate], extensions) and
                is_nil(attrs[:animate_change]) and
                ((extensions &&& 1) != 0 or spec.repeat in [:once, 1]) and
-               (enter_translation?(spec) or solid_policy?(spec, extensions, &enter_translation?/1)),
+               entrance?(spec, extensions),
              do: {kept, mask},
              else: {Map.delete(kept, :animate_enter), mask ||| @bits.animate_enter}
 
@@ -469,6 +469,16 @@ defmodule EmergeSkia.Compatibility do
         a[:scrollbar_y] != true and is_nil(a[:scroll_x]) and is_nil(a[:scroll_y]) and
         is_nil(a[:scroll_position_x]) and is_nil(a[:scroll_position_y]) and
         not match?({:image, _, _}, a[:background]) and not match?({:image, _}, a[:background])
+
+  defp successor?(nil, _), do: true
+
+  defp successor?(val, extensions) do
+    (extensions &&& 128) != 0 and
+      entrance?(Emerge.Engine.AttrValidation.normalize_animation!(val), extensions)
+  end
+
+  defp entrance?(spec, extensions),
+    do: enter_translation?(spec) or solid_policy?(spec, extensions, &enter_translation?/1)
 
   defp enter_translation?(%{keyframes: rows}) do
     Enum.all?(rows, fn row ->

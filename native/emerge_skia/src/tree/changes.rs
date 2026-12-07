@@ -19,6 +19,7 @@ pub(super) struct Change {
     pub order: Option<OrderSpan<Key>>,
     pub before: Option<std::sync::Arc<declaration::Record>>,
     pub exit_before: bool,
+    pub enter_before: bool,
     pub pose_before: Option<(motion::Sample, std::sync::Arc<declaration::Block>)>,
 }
 impl Mount {
@@ -387,17 +388,16 @@ impl Layers {
             if let Some((old, source)) = &change.pose_before {
                 // The mount spec can outlive a rebind or withdrawal. Sample its fields
                 // over the ordinary declaration that actually produced the old frame.
-                let (base, spec) =
-                    if !change.exit_before && source.attrs.motion_effect == MotionEffect::Enter {
-                        (
-                            change.before.as_ref().map(|r| &r.block).unwrap_or_else(|| {
-                                &e.attrs.version.as_ref().unwrap().get(k).unwrap().block
-                            }),
-                            Some(wire::regular::Spec::from_attrs(&source.attrs, &source.raw)),
-                        )
-                    } else {
-                        (source, None)
-                    };
+                let (base, spec) = if change.enter_before {
+                    (
+                        change.before.as_ref().map(|r| &r.block).unwrap_or_else(|| {
+                            &e.attrs.version.as_ref().unwrap().get(k).unwrap().block
+                        }),
+                        Some(wire::regular::Spec::from_enter(&source.attrs, &source.raw)),
+                    )
+                } else {
+                    (source, None)
+                };
                 let mut prior = base.styled(change.style_before).clone();
                 if change.exit_before {
                     e.attrs.motion.prior_exit(k, *old, &mut prior);

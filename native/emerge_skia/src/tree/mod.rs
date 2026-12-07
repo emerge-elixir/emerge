@@ -366,11 +366,15 @@ impl MotionEffect {
 struct AnimationDecl(u32);
 impl AnimationDecl {
     const EXIT: u32 = 1 << 31;
+    const FOLLOW: u32 = 1 << 30;
+    fn follows(self) -> bool {
+        self.0 & Self::FOLLOW != 0
+    }
     fn sampled(self) -> bool {
         self.offset() != 0
     }
     fn offset(self) -> usize {
-        (self.0 & !Self::EXIT) as usize
+        (self.0 & !(Self::EXIT | Self::FOLLOW)) as usize
     }
     fn set_offset(&mut self, offset: usize) {
         const {
@@ -398,7 +402,7 @@ struct Attrs {
     height_floor: Option<Bounds<f64>>,
     align: [Option<Alignment>; 2],
     space_evenly: bool,
-    // Slider: range/value offsets. El: exit spec offset (slot zero).
+    // Slider: range/value offsets. El: exit (slot zero) and paired enter (slot one) offsets.
     shape_at: [u32; 4],
     // Admission also checks operands masked by a tighter bound. This is not a layout input.
     largest_length_px: f64,

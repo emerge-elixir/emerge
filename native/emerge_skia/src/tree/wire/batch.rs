@@ -303,7 +303,7 @@ impl Batch {
                 let raw = r.block()?;
                 self.define(
                     shape,
-                    decode_funded(raw, shape, None, &self.catalog)?,
+                    decode_funded(raw, shape, None, &self.catalog, self.live)?,
                     range(bytes, raw),
                 )
             };
@@ -398,7 +398,9 @@ impl Batch {
                 s.stats.mounted_enter = old.map_or_else(
                     || {
                         s.attrs.is_some_and(|i| {
-                            self.definitions[i].attrs.motion_effect == MotionEffect::Enter
+                            let a = &self.definitions[i].attrs;
+                            a.motion_effect == MotionEffect::Enter
+                                || (a.animation.follows() && a.shape_at[1] != 0)
                         })
                     },
                     |k| e.slots[k].stats.mounted_enter,
@@ -567,7 +569,7 @@ impl Batch {
                 let raw = r.block()?;
                 self.define(
                     shape,
-                    decode_funded(raw, shape, None, &self.catalog)?,
+                    decode_funded(raw, shape, None, &self.catalog, self.live)?,
                     range(bytes, raw),
                 );
             }

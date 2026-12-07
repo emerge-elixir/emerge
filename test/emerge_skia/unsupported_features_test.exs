@@ -370,6 +370,37 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     Headless.pixels_matching(&(binary_part(&1, 0, 4) == <<0, 255, 0, 255>>))
   end
 
+  test "a paired entrance hands off to the regular run on binary headless" do
+    for policy <- [:reject, :warn_and_skip] do
+      r = start(config(policy))
+
+      tree =
+        el(
+          [
+            width(px(5)),
+            height(px(10)),
+            Background.color(:red),
+            Animation.animate_enter(
+              [[Background.color(:blue)], [Background.color(:red)]],
+              100,
+              :linear
+            ),
+            Animation.animate([[Transform.move_x(10)], [Transform.move_x(32)]], 220, :linear)
+          ],
+          none()
+        )
+
+      {_, assigned} = EmergeSkia.upload_tree(r, tree)
+
+      assert Map.take(assigned.attrs, [:animate, :animate_enter]) ==
+               Map.take(tree.attrs, [:animate, :animate_enter])
+
+      assert binary_part(Headless.pixels(), 0, 4) == <<0, 0, 255, 255>>
+      Headless.pixels_matching(&(binary_part(&1, 40, 4) == <<255, 0, 0, 255>>))
+      Headless.pixels_matching(&(binary_part(&1, 128, 4) == <<255, 0, 0, 255>>))
+    end
+  end
+
   test "an unqualified enter is omitted as a whole, not partially played" do
     for {rows, repeat} <- [
           {[

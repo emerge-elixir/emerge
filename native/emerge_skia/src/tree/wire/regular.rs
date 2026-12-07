@@ -243,6 +243,14 @@ impl Spec {
         let data = Reader(&raw[a.shape_at[0] as usize..]).block().unwrap();
         Self::read(raw, data).expect("validated translation exit")
     }
+    pub fn from_enter(a: &Attrs, raw: &[u8]) -> Self {
+        if a.animation.follows() {
+            let data = Reader(&raw[a.shape_at[1] as usize..]).block().unwrap();
+            Self::read(raw, data).expect("validated paired entrance")
+        } else {
+            Self::from_attrs(a, raw)
+        }
+    }
     pub fn from_attrs(a: &Attrs, raw: &[u8]) -> Self {
         let data = Reader(&raw[a.animation.offset()..]).block().unwrap();
         Self::read(raw, data).expect("validated regular spec")

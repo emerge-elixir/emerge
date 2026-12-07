@@ -46,7 +46,10 @@ impl Dependencies {
 impl Subtree {
     pub fn with_layout(mut self, shape: Shape, a: &Attrs) -> Result<Self, String> {
         if self.mounted_enter
-            && ((a.animation.sampled() && a.motion_effect != MotionEffect::Enter) || a.states.any())
+            && ((a.animation.sampled()
+                && a.motion_effect != MotionEffect::Enter
+                && !a.animation.follows())
+                || a.states.any())
         {
             return Err("combining a captured enter with regular/change animation or interaction overrides is unsupported".into());
         }
