@@ -347,7 +347,12 @@ impl Batch {
                 {
                     return Err("content height policy must be present from mount".into());
                 }
-                if before.changes_size() && before.motion_effect != next.motion_effect {
+                let width_share =
+                    |v| matches!(v, MotionEffect::ChangeWidth | MotionEffect::ShareWidth);
+                if before.changes_size()
+                    && before.motion_effect != next.motion_effect
+                    && !(width_share(before.motion_effect) && width_share(next.motion_effect))
+                {
                     return Err("switching size-change axes or target kinds is unsupported".into());
                 }
                 let height = next.motion_effect == MotionEffect::ChangeHeight;

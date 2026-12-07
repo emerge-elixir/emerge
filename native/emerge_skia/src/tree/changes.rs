@@ -468,7 +468,11 @@ impl Layers {
                 .into_iter()
                 .filter_map(MotionEffect::content_pass)
             {
-                self.enqueue(pass, k, e);
+                if pass == Pass::Flow {
+                    self.parent(pass, k, e);
+                } else {
+                    self.enqueue(pass, k, e);
+                }
             }
         }
         self.navigation_changed |= old.actions.has(interaction::Actions::MOUSE_LEAVE)

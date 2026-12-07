@@ -176,6 +176,15 @@ impl Batch {
         self.check_exit_site(e, id)?;
         let (_, owner) = self.declaration(e, id);
         match owner.motion_effect {
+            MotionEffect::ShareWidth => {
+                if !self
+                    .site_parent(e, id)
+                    .is_some_and(|p| self.declaration(e, p).0 == Shape::Row)
+                {
+                    return Err("fill-width change requires an ordinary Row allocation".into());
+                }
+                return Ok(());
+            }
             MotionEffect::ContentHeight => {
                 let ordinary = self.site_parent(e, id).is_some_and(|p| {
                     self.declaration(e, p).0 == Shape::Column

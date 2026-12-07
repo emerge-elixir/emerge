@@ -301,7 +301,7 @@ pub(super) mod regular;
 pub(super) const ENTER_OFFSET_LIMIT: f64 = 65_536.;
 // Leave a finite device-space envelope for any earlier width from this policy,
 // including through reparenting or a later display scale change.
-const CHANGE_WIDTH_LIMIT: f64 = (1u128 << 64) as f64;
+pub(super) const CHANGE_WIDTH_LIMIT: f64 = (1u128 << 64) as f64;
 pub(super) fn change_size_timing(
     data: &[u8],
 ) -> Result<(MotionEffect, std::time::Duration, regular::Curve)> {
@@ -331,6 +331,7 @@ impl Attrs {
             self.motion_effect,
             MotionEffect::ChangeWidth
                 | MotionEffect::ChangeHeight
+                | MotionEffect::ShareWidth
                 | MotionEffect::ContentWidth
                 | MotionEffect::ContentHeight
         )
@@ -352,6 +353,7 @@ fn decode_funded(
     let mut a = Attrs::default();
     let mut largest_px = [0.; 2];
     let mut pixel_axes = [false; 2];
+    let mut literal_fill_width = false;
     let mut literal_content_height = false;
     let mut regular = None;
     let (mut layout_angle, mut paint_angle, mut paint_scale) = (false, false, false);
@@ -360,6 +362,9 @@ fn decode_funded(
             tag @ (1 | 2) => {
                 let i = usize::from(tag - 1);
                 pixel_axes[i] = r.0.first() == Some(&2);
+                if i == 0 {
+                    literal_fill_width = matches!(r.0.first(), Some(0 | 3));
+                }
                 if i == 1 {
                     literal_content_height = r.0.first() == Some(&1);
                 }
@@ -548,7 +553,7 @@ fn decode_funded(
             && a.sizing.width == Length::Content
             && a.declared_axes[0] == DeclaredAxis::Content;
         if shape != Shape::El
-            || !(pixel_axes[axis] || content)
+            || !(pixel_axes[axis] || content || axis == 0 && literal_fill_width)
             || (states.any() && !states.solid_colors(raw, !content)?)
             || a.scroll.port()
             || layout_angle
@@ -557,6 +562,9 @@ fn decode_funded(
         }
         if content {
             a.motion_effect = MotionEffect::ContentWidth;
+        } else if axis == 0 && literal_fill_width {
+            a.motion_effect = MotionEffect::ShareWidth;
+            largest_px[0] = CHANGE_WIDTH_LIMIT;
         } else {
             if largest_px[axis] > CHANGE_WIDTH_LIMIT {
                 return Err("pixel dimension change exceeds source envelope".into());

@@ -84,6 +84,7 @@ impl Sample {
     }
 }
 struct Track {
+    allocation: Option<(u64, u32, u32)>,
     source: Arc<declaration::Block>,
     pose: Attrs,
     property: Property,
@@ -285,6 +286,7 @@ impl Motion {
         self.insert(
             k,
             Track {
+                allocation: None,
                 source: source.clone(),
                 pose,
                 property: Property::Exit(spec, from),
@@ -377,6 +379,7 @@ impl Motion {
         self.insert(
             k,
             Track {
+                allocation: None,
                 source: source.clone(),
                 pose,
                 property,
@@ -426,7 +429,12 @@ impl Tree {
                 t.current = v;
                 t.terminal = done;
                 e.touch(k);
-                self.layers.enqueue(pass, k, e);
+                let owner = if pass == layers::Pass::Flow {
+                    e.layout_parent(k).unwrap()
+                } else {
+                    k
+                };
+                self.layers.enqueue(pass, owner, e);
                 changed = true;
                 continue;
             }
@@ -505,6 +513,7 @@ impl Tree {
         e.attrs.motion.insert(
             key,
             Track {
+                allocation: None,
                 source: b.clone(),
                 pose: b.attrs.clone(),
                 property,

@@ -346,6 +346,7 @@ enum MotionEffect {
     Enter,
     ChangeWidth,
     ChangeHeight,
+    ShareWidth,
     ContentWidth,
     ContentHeight,
 }
@@ -354,6 +355,7 @@ impl MotionEffect {
         match self {
             Self::ContentWidth => Some(layers::Pass::Measure),
             Self::ContentHeight => Some(layers::Pass::Reflow),
+            Self::ShareWidth => Some(layers::Pass::Flow),
             _ => None,
         }
     }

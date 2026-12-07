@@ -745,7 +745,7 @@ impl Layers {
             self.invalidate(p, k, usize::from(depth));
         }
     }
-    fn parent(&mut self, p: Pass, k: Key, e: &Elements) {
+    pub(super) fn parent(&mut self, p: Pass, k: Key, e: &Elements) {
         if let Some(parent) = e.layout_parent(k) {
             self.enqueue(p, parent, e);
         }
@@ -1589,7 +1589,7 @@ impl Layers {
             }),
         }
     }
-    fn flow(&mut self, e: &Elements, k: Key) {
+    fn flow(&mut self, e: &mut Elements, k: Key) {
         if let Some(slot) = e.slots[k].slot {
             let p = e.slots[k].parent.expect("mounted root");
             let h = self.known_height_edge(e, k).filter(|_| {
@@ -1623,6 +1623,9 @@ impl Layers {
         }
         let offer_children = old
             .is_none_or(|w| w.inner != inner || w.new_edge || w.child_height != width.child_height);
+        if e.slots[k].stats.children.changes_fill() && e.attrs.version.is_some() {
+            shapes::FillShares::prepare_change(e, k, inner);
+        }
         self.child_widths(e, k, inner, offer_children, Basis::Offered);
     }
     fn in_document_flow(&self, e: &Elements, k: Key) -> bool {

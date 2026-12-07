@@ -69,6 +69,15 @@ impl Motion {
         }
         self.start_size(k, source, to, at);
     }
+    pub(in crate::tree) fn allocation(&self, k: Key) -> Option<(u64, u32, u32)> {
+        self.tracks.get(&k)?.allocation
+    }
+    pub(in crate::tree) fn set_allocation(&mut self, k: Key, basis: (u64, u32, u32)) {
+        self.tracks.get_mut(&k).unwrap().allocation = Some(basis);
+    }
+    pub(in crate::tree) fn shared_width(&self, k: Key) -> Option<f64> {
+        self.tracks.get(&k)?.current.value()
+    }
     pub(in crate::tree) fn measured_size(
         &mut self,
         k: Key,
@@ -118,6 +127,7 @@ impl Motion {
         self.insert(
             k,
             Track {
+                allocation: None,
                 source: source.clone(),
                 pose,
                 property: Property::ChangeSize(run),

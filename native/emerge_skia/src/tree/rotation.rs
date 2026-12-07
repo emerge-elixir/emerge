@@ -7,6 +7,7 @@ use super::*;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Dependencies {
     pub height_reader: bool,
+    row_widths: u8,
     pub reflows_height: bool,
     // These depend on this node's *incoming* height. A fixed-height wrapper
     // cuts the path, unlike `height_reader` which also marks interior work.
@@ -17,13 +18,20 @@ pub(super) struct Dependencies {
     pub width_sensitive_slot: bool,
     pub width_sensitive_fit: bool,
     pub late_nonfill: bool,
-    pub fills_width: bool,
     pub constrained_measure: bool,
 }
 impl Dependencies {
+    const FILL: u8 = 1;
+    const CHANGE_FILL: u8 = 2;
+    const DYNAMIC_PEER: u8 = 4;
+    pub fn changes_fill(self) -> bool {
+        self.row_widths & Self::CHANGE_FILL != 0
+    }
+
     pub fn union(self, child: Self) -> Self {
         Self {
             height_reader: self.height_reader || child.height_reader,
+            row_widths: self.row_widths | child.row_widths,
             reflows_height: self.reflows_height || child.reflows_height,
             projects_offer: self.projects_offer || child.projects_offer,
             fit_after_share: self.fit_after_share || child.fit_after_share,
@@ -31,7 +39,6 @@ impl Dependencies {
             width_sensitive_slot: self.width_sensitive_slot || child.width_sensitive_slot,
             width_sensitive_fit: self.width_sensitive_fit || child.width_sensitive_fit,
             late_nonfill: self.late_nonfill || child.late_nonfill,
-            fills_width: self.fills_width || child.fills_width,
             constrained_measure: self.constrained_measure || child.constrained_measure,
         }
     }
@@ -55,6 +62,17 @@ impl Subtree {
             };
         let kids = self.children;
         let b = a.sizing;
+        if kids.changes_fill()
+            && (shape != Shape::Row
+                || kids.row_widths & Dependencies::DYNAMIC_PEER != 0
+                || !matches!(b.width,Length::Px(v) if v <= wire::CHANGE_WIDTH_LIMIT)
+                || a.animation.sampled())
+        {
+            return Err(
+                "fill-width change requires a fixed-width Row with unrotated pixel or fill peers"
+                    .into(),
+            );
+        }
         let local_reflows = !matches!(b.height, Length::Px(_))
             && match shape {
                 Shape::Multiline
@@ -82,7 +100,7 @@ impl Subtree {
             || (shape.wrap_width() && !b.width.definite())
             || (matches!(shape, Shape::Column | Shape::TextColumn)
                 && b.width == Length::Auto
-                && kids.fills_width);
+                && kids.row_widths & Dependencies::FILL != 0);
         if shape == Shape::Column
             && (!b.width.definite() || b.width.reads_fill_content())
             && b.height.definite()
@@ -126,7 +144,20 @@ impl Subtree {
                 || (kids.projects_offer
                     && slot_reads_width
                     && (shape.allots_width() || !matches!(b.width, Length::Px(_)))));
+        let dynamic_peer = shape != Shape::El
+            || !matches!(b.width, Length::Px(_) | Length::Fill | Length::Weighted(_))
+            || a.rotation != Rotation::default()
+            || a.layout_scale.is_some()
+            || a.animation.sampled()
+                && !matches!(
+                    a.motion_effect,
+                    MotionEffect::ChangeWidth | MotionEffect::ShareWidth
+                );
         self.own = Dependencies {
+            row_widths: (u8::from(a.motion_effect == MotionEffect::ShareWidth)
+                * Dependencies::CHANGE_FILL)
+                | (u8::from(dynamic_peer) * Dependencies::DYNAMIC_PEER)
+                | (u8::from(b.width.weight().is_some()) * Dependencies::FILL),
             projects_offer,
             fit_after_share,
             reflows_height: local_reflows
@@ -136,7 +167,6 @@ impl Subtree {
             width_sensitive_slot: !b.height.independent_fill() && width_sensitive_fit,
             late_nonfill: late_turn && b.width.weight().is_none() && !fit_after_share,
             constrained_measure,
-            fills_width: b.width.weight().is_some(),
             height_reader: kids.height_reader || shape.projects_height(a) || packed_share,
         };
         self.reads_anchor_height = self.own.height_reader && share;

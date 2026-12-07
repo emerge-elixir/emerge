@@ -120,7 +120,10 @@ fn unsupported_change_or_unqualified_source_never_replaces_the_accepted_width() 
     let saved = d.encode();
     let width = policy("width", 100., "linear");
     for bad in [
-        block(&[vec![1, 0], width.clone()]),
+        block(&[
+            [vec![1, 4, 0, 2], 80f64.to_be_bytes().to_vec()].concat(),
+            width.clone(),
+        ]),
         block(&[px(1, 1.), policy("height", 100., "linear")]),
         block(&[px(1, 1.), policy("width", f64::NAN, "linear")]),
         block(&[px(1, 1.), policy("width", 1., "invalid")]),
@@ -402,4 +405,120 @@ fn pixel_height_retargets_from_installed_height_and_reflows_the_following_click(
     draw(&mut t, 125, 30, true);
     draw(&mut t, 175, 10, true);
     assert!(!t.motion_active());
+}
+
+#[test]
+fn pixel_and_weighted_fill_use_the_joint_row_allocation_not_a_tween_of_weights() {
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    let at = Instant::now();
+    let now = |n| at + Duration::from_millis(n);
+    let fields = |width| {
+        block(&[
+            width,
+            px(2, 20.),
+            color([255, 0, 0]),
+            vec![40, 1],
+            policy("width", 1000., "linear"),
+        ])
+    };
+    p.apply(&row(fields(px(1, 40.))), 1.)
+        .unwrap()
+        .install_at(&mut t, at);
+    let first = frame(&mut t, at);
+    verify(&first, 40);
+    first.size_frame.observe(at);
+    p.apply(&set(2, 4, fields(vec![1, 0])), 1.)
+        .unwrap()
+        .install_at(&mut t, at);
+    let mut activation = None;
+    for ms in (0..=1000).step_by(50) {
+        let s = frame(&mut t, now(ms));
+        let w = 40 + ms as usize * 260 / 1000;
+        verify(&s, w);
+        if activation.is_none() && s.hits.target_at(s.viewport, 200., 10.).unwrap().1 == 2 {
+            activation = Some(ms);
+        }
+        s.size_frame.observe(now(ms));
+    }
+    assert!((600..=750).contains(&activation.unwrap()));
+    assert!(!t.motion_active());
+    let w3 = [vec![1, 3], 3f64.to_be_bytes().to_vec()].concat();
+    p.apply(&set(2, 4, fields(w3)), 1.)
+        .unwrap()
+        .install_at(&mut t, now(1000));
+    let s = frame(&mut t, now(1000));
+    verify(&s, 300);
+    s.size_frame.observe(now(1000));
+    let mid = frame(&mut t, now(1500));
+    verify(&mid, 375);
+    mid.size_frame.observe(now(1500));
+    let lost = frame(&mut t, now(2000));
+    verify(&lost, 450);
+    p.apply(&set(2, 4, fields(px(1, 75.))), 1.)
+        .unwrap()
+        .install_at(&mut t, now(2000));
+    let reverse = frame(&mut t, now(2000));
+    verify(&reverse, 375);
+    reverse.size_frame.observe(now(2000));
+    drop(reverse);
+    verify(&frame(&mut t, now(2500)), 225);
+    verify(&first, 40);
+}
+
+#[test]
+fn two_fill_goals_hold_the_earlier_allocation_without_sharing_a_clock() {
+    let at = Instant::now();
+    let now = |n| at + Duration::from_millis(n);
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    let doc = |to_fill: bool| {
+        let a = |rgb, ms| {
+            block(&[
+                if to_fill { vec![1, 0] } else { px(1, 40.) },
+                px(2, 20.),
+                color(rgb),
+                policy("width", ms, "linear"),
+                vec![40, 1],
+            ])
+        };
+        upload(&[
+            node(1, 1, block(&[px(1, 600.), px(2, 20.)]), &[2, 3]),
+            node(2, 4, a([255, 0, 0], 1000.), &[]),
+            node(3, 4, a([0, 0, 255], 2000.), &[]),
+        ])
+    };
+    p.apply(&doc(false), 1.).unwrap().install_at(&mut t, at);
+    frame(&mut t, at).size_frame.observe(at);
+    p.apply(&super::super::at(doc(true), 1), 1.)
+        .unwrap()
+        .install_at(&mut t, at);
+    for (ms, a, b) in [
+        (0, 40, 40),
+        (500, 170, 105),
+        (1000, 300, 170),
+        (1500, 300, 235),
+        (2000, 300, 300),
+    ] {
+        let s = frame(&mut t, now(ms));
+        let pixels = s.rasterize().unwrap();
+        for x in 0..600 {
+            let (rgb, id) = if x < a {
+                ([255, 0, 0, 255], Some(2))
+            } else if x < a + b {
+                ([0, 0, 255, 255], Some(3))
+            } else {
+                ([0; 4], None)
+            };
+            assert_eq!(&pixels[x * 4..x * 4 + 4], rgb);
+            assert_eq!(
+                s.hits
+                    .target_at(s.viewport, x as f32 + 0.5, 2.)
+                    .map(|r| r.1),
+                id
+            );
+        }
+        s.size_frame.observe(now(ms));
+        assert_eq!(t.motion_active(), ms < 2000);
+    }
 }

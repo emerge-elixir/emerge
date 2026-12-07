@@ -68,6 +68,16 @@ impl<'a> Slot<'a> {
 
 impl<'e> Mounted<'e, Children> {
     pub(super) fn width_slot(&self, cx: &FlowCx<'_>, c: Key) -> Slot<'e> {
+        if self.elements.attrs[c].motion_effect == MotionEffect::ShareWidth
+            && let Some(v) = self.elements.attrs.motion.shared_width(c)
+        {
+            return Slot::new(
+                self.elements,
+                c,
+                Length::Px(v),
+                scale::pixels(v, self.elements.slots[c].admitted.scale),
+            );
+        }
         Slot::new(
             self.elements,
             c,
@@ -141,6 +151,42 @@ pub(in crate::tree) enum FillShares {
     Boundary(f64),
 }
 impl FillShares {
+    // Resolve all incoming finite widths together, not against other children's
+    // current samples. Only direct children of an admitted Row share this pool.
+    pub(in crate::tree) fn prepare_change(e: &mut Elements, k: Key, inner: f32) {
+        let scale = e.slots[k].admitted.scale;
+        let basis = (e.topology, inner.to_bits(), scale.to_bits());
+        let kids = e.children(k);
+        if !kids.iter().any(|&c| {
+            e.attrs[c].motion_effect == MotionEffect::ShareWidth
+                && e.attrs.motion.allocation(c) != Some(basis)
+        }) {
+            return;
+        }
+        let gap = scale::pixels(e.attrs[k].main_spacing(0).charge(), scale);
+        let slot = |c| {
+            let length = e.attrs.authored(c).sizing.width;
+            let fixed = if let Length::Px(px) = length {
+                scale::pixels(px, e.slots[c].admitted.scale)
+            } else {
+                0.
+            };
+            Slot::new(e, c, length, fixed)
+        };
+        let shares = Self::group(Some(inner), gap, kids, slot).expect("admitted fill owner");
+        for i in 0..kids.len() {
+            let c = e.children(k)[i];
+            let a = &e.attrs[c];
+            if a.motion_effect == MotionEffect::ShareWidth {
+                let dest = shares.offer(Slot::new(e, c, a.sizing.width, 0.)).unwrap();
+                let b = &e.attrs.version.as_ref().unwrap().get(c).unwrap().block;
+                e.attrs
+                    .motion
+                    .measured_size(c, b, dest, e.slots[c].admitted.scale);
+                e.attrs.motion.set_allocation(c, basis);
+            }
+        }
+    }
     pub(super) fn group<'a>(
         available: Option<f32>,
         gap: f32,

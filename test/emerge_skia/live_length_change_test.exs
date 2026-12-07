@@ -25,6 +25,10 @@ defmodule EmergeSkia.LiveLengthChangeTest do
     changes(fn -> tree(px(40), none()) end, fn -> tree(fill(), none()) end, 200)
   end
 
+  test "permissive submission retains a qualified fill-width change" do
+    changes(fn -> tree(px(40), none()) end, fn -> tree(fill(), none()) end, 200, :warn_and_skip)
+  end
+
   test "unchanged content width policy animates a descendant-only text update" do
     changes(
       fn -> tree(content(), text("S")) end,
@@ -33,8 +37,10 @@ defmodule EmergeSkia.LiveLengthChangeTest do
     )
   end
 
-  defp changes(initial, edited, x) do
-    {pid, renderer} = Headless.mount({600, 60}, initial, [:pointer_move])
+  defp changes(initial, edited, x, policy \\ :reject) do
+    {pid, renderer} =
+      Headless.mount({600, 60}, initial, [:pointer_move], unsupported_features: policy)
+
     before = Headless.pixels()
     :ok = Headless.move(renderer, x, 30)
     assert_receive {:raw, {:pointer_move, _}}

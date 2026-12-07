@@ -117,7 +117,14 @@ defmodule EmergeSkia.Compatibility do
     ctx = claim(%{ctx | count: ctx.count + 1}, e.key)
     check_shape!(e.type, e.children)
     wide? = site == :wide_metrics or (ctx.label? and not label_metrics?(e.attrs))
-    {attrs, mask} = attributes(e, ctx, if(wide?, do: :wide_metrics, else: site), host)
+
+    {attrs, mask} =
+      attributes(
+        e,
+        ctx,
+        if(wide? and site != :allocation_row, do: :wide_metrics, else: site),
+        host
+      )
 
     {hidden?, warnings} =
       cond do
@@ -132,6 +139,7 @@ defmodule EmergeSkia.Compatibility do
 
     child_site =
       cond do
+        (ctx.extensions &&& 16) != 0 and share_row?(e) -> :allocation_row
         wide? -> :wide_metrics
         ctx.accordion? -> height_site(e, site)
         true -> e.type
@@ -268,6 +276,20 @@ defmodule EmergeSkia.Compatibility do
   defp bounded_edges?(t) when is_tuple(t), do: Enum.all?(Tuple.to_list(t), &bounded_edges?/1)
   defp bounded_edges?(_), do: false
 
+  defp share_row?(%{type: :row, attrs: a, children: kids}) do
+    match?({:px, v} when v <= @max_change_width, a[:width]) and is_nil(a[:animate]) and
+      Enum.all?(kids, fn %{type: kind, attrs: c} ->
+        kind == :el and (match?({:px, _}, c[:width]) or fill_width?(c[:width])) and
+          is_nil(c[:layout_rotate]) and is_nil(c[:layout_scale]) and is_nil(c[:animate]) and
+          is_nil(c[:animate_enter]) and
+          (is_nil(c[:animate_change]) or
+             match?(%{width: _} = p when map_size(p) == 1, c[:animate_change]))
+      end)
+  end
+
+  defp share_row?(_), do: false
+  defp fill_width?(width), do: width == :fill or match?({:fill, _}, width)
+
   defp label?(%{attrs: owner, children: [%{type: :text, attrs: text}]}, site)
        when site in [:row, :root] do
     owner[:width] == :content and unpadded?(owner) and unpadded?(text) and label_metrics?(text) and
@@ -352,7 +374,9 @@ defmodule EmergeSkia.Compatibility do
             case fields do
               %{width: _} ->
                 (match?({:px, x} when x <= @max_change_width, attrs[:width]) and
-                   size_styles?(attrs, extensions)) or (label? and label?(element, site))
+                   size_styles?(attrs, extensions)) or
+                  (site == :allocation_row and fill_width?(attrs[:width]) and
+                     size_styles?(attrs, extensions)) or (label? and label?(element, site))
 
               %{height: _} ->
                 ((extensions &&& 2) != 0 and
