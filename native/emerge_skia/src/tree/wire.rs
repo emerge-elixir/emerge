@@ -343,6 +343,7 @@ impl Attrs {
             MotionEffect::ChangeWidth
                 | MotionEffect::ChangeHeight
                 | MotionEffect::ShareWidth
+                | MotionEffect::ShareHeight
                 | MotionEffect::ContentWidth
                 | MotionEffect::ContentHeight
         )
@@ -365,7 +366,7 @@ fn decode_funded(
     let mut a = Attrs::default();
     let mut largest_px = [0.; 2];
     let mut pixel_axes = [false; 2];
-    let mut literal_fill_width = false;
+    let mut literal_fill = [false; 2];
     let mut literal_content_height = false;
     let mut paint_offsets = [0; 5];
     let (mut still_regular, mut still_enter) = (None, None);
@@ -377,9 +378,7 @@ fn decode_funded(
             tag @ (1 | 2) => {
                 let i = usize::from(tag - 1);
                 pixel_axes[i] = r.0.first() == Some(&2);
-                if i == 0 {
-                    literal_fill_width = matches!(r.0.first(), Some(0 | 3));
-                }
+                literal_fill[i] = matches!(r.0.first(), Some(0 | 3));
                 if i == 1 {
                     literal_content_height = r.0.first() == Some(&1);
                 }
@@ -559,7 +558,7 @@ fn decode_funded(
             || layout_angle
             || a.layout_scale.is_some()
             || a.scroll.port()
-            || !(pixel_axes[0] || literal_fill_width)
+            || !(pixel_axes[0] || literal_fill[0])
         {
             return Err("regular fill width requires a plain Row participant".into());
         }
@@ -599,7 +598,7 @@ fn decode_funded(
     if a.actions.drag() && a.actions.has_competitor() {
         return Err("on_drag conflicts with activation or swipe".into());
     }
-    if a.motion_effect == MotionEffect::ChangeHeight && !pixel_axes[1] {
+    if a.motion_effect == MotionEffect::ChangeHeight && !pixel_axes[1] && !literal_fill[1] {
         a.motion_effect = MotionEffect::ContentHeight;
         if shape != Shape::El
             || a.sizing.height != Length::Content
@@ -655,7 +654,7 @@ fn decode_funded(
             && a.sizing.width == Length::Content
             && a.declared_axes[0] == DeclaredAxis::Content;
         if shape != Shape::El
-            || !(pixel_axes[axis] || content || axis == 0 && literal_fill_width)
+            || !(pixel_axes[axis] || content || literal_fill[axis])
             || (states.any() && !states.solid_colors(raw, !content)?)
             || a.scroll.port()
             || layout_angle
@@ -664,9 +663,9 @@ fn decode_funded(
         }
         if content {
             a.motion_effect = MotionEffect::ContentWidth;
-        } else if axis == 0 && literal_fill_width {
-            a.motion_effect = MotionEffect::ShareWidth;
-            largest_px[0] = CHANGE_WIDTH_LIMIT;
+        } else if literal_fill[axis] {
+            a.motion_effect = [MotionEffect::ShareWidth, MotionEffect::ShareHeight][axis];
+            largest_px[axis] = CHANGE_WIDTH_LIMIT;
         } else {
             if largest_px[axis] > CHANGE_WIDTH_LIMIT {
                 return Err("pixel dimension change exceeds source envelope".into());

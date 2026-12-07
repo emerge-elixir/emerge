@@ -510,7 +510,7 @@ impl Layers {
                 .into_iter()
                 .filter_map(MotionEffect::content_pass)
             {
-                if pass == Pass::Flow {
+                if matches!(pass, Pass::Flow | Pass::Place) {
                     self.parent(pass, k, e);
                 } else {
                     self.enqueue(pass, k, e);

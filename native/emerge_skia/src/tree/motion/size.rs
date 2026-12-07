@@ -40,7 +40,7 @@ impl Run {
 fn axis(a: &Attrs) -> usize {
     usize::from(matches!(
         a.motion_effect,
-        MotionEffect::ChangeHeight | MotionEffect::ContentHeight
+        MotionEffect::ChangeHeight | MotionEffect::ShareHeight | MotionEffect::ContentHeight
     ))
 }
 impl Track {
@@ -179,7 +179,7 @@ impl Motion {
     ) {
         self.tracks.get_mut(&k).unwrap().allocation = Some((basis, ends));
     }
-    pub(in crate::tree) fn width_charge(&self, k: Key, scale: f32) -> Option<f32> {
+    pub(in crate::tree) fn allocation_charge(&self, k: Key, scale: f32) -> Option<f32> {
         let t = self.tracks.get(&k)?;
         let pos = t.current.value()?;
         Some(

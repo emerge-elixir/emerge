@@ -540,7 +540,7 @@ impl Tree {
                 t.current = v;
                 t.terminal = done;
                 e.touch(k);
-                let owner = if pass == layers::Pass::Flow {
+                let owner = if matches!(pass, layers::Pass::Flow | layers::Pass::Place) {
                     e.layout_parent(k).unwrap()
                 } else {
                     k

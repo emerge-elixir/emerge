@@ -352,13 +352,16 @@ impl Batch {
                 }
                 let width_share =
                     |v| matches!(v, MotionEffect::ChangeWidth | MotionEffect::ShareWidth);
+                let height_share =
+                    |v| matches!(v, MotionEffect::ChangeHeight | MotionEffect::ShareHeight);
                 if before.changes_size()
                     && before.motion_effect != next.motion_effect
                     && !(width_share(before.motion_effect) && width_share(next.motion_effect))
+                    && !(height_share(before.motion_effect) && height_share(next.motion_effect))
                 {
                     return Err("switching size-change axes or target kinds is unsupported".into());
                 }
-                let height = next.motion_effect == MotionEffect::ChangeHeight;
+                let height = height_share(next.motion_effect);
                 if !before.changes_size()
                     && (before.animation.sampled()
                         || if height {

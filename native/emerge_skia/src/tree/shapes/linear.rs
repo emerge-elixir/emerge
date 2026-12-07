@@ -356,7 +356,17 @@ impl<const M: usize, const W: bool, const T: u8> LayoutBehaviour for Linear<M, W
         let area = cx.padded_area(style);
         let gap = style.spacing.map(|v| scale::pixels(v, cx.scale));
         let [main_room, cross_room] = Self::axes([area.width, area.height]);
+        let sampled = |c| {
+            if M == Y && e.attrs[c].motion_effect == MotionEffect::ShareHeight {
+                e.attrs.motion.allocation_charge(c, e.layout_scale(c))
+            } else {
+                None
+            }
+        };
         let slot = |c, cx: &PlaceCx<'_>| {
+            if let Some(px) = sampled(c) {
+                return fill::Slot::new(e, c, Length::Px(0.), px);
+            }
             let fit = cx.child(c);
             let h = e.attrs[c].sizing.height;
             let basis = if h.weight().is_some() {
@@ -399,8 +409,8 @@ impl<const M: usize, const W: bool, const T: u8> LayoutBehaviour for Linear<M, W
                 let fit = cx.child(c);
                 let height = e.attrs[c].sizing.height;
                 let (h, edge) = if M == Y {
-                    let allotted = split
-                        .and_then(|s| s.offer(slot(c, cx)))
+                    let allotted = sampled(c)
+                        .or_else(|| split.and_then(|s| s.offer(slot(c, cx))))
                         .or_else(|| height.weight().map(|_| cx.local_height(c)));
                     let edge = allotted.map_or(Constraint::Natural, Constraint::Assigned);
                     (allotted.unwrap_or(fit.h), edge)

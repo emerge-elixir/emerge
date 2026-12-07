@@ -470,56 +470,74 @@ fn pixel_and_weighted_fill_use_the_joint_row_allocation_not_a_tween_of_weights()
 fn two_fill_goals_hold_the_earlier_allocation_without_sharing_a_clock() {
     let at = Instant::now();
     let now = |n| at + Duration::from_millis(n);
-    let mut p = Publisher::new(0);
-    let mut t = Tree::for_session(0);
-    let doc = |to_fill: bool| {
-        let a = |rgb, ms| {
-            block(&[
-                if to_fill { vec![1, 0] } else { px(1, 40.) },
-                px(2, 20.),
-                color(rgb),
-                policy("width", ms, "linear"),
-                vec![40, 1],
+    for axis in [1u8, 2] {
+        let (w, h, kind, name) = if axis == 1 {
+            (600., 20., 1, "width")
+        } else {
+            (20., 600., 3, "height")
+        };
+        let frame = |t: &mut Tree, now| {
+            t.sample_motion(now);
+            t.refresh(w, h, 1.).unwrap();
+            t.seal().unwrap()
+        };
+        let mut p = Publisher::new(0);
+        let mut t = Tree::for_session(0);
+        let doc = |to_fill: bool| {
+            let a = |rgb, ms| {
+                block(&[
+                    if to_fill {
+                        vec![axis, 0]
+                    } else {
+                        px(axis, 40.)
+                    },
+                    px(3 - axis, 20.),
+                    color(rgb),
+                    policy(name, ms, "linear"),
+                    vec![40, 1],
+                ])
+            };
+            upload(&[
+                node(1, kind, block(&[px(1, w as f64), px(2, h as f64)]), &[2, 3]),
+                node(2, 4, a([255, 0, 0], 1000.), &[]),
+                node(3, 4, a([0, 0, 255], 2000.), &[]),
             ])
         };
-        upload(&[
-            node(1, 1, block(&[px(1, 600.), px(2, 20.)]), &[2, 3]),
-            node(2, 4, a([255, 0, 0], 1000.), &[]),
-            node(3, 4, a([0, 0, 255], 2000.), &[]),
-        ])
-    };
-    p.apply(&doc(false), 1.).unwrap().install_at(&mut t, at);
-    frame(&mut t, at).size_frame.observe(at);
-    p.apply(&super::super::at(doc(true), 1), 1.)
-        .unwrap()
-        .install_at(&mut t, at);
-    for (ms, a, b) in [
-        (0, 40, 40),
-        (500, 170, 105),
-        (1000, 300, 170),
-        (1500, 300, 235),
-        (2000, 300, 300),
-    ] {
-        let s = frame(&mut t, now(ms));
-        let pixels = s.rasterize().unwrap();
-        for x in 0..600 {
-            let (rgb, id) = if x < a {
-                ([255, 0, 0, 255], Some(2))
-            } else if x < a + b {
-                ([0, 0, 255, 255], Some(3))
-            } else {
-                ([0; 4], None)
-            };
-            assert_eq!(&pixels[x * 4..x * 4 + 4], rgb);
-            assert_eq!(
-                s.hits
-                    .target_at(s.viewport, x as f32 + 0.5, 2.)
-                    .map(|r| r.1),
-                id
-            );
+        p.apply(&doc(false), 1.).unwrap().install_at(&mut t, at);
+        frame(&mut t, at).size_frame.observe(at);
+        p.apply(&super::super::at(doc(true), 1), 1.)
+            .unwrap()
+            .install_at(&mut t, at);
+        for (ms, a, b) in [
+            (0, 40, 40),
+            (500, 170, 105),
+            (1000, 300, 170),
+            (1500, 300, 235),
+            (2000, 300, 300),
+        ] {
+            let s = frame(&mut t, now(ms));
+            let pixels = s.rasterize().unwrap();
+            for x in 0..600 {
+                let (rgb, id) = if x < a {
+                    ([255, 0, 0, 255], Some(2))
+                } else if x < a + b {
+                    ([0, 0, 255, 255], Some(3))
+                } else {
+                    ([0; 4], None)
+                };
+                let (px, py) = if axis == 1 { (x, 2) } else { (2, x) };
+                let i = 4 * (py * w as usize + px);
+                assert_eq!(&pixels[i..i + 4], rgb);
+                assert_eq!(
+                    s.hits
+                        .target_at(s.viewport, px as f32 + 0.5, py as f32 + 0.5)
+                        .map(|r| r.1),
+                    id
+                );
+            }
+            s.size_frame.observe(now(ms));
+            assert_eq!(t.motion_active(), ms < 2000);
         }
-        s.size_frame.observe(now(ms));
-        assert_eq!(t.motion_active(), ms < 2000);
     }
 }
 
@@ -737,4 +755,79 @@ fn regular_pixel_and_weighted_row_keys_interpolate_allocations_not_weights() {
         verify(&frame(&mut t, ms(150)), mid);
         verify(&pin, start);
     }
+}
+
+#[test]
+fn a_column_uses_the_installed_height_and_redistributes_the_residual_each_frame() {
+    let at = Instant::now();
+    let ms = |n| at + Duration::from_millis(n);
+    let weight = |v: f64| [vec![2, 3], v.to_be_bytes().to_vec()].concat();
+    let a = |length| {
+        block(&[
+            px(1, 20.),
+            length,
+            color([255, 0, 0]),
+            vec![40, 1],
+            policy("height", 100., "linear"),
+        ])
+    };
+    let col = upload(&[
+        node(1, 3, block(&[px(1, 20.), px(2, 600.)]), &[2, 3]),
+        node(2, 4, a(px(2, 40.)), &[]),
+        node(
+            3,
+            4,
+            block(&[vec![1, 0], vec![2, 0], color([0, 0, 255]), vec![40, 1]]),
+            &[],
+        ),
+    ]);
+    let mut t = Tree::for_session(0);
+    let mut p = Publisher::new(0);
+    let check = |t: &mut Tree, time, h, show| {
+        let now = ms(time);
+        t.sample_motion(now);
+        t.refresh(20., 600., 1.).unwrap();
+        let s = t.seal().unwrap();
+        let buf = s.rasterize().unwrap();
+        for y in 0..600 {
+            let (rgb, id, origin) = if y < h {
+                ([255, 0, 0, 255], 2, 0)
+            } else {
+                ([0, 0, 255, 255], 3, h)
+            };
+            assert_eq!(&buf[y * 80..y * 80 + 4], rgb, "{time} {h} {y}");
+            assert_eq!(
+                s.hits
+                    .target_at(s.viewport, 1., y as f32 + 0.5)
+                    .map(|(_, i, x, y)| (i, x, y)),
+                Some((id, 1., (y - origin) as f64 + 0.5))
+            );
+        }
+        if show {
+            s.size_frame.observe(now);
+        }
+        s
+    };
+    p.apply(&col, 1.).unwrap().install_at(&mut t, at);
+    check(&mut t, 0, 40, true);
+    p.apply(&set(2, 4, a(vec![2, 0])), 1.)
+        .unwrap()
+        .install_at(&mut t, at);
+    check(&mut t, 0, 40, true);
+    check(&mut t, 50, 170, true);
+    check(&mut t, 100, 300, true);
+    p.apply(&set(2, 4, a(weight(3.))), 1.)
+        .unwrap()
+        .install_at(&mut t, ms(101));
+    check(&mut t, 101, 300, true);
+    let pin = check(&mut t, 151, 375, true);
+    check(&mut t, 201, 450, false);
+    p.apply(&set(2, 4, a(px(2, 75.))), 1.)
+        .unwrap()
+        .install_at(&mut t, ms(201));
+    check(&mut t, 201, 375, true);
+    check(&mut t, 251, 225, true);
+    check(&mut t, 301, 75, true);
+    assert!(!t.motion_active());
+    assert_eq!(pin.hits.target_at(pin.viewport, 2., 376.).unwrap().3, 1.);
 }

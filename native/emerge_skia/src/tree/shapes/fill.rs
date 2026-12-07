@@ -75,7 +75,7 @@ impl<'e> Mounted<'e, Children> {
             .elements
             .attrs
             .motion
-            .width_charge(c, self.elements.layout_scale(c))
+            .allocation_charge(c, self.elements.layout_scale(c))
         {
             return Slot::new(self.elements, c, Length::Px(0.), v);
         }
@@ -199,19 +199,20 @@ impl FillShares {
             });
         e.attrs.motion.set_allocation(owner, basis, ends);
     }
-    pub(in crate::tree) fn prepare_change(e: &mut Elements, k: Key, inner: f32) {
+    pub(in crate::tree) fn prepare_change(e: &mut Elements, k: Key, inner: f32, axis: usize) {
+        let effect = [MotionEffect::ShareWidth, MotionEffect::ShareHeight][axis];
         let scale = e.layout_scale(k);
         let basis = (e.topology, inner.to_bits(), scale.to_bits());
         let kids = e.children(k);
         if !kids.iter().any(|&c| {
-            e.attrs[c].motion_effect == MotionEffect::ShareWidth
-                && e.attrs.motion.allocation(c) != Some(basis)
+            e.attrs[c].motion_effect == effect && e.attrs.motion.allocation(c) != Some(basis)
         }) {
             return;
         }
-        let gap = scale::pixels(e.attrs[k].main_spacing(0).charge(), scale);
+        let gap = scale::pixels(e.attrs[k].main_spacing(axis).charge(), scale);
         let slot = |c| {
-            let length = e.attrs.authored(c).sizing.width;
+            let b = e.attrs.authored(c).sizing;
+            let length = [b.width, b.height][axis];
             let fixed = if let Length::Px(px) = length {
                 scale::pixels(px, e.layout_scale(c))
             } else {
@@ -223,8 +224,10 @@ impl FillShares {
         for i in 0..kids.len() {
             let c = e.children(k)[i];
             let a = &e.attrs[c];
-            if a.motion_effect == MotionEffect::ShareWidth {
-                let dest = shares.offer(Slot::new(e, c, a.sizing.width, 0.)).unwrap();
+            if a.motion_effect == effect {
+                let dest = shares
+                    .offer(Slot::new(e, c, [a.sizing.width, a.sizing.height][axis], 0.))
+                    .unwrap();
                 let b = &e.attrs.version.as_ref().unwrap().get(c).unwrap().block;
                 e.attrs.motion.measured_size(c, b, dest, e.layout_scale(c));
                 e.attrs.motion.set_allocation(c, basis, [0.; 2]);

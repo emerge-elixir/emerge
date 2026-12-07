@@ -1627,7 +1627,7 @@ impl Layers {
             shapes::FillShares::prepare_regular(e, k, inner);
         }
         if e.slots[k].stats.children.changes_fill() && e.attrs.version.is_some() {
-            shapes::FillShares::prepare_change(e, k, inner);
+            shapes::FillShares::prepare_change(e, k, inner, 0);
         }
         self.child_widths(e, k, inner, offer_children, Basis::Offered);
     }
@@ -1773,7 +1773,7 @@ impl Layers {
         let track = self.local_frames[e.children(k)[0]];
         [track.x - self.local_frames[k].x, track.width].map(|v| f64::from(v) / f64::from(scale))
     }
-    fn place(&mut self, e: &Elements, k: Key, origin: [f32; 2]) {
+    fn place(&mut self, e: &mut Elements, k: Key, origin: [f32; 2]) {
         #[cfg(test)]
         if e.slots[k].shape == Shape::Paragraph {
             self.paragraphs.assert_final_width(k, self.width[k].inner);
@@ -1872,6 +1872,11 @@ impl Layers {
                 self.enqueue(PaintContext, p, e);
             }
             self.enqueue(PaintContext, k, e);
+        }
+        if e.slots[k].stats.children.changes_height() && e.attrs.version.is_some() {
+            let pad = e.attrs[k].sizing.padding;
+            let inner = (height - (pixels(pad[0], scale) + pixels(pad[2], scale))).max(0.);
+            shapes::FillShares::prepare_change(e, k, inner, 1);
         }
         e.slots[k].shape.place_children(
             e,

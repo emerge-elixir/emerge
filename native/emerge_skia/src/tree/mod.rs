@@ -349,6 +349,7 @@ enum MotionEffect {
     ChangeGroup(u8),
     ChangeHeight,
     ShareWidth,
+    ShareHeight,
     RowKeyframes,
     ContentWidth,
     ContentHeight,
@@ -358,6 +359,7 @@ impl MotionEffect {
         match self {
             Self::ContentWidth => Some(layers::Pass::Measure),
             Self::ContentHeight => Some(layers::Pass::Reflow),
+            Self::ShareHeight => Some(layers::Pass::Place),
             Self::ShareWidth | Self::RowKeyframes => Some(layers::Pass::Flow),
             _ => None,
         }

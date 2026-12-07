@@ -11,7 +11,7 @@ pub(super) struct Dependencies {
     pub reflows_height: bool,
     // These depend on this node's *incoming* height. A fixed-height wrapper
     // cuts the path, unlike `height_reader` which also marks interior work.
-    projects_offer: bool,
+    column: u8, // projected offer, changing height share and incompatible peer
     pub fit_after_share: bool,
     // A pack which will read the Column share while deriving content width.
     packed_share: bool,
@@ -21,6 +21,15 @@ pub(super) struct Dependencies {
     pub constrained_measure: bool,
 }
 impl Dependencies {
+    const PROJECTS: u8 = 1;
+    const CHANGE_HEIGHT: u8 = 2;
+    const HEIGHT_PEER: u8 = 4;
+    fn projects_offer(self) -> bool {
+        self.column & Self::PROJECTS != 0
+    }
+    pub fn changes_height(self) -> bool {
+        self.column & Self::CHANGE_HEIGHT != 0
+    }
     const SCALE: u8 = 8;
     pub fn samples_scale(self) -> bool {
         self.row_widths & Self::SCALE != 0
@@ -49,7 +58,7 @@ impl Dependencies {
                     0
                 },
             reflows_height: self.reflows_height || child.reflows_height,
-            projects_offer: self.projects_offer || child.projects_offer,
+            column: self.column | child.column,
             fit_after_share: self.fit_after_share || child.fit_after_share,
             packed_share: self.packed_share || child.packed_share,
             width_sensitive_slot: self.width_sensitive_slot || child.width_sensitive_slot,
@@ -91,6 +100,15 @@ impl Subtree {
             };
         let kids = self.children;
         let b = a.sizing;
+        if kids.changes_height()
+            && (shape != Shape::Column
+                || kids.height_reader
+                || kids.column & Dependencies::HEIGHT_PEER != 0
+                || !matches!(b.height,Length::Px(v) if v<=wire::CHANGE_WIDTH_LIMIT)
+                || a.animation.sampled())
+        {
+            return Err("fill-height change requires a fixed-height Column with independent pixel or fill peers".into());
+        }
         if kids.regular_width()
             && (kids.changes_fill()
                 || kids.row_widths & (Dependencies::MULTIPLE | Dependencies::CHANGE_PX) != 0)
@@ -129,7 +147,7 @@ impl Subtree {
         let packed_share = b.height.weight().is_some()
             && variable(b.height)
             && (!b.width.definite() || b.width.reads_fill_content())
-            && ((pack && (self.direct > 1 || kids.projects_offer))
+            && ((pack && (self.direct > 1 || kids.projects_offer()))
                 || ((shape.passes_cross_height() || shape == Shape::Column) && kids.packed_share));
         let reads_width = b.width.weight().is_some()
             || (shape.wrap_width() && !b.width.definite())
@@ -170,27 +188,39 @@ impl Subtree {
         let projects_offer = share
             && (shape.projects_height(a)
                 || packed_share
-                || (passes_height && !matches!(b.width, Length::Px(_)) && kids.projects_offer));
+                || (passes_height && !matches!(b.width, Length::Px(_)) && kids.projects_offer()));
         // E.g. the Image consumes some of a Row's width; its filling prose
         // peer cannot be measured before the height that sizes that Image.
         let fit_after_share = share
             && passes_height
             && (kids.fit_after_share
-                || (kids.projects_offer
+                || (kids.projects_offer()
                     && slot_reads_width
                     && (shape.allots_width() || !matches!(b.width, Length::Px(_)))));
-        let dynamic_peer = self.enter_axes & 1 != 0
-            || shape != Shape::El
-            || !matches!(b.width, Length::Px(_) | Length::Fill | Length::Weighted(_))
-            || a.rotation != Rotation::default()
-            || a.layout_scale.is_some()
-            || a.animation.sampled()
-                && !matches!(
-                    a.motion_effect,
-                    MotionEffect::ChangeWidth
-                        | MotionEffect::ShareWidth
-                        | MotionEffect::RowKeyframes
-                );
+        let dynamic_peer = |axis: usize, length: Length, allow: bool| {
+            self.enter_axes & (1 << axis) != 0
+                || shape != Shape::El
+                || !matches!(length, Length::Px(_) | Length::Fill | Length::Weighted(_))
+                || a.rotation != Rotation::default()
+                || a.layout_scale.is_some()
+                || a.animation.sampled() && !allow
+        };
+        let width_peer = dynamic_peer(
+            0,
+            b.width,
+            matches!(
+                a.motion_effect,
+                MotionEffect::ChangeWidth | MotionEffect::ShareWidth | MotionEffect::RowKeyframes
+            ),
+        );
+        let height_peer = dynamic_peer(
+            1,
+            b.height,
+            matches!(
+                a.motion_effect,
+                MotionEffect::ChangeHeight | MotionEffect::ShareHeight
+            ),
+        );
         self.own = Dependencies {
             row_widths: (u8::from(a.animation.0 & AnimationDecl::SCALE != 0) * Dependencies::SCALE)
                 | (u8::from(a.motion_effect == MotionEffect::ShareWidth)
@@ -198,9 +228,12 @@ impl Subtree {
                 | (u8::from(a.motion_effect == MotionEffect::RowKeyframes) * Dependencies::REGULAR)
                 | (u8::from(a.motion_effect == MotionEffect::ChangeWidth)
                     * Dependencies::CHANGE_PX)
-                | (u8::from(dynamic_peer) * Dependencies::DYNAMIC_PEER)
+                | (u8::from(width_peer) * Dependencies::DYNAMIC_PEER)
                 | (u8::from(b.width.weight().is_some()) * Dependencies::FILL),
-            projects_offer,
+            column: (u8::from(projects_offer) * Dependencies::PROJECTS)
+                | (u8::from(a.motion_effect == MotionEffect::ShareHeight)
+                    * Dependencies::CHANGE_HEIGHT)
+                | (u8::from(height_peer) * Dependencies::HEIGHT_PEER),
             fit_after_share,
             reflows_height: local_reflows
                 || (mixes && (!matches!(b.width, Length::Px(_)) || b.height.weight().is_some())),
@@ -229,7 +262,7 @@ impl Elements {
         let m = &self.slots[k];
         let b = self.attrs[k].sizing;
         m.stats.own.fit_after_share
-            || (m.stats.own.projects_offer && !matches!(b.width, Length::Px(_)))
+            || (m.stats.own.projects_offer() && !matches!(b.width, Length::Px(_)))
     }
     pub(super) fn measures_at_width(&self, p: Key, k: Key) -> bool {
         let m = &self.slots[p];

@@ -122,7 +122,10 @@ defmodule EmergeSkia.Compatibility do
       attributes(
         e,
         ctx,
-        if(wide? and site not in [:allocation_row, :keyframe_row], do: :wide_metrics, else: site),
+        if(wide? and site not in [:allocation_row, :keyframe_row, :height_pool],
+          do: :wide_metrics,
+          else: site
+        ),
         host
       )
 
@@ -316,7 +319,29 @@ defmodule EmergeSkia.Compatibility do
     end
   end
 
+  defp allocation_site(%{type: :column, attrs: a, children: kids}, ext) do
+    if (ext &&& 524_288) != 0 and match?({:px, h} when h <= @max_change_width, a[:height]) and
+         is_nil(a[:animate]) and
+         Enum.any?(kids, fn c ->
+           match?(%{height: _}, c.attrs[:animate_change]) and fill_width?(c.attrs[:height])
+         end) and
+         Enum.all?(kids, fn %{type: k, attrs: c} = e ->
+           k == :el and (fill_width?(c[:height]) or match?({:px, _}, c[:height])) and
+             is_nil(c[:layout_scale]) and is_nil(c[:layout_rotate]) and is_nil(c[:animate_enter]) and
+             is_nil(c[:animate]) and
+             (is_nil(c[:animate_change]) or
+                match?(%{height: _} = f when map_size(f) == 1, c[:animate_change])) and
+             independent_column_child?(e)
+         end), do: :height_pool
+  end
+
   defp allocation_site(_, _), do: nil
+
+  defp independent_column_child?(%{type: kind, attrs: a, children: kids}) do
+    kind not in [:image, :wrapped_column] and is_nil(a[:layout_rotate]) and
+      Enum.all?(kids, &independent_column_child?/1)
+  end
+
   defp row_keys?(nil), do: false
 
   defp row_keys?(spec) do
@@ -432,7 +457,10 @@ defmodule EmergeSkia.Compatibility do
               %{height: _} when map_size(fields) == 1 ->
                 ((extensions &&& 2) != 0 and
                    match?({:px, h} when h <= @max_change_width, attrs[:height]) and
-                   size_styles?(attrs, extensions)) or (accordion? and accordion?(element, site))
+                   size_styles?(attrs, extensions)) or
+                  (site == :height_pool and fill_width?(attrs[:height]) and
+                     size_styles?(attrs, extensions)) or
+                  (accordion? and accordion?(element, site))
 
               _ ->
                 false

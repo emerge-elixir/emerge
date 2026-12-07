@@ -212,6 +212,15 @@ impl Batch {
                 }
                 return Ok(());
             }
+            MotionEffect::ShareHeight => {
+                if !self
+                    .site_parent(e, id)
+                    .is_some_and(|p| self.declaration(e, p).0 == Shape::Column)
+                {
+                    return Err("fill-height change requires an ordinary Column allocation".into());
+                }
+                return Ok(());
+            }
             MotionEffect::ContentHeight => {
                 let ordinary = self.site_parent(e, id).is_some_and(|p| {
                     self.declaration(e, p).0 == Shape::Column

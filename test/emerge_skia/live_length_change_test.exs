@@ -38,6 +38,35 @@ defmodule EmergeSkia.LiveLengthChangeTest do
   end
 
   for policy <- [:reject, :warn_and_skip] do
+    test "#{policy} changes a pixel height to a weighted Column allocation" do
+      scene = fn h ->
+        column([width(px(10)), height(px(80))], [
+          el(
+            [width(fill()), Animation.change([height(h)], 450, :linear), Background.color(:red)],
+            none()
+          ),
+          el([width(fill()), height(fill()), Background.color(:blue)], none())
+        ])
+      end
+
+      {pid, _} =
+        Headless.mount({10, 80}, fn -> scene.(px(8)) end, [],
+          unsupported_features: unquote(policy)
+        )
+
+      pixel = fn p, y -> binary_part(p, 40 * y, 4) end
+      assert pixel.(Headless.pixels(), 8) == <<0, 0, 255, 255>>
+      send(pid, {:scene, fn -> scene.(fill(3)) end})
+
+      Headless.pixels_matching(fn p ->
+        pixel.(p, 20) == <<255, 0, 0, 255>> and pixel.(p, 50) == <<0, 0, 255, 255>>
+      end)
+
+      Headless.pixels_matching(fn p ->
+        pixel.(p, 59) == <<255, 0, 0, 255>> and pixel.(p, 60) == <<0, 0, 255, 255>>
+      end)
+    end
+
     test "#{policy} delivers an intermediate regular weighted width and the jointly allocated endpoint" do
       run = Animation.animate([[width(fill())], [width(fill(3))]], 480, :linear)
 
