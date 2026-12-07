@@ -692,8 +692,8 @@ fn exit_translations_nif() -> bool {
 }
 #[rustler::nif]
 fn animation_extensions_nif() -> u32 {
-    // All published extension bits through symbolic viewport-root main-axis offers.
-    (1u32 << 31) - 1
+    // Bits 0..=31: through finite literal-source repeats in a joint pool.
+    u32::MAX
 }
 #[rustler::nif]
 fn enter_translations_nif() -> bool {

@@ -97,6 +97,40 @@ defmodule EmergeSkia.StillLengthsTest do
              TreeRenderer.render_to_png(plain, opts, 5000)
   end
 
+  test "one-shot finite sibling cycles export their pixel starts, not their fill goals" do
+    opts = [otp_app: :emerge, width: 80, height: 10]
+
+    tree = fn active? ->
+      children =
+        for {x, repeat, ink} <- [{8, 2, :red}, {16, 3, :blue}] do
+          policy =
+            if active?,
+              do: [Animation.animate([[width(px(x))], [width(fill())]], 600, :linear, repeat)],
+              else: []
+
+          el(
+            [
+              width(if(active?, do: fill(), else: px(x))),
+              height(fill()),
+              Background.color(ink) | policy
+            ],
+            none()
+          )
+        end
+
+      row([width(fill()), height(fill())], children)
+    end
+
+    {run, plain} = {tree.(true), tree.(false)}
+    rgba = TreeRenderer.render_to_pixels(run, opts, 5000)
+    assert binary_part(rgba, 7 * 4, 8) == <<255, 0, 0, 255, 0, 0, 255, 255>>
+    assert binary_part(rgba, 24 * 4, 4) == <<0, 0, 0, 0>>
+    assert rgba == TreeRenderer.render_to_pixels(plain, opts, 5000)
+
+    assert TreeRenderer.render_to_png(run, opts, 5000) ==
+             TreeRenderer.render_to_png(plain, opts, 5000)
+  end
+
   test "one-shot regular lengths use their first allocation in RGBA and PNG; lifecycle lengths are dormant" do
     opts = [otp_app: :emerge, width: 80, height: 10]
 

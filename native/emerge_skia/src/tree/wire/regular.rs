@@ -338,6 +338,7 @@ impl Spec {
         let mut natural = false;
         let mut mask = 0;
         let mut joint = n == 2;
+        let mut pixel_start = false;
         let mut next = |i| -> Result<u8> {
             let row = r.block()?;
             let mut r = Reader(row);
@@ -362,7 +363,10 @@ impl Spec {
             {
                 return Err("viewport keys require bounded main-axis pixels or fill".into());
             }
-            joint &= l.weight().is_some() || (i == 0 && matches!(l, Length::Px(_)));
+            if i == 0 {
+                pixel_start = matches!(l, Length::Px(_));
+            }
+            joint &= l.weight().is_some() || (i == 0 && pixel_start);
             natural |= l == Length::Content;
             if row.len() == 12 {
                 mask |= 1u32 << i;
@@ -388,7 +392,9 @@ impl Spec {
                 MotionEffect::ColumnKeyframes(natural)
             },
             mask,
-            joint && cycles == Some(1),
+            // A literal source stays fixed at every wrap. A repeating fill
+            // source would need the other owners' charges at that boundary.
+            joint && cycles.is_some_and(|n| n == 1 || pixel_start),
         ))
     }
 

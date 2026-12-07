@@ -13,6 +13,12 @@ Compared to `1807828`, Rust paths below `native/emerge_skia/src/tree`. Reran the
 | `legacy_weight_sampling_cannot_switch_early_to_a_joint_final_box_without_a_jump` | `finite_regular_siblings_hold_the_joint_goal_while_passive_fill_keeps_its_reservation` includes weight 1→3 beside 40px→fill. At 1s the first holds 450, not the residual 505, while the second is 95. Pixel and inverse hit at 500 belong to the second child (local 50). Both axes, three scales and three rates; independent 1s/2s clocks. Single-segment, once only. |
 | `separate_child_groups_exchange_context_through_unanimated_ancestors` | Open: growth of the content sibling 40→200 changes the child in the fill sibling 560→400. A definite **cross**-axis offer through a passive wrapper does not prove a **distributing**-axis continuation. |
 
+## Finite sibling repetitions
+
+`animation/lengths/tests.rs::finite_repeat_resets_source_at_cycle_boundary_without_releasing_the_group`: `tests/motion/repeats.rs` checks both children, including immediately before and at the reset, not just the repeating child. In a 600px pool with 40px→fill on both, the fast child's 1s repeat resets to 40 while the 3s peer reaches 126⅔; at 2s they are 300 and 213⅓, and at 3s both are 300. Both axes, three scales, retained pixels/local hits and a pinned scene. A v11 sparse replacement changes the repeat count after a discarded terminal frame; its own displayed zero starts the new clock.
+
+This is not `adjacent_segments_use_previous_joint_endpoint_and_reanchor_siblings` or `looping_foreign_trajectories_are_characterized_per_sampling_schedule`. A repeating *fill source* is different even for two finite owners: in a pinned runtime probe (1u→3u twice beside 40px→fill over 3s) it starts at 560, but the second cycle starts at **523⅓**, not 560, beside a 76⅔ peer. That joint policy is still refused.
+
 ## Viewport-root continuations
 
 Reference: `animation/lengths/tests/continuation.rs`.

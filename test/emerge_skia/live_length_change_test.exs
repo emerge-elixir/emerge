@@ -191,6 +191,39 @@ defmodule EmergeSkia.LiveLengthChangeTest do
         end)
       end
 
+      test "#{policy} resets a finite #{axis} run without restarting its peer" do
+        {wrap, dim, cross, view, stride} = orientation(unquote(axis))
+
+        children =
+          for {ms, repeat, ink} <- [{480, 2, :red}, {1440, :once, :blue}] do
+            run = Animation.animate([[dim.(px(8))], [dim.(fill())]], ms, :linear, repeat)
+            el([dim.(fill()), cross.(fill()), run, Background.color(ink)], none())
+          end
+
+        Headless.mount(view, fn -> wrap.([dim.(px(80)), cross.(fill())], children) end, [],
+          unsupported_features: unquote(policy)
+        )
+
+        pixel = fn p, n -> binary_part(p, n * stride, 4) end
+        # First A grows past 29. After wrap it shrinks below 16, while B
+        # covers 29 (impossible if it restarted too). A then finishes and holds.
+        Headless.pixels_matching(fn p -> pixel.(p, 29) == <<255, 0, 0, 255>> end)
+
+        Headless.pixels_matching(fn p ->
+          pixel.(p, 16) == <<0, 0, 255, 255>> and pixel.(p, 29) == <<0, 0, 255, 255>> and
+            pixel.(p, 40) == <<0, 0, 0, 0>>
+        end)
+
+        Headless.pixels_matching(fn p ->
+          pixel.(p, 39) == <<255, 0, 0, 255>> and pixel.(p, 40) == <<0, 0, 255, 255>> and
+            pixel.(p, 78) == <<0, 0, 0, 0>>
+        end)
+
+        Headless.pixels_matching(fn p ->
+          pixel.(p, 39) == <<255, 0, 0, 255>> and pixel.(p, 79) == <<0, 0, 255, 255>>
+        end)
+      end
+
       test "#{policy} holds one regular #{axis} charge while the other finishes" do
         {wrap, dim, cross, view, stride} = orientation(unquote(axis))
 

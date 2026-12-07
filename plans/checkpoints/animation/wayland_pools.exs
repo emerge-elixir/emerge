@@ -1,13 +1,14 @@
 # On an isolated scale-1 1280x720 compositor with a fullscreen surface at (0,0):
 # MIX_ENV=test mix run plans/checkpoints/animation/wayland_pools.exs vulkan
 # Append offer for a unary offer, moving for a pixel parent, or joint for mixed sibling starts.
+# repeat shows the two independent charges over a finite reset.
 # viewport-row and viewport-column exercise the actual window-root constraint.
 # One screencopy contains both edges; this does not measure scanout or FPS.
 defmodule WaylandPools do
   use Emerge.UI
 
   def run(api, mode)
-      when mode in [nil, "offer", "moving", "joint", "viewport-row", "viewport-column"] do
+      when mode in [nil, "offer", "moving", "joint", "repeat", "viewport-row", "viewport-column"] do
     {:ok, r} =
       EmergeSkia.start(%Emerge.Config{
         output: %Emerge.Config.Window{backend: :wayland, size: {1280, 720}},
@@ -21,6 +22,16 @@ defmodule WaylandPools do
       cond do
         mode in ["viewport-row", "viewport-column"] ->
           viewport(r, api, mode)
+
+        mode == "repeat" ->
+          {state, _} = EmergeSkia.upload_tree(r, joint(false, :repeat))
+          await(&(&1 == {40, 40}))
+          EmergeSkia.patch_tree(r, state, joint(true, :repeat))
+          await(fn {a, b} -> a in 200..290 and b in 90..125 end)
+          reset = await(fn {a, b} -> a in 40..92 and b in 125..146 end)
+          held = await(fn {a, b} -> a == 300 and b in 215..260 end)
+          await(&(&1 == {300, 300}))
+          IO.inspect({api, reset, held, {300, 300}}, label: "finite repeat (Row A, Column B)")
 
         mode == "joint" ->
           {state, _} = EmergeSkia.upload_tree(r, joint(false))
@@ -110,7 +121,7 @@ defmodule WaylandPools do
 
   # Transpose and swap the children so each red band reports a different
   # participant. Blue behind the pool also fills any unallocated tail.
-  defp joint(active?) do
+  defp joint(active?, mode \\ :once) do
     bands =
       for {wrap, dim, cross, order} <- [
             {&row/2, &width/1, &height/1, [:a, :b]},
@@ -118,12 +129,17 @@ defmodule WaylandPools do
           ] do
         kids =
           for {key, i} <- Enum.with_index(order) do
-            {from, to, ms} =
-              if key == :a, do: {fill(1), fill(3), 1200}, else: {px(40), fill(), 2400}
+            {from, to, ms, repeat} =
+              case {mode, key} do
+                {:repeat, :a} -> {px(40), fill(), 1000, 2}
+                {:repeat, :b} -> {px(40), fill(), 3000, :once}
+                {:once, :a} -> {fill(1), fill(3), 1200, :once}
+                {:once, :b} -> {px(40), fill(), 2400, :once}
+              end
 
             run =
               if active?,
-                do: [Animation.animate([[dim.(from)], [dim.(to)]], ms, :linear)],
+                do: [Animation.animate([[dim.(from)], [dim.(to)]], ms, :linear, repeat)],
                 else: []
 
             el(

@@ -7,6 +7,7 @@ mod exit;
 mod labels;
 pub(super) mod materials;
 mod pixels;
+mod repeats;
 mod reveal;
 pub(super) mod sidebar;
 mod transforms;
