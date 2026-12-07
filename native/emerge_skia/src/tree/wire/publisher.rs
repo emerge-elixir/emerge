@@ -36,12 +36,15 @@ struct Totals {
     sizes: text::Sizes,
 }
 impl Totals {
-    fn count(&mut self, shape: Shape, a: &Attrs, raw: usize, add: bool) {
+    fn count(&mut self, shape: Shape, a: &Attrs, raw: usize, enter: bool, add: bool) {
         let count = |n: &mut usize, v: usize| if add { *n += v } else { *n -= v };
         count(&mut self.nodes, 1);
         count(&mut self.styled, usize::from(a.states.any()));
         count(&mut self.changes, usize::from(a.changes_size()));
-        count(&mut self.animations, usize::from(a.animation_at != 0));
+        count(
+            &mut self.animations,
+            usize::from(enter || a.animation_at != 0),
+        );
         count(&mut self.raw, raw);
         count(
             &mut self.bound,
@@ -66,7 +69,7 @@ impl Totals {
         count(&mut self.clip_nearby, usize::from(a.clip_nearby));
         count(&mut self.scrolls, usize::from(a.scroll.tracked()));
         self.had_scroll_callback |= add && a.scroll.emit;
-        count(&mut self.groups, usize::from(a.priced_group()));
+        count(&mut self.groups, usize::from(enter || a.priced_group()));
         count(&mut self.poses, usize::from(a.priced_pose()));
         count(&mut self.materials, usize::from(a.priced_material()));
         count(&mut self.material_bytes, a.priced_bytes());
@@ -615,7 +618,13 @@ impl Publisher {
         for s in &b.entries {
             if let Some(k) = e.live(s.id) {
                 let a = &e.attrs[k];
-                t.count(s.shape, a, e.raw(k).len(), false);
+                t.count(
+                    s.shape,
+                    a,
+                    e.raw(k).len(),
+                    e.slots[k].stats.mounted_enter,
+                    false,
+                );
                 for n in a.declared_font_sizes() {
                     t.sizes.remove(n);
                 }
@@ -649,7 +658,7 @@ impl Publisher {
                     e.attrs[k].svg_expected != a.svg_expected
                         || e.attrs[k].image_src.differs(e.raw(k), a.image_src, raw)
                 });
-            t.count(s.shape, a, raw.len(), true);
+            t.count(s.shape, a, raw.len(), s.stats.mounted_enter, true);
             for n in a.declared_font_sizes() {
                 t.sizes.add(n)?;
             }
@@ -1207,6 +1216,7 @@ impl Publication {
                 self.totals.nodes
             );
         }
+        let previous = t.elements.attrs.version.clone().unwrap_or_default();
         let rebuild = self.workspace.is_some();
         if let Some(mut workspace) = self.workspace {
             let e = &mut t.elements;
@@ -1291,7 +1301,7 @@ impl Publication {
                 if self
                     .version
                     .get(c.key)
-                    .is_some_and(|r| r.block.attrs.animation_at == 0)
+                    .is_some_and(|r| !r.stats.mounted_enter && r.block.attrs.animation_at == 0)
                     && e.slots.contains_key(c.key)
                 {
                     e.attrs.motion.withdraw(c.key, &mut e.slots[c.key].change);
@@ -1306,7 +1316,13 @@ impl Publication {
                 e.ids.insert(r.id, k);
             }
             let m = &mut e.slots[k];
-            e.attrs.motion.bind(k, &r.block, &mut m.change, at);
+            e.attrs.motion.bind(
+                k,
+                &r.block,
+                &mut m.change,
+                at,
+                r.stats.mounted_enter && previous.get(k).is_none(),
+            );
             if (m.parent, m.slot) != (r.parent, r.slot) {
                 m.change.old_parent.get_or_insert((m.parent, m.slot));
             }
@@ -1446,7 +1462,13 @@ mod hit_pricing {
         let mut t = Totals::default();
         for s in &batch.entries {
             let d = &batch.definitions[s.attrs.unwrap()];
-            t.count(s.shape, &d.attrs, d.range.len(), true);
+            t.count(
+                s.shape,
+                &d.attrs,
+                d.range.len(),
+                s.stats.mounted_enter,
+                true,
+            );
         }
         assert_eq!((t.nodes, t.scrolls, t.hosts), (60_001, 1, 0));
         let sites = paint::Sites::new(t.nodes, t.scrolls, t.images, root.escapes);

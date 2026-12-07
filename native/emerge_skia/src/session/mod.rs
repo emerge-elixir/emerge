@@ -133,12 +133,12 @@ impl Display {
         let id = bundle.id;
         let revision = bundle.revision;
         let now = Instant::now();
-        bundle.endpoints.observe(now);
         let cost = now.saturating_duration_since(bundle.started);
         let installed = Installed { bundle, pixels };
         let old = lock(&owner.front)?.replace(installed.clone());
         let previous = self.installed.replace(installed);
         let new = &self.installed.as_ref().unwrap().bundle;
+        new.endpoints.observe(now);
         new.scene.size_frame.observe(now);
         env.run(|e| {
             self.input
@@ -682,6 +682,10 @@ fn content_label_change_nif() -> bool {
 }
 #[rustler::nif]
 fn pixel_width_change_nif() -> bool {
+    true
+}
+#[rustler::nif]
+fn enter_translations_nif() -> bool {
     true
 }
 #[rustler::nif]

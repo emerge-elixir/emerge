@@ -353,10 +353,22 @@ impl Layers {
                 }
             }
             if let Some((old, source)) = &change.pose_before {
-                let mut prior = source.attrs.clone();
-                old.apply(&mut prior, &source.raw, None);
+                // The mount spec can outlive a rebind or withdrawal. Sample its fields
+                // over the ordinary declaration that actually produced the old frame.
+                let (base, spec) = if source.attrs.motion_effect == MotionEffect::Enter {
+                    (
+                        change.before.as_ref().map(|r| &r.block).unwrap_or_else(|| {
+                            &e.attrs.version.as_ref().unwrap().get(k).unwrap().block
+                        }),
+                        Some(wire::regular::Spec::from_attrs(&source.attrs, &source.raw)),
+                    )
+                } else {
+                    (source, None)
+                };
+                let mut prior = base.attrs.clone();
+                old.apply(&mut prior, &source.raw, spec);
                 check_policies |= prior.scroll_policy.len != 0 || e.attrs[k].scroll_policy.len != 0;
-                self.invalidate_attrs(e, k, &prior, &source.raw);
+                self.invalidate_attrs(e, k, &prior, &base.raw);
             }
             if let Some((before, next)) = shared {
                 if !std::sync::Arc::ptr_eq(&before.block, &next.block)

@@ -139,6 +139,13 @@ impl Batch {
                 .unwrap_or_else(|| e.attrs.authored(e.ids[&id]));
             let shape = s.map_or_else(|| e.slots[old.unwrap()].shape, |s| s.shape);
             let next = parent.child(a, shape, nested)?;
+            if s.map_or_else(
+                || e.slots[old.unwrap()].stats.mounted_enter,
+                |s| s.stats.mounted_enter,
+            ) && !scale::pixels(ENTER_OFFSET_LIMIT, next.scale).is_finite()
+            {
+                return Err("captured enter translation exceeds device range".into());
+            }
             let order = s.and_then(|s| s.order);
             if let Some(i) = i {
                 self.entries[i].inputs = Some(next);

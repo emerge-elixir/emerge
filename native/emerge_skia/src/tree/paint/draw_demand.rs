@@ -25,11 +25,12 @@ impl DrawTopology {
         self.max_glyphs = self.max_glyphs.max(c.draw.glyphs);
         self.max_nodes = self.max_nodes.max(c.count as u32);
     }
-    pub(in crate::tree) fn owner(&mut self, shape: Shape, a: &Attrs) {
+    pub(in crate::tree) fn owner(&mut self, shape: Shape, a: &Attrs, enter: bool) {
         if shape == Shape::Text {
             self.glyphs = a.glyph_count as u32;
         }
-        let plain = a.animation_at == 0
+        let plain = !enter
+            && a.animation_at == 0
             && !a.states.any()
             && !a.has_art()
             && !a.material()

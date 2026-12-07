@@ -38,11 +38,21 @@ impl Dependencies {
 }
 impl Subtree {
     pub fn with_layout(mut self, shape: Shape, a: &Attrs) -> Result<Self, String> {
-        self.hit.owner(shape, a);
-        self.draw.owner(shape, a);
+        if self.mounted_enter
+            && ((a.animation_at != 0 && a.motion_effect != MotionEffect::Enter) || a.states.any())
+        {
+            return Err("combining a captured enter with regular/change animation or interaction overrides is unsupported".into());
+        }
+        self.hit.owner(shape, a, self.mounted_enter);
+        self.draw.owner(shape, a, self.mounted_enter);
         self.stops
             .set_own(a.actions.focusable() || a.actions.has(interaction::Actions::VIRTUAL));
-        self.group_runs = self.child_group_runs + if a.priced_group() { self.escapes } else { 0 };
+        self.group_runs = self.child_group_runs
+            + if self.mounted_enter || a.priced_group() {
+                self.escapes
+            } else {
+                0
+            };
         let kids = self.children;
         let b = a.sizing;
         let local_reflows = !matches!(b.height, Length::Px(_))

@@ -298,6 +298,7 @@ fn attrs(raw: &[u8], shape: Shape) -> Result<Attrs> {
     Ok(decode_attrs(raw, shape)?.0)
 }
 pub(super) mod regular;
+pub(super) const ENTER_OFFSET_LIMIT: f64 = 65_536.;
 // Leave a finite device-space envelope for any earlier width from this policy,
 // including through reparenting or a later display scale change.
 const CHANGE_WIDTH_LIMIT: f64 = (1u128 << 64) as f64;
@@ -453,7 +454,10 @@ fn decode_funded(
                 }
                 a.motion_effect = field;
             }
-            65 if a.animation_at == 0 => {
+            tag @ (65 | 66) if a.animation_at == 0 => {
+                if tag == 66 {
+                    a.motion_effect = MotionEffect::Enter;
+                }
                 a.animation_at = (raw.len() - r.0.len()) as u32;
                 regular = Some(regular::Spec::decode(raw, r.block()?)?);
             }
@@ -549,6 +553,12 @@ fn decode_funded(
             Some(regular::Material::Svg) => shape == Shape::Image && a.svg_expected,
             _ => shape == Shape::El,
         };
+        let enter = a.motion_effect == MotionEffect::Enter;
+        if enter && !spec.supports_enter(&reach) {
+            return Err(
+                "unsupported enter animation: expected once-only translation or alpha".into(),
+            );
+        }
         if states.any() || !owner_ok {
             return Err("unsupported regular animation owner or interaction overrides".into());
         }
@@ -584,7 +594,7 @@ fn decode_funded(
         }
         paint_angle |= reach.has(33);
         paint_scale |= reach.has(34);
-        if reach.has(35) {
+        if !enter && reach.has(35) {
             a.motion_effect = MotionEffect::Alpha;
         }
         largest_px[0] = a
@@ -592,7 +602,9 @@ fn decode_funded(
             .into_iter()
             .map(f64::abs)
             .fold(largest_px[0].max(reach.largest_offset()), f64::max);
-        spec.apply(raw, 0., &mut a);
+        if !enter {
+            spec.apply(raw, 0., &mut a);
+        }
     }
     a.pose_declared = layout_angle || paint_angle || paint_scale;
     if layout_angle && paint_angle || a.layout_scale.is_some() && paint_scale {

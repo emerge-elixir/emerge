@@ -320,6 +320,41 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     Headless.pixels()
   end
 
+  test "an unqualified enter is omitted as a whole, not partially played" do
+    for {rows, repeat} <- [
+          {[
+             [Transform.move_y(12), Transform.rotate(0)],
+             [Transform.move_y(0), Transform.rotate(90)]
+           ], :once},
+          {[[Transform.alpha(0)], [Transform.alpha(1)]], :loop},
+          {[[Transform.move_x(65_537)], [Transform.move_x(0)]], :once}
+        ] do
+      strict = start(config(:reject))
+      permissive = start(config(:warn_and_skip))
+
+      tree =
+        el(
+          [
+            width(px(10)),
+            height(px(10)),
+            Background.color(:red),
+            Event.on_click(:saved),
+            Animation.animate_enter(rows, 250, :linear, repeat)
+          ],
+          none()
+        )
+
+      assert_raise RuntimeError, ~r/unsupported enter animation/, fn ->
+        EmergeSkia.upload_tree(strict, tree)
+      end
+
+      {_, assigned} = EmergeSkia.upload_tree(permissive, tree)
+
+      assert Map.delete(assigned.attrs, :__attrs_hash) ==
+               Map.drop(tree.attrs, [:__attrs_hash, :animate_enter])
+    end
+  end
+
   test "a mixed change policy is skipped or refused as a whole; both authored targets survive projection" do
     tree = el([Animation.change([width(px(7)), height(content())], 100, :linear)], none())
     strict = start(config(:reject))

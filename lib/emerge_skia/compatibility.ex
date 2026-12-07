@@ -54,6 +54,7 @@ defmodule EmergeSkia.Compatibility do
             count: 0,
             warnings: 0,
             regular_scope: regular_scope(),
+            enter?: Native.enter_translations?(),
             pixel_change?: Native.pixel_width_change?(),
             label?: Native.content_label_change?(),
             accordion?: Native.content_accordion_change?(),
@@ -319,6 +320,7 @@ defmodule EmergeSkia.Compatibility do
          %{attrs: attrs, type: kind} = element,
          %{
            regular_scope: scope,
+           enter?: enter?,
            pixel_change?: pixel_change?,
            label?: label?,
            accordion?: accordion?,
@@ -353,6 +355,14 @@ defmodule EmergeSkia.Compatibility do
           if qualified?,
             do: {kept, mask},
             else: {Map.delete(kept, :animate_change), mask ||| @bits.animate_change}
+
+        {:animate_enter, val}, {kept, mask} when enter? ->
+          spec = Emerge.Engine.AttrValidation.normalize_animation!(:animate_enter, val)
+
+          if kind == :el and no_overrides?(attrs) and is_nil(attrs[:animate]) and
+               is_nil(attrs[:animate_change]) and enter_translation?(spec),
+             do: {kept, mask},
+             else: {Map.delete(kept, :animate_enter), mask ||| @bits.animate_enter}
 
         {:animate, val}, {kept, mask} when scope != :none ->
           spec = Emerge.Engine.AttrValidation.normalize_animation!(val)
@@ -389,6 +399,18 @@ defmodule EmergeSkia.Compatibility do
       {Map.put(kept, :__attrs_hash, Attrs.attrs_hash(kept)), mask}
     end
   end
+
+  defp enter_translation?(%{repeat: repeat, keyframes: rows}) when repeat in [:once, 1] do
+    Enum.all?(rows, fn row ->
+      Enum.all?(row, fn
+        {:alpha, _} -> true
+        {axis, v} when axis in [:move_x, :move_y] -> abs(v) <= 65_536
+        _ -> false
+      end)
+    end)
+  end
+
+  defp enter_translation?(_), do: false
 
   defp regular_scope do
     cond do

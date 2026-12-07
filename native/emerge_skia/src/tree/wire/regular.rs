@@ -141,6 +141,16 @@ impl Spec {
         }
         Ok((spec, reach))
     }
+    pub(super) fn supports_enter(self, reach: &Reach) -> bool {
+        let allowed = [31, 32, ALPHA]
+            .into_iter()
+            .fold(0, |mask, tag| mask | (1 << index(tag).unwrap()));
+        self.cycles == Some(1)
+            && self.material.is_none()
+            && reach.fields != 0
+            && reach.fields & !allowed == 0
+            && reach.max_offset <= ENTER_OFFSET_LIMIT
+    }
     pub fn from_attrs(a: &Attrs, raw: &[u8]) -> Self {
         let data = Reader(&raw[a.animation_at as usize..]).block().unwrap();
         Self::read(raw, data).expect("validated regular spec")

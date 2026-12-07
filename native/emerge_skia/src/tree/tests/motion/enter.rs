@@ -1,0 +1,312 @@
+use super::*;
+use crate::tree::tests::{
+    attribute_table::{record, table},
+    nearby::mounted,
+};
+
+fn enter(mut frames: Bytes) -> Bytes {
+    frames[0] = 66;
+    frames
+}
+fn field(end: f64) -> Bytes {
+    enter(scalar_spec(31, &[0., end], 100., "linear", &[0]))
+}
+fn attrs(x: f64, rgb: [u8; 3], spec: Option<Bytes>) -> Bytes {
+    block(
+        &[px(1, 8.), px(2, 8.), color(rgb), vec![40, 1], number(31, x)]
+            .into_iter()
+            .chain(spec)
+            .collect::<Vec<_>>(),
+    )
+}
+fn card(a: Bytes) -> Bytes {
+    upload(&[
+        node(1, 4, block(&[px(1, 256.), px(2, 12.)]), &[2]),
+        node(2, 4, a, &[]),
+    ])
+}
+fn frame(t: &mut Tree, at: Instant) -> paint::Scene {
+    t.sample_motion(at);
+    t.refresh(256., 12., 1.).unwrap();
+    t.seal().unwrap()
+}
+fn check(s: &paint::Scene, x: usize, rgb: [u8; 3]) {
+    let data = s.rasterize().unwrap();
+    let [r, g, b] = rgb;
+    let ink = [r, g, b, 255];
+    for i in 0..256 {
+        let inside = (x..x + 8).contains(&i);
+        assert_eq!(
+            &data[4 * i..4 * i + 4],
+            if inside { &ink } else { &[0; 4] },
+            "at {i}, expected start {x}"
+        );
+        let hit = s
+            .hits
+            .target_at(s.viewport, i as f32 + 0.5, 2.)
+            .map(|(_, id, x, y)| (id, x, y));
+        assert_eq!(hit, inside.then(|| (2, i as f64 + 0.5 - x as f64, 2.)));
+    }
+}
+#[test]
+fn mount_spec_survives_repatch_and_withdrawal_then_releases_to_the_latest_base() {
+    let a = Instant::now();
+    let at = |ms| a + Duration::from_millis(ms);
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    let red = [255, 0, 0];
+    let blue = [0, 0, 255];
+    let green = [0, 255, 0];
+    let initial = card(attrs(12., red, Some(field(100.))));
+    let mut detached = Tree::default();
+    detached.upload(&initial).unwrap();
+    check(&frame(&mut detached, a), 12, red);
+    p.apply(&initial, 1.).unwrap().install_at(&mut t, a);
+    let unseen = frame(&mut t, a);
+    check(&unseen, 0, red);
+    drop(t.motion_endpoints());
+    let first = frame(&mut t, at(24));
+    check(&first, 0, red);
+    let ack = t.motion_endpoints();
+    ack.observe(at(24));
+    ack.observe(at(40));
+    p.apply(&set(2, 4, attrs(23., blue, Some(field(200.)))), 1.)
+        .unwrap()
+        .install_at(&mut t, at(30));
+    let half = frame(&mut t, at(74));
+    check(&half, 50, blue);
+    p.apply(&set(2, 4, attrs(33., green, None)), 1.)
+        .unwrap()
+        .install_at(&mut t, at(74));
+    check(&frame(&mut t, at(99)), 75, green);
+    let base = frame(&mut t, at(124));
+    check(&base, 33, green);
+    drop(t.motion_endpoints());
+    assert!(t.motion_active());
+    check(&frame(&mut t, at(140)), 33, green);
+    t.motion_endpoints().observe(at(140));
+    assert!(!t.motion_active());
+    check(&half, 50, blue);
+    check(&first, 0, red);
+    p.apply(&set(2, 4, attrs(7., blue, Some(field(100.)))), 1.)
+        .unwrap()
+        .install_at(&mut t, at(150));
+    assert!(!t.motion_active());
+    check(&frame(&mut t, at(150)), 7, blue);
+}
+#[test]
+fn adding_enter_to_a_survivor_does_not_play_it_but_remounting_the_same_id_does() {
+    let start = Instant::now();
+    let mut t = Tree::for_session(0);
+    let mut p = Publisher::new(0);
+    let red = [255, 0, 0];
+    let a = attrs(17., red, Some(field(100.)));
+    p.apply(&card(attrs(17., red, None)), 1.)
+        .unwrap()
+        .install_at(&mut t, start);
+    check(&frame(&mut t, start), 17, red);
+    p.apply(&set(2, 4, a.clone()), 1.)
+        .unwrap()
+        .install_at(&mut t, start);
+    check(&frame(&mut t, start), 17, red);
+    assert!(!t.motion_active());
+    let remove = patch(1, 1, &[edges(1, 4, &[])]);
+    let insert = patch(1, 1, &[edges(1, 4, &[2]), node(2, 4, a, &[])]);
+    let mut stale = None::<motion::Endpoints>;
+    for _ in 0..2 {
+        p.apply(&remove, 1.).unwrap().install_at(&mut t, start);
+        p.apply(&insert, 1.).unwrap().install_at(&mut t, start);
+        check(&frame(&mut t, start), 0, red);
+        if let Some(old) = stale.take() {
+            old.observe(start);
+            assert!(t.motion_active());
+            check(&frame(&mut t, start + Duration::from_secs(2)), 0, red);
+        }
+        t.motion_endpoints().observe(start);
+        check(&frame(&mut t, start + Duration::from_millis(50)), 50, red);
+        check(&frame(&mut t, start + Duration::from_millis(100)), 17, red);
+        stale = Some(t.motion_endpoints());
+    }
+}
+#[test]
+fn a_nearby_sidepane_starts_offscreen_and_returns_to_base_on_completion() {
+    let mut t = Tree::for_session(0);
+    let mut p = Publisher::new(0);
+    let now = Instant::now();
+    let first = now + Duration::from_secs(1);
+    p.apply(
+        &upload(&[node(10, 4, block(&[px(1, 360.), px(2, 240.)]), &[])]),
+        1.,
+    )
+    .unwrap()
+    .install_at(&mut t, now);
+    let expected = [32, 64, 96, 255];
+    let a = block(&[
+        px(1, 120.),
+        px(2, 240.),
+        color([32, 64, 96]),
+        vec![40, 1],
+        enter(scalar_spec(31, &[500., 0.], 125., "ease_in", &[0])),
+    ]);
+    p.apply(
+        &patch(
+            10,
+            10,
+            &[mounted(edges(10, 4, &[]), &[(6, 11)]), node(11, 4, a, &[])],
+        ),
+        1.,
+    )
+    .unwrap()
+    .install_at(&mut t, now);
+    for (ms, range) in [
+        (0, 499.0..501.0),
+        (64, 300.0..500.0),
+        (96, 200.0..350.0),
+        (150, -0.01..0.01),
+    ] {
+        let at = first + Duration::from_millis(ms);
+        t.sample_motion(at);
+        t.refresh(360., 240., 1.).unwrap();
+        let scene = t.seal().unwrap();
+        let left = t.layers.paint[t.elements.ids[&11]].frame.x;
+        assert!(range.contains(&left));
+        let data = scene.rasterize().unwrap();
+        for x in 0..360 {
+            let visible = (left..left + 120.).contains(&(x as f32 + 0.5));
+            assert_eq!(data[(360 + x) * 4..(361 + x) * 4] == expected, visible);
+            assert_eq!(
+                scene
+                    .hits
+                    .target_at(scene.viewport, x as f32 + 0.5, 1.5)
+                    .is_some(),
+                visible
+            );
+        }
+        t.motion_endpoints().observe(at);
+    }
+    assert!(!t.motion_active());
+}
+#[test]
+fn unqualified_enter_specs_leave_the_run_and_the_detached_tree_alone() {
+    let a = attrs(4., [255, 0, 0], Some(field(100.)));
+    let wire = card(a);
+    let mut p = Publisher::new(0);
+    let mut d = Tree::default();
+    let mut t = Tree::for_session(0);
+    let start = Instant::now();
+    d.upload(&wire).unwrap();
+    let saved = d.encode();
+    p.apply(&wire, 1.).unwrap().install_at(&mut t, start);
+    check(&frame(&mut t, start), 0, [255, 0, 0]);
+    t.motion_endpoints().observe(start);
+    for bad in [
+        enter(scalar_spec(31, &[0., 1.], 100., "linear", &[1])),
+        enter(scalar_spec(33, &[0., 90.], 100., "linear", &[0])),
+        field(65537.),
+    ] {
+        let fields = attrs(0., [0, 255, 0], Some(bad));
+        for wire in [
+            set(2, 4, fields.clone()),
+            table(2, 2, &[(4, fields.clone())], &[record(2, 0, 4, &[])]),
+            card(fields.clone()),
+            table(0, 2, &[(4, fields)], &[record(2, 0, 4, &[])]),
+        ] {
+            assert!(p.apply(&wire, 1.).is_err());
+            assert!(d.patch(&wire).is_err());
+            assert_eq!(saved, d.encode());
+        }
+    }
+    check(
+        &frame(&mut t, start + Duration::from_millis(50)),
+        50,
+        [255, 0, 0],
+    );
+}
+
+#[test]
+fn a_surviving_card_does_not_restart_when_the_workspace_grows() {
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    let red = [255, 0, 0];
+    let grow = |target, n: u64| {
+        let ids: Vec<_> = (2..2 + n).collect();
+        let records = std::iter::once(record(1, 0, 1, &ids))
+            .chain(
+                ids.iter()
+                    .map(|&id| record(id, if id == 2 { 1 } else { 2 }, 4, &[])),
+            )
+            .collect::<Vec<_>>();
+        let mut defs = vec![
+            (1, block(&[px(1, 256.), px(2, 12.)])),
+            (4, attrs(11., red, Some(field(100.)))),
+        ];
+        if n > 1 {
+            defs.push((4, block(&[px(1, 0.), px(2, 0.)])));
+        }
+        table(target, 1, &defs, &records)
+    };
+    p.apply(&grow(0, 1), 1.).unwrap().install_at(&mut t, start);
+    let initial = frame(&mut t, start);
+    t.motion_endpoints().observe(start);
+    p.apply(&grow(1, 20), 1.)
+        .unwrap()
+        .install_at(&mut t, at(25));
+    let intermediate: Vec<_> = [25, 50, 75].map(|ms| frame(&mut t, at(ms))).into();
+    let base = frame(&mut t, at(100));
+    t.motion_endpoints().observe(at(100));
+    assert!(!t.motion_active());
+    check(&initial, 0, red);
+    for (scene, x) in intermediate.iter().zip([25, 50, 75]) {
+        check(scene, x, red);
+    }
+    check(&base, 11, red);
+    drop(intermediate);
+    p.apply(&grow(1, 200), 1.)
+        .unwrap()
+        .install_at(&mut t, at(125));
+    assert!(!t.motion_active());
+    check(&frame(&mut t, at(125)), 11, red);
+}
+
+#[test]
+fn alpha_anchors_once_and_a_rebased_display_checks_the_captured_translation_after_withdrawal() {
+    let mut t = Tree::for_session(0);
+    let mut p = Publisher::new(0);
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let spec = enter(keyframes(
+        &[
+            block(&[number(31, 0.), number(35, 0.)]),
+            block(&[number(31, 100.), number(35, 1.)]),
+        ],
+        100.,
+        "linear",
+        &[0],
+    ));
+    p.apply(&card(attrs(0., [255, 0, 0], Some(spec))), 1.)
+        .unwrap()
+        .install_at(&mut t, start);
+    let blank = frame(&mut t, start);
+    let point = t.motion_endpoints();
+    point.observe(at(24));
+    point.observe(at(40));
+    p.apply(&set(2, 4, attrs(11., [255, 0, 0], None)), 1.)
+        .unwrap()
+        .install_at(&mut t, at(40));
+    assert!(
+        t.refresh(256., 12., 1e34)
+            .unwrap_err()
+            .contains("captured enter translation")
+    );
+    let middle = frame(&mut t, at(74));
+    let buf = middle.rasterize().unwrap();
+    assert_eq!(&buf[4 * 51..4 * 52], &[128, 0, 0, 128]);
+    assert_eq!(
+        middle.hits.target_at(middle.viewport, 52., 2.).unwrap().2,
+        2.
+    );
+    assert!(blank.rasterize().unwrap().iter().all(|&b| b == 0));
+    check(&frame(&mut t, at(124)), 11, [255, 0, 0]);
+}

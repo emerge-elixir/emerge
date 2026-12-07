@@ -83,6 +83,20 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
         ])
       end
 
+      def render(%{pose: {:entrance, color, route}}) do
+        el(
+          [
+            key(:new_card),
+            width(px(12)),
+            height(fill()),
+            Background.color(color),
+            Event.on_click(route),
+            Animation.animate_enter([[Transform.move_x(48)], [Transform.move_x(0)]], 250, :linear)
+          ],
+          none()
+        )
+      end
+
       def render(%{pose: {:width_change, w, route}}) do
         row([width(fill()), height(fill())], [
           el(
@@ -543,6 +557,41 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
     end
 
     if @api == :headless do
+      test "holding the first ready entrance past its duration does not consume its clock", %{
+        v: v,
+        r: r
+      } do
+        gate(r, :opportunity, true)
+        send(v, {:pose, {:entrance, :blue, :new}})
+        stage(:ready, 3)
+        Process.sleep(300)
+        click_point(r, {52.0, 4.0})
+        assert_receive {:routed, {:a, _}}
+        gate(r, :opportunity, false)
+        stage(:installed, 3)
+        # Look at the first blue delivered frame, not whichever frame is current
+        # by the time the test process runs. Initial solid host frames are red/white.
+        assert_receive {:emerge_skia_frame,
+                        %{
+                          storage: %VideoInterop.Binary{
+                            data: <<0, 0, 0, 0, _::binary-size(188), 0, 0, 255, 255, _::binary>>
+                          }
+                        }},
+                       1000
+
+        assert_receive {:emerge_skia_frame,
+                        %{
+                          storage: %VideoInterop.Binary{
+                            data: <<0, 0, 0, 0, _::binary-size(92), 0, 0, 255, 255, _::binary>>
+                          }
+                        }},
+                       1000
+
+        await_pixel(r, 3, {4, 4, 1, 1}, <<0, 0, 255, 255>>)
+        click_point(r, {4.0, 4.0})
+        assert_receive {:routed, {:new, _}}
+      end
+
       test "an unseen width-change target cannot become a replacement's source or click origin",
            %{v: v, r: r} do
         send(v, {:pose, {:width_change, 12, :old_peer}})

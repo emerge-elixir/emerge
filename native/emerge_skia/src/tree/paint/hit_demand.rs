@@ -56,8 +56,9 @@ impl HitTopology {
         self.branches += child.branches + u32::from(child.descendants != 0);
         self.largest_child = self.largest_child.max(sites);
     }
-    pub(in crate::tree) fn owner(&mut self, shape: Shape, a: &Attrs) {
-        let plain = a.animation_at == 0
+    pub(in crate::tree) fn owner(&mut self, shape: Shape, a: &Attrs, enter: bool) {
+        let plain = !enter
+            && a.animation_at == 0
             && !a.states.any()
             && a.layout_scale.is_none()
             && !a.pose_declared
@@ -87,7 +88,8 @@ impl HitTopology {
         // Ports, prose and escaping edges can emit even without actions.
         self.mouse = self.child_mouse | a.actions.mouse_bits();
         self.own = a.actions.any() || a.scroll.tracked() || shape == Shape::Paragraph;
-        self.complex = self.complex_children
+        self.complex = enter
+            || self.complex_children
             || a.animation_at != 0
             || a.states.any()
             || a.pose_declared

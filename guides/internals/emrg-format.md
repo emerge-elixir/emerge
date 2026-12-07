@@ -214,6 +214,12 @@ endpoints accept pixels, content, fill and weighted fill in any pairing. `min` a
 keyframes and change policies. Other animated properties retain their existing
 shape-compatibility checks.
 
+Retained tag `66` accepts one run of paint X/Y translation and/or alpha on an
+El, with the same nonempty field set in every row. It does not replace the
+ordinary declaration with frame zero. Only a live new attachment captures the
+spec; later declarations cannot replay it. Detached layout/render ignores the
+clock. Tag `67` is not yet supported.
+
 The retained reader uses the existing scroll tags. Axis enables are `7` (Y) and `8` (X). Legacy pixel offsets `38`/`39` retain their encoding; an explicit position on the same axis takes precedence in either field order:
 
 - `85`: `scroll_position_x`

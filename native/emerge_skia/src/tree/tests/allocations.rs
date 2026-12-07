@@ -2711,7 +2711,7 @@ fn five_readers_pin_the_selected_style_not_the_next_pointer_or_document() {
 fn a_warm_composed_transform_pulse_through_seal_needs_no_heap() {
     use std::time::{Duration, Instant};
     heap_test(|c| {
-        for kind in ["paint", "pixels", "shadows", "svg"] {
+        for kind in ["paint", "pixels", "shadows", "svg", "enter"] {
             let values = |x, y, alpha| {
                 if kind == "svg" {
                     let stops = std::array::from_fn::<_, 181, _>(|i| [i as u8, x as u8, 255, 255]);
@@ -2719,6 +2719,9 @@ fn a_warm_composed_transform_pulse_through_seal_needs_no_heap() {
                 }
                 if kind == "shadows" {
                     return block(&[super::motion::materials::shadow(x, y, [15, 23, 42, 96])]);
+                }
+                if kind == "enter" {
+                    return block(&[number(31, x), number(32, y), number(35, alpha)]);
                 }
                 let mut fields = vec![
                     number(31, x),
@@ -2732,12 +2735,15 @@ fn a_warm_composed_transform_pulse_through_seal_needs_no_heap() {
                 }
                 block(&fields)
             };
-            let spec = super::motion::keyframes(
+            let mut spec = super::motion::keyframes(
                 &[values(0., 0., 1.), values(40., 12., 0.25)],
                 100.,
                 "linear",
-                &[1],
+                &[u8::from(kind != "enter")],
             );
+            if kind == "enter" {
+                spec[0] = 66;
+            }
             let wire = upload(&[
                 node(1, 1, block(&[px(1, 150.), px(2, 80.)]), &[2, 3]),
                 node(
@@ -2782,6 +2788,11 @@ fn a_warm_composed_transform_pulse_through_seal_needs_no_heap() {
                 t.refresh(150., 80., 1.).unwrap();
                 (t.seal().unwrap(), t.motion_endpoints())
             };
+            if kind == "enter" {
+                t.refresh(150., 80., 1.).unwrap();
+                drop(t.seal().unwrap());
+                t.motion_endpoints().observe(start);
+            }
             let (first, _) = pulse(&mut t, 10);
             drop(pulse(&mut t, 20));
             for ms in [30, 40, 50, 60] {

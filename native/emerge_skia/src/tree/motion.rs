@@ -21,6 +21,7 @@ impl Endpoints {
 #[derive(Clone)]
 pub(super) enum Property {
     Regular(Spec),
+    Enter(Spec, Arc<declaration::Block>),
     ChangeSize(Arc<size::Run>),
     #[cfg(test)]
     Width(f64, f64),
@@ -96,7 +97,7 @@ impl Property {
     fn spec(&self) -> Option<Spec> {
         match self {
             Self::Regular(spec) => Some(*spec),
-            Self::ChangeSize(_) => None,
+            Self::Enter(_, _) | Self::ChangeSize(_) => None,
             #[cfg(test)]
             _ => None,
         }
@@ -114,7 +115,12 @@ impl Track {
         {
             return;
         }
-        change.pose_before = Some((self.current, self.source.clone()));
+        let source = match &self.property {
+            Property::Enter(_, _) if self.terminal => return,
+            Property::Enter(_, captured) => captured,
+            _ => &self.source,
+        };
+        change.pose_before = Some((self.current, source.clone()));
     }
     fn value(&self, at: Instant) -> (Sample, bool) {
         let elapsed = self.first.as_ref().map_or_else(
@@ -126,7 +132,7 @@ impl Track {
         );
         match self.property {
             Property::ChangeSize(ref w) => w.sample(at),
-            Property::Regular(spec) => {
+            Property::Enter(spec, _) | Property::Regular(spec) => {
                 let (pos, done) = spec.position(elapsed);
                 (Sample::Value(pos), done)
             }
@@ -147,7 +153,9 @@ impl Track {
                             lerp(f64::from(x[i]), f64::from(y[i])).round() as u8
                         })))
                     }
-                    Property::Regular(_) | Property::ChangeSize(_) => unreachable!(),
+                    Property::Regular(_) | Property::ChangeSize(_) | Property::Enter(_, _) => {
+                        unreachable!()
+                    }
                 };
                 (sample, u == 1.)
             }
@@ -177,7 +185,9 @@ impl Motion {
         let n = n as u128;
         base_price::hash::<true, Key, Track>(2 * n)
             + base_price::array::<true, Key>(n)
-            + n * (SESSION_READERS as u128 + 2)
+            // A live enter owns both a start and a completion point. Each
+            // older reader can retain one distinct point after replacement.
+            + n * (SESSION_READERS as u128 + 3)
                 * base_price::allocation::<true>(
                     (size_of::<OnceLock<Instant>>() + 2 * size_of::<usize>()) as u128,
                 )
@@ -214,11 +224,10 @@ impl Motion {
         self.tracks.insert(k, t);
     }
     pub fn inherit(&mut self, old: &mut Self, v: &declaration::Records) {
-        for (k, t) in old
-            .tracks
-            .drain()
-            .filter(|(k, _)| v.get(*k).is_some_and(|r| r.block.attrs.animation_at != 0))
-        {
+        for (k, t) in old.tracks.drain().filter(|(k, _)| {
+            v.get(*k)
+                .is_some_and(|r| r.stats.mounted_enter || r.block.attrs.animation_at != 0)
+        }) {
             let running = t.slot.is_some();
             self.insert(k, t, running);
         }
@@ -235,7 +244,25 @@ impl Motion {
         source: &Arc<declaration::Block>,
         change: &mut changes::Change,
         at: Instant,
+        mounted_enter: bool,
     ) {
+        if let Some(t) = self.tracks.get_mut(&k)
+            && let Property::Enter(spec, captured) = &t.property
+        {
+            if !Arc::ptr_eq(&t.source, source) {
+                t.remember(change);
+                t.pose.clone_from(&source.attrs);
+                if !t.terminal {
+                    t.current.apply(&mut t.pose, &captured.raw, Some(*spec));
+                }
+                t.source = source.clone();
+            }
+            return;
+        }
+        if source.attrs.motion_effect == MotionEffect::Enter && !mounted_enter {
+            self.withdraw(k, change);
+            return;
+        }
         if source.attrs.animation_at == 0 {
             return;
         }
@@ -261,16 +288,26 @@ impl Motion {
             }
             self.remove(k);
         }
+        let mut pose = source.attrs.clone();
+        let (property, first) = if mounted_enter {
+            spec.apply(&source.raw, 0., &mut pose);
+            (
+                Property::Enter(spec, source.clone()),
+                Some(Default::default()),
+            )
+        } else {
+            (Property::Regular(spec), None)
+        };
         self.insert(
             k,
             Track {
                 source: source.clone(),
-                pose: source.attrs.clone(),
-                property: Property::Regular(spec),
+                pose,
+                property,
                 start: at,
                 #[cfg(test)]
                 duration: Duration::ZERO,
-                first: None,
+                first,
                 end: Some(Default::default()),
                 current: Sample::Value(0.),
                 terminal: false,
@@ -288,7 +325,11 @@ impl Tree {
             if t.end.as_ref().is_some_and(|p| p.get().is_some())
                 || t.property.size().is_some_and(|w| w.finished())
             {
-                m.unlist(i);
+                if matches!(t.property, Property::Enter(..)) {
+                    m.remove(m.active[i]);
+                } else {
+                    m.unlist(i);
+                }
             }
         }
         !m.active.is_empty()
@@ -300,24 +341,37 @@ impl Tree {
             let k = e.attrs.motion.active[i];
             let t = e.attrs.motion.tracks.get_mut(&k).unwrap();
             let (v, done) = t.value(at);
-            t.terminal = done;
-            if t.current != v {
-                if let Some(pass) = t.source.attrs.motion_effect.content_pass() {
-                    t.current = v;
-                    e.touch(k);
-                    self.layers.enqueue(pass, k, e);
-                    changed = true;
-                    continue;
-                }
-                let dirty = v.apply(&mut t.pose, &t.source.raw, t.property.spec());
-                if dirty {
-                    t.remember(&mut e.slots[k].change);
-                }
+            let release = done && !t.terminal && matches!(t.property, Property::Enter(..));
+            if t.current == v && !release {
+                t.terminal = done;
+                continue;
+            }
+            if let Some(pass) = t.source.attrs.motion_effect.content_pass() {
                 t.current = v;
-                if dirty {
-                    e.touch(k);
-                    changed = true;
+                t.terminal = done;
+                e.touch(k);
+                self.layers.enqueue(pass, k, e);
+                changed = true;
+                continue;
+            }
+            let dirty = match &t.property {
+                Property::Enter(spec, captured) if !done => {
+                    v.apply(&mut t.pose, &captured.raw, Some(*spec))
                 }
+                Property::Enter(_, _) => {
+                    t.pose.clone_from(&t.source.attrs);
+                    true
+                }
+                _ => v.apply(&mut t.pose, &t.source.raw, t.property.spec()),
+            };
+            if dirty {
+                t.remember(&mut e.slots[k].change);
+            }
+            t.current = v;
+            t.terminal = done;
+            if dirty {
+                e.touch(k);
+                changed = true;
             }
         }
         changed
@@ -329,11 +383,13 @@ impl Tree {
             .iter()
             .filter_map(|k| {
                 let t = &m.tracks[k];
-                #[cfg(test)]
                 if let Some(first) = &t.first
-                    && t.current != Sample::Base
                     && first.get().is_none()
                 {
+                    #[cfg(test)]
+                    if t.current == Sample::Base {
+                        return None;
+                    }
                     return Some(first.clone());
                 }
                 t.end

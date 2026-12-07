@@ -69,6 +69,15 @@ that outer box fill or pixel widths. Use nonnegative text spacing; leave layout
 rotation, interaction overrides and scrollbars off the animated panel and its
 body. This is not a general transition between pixel, content and fill heights.
 
+To slide or fade in a newly mounted `el`, use `Animation.animate_enter/4` with
+once-only keyframes of `Transform.move_x/1`, `move_y/1` or `alpha/1` (alone or
+together). Keep each translation within ±65,536 logical pixels. The first
+installed frame shows the start pose. Edits to the same mounted element do not
+replay it; completion restores the latest ordinary attributes, not the last
+keyframe. One-shot rendering uses the ordinary attributes. Keep regular/change
+animation and interaction styles off this owner for its mounted lifetime.
+Exit on removal is not yet supported.
+
 Other animation declarations are still unsupported: in
 `:warn_and_skip` they are left off their owner; other attributes and callbacks
 still work. Both policies keep font families and letter/word spacing,

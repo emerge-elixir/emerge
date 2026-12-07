@@ -382,6 +382,16 @@ impl Batch {
                 s.closed = true;
                 s.stats = e.slots[old.ok_or("keep requires live occurrence")?].stats;
             }
+            if self.live {
+                s.stats.mounted_enter = old.map_or_else(
+                    || {
+                        s.attrs.is_some_and(|i| {
+                            self.definitions[i].attrs.motion_effect == MotionEffect::Enter
+                        })
+                    },
+                    |k| e.slots[k].stats.mounted_enter,
+                );
+            }
             if depth + s.stats.height > MAX_DEPTH {
                 return Err(format!("tree depth exceeds {MAX_DEPTH}"));
             }
@@ -424,7 +434,11 @@ impl Batch {
             let a = s
                 .attrs
                 .map_or_else(|| &e.attrs[e.ids[&s.id]], |i| &self.definitions[i].attrs);
-            s.stats = stats.with_layout(s.shape, a)?;
+            s.stats = Subtree {
+                mounted_enter: s.stats.mounted_enter,
+                ..stats
+            }
+            .with_layout(s.shape, a)?;
             if let Some(k) = e.live(self.entries[i].id) {
                 if edges.tags == e.order(k).tags
                     && edges
@@ -495,7 +509,11 @@ impl Batch {
                     )
                 }))
             };
-            let stats = stats.with_layout(m.shape, &e.attrs[k])?;
+            let stats = Subtree {
+                mounted_enter: m.stats.mounted_enter,
+                ..stats
+            }
+            .with_layout(m.shape, &e.attrs[k])?;
             if stats == m.stats {
                 break;
             }
