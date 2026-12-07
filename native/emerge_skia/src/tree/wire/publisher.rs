@@ -16,6 +16,7 @@ struct Totals {
     sliders: usize,
     styled: usize,
     animations: usize,
+    changes: usize,
     multiline: usize,
     bound: usize,
     hover: usize,
@@ -39,6 +40,7 @@ impl Totals {
         let count = |n: &mut usize, v: usize| if add { *n += v } else { *n -= v };
         count(&mut self.nodes, 1);
         count(&mut self.styled, usize::from(a.states.any()));
+        count(&mut self.changes, usize::from(a.changes_width()));
         count(&mut self.animations, usize::from(a.animation_at != 0));
         count(&mut self.raw, raw);
         count(
@@ -75,7 +77,7 @@ impl Totals {
 // A workspace is sent only on growth. Its arrays are provisioned against the
 // declaration, not borrowed from a computing tree. In steady state a turn
 // carries no computed stores. Two glyph generations can overlap in measure.
-const DIMENSIONS: usize = 27;
+const DIMENSIONS: usize = 28;
 #[derive(Default, Clone, Copy)]
 struct Capacity {
     // Already reserved by the writer for old and staged generational keys.
@@ -154,6 +156,7 @@ impl Capacity {
                 tree.hover_links(t.hover),
                 t.styled.min(interaction::styles::MAX_ACTIVE),
                 t.animations,
+                t.changes,
             ],
             window,
         })
@@ -215,6 +218,7 @@ impl Capacity {
             hover,
             styled,
             animations,
+            changes,
         ] = self.dimensions;
         let editors = single + multi;
         let hits = paint::HitDemand {
@@ -260,6 +264,7 @@ impl Capacity {
             0,    // sparse hover links priced below
             0,    // active state masks priced below
             0,    // sparse animation owners priced below
+            0,    // presentation receipts priced below
         ];
         let legacy = std::iter::once(keys)
             .chain(self.dimensions)
@@ -373,6 +378,7 @@ impl Capacity {
                             * (SESSION_READERS + 1) as u128
                         + interaction::styles::credit(styled)
                         + motion::Motion::credit(animations)
+                        + motion::width::Bank::credit(changes)
                         + paint::hover_credit(hover, SESSION_READERS)
                         + paint::slider_credit(sliders, SESSION_READERS)
                         + paint::bound_stop_credit(bound, SESSION_READERS),
@@ -393,6 +399,7 @@ impl Capacity {
         t.workspace = Some(Arc::new(std::sync::Mutex::new(grant)));
         base_room.reserve(&mut t)?;
         t.elements.attrs.motion.reserve(animations)?;
+        t.elements.attrs.motion.widths = motion::width::Bank::provision(changes)?;
         t.elements
             .editors
             .try_reserve(editors)

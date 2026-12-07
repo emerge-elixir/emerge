@@ -2295,6 +2295,7 @@ fn local_point(x: f32, y: f32, origin: [f32; 2], scale: f32) -> [f64; 2] {
 /// No occurrence table, pool span, writable pixel target or mutable device state escapes.
 #[derive(Clone, Default)]
 pub(crate) struct Scene {
+    pub(crate) width_frame: motion::width::Frame,
     fonts: Option<Arc<text::Strikes>>,
     pub hover_epoch: u64,
     pub mouse_mask: u32,
@@ -2516,8 +2517,10 @@ impl Tree {
         } else {
             None
         };
+        let width_frame = self.elements.attrs.motion.width_frame()?;
         o.install();
         let scene = Scene {
+            width_frame,
             fonts: self
                 .layers
                 .text

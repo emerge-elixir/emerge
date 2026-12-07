@@ -324,10 +324,10 @@ impl Default for Pose {
         }
     }
 }
-/// Aspect inference distinguishes literal dimensions from expressions which
+/// Aspect inference and change enrollment distinguish literal dimensions from expressions which
 /// happen to fold to the same allocation policy. Omission is bare content.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum ImageAxis {
+enum DeclaredAxis {
     #[default]
     Content,
     Pixel,
@@ -337,16 +337,17 @@ enum ImageAxis {
     FillContent,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum AnimatedInk {
+enum MotionEffect {
     #[default]
-    Static,
+    None,
     Alpha,
     Material,
+    ChangeWidth,
 }
 #[derive(Clone, Debug, Default)]
 struct Attrs {
     animation_at: u32,
-    animated_ink: AnimatedInk,
+    motion_effect: MotionEffect,
     states: wire::states::Handle,
     sizing: BoxStyle,
     // Guaranteed floor of a fill width, as a clamp of preferred outer width.
@@ -372,7 +373,7 @@ struct Attrs {
     svg_color: Option<u32>,
     svg_gradient: decoration::Bytes,
     image_fit: ImageFit,
-    image_axes: [ImageAxis; 2],
+    declared_axes: [DeclaredAxis; 2],
     pose: Pose,          // same signed paint and hit transform for both angle tags
     pose_declared: bool, // reserve a scope even at an authored identity endpoint
     rotation: Rotation,

@@ -83,6 +83,24 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
         ])
       end
 
+      def render(%{pose: {:width_change, w, route}}) do
+        row([width(fill()), height(fill())], [
+          el(
+            [
+              Animation.change([width(px(w))], 400, :linear),
+              height(fill()),
+              Background.color(:red),
+              Event.on_click(:bar)
+            ],
+            none()
+          ),
+          el(
+            [width(fill()), height(fill()), Background.color(:blue), Event.on_click(route)],
+            none()
+          )
+        ])
+      end
+
       def render(%{pose: {:soft, text}}) do
         column([], [
           Input.text(
@@ -525,6 +543,27 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
     end
 
     if @api == :headless do
+      test "an unseen width-change target cannot become a replacement's source or click origin",
+           %{v: v, r: r} do
+        send(v, {:pose, {:width_change, 12, :old_peer}})
+        stage(:installed, 3)
+        gate(r, :opportunity, true)
+        send(v, {:pose, {:width_change, 52, :unseen_peer}})
+        stage(:ready, 4)
+        send(v, {:pose, {:width_change, 30, :new_peer}})
+        stage(:ready, 5)
+        click_point(r, {36.0, 6.0})
+        assert_receive {:routed, {:old_peer, %{x: 24.0, y: 6.0}}}
+        gate(r, :opportunity, false)
+        stage(:installed, 5)
+        # If 52 was used as source this point is red on the first frame.
+        assert {:ok, <<0, 0, 255, 255>>} = EmergeSkia.render_to_pixels(r, region: {42, 6, 1, 1})
+        await_pixel(r, 5, {29, 6, 1, 1}, <<255, 0, 0, 255>>)
+        click_point(r, {36.0, 6.0})
+        assert_receive {:routed, {:new_peer, %{x: 6.0, y: 6.0}}}, 2000
+        refute_received {:routed, {:unseen_peer, _}}
+      end
+
       defp register_mono(r) do
         mono =
           Path.expand(

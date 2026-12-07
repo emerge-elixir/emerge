@@ -315,9 +315,22 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     assert %{width: {:px, 7}, on_focus: _, virtual_key: _} = assigned.attrs
 
     assert assigned.attrs.font_letter_spacing == 1
-    refute Map.has_key?(assigned.attrs, :animate_change)
+    assert %{width: %{duration: 100, curve: :linear}} = assigned.attrs.animate_change
 
     Headless.pixels()
+  end
+
+  test "a mixed change policy is skipped or refused as a whole; both authored targets survive projection" do
+    tree = el([Animation.change([width(px(7)), height(content())], 100, :linear)], none())
+    strict = start(config(:reject))
+
+    assert_raise RuntimeError, ~r/unsupported change policy/, fn ->
+      EmergeSkia.upload_tree(strict, tree)
+    end
+
+    {_, assigned} = EmergeSkia.upload_tree(start(config(:warn_and_skip)), tree)
+    assert %{width: {:px, 7}, height: :content} = assigned.attrs
+    refute Map.has_key?(assigned.attrs, :animate_change)
   end
 
   test "both policies render a registered font; a missing or invalid file still fails" do

@@ -26,6 +26,7 @@ defmodule EmergeSkia.Compatibility do
     :on_mouse_move
   ]
   @spacing [:font_letter_spacing, :font_word_spacing]
+  @max_change_width 1 <<< 64
   @omitted Keyword.keys(@attributes)
   @kinds [:video]
   @features @omitted ++ @kinds ++ [:custom_font]
@@ -53,6 +54,7 @@ defmodule EmergeSkia.Compatibility do
             count: 0,
             warnings: 0,
             regular_scope: regular_scope(),
+            pixel_change?: Native.pixel_width_change?(),
             legacy_fonts?: not Native.registered_fonts?(),
             legacy_spacing?: not Native.font_spacing?()
           },
@@ -191,11 +193,25 @@ defmodule EmergeSkia.Compatibility do
 
   defp attributes(%{attrs: attrs, type: kind}, %{
          regular_scope: scope,
+         pixel_change?: pixel_change?,
          legacy_fonts?: legacy_fonts?,
          legacy_spacing?: legacy_spacing?
        }) do
     {kept, mask} =
       Enum.reduce(attrs, {attrs, 0}, fn
+        {:animate_change, val}, {kept, mask} when pixel_change? ->
+          fields = Validation.validate_projection_attr!(:animate_change, val)
+
+          qualified? =
+            kind == :el and map_size(fields) == 1 and is_map_key(fields, :width) and
+              match?({:px, x} when x <= @max_change_width, attrs[:width]) and
+              not Map.has_key?(attrs, :animate) and not Map.has_key?(attrs, :layout_rotate) and
+              attrs[:scrollbar_x] != true and attrs[:scrollbar_y] != true and no_overrides?(attrs)
+
+          if qualified?,
+            do: {kept, mask},
+            else: {Map.delete(kept, :animate_change), mask ||| @bits.animate_change}
+
         {:animate, val}, {kept, mask} when scope != :none ->
           spec = Emerge.Engine.AttrValidation.normalize_animation!(val)
 

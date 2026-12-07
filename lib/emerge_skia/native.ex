@@ -129,6 +129,15 @@ defmodule EmergeSkia.Native do
   end
 
   @doc false
+  def pixel_width_change? do
+    pixel_width_change_nif()
+  catch
+    :error, :nif_not_loaded -> false
+  end
+
+  defp pixel_width_change_nif, do: :erlang.nif_error(:nif_not_loaded)
+
+  @doc false
   def regular_materials? do
     regular_materials_nif()
   catch

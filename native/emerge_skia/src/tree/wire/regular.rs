@@ -29,11 +29,31 @@ pub(in crate::tree) struct Spec {
     cycles: Option<u32>,
 }
 #[derive(Clone, Copy, Debug)]
-enum Curve {
+pub(in crate::tree) enum Curve {
     Linear,
     In,
     Out,
     InOut,
+}
+impl Curve {
+    pub(super) fn read(r: &mut Reader) -> Result<Self> {
+        Ok(match r.string()? {
+            "linear" => Curve::Linear,
+            "ease_in" => Curve::In,
+            "ease_out" => Curve::Out,
+            "ease_in_out" => Curve::InOut,
+            _ => return Err("invalid animation curve".into()),
+        })
+    }
+    pub(in crate::tree) fn ease(self, t: f64) -> f64 {
+        match self {
+            Curve::Linear => t,
+            Curve::In => t * t * t,
+            Curve::Out => 1. - (1. - t).powi(3),
+            Curve::InOut if t < 0.5 => 4. * t * t * t,
+            Curve::InOut => 1. - (-2. * t + 2.).powi(3) / 2.,
+        }
+    }
 }
 #[derive(Default)]
 pub(super) struct Reach {
@@ -136,13 +156,7 @@ impl Spec {
         let stride = 4 + row.len();
         r.take((usize::from(frames) - 1) * stride)?;
         let ms = r.number()?;
-        let curve = match r.string()? {
-            "linear" => Curve::Linear,
-            "ease_in" => Curve::In,
-            "ease_out" => Curve::Out,
-            "ease_in_out" => Curve::InOut,
-            _ => return Err("invalid animation curve".into()),
-        };
+        let curve = Curve::read(&mut r)?;
         let cycles = match r.byte()? {
             0 => Some(1),
             1 => None,
@@ -211,13 +225,7 @@ impl Spec {
     fn segment(self, pos: f64) -> (usize, f64) {
         let i = (pos as usize).min(usize::from(self.frames) - 2);
         let t = pos - i as f64;
-        let u = match self.curve {
-            Curve::Linear => t,
-            Curve::In => t * t * t,
-            Curve::Out => 1. - (1. - t).powi(3),
-            Curve::InOut if t < 0.5 => 4. * t * t * t,
-            Curve::InOut => 1. - (-2. * t + 2.).powi(3) / 2.,
-        };
+        let u = self.curve.ease(t);
         (i, u)
     }
     fn payload(self, raw: &[u8], i: usize) -> &[u8] {

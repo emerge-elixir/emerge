@@ -72,7 +72,7 @@ impl<'a> Reader<'a> {
             Err("expected finite non-negative size".into())
         }
     }
-    fn block(&mut self) -> Result<&'a [u8]> {
+    pub(super) fn block(&mut self) -> Result<&'a [u8]> {
         let n = self.long()?;
         self.take(n)
     }
@@ -298,6 +298,30 @@ fn attrs(raw: &[u8], shape: Shape) -> Result<Attrs> {
     Ok(decode_attrs(raw, shape)?.0)
 }
 pub(super) mod regular;
+// Leave a finite device-space envelope for any earlier width from this policy,
+// including through reparenting or a later display scale change.
+const CHANGE_WIDTH_LIMIT: f64 = (1u128 << 64) as f64;
+pub(super) fn change_width_timing(data: &[u8]) -> Result<(std::time::Duration, regular::Curve)> {
+    let mut r = Reader(data);
+    if r.count()? != 1 || r.string()? != "width" {
+        return Err("unsupported change policy: expected width alone".into());
+    }
+    let duration = std::time::Duration::try_from_secs_f64(r.number()? / 1000.)
+        .map_err(|_| "invalid change duration")?;
+    if duration.is_zero() {
+        return Err("invalid change duration".into());
+    }
+    let curve = regular::Curve::read(&mut r)?;
+    if !r.0.is_empty() {
+        return Err("trailing change policy bytes".into());
+    }
+    Ok((duration, curve))
+}
+impl Attrs {
+    pub(super) fn changes_width(&self) -> bool {
+        self.motion_effect == MotionEffect::ChangeWidth
+    }
+}
 pub(super) mod states;
 fn decode_attrs(raw: &[u8], shape: Shape) -> Result<(Attrs, key_bindings::Offsets)> {
     decode_funded(raw, shape, None, &Default::default())
@@ -321,7 +345,8 @@ fn decode_funded(
             tag @ (1 | 2) => {
                 let i = usize::from(tag - 1);
                 pixel_axes[i] = r.0.first() == Some(&2);
-                let axis = (shape == Shape::Image).then_some(&mut a.image_axes[i]);
+                let axis = (shape == Shape::Image || (shape == Shape::El && i == 0))
+                    .then_some(&mut a.declared_axes[i]);
                 let (len, largest, floor) = r.length(raw, axis)?;
                 largest_px[i] = largest;
                 if i == 0 {
@@ -405,7 +430,15 @@ fn decode_funded(
             28 | 29 => {
                 r.flag()?;
             }
-            65 if regular.is_none() => {
+            84 if a.animation_at == 0 => {
+                a.animation_at = (raw.len() - r.0.len()) as u32;
+                let (duration, _) = change_width_timing(r.block()?)?;
+                if std::time::Instant::now().checked_add(duration).is_none() {
+                    return Err("invalid change duration".into());
+                }
+                a.motion_effect = MotionEffect::ChangeWidth;
+            }
+            65 if a.animation_at == 0 => {
                 a.animation_at = (raw.len() - r.0.len()) as u32;
                 regular = Some(regular::Spec::decode(raw, r.block()?)?);
             }
@@ -462,6 +495,15 @@ fn decode_funded(
     if a.actions.drag() && a.actions.has_competitor() {
         return Err("on_drag conflicts with activation or swipe".into());
     }
+    if a.changes_width() {
+        if shape != Shape::El || !pixel_axes[0] || states.any() || a.scroll.port() || layout_angle {
+            return Err("width change requires a literal pixel width on a non-scrollport El without layout rotation or interaction overrides".into());
+        }
+        if largest_px[0] > CHANGE_WIDTH_LIMIT {
+            return Err("pixel-width change exceeds source envelope".into());
+        }
+        largest_px[0] = CHANGE_WIDTH_LIMIT;
+    }
     if let Some((spec, reach)) = regular {
         let owner_ok = match spec.material {
             Some(regular::Material::Svg) => shape == Shape::Image && a.svg_expected,
@@ -471,7 +513,7 @@ fn decode_funded(
             return Err("unsupported regular animation owner or interaction overrides".into());
         }
         if let Some(kind) = spec.material {
-            a.animated_ink = AnimatedInk::Material;
+            a.motion_effect = MotionEffect::Material;
             let span = spec.material_span(raw);
             match kind {
                 regular::Material::Svg => {
@@ -503,7 +545,7 @@ fn decode_funded(
         paint_angle |= reach.has(33);
         paint_scale |= reach.has(34);
         if reach.has(35) {
-            a.animated_ink = AnimatedInk::Alpha;
+            a.motion_effect = MotionEffect::Alpha;
         }
         largest_px[0] = a
             .offset

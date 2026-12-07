@@ -494,7 +494,7 @@ impl Layers {
                 invalidate(pass);
             }
         }
-        if old.image_axes != next.image_axes {
+        if shape == Shape::Image && old.declared_axes != next.declared_axes {
             invalidate(Pass::Measure);
             invalidate(Pass::Reflow);
         }
@@ -556,8 +556,8 @@ impl Layers {
         {
             self.enqueue(Pass::PaintContext, k, e)
         }
-        let paint_changed = old.animated_ink == AnimatedInk::Material
-            || next.animated_ink == AnimatedInk::Material
+        let paint_changed = old.motion_effect == MotionEffect::Material
+            || next.motion_effect == MotionEffect::Material
             || old.clip_nearby != next.clip_nearby
             || old.has_art() != next.has_art()
             || old.image_fit != next.image_fit
@@ -661,7 +661,7 @@ impl Layers {
         }
         if shape == Shape::Image
             && (a.width_from_height() || b.width_from_height())
-            && (a != b || old.image_axes != next.image_axes)
+            && (a != b || old.declared_axes != next.declared_axes)
         {
             self.enqueue(Pass::Place, k, e);
             self.packed_width_reader(e, k);
@@ -714,7 +714,7 @@ impl Layers {
                 || a.height != b.height
                 || old.layout_scale != next.layout_scale
                 || (shape == Shape::Image
-                    && (old.image_axes != next.image_axes
+                    && (old.declared_axes != next.declared_axes
                         || a.width != b.width
                         || a.padding != b.padding));
             if slot_changed && e.slots[p].stats.children.height_reader && !self.has_height_group(p)

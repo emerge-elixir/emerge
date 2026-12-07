@@ -331,6 +331,25 @@ impl Batch {
             if s.visited {
                 return Err("cycle or duplicate child".into());
             }
+            // A newly attached policy cannot assume an old symbolic or unobserved
+            // width as its source. Qualify introduction at the existing plain value.
+            if let Some(i) = s.attrs
+                && self.definitions[i].attrs.changes_width()
+                && let Some(k) = old
+            {
+                let before = e.attrs.authored(k);
+                let next = &self.definitions[i].attrs;
+                if !before.changes_width()
+                    && (before.animation_at != 0
+                        || before.sizing.width != next.sizing.width
+                        || before.declared_axes[0] != DeclaredAxis::Pixel)
+                {
+                    return Err(
+                        "attach pixel-width change at the unchanged plain width before retargeting"
+                            .into(),
+                    );
+                }
+            }
             s.visited = true;
             s.attached = true;
             s.inserted = old.is_none();

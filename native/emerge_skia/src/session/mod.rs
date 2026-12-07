@@ -139,6 +139,7 @@ impl Display {
         let old = lock(&owner.front)?.replace(installed.clone());
         let previous = self.installed.replace(installed);
         let new = &self.installed.as_ref().unwrap().bundle;
+        new.scene.width_frame.observe(now);
         env.run(|e| {
             self.input
                 .after_draw(owner, e, new, previous.as_ref().map(|i| &i.bundle))
@@ -670,6 +671,10 @@ fn renderer_assets_nif(
         r.owner.configured_assets.store(false, Ordering::Release);
     }
     job
+}
+#[rustler::nif]
+fn pixel_width_change_nif() -> bool {
+    true
 }
 #[rustler::nif]
 fn regular_materials_nif() -> bool {

@@ -3,6 +3,7 @@ use crate::tree::motion::Property;
 use std::time::{Duration, Instant};
 pub(super) mod materials;
 mod pixels;
+pub(super) mod sidebar;
 mod transforms;
 fn tree(start: Instant, extra: &[Bytes]) -> Tree {
     let mut t = Tree::for_session(0);

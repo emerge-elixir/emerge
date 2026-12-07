@@ -36,11 +36,11 @@ fn natural(e: &Elements, k: Key) -> Demand {
         let b = a.sizing;
         let s = e.slots[k].admitted.scale;
         let [t, r, d, l] = b.padding.map(|v| scale::pixels(v, s));
-        match a.image_axes {
-            [ImageAxis::Pixel, ImageAxis::Content] => {
+        match a.declared_axes {
+            [DeclaredAxis::Pixel, DeclaredAxis::Content] => {
                 h = projected(b.width.resolve(0., || s) - (l + r), h, w)
             }
-            [ImageAxis::Content, ImageAxis::Pixel] => {
+            [DeclaredAxis::Content, DeclaredAxis::Pixel] => {
                 w = projected(b.height.resolve(0., || s) - (t + d), w, h)
             }
             _ => (),

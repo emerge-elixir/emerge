@@ -8,7 +8,7 @@ impl Reader<'_> {
     pub(super) fn length(
         &mut self,
         raw: &[u8],
-        image_axis: Option<&mut ImageAxis>,
+        declared_axis: Option<&mut DeclaredAxis>,
     ) -> Result<(Length, f64, Option<Bounds<f64>>)> {
         let start = raw.len() - self.0.len();
         let mut content = false;
@@ -46,14 +46,14 @@ impl Reader<'_> {
             f.start = start as u32;
             f.end = (raw.len() - self.0.len()) as u32;
         }
-        if let Some(axis) = image_axis {
+        if let Some(axis) = declared_axis {
             *axis = match (raw[start], length.weight().is_some(), content) {
-                (1, _, _) => ImageAxis::Content,
-                (2, _, _) => ImageAxis::Pixel,
-                (_, true, true) => ImageAxis::FillContent,
-                (_, true, false) => ImageAxis::Fill,
-                (_, false, true) => ImageAxis::BoundContent,
-                (_, false, false) => ImageAxis::Bound,
+                (1, _, _) => DeclaredAxis::Content,
+                (2, _, _) => DeclaredAxis::Pixel,
+                (_, true, true) => DeclaredAxis::FillContent,
+                (_, true, false) => DeclaredAxis::Fill,
+                (_, false, true) => DeclaredAxis::BoundContent,
+                (_, false, false) => DeclaredAxis::Bound,
             };
         }
         Ok((length, largest, length.weight().and(floor)))

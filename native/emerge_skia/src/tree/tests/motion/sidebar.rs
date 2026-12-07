@@ -1,0 +1,345 @@
+use super::*;
+
+pub(in crate::tree::tests) fn policy(field: &str, ms: f64, curve: &str) -> Bytes {
+    let body: Bytes = [0, 1]
+        .into_iter()
+        .chain((field.len() as u16).to_be_bytes())
+        .chain(field.bytes())
+        .chain(ms.to_be_bytes())
+        .chain((curve.len() as u16).to_be_bytes())
+        .chain(curve.bytes())
+        .collect();
+    [84].into_iter()
+        .chain((body.len() as u32).to_be_bytes())
+        .chain(body)
+        .collect()
+}
+fn attrs(x: f64, ms: f64) -> Bytes {
+    block(&[
+        px(1, x),
+        px(2, 20.),
+        color([255, 0, 0]),
+        vec![40, 1],
+        policy("width", ms, "linear"),
+    ])
+}
+fn row(a: Bytes) -> Bytes {
+    upload(&[
+        node(1, 1, block(&[px(1, 600.), px(2, 20.)]), &[2, 3]),
+        node(2, 4, a, &[]),
+        node(
+            3,
+            4,
+            block(&[vec![1, 0], px(2, 20.), color([0, 0, 255]), vec![40, 1]]),
+            &[],
+        ),
+    ])
+}
+fn frame(t: &mut Tree, at: Instant) -> paint::Scene {
+    t.sample_motion(at);
+    t.refresh(600., 20., 1.).unwrap();
+    t.seal().unwrap()
+}
+fn verify(s: &paint::Scene, w: usize) {
+    let pixels = s.rasterize().unwrap();
+    for x in 0..600 {
+        let owner = x < w;
+        assert_eq!(
+            &pixels[4 * x..4 * x + 4],
+            if owner {
+                &[255, 0, 0, 255]
+            } else {
+                &[0, 0, 255, 255]
+            }
+        );
+        let (_, id, local, _) = s.hits.target_at(s.viewport, x as f32 + 0.5, 2.).unwrap();
+        assert_eq!(
+            (id, local),
+            if owner {
+                (2, x as f64 + 0.5)
+            } else {
+                (3, (x - w) as f64 + 0.5)
+            }
+        );
+    }
+}
+#[test]
+fn pixel_change_interrupts_from_displayed_width_not_a_dropped_candidate() {
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let update = |p: &mut Publisher, t: &mut Tree, wire: Bytes, ms| {
+        p.apply(&wire, 1.).unwrap().install_at(t, at(ms))
+    };
+    update(&mut p, &mut t, row(attrs(40., 1000.)), 0);
+    let first = frame(&mut t, at(0));
+    verify(&first, 40);
+    first.width_frame.observe(at(0));
+    assert!(!t.motion_active());
+    update(&mut p, &mut t, set(2, 4, attrs(300., 1000.)), 1);
+    // No output progress: don't consume the interval against the hidden clock.
+    drop(frame(&mut t, at(1)));
+    let begin = frame(&mut t, at(300));
+    verify(&begin, 40);
+    begin.width_frame.observe(at(300));
+    drop(begin);
+    let half = frame(&mut t, at(800));
+    half.width_frame.observe(at(800));
+    verify(&half, 170);
+    let lost = frame(&mut t, at(1100));
+    verify(&lost, 248);
+    update(&mut p, &mut t, set(2, 4, attrs(450., 1000.)), 1100);
+    verify(&frame(&mut t, at(1100)), 170);
+    update(&mut p, &mut t, set(2, 4, attrs(300., 1000.)), 1100);
+    let second = frame(&mut t, at(1100));
+    second.width_frame.observe(at(1100));
+    drop(second);
+    update(&mut p, &mut t, set(2, 4, attrs(300., 2000.)), 1100);
+    verify(&frame(&mut t, at(1600)), 235);
+    let terminal = frame(&mut t, at(2100));
+    verify(&terminal, 300);
+    assert!(t.motion_active());
+    terminal.width_frame.observe(at(2100));
+    assert!(!t.motion_active());
+    verify(&half, 170);
+    verify(&first, 40);
+}
+#[test]
+fn unsupported_change_or_unqualified_source_never_replaces_the_accepted_width() {
+    use super::super::attribute_table::{record, table};
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    let start = Instant::now();
+    let wire = row(attrs(40., 100.));
+    p.apply(&wire, 1.).unwrap().install_at(&mut t, start);
+    let s = frame(&mut t, start);
+    s.width_frame.observe(start);
+    let mut d = Tree::default();
+    d.upload(&wire).unwrap();
+    let saved = d.encode();
+    let width = policy("width", 100., "linear");
+    for bad in [
+        block(&[vec![1, 0], width.clone()]),
+        block(&[px(1, 1.), policy("height", 100., "linear")]),
+        block(&[px(1, 1.), policy("width", f64::NAN, "linear")]),
+        block(&[px(1, 1.), policy("width", 1., "invalid")]),
+        block(&[px(1, 1.), width.clone(), width.clone()]),
+        block(&[px(1, 1e30), width.clone()]),
+        block(&[px(1, 4.), vec![7, 1], width.clone()]),
+        block(&[
+            px(1, 1.),
+            width.clone(),
+            scalar_spec(31, &[0., 2.], 100., "linear", &[0]),
+        ]),
+    ] {
+        for w in [
+            set(2, 4, bad.clone()),
+            table(2, 2, &[(4, bad.clone())], &[record(2, 0, 4, &[])]),
+            upload(&[node(1, 4, bad.clone(), &[])]),
+            table(0, 1, &[(4, bad)], &[record(1, 0, 4, &[])]),
+        ] {
+            assert!(p.apply(&w, 1.).is_err());
+            assert!(d.patch(&w).is_err());
+            assert_eq!(d.encode(), saved);
+        }
+    }
+    verify(&s, 40);
+    let plain = set(
+        2,
+        4,
+        block(&[px(1, 80.), px(2, 20.), color([255, 0, 0]), vec![40, 1]]),
+    );
+    p.apply(&plain, 1.).unwrap().install_at(&mut t, start);
+    d.patch(&plain).unwrap();
+    assert!(!t.motion_active());
+    verify(&frame(&mut t, start), 80);
+    let bad = set(2, 4, attrs(90., 100.));
+    assert!(d.patch(&bad).is_err());
+    assert!(p.apply(&bad, 1.).is_err());
+    let bounded = [
+        vec![1, 4, 2],
+        80f64.to_be_bytes().to_vec(),
+        vec![2],
+        90f64.to_be_bytes().to_vec(),
+    ]
+    .concat();
+    let plain = set(2, 4, block(&[bounded, px(2, 20.)]));
+    p.apply(&plain, 1.).unwrap();
+    d.patch(&plain).unwrap();
+    let equal = set(2, 4, attrs(80., 100.));
+    assert!(d.patch(&equal).is_err());
+    assert!(p.apply(&equal, 1.).is_err());
+}
+
+#[test]
+fn five_width_scenes_are_independent_and_a_remount_cannot_consume_an_old_receipt() {
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    p.apply(&row(attrs(20., 100.)), 1.)
+        .unwrap()
+        .install_at(&mut t, start);
+    frame(&mut t, start).width_frame.observe(start);
+    p.apply(&set(2, 4, attrs(120., 100.)), 1.)
+        .unwrap()
+        .install_at(&mut t, start);
+    let pins = [0, 20, 40, 60, 80].map(|ms| {
+        let s = frame(&mut t, at(ms));
+        s.width_frame.observe(at(ms));
+        s
+    });
+    t.sample_motion(at(100));
+    t.layout(600., 20., 1.).unwrap();
+    assert!(!t.collect_if_available() || t.seal().is_none());
+    let [a, b, c, d, old] = pins;
+    for (s, w) in [(&a, 20), (&b, 40), (&c, 60), (&d, 80), (&old, 100)] {
+        verify(s, w);
+    }
+    drop((a, b, c, d));
+    let end = frame(&mut t, at(100));
+    verify(&end, 120);
+    p.apply(&order(1, 1, &[3]), 1.)
+        .unwrap()
+        .install_at(&mut t, at(100));
+    let discarded = end;
+    p.apply(&super::super::at(row(attrs(75., 100.)), 1), 1.)
+        .unwrap()
+        .install_at(&mut t, at(101));
+    discarded.width_frame.observe(at(102));
+    assert!(t.motion_active());
+    let fresh = frame(&mut t, at(102));
+    verify(&fresh, 75);
+    fresh.width_frame.observe(at(102));
+    assert!(!t.motion_active());
+    verify(&old, 100);
+}
+
+#[test]
+fn width_policy_rechecks_its_source_envelope_after_display_or_ancestor_scale_growth() {
+    let mut t = Tree::for_session(0);
+    let mut p = Publisher::new(0);
+    let start = Instant::now();
+    let hi = 2f64.powi(64);
+    p.apply(&row(attrs(hi, 100.)), 1.)
+        .unwrap()
+        .install_at(&mut t, start);
+    frame(&mut t, start).width_frame.observe(start);
+    p.apply(&set(2, 4, attrs(40., 100.)), 1.)
+        .unwrap()
+        .install_at(&mut t, start);
+    // The *new* declaration is tiny. Its previous presentation is not.
+    let scale = 2f32.powi(65);
+    assert!(
+        t.refresh(600., 20., scale)
+            .unwrap_err()
+            .contains("scaled length")
+    );
+    assert!(
+        p.apply(
+            &set(
+                1,
+                1,
+                block(&[number(78, f64::from(scale)), px(1, 600.), px(2, 20.)])
+            ),
+            1.
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn width_change_preserves_fractional_peer_allocation_and_withdrawal_is_immediate() {
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    for withdraw in [false, true] {
+        let mut p = Publisher::new(0);
+        let mut t = Tree::for_session(0);
+        p.apply(&row(attrs(40., 1000.)), 1.)
+            .unwrap()
+            .install_at(&mut t, start);
+        frame(&mut t, start).width_frame.observe(start);
+        let update = |p: &mut Publisher, t: &mut Tree, a, ms| {
+            p.apply(&set(2, 4, a), 1.).unwrap().install_at(t, at(ms))
+        };
+        update(&mut p, &mut t, attrs(300., 1000.), 0);
+        if withdraw {
+            frame(&mut t, start).width_frame.observe(start);
+            frame(&mut t, at(250)).width_frame.observe(at(250));
+            update(&mut p, &mut t, attrs(300., 5000.), 250);
+            verify(&frame(&mut t, at(500)), 170);
+            update(
+                &mut p,
+                &mut t,
+                block(&[px(1, 300.), px(2, 20.), color([255, 0, 0]), vec![40, 1]]),
+                500,
+            );
+            verify(&frame(&mut t, at(500)), 300);
+            assert!(!t.motion_active());
+        } else {
+            let s = frame(&mut t, at(250));
+            verify(&s, 40);
+            s.width_frame.observe(at(250));
+            let s = frame(&mut t, at(500));
+            verify(&s, 105);
+            s.width_frame.observe(at(500));
+            update(&mut p, &mut t, attrs(50., 1000.), 500);
+            frame(&mut t, at(500)).width_frame.observe(at(500));
+            let mid = frame(&mut t, at(1000));
+            assert_eq!(t.layers.frames[t.elements.ids[&2]].width, 77.5);
+            assert_eq!(t.layers.frames[t.elements.ids[&3]].width, 522.5);
+            assert_eq!(
+                mid.hits
+                    .target_at(mid.viewport, 78., 2.)
+                    .map(|(_, id, x, _)| (id, x)),
+                Some((3, 0.5))
+            );
+            let end = frame(&mut t, at(1500));
+            verify(&end, 50);
+            end.width_frame.observe(at(1500));
+            assert!(!t.motion_active());
+        }
+    }
+}
+
+#[test]
+fn a_shared_width_policy_keeps_separate_presentations_across_workspace_growth() {
+    use super::super::attribute_table::{record, table};
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let root = block(&[px(1, 600.), px(2, 20.)]);
+    let wire = table(
+        0,
+        1,
+        &[(1, root), (4, attrs(20., 100.))],
+        &[
+            record(1, 0, 1, &[2, 3]),
+            record(2, 1, 4, &[]),
+            record(3, 1, 4, &[]),
+        ],
+    );
+    p.apply(&wire, 1.).unwrap().install_at(&mut t, start);
+    frame(&mut t, start).width_frame.observe(start);
+    p.apply(&set(2, 4, attrs(60., 100.)), 1.)
+        .unwrap()
+        .install_at(&mut t, start);
+    frame(&mut t, start).width_frame.observe(start);
+    frame(&mut t, at(50)).width_frame.observe(at(50));
+    let new = upload(&[
+        node(1, 1, block(&[px(1, 600.), px(2, 20.)]), &[2, 3, 4]),
+        node(2, 4, attrs(60., 100.), &[]),
+        node(3, 4, attrs(60., 100.), &[]),
+        node(4, 5, text("new allocation"), &[]),
+    ]);
+    p.apply(&super::super::at(new, 1), 1.)
+        .unwrap()
+        .install_at(&mut t, at(50));
+    frame(&mut t, at(50)).width_frame.observe(at(50));
+    let _s = frame(&mut t, at(75));
+    for (id, w) in [(2, 50.), (3, 30.)] {
+        assert_eq!(t.layers.frames[t.elements.ids[&id]].width, w);
+    }
+}

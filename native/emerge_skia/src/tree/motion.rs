@@ -7,6 +7,7 @@ use std::{
 };
 use wire::regular::Spec;
 
+pub(super) mod width;
 type Point = Arc<OnceLock<Instant>>;
 #[derive(Clone, Default)]
 pub(crate) struct Endpoints(Option<Arc<[Point]>>);
@@ -17,9 +18,10 @@ impl Endpoints {
         }
     }
 }
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) enum Property {
     Regular(Spec),
+    ChangeWidth(Arc<width::Run>),
     #[cfg(test)]
     Width(f64, f64),
     #[cfg(test)]
@@ -27,7 +29,9 @@ pub(super) enum Property {
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Sample {
-    Phase(f64),
+    // The pinned declaration determines whether this is a regular row position
+    // or a logical change width; keep passive pose-before slots one scalar.
+    Value(f64),
     #[cfg(test)]
     Base,
     #[cfg(test)]
@@ -36,16 +40,21 @@ pub(super) enum Sample {
     Background(u32),
 }
 impl Sample {
-    fn phase(self) -> Option<f64> {
+    fn value(self) -> Option<f64> {
         match self {
-            Self::Phase(pos) => Some(pos),
+            Self::Value(pos) => Some(pos),
             #[cfg(test)]
             _ => None,
         }
     }
     pub fn apply(self, a: &mut Attrs, raw: &[u8], cached: Option<Spec>) -> bool {
         match self {
-            Self::Phase(pos) => cached
+            Self::Value(v) if a.changes_width() => {
+                let changed = a.sizing.width != Length::Px(v);
+                a.sizing.width = Length::Px(v);
+                changed
+            }
+            Self::Value(pos) => cached
                 .unwrap_or_else(|| Spec::from_attrs(a, raw))
                 .apply(raw, pos, a),
             #[cfg(test)]
@@ -71,15 +80,22 @@ struct Track {
     #[cfg(test)]
     duration: Duration,
     first: Option<Point>,
-    end: Point,
+    end: Option<Point>,
     current: Sample,
     terminal: bool,
     slot: Option<usize>,
 }
 impl Property {
-    fn spec(self) -> Option<Spec> {
+    fn width(&self) -> Option<&Arc<width::Run>> {
         match self {
-            Self::Regular(spec) => Some(spec),
+            Self::ChangeWidth(w) => Some(w),
+            _ => None,
+        }
+    }
+    fn spec(&self) -> Option<Spec> {
+        match self {
+            Self::Regular(spec) => Some(*spec),
+            Self::ChangeWidth(_) => None,
             #[cfg(test)]
             _ => None,
         }
@@ -107,9 +123,10 @@ impl Track {
             },
         );
         match self.property {
+            Property::ChangeWidth(ref w) => w.sample(at),
             Property::Regular(spec) => {
                 let (pos, done) = spec.position(elapsed);
-                (Sample::Phase(pos), done)
+                (Sample::Value(pos), done)
             }
             #[cfg(test)]
             _ => {
@@ -128,7 +145,7 @@ impl Track {
                             lerp(f64::from(x[i]), f64::from(y[i])).round() as u8
                         })))
                     }
-                    Property::Regular(_) => unreachable!(),
+                    Property::Regular(_) | Property::ChangeWidth(_) => unreachable!(),
                 };
                 (sample, u == 1.)
             }
@@ -137,6 +154,7 @@ impl Track {
 }
 #[derive(Default)]
 pub(super) struct Motion {
+    pub(super) widths: width::Bank,
     tracks: HashMap<Key, Track>,
     active: Vec<Key>,
 }
@@ -216,6 +234,10 @@ impl Motion {
         if source.attrs.animation_at == 0 {
             return;
         }
+        if source.attrs.changes_width() {
+            self.bind_width(k, source, change, at);
+            return;
+        }
         let spec = Spec::from_attrs(&source.attrs, &source.raw);
         if let Some(t) = self.tracks.get_mut(&k) {
             if Arc::ptr_eq(&t.source, source) {
@@ -244,8 +266,8 @@ impl Motion {
                 #[cfg(test)]
                 duration: Duration::ZERO,
                 first: None,
-                end: Default::default(),
-                current: Sample::Phase(0.),
+                end: Some(Default::default()),
+                current: Sample::Value(0.),
                 terminal: false,
                 slot: None,
             },
@@ -257,7 +279,10 @@ impl Tree {
     pub(crate) fn motion_active(&mut self) -> bool {
         let m = &mut self.elements.attrs.motion;
         for i in (0..m.active.len()).rev() {
-            if m.tracks[&m.active[i]].end.get().is_some() {
+            let t = &m.tracks[&m.active[i]];
+            if t.end.as_ref().is_some_and(|p| p.get().is_some())
+                || t.property.width().is_some_and(|w| w.finished())
+            {
                 m.unlist(i);
             }
         }
@@ -299,7 +324,10 @@ impl Tree {
                 {
                     return Some(first.clone());
                 }
-                (t.terminal && t.end.get().is_none()).then(|| t.end.clone())
+                t.end
+                    .as_ref()
+                    .filter(|p| t.terminal && p.get().is_none())
+                    .cloned()
             })
             .collect();
         Endpoints((!points.is_empty()).then(|| points.into()))
@@ -332,7 +360,7 @@ impl Tree {
                 start,
                 duration,
                 first: first.then(Default::default),
-                end: Default::default(),
+                end: Some(Default::default()),
                 current: Sample::Base,
                 terminal: false,
                 slot: None,
@@ -358,7 +386,7 @@ impl Elements {
                 wire::regular::Material::Svg => t.pose.svg_gradient,
                 wire::regular::Material::Shadows => t.pose.decor.shadows,
             } == span
-            && let Some(pos) = t.current.phase()
+            && let Some(pos) = t.current.value()
         {
             return spec.blend(&t.source.raw, pos).unwrap().visit(emit);
         }

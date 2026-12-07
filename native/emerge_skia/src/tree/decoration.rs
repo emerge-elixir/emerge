@@ -78,7 +78,7 @@ impl Attrs {
         self.has_rules() || self.states.rules
     }
     pub fn priced_group(&self) -> bool {
-        self.animated_ink == AnimatedInk::Alpha || self.opacity.is_some() || self.states.group
+        self.motion_effect == MotionEffect::Alpha || self.opacity.is_some() || self.states.group
     }
     pub fn priced_pose(&self) -> bool {
         self.pose_declared || self.states.pose

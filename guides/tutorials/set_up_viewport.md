@@ -41,6 +41,15 @@ or shadows throughout. Use all `color_rgb` or all `color_rgba` values across
 the track; named colors, gradient shadow inks and solid-to-gradient transitions
 are not yet supported in keyframes. This does not limit static gradients.
 
+Both policies also support `Animation.change([width(px(w))], duration, curve)`
+on a non-scrollport `el` without its own interaction overrides, layout rotation
+or regular animation. Declare it from mount: the first frame uses `w` immediately,
+and subsequent changes reflow siblings from the last displayed width. Changing
+the duration or curve alone does not restart the transition. To add the policy
+to an existing plain pixel width, first attach it at that same value; changing
+the width in the same patch as attaching it is not supported. Width changes
+do not yet interpolate `fill()` or `content()`.
+
 Other animation declarations are still unsupported: in
 `:warn_and_skip` they are left off their owner; other attributes and callbacks
 still work. Both policies keep font families and letter/word spacing,

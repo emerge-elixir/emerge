@@ -1,0 +1,186 @@
+//! A change run owns timing; its mount owns the last *displayed* logical width.
+//! Immutable scene receipts publish the sampled value only after successful draw.
+use super::*;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+pub(in crate::tree) struct Run {
+    shown: Arc<AtomicU64>,
+    first: OnceLock<Instant>,
+    done: AtomicBool,
+    from: f64,
+    to: f64,
+    duration: Duration,
+    curve: wire::regular::Curve,
+}
+impl Run {
+    pub(super) fn finished(&self) -> bool {
+        self.done.load(Ordering::Acquire)
+    }
+    pub(super) fn sample(&self, at: Instant) -> (Sample, bool) {
+        let t = self.first.get().map_or(0., |start| {
+            at.saturating_duration_since(*start).as_secs_f64() / self.duration.as_secs_f64()
+        });
+        if t >= 1. || self.from == self.to {
+            (Sample::Value(self.to), true)
+        } else {
+            (
+                Sample::Value(self.from + (self.to - self.from) * self.curve.ease(t)),
+                false,
+            )
+        }
+    }
+}
+impl Motion {
+    pub(super) fn bind_width(
+        &mut self,
+        k: Key,
+        source: &Arc<declaration::Block>,
+        change: &mut changes::Change,
+        at: Instant,
+    ) {
+        let Length::Px(to) = source.attrs.sizing.width else {
+            unreachable!()
+        };
+        if let Some(t) = self.tracks.get_mut(&k) {
+            if Arc::ptr_eq(&t.source, source) {
+                return;
+            }
+            t.remember(change);
+            if t.property.width().is_some_and(|w| w.to == to) {
+                // Timing-only changes belong to the next transition.
+                t.source = source.clone();
+                t.pose.clone_from(&source.attrs);
+                t.current.apply(&mut t.pose, &source.raw, None);
+                return;
+            }
+        }
+        let shown = self
+            .tracks
+            .get(&k)
+            .and_then(|t| t.property.width())
+            .map(|r| r.shown.clone())
+            .unwrap_or_else(|| Arc::new(AtomicU64::new(f64::NAN.to_bits())));
+        let last = f64::from_bits(shown.load(Ordering::Acquire));
+        let from = if last.is_finite() { last } else { to };
+        let data = wire::Reader(&source.raw[source.attrs.animation_at as usize..])
+            .block()
+            .unwrap();
+        let (duration, curve) = wire::change_width_timing(data).unwrap();
+        let run = Arc::new(Run {
+            shown,
+            first: Default::default(),
+            done: Default::default(),
+            from,
+            to,
+            duration,
+            curve,
+        });
+        self.remove(k);
+        let mut pose = source.attrs.clone();
+        pose.sizing.width = Length::Px(from);
+        self.insert(
+            k,
+            Track {
+                source: source.clone(),
+                pose,
+                property: Property::ChangeWidth(run),
+                start: at,
+                #[cfg(test)]
+                duration,
+                first: None,
+                end: None,
+                current: Sample::Value(from),
+                terminal: from == to,
+                slot: None,
+            },
+            true,
+        );
+    }
+    pub(in crate::tree) fn width_frame(&mut self) -> Option<Frame> {
+        if self.widths.slots.is_empty() {
+            return Some(Frame::default());
+        }
+        let mut receipts = self
+            .active
+            .iter()
+            .filter_map(|k| {
+                let t = &self.tracks[k];
+                Some(Receipt(
+                    t.property.width()?.clone(),
+                    t.current.value().unwrap(),
+                    t.terminal,
+                ))
+            })
+            .peekable();
+        if receipts.peek().is_none() {
+            return Some(Frame::default());
+        }
+        let slots = &mut self.widths.slots;
+        let Some(index) = slots.iter().position(|r| Arc::strong_count(r) == 1) else {
+            let last = &slots[self.widths.latest];
+            return (last.iter().all(|s| {
+                receipts
+                    .next()
+                    .is_some_and(|r| Arc::ptr_eq(&r.0, &s.0) && r.1 == s.1 && r.2 == s.2)
+            }) && receipts.next().is_none())
+            .then(|| Frame(Some(last.clone())));
+        };
+        self.widths.latest = index;
+        let slot = &mut slots[index];
+        let values = Arc::get_mut(slot).unwrap();
+        values.clear();
+        values.extend(receipts);
+        Some(Frame(Some(slot.clone())))
+    }
+}
+struct Receipt(Arc<Run>, f64, bool);
+#[derive(Clone, Default)]
+pub(crate) struct Frame(Option<Arc<Vec<Receipt>>>);
+impl Frame {
+    pub(crate) fn observe(&self, at: Instant) {
+        if let Some(batch) = &self.0 {
+            for Receipt(r, width, done) in batch.iter() {
+                r.shown.store(width.to_bits(), Ordering::Release);
+                r.first.get_or_init(|| at);
+                if *done {
+                    r.done.store(true, Ordering::Release);
+                }
+            }
+        }
+    }
+}
+#[derive(Default)]
+pub(in crate::tree) struct Bank {
+    latest: usize,
+    slots: Vec<Arc<Vec<Receipt>>>,
+}
+impl Bank {
+    pub(in crate::tree) fn provision(n: usize) -> Result<Self, String> {
+        let mut bank = Self::default();
+        if n == 0 {
+            return Ok(bank);
+        }
+        pool::reserve(&mut bank.slots, SESSION_READERS)?;
+        for _ in 0..SESSION_READERS {
+            let mut rows = Vec::new();
+            pool::reserve(&mut rows, n)?;
+            bank.slots.push(Arc::new(rows));
+        }
+        Ok(bank)
+    }
+    pub(in crate::tree) fn credit(n: usize) -> u128 {
+        if n == 0 {
+            return 0;
+        }
+        let n = n as u128;
+        let s = SESSION_READERS as u128;
+        let arc = 2 * size_of::<usize>();
+        base_price::array::<true, Arc<Vec<Receipt>>>(s)
+            + s * (base_price::allocation::<true>((arc + size_of::<Vec<Receipt>>()) as u128)
+                + base_price::array::<true, Receipt>(n))
+            + (s + 2)
+                * n
+                * (base_price::allocation::<true>((arc + size_of::<Run>()) as u128)
+                    + base_price::allocation::<true>((arc + size_of::<AtomicU64>()) as u128))
+    }
+}
