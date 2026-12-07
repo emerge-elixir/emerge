@@ -68,6 +68,29 @@ defmodule EmergeSkia.LiveLengthChangeTest do
     end
 
     for axis <- [:width, :height] do
+      test "#{policy} holds one regular #{axis} charge while the other finishes" do
+        {wrap, dim, cross, view, stride} = orientation(unquote(axis))
+
+        children =
+          for {goal, ms, color} <- [{fill(3), 320, :red}, {fill(), 960, :blue}] do
+            run = Animation.animate([[dim.(px(8))], [dim.(goal)]], ms, :linear)
+            el([dim.(goal), cross.(fill()), run, Background.color(color)], none())
+          end
+
+        tree = wrap.([dim.(px(80)), cross.(px(10))], children)
+        Headless.mount(view, fn -> tree end, [], unsupported_features: unquote(policy))
+        pixel = fn p, n -> binary_part(p, n * stride, 4) end
+
+        Headless.pixels_matching(fn p ->
+          pixel.(p, 59) == <<255, 0, 0, 255>> and pixel.(p, 60) == <<0, 0, 255, 255>> and
+            pixel.(p, 76) == <<0, 0, 0, 0>>
+        end)
+
+        Headless.pixels_matching(fn p ->
+          pixel.(p, 59) == <<255, 0, 0, 255>> and pixel.(p, 79) == <<0, 0, 255, 255>>
+        end)
+      end
+
       test "#{policy} accounts for a static capped peer in the regular #{axis} pool" do
         {wrap, dim, cross, view, stride} = orientation(unquote(axis))
         run = Animation.animate([[dim.(px(8))], [dim.(fill())]], 420, :linear)

@@ -39,6 +39,14 @@ impl Dependencies {
     }
     const REGULAR: u8 = 16;
     const MULTIPLE: u8 = 32;
+    const SOLO: u8 = 128;
+    pub fn multiple(self, axis: usize) -> bool {
+        [self.row_widths, self.column][axis] & Self::MULTIPLE != 0
+    }
+    fn competing(self, axis: usize) -> bool {
+        let flags = [self.row_widths, self.column][axis];
+        flags & Self::CHANGE_PX != 0 || self.multiple(axis) && flags & Self::SOLO != 0
+    }
     const CHANGE_PX: u8 = 64;
     pub fn regular_width(self) -> bool {
         self.row_widths & Self::REGULAR != 0
@@ -109,10 +117,7 @@ impl Subtree {
             };
         let kids = self.children;
         let b = a.sizing;
-        if kids.regular_height()
-            && (kids.changes_height()
-                || kids.column & (Dependencies::MULTIPLE | Dependencies::CHANGE_PX) != 0)
-        {
+        if kids.regular_height() && (kids.changes_height() || kids.competing(1)) {
             return Err("regular fill height requires passive allocation peers".into());
         }
         if (kids.changes_height() || kids.regular_height())
@@ -124,10 +129,7 @@ impl Subtree {
         {
             return Err("fill-height change requires a fixed-height Column with independent pixel or fill peers".into());
         }
-        if kids.regular_width()
-            && (kids.changes_fill()
-                || kids.row_widths & (Dependencies::MULTIPLE | Dependencies::CHANGE_PX) != 0)
-        {
+        if kids.regular_width() && (kids.changes_fill() || kids.competing(0)) {
             return Err("regular fill width requires passive allocation peers".into());
         }
         if (kids.changes_fill() || kids.regular_width())
@@ -244,8 +246,13 @@ impl Subtree {
                     | MotionEffect::ColumnKeyframes(_)
             ),
         );
+        let solo = |axis| {
+            u8::from(a.motion_effect.keyframe_axis() == Some(axis) && a.shape_at[2] == 0)
+                * Dependencies::SOLO
+        };
         self.own = Dependencies {
-            row_widths: (u8::from(a.animation.0 & AnimationDecl::SCALE != 0) * Dependencies::SCALE)
+            row_widths: solo(0)
+                | (u8::from(a.animation.0 & AnimationDecl::SCALE != 0) * Dependencies::SCALE)
                 | (u8::from(a.motion_effect == MotionEffect::ShareWidth)
                     * Dependencies::CHANGE_FILL)
                 | (u8::from(matches!(a.motion_effect, MotionEffect::RowKeyframes(_)))
@@ -254,7 +261,8 @@ impl Subtree {
                     * Dependencies::CHANGE_PX)
                 | (u8::from(width_peer) * Dependencies::DYNAMIC_PEER)
                 | (u8::from(b.width.weight().is_some()) * Dependencies::FILL),
-            column: (u8::from(projects_offer) * Dependencies::PROJECTS)
+            column: solo(1)
+                | (u8::from(projects_offer) * Dependencies::PROJECTS)
                 | (u8::from(matches!(a.motion_effect, MotionEffect::ColumnKeyframes(_)))
                     * Dependencies::REGULAR)
                 | (u8::from(a.motion_effect == MotionEffect::ChangeHeight)

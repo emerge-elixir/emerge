@@ -173,6 +173,10 @@ impl FillShares {
         if e.attrs.motion.allocation(owner) == Some(basis) {
             return;
         }
+        if e.slots[k].stats.children.multiple(axis) {
+            Self::joint_regular(e, k, inner, axis, basis);
+            return;
+        }
         let ends = e.attrs.motion.pool_lengths(owner).map(|l| {
             if l == Length::Content {
                 return natural(owner);
@@ -205,6 +209,42 @@ impl FillShares {
             .unwrap()
         });
         e.attrs.motion.set_allocation(owner, basis, ends);
+    }
+    // All participants here have one finite px -> fill segment. The first
+    // charges are independent; the final charges need exactly one joint solve.
+    // All cached pairs share the publication/offer stamp, not a phase clock.
+    fn joint_regular(e: &mut Elements, k: Key, inner: f32, axis: usize, basis: (u64, u32, u32)) {
+        let slot = |c| {
+            let a = &e.attrs[c];
+            let l = if a.motion_effect.keyframe_axis() == Some(axis) {
+                e.attrs.motion.pool_lengths(c)[1]
+            } else {
+                [a.sizing.width, a.sizing.height][axis]
+            };
+            let px = if let Length::Px(v) = l {
+                scale::pixels(v, e.layout_scale(c))
+            } else {
+                0.
+            };
+            Slot::new(e, c, l, px)
+        };
+        let gap = scale::pixels(e.attrs[k].main_spacing(axis).charge(), e.layout_scale(k));
+        let shares = Self::group(Some(inner), gap, e.children(k), slot)
+            .expect("joint regular pool has fill goals");
+        for i in 0..e.children(k).len() {
+            let c = e.children(k)[i];
+            if e.attrs[c].motion_effect.keyframe_axis() != Some(axis) {
+                continue;
+            }
+            let [Length::Px(start), goal] = e.attrs.motion.pool_lengths(c) else {
+                unreachable!("qualified joint keys")
+            };
+            let ends = [
+                scale::pixels(start, e.layout_scale(c)),
+                shares.offer(Slot::new(e, c, goal, 0.)).unwrap(),
+            ];
+            e.attrs.motion.set_allocation(c, basis, ends);
+        }
     }
     pub(in crate::tree) fn prepare_change(e: &mut Elements, k: Key, inner: f32, axis: usize) {
         let effect = [MotionEffect::ShareWidth, MotionEffect::ShareHeight][axis];

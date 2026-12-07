@@ -329,7 +329,7 @@ impl Spec {
     fn pool_offset(mask: u32, i: usize) -> usize {
         8 * (i + (mask & ((1u32 << i) - 1)).count_ones() as usize)
     }
-    pub fn validate_pool(data: &[u8]) -> Result<(MotionEffect, u32)> {
+    pub fn validate_pool(data: &[u8]) -> Result<(MotionEffect, u32, bool)> {
         let mut r = Reader(data);
         let n = r.count()?;
         if !(2..=32).contains(&n) {
@@ -337,6 +337,7 @@ impl Spec {
         }
         let mut natural = false;
         let mut mask = 0;
+        let mut joint = n == 2;
         let mut next = |i| -> Result<u8> {
             let row = r.block()?;
             let mut r = Reader(row);
@@ -355,6 +356,11 @@ impl Spec {
             {
                 return Err("expected bounded pixel, content or fill length".into());
             }
+            joint &= if i == 0 {
+                matches!(l, Length::Px(_))
+            } else {
+                l.weight().is_some()
+            };
             natural |= l == Length::Content;
             if row.len() == 12 {
                 mask |= 1u32 << i;
@@ -376,6 +382,7 @@ impl Spec {
                 MotionEffect::ColumnKeyframes(natural)
             },
             mask,
+            joint && cycles == Some(1),
         ))
     }
 

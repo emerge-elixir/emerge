@@ -314,20 +314,25 @@ defmodule EmergeSkia.Compatibility do
               (literal? or ((ext &&& 8_388_608) != 0 and independent_bound?(c[axis]))) ->
             {:cont, mode}
 
-          literal? and mode != regular and is_nil(c[:animate]) and
+          literal? and mode in [:passive, change] and is_nil(c[:animate]) and
               match?(%{^axis => _} = p when map_size(p) == 1, c[:animate_change]) ->
             {:cont, change}
 
-          mode == :passive and (ext &&& gate) != 0 and is_nil(c[:animate_change]) and
+          mode in [:passive, :joint] and (ext &&& gate) != 0 and is_nil(c[:animate_change]) and
             is_nil(c[:animate_exit]) and no_overrides?(c) and c[:scrollbar_x] != true and
-            c[:scrollbar_y] != true and pool_keys?(e, axis, ext, literal?) ->
-            {:cont, regular}
+              c[:scrollbar_y] != true ->
+            case pool_keys(e, axis, ext, literal?) do
+              :joint -> {:cont, :joint}
+              :solo when mode == :passive -> {:cont, regular}
+              _ -> {:halt, nil}
+            end
 
           true ->
             {:halt, nil}
         end
       end)
       |> case do
+        :joint -> regular
         :passive when kind == :row -> :allocation_row
         :passive -> nil
         mode -> mode
@@ -352,8 +357,9 @@ defmodule EmergeSkia.Compatibility do
                not String.contains?(a[:content] || "", ["\n", "\r"]))))
   end
 
-  defp pool_keys?(%{attrs: %{animate: spec} = attrs, children: kids}, axis, ext, literal?) do
-    rows = Emerge.Engine.AttrValidation.normalize_animation!(spec).keyframes
+  defp pool_keys(%{attrs: %{animate: spec} = attrs, children: kids}, axis, ext, literal?) do
+    spec = Emerge.Engine.AttrValidation.normalize_animation!(spec)
+    rows = spec.keyframes
 
     natural? =
       (ext &&& 2_097_152) != 0 and Enum.any?(rows, &(&1[axis] == :content)) and
@@ -361,16 +367,28 @@ defmodule EmergeSkia.Compatibility do
 
     max_rows = if (ext &&& 4_194_304) != 0, do: 32, else: 2
 
-    (literal? or (natural? and attrs[axis] in [nil, :content])) and length(rows) <= max_rows and
-      (natural? or Enum.any?(rows, &fill_length?(&1[axis]))) and
-      Enum.all?(rows, fn row ->
-        map_size(row) == 1 and
-          ((natural? and row[axis] == :content) or fill_length?(row[axis]) or
-             match?({:px, v} when v <= @max_change_width, row[axis]))
-      end)
+    valid? =
+      (literal? or (natural? and attrs[axis] in [nil, :content])) and length(rows) <= max_rows and
+        (natural? or Enum.any?(rows, &fill_length?(&1[axis]))) and
+        Enum.all?(rows, fn row ->
+          map_size(row) == 1 and
+            ((natural? and row[axis] == :content) or fill_length?(row[axis]) or
+               match?({:px, v} when v <= @max_change_width, row[axis]))
+        end)
+
+    if valid? do
+      case rows do
+        [%{^axis => {:px, _}}, %{^axis => goal}]
+        when (ext &&& 67_108_864) != 0 and spec.repeat in [:once, 1] ->
+          if fill_length?(goal), do: :joint, else: :solo
+
+        _ ->
+          :solo
+      end
+    end
   end
 
-  defp pool_keys?(_, _, _, _), do: false
+  defp pool_keys(_, _, _, _), do: nil
 
   defp independent_bound?({op, a, b}) when op in [:min, :max],
     do: independent_bound?(a) and independent_bound?(b)
@@ -544,7 +562,7 @@ defmodule EmergeSkia.Compatibility do
         {:animate, val}, {kept, mask} when scope != :none ->
           spec = Emerge.Engine.AttrValidation.normalize_animation!(val)
 
-          # The parent checked the whole pool, including this sole regular owner.
+          # The parent checked the whole pool, including each regular owner.
           if site in [:keyframe_row, :keyframe_column] or
                regular?(kind, attrs, spec, scope) or
                scaled_regular?(element, spec, extensions, host) or

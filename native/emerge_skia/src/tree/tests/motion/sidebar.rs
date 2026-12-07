@@ -1162,3 +1162,114 @@ fn static_piecewise_peers_bound_the_endpoint_and_resplit_each_sample() {
         }
     }
 }
+
+#[test]
+fn finite_regular_siblings_hold_the_joint_goal_while_passive_fill_keeps_its_reservation() {
+    let at = Instant::now();
+    for axis in [1, 2] {
+        let dim = |w: f32, h: f32| if axis == 1 { (w, h) } else { (h, w) };
+        let (w, h) = dim(600., 12.);
+        let row = if axis == 1 { 1 } else { 3 };
+        for passive in [false, true] {
+            let goal = |i| {
+                if i == 0 && passive {
+                    [vec![axis, 3], 3f64.to_be_bytes().to_vec()].concat()
+                } else {
+                    vec![axis, 0]
+                }
+            };
+            let part = |i, active| {
+                let rgb = [[255, 0, 0], [0, 255, 0], [0, 0, 255]][i];
+                let fields = [goal(i), px(3 - axis, 12.), color(rgb), vec![40, 1]]
+                    .into_iter()
+                    .chain((active && i < 2).then(|| {
+                        keyframes(
+                            &[block(&[px(axis, 40.)]), block(&[goal(i)])],
+                            1000. * (i + 1) as f64,
+                            "linear",
+                            &[0],
+                        )
+                    }))
+                    .collect::<Vec<_>>();
+                block(&fields)
+            };
+            let ids = if passive { vec![2, 3, 4] } else { vec![2, 3] };
+            let doc = |active| {
+                upload(
+                    &std::iter::once(node(
+                        1,
+                        row,
+                        block(&[px(1, w as f64), px(2, h as f64)]),
+                        &ids,
+                    ))
+                    .chain(
+                        ids.iter()
+                            .enumerate()
+                            .map(|(i, id)| node(*id, 4, part(i, active), &[])),
+                    )
+                    .collect::<Vec<_>>(),
+                )
+            };
+            let (wa, wb) = if passive { (360., 120.) } else { (300., 300.) };
+            for scale in [0.5, 1., 2.] {
+                for hz in [30u32, 60, 120] {
+                    let mut t = Tree::for_session(0);
+                    let mut p = Publisher::new(0);
+                    p.apply(&doc(true), scale).unwrap().install_at(&mut t, at);
+                    let frame = |t: &mut Tree, n| {
+                        t.sample_motion(at + Duration::from_secs_f64(n));
+                        t.refresh(w * scale, h * scale, scale).unwrap();
+                        t.seal().unwrap()
+                    };
+                    let first = frame(&mut t, 0.);
+                    let old = first.rasterize().unwrap();
+                    t.motion_endpoints().observe(at);
+                    for step in 0..=2 * hz {
+                        let time = f64::from(step) / f64::from(hz);
+                        let a = 40. + (wa - 40.) * (time as f32).min(1.);
+                        let b = 40. + (wb - 40.) * time as f32 / 2.;
+                        let sizes = [a, b, 600. - a - b];
+                        let s = frame(&mut t, time);
+                        let mut edge = 0.;
+                        for (&id, v) in ids.iter().zip(sizes) {
+                            let f = t.layers.frames[t.elements.ids[&id]];
+                            let (start, length) = if axis == 1 {
+                                (f.x, f.width)
+                            } else {
+                                (f.y, f.height)
+                            };
+                            assert!(
+                                (start - edge * scale).abs() < 0.001
+                                    && (length - v * scale).abs() < 0.001
+                            );
+                            let (x, y) = dim(start + 1., 2.);
+                            let (_, i, u, v) = s.hits.target_at(s.viewport, x, y).unwrap();
+                            assert_eq!(i, id);
+                            assert!(
+                                ((if axis == 1 { u } else { v }) - 1.0 / f64::from(scale)).abs()
+                                    < 0.001,
+                                "scale {scale} axis {axis} point {x},{y} start {start} id {i} hit {u},{v}"
+                            );
+                            edge += length / scale;
+                        }
+                        if step == hz {
+                            let (x, y) = dim(wa * scale - 1., 2.);
+                            let pixels = s.rasterize().unwrap();
+                            let offset = 4 * (y as usize * (w * scale) as usize + x as usize);
+                            assert_eq!(&pixels[offset..offset + 4], &[255, 0, 0, 255]);
+                        }
+                        t.motion_endpoints()
+                            .observe(at + Duration::from_secs_f64(time));
+                    }
+                    assert!(!t.motion_active());
+                    let end = frame(&mut t, 4.).rasterize().unwrap();
+                    let mut d = Tree::default();
+                    d.upload(&doc(false)).unwrap();
+                    d.refresh(w * scale, h * scale, scale).unwrap();
+                    assert!(end == d.seal().unwrap().rasterize().unwrap());
+                    assert_eq!(old, first.rasterize().unwrap());
+                }
+            }
+        }
+    }
+}
