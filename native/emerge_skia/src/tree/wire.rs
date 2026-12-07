@@ -564,9 +564,14 @@ fn decode_funded(
             largest_px[axis] = CHANGE_WIDTH_LIMIT;
         }
     }
+    let sampled_padding = regular.as_ref().is_some_and(|(_, r)| r.has(3));
     if let Some((spec, reach)) = regular {
         let owner_ok = match spec.material {
             Some(regular::Material::Svg) => shape == Shape::Image && a.svg_expected,
+            None if reach.box_only() => matches!(
+                shape,
+                Shape::El | Shape::Row | Shape::Column | Shape::WrappedRow | Shape::WrappedColumn
+            ),
             _ => shape == Shape::El,
         };
         let enter = a.motion_effect == MotionEffect::Enter;
@@ -595,6 +600,10 @@ fn decode_funded(
             }
         }
         let size_track = reach.has(1) || reach.has(2);
+        a.image_host_clip |= sampled_padding;
+        largest_px[0] = largest_px[0]
+            .max(reach.max_spacing)
+            .max(reach.max_padding + a.decor.border.into_iter().fold(0., f64::max));
         if size_track && a.scroll.port() {
             return Err("animated pixel sizes on a scrollport are unsupported".into());
         }
@@ -674,7 +683,9 @@ fn decode_funded(
         a.states = states::Handle::new(states, quota)?;
     }
     // Layout reads padding plus the border inset; paint retains the border itself.
-    a.sizing.padding = std::array::from_fn(|i| a.sizing.padding[i] + a.decor.border[i]);
+    if !sampled_padding {
+        a.sizing.padding = std::array::from_fn(|i| a.sizing.padding[i] + a.decor.border[i]);
+    }
     Ok((a, key_lists))
 }
 fn write_edges(out: &mut Vec<u8>, e: &Elements, edges: impl Iterator<Item = (Option<Slot>, Key)>) {

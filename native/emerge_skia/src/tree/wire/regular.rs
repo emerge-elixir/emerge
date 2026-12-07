@@ -9,12 +9,18 @@ const LAYOUT_TURN: u8 = 79;
 const PAINT_TURN: u8 = 33;
 const ZOOM: u8 = 34;
 const ALPHA: u8 = 35;
-const FIELDS: usize = 8;
+const FIELDS: usize = 14;
+// Internal scalar channels; these tags are never accepted from the wire.
+const PAD: u8 = 128;
+const GAP: u8 = 132;
 fn index(tag: u8) -> Result<usize> {
     match tag {
         31..=35 => Ok((tag - 31) as usize),
         LAYOUT_TURN => Ok(5),
         1 | 2 => Ok(5 + tag as usize),
+        3 => Ok(8),
+        4 | 36 => Ok(12),
+        PAD..=133 => Ok(8 + usize::from(tag - PAD)),
         _ => Err("unsupported animation keyframe field".into()),
     }
 }
@@ -57,7 +63,9 @@ impl Curve {
 }
 #[derive(Default)]
 pub(super) struct Reach {
-    fields: u8,
+    fields: u16,
+    pub max_padding: f64,
+    pub max_spacing: f64,
     max_offset: f64,
     pub(super) max_px: [f64; 2],
     pub(super) shadow_extent: f64,
@@ -65,6 +73,9 @@ pub(super) struct Reach {
 impl Reach {
     pub fn has(&self, tag: u8) -> bool {
         self.fields & (1 << index(tag).unwrap()) != 0
+    }
+    pub fn box_only(&self) -> bool {
+        self.fields != 0 && self.fields & !((1 << 8) | (1 << 12)) == 0
     }
     pub fn largest_offset(&self) -> f64 {
         self.max_offset
@@ -74,6 +85,7 @@ impl Reach {
 fn rows(r: &mut Reader, exit: bool) -> Result<Reach> {
     let mut reach = Reach::default();
     let mut schema = None;
+    let mut box_format = None;
     let frames = r.count()?;
     if frames < 2 {
         return Err("animation needs at least two keyframes".into());
@@ -97,6 +109,7 @@ fn rows(r: &mut Reader, exit: bool) -> Result<Reach> {
         }
         let mut k = Reader(row);
         let mut fields = 0;
+        let mut format = [None; 2];
         let n = k.count()?;
         if !(1..=FIELDS).contains(&n) {
             return Err("unsupported animation keyframe fields".into());
@@ -106,11 +119,29 @@ fn rows(r: &mut Reader, exit: bool) -> Result<Reach> {
             if exit && !matches!(tag, 1 | 2 | 31 | 32 | ALPHA) {
                 return Err("unsupported exit keyframe field".into());
             }
+            if tag >= PAD {
+                return Err("unsupported animation keyframe field".into());
+            }
             let bit = 1 << index(tag)?;
             if fields & bit != 0 {
                 return Err("duplicate animation keyframe field".into());
             }
             fields |= bit;
+            match tag {
+                3 => {
+                    format[0] = k.0.first().copied();
+                    reach.max_padding = k.padding()?.into_iter().fold(reach.max_padding, f64::max);
+                    continue;
+                }
+                4 | 36 => {
+                    format[1] = Some(tag);
+                    for _ in 0..if tag == 4 { 1 } else { 2 } {
+                        reach.max_spacing = reach.max_spacing.max(k.number()?);
+                    }
+                    continue;
+                }
+                _ => (),
+            }
             if matches!(tag, 1 | 2) {
                 if let Some(px) = k.keyframe_px(exit)? {
                     let largest = &mut reach.max_px[(tag - 1) as usize];
@@ -127,7 +158,9 @@ fn rows(r: &mut Reader, exit: bool) -> Result<Reach> {
                 _ => (),
             }
         }
-        if reach.fields != 0 && reach.fields != fields {
+        if box_format.replace(format).is_some_and(|old| old != format)
+            || reach.fields != 0 && reach.fields != fields
+        {
             return Err("inconsistent animation keyframes".into());
         }
         reach.fields = fields;
@@ -257,10 +290,22 @@ impl Spec {
         std::iter::from_fn(move || {
             let (&tag, rest) = data.split_first()?;
             let skip = usize::from(matches!(tag, 1 | 2)); // validated pixel discriminator
-            let (bytes, tail) = rest[skip..].split_at(8);
+            let (base, n, uniform, prefix) = match tag {
+                3 => (PAD, 4, rest[0] == 0, 1),
+                4 | 36 => (GAP, 2, tag == 4, 0),
+                _ => (tag, 1, false, skip),
+            };
+            let (values, tail) = rest[prefix..].split_at(if uniform { 8 } else { 8 * n });
             data = tail;
-            Some((tag, f64::from_be_bytes(bytes.try_into().unwrap())))
+            Some((0..n).map(move |i| {
+                let j = if uniform { 0 } else { 8 * i };
+                (
+                    base + i as u8,
+                    f64::from_be_bytes(values[j..j + 8].try_into().unwrap()),
+                )
+            }))
         })
+        .flatten()
     }
     fn segment(self, pos: f64) -> (usize, f64) {
         let i = (pos as usize).min(usize::from(self.frames) - 2);
@@ -335,6 +380,17 @@ impl Spec {
                     changed |= *axis != Length::Px(value) || floor.is_some();
                     *axis = Length::Px(value);
                     *floor = None;
+                }
+                PAD..=131 => {
+                    let i = usize::from(tag - PAD);
+                    let next = value + a.decor.border[i];
+                    changed |= a.sizing.padding[i] != next;
+                    a.sizing.padding[i] = next;
+                }
+                GAP..=133 => {
+                    let i = usize::from(tag - GAP);
+                    changed |= a.sizing.spacing[i] != value;
+                    a.sizing.spacing[i] = value;
                 }
                 31 | 32 => a.offset[(tag - 31) as usize] = value,
                 PAINT_TURN => a.pose.degrees = (value % 360.) as f32,

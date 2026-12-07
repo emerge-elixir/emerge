@@ -309,3 +309,74 @@ fn a_larger_display_rechecks_even_the_unsampled_pixel_endpoint() {
     assert_eq!(hit(&next), hit(&old));
     assert!(next.rasterize().unwrap() == old.rasterize().unwrap());
 }
+
+#[test]
+fn row_padding_and_gaps_reflow_like_plain_edits_including_border_insets() {
+    let fields = |u: f64| {
+        let pad = [2. + u, 4. + u, 6. + u, 8. + u];
+        vec![
+            [3, 1]
+                .into_iter()
+                .chain(pad.into_iter().flat_map(f64::to_be_bytes))
+                .collect(),
+            [
+                vec![36],
+                (2. + u).to_be_bytes().to_vec(),
+                (3. + u).to_be_bytes().to_vec(),
+            ]
+            .concat(),
+        ]
+    };
+    let doc = |mut f: Vec<Bytes>| {
+        f.extend([
+            px(1, 180.),
+            px(2, 40.),
+            [vec![14, 0], 2f64.to_be_bytes().to_vec()].concat(),
+        ]);
+        upload(&[
+            node(1, 1, block(&f), &[2, 3]),
+            node(
+                2,
+                4,
+                block(&[px(1, 30.), vec![2, 0], color([255, 0, 0]), vec![40, 1]]),
+                &[],
+            ),
+            node(
+                3,
+                4,
+                block(&[vec![1, 0], vec![2, 0], color([0, 0, 255]), vec![40, 1]]),
+                &[],
+            ),
+        ])
+    };
+    let now = Instant::now();
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    let mut last = fields(12.);
+    last.reverse();
+    let wire = doc(vec![keyframes(
+        &[block(&fields(0.)), block(&last)],
+        120.,
+        "linear",
+        &[0],
+    )]);
+    p.apply(&wire, 1.).unwrap().install_at(&mut t, now);
+    for ms in [0, 30, 60, 90, 120] {
+        t.sample_motion(now + Duration::from_millis(ms));
+        t.refresh(180., 40., 1.).unwrap();
+        let s = t.seal().unwrap();
+        let mut fresh = Tree::default();
+        fresh.upload(&doc(fields(ms as f64 / 10.))).unwrap();
+        fresh.refresh(180., 40., 1.).unwrap();
+        let control = fresh.seal().unwrap();
+        assert!(s.rasterize().unwrap() == control.rasterize().unwrap());
+        for x in 0..180 {
+            let at = |s: &paint::Scene| {
+                s.hits
+                    .target_at(s.viewport, x as f32, 21.)
+                    .map(|(_, id, x, y)| (id, x, y))
+            };
+            assert_eq!(at(&s), at(&control));
+        }
+    }
+}

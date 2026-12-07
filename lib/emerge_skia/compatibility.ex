@@ -392,10 +392,7 @@ defmodule EmergeSkia.Compatibility do
           spec = Emerge.Engine.AttrValidation.normalize_animation!(val)
 
           if regular?(kind, attrs, spec, scope) or
-               ((extensions &&& 4) != 0 and kind == :el and
-                  not Map.has_key?(hd(spec.keyframes), :box_shadow) and
-                  size_styles?(attrs, extensions) and
-                  regular?(kind, Map.drop(attrs, @states), spec, scope)),
+               extended_regular?(kind, attrs, spec, extensions),
              do: {kept, mask},
              else: {Map.delete(kept, :animate), mask ||| @bits.animate}
 
@@ -470,6 +467,27 @@ defmodule EmergeSkia.Compatibility do
     end
   end
 
+  # Size and transform tracks may compose color-only interaction styles.
+  defp extended_regular?(kind, attrs, %{keyframes: [first | _]} = spec, extensions) do
+    metrics = [:padding, :spacing, :spacing_xy]
+    fields = Map.keys(first)
+
+    cond do
+      (extensions &&& 4) == 0 or not size_styles?(attrs, extensions) ->
+        false
+
+      kind == :el ->
+        mode = if (extensions &&& 8) != 0, do: :box, else: :pixels
+        regular?(:el, Map.drop(attrs, @states), spec, mode)
+
+      kind in [:row, :column, :wrapped_row, :wrapped_column] ->
+        (extensions &&& 8) != 0 and fields -- metrics == []
+
+      true ->
+        false
+    end
+  end
+
   defp regular?(kind, attrs, %{keyframes: [first | _] = rows}, :materials) do
     case {kind, Map.keys(first)} do
       {:image, [:svg_color]} ->
@@ -495,10 +513,11 @@ defmodule EmergeSkia.Compatibility do
         :turns ->
           fixed?.(:width) and fixed?.(:height) and fields in [[:rotate], [:layout_rotate]]
 
-        mode when mode in [:transforms, :pixels] ->
+        mode when mode in [:transforms, :pixels, :box] ->
           (not Map.has_key?(first, :layout_rotate) or (fixed?.(:width) and fixed?.(:height))) and
             Enum.all?(
-              fields -- sizes,
+              fields --
+                (sizes ++ if(mode == :box, do: [:padding, :spacing, :spacing_xy], else: [])),
               &(&1 in [:move_x, :move_y, :rotate, :layout_rotate, :scale, :alpha])
             ) and
             pixel_rows?(sizes, mode, attrs, rows)
@@ -556,7 +575,7 @@ defmodule EmergeSkia.Compatibility do
 
   defp pixel_rows?([], _, _, _), do: true
 
-  defp pixel_rows?(axes, :pixels, attrs, rows) do
+  defp pixel_rows?(axes, mode, attrs, rows) when mode in [:pixels, :box] do
     attrs[:scrollbar_x] != true and attrs[:scrollbar_y] != true and
       Enum.all?(rows, fn row -> Enum.all?(axes, &match?({:px, _}, row[&1])) end)
   end
