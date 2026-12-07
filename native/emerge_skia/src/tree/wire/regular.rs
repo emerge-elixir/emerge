@@ -9,7 +9,9 @@ const LAYOUT_TURN: u8 = 79;
 const PAINT_TURN: u8 = 33;
 const ZOOM: u8 = 34;
 const ALPHA: u8 = 35;
-const FIELDS: usize = 18;
+const FIELDS: usize = 27;
+const RADIUS: u8 = 134;
+const BORDER: u8 = 138;
 // Internal scalar channels; these tags are never accepted from the wire.
 const PAD: u8 = 128;
 const GAP: u8 = 132;
@@ -18,6 +20,10 @@ fn index(tag: u8) -> Result<usize> {
         31..=35 => Ok((tag - 31) as usize),
         LAYOUT_TURN => Ok(5),
         1 | 2 => Ok(5 + tag as usize),
+        13 => Ok(18),
+        14 => Ok(22),
+        15 => Ok(26),
+        RADIUS..=141 => Ok(18 + usize::from(tag - RADIUS)),
         49 | 50 => Ok(16 + usize::from(tag - 49)),
         12 => Ok(14),
         17 => Ok(15),
@@ -67,6 +73,8 @@ impl Curve {
 #[derive(Default)]
 pub(super) struct Reach {
     fields: u32,
+    pub max_border: f64,
+    pub max_radius: f64,
     pub max_gap: f64,
     pub wide_gap: bool,
     pub max_padding: f64,
@@ -123,7 +131,7 @@ fn rows(r: &mut Reader, exit: bool) -> Result<Reach> {
         }
         let mut k = Reader(row);
         let mut fields = 0;
-        let mut format = [None; 2];
+        let mut format = [None; 4];
         let n = k.count()?;
         if !(1..=FIELDS).contains(&n) {
             return Err("unsupported animation keyframe fields".into());
@@ -142,11 +150,21 @@ fn rows(r: &mut Reader, exit: bool) -> Result<Reach> {
             }
             fields |= bit;
             match tag {
-                12 | 17 => {
+                12 | 15 | 17 => {
                     if tag == 12 && k.byte()? != 0 {
                         return Err("expected a solid animated background".into());
                     }
                     k.color()?;
+                    continue;
+                }
+                13 | 14 => {
+                    format[2 + usize::from(tag - 13)] = k.0.first().copied();
+                    let max = if tag == 13 {
+                        &mut reach.max_radius
+                    } else {
+                        &mut reach.max_border
+                    };
+                    *max = k.quad()?.into_iter().fold(*max, f64::max);
                     continue;
                 }
                 3 => {
@@ -333,7 +351,7 @@ impl Spec {
         std::iter::from_fn(move || {
             let (&tag, rest) = data.split_first()?;
             let skip = usize::from(matches!(tag, 1 | 2)); // validated pixel discriminator
-            let ink = matches!(tag, 12 | 17);
+            let ink = matches!(tag, 12 | 15 | 17);
             let mut packed = None;
             if ink {
                 let mut r = Reader(&rest[usize::from(tag == 12)..]);
@@ -341,6 +359,7 @@ impl Spec {
                 data = r.0;
             }
             let (base, n, uniform, prefix) = match tag {
+                13 | 14 => (if tag == 13 { RADIUS } else { BORDER }, 4, rest[0] == 0, 1),
                 3 => (PAD, 4, rest[0] == 0, 1),
                 4 | 36 => (GAP, 2, tag == 4, 0),
                 _ => (tag, 1, false, skip),
@@ -415,10 +434,12 @@ impl Spec {
             };
         }
         let mut changed = false;
+        let mut pad = None;
+        let mut border = false;
         let before = (a.offset, a.rotation, a.pose, a.opacity);
         for (tag, y) in self.fields(raw, i + 1) {
             let x = start[index(tag).unwrap()];
-            if matches!(tag, 12 | 17) {
+            if matches!(tag, 12 | 15 | 17) {
                 let a0 = (x as u32).to_be_bytes();
                 let b = (y as u32).to_be_bytes();
                 let color = Some(u32::from_be_bytes(std::array::from_fn(|i| {
@@ -428,6 +449,8 @@ impl Spec {
                     changed |= a.has_art();
                     a.image_src = Default::default();
                     (&mut a.background, &mut a.decor.background_gradient)
+                } else if tag == 15 {
+                    (&mut a.decor.border_color, &mut a.decor.border_gradient)
                 } else {
                     (&mut a.color, &mut a.font_gradient)
                 };
@@ -458,9 +481,18 @@ impl Spec {
                 }
                 PAD..=131 => {
                     let i = usize::from(tag - PAD);
-                    let next = value + a.decor.border[i];
-                    changed |= a.sizing.padding[i] != next;
-                    a.sizing.padding[i] = next;
+                    pad.get_or_insert([0.; 4])[i] = value;
+                }
+                RADIUS..=137 => {
+                    let v = &mut a.decor.radius[usize::from(tag - RADIUS)];
+                    changed |= *v != value;
+                    *v = value;
+                }
+                BORDER..=141 => {
+                    let v = &mut a.decor.border[usize::from(tag - BORDER)];
+                    changed |= *v != value;
+                    *v = value;
+                    border = true;
                 }
                 GAP..=133 => {
                     let i = usize::from(tag - GAP);
@@ -479,6 +511,22 @@ impl Spec {
                 ALPHA => a.opacity = decoration::opacity(value),
                 _ => unreachable!(),
             }
+        }
+        // Layout consumes the sum, independent of wire order. Never derive
+        // authored padding by subtracting a rounded previous border sample.
+        if let Some(pad) = pad.or_else(|| {
+            border.then(|| {
+                let at = a.shape_at[2] as usize;
+                if at == 0 {
+                    [0.; 4]
+                } else {
+                    Reader(&raw[at..]).padding().unwrap()
+                }
+            })
+        }) {
+            let inset = std::array::from_fn(|i| pad[i] + a.decor.border[i]);
+            changed |= a.sizing.padding != inset;
+            a.sizing.padding = inset;
         }
         changed || before != (a.offset, a.rotation, a.pose, a.opacity)
     }

@@ -69,7 +69,9 @@ impl Attrs {
         .sum()
     }
     pub fn priced_material(&self) -> bool {
-        self.material() || self.states.material
+        self.material()
+            || self.states.material
+            || self.animation.0 & super::AnimationDecl::BORDER != 0
     }
     pub fn priced_bytes(&self) -> usize {
         self.material_bytes().max(self.states.bytes as usize)

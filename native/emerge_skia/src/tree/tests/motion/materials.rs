@@ -516,3 +516,86 @@ fn signed_text_gaps_reflow_and_repaint_at_the_owning_scale() {
         }
     }
 }
+
+#[test]
+fn border_samples_keep_each_corner_side_and_child_inset_on_the_same_frame() {
+    let quad = |tag, u: f64, q: bool| {
+        if q {
+            [tag, 1]
+                .into_iter()
+                .chain(
+                    [8., 4., 12., 16.]
+                        .into_iter()
+                        .flat_map(|x| (x * u).to_be_bytes()),
+                )
+                .collect::<Bytes>()
+        } else {
+            [tag, 0].into_iter().chain((8. * u).to_be_bytes()).collect()
+        }
+    };
+    let at = Instant::now();
+    for q in [false, true] {
+        for track_pad in [false, true] {
+            let fields = |u| {
+                let color = [15, 0, (240. * u) as u8, 16, 20].to_vec();
+                let mut f = vec![quad(13, u, q), quad(14, u, q), color];
+                if track_pad {
+                    f.push(quad(3, u, false));
+                }
+                f
+            };
+            let plain = |extra: &[Bytes]| {
+                let common = vec![px(1, 56.), px(2, 42.), color([20, 220, 0]), vec![40, 1]];
+                let fixed_pad = (!track_pad).then(|| quad(3, 0.5, false));
+                upload(&[
+                    node(
+                        1,
+                        4,
+                        block(
+                            &common
+                                .into_iter()
+                                .chain(fixed_pad)
+                                .chain(extra.iter().cloned())
+                                .collect::<Vec<_>>(),
+                        ),
+                        &[2],
+                    ),
+                    node(
+                        2,
+                        4,
+                        block(&[vec![1, 0], vec![2, 0], color([0, 24, 200]), vec![40, 1]]),
+                        &[],
+                    ),
+                ])
+            };
+            let mut last = fields(1.);
+            last.reverse();
+            let spec = keyframes(&[block(&fields(0.)), block(&last)], 100., "linear", &[0]);
+            let mut t = Tree::for_session(0);
+            Publisher::new(0)
+                .apply(&plain(&[spec]), 1.)
+                .unwrap()
+                .install_at(&mut t, at);
+            let pins = [0, 25, 50, 75, 100].map(|ms| {
+                let s = frame(&mut t, at + Duration::from_millis(ms), 56., 42.);
+                let mut d = Tree::default();
+                d.upload(&plain(&fields(ms as f64 / 100.))).unwrap();
+                let target = frame(&mut d, at, 56., 42.);
+                for (x, y) in [(0.5, 0.5), (4., 6.), (14., 21.), (48., 30.)] {
+                    assert_eq!(
+                        s.hits.target_at(s.viewport, x, y).map(|p| (p.1, p.2, p.3)),
+                        target
+                            .hits
+                            .target_at(target.viewport, x, y)
+                            .map(|p| (p.1, p.2, p.3))
+                    );
+                }
+                (s, target.rasterize().unwrap())
+            });
+            assert!(pins[0].1 != pins[4].1);
+            for (s, want) in pins {
+                assert!(s.rasterize().unwrap() == want);
+            }
+        }
+    }
+}

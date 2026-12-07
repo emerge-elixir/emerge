@@ -597,7 +597,7 @@ fn decode_funded(
             regular = Some((spec, reach));
         }
     }
-    let sampled_padding = regular.as_ref().is_some_and(|(_, r)| r.has(3));
+    let sampled_padding = regular.as_ref().is_some_and(|(_, r)| r.has(3) || r.has(14));
     if let Some((spec, reach)) = regular {
         let owner_ok = match spec.material {
             Some(regular::Material::Svg) => shape == Shape::Image && a.svg_expected,
@@ -643,6 +643,13 @@ fn decode_funded(
                 }
             }
         }
+        if reach.has(13) || reach.has(14) || reach.has(15) {
+            a.animation.0 |= AnimationDecl::BORDER;
+            a.image_host_clip |= reach.has(13) || reach.has(14);
+        }
+        if reach.has(14) {
+            a.shape_at[2] = states.padding_at;
+        }
         if reach.wide_gap {
             a.animation.0 |= AnimationDecl::WIDE_GAP;
         }
@@ -651,7 +658,13 @@ fn decode_funded(
         a.image_host_clip |= sampled_padding;
         largest_px[0] = largest_px[0]
             .max(reach.max_spacing)
-            .max(reach.max_padding + a.decor.border.into_iter().fold(0., f64::max));
+            .max(reach.max_radius)
+            .max(
+                reach
+                    .max_padding
+                    .max(a.sizing.padding.into_iter().fold(0., f64::max))
+                    + a.decor.border.into_iter().fold(reach.max_border, f64::max),
+            );
         for (i, max) in reach.max_px.into_iter().enumerate() {
             largest_px[i] = largest_px[i].max(max);
             pixel_axes[i] |= reach.has((1 + i) as u8);

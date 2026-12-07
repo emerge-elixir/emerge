@@ -504,8 +504,8 @@ defmodule EmergeSkia.Compatibility do
 
   # Direct row lookup needs a common stride up to (but not including) the
   # last row. The terminal color may therefore use a different wire format.
-  defp solid_policy?(%{keyframes: [first | _] = rows} = spec, extensions, supported?) do
-    keys = Enum.filter([:background, :font_color], &Map.has_key?(first, &1))
+  defp solid_policy?(%{keyframes: [first | _] = rows} = spec, extensions, supported?, extra \\ []) do
+    keys = Enum.filter([:background, :font_color] ++ extra, &Map.has_key?(first, &1))
 
     if (extensions &&& 64) != 0 and keys != [] do
       widths =
@@ -545,15 +545,23 @@ defmodule EmergeSkia.Compatibility do
             true -> :pixels
           end
 
+        borders? = (extensions &&& 512) != 0
+        direct = if borders?, do: [:border_radius, :border_width | gaps], else: gaps
+
         spec =
-          if Enum.any?(fields, &(&1 in gaps)),
-            do: %{spec | keyframes: Enum.map(spec.keyframes, &Map.drop(&1, gaps))},
+          if Enum.any?(fields, &(&1 in direct)),
+            do: %{spec | keyframes: Enum.map(spec.keyframes, &Map.drop(&1, direct))},
             else: spec
 
         plain = Map.drop(attrs, @states)
 
         regular?(:el, plain, spec, mode) or
-          solid_policy?(spec, extensions, &regular?(:el, plain, &1, mode))
+          solid_policy?(
+            spec,
+            extensions,
+            &regular?(:el, plain, &1, mode),
+            if(borders?, do: [:border_color], else: [])
+          )
 
       kind in [:text, :paragraph, :text_column] ->
         fields -- gaps == []
