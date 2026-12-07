@@ -398,7 +398,7 @@ impl Layers {
                     } else {
                         (source, None)
                     };
-                let mut prior = base.attrs.clone();
+                let mut prior = base.styled(change.style_before).clone();
                 if change.exit_before {
                     e.attrs.motion.prior_exit(k, *old, &mut prior);
                 } else {

@@ -216,6 +216,17 @@ impl Motion {
                 .map(|t| &t.pose)
         }
     }
+    // Color-only state selection changes ink, not the sampled geometry or clock.
+    pub fn select_colors(&mut self, k: Key, mask: u8) {
+        if let Some(t) = self.tracks.get_mut(&k) {
+            let a = t.source.styled(mask);
+            t.pose.background = a.background;
+            t.pose.decor.background_gradient = a.decor.background_gradient;
+            t.pose.image_src = a.image_src;
+            t.pose.color = a.color;
+            t.pose.font_gradient = a.font_gradient;
+        }
+    }
     fn unlist(&mut self, slot: usize) {
         let k = self.active.swap_remove(slot);
         self.tracks.get_mut(&k).unwrap().slot = None;
@@ -433,6 +444,9 @@ impl Tree {
                 _ => v.apply(&mut t.pose, &t.source.raw, t.property.spec()),
             };
             if dirty {
+                if e.slots[k].change.before.is_none() {
+                    e.slots[k].change.style_before = e.attrs.active.get(&k).copied().unwrap_or(0);
+                }
                 t.remember(&mut e.slots[k].change);
             }
             t.current = v;

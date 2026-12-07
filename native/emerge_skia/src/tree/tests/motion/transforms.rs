@@ -466,3 +466,61 @@ fn a_rounded_alpha_plateau_does_not_dirty_layout_or_acknowledge_the_end_early() 
         assert_eq!(t.motion_active(), ms < 100);
     }
 }
+
+#[test]
+fn a_stationary_point_beyond_the_host_stays_highlighted_until_the_target_wraps() {
+    use crate::tree::{interaction::styles, tests::nearby::mounted};
+    let target = block(&[
+        px(2, 82.),
+        vec![5, 1],
+        vec![6, 1],
+        vec![40, 1],
+        color([70, 96, 148]),
+        state(46, &[color([96, 132, 188])]),
+        keyframes(
+            &[
+                block(&[px(1, 96.), number(31, -16.)]),
+                block(&[px(1, 156.), number(31, 26.)]),
+            ],
+            1400.,
+            "ease_in_out",
+            &[1],
+        ),
+    ]);
+    let wire = upload(&[
+        mounted(
+            node(1, 4, block(&[px(1, 128.), px(2, 82.)]), &[]),
+            &[(6, 2)],
+        ),
+        node(2, 4, target, &[]),
+    ]);
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    let at = Instant::now();
+    p.apply(&wire, 1.).unwrap().install_at(&mut t, at);
+    let styles = styles::Inbox::default();
+    let mut entered = None;
+    for ms in (0..=1400).step_by(25) {
+        t.sample_motion(at + Duration::from_millis(ms));
+        t.refresh(180., 82., 1.).unwrap();
+        let s = t.seal().unwrap();
+        let hit = s.hits.target_at(s.viewport, 130., 41.);
+        if let Some((a, 2, ..)) = hit {
+            if entered.is_none() {
+                assert!((500..=700).contains(&ms), "{ms}");
+                let mut sel = styles::Selection::default();
+                sel.over.push(a);
+                styles.post(&sel);
+                styles.collect(&mut t, false);
+                entered = Some(ms);
+            }
+            t.refresh(180., 82., 1.).unwrap();
+            let px = t.seal().unwrap().rasterize().unwrap();
+            let i = (180 * 41 + 130) * 4;
+            assert_eq!(&px[i..i + 4], [96, 132, 188, 255]);
+        } else if entered.is_some() {
+            assert_eq!(ms, 1400);
+        }
+    }
+    assert!(entered.is_some());
+}

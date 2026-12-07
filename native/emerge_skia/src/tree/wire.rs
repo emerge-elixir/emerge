@@ -549,7 +549,7 @@ fn decode_funded(
             && a.declared_axes[0] == DeclaredAxis::Content;
         if shape != Shape::El
             || !(pixel_axes[axis] || content)
-            || (states.any() && !(content && states.only_solid_backgrounds(raw)?))
+            || (states.any() && !states.solid_colors(raw, !content)?)
             || a.scroll.port()
             || layout_angle
         {
@@ -573,7 +573,10 @@ fn decode_funded(
         if enter && !spec.supports_enter(&reach) {
             return Err("unsupported enter animation: expected translation or alpha".into());
         }
-        if states.any() || !owner_ok {
+        if !owner_ok
+            || (states.any()
+                && (enter || spec.material.is_some() || !states.solid_colors(raw, true)?))
+        {
             return Err("unsupported regular animation owner or interaction overrides".into());
         }
         if let Some(kind) = spec.material {

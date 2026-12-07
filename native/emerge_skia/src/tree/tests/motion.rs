@@ -364,7 +364,7 @@ fn refused_turn_edits_leave_the_accepted_run_and_one_shot_pose_alone() {
             px(1, 100.),
             px(2, 40.),
             spec.clone(),
-            state(46, &[color([0, 0, 255])]),
+            state(46, &[number(33, 10.)]),
         ]),
         block(&[px(1, 100.), spec]),
     ] {

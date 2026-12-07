@@ -1525,6 +1525,9 @@ impl Publication {
             m.admitted = r.inputs;
             m.change.membership |= c.membership;
             let active = e.attrs.active.get(&k).copied().unwrap_or(0);
+            if active != 0 {
+                e.attrs.motion.select_colors(k, active);
+            }
             let request = if active != 0
                 && let Some(prev) = old.get(k)
             {

@@ -142,15 +142,19 @@ impl States {
         }
         Ok(())
     }
-    pub(super) fn only_solid_backgrounds(self, raw: &[u8]) -> Result<bool> {
+    pub(super) fn solid_colors(self, raw: &[u8], allow_ink: bool) -> Result<bool> {
         for at in self.at.into_iter().filter(|&at| at != 0) {
             let mut r = Reader(Reader(&raw[at as usize..]).block()?);
-            match r.count()? {
-                0 => (),
-                1 if r.byte()? == 12 && r.byte()? == 0 && r.0.first() != Some(&3) => {
-                    r.color()?;
+            for _ in 0..r.count()? {
+                match r.byte()? {
+                    12 if r.byte()? == 0 => (),
+                    17 if allow_ink => (),
+                    _ => return Ok(false),
                 }
-                _ => return Ok(false),
+                if r.0.first() == Some(&3) {
+                    return Ok(false);
+                }
+                r.color()?;
             }
             if !r.0.is_empty() {
                 return Err("trailing interaction style bytes".into());

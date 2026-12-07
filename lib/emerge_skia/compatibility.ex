@@ -352,12 +352,12 @@ defmodule EmergeSkia.Compatibility do
             case fields do
               %{width: _} ->
                 (match?({:px, x} when x <= @max_change_width, attrs[:width]) and
-                   no_overrides?(attrs)) or (label? and label?(element, site))
+                   size_styles?(attrs, extensions)) or (label? and label?(element, site))
 
               %{height: _} ->
                 ((extensions &&& 2) != 0 and
                    match?({:px, h} when h <= @max_change_width, attrs[:height]) and
-                   no_overrides?(attrs)) or (accordion? and accordion?(element, site))
+                   size_styles?(attrs, extensions)) or (accordion? and accordion?(element, site))
 
               _ ->
                 false
@@ -391,9 +391,13 @@ defmodule EmergeSkia.Compatibility do
         {:animate, val}, {kept, mask} when scope != :none ->
           spec = Emerge.Engine.AttrValidation.normalize_animation!(val)
 
-          if regular?(kind, attrs, spec, scope),
-            do: {kept, mask},
-            else: {Map.delete(kept, :animate), mask ||| @bits.animate}
+          if regular?(kind, attrs, spec, scope) or
+               ((extensions &&& 4) != 0 and kind == :el and
+                  not Map.has_key?(hd(spec.keyframes), :box_shadow) and
+                  size_styles?(attrs, extensions) and
+                  regular?(kind, Map.drop(attrs, @states), spec, scope)),
+             do: {kept, mask},
+             else: {Map.delete(kept, :animate), mask ||| @bits.animate}
 
         {key, val}, {kept, mask}
         when key in @omitted and (key not in @spacing or legacy_spacing?) ->
@@ -532,6 +536,19 @@ defmodule EmergeSkia.Compatibility do
 
       _ ->
         false
+    end
+  end
+
+  defp size_styles?(attrs, extensions) do
+    if (extensions &&& 4) == 0 do
+      no_overrides?(attrs)
+    else
+      Enum.all?(@states, fn key ->
+        Enum.all?(Map.get(attrs, key, %{}), fn {field, color} ->
+          field in [:background, :font_color] and
+            (is_atom(color) or match?({kind, _} when kind in [:color_rgb, :color_rgba], color))
+        end)
+      end)
     end
   end
 
