@@ -1,0 +1,453 @@
+use super::*;
+
+fn owner(width: Bytes, policy: bool, ms: f64) -> Bytes {
+    let fields = [width, px(2, 30.), color([255, 0, 0]), vec![40, 1]];
+    block(
+        &fields
+            .into_iter()
+            .chain(policy.then(|| sidebar::policy("width", ms, "linear")))
+            .collect::<Vec<_>>(),
+    )
+}
+fn label(a: Bytes, child: Bytes, root: bool) -> Bytes {
+    let mut nodes = vec![node(2, 4, a, &[4]), node(4, 5, child, &[])];
+    if !root {
+        nodes.insert(0, node(1, 1, block(&[px(1, 600.), px(2, 30.)]), &[2, 3]));
+        nodes.push(node(
+            3,
+            4,
+            block(&[vec![1, 0], px(2, 30.), vec![40, 1], color([0, 0, 255])]),
+            &[],
+        ));
+    }
+    upload(&nodes)
+}
+fn natural(word: &str, scale: f32) -> f32 {
+    let mut t = Tree::default();
+    t.upload(&label(owner(vec![1, 1], false, 0.), text(word), false))
+        .unwrap();
+    t.refresh(600., 60., scale).unwrap();
+    t.layers.frames[t.elements.ids[&2]].width
+}
+fn verify(
+    t: &mut Tree,
+    at: Instant,
+    scale: f32,
+    width: f32,
+    word: &str,
+    root: bool,
+) -> paint::Scene {
+    t.sample_motion(at);
+    t.refresh(600., 60., scale).unwrap();
+    assert!((t.layers.frames[t.elements.ids[&2]].width - width).abs() < 0.001);
+    let s = t.seal().unwrap();
+    let mut direct = Tree::default();
+    direct
+        .upload(&label(
+            owner(px(1, f64::from(width) / f64::from(scale)), false, 0.),
+            text(word),
+            root,
+        ))
+        .unwrap();
+    direct.refresh(600., 60., scale).unwrap();
+    let compare = direct.seal().unwrap();
+    assert_eq!(s.rasterize().unwrap(), compare.rasterize().unwrap());
+    for i in 0..600 {
+        let hit = |s: &paint::Scene| {
+            s.hits
+                .target_at(s.viewport, i as f32 + 0.5, 5.)
+                .map(|(_, id, x, y)| (id, x, y))
+        };
+        assert_eq!(hit(&s), hit(&compare));
+    }
+    s
+}
+#[test]
+fn text_only_growth_and_shrink_follow_natural_targets_in_the_row_and_at_root() {
+    for root in [false, true] {
+        for scale in [0.5, 1., 2.] {
+            let mut p = Publisher::new(0);
+            let mut t = Tree::for_session(0);
+            let start = Instant::now();
+            let at = |ms| start + Duration::from_millis(ms);
+            let a = natural("S", scale);
+            let b = natural("Something", scale);
+            assert!(a < b);
+            p.apply(
+                &label(owner(vec![1, 1], true, 1000.), text("S"), root),
+                scale,
+            )
+            .unwrap()
+            .install_at(&mut t, start);
+            let pin = verify(&mut t, start, scale, a, "S", root);
+            pin.width_frame.observe(start);
+            assert!(!t.motion_active());
+            for (ms, src, dst, word) in [(100, a, b, "Something"), (1200, b, a, "S")] {
+                p.apply(&set(4, 5, text(word)), scale)
+                    .unwrap()
+                    .install_at(&mut t, at(ms));
+                for dt in [0, 250, 500, 750, 1000] {
+                    let w = src + (dst - src) * dt as f32 / 1000.;
+                    verify(&mut t, at(ms + dt), scale, w, word, root)
+                        .width_frame
+                        .observe(at(ms + dt));
+                }
+                assert!(!t.motion_active());
+            }
+            assert_eq!(
+                pin.rasterize().unwrap(),
+                verify(&mut t, at(2500), scale, a, "S", root)
+                    .rasterize()
+                    .unwrap()
+            );
+        }
+    }
+}
+#[test]
+fn a_label_retargets_from_installed_ink_with_the_incoming_timing() {
+    for retarget in [None, Some(600), Some(850)] {
+        let mut p = Publisher::new(0);
+        let mut t = Tree::for_session(0);
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let update = |p: &mut Publisher, t: &mut Tree, w: Bytes, ms| {
+            p.apply(&w, 1.).unwrap().install_at(t, at(ms))
+        };
+        let a = natural("S", 1.);
+        let b = natural("Something", 1.);
+        let c = natural("Something else", 1.);
+        update(
+            &mut p,
+            &mut t,
+            label(owner(vec![1, 1], true, 1000.), text("S"), false),
+            0,
+        );
+        verify(&mut t, at(0), 1., a, "S", false)
+            .width_frame
+            .observe(at(0));
+        t.motion_active();
+        update(&mut p, &mut t, set(4, 5, text("Something")), 100);
+        verify(&mut t, at(100), 1., a, "Something", false)
+            .width_frame
+            .observe(at(100));
+        let mid = (a + b) / 2.;
+        verify(&mut t, at(600), 1., mid, "Something", false)
+            .width_frame
+            .observe(at(600));
+        let Some(ms) = retarget else {
+            update(&mut p, &mut t, set(2, 4, owner(vec![1, 1], false, 0.)), 600);
+            verify(&mut t, at(600), 1., b, "Something", false);
+            assert!(!t.motion_active());
+            continue;
+        };
+        if ms > 600 {
+            drop(verify(
+                &mut t,
+                at(850),
+                1.,
+                a + (b - a) * 0.75,
+                "Something",
+                false,
+            ));
+        }
+        update(
+            &mut p,
+            &mut t,
+            set(2, 4, owner(vec![1, 1], true, 2000.)),
+            ms,
+        );
+        update(&mut p, &mut t, set(4, 5, text("Something else")), ms);
+        verify(&mut t, at(ms), 1., mid, "Something else", false)
+            .width_frame
+            .observe(at(ms));
+        update(
+            &mut p,
+            &mut t,
+            set(2, 4, owner(vec![1, 1], true, 50.)),
+            ms + 50,
+        );
+        verify(
+            &mut t,
+            at(ms + 1000),
+            1.,
+            (mid + c) / 2.,
+            "Something else",
+            false,
+        )
+        .width_frame
+        .observe(at(ms + 1000));
+        verify(&mut t, at(ms + 2000), 1., c, "Something else", false)
+            .width_frame
+            .observe(at(ms + 2000));
+        assert!(!t.motion_active());
+    }
+}
+
+#[test]
+fn a_label_rebases_its_presented_logical_width_on_display_scale_changes() {
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    p.apply(&label(owner(vec![1, 1], true, 1000.), text("S"), false), 1.)
+        .unwrap()
+        .install_at(&mut t, start);
+    let a = natural("S", 1.);
+    let b = natural("Something", 2.);
+    verify(&mut t, start, 1., a, "S", false)
+        .width_frame
+        .observe(start);
+    t.motion_active();
+    p.apply(&set(4, 5, text("Something")), 1.)
+        .unwrap()
+        .install_at(&mut t, at(100));
+    assert!(t.layout(600., 60., 131072.).is_err());
+    for (ms, w) in [(100, 2. * a), (600, (2. * a + b) / 2.), (1100, b)] {
+        verify(&mut t, at(ms), 2., w, "Something", false)
+            .width_frame
+            .observe(at(ms));
+    }
+}
+#[test]
+fn content_clock_survives_equal_destinations_and_stops_on_policy_withdrawal() {
+    let child = |w, s| block(&[px(1, w), text(s)[2..].to_vec()]);
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let update = |p: &mut Publisher, t: &mut Tree, w: Bytes| p.apply(&w, 1.).unwrap().install(t);
+    let width = |t: &mut Tree, ms| {
+        let at = at(ms);
+        t.sample_motion(at);
+        t.refresh(600., 60., 1.).unwrap();
+        t.seal().unwrap().width_frame.observe(at);
+        t.layers.frames[t.elements.ids[&2]].width
+    };
+    update(
+        &mut p,
+        &mut t,
+        label(owner(vec![1, 1], true, 1000.), child(40., "S"), false),
+    );
+    assert_eq!(width(&mut t, 0), 40.);
+    assert!(!t.motion_active());
+    update(&mut p, &mut t, set(4, 5, child(120., "S")));
+    assert_eq!(width(&mut t, 100), 40.);
+    update(&mut p, &mut t, set(2, 4, owner(vec![1, 1], true, 2000.)));
+    update(&mut p, &mut t, set(4, 5, child(120., "T")));
+    assert_eq!(width(&mut t, 600), 80.);
+    assert_eq!(width(&mut t, 1100), 120.);
+    assert!(!t.motion_active());
+    update(&mut p, &mut t, set(4, 5, child(120., "S")));
+    assert_eq!(width(&mut t, 1200), 120.);
+    assert!(!t.motion_active());
+    update(&mut p, &mut t, set(4, 5, child(40., "S")));
+    assert_eq!(width(&mut t, 1250), 120.);
+    assert_eq!(width(&mut t, 2250), 80.);
+    update(&mut p, &mut t, set(2, 4, owner(vec![1, 1], false, 0.)));
+    assert_eq!(width(&mut t, 2250), 40.);
+    assert!(!t.motion_active());
+}
+#[test]
+fn unsupported_label_sites_or_metric_sources_refuse_the_whole_transaction() {
+    use super::super::attribute_table::{record, table};
+    let a = owner(vec![1, 1], true, 100.);
+    let good = label(a.clone(), text("S"), false);
+    let mut d = Tree::default();
+    d.upload(&good).unwrap();
+    let saved = d.encode();
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    let at = Instant::now();
+    p.apply(&good, 1.).unwrap().install_at(&mut t, at);
+    let w = natural("S", 1.);
+    let pin = verify(&mut t, at, 1., w, "S", false);
+    pin.width_frame.observe(at);
+    assert!(!t.motion_active());
+    let bad_child = block(&[vec![1, 0], text("S")[2..].to_vec()]);
+    for bad in [
+        set(4, 5, bad_child.clone()),
+        table(4, 4, &[(5, bad_child)], &[record(4, 0, 5, &[])]),
+        table(
+            1,
+            1,
+            &[(3, block(&[])), (4, a.clone()), (5, text("S"))],
+            &[
+                record(1, 0, 3, &[2]),
+                record(2, 1, 4, &[4]),
+                record(4, 2, 5, &[]),
+            ],
+        ),
+        set(1, 1, block(&[number(78, 131072.)])),
+        set(1, 1, block(&[state(46, &[number(50, 70000.)])])),
+        set(2, 4, owner(px(1, 20.), true, 100.)),
+        set(4, 5, block(&[number(49, -1.)])),
+        super::super::at(
+            upload(&[
+                node(1, 1, block(&[]), &[2]),
+                node(2, 4, a.clone(), &[4]),
+                node(4, 4, block(&[]), &[]),
+            ]),
+            1,
+        ),
+    ] {
+        assert!(p.apply(&bad, 1.).is_err());
+        assert!(d.patch(&bad).is_err());
+        assert_eq!(d.encode(), saved);
+    }
+    assert_eq!(
+        pin.rasterize().unwrap(),
+        verify(&mut t, at, 1., w, "S", false).rasterize().unwrap()
+    );
+}
+
+#[test]
+fn a_refused_layout_cannot_retarget_an_installed_text_run() {
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let a = natural("S", 1.);
+    let b = natural("Something", 1.);
+    p.apply(&label(owner(vec![1, 1], true, 1000.), text("S"), false), 1.)
+        .unwrap()
+        .install_at(&mut t, at(0));
+    verify(&mut t, at(0), 1., a, "S", false)
+        .width_frame
+        .observe(at(0));
+    p.apply(&set(4, 5, text("Something")), 1.)
+        .unwrap()
+        .install_at(&mut t, at(100));
+    verify(&mut t, at(100), 1., a, "Something", false)
+        .width_frame
+        .observe(at(100));
+    let pin = verify(&mut t, at(350), 1., a + 0.25 * (b - a), "Something", false);
+    pin.width_frame.observe(at(350));
+    let saved = pin.rasterize().unwrap();
+    p.apply(&set(4, 5, text("Something else")), 1.)
+        .unwrap()
+        .install_at(&mut t, at(400));
+    t.sample_motion(at(400));
+    assert!(t.layout(600., 60., 131072.).is_err());
+    p.apply(&set(4, 5, text("Something")), 1.)
+        .unwrap()
+        .install_at(&mut t, at(600));
+    verify(&mut t, at(600), 1., (a + b) / 2., "Something", false)
+        .width_frame
+        .observe(at(600));
+    verify(&mut t, at(1100), 1., b, "Something", false)
+        .width_frame
+        .observe(at(1100));
+    assert!(!t.motion_active());
+    assert_eq!(pin.rasterize().unwrap(), saved);
+}
+#[test]
+fn installed_content_hits_cross_the_stationary_pointer_in_the_pinned_time_window() {
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let a = block(&[
+        vec![1, 1],
+        vec![2, 0],
+        number(16, 20.),
+        state(46, &[color([0, 0, 255])]),
+        vec![40, 1],
+        sidebar::policy("width", 1000., "linear"),
+    ]);
+    p.apply(&label(a, text("S"), false), 1.)
+        .unwrap()
+        .install_at(&mut t, start);
+    let target = |t: &mut Tree, ms| {
+        let at = at(ms);
+        t.sample_motion(at);
+        t.refresh(600., 60., 1.).unwrap();
+        let s = t.seal().unwrap();
+        s.width_frame.observe(at);
+        s.hits.target_at(s.viewport, 50., 20.).unwrap().1
+    };
+    assert_eq!(target(&mut t, 0), 3);
+    p.apply(&set(4, 5, text("Something")), 1.)
+        .unwrap()
+        .install_at(&mut t, start);
+    assert_eq!(target(&mut t, 0), 3);
+    let first = (0..=1200)
+        .step_by(50)
+        .find(|&ms| target(&mut t, ms) == 2)
+        .unwrap();
+    assert!((200..=900).contains(&first));
+}
+
+#[test]
+fn two_labels_follow_child_replacement_on_independent_clocks_in_one_row() {
+    use super::super::attribute_table::{record, table};
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let defs = [
+        (1, block(&[px(1, 600.), px(2, 30.)])),
+        (4, owner(vec![1, 1], true, 1000.)),
+        (4, owner(vec![1, 1], true, 2000.)),
+        (5, text("S")),
+        (4, block(&[vec![1, 0], vec![2, 0], vec![40, 1]])),
+    ];
+    let doc = table(
+        0,
+        1,
+        &defs,
+        &[
+            record(1, 0, 1, &[2, 3, 7]),
+            record(2, 1, 4, &[4]),
+            record(3, 2, 4, &[5]),
+            record(4, 3, 5, &[]),
+            record(5, 3, 5, &[]),
+            record(7, 4, 4, &[]),
+        ],
+    );
+    p.apply(&doc, 1.).unwrap().install_at(&mut t, start);
+    let pulse = |t: &mut Tree, ms| {
+        let at = at(ms);
+        t.sample_motion(at);
+        t.refresh(600., 60., 1.).unwrap();
+        let s = t.seal().unwrap();
+        s.width_frame.observe(at);
+        s
+    };
+    let pin = pulse(&mut t, 0);
+    let saved = pin.rasterize().unwrap();
+    assert!(!t.motion_active());
+    // Replace the first leaf without editing its owner's attrs. Share the new
+    // word across the two leaves; the siblings still have different clocks.
+    let change = table(
+        2,
+        2,
+        &[(4, defs[1].1.clone()), (5, text("Something"))],
+        &[record(2, 0, 4, &[6]), record(6, 1, 5, &[])],
+    );
+    p.apply(&change, 1.).unwrap().install_at(&mut t, at(100));
+    p.apply(
+        &table(5, 5, &[(5, text("Something"))], &[record(5, 0, 5, &[])]),
+        1.,
+    )
+    .unwrap()
+    .install_at(&mut t, at(100));
+    let a = natural("S", 1.);
+    let b = natural("Something", 1.);
+    for dt in [0, 500, 1000, 1500, 2000] {
+        let s = pulse(&mut t, dt + 100);
+        let widths = [1000., 2000.].map(|d| a + (b - a) * (dt as f32 / d).min(1.));
+        for (id, w) in [2, 3].into_iter().zip(widths) {
+            assert_eq!(t.layers.frames[t.elements.ids[&id]].width, w);
+        }
+        let x = widths[0] + widths[1];
+        assert_eq!(t.layers.frames[t.elements.ids[&7]].x, x);
+        assert_eq!(
+            s.hits
+                .target_at(s.viewport, x + 2., 2.)
+                .map(|(_, id, x, _)| (id, x)),
+            Some((7, 2.))
+        );
+    }
+    assert!(!t.motion_active());
+    assert_eq!(pin.rasterize().unwrap(), saved);
+}

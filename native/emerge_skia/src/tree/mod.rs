@@ -343,6 +343,7 @@ enum MotionEffect {
     Alpha,
     Material,
     ChangeWidth,
+    ContentWidth,
 }
 #[derive(Clone, Debug, Default)]
 struct Attrs {
@@ -726,8 +727,13 @@ impl Tree {
         self.ensure_recording_aperture(height, scale)?;
         self.layers
             .invalidate_changes(&mut self.elements, self.root, &mut self.output);
-        self.layers
-            .recompute(&self.elements, self.root, width, height, &mut self.output);
+        self.layers.recompute(
+            &mut self.elements,
+            self.root,
+            width,
+            height,
+            &mut self.output,
+        );
         self.layers.bounds.context_dirty = false;
         Ok(())
     }

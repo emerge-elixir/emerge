@@ -866,7 +866,7 @@ impl Layers {
     }
     pub fn recompute(
         &mut self,
-        e: &Elements,
+        e: &mut Elements,
         root: Option<Key>,
         w: f32,
         h: f32,
@@ -948,7 +948,7 @@ impl Layers {
         }
         self.rank = 0;
     }
-    pub(super) fn drain(&mut self, e: &Elements, pass: Pass, out: &mut paint::Output) {
+    pub(super) fn drain(&mut self, e: &mut Elements, pass: Pass, out: &mut paint::Output) {
         #[cfg(test)]
         assert!(
             self.jobs[..pass as usize].iter().all(WorkSet::is_empty),
@@ -1354,9 +1354,11 @@ impl Layers {
         }
         value
     }
-    fn measure(&mut self, e: &Elements, k: Key) {
+    fn measure(&mut self, e: &mut Elements, k: Key) {
         let c = self.context[k].inputs;
-        let b = e.attrs[k].sizing.without_weights();
+        let attrs = &e.attrs[k];
+        let label = attrs.motion_effect == MotionEffect::ContentWidth;
+        let b = attrs.sizing.without_weights();
         let shape = e.slots[k].shape;
         let cross = (shape.passes_cross_height()
             && self.context[k].inline_host.is_none()
@@ -1395,7 +1397,15 @@ impl Layers {
         if shape == Shape::Column {
             self.measure_column_slots(e, k);
         }
-        let m = self.intrinsic_box(e, k, b, c.scale);
+        let mut m = self.intrinsic_box(e, k, b, c.scale);
+        // A text label's authored natural demand never consumes its own width
+        // offer. Apply the displayed sample after the ordinary content measure,
+        // before any parent can read the charge. Detached layout has no clock.
+        if label && let Some(v) = &e.attrs.version {
+            let block = &v.get(k).unwrap().block;
+            m.w = e.attrs.motion.measured_width(k, block, m.w, c.scale);
+            m.min_w = m.w;
+        }
         // Keep the site-independent demand in the memo, including on a closed move.
         if shape == Shape::WrappedColumn
             && (shape.measures_packed_width(b.width) || e.slots[k].stats.children.height_reader)

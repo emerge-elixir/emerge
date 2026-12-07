@@ -673,6 +673,10 @@ fn renderer_assets_nif(
     job
 }
 #[rustler::nif]
+fn content_label_change_nif() -> bool {
+    true
+}
+#[rustler::nif]
 fn pixel_width_change_nif() -> bool {
     true
 }

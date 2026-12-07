@@ -19,6 +19,7 @@ impl std::ops::Deref for Handle {
             at: [0; 3],
             padding_at: 0,
             mask: 0,
+            wide_metrics: false,
             pose: false,
             art: false,
             fonts: text::StyleFonts {
@@ -87,6 +88,7 @@ pub(in crate::tree) struct States {
     pub(super) padding_at: u32,
     pub(in crate::tree) pose: bool,
     mask: u8,
+    pub(in crate::tree) wide_metrics: bool,
     pub(in crate::tree) art: bool,
     pub(in crate::tree) fonts: text::StyleFonts,
     pub(in crate::tree) material: bool,
@@ -139,6 +141,22 @@ impl States {
             self.mask |= 1 << i;
         }
         Ok(())
+    }
+    pub(super) fn only_solid_backgrounds(self, raw: &[u8]) -> Result<bool> {
+        for at in self.at.into_iter().filter(|&at| at != 0) {
+            let mut r = Reader(Reader(&raw[at as usize..]).block()?);
+            match r.count()? {
+                0 => (),
+                1 if r.byte()? == 12 && r.byte()? == 0 && r.0.first() != Some(&3) => {
+                    r.color()?;
+                }
+                _ => return Ok(false),
+            }
+            if !r.0.is_empty() {
+                return Err("trailing interaction style bytes".into());
+            }
+        }
+        Ok(true)
     }
     pub(in crate::tree) fn variants(
         self,

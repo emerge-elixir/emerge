@@ -47,8 +47,17 @@ or regular animation. Declare it from mount: the first frame uses `w` immediatel
 and subsequent changes reflow siblings from the last displayed width. Changing
 the duration or curve alone does not restart the transition. To add the policy
 to an existing plain pixel width, first attach it at that same value; changing
-the width in the same patch as attaching it is not supported. Width changes
-do not yet interpolate `fill()` or `content()`.
+the width in the same patch as attaching it is not supported.
+
+For an expanding label, declare `Animation.change([width(content())], 500, :linear)`
+from mount on an unpadded `el` containing one unpadded, single-line Text, at
+the root or as an ordinary child of a `row`. Edit the text normally: its ink
+changes immediately, while the wrapper and its siblings move from the last
+displayed width to the new text measurement. Solid background colors in the
+wrapper's interaction styles are supported. Use natural or literal pixel width
+on the Text, without layout rotation, scale or its own interaction overrides,
+and nonnegative letter/word spacing on the label path. This does not support switching
+between pixels and content, fill weights, or animating general container sizes.
 
 Other animation declarations are still unsupported: in
 `:warn_and_skip` they are left off their owner; other attributes and callbacks

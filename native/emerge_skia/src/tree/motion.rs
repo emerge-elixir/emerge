@@ -49,6 +49,7 @@ impl Sample {
     }
     pub fn apply(self, a: &mut Attrs, raw: &[u8], cached: Option<Spec>) -> bool {
         match self {
+            Self::Value(_) if a.motion_effect == MotionEffect::ContentWidth => false,
             Self::Value(v) if a.changes_width() => {
                 let changed = a.sizing.width != Length::Px(v);
                 a.sizing.width = Length::Px(v);
@@ -103,7 +104,8 @@ impl Property {
 }
 impl Track {
     fn remember(&self, change: &mut changes::Change) {
-        if change.cold
+        if self.source.attrs.motion_effect == MotionEffect::ContentWidth
+            || change.cold
             || change.pose_before.is_some()
             || change
                 .before
@@ -185,7 +187,10 @@ impl Motion {
         if self.tracks.is_empty() {
             None
         } else {
-            self.tracks.get(&k).map(|t| &t.pose)
+            self.tracks
+                .get(&k)
+                .filter(|t| t.source.attrs.motion_effect != MotionEffect::ContentWidth)
+                .map(|t| &t.pose)
         }
     }
     fn unlist(&mut self, slot: usize) {
@@ -297,6 +302,13 @@ impl Tree {
             let (v, done) = t.value(at);
             t.terminal = done;
             if t.current != v {
+                if t.source.attrs.motion_effect == MotionEffect::ContentWidth {
+                    t.current = v;
+                    e.touch(k);
+                    self.layers.enqueue(layers::Pass::Measure, k, e);
+                    changed = true;
+                    continue;
+                }
                 let dirty = v.apply(&mut t.pose, &t.source.raw, t.property.spec());
                 if dirty {
                     t.remember(&mut e.slots[k].change);

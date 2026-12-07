@@ -333,6 +333,31 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     refute Map.has_key?(assigned.attrs, :animate_change)
   end
 
+  test "unqualified text width policies keep the plain declaration but not a partial clock" do
+    permissive = start(config(:warn_and_skip))
+    strict = start(config(:reject))
+    change = Animation.change([width(content())], 100, :linear)
+
+    for {wrap, card} <- [
+          {&column([], [&1]), el([change], text("S"))},
+          {&row([Font.letter_spacing(-1)], [&1]), el([change], text("S"))},
+          {&row([], [&1]), el([change, Border.width(1)], text("S"))},
+          {&row([], [&1]), el([change, Interactive.mouse_over([Font.size(33)])], text("S"))},
+          {&row([], [&1]), el([change], el([], text("S")))}
+        ] do
+      tree = wrap.(card)
+
+      assert_raise RuntimeError, ~r/renderer_upload failed:/, fn ->
+        EmergeSkia.upload_tree(strict, tree)
+      end
+
+      assert %{children: [%{attrs: %{width: :content} = attrs}]} =
+               EmergeSkia.Compatibility.project(permissive, tree)
+
+      refute Map.has_key?(attrs, :animate_change)
+    end
+  end
+
   test "both policies render a registered font; a missing or invalid file still fails" do
     font = fn path -> [[family: "custom", source: path, weight: 400]] end
     cfg = config(:warn_and_skip, font.("test_assets/Lobster-Regular.ttf"))

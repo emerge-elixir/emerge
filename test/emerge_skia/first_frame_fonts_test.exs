@@ -145,6 +145,58 @@ defmodule EmergeSkia.FirstFrameFontsTest do
     )
   end
 
+  test "late font registration animates the width of an idle content label" do
+    renderer = start([])
+
+    view =
+      row([width(fill()), height(fill()), Font.family(@family), Font.size(24)], [
+        el(
+          [
+            Animation.change([width(content())], 400, :linear),
+            height(fill()),
+            Background.color(:red)
+          ],
+          text("iiiiiiii")
+        ),
+        el([width(fill()), height(fill()), Background.color(:blue)], none())
+      ])
+
+    {_state, _} = EmergeSkia.upload_tree(renderer, view)
+    a = pixels()
+    b = export(view, @fonts)
+
+    width = fn pixels ->
+      for <<255, 0, 0, 255 <- binary_part(pixels, 0, @width * 4)>>, reduce: 0 do
+        n -> n + 1
+      end
+    end
+
+    {from, to} = {width.(a), width.(b)}
+    assert abs(from - to) > 2
+
+    assert :ok =
+             EmergeSkia.load_font_file(
+               renderer,
+               @family,
+               400,
+               false,
+               Application.app_dir(:emerge, "priv/test_assets/Lobster-Regular.ttf")
+             )
+
+    until = System.monotonic_time(:millisecond) + 2500
+
+    Enum.reduce_while(Stream.repeatedly(&pixels/0), false, fn frame, seen ->
+      assert System.monotonic_time(:millisecond) < until
+
+      if frame == b do
+        assert seen, "new face appeared, but the label jumped straight to its destination width"
+        {:halt, true}
+      else
+        {:cont, seen or width.(frame) in (Kernel.min(from, to) + 1)..(Kernel.max(from, to) - 1)}
+      end
+    end)
+  end
+
   defp export(view, fonts) do
     EmergeSkia.TreeRenderer.render_to_pixels(
       view,

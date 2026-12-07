@@ -2798,43 +2798,57 @@ fn presenting_several_warm_width_changes_through_seal_needs_no_heap() {
     use super::motion::sidebar::policy;
     use std::time::{Duration, Instant};
     heap_test(|c| {
-        let attrs = |w| {
-            block(&[
-                px(1, w),
-                px(2, 20.),
-                color([255, 0, 0]),
-                policy("width", 100., "linear"),
-            ])
-        };
-        let start = Instant::now();
-        let doc = |w| {
-            upload(&[
-                node(1, 1, block(&[px(1, 300.), px(2, 20.)]), &[2, 3]),
-                node(2, 4, attrs(w), &[]),
-                node(3, 4, attrs(w), &[]),
-            ])
-        };
-        let mut t = Tree::for_session(0);
-        let mut p = Publisher::new(0);
-        p.apply(&doc(20.), 1.).unwrap().install_at(&mut t, start);
-        let pulse = |t: &mut Tree, ms| {
-            let at = start + Duration::from_millis(ms);
-            t.sample_motion(at);
-            t.refresh(300., 20., 1.).unwrap();
-            let s = t.seal().unwrap();
-            s.width_frame.observe(at);
-            s
-        };
-        let pin = pulse(&mut t, 0);
-        p.apply(&at(doc(80.), 1), 1.)
-            .unwrap()
-            .install_at(&mut t, start);
-        drop(pulse(&mut t, 0));
-        drop(pulse(&mut t, 10));
-        for ms in [20, 30, 40, 50] {
-            let s = c.zero("sample, seal and observe two changes", || pulse(&mut t, ms));
-            drop(s);
+        for label in [false, true] {
+            let attrs = |w| {
+                block(&[
+                    if label { vec![1, 1] } else { px(1, w) },
+                    px(2, 20.),
+                    color([255, 0, 0]),
+                    policy("width", 100., "linear"),
+                ])
+            };
+            let start = Instant::now();
+            let doc = |w| {
+                let words = if w == 20. {
+                    ["L", "P"]
+                } else {
+                    ["Live ", "Preview"]
+                };
+                let mut rows = vec![
+                    node(1, 1, block(&[px(1, 300.), px(2, 20.)]), &[2, 3]),
+                    node(2, 4, attrs(w), if label { &[4] } else { &[] }),
+                    node(3, 4, attrs(w), if label { &[5] } else { &[] }),
+                ];
+                if label {
+                    rows.extend([
+                        node(4, 5, text(words[0]), &[]),
+                        node(5, 5, text(words[1]), &[]),
+                    ]);
+                }
+                upload(&rows)
+            };
+            let mut t = Tree::for_session(0);
+            let mut p = Publisher::new(0);
+            p.apply(&doc(20.), 1.).unwrap().install_at(&mut t, start);
+            let pulse = |t: &mut Tree, ms| {
+                let at = start + Duration::from_millis(ms);
+                t.sample_motion(at);
+                t.refresh(300., 20., 1.).unwrap();
+                let s = t.seal().unwrap();
+                s.width_frame.observe(at);
+                s
+            };
+            let pin = pulse(&mut t, 0);
+            p.apply(&at(doc(80.), 1), 1.)
+                .unwrap()
+                .install_at(&mut t, start);
+            drop(pulse(&mut t, 0));
+            drop(pulse(&mut t, 10));
+            for ms in [20, 30, 40, 50] {
+                let s = c.zero("sample, seal and observe two changes", || pulse(&mut t, ms));
+                drop(s);
+            }
+            drop(pin);
         }
-        drop(pin);
     })
 }

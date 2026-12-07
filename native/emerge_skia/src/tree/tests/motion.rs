@@ -1,6 +1,7 @@
 use super::*;
 use crate::tree::motion::Property;
 use std::time::{Duration, Instant};
+mod labels;
 pub(super) mod materials;
 mod pixels;
 pub(super) mod sidebar;

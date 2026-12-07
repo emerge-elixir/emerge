@@ -414,6 +414,11 @@ impl Layers {
         let next = &e.attrs[k];
         let depth = e.depth(k);
         let shape = e.slots[k].shape;
+        if old.motion_effect != next.motion_effect
+            && [old.motion_effect, next.motion_effect].contains(&MotionEffect::ContentWidth)
+        {
+            self.enqueue(Pass::Measure, k, e);
+        }
         self.navigation_changed |= old.actions.has(interaction::Actions::MOUSE_LEAVE)
             != next.actions.has(interaction::Actions::MOUSE_LEAVE)
             || old.actions.has(interaction::Actions::HOVER_PATH)

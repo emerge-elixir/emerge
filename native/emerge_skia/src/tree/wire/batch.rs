@@ -339,6 +339,11 @@ impl Batch {
             {
                 let before = e.attrs.authored(k);
                 let next = &self.definitions[i].attrs;
+                if before.changes_width() && before.motion_effect != next.motion_effect {
+                    return Err(
+                        "switching between pixel and content width changes is unsupported".into(),
+                    );
+                }
                 if !before.changes_width()
                     && (before.animation_at != 0
                         || before.sizing.width != next.sizing.width

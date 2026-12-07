@@ -97,11 +97,40 @@ impl Batch {
             Err("multiline text is not in the first slice".into())
         }
     }
+    fn check_label(&self, e: &Elements, id: u64) -> Result<()> {
+        let (_, owner) = self.declaration(e, id);
+        if owner.motion_effect != MotionEffect::ContentWidth {
+            return Ok(());
+        }
+        let in_row = self
+            .site_parent(e, id)
+            .is_some_and(|p| self.declaration(e, p).0 == Shape::Row);
+        let text = self.layout_children(e, id).next().is_some_and(|child| {
+            let (shape, a) = self.declaration(e, child);
+            shape == Shape::Text
+                && !a.multiline
+                && !a.states.any()
+                && a.rotation == Rotation::default()
+                && !a.wide_label_metrics()
+                && a.layout_scale.is_none()
+                && (a.declared_axes[0] == DeclaredAxis::Content
+                    || (a.declared_axes[0] == DeclaredAxis::Pixel
+                        && matches!(a.sizing.width,Length::Px(x) if x<=CHANGE_WIDTH_LIMIT)))
+                && a.sizing.padding == [0.; 4]
+        });
+        if !(in_row || self.root == Some(id)) || !text || owner.sizing.padding != [0.; 4] {
+            return Err("content width change requires an unpadded El with one unpadded single-line Text in a Row or at the root".into());
+        }
+        Ok(())
+    }
     pub(super) fn check_layout_sites(&self, e: &Elements, outside: Option<Key>) -> Result<()> {
         // Most edited rails are covered by the slider order below. An attrs-only
         // patch may instead target a rail directly, outside its parent's record.
         if let Some(p) = outside.filter(|&p| e.slots[p].shape == Shape::Slider) {
             self.check_slider_slots(e, e.slots[p].id)?;
+        }
+        if let Some(p) = outside.filter(|&p| e.slots[p].shape == Shape::El) {
+            self.check_label(e, e.slots[p].id)?;
         }
         // An inline El owns its panel(s); its ordinary Text only supplies
         // fragments. Check that source even on a closed move into prose.
@@ -133,6 +162,7 @@ impl Batch {
                 self.check_text_site(e, s.id)?;
             }
             if s.shape == Shape::El {
+                self.check_label(e, s.id)?;
                 if self.declaration(e, s.id).1.scroll.port() && self.inline_text(e, s.id) {
                     return Err(
                         "scrollbars require a block container, not a paragraph continuation".into(),

@@ -319,7 +319,10 @@ pub(super) fn change_width_timing(data: &[u8]) -> Result<(std::time::Duration, r
 }
 impl Attrs {
     pub(super) fn changes_width(&self) -> bool {
-        self.motion_effect == MotionEffect::ChangeWidth
+        matches!(
+            self.motion_effect,
+            MotionEffect::ChangeWidth | MotionEffect::ContentWidth
+        )
     }
 }
 pub(super) mod states;
@@ -345,7 +348,8 @@ fn decode_funded(
             tag @ (1 | 2) => {
                 let i = usize::from(tag - 1);
                 pixel_axes[i] = r.0.first() == Some(&2);
-                let axis = (shape == Shape::Image || (shape == Shape::El && i == 0))
+                let axis = (shape == Shape::Image
+                    || (matches!(shape, Shape::El | Shape::Text) && i == 0))
                     .then_some(&mut a.declared_axes[i]);
                 let (len, largest, floor) = r.length(raw, axis)?;
                 largest_px[i] = largest;
@@ -496,13 +500,24 @@ fn decode_funded(
         return Err("on_drag conflicts with activation or swipe".into());
     }
     if a.changes_width() {
-        if shape != Shape::El || !pixel_axes[0] || states.any() || a.scroll.port() || layout_angle {
-            return Err("width change requires a literal pixel width on a non-scrollport El without layout rotation or interaction overrides".into());
+        let content =
+            a.sizing.width == Length::Content && a.declared_axes[0] == DeclaredAxis::Content;
+        if shape != Shape::El
+            || !(pixel_axes[0] || content)
+            || (states.any() && !(content && states.only_solid_backgrounds(raw)?))
+            || a.scroll.port()
+            || layout_angle
+        {
+            return Err("unsupported width change: expected a pixel-width El or a content-width label, without scrolling, layout rotation or unqualified interaction styles".into());
         }
-        if largest_px[0] > CHANGE_WIDTH_LIMIT {
-            return Err("pixel-width change exceeds source envelope".into());
+        if content {
+            a.motion_effect = MotionEffect::ContentWidth;
+        } else {
+            if largest_px[0] > CHANGE_WIDTH_LIMIT {
+                return Err("pixel-width change exceeds source envelope".into());
+            }
+            largest_px[0] = CHANGE_WIDTH_LIMIT;
         }
-        largest_px[0] = CHANGE_WIDTH_LIMIT;
     }
     if let Some((spec, reach)) = regular {
         let owner_ok = match spec.material {
@@ -582,6 +597,7 @@ fn decode_funded(
         let source = a.clone();
         for v in states.variants(&source, raw, shape, layout_angle, catalog) {
             let (v, fonts) = v?;
+            states.wide_metrics |= v.wide_label_metrics();
             states.fonts.merge(fonts);
             states.art |= v.image_src != source.image_src;
             states.bytes = states.bytes.max(v.material_bytes() as u32);

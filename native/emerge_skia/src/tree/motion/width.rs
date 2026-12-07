@@ -38,7 +38,16 @@ impl Motion {
         change: &mut changes::Change,
         at: Instant,
     ) {
-        let Length::Px(to) = source.attrs.sizing.width else {
+        let content = source.attrs.motion_effect == MotionEffect::ContentWidth;
+        // A new content owner enrolls when ordinary measure has its destination.
+        let to = if content {
+            let Some(run) = self.tracks.get(&k).and_then(|t| t.property.width()) else {
+                return;
+            };
+            run.to
+        } else if let Length::Px(px) = source.attrs.sizing.width {
+            px
+        } else {
             unreachable!()
         };
         if let Some(t) = self.tracks.get_mut(&k) {
@@ -54,6 +63,30 @@ impl Motion {
                 return;
             }
         }
+        self.start_width(k, source, to, at);
+    }
+    pub(in crate::tree) fn measured_width(
+        &mut self,
+        k: Key,
+        source: &Arc<declaration::Block>,
+        target: f32,
+        scale: f32,
+    ) -> f32 {
+        let to = f64::from(target) / f64::from(scale);
+        if let Some(t) = self.tracks.get(&k)
+            && t.property.width().is_some_and(|r| r.to == to)
+        {
+            return scale::pixels(t.current.value().unwrap(), scale);
+        }
+        scale::pixels(self.start_width(k, source, to, Instant::now()), scale)
+    }
+    fn start_width(
+        &mut self,
+        k: Key,
+        source: &Arc<declaration::Block>,
+        to: f64,
+        at: Instant,
+    ) -> f64 {
         let shown = self
             .tracks
             .get(&k)
@@ -77,7 +110,7 @@ impl Motion {
         });
         self.remove(k);
         let mut pose = source.attrs.clone();
-        pose.sizing.width = Length::Px(from);
+        Sample::Value(from).apply(&mut pose, &source.raw, None);
         self.insert(
             k,
             Track {
@@ -95,6 +128,7 @@ impl Motion {
             },
             true,
         );
+        from
     }
     pub(in crate::tree) fn width_frame(&mut self) -> Option<Frame> {
         if self.widths.slots.is_empty() {

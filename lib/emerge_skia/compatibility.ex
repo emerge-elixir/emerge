@@ -55,11 +55,13 @@ defmodule EmergeSkia.Compatibility do
             warnings: 0,
             regular_scope: regular_scope(),
             pixel_change?: Native.pixel_width_change?(),
+            label?: Native.content_label_change?(),
             legacy_fonts?: not Native.registered_fonts?(),
             legacy_spacing?: not Native.font_spacing?()
           },
           0,
-          false
+          false,
+          :root
         )
 
       warn(r, ctx.warnings)
@@ -99,7 +101,7 @@ defmodule EmergeSkia.Compatibility do
   defp description(:video), do: "skipping unsupported video/2 subtree"
   defp description(key), do: "skipping unsupported #{Keyword.fetch!(@attributes, key)} attribute"
 
-  defp visit(%Element{} = e, ctx, depth, hidden?) do
+  defp visit(%Element{} = e, ctx, depth, hidden?, site) do
     if depth > 512 or ctx.count >= 1_000_000,
       do: raise(ArgumentError, "tree exceeds depth or node limit")
 
@@ -109,7 +111,8 @@ defmodule EmergeSkia.Compatibility do
     tag = Patch.kind_tag!(e.type)
     ctx = claim(%{ctx | count: ctx.count + 1}, e.key)
     check_shape!(e.type, e.children)
-    {attrs, mask} = attributes(e, ctx)
+    wide? = site == :wide_metrics or (ctx.label? and not label_metrics?(e.attrs))
+    {attrs, mask} = attributes(e, ctx, if(wide?, do: :wide_metrics, else: site))
 
     {hidden?, warnings} =
       cond do
@@ -121,8 +124,13 @@ defmodule EmergeSkia.Compatibility do
     ctx = %{ctx | warnings: warnings}
     if hidden?, do: validate_hidden!(e, tag, attrs)
     group = if e.type == :slider, do: :slot, else: :child
-    {children, ctx} = edges(e.children, ctx, depth, hidden?, group)
-    {nearby, ctx} = edges(e.nearby, ctx, depth, hidden?, :nearby)
+
+    {children, ctx} =
+      edges(e.children, ctx, depth, hidden?, group, if(wide?, do: :wide_metrics, else: e.type))
+
+    {nearby, ctx} =
+      edges(e.nearby, ctx, depth, hidden?, :nearby, if(wide?, do: :wide_metrics, else: :nearby))
+
     {if(!hidden?, do: %{e | attrs: attrs, children: children, nearby: nearby}), ctx}
   end
 
@@ -135,9 +143,9 @@ defmodule EmergeSkia.Compatibility do
     %{ctx | seen: MapSet.put(ctx.seen, key)}
   end
 
-  defp edges([], ctx, _, _, _), do: {[], ctx}
+  defp edges([], ctx, _, _, _, _), do: {[], ctx}
 
-  defp edges(items, ctx, depth, hidden?, group) do
+  defp edges(items, ctx, depth, hidden?, group, site) do
     {rev, ctx, _, _} =
       Enum.reduce(items, {[], ctx, nil, 0}, fn item, {acc, ctx, mode, n} ->
         if n >= 65_535, do: raise(ArgumentError, "too many children or nearby mounts")
@@ -147,7 +155,7 @@ defmodule EmergeSkia.Compatibility do
         if mode != nil and mode != keyed,
           do: raise(ArgumentError, "mixed keyed and unkeyed #{group} siblings")
 
-        {child, ctx} = visit(e, ctx, depth + 1, hidden?)
+        {child, ctx} = visit(e, ctx, depth + 1, hidden?, site)
 
         acc =
           cond do
@@ -191,12 +199,76 @@ defmodule EmergeSkia.Compatibility do
   defp check_shape!(:el, [_, _ | _]), do: raise(ArgumentError, "El supports at most one child")
   defp check_shape!(_, children) when is_list(children), do: :ok
 
-  defp attributes(%{attrs: attrs, type: kind}, %{
-         regular_scope: scope,
-         pixel_change?: pixel_change?,
-         legacy_fonts?: legacy_fonts?,
-         legacy_spacing?: legacy_spacing?
-       }) do
+  defp label?(%{attrs: owner, children: [%{type: :text, attrs: text}]}, site)
+       when site in [:row, :root] do
+    owner[:width] == :content and unpadded?(owner) and unpadded?(text) and label_metrics?(text) and
+      not Map.has_key?(text, :layout_scale) and not Map.has_key?(text, :layout_rotate) and
+      not String.contains?(text[:content] || "", ["\n", "\r"]) and
+      (text[:width] in [nil, :content] or
+         match?({:px, x} when x <= @max_change_width, text[:width])) and no_overrides?(text) and
+      label_styles?(owner)
+  end
+
+  defp label?(_, _), do: false
+
+  defp unpadded?(attrs), do: zero_edges?(attrs[:padding]) and zero_edges?(attrs[:border_width])
+  defp zero_edges?(nil), do: true
+  defp zero_edges?(n) when is_number(n), do: n == 0
+
+  defp zero_edges?(values) when is_tuple(values),
+    do: values |> Tuple.to_list() |> Enum.all?(&(&1 == 0))
+
+  defp zero_edges?(values) when is_map(values), do: Enum.all?(values, fn {_, n} -> n == 0 end)
+  defp zero_edges?(_), do: false
+
+  defp label_metrics?(attrs)
+       when not is_map_key(attrs, :font_size) and not is_map_key(attrs, :font_letter_spacing) and
+              not is_map_key(attrs, :font_word_spacing) and not is_map_key(attrs, :mouse_over) and
+              not is_map_key(attrs, :mouse_down) and not is_map_key(attrs, :focused),
+       do: true
+
+  defp label_metrics?(attrs) do
+    narrow_metrics?(attrs) and
+      Enum.all?(@states, fn key ->
+        case attrs do
+          %{^key => style} when is_map(style) -> narrow_metrics?(style)
+          _ -> true
+        end
+      end)
+  end
+
+  defp narrow_metrics?(attrs) do
+    Enum.all?([:font_size, :font_letter_spacing, :font_word_spacing], fn k ->
+      case attrs do
+        %{^k => n} -> is_number(n) and n >= 0 and n <= 65536
+        %{} -> true
+      end
+    end)
+  end
+
+  defp label_styles?(attrs) do
+    Enum.all?(@states, fn key ->
+      case Map.get(attrs, key, %{}) do
+        %{background: color} = style when map_size(style) == 1 ->
+          is_atom(color) or match?({kind, _} when kind in [:color_rgb, :color_rgba], color)
+
+        style ->
+          style == %{}
+      end
+    end)
+  end
+
+  defp attributes(
+         %{attrs: attrs, type: kind} = element,
+         %{
+           regular_scope: scope,
+           pixel_change?: pixel_change?,
+           label?: label?,
+           legacy_fonts?: legacy_fonts?,
+           legacy_spacing?: legacy_spacing?
+         },
+         site
+       ) do
     {kept, mask} =
       Enum.reduce(attrs, {attrs, 0}, fn
         {:animate_change, val}, {kept, mask} when pixel_change? ->
@@ -204,9 +276,11 @@ defmodule EmergeSkia.Compatibility do
 
           qualified? =
             kind == :el and map_size(fields) == 1 and is_map_key(fields, :width) and
-              match?({:px, x} when x <= @max_change_width, attrs[:width]) and
+              ((match?({:px, x} when x <= @max_change_width, attrs[:width]) and
+                  no_overrides?(attrs)) or
+                 (label? and label?(element, site))) and
               not Map.has_key?(attrs, :animate) and not Map.has_key?(attrs, :layout_rotate) and
-              attrs[:scrollbar_x] != true and attrs[:scrollbar_y] != true and no_overrides?(attrs)
+              attrs[:scrollbar_x] != true and attrs[:scrollbar_y] != true
 
           if qualified?,
             do: {kept, mask},
