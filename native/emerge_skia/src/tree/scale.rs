@@ -32,7 +32,8 @@ pub(super) struct Inputs {
 }
 impl Attrs {
     pub(super) fn wide_label_metrics(&self) -> bool {
-        self.states.wide_metrics
+        self.animation.0 & super::AnimationDecl::WIDE_GAP != 0
+            || self.states.wide_metrics
             || self
                 .font_size
                 .into_iter()

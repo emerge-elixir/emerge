@@ -9,7 +9,7 @@ const LAYOUT_TURN: u8 = 79;
 const PAINT_TURN: u8 = 33;
 const ZOOM: u8 = 34;
 const ALPHA: u8 = 35;
-const FIELDS: usize = 16;
+const FIELDS: usize = 18;
 // Internal scalar channels; these tags are never accepted from the wire.
 const PAD: u8 = 128;
 const GAP: u8 = 132;
@@ -18,6 +18,7 @@ fn index(tag: u8) -> Result<usize> {
         31..=35 => Ok((tag - 31) as usize),
         LAYOUT_TURN => Ok(5),
         1 | 2 => Ok(5 + tag as usize),
+        49 | 50 => Ok(16 + usize::from(tag - 49)),
         12 => Ok(14),
         17 => Ok(15),
         3 => Ok(8),
@@ -65,7 +66,9 @@ impl Curve {
 }
 #[derive(Default)]
 pub(super) struct Reach {
-    fields: u16,
+    fields: u32,
+    pub max_gap: f64,
+    pub wide_gap: bool,
     pub max_padding: f64,
     pub max_spacing: f64,
     max_offset: f64,
@@ -76,8 +79,13 @@ impl Reach {
     pub fn has(&self, tag: u8) -> bool {
         self.fields & (1 << index(tag).unwrap()) != 0
     }
-    pub fn box_only(&self) -> bool {
-        self.fields != 0 && self.fields & !((1 << 8) | (1 << 12)) == 0
+    pub fn only(&self, tags: &[u8]) -> bool {
+        self.fields != 0
+            && self.fields
+                & !tags
+                    .iter()
+                    .fold(0, |mask, &tag| mask | (1 << index(tag).unwrap()))
+                == 0
     }
     pub fn largest_offset(&self) -> f64 {
         self.max_offset
@@ -165,6 +173,10 @@ fn rows(r: &mut Reader, exit: bool) -> Result<Reach> {
             let value = k.signed()?;
             match tag {
                 31 | 32 => reach.max_offset = reach.max_offset.max(value.abs()),
+                49 | 50 => {
+                    reach.max_gap = reach.max_gap.max(value.abs());
+                    reach.wide_gap |= !(0. ..=scale::LABEL_METRIC_LIMIT).contains(&value);
+                }
                 ZOOM if !(value as f32).is_finite() => {
                     return Err("paint scale exceeds device range".into());
                 }
@@ -456,6 +468,11 @@ impl Spec {
                     a.sizing.spacing[i] = value;
                 }
                 31 | 32 => a.offset[(tag - 31) as usize] = value,
+                49 | 50 => {
+                    let gap = &mut a.font_spacing[usize::from(tag - 49)];
+                    changed |= *gap != Some(value);
+                    *gap = Some(value);
+                }
                 PAINT_TURN => a.pose.degrees = (value % 360.) as f32,
                 LAYOUT_TURN => (a.pose.degrees, a.rotation) = Rotation::degrees(value),
                 ZOOM => a.pose.zoom = value as f32,

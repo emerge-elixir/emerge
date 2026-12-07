@@ -692,7 +692,7 @@ fn exit_translations_nif() -> bool {
 }
 #[rustler::nif]
 fn animation_extensions_nif() -> u32 {
-    1 | 2 | 4 | 8 | 16 | 32 | 64 | 128
+    1 | 2 | 4 | 8 | 16 | 32 | 64 | 128 | 256
 }
 #[rustler::nif]
 fn enter_translations_nif() -> bool {

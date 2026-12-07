@@ -366,6 +366,7 @@ impl MotionEffect {
 struct AnimationDecl(u32);
 impl AnimationDecl {
     const EXIT: u32 = 1 << 31;
+    const WIDE_GAP: u32 = 1 << 29;
     const FOLLOW: u32 = 1 << 30;
     fn follows(self) -> bool {
         self.0 & Self::FOLLOW != 0
@@ -374,7 +375,7 @@ impl AnimationDecl {
         self.offset() != 0
     }
     fn offset(self) -> usize {
-        (self.0 & !(Self::EXIT | Self::FOLLOW)) as usize
+        (self.0 & !(Self::EXIT | Self::FOLLOW | Self::WIDE_GAP)) as usize
     }
     fn set_offset(&mut self, offset: usize) {
         const {

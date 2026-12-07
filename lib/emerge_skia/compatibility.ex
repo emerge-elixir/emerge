@@ -529,7 +529,8 @@ defmodule EmergeSkia.Compatibility do
 
   # Size and transform tracks may compose color-only interaction styles.
   defp extended_regular?(kind, attrs, %{keyframes: [first | _]} = spec, extensions) do
-    metrics = [:padding, :spacing, :spacing_xy]
+    gaps = if (extensions &&& 256) != 0, do: [:font_letter_spacing, :font_word_spacing], else: []
+    metrics = [:padding, :spacing, :spacing_xy] ++ gaps
     fields = Map.keys(first)
 
     cond do
@@ -544,10 +545,18 @@ defmodule EmergeSkia.Compatibility do
             true -> :pixels
           end
 
+        spec =
+          if Enum.any?(fields, &(&1 in gaps)),
+            do: %{spec | keyframes: Enum.map(spec.keyframes, &Map.drop(&1, gaps))},
+            else: spec
+
         plain = Map.drop(attrs, @states)
 
         regular?(:el, plain, spec, mode) or
           solid_policy?(spec, extensions, &regular?(:el, plain, &1, mode))
+
+      kind in [:text, :paragraph, :text_column] ->
+        fields -- gaps == []
 
       kind in [:row, :column, :wrapped_row, :wrapped_column] ->
         (extensions &&& 8) != 0 and fields -- metrics == []

@@ -601,7 +601,18 @@ fn decode_funded(
     if let Some((spec, reach)) = regular {
         let owner_ok = match spec.material {
             Some(regular::Material::Svg) => shape == Shape::Image && a.svg_expected,
-            None if reach.box_only() => matches!(
+            None if reach.only(&[49, 50]) => matches!(
+                shape,
+                Shape::Text
+                    | Shape::Paragraph
+                    | Shape::TextColumn
+                    | Shape::El
+                    | Shape::Row
+                    | Shape::Column
+                    | Shape::WrappedRow
+                    | Shape::WrappedColumn
+            ),
+            None if reach.only(&[3, 4, 49, 50]) => matches!(
                 shape,
                 Shape::El | Shape::Row | Shape::Column | Shape::WrappedRow | Shape::WrappedColumn
             ),
@@ -632,6 +643,10 @@ fn decode_funded(
                 }
             }
         }
+        if reach.wide_gap {
+            a.animation.0 |= AnimationDecl::WIDE_GAP;
+        }
+        largest_px[0] = largest_px[0].max(reach.max_gap * (4. * u16::MAX as f64));
         let size_track = reach.has(1) || reach.has(2);
         a.image_host_clip |= sampled_padding;
         largest_px[0] = largest_px[0]

@@ -453,3 +453,66 @@ fn regular_solid_background_and_inherited_text_ink_match_ordinary_edits() {
     assert!(mid.rasterize().unwrap() == target);
     assert!(target.chunks_exact(4).any(|p| p != &target[..4]));
 }
+
+#[test]
+fn signed_text_gaps_reflow_and_repaint_at_the_owning_scale() {
+    let at = Instant::now();
+    let gaps = |u: f64| vec![number(49, -1. + 5. * u), number(50, 8. * u)];
+    let spec = keyframes(&[block(&gaps(0.)), block(&gaps(1.))], 100., "linear", &[0]);
+    for direct in [true, false] {
+        for scale in [1., 2.] {
+            let doc = |fields: &[Bytes]| {
+                let attrs = |leaf| {
+                    let base = if leaf {
+                        vec![text("ab  cd 猫")[2..].to_vec()]
+                    } else {
+                        vec![vec![1, 1], px(2, 20.), color([120, 40, 0]), vec![40, 1]]
+                    };
+                    block(
+                        &base
+                            .into_iter()
+                            .chain(fields.iter().filter(|_| leaf == direct).cloned())
+                            .collect::<Vec<_>>(),
+                    )
+                };
+                upload(&[
+                    node(1, 1, block(&[px(1, 160.), px(2, 24.)]), &[2, 4]),
+                    node(2, 4, attrs(false), &[3]),
+                    node(3, 5, attrs(true), &[]),
+                    node(
+                        4,
+                        4,
+                        block(&[vec![1, 0], vec![2, 0], color([0, 40, 120]), vec![40, 1]]),
+                        &[],
+                    ),
+                ])
+            };
+            let mut t = Tree::for_session(0);
+            Publisher::new(0)
+                .apply(&doc(std::slice::from_ref(&spec)), scale)
+                .unwrap()
+                .install_at(&mut t, at);
+            let mut prev = 0.;
+            let pins = [0, 25, 50, 75, 100].map(|ms| {
+                let mut d = Tree::default();
+                d.upload_scaled(&doc(&gaps(ms as f64 / 100.)), scale)
+                    .unwrap();
+                t.sample_motion(at + Duration::from_millis(ms));
+                let w = 160. * scale;
+                let h = 24. * scale;
+                t.refresh(w, h, scale).unwrap();
+                d.refresh(w, h, scale).unwrap();
+                let next = t.layers.frames[t.elements.ids[&4]].x;
+                assert!(next > prev);
+                prev = next;
+                let s = t.seal().unwrap();
+                let expected = d.seal().unwrap();
+                assert_eq!(s.hits.target_at(s.viewport, next + 5., 3.).unwrap().1, 4);
+                (s, expected.rasterize().unwrap())
+            });
+            for (s, want) in pins {
+                assert!(s.rasterize().unwrap() == want);
+            }
+        }
+    }
+}
