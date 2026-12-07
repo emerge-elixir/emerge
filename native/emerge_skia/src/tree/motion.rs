@@ -523,7 +523,7 @@ impl Tree {
                 };
                 t.terminal = g.advance(samples);
                 if dirty {
-                    self.exits.changed(k);
+                    self.layers.exits.changed(k);
                     e.touch(k);
                     changed = true;
                 }
@@ -587,7 +587,7 @@ impl Tree {
             t.current = v;
             t.terminal = done;
             if dirty {
-                self.exits.changed(k);
+                self.layers.exits.changed(k);
                 e.touch(k);
                 changed = true;
             }

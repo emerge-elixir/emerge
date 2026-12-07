@@ -489,8 +489,8 @@ fn decode_funded(
                     return Err("expected one exit declaration on an El".into());
                 }
                 let offset = (raw.len() - r.0.len()) as u32;
-                if regular::validate_exit(r.block()?)? {
-                    a.shape_at[0] = offset;
+                if let Some(axes) = regular::validate_exit(r.block()?)? {
+                    a.shape_at[0] = offset | (u32::from(axes) << 30);
                 }
                 a.animation.declare_exit();
             }

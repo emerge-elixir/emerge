@@ -524,8 +524,10 @@ defmodule EmergeSkia.Compatibility do
         {:animate_exit, val}, {kept, mask} when exit? ->
           spec = Emerge.Engine.AttrValidation.normalize_animation!(:animate_exit, val)
 
-          if spec.repeat == :once and enter_translation?(spec) and
-               exit_card?(element, host, extensions),
+          axes = exit_axes(spec, attrs, extensions)
+
+          if spec.repeat == :once and not is_nil(axes) and
+               exit_card?(element, host, extensions, axes),
              do: {kept, mask},
              else: {Map.delete(kept, :animate_exit), mask ||| @bits.animate_exit}
 
@@ -579,13 +581,34 @@ defmodule EmergeSkia.Compatibility do
     end
   end
 
-  defp exit_card?(%{type: :el, attrs: a, children: kids, nearby: []}, host, extensions)
+  defp exit_axes(%{keyframes: [first | _] = rows} = spec, attrs, ext) do
+    axes = Enum.filter([:width, :height], &Map.has_key?(first, &1))
+
+    cond do
+      axes == [] and enter_translation?(spec) ->
+        []
+
+      axes != [] and (ext &&& 16_777_216) != 0 and is_nil(attrs[:layout_rotate]) and
+        Enum.all?(axes, &match?({:px, v} when v <= 65_536, attrs[&1])) and
+        Enum.all?(rows, fn row -> Enum.all?(axes, &match?({:px, v} when v <= 65_536, row[&1])) end) and
+          enter_translation?(%{spec | keyframes: Enum.map(rows, &Map.drop(&1, axes))}) ->
+        axes
+
+      true ->
+        nil
+    end
+  end
+
+  defp exit_card?(%{type: :el, attrs: a, children: kids, nearby: []}, host, extensions, axes)
        when host in [:row, :column, :el] do
     exit_box?(a) and abs(a[:move_x] || 0) <= 65_536 and abs(a[:move_y] || 0) <= 65_536 and
       (is_nil(a[:animate]) or ((extensions &&& 8192) != 0 and successor?(a.animate, extensions))) and
       (is_nil(a[:animate_change]) or
          ((extensions &&& 32768) != 0 and
-            Enum.all?(Map.keys(a.animate_change), &(&1 in [:move_x, :move_y, :alpha])))) and
+            Enum.all?(
+              Map.keys(a.animate_change),
+              &(&1 in [:move_x, :move_y, :alpha] or &1 in axes)
+            ))) and
       Enum.all?(kids, fn c ->
         c.type in [:text, :none] and c.nearby == [] and exit_box?(c.attrs) and
           is_nil(c.attrs[:animate_enter]) and is_nil(c.attrs[:animate]) and
@@ -593,7 +616,7 @@ defmodule EmergeSkia.Compatibility do
       end)
   end
 
-  defp exit_card?(_, _, _), do: false
+  defp exit_card?(_, _, _, _), do: false
 
   defp exit_box?(a),
     do:

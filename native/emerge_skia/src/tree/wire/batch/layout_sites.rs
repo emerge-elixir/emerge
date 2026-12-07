@@ -157,25 +157,30 @@ impl Batch {
                     Shape::El | Shape::Row | Shape::Column
                 )
             });
-        use motion::fields::Field;
-        let captured = Field::X.bit() | Field::Y.bit() | Field::Alpha.bit();
-        let paint_change =
-            matches!(a.motion_effect, MotionEffect::ChangeGroup(mask) if mask & !captured == 0);
+        let axes = a.exit_axes();
+        let sizes = [a.sizing.width, a.sizing.height];
+        let size_source = (0..2).all(|i| {
+            axes & (1 << i) == 0
+                || a.declared_axes[i] == DeclaredAxis::Pixel
+                    && matches!(sizes[i],Length::Px(v) if v<=ENTER_OFFSET_LIMIT)
+        });
         if !host
             || stats.mounts != 0
             || !plain(a)
-            || a.shape_at[0] == 0
+            || a.exit_offset() == 0
+            || !size_source
+            || axes != 0 && a.rotation != Rotation::default()
             || a.animation.sampled()
                 && a.motion_effect != MotionEffect::Enter
                 && !a.animation.follows()
-                && !paint_change
+                && !a.exit_captures_change()
             || a.offset.iter().any(|x| x.abs() > ENTER_OFFSET_LIMIT)
             || !self.layout_children(e, id).all(|c| {
                 let (kind, a) = self.declaration(e, c);
                 matches!(kind, Shape::Text | Shape::Empty) && plain(a) && !a.animation.sampled()
             })
         {
-            return Err("unsupported live exit: expected a block El with translation or alpha and an optional text child".into());
+            return Err("unsupported live exit: expected a block El with bounded pixel size, translation or alpha and an optional text child".into());
         }
         Ok(())
     }

@@ -2532,7 +2532,10 @@ impl Tree {
             None
         };
         let size_frame = self.elements.attrs.motion.size_frame()?;
-        let exit_frame = self.exits.frame(&self.elements)?;
+        let exit_frame = self
+            .layers
+            .exits
+            .frame(&self.elements, &self.layers.frames)?;
         o.install();
         let scene = Scene {
             size_frame,

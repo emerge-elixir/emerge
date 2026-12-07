@@ -422,7 +422,8 @@ struct Attrs {
     height_floor: Option<Bounds<f64>>,
     align: [Option<Alignment>; 2],
     space_evenly: bool,
-    // Shape-specific metadata. On an El, slot zero is the exit offset; a change
+    // Shape-specific metadata. On an El, slot zero packs the exit offset and
+    // two literal exit axis bits; a change
     // group uses slots 1..4 for raw paint angle, zoom and alpha targets.
     shape_at: [u32; 4],
     // Admission also checks operands masked by a tighter bound. This is not a layout input.
@@ -483,6 +484,23 @@ impl Attrs {
     }
     fn has_art(&self) -> bool {
         self.image_src.len != 0
+    }
+    fn exit_axes(&self) -> u8 {
+        (self.shape_at[0] >> 30) as u8
+    }
+    fn exit_captures_change(&self) -> bool {
+        use motion::fields::Field;
+        let axes = self.exit_axes();
+        let captured = Field::X.bit() | Field::Y.bit() | Field::Alpha.bit() | axes;
+        match self.motion_effect {
+            MotionEffect::ChangeGroup(mask) => mask & !captured == 0,
+            MotionEffect::ChangeWidth => axes & 1 != 0,
+            MotionEffect::ChangeHeight => axes & 2 != 0,
+            _ => false,
+        }
+    }
+    fn exit_offset(&self) -> usize {
+        (self.shape_at[0] & 0x3fff_ffff) as usize
     }
     fn posed(&self) -> bool {
         self.pose != Pose::default()
@@ -744,7 +762,6 @@ impl Rect {
 }
 #[derive(Default)]
 pub struct Tree {
-    exits: motion::exit::Bank,
     hover_epoch: u64,
     workspace: Option<std::sync::Arc<std::sync::Mutex<storage::Grant>>>,
     elements: Elements,
@@ -799,7 +816,7 @@ impl Tree {
         }
         if self.layers.prepared_scale != scale {
             self.prepare_display(scale)?;
-            self.exits.invalidate();
+            self.layers.exits.invalidate();
         }
         // A resize can race commit. Natural row bounds must use the active
         // display's strikes, not the metrics admitted by an earlier writer.

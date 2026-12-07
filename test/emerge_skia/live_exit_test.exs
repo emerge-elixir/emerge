@@ -73,6 +73,37 @@ defmodule EmergeSkia.LiveExitTest do
   end
 
   for policy <- [:reject, :warn_and_skip] do
+    test "#{policy} shrinks the departing slot before its fill peer takes the released pixels" do
+      exit =
+        Animation.animate_exit(
+          [[width(px(80)), Transform.alpha(1)], [width(px(2)), Transform.alpha(0)]],
+          550,
+          :linear
+        )
+
+      {pid, r} =
+        Headless.mount({80, 16}, fn -> strip(true, exit) end, [:pointer_button],
+          unsupported_features: unquote(policy)
+        )
+
+      assert ink(Headless.pixels(), 23) == <<255, 0, 0, 255>>
+      send(pid, {:scene, fn -> strip(false, []) end})
+
+      Headless.pixels_matching(fn p ->
+        case ink(p, 4) do
+          <<a, 0, 0, a>> when a in 80..195 -> ink(p, 21) == <<0, 0, 255, 255>>
+          _ -> false
+        end
+      end)
+
+      for phase <- [:press, :release], do: Headless.button(r, phase, 1, 1)
+      assert_receive {:raw, {:pointer_button, {:left, :release, [], _}}}
+      refute_received {:application, :card}
+      Headless.pixels_matching(&(ink(&1, 0) == <<0, 0, 255, 255>>))
+      for phase <- [:press, :release], do: Headless.button(r, phase, 6, 6)
+      assert_receive {:application, {:peer, %{x: 6.0, y: 6.0}}}
+    end
+
     test "#{policy} fades an interrupted change from the displayed offset" do
       exit = Animation.animate_exit([[Transform.alpha(1)], [Transform.alpha(0)]], 350, :linear)
 

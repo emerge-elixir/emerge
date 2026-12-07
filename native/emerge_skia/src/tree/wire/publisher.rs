@@ -426,7 +426,7 @@ impl Capacity {
         t.workspace = Some(Arc::new(std::sync::Mutex::new(grant)));
         base_room.reserve(&mut t)?;
         t.elements.attrs.motion.reserve(animations)?;
-        t.exits.reserve(exits)?;
+        t.layers.exits.reserve(exits)?;
         t.elements.attrs.motion.sizes = motion::size::Bank::provision(changes)?;
         t.elements
             .editors
@@ -1445,7 +1445,7 @@ impl Publication {
                     e.privatize(k);
                 }
             } else if e.slots.contains_key(k) {
-                t.exits.bind(k, false);
+                t.layers.exits.bind(k, false);
                 t.layers.evict(k);
                 t.output.forget_material(k);
                 e.evict(k);
@@ -1459,7 +1459,7 @@ impl Publication {
                 .filter(|k| self.version.get(*k).is_none())
             {
                 if e.slots.contains_key(k) {
-                    t.exits.bind(k, false);
+                    t.layers.exits.bind(k, false);
                     t.layers.evict(k);
                     t.output.forget_material(k);
                     e.evict(k);
@@ -1507,7 +1507,8 @@ impl Publication {
             let k = c.key;
             let r = self.version.get(k).unwrap();
             let private = self.version.projected.is_some() && self.version.public(k).is_none();
-            t.exits
+            t.layers
+                .exits
                 .bind(k, !private && r.block.attrs.animation.has_exit());
             if !e.slots.contains_key(k) {
                 let id = if private { 0 } else { r.id };
@@ -1591,7 +1592,10 @@ impl Publication {
                 e.attrs
                     .motion
                     .bind_exit(k, &r.block, b.from, &b.done, &mut e.slots[k].change, at);
-                if prior.offset != e.attrs[k].offset || prior.opacity != e.attrs[k].opacity {
+                if prior.offset != e.attrs[k].offset
+                    || prior.opacity != e.attrs[k].opacity
+                    || prior.sizing != e.attrs[k].sizing
+                {
                     t.layers.invalidate_attrs(e, k, &prior, &r.block.raw);
                 }
                 e.touch(k);
@@ -1625,7 +1629,7 @@ impl Publication {
         // A display resize may have rebased the prior turn to a different
         // scale. Restore this version's proofs before preparing another epoch.
         if !rebuild && t.layers.prepared_scale != self.scale {
-            t.exits.invalidate();
+            t.layers.exits.invalidate();
             self.version.each(|k, r| e.slots[k].admitted = r.inputs);
         }
         t.output.cancel_fits(e);

@@ -230,6 +230,7 @@ impl LayoutContext {
 
 #[derive(Default)]
 pub(super) struct Layers {
+    pub(super) exits: motion::exit::Bank,
     pub(super) frame_port: Option<Subtree>,
     jobs: [WorkSet; Project as usize + 1],
     // Later layout ranks share a single membership/link table. Each dirty
@@ -1874,6 +1875,9 @@ impl Layers {
             }
         }
         if changed(&mut self.frames, k, slot) || old != Some(local) {
+            if e.attrs[k].animation.has_exit() {
+                self.exits.changed(k);
+            }
             if e.attrs[k].scroll.port() {
                 self.scroll.resize(k);
             }

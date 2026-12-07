@@ -83,6 +83,7 @@ pub(super) struct Reach {
     pub max_padding: f64,
     pub max_spacing: f64,
     max_offset: f64,
+    symbolic: bool,
     pub(super) max_px: [f64; 2],
     pub(super) shadow_extent: f64,
 }
@@ -201,6 +202,8 @@ fn rows(r: &mut Reader, mode: Mode) -> Result<Reach> {
                 if let Some(px) = k.keyframe_px(mode != Mode::Run)? {
                     let largest = &mut reach.max_px[(tag - 1) as usize];
                     *largest = largest.max(px);
+                } else {
+                    reach.symbolic = true;
                 }
                 continue;
             }
@@ -263,12 +266,16 @@ fn check_duration(ms: f64, cycles: Option<u32>) -> Result<()> {
     }
     Ok(())
 }
-pub(super) fn validate_exit(data: &[u8]) -> Result<bool> {
+pub(super) fn validate_exit(data: &[u8]) -> Result<Option<u8>> {
     let mut r = Reader(data);
     let reach = rows(&mut r, Mode::Exit)?;
     let (ms, _, cycles) = timing(&mut r, true)?;
     check_duration(ms, cycles)?;
-    Ok(!reach.has(1) && !reach.has(2) && reach.max_offset <= ENTER_OFFSET_LIMIT)
+    let axes = u8::from(reach.has(1)) | (u8::from(reach.has(2)) << 1);
+    Ok((!reach.symbolic
+        && reach.max_offset <= ENTER_OFFSET_LIMIT
+        && reach.max_px.iter().all(|n| *n <= ENTER_OFFSET_LIMIT))
+    .then_some(axes))
 }
 /// One-shot layout only needs the first row, but *every* endpoint and timing
 /// field must validate. No fixed-stride Spec or live length track is built.
@@ -412,7 +419,7 @@ impl Spec {
                 .any(|(tag, _)| usize::from(tag) == axis + 1)
     }
     pub fn from_exit(a: &Attrs, raw: &[u8]) -> Self {
-        let data = Reader(&raw[a.shape_at[0] as usize..]).block().unwrap();
+        let data = Reader(&raw[a.exit_offset()..]).block().unwrap();
         Self::read(raw, data).expect("validated translation exit")
     }
     pub fn from_enter(a: &Attrs, raw: &[u8]) -> Self {
@@ -612,6 +619,7 @@ impl Spec {
         for (tag, x) in self.fields(raw, i) {
             start[index(tag).unwrap()] = if let Some(p) = from.filter(|_| i == 0) {
                 match tag {
+                    1 | 2 => p.length(usize::from(tag - 1)),
                     31 | 32 => p.offset()[(tag - 31) as usize],
                     35 => p.alpha(),
                     _ => x,

@@ -8,10 +8,11 @@ pub(in crate::tree) struct Pose {
     device: [f32; 2],
     scale: f32,
     opacity: Option<u8>,
+    extent: [f32; 2],
     ink: [Option<u32>; 2],
 }
 impl Pose {
-    fn at(k: Key, e: &Elements) -> Self {
+    fn at(k: Key, e: &Elements, frames: &SecondaryMap<Key, Rect>) -> Self {
         let a = &e.attrs[k];
         let scale = e.slots[k].admitted.scale;
         let channels = e
@@ -24,7 +25,11 @@ impl Pose {
                 Property::Enter(s, captured) if !t.terminal => s.solid_channels(&captured.raw),
                 _ => [false; 2],
             });
+        // A later declaration may own size even when this frame only had a
+        // paint exit. Never substitute authored dimensions for a missing slot.
+        let extent = frames.get(k).map_or([-1.; 2], |f| [f.width, f.height]);
         Self {
+            extent,
             ink: [
                 a.background.filter(|_| channels[0]),
                 a.color.filter(|_| channels[1]),
@@ -40,7 +45,26 @@ impl Pose {
                 .clamp(-wire::ENTER_OFFSET_LIMIT, wire::ENTER_OFFSET_LIMIT)
         })
     }
+    pub fn length(self, i: usize) -> f64 {
+        f64::from(self.extent[i]) / f64::from(self.scale)
+    }
+    pub fn check_extent(self, axes: u8) -> Result<(), String> {
+        if (0..2).any(|i| {
+            axes & (1 << i) != 0 && !(0. ..=wire::ENTER_OFFSET_LIMIT).contains(&self.length(i))
+        }) {
+            return Err("installed exit extent exceeds pixel range".into());
+        }
+        Ok(())
+    }
     pub fn apply(self, a: &mut Attrs) {
+        if a.exit_axes() & 1 != 0 {
+            a.sizing.width = Length::Px(self.length(0));
+            a.line_floor = None;
+        }
+        if a.exit_axes() & 2 != 0 {
+            a.sizing.height = Length::Px(self.length(1));
+            a.height_floor = None;
+        }
         if let Some(bg) = self.ink[0] {
             a.background = Some(bg);
             a.decor.background_gradient = Default::default();
@@ -140,7 +164,7 @@ impl Bank {
             self.invalidate();
         }
     }
-    pub fn frame(&mut self, e: &Elements) -> Option<Frame> {
+    pub fn frame(&mut self, e: &Elements, frames: &SecondaryMap<Key, Rect>) -> Option<Frame> {
         if self.owners.is_empty() {
             return Some(Frame::default());
         }
@@ -158,11 +182,11 @@ impl Bank {
                     && last
                         .rows
                         .iter()
-                        .all(|(k, p)| self.owners.contains_key(k) && Pose::at(*k, e) == *p)
+                        .all(|(k, p)| self.owners.contains_key(k) && Pose::at(*k, e, frames) == *p)
             } else {
                 last.changed.iter().all(|&k| {
                     let j = last.rows.binary_search_by_key(&k, |r| r.0).unwrap();
-                    last.rows[j].1 == Pose::at(k, e)
+                    last.rows[j].1 == Pose::at(k, e, frames)
                 })
             };
             return same.then(|| Frame(Some(last.rows.clone())));
@@ -173,7 +197,7 @@ impl Bank {
             rows.clear();
             rows.extend(self.owners.iter_mut().map(|(&k, mask)| {
                 *mask &= !(1 << i);
-                (k, Pose::at(k, e))
+                (k, Pose::at(k, e, frames))
             }));
             rows.sort_unstable_by_key(|r| r.0);
             s.changed.clear();
@@ -181,7 +205,7 @@ impl Bank {
         } else {
             for k in s.changed.drain(..) {
                 let j = rows.binary_search_by_key(&k, |r| r.0).unwrap();
-                rows[j].1 = Pose::at(k, e);
+                rows[j].1 = Pose::at(k, e, frames);
                 *self.owners.get_mut(&k).unwrap() &= !(1 << i);
             }
         }

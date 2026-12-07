@@ -689,3 +689,175 @@ fn one_shot_symbolic_regular_uses_only_row_zero_and_a_symbolic_enter_uses_neithe
         }
     }
 }
+
+#[test]
+fn a_two_axis_exit_reflows_from_the_installed_changing_card_not_the_discarded_endpoint() {
+    let at = Instant::now();
+    let ms = |n| at + Duration::from_millis(n);
+    let plain = |w, h| [px(1, w), px(2, h), color([255, 0, 0]), vec![40, 1]];
+    let card = |w, h| {
+        let a = sidebar::policy("width", 100., "linear");
+        let b = sidebar::policy("height", 100., "linear");
+        let body = [&[0, 2][..], &a[7..], &b[7..]].concat();
+        let policy = [&[84][..], &(body.len() as u32).to_be_bytes(), &body].concat();
+        let retire = exit(keyframes(
+            &[
+                block(&[px(1, 4.), px(2, 2.)]),
+                block(&[px(2, 2.), px(1, 8.)]),
+            ],
+            100.,
+            "linear",
+            &[0],
+        ));
+        block(
+            &plain(w, h)
+                .into_iter()
+                .chain([policy, retire])
+                .collect::<Vec<_>>(),
+        )
+    };
+    let draw = |t: &mut Tree, time| {
+        t.sample_motion(ms(time));
+        t.refresh(80., 10., 1.).unwrap();
+        t.seal().unwrap()
+    };
+    for shared in [false, true] {
+        let mut p = Publisher::new(0);
+        let mut t = Tree::for_session(0);
+        p.apply(&strip(shared, card(20., 4.)), 1.)
+            .unwrap()
+            .install_at(&mut t, at);
+        draw(&mut t, 0).size_frame.observe(at);
+        p.apply(&set_bar(shared, card(60., 8.)), 1.)
+            .unwrap()
+            .install_at(&mut t, ms(1));
+        draw(&mut t, 1).size_frame.observe(ms(1));
+        let shown = draw(&mut t, 51);
+        let k = shown.hits.target_at(shown.viewport, 20., 2.).unwrap().0;
+        let lost = draw(&mut t, 101);
+        assert_ne!(lost.rasterize().unwrap(), shown.rasterize().unwrap());
+        p.apply_with_frame(&patch(2, 0, &[]), 1., None, shown.exit_frame.clone())
+            .unwrap()
+            .install_at(&mut t, ms(110));
+        let check = |s: &paint::Scene, w, h| {
+            let mut d = Tree::default();
+            d.upload(&strip(shared, block(&plain(w, h)))).unwrap();
+            d.refresh(80., 10., 1.).unwrap();
+            let cold = d.seal().unwrap();
+            assert!(
+                s.rasterize().unwrap() == cold.rasterize().unwrap(),
+                "expected {w}x{h}"
+            );
+            assert!(!s.hits.has_target(k));
+            for x in 0..80 {
+                let hit = s
+                    .hits
+                    .target_at(s.viewport, x as f32 + 0.5, 2.)
+                    .map(|(_, i, u, v)| (i, u, v));
+                assert_eq!(
+                    hit,
+                    if (x as f64) < w {
+                        None
+                    } else {
+                        Some((3, x as f64 + 0.5 - w, 2.))
+                    }
+                );
+            }
+        };
+        let first = draw(&mut t, 500);
+        check(&first, 40., 6.);
+        assert_eq!(shown.rasterize().unwrap(), first.rasterize().unwrap());
+        t.motion_endpoints().observe(ms(500));
+        let half = draw(&mut t, 550);
+        check(&half, 24., 4.);
+        check(&draw(&mut t, 600), 8., 2.);
+        assert!(!p.has_finished_exit());
+        t.motion_endpoints().observe(ms(610));
+        assert!(p.has_finished_exit());
+        let mut d = p.cleanup(1., None).unwrap();
+        while !d.apply_slice() {}
+        d.check_extent().unwrap();
+        let pubn = d.publish();
+        p.release(d, true);
+        pubn.install(&mut t);
+        p.collected();
+        assert_strip(&mut t, 0);
+        assert!(shown.hits.has_target(k));
+        check(&half, 24., 4.);
+    }
+}
+
+#[test]
+fn pixel_exit_reads_the_last_parent_offer_and_rebases_it_at_the_cut() {
+    let at = Instant::now();
+    let attrs = |len, ex| block(&[len, px(2, 8.), color([255, 0, 0]), vec![40, 1], ex]);
+    let scene = upload(&[
+        node(1, 1, block(&[vec![1, 0], vec![2, 0]]), &[2, 3]),
+        node(2, 4, attrs(vec![1, 0], fade()), &[]),
+        node(
+            3,
+            4,
+            block(&[vec![1, 0], vec![2, 0], color([0, 0, 255]), vec![40, 1]]),
+            &[],
+        ),
+    ]);
+    let size = exit(keyframes(
+        &[block(&[px(1, 8.)]), block(&[px(1, 20.)])],
+        100.,
+        "linear",
+        &[0],
+    ));
+    let mut t = Tree::for_session(0);
+    let mut p = Publisher::new(0);
+    p.apply(&scene, 2.).unwrap().install_at(&mut t, at);
+    let draw = |t: &mut Tree, w, scale| {
+        t.refresh(w, 16., scale).unwrap();
+        t.seal().unwrap()
+    };
+    let edge = |s: &Scene| {
+        s.rasterize()
+            .unwrap()
+            .chunks_exact(4)
+            .position(|rgba| rgba == [0, 0, 255, 255])
+            .unwrap()
+    };
+    let small = draw(&mut t, 80., 2.);
+    let shown = draw(&mut t, 160., 2.);
+    assert_eq!((edge(&small), edge(&shown)), (40, 80));
+    let k = shown.hits.target_at(shown.viewport, 20., 2.).unwrap().0;
+    p.apply(&set(2, 4, attrs(px(1, 10.), size.clone())), 3.)
+        .unwrap()
+        .install_at(&mut t, at);
+    let discarded = draw(&mut t, 240., 3.);
+    assert_eq!(edge(&discarded), 30);
+    p.apply_with_frame(&patch(2, 0, &[]), 3., None, shown.exit_frame.clone())
+        .unwrap()
+        .install_at(&mut t, at);
+    let first = draw(&mut t, 240., 3.);
+    assert_eq!(edge(&first), 120);
+    assert!(!first.hits.has_target(k));
+    t.motion_endpoints().observe(at);
+    t.sample_motion(at + Duration::from_millis(50));
+    assert_eq!(edge(&draw(&mut t, 160., 2.)), 60);
+    assert_eq!(edge(&shown), 80);
+    // The latest declaration can fit even when the displayed source can't.
+    // Refuse the cut before losing the name or publishing an oversized ghost.
+    drop(t);
+    let mut t = Tree::for_session(0);
+    let mut p = Publisher::new(0);
+    p.apply(&scene, 1.).unwrap().install_at(&mut t, at);
+    let huge = draw(&mut t, 150000., 1.);
+    p.apply(&set(2, 4, attrs(px(1, 10.), size)), 1.)
+        .unwrap()
+        .install_at(&mut t, at);
+    assert_eq!(
+        p.apply_with_frame(&patch(2, 0, &[]), 1., None, huge.exit_frame.clone())
+            .err()
+            .as_deref(),
+        Some("installed exit extent exceeds pixel range")
+    );
+    p.apply(&set(2, 4, attrs(px(1, 9.), fade())), 1.)
+        .unwrap()
+        .install_at(&mut t, at);
+    assert_eq!(edge(&draw(&mut t, 80., 1.)), 9);
+}
