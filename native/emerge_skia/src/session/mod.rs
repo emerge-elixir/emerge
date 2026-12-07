@@ -138,7 +138,9 @@ impl Display {
         let old = lock(&owner.front)?.replace(installed.clone());
         let previous = self.installed.replace(installed);
         let new = &self.installed.as_ref().unwrap().bundle;
-        new.endpoints.observe(now);
+        if new.endpoints.observe(now) {
+            owner.admission.event.notify();
+        }
         new.scene.size_frame.observe(now);
         env.run(|e| {
             self.input
@@ -682,6 +684,10 @@ fn content_label_change_nif() -> bool {
 }
 #[rustler::nif]
 fn pixel_width_change_nif() -> bool {
+    true
+}
+#[rustler::nif]
+fn exit_translations_nif() -> bool {
     true
 }
 #[rustler::nif]

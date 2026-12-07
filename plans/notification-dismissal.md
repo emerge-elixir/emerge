@@ -1,0 +1,26 @@
+# Live notification dismissal
+
+**Implemented for translation/alpha cards.** On the stationary Showcase Animation page, Show mounts the keyed green card; Dismiss removes it. In both directions a sampled frame has a displaced edge **and** intermediate green ink. Closing is no longer an immediate jump to the background. The example itself is unchanged.
+
+## Removal transaction
+
+1. Classify cuts against the old order and the **complete** replacement. Only a removal root chooses an exit. A moved Text still belongs to the live tree; it is not also drawn inside the departing card. An owner with no installed exit source leaves immediately.
+2. Release the wire names at commit, not the retained keys or dense indices. `wire/publisher/departing.rs` holds the actual departing members' immutable records. Overlay changed orders and summaries on the actor's public version; subsequent reconciliation sees only the public order. Sort by ordinary/Nearby edge, live ordinal and cut sequence, retaining the Nearby slot tag. Inside a unary `El`, overlapping visual children share its content box. No cloned visual tree, old scene or hit registry is used to paint it.
+3. Admit the visual overlap, strikes, order descriptors and workspace before commit. A refused overlap changes no public alias, input or accepted revision. A remount gets an ordinary fresh key and cannot take a resident private index. Withdraw input when the removal **scene installs**; a queued patch is not a displayed removal. A pinned earlier reader remains immutable.
+4. Use the latest exit declaration for timing and destination. `motion/exit.rs` seals source rows for declared exit owners, not passive rows. The installed source supplies opacity and device translation at the captured scale; rebase to logical units before sampling. The first displayed ghost frame starts the run; only installation of its terminal frame permits a same-revision layout publication without it. Writer collection retires by generational key after the actor releases its declaration, never by the replacement's public name.
+
+## Scope and evidence
+
+- Retained Wayland and binary headless, EMRG v10/v11: `:once` paint X/Y and/or alpha on a non-root block `El` with an optional ordinary Text/Empty leaf under `El`, Row or Column, including a card on its host's Nearby edge. Bounded translations (±65,536 logical px), no inner Nearby, regular/change animation, layout scale, file backgrounds, scroll positions/ports or interaction overrides on the departing branch. A captured entrance on the card can coexist. `:warn_and_skip` on older NIFs continues to omit the exit; strict mode does not silently drop it. [Detached validation/export](checkpoints/animation/exit-export.md) is broader and clock-free.
+- `tree/tests/motion/exit.rs`: queued fresh same-ID mount and later cleanup with five immutable readers; ordinary allocation; two simultaneous Front exits before same-slot or Below replacements; local hit and old capture; moved Text; an unseen card; rejected visual overlap. At alpha 0.42, discard the computed 0.84 candidate, change the declaration and remove: first/half/end red = 107/54/0. Dropping the terminal candidate does not release the blue follower. A 5px offset displayed at 2× wins over an unshown 16px edit at 3×; start edge 15 at 3×, midpoint edge 20 on return to 2×.
+- `LiveExitTest` checks both viewport policies: the previously pressable card still occupies space and paints while input is withdrawn, then the blue peer receives its own local click without another application edit. `StageIsolationTest` holds the ready removal and clicks the still-installed card before releasing the display opportunity. `UnsupportedFeaturesTest` preserves an independent supported entrance, listener and plain target while omitting a mixed width/alpha exit.
+- `../emerge_demo/test/showcase_animation_loops_test.exs` checks real Solve toggles twice, not just eventual disappearance. Separate virtual clicks and `grim` crops on Cage/wlroots at 1280×720 showed opening and closing twice on raster, OpenGL and Vulkan. These are compositor pixels, not FPS, scanout or physical input measurements.
+
+Broader selector subtrees, exiting scrollports/editors, regular/change → exit handoffs, symbolic sizing and many-owner performance are **not** qualified by this checkpoint.
+
+## Validation
+
+- `cargo test`: 542 passed, 4 ignored; `cargo clippy -- -D warnings` clean. Headless stage isolation: 43 passed. Private Wayland protocol peer: 12 passed.
+- Full Mix, seed 17: 1080/1103 passed, 21 excluded. All 23 failure names match the pre-dismissal run. All 17 focused live-exit/compatibility tests passed.
+- Both 256 and 20,000 clickable rows delivered with default workspace and 80% headroom. Release 20k sparse patch: prepare 26 allocations/7,728 B initially, then 5/1,976 or 7/4,536; zero allocations, reallocations or frees from prepared apply through commit, install and refresh/seal. These are passive controls, not many-ghost timings or a bound on RSS.
+- Original demo Animation and swipe: 17/18 passed, including all six mounted controls. The narrow-page direct patch test now retries only an unaccepted busy submission; old-revision preview frames are not writer credit. The separate repeated fresh upload still fails with `renderer_upload failed: unknown patch target`. All five retained-demo tests passed.

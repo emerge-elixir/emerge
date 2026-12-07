@@ -29,6 +29,7 @@ pub(crate) use images::Ticket;
 mod motion;
 pub(crate) mod storage;
 pub(crate) use motion::Endpoints;
+pub(crate) use motion::exit::Frame as ExitFrame;
 pub(crate) use wire::{
     media::Staged,
     publisher::{Draft, Publication, Publisher},
@@ -394,7 +395,8 @@ struct Attrs {
     height_floor: Option<Bounds<f64>>,
     align: [Option<Alignment>; 2],
     space_evenly: bool,
-    slider_at: [u32; 4],
+    // Slider: range/value offsets. El: exit spec offset (slot zero).
+    shape_at: [u32; 4],
     // Admission also checks operands masked by a tighter bound. This is not a layout input.
     largest_length_px: f64,
     family: Option<Family>,
@@ -712,6 +714,7 @@ impl Rect {
 }
 #[derive(Default)]
 pub struct Tree {
+    exits: motion::exit::Bank,
     hover_epoch: u64,
     workspace: Option<std::sync::Arc<std::sync::Mutex<storage::Grant>>>,
     elements: Elements,
@@ -766,6 +769,7 @@ impl Tree {
         }
         if self.layers.prepared_scale != scale {
             self.prepare_display(scale)?;
+            self.exits.invalidate();
         }
         // A resize can race commit. Natural row bounds must use the active
         // display's strikes, not the metrics admitted by an earlier writer.

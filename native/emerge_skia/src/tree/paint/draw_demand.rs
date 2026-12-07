@@ -30,6 +30,7 @@ impl DrawTopology {
             self.glyphs = a.glyph_count as u32;
         }
         let plain = !enter
+            && !a.animation.has_exit()
             && !a.animation.sampled()
             && !a.states.any()
             && !a.has_art()

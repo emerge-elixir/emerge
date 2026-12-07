@@ -25,10 +25,10 @@ impl Payload for Children {
 
 pub(super) struct OnlyChild;
 impl Payload for OnlyChild {
-    type Data<'a> = Option<Key>;
+    type Data<'a> = &'a [Key];
     const MAX_CHILDREN: usize = 1;
-    fn get(e: &Elements, k: Key) -> Option<Key> {
-        e.children(k).first().copied()
+    fn get(e: &Elements, k: Key) -> &[Key] {
+        e.children(k)
     }
 }
 

@@ -13,7 +13,10 @@ const PROVE: u8 = 1;
 const APPLY: u8 = 2;
 const DONE: u8 = 3;
 mod fonts;
-use fonts::{FONT, FontLoad};
+use fonts::FontLoad;
+// A font notice or exit cleanup owns the same single-writer ticket as an
+// edit. Neither maintenance publication advances the application revision.
+const MAINTENANCE: u64 = CLOSED - 4;
 enum Job {
     Edit(Arc<Pending>),
     Font(FontLoad),
@@ -202,6 +205,57 @@ impl Admission {
         }
         self.credit(env, session);
     }
+    fn sweep(
+        &self,
+        writer: &mut Publisher,
+        owner: &Owner,
+        route: &Arc<Route>,
+    ) -> Result<(), String> {
+        let display = self.display.load(Ordering::Acquire);
+        let h = f32::from_bits((display >> 32) as u32);
+        let d = writer.cleanup(f32::from_bits(display as u32), h.is_finite().then_some(h))?;
+        self.publish_maintenance(writer, owner, route, d, "exit cleanup cancelled")
+    }
+    fn publish_maintenance(
+        &self,
+        writer: &mut Publisher,
+        owner: &Owner,
+        route: &Arc<Route>,
+        mut d: Draft,
+        cancelled: &str,
+    ) -> Result<(), String> {
+        while !d.apply_slice() {}
+        if let Err(e) = d.check_extent() {
+            writer.release(d, false);
+            return Err(e);
+        }
+        if self
+            .state
+            .compare_exchange(
+                MAINTENANCE,
+                MAINTENANCE | COMMIT,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_err()
+        {
+            writer.release(d, false);
+            return Err(cancelled.into());
+        }
+        let declaration = d.publish();
+        writer.release(d, true);
+        self.entries
+            .try_send(Accepted {
+                declaration,
+                revision: self.accepted.load(Ordering::Acquire),
+                route: route.clone(),
+                at: None,
+                times: Default::default(),
+            })
+            .expect("reserved maintenance publication");
+        owner.actor.notify();
+        Ok(())
+    }
     pub fn serve(&self, owner: &Owner) -> Result<(), String> {
         let session = owner.lifecycle.id;
         let mut writer = Publisher::with_storage(self.percent, self.storage.clone());
@@ -209,6 +263,7 @@ impl Admission {
         let mut env = OwnedEnv::new();
         let mut route = Route::initial(&self.event);
         let mut retired: Vec<(u64, Arc<Subscriber>)> = Vec::new();
+        let mut sweep_after = None;
         loop {
             if self.collected.swap(false, Ordering::AcqRel) {
                 writer.collected();
@@ -238,10 +293,28 @@ impl Admission {
                     if self.state.load(Ordering::Acquire) == CLOSED {
                         break;
                     }
+                    if writer.has_finished_exit()
+                        && sweep_after.is_none_or(|t| t <= Instant::now())
+                        && !self.entries.is_full()
+                        && self
+                            .state
+                            .compare_exchange(0, MAINTENANCE, Ordering::AcqRel, Ordering::Acquire)
+                            .is_ok()
+                    {
+                        let res = self.sweep(&mut writer, owner, &route);
+                        env.run(|e| self.release(e, session));
+                        sweep_after = res
+                            .is_err()
+                            .then(|| Instant::now() + Duration::from_millis(100));
+                        continue;
+                    }
+                    if sweep_after.is_some_and(|t| t <= Instant::now()) {
+                        sweep_after = None;
+                    }
                     if !self.waiting.is_empty() {
                         env.run(|e| self.credit(e, session));
                     }
-                    self.event.wait(None);
+                    self.event.wait(sweep_after);
                     continue;
                 }
             };
@@ -279,10 +352,16 @@ impl Admission {
 
                     match stream.finish().and_then(|rows| {
                         let h = f32::from_bits((job.display >> 32) as u32);
-                        writer.prepare_at(
+                        writer.prepare_with_frame(
                             rows,
                             f32::from_bits(job.display as u32),
                             h.is_finite().then_some(h),
+                            || {
+                                Ok(lock(&owner.front)?
+                                    .as_ref()
+                                    .map(|i| i.bundle.scene.exit_frame.clone())
+                                    .unwrap_or_default())
+                            },
                         )
                     }) {
                         Ok(d) => {
@@ -499,7 +578,7 @@ fn renderer_begin_nif(
     let id = NEXT
         .fetch_add(1, Ordering::Relaxed)
         .checked_mul(4)
-        .filter(|v| *v < FONT)
+        .filter(|v| *v < MAINTENANCE)
         .ok_or_else(|| reason("edit tickets exhausted"))?;
     if a.entries.is_full()
         || a.state

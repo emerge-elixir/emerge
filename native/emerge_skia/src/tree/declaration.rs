@@ -79,11 +79,72 @@ struct Resident {
 }
 #[derive(Default, Clone)]
 pub(super) struct Records {
+    pub projected: Option<Arc<Projected>>,
     root: Option<Arc<Resident>>,
     pub extent: usize,
 }
+pub(super) struct DepartingBranch {
+    pub ordinal: usize,
+    pub cut: (u64, u16),
+    pub from: motion::exit::Pose,
+    pub done: Arc<std::sync::OnceLock<std::time::Instant>>,
+    pub members: Box<[(Key, Arc<Record>)]>,
+    pub _grant: storage::Grant,
+}
+impl DepartingBranch {
+    pub fn keys(&self) -> impl Iterator<Item = Key> + '_ {
+        self.members.iter().map(|(k, _)| *k)
+    }
+    pub fn root(&self) -> Key {
+        self.members[0].0
+    }
+    pub fn host(&self) -> Key {
+        self.members[0].1.parent.expect("vacated site")
+    }
+}
+pub(super) struct Projected {
+    pub _handles: storage::Grant,
+    pub branches: Vec<Arc<DepartingBranch>>,
+    pub records: HashMap<Key, Arc<Record>>,
+    pub _grant: storage::Grant,
+}
+impl Projected {
+    // Conservative single-version limit. The record grants themselves stay
+    // with their original Arcs; a shared block may be counted twice here.
+    pub fn resident_extent(&self) -> usize {
+        let count = |n: usize, r: &Arc<Record>| {
+            n.saturating_add(r.extent())
+                .saturating_add(r.block._grant.bytes())
+                .saturating_add(r.block.attrs.states.metadata_credit())
+                .saturating_add(r.block.attrs.states.credit())
+                .saturating_add(
+                    r.block
+                        .bindings
+                        .as_ref()
+                        .map_or(0, |keys| keys.grant.bytes()),
+                )
+        };
+        let held =
+            self.branches
+                .iter()
+                .fold(self._grant.bytes() + self._handles.bytes(), |n, b| {
+                    b.members
+                        .iter()
+                        .fold(n.saturating_add(b._grant.bytes()), |n, (_, r)| count(n, r))
+                });
+        self.records
+            .values()
+            .fold(held, |n, r| n.saturating_add(r.extent()))
+    }
+}
 impl Records {
     pub fn get(&self, k: Key) -> Option<&Arc<Record>> {
+        self.projected
+            .as_ref()
+            .and_then(|p| p.records.get(&k))
+            .or_else(|| self.public(k))
+    }
+    pub fn public(&self, k: Key) -> Option<&Arc<Record>> {
         let bits = k.data().as_ffi();
         let mut p = self.root.as_deref()?;
         for shift in (1..16).rev() {
@@ -173,8 +234,19 @@ impl Records {
                 }
             }
         }
-        if let Some(p) = &self.root {
-            walk(p, 0, &mut visit)
+        if let Some(v) = &self.projected {
+            if let Some(p) = &self.root {
+                walk(p, 0, &mut |k, r| {
+                    if !v.records.contains_key(&k) {
+                        visit(k, r);
+                    }
+                });
+            }
+            for (&k, r) in &v.records {
+                visit(k, r);
+            }
+        } else if let Some(p) = &self.root {
+            walk(p, 0, &mut visit);
         }
     }
 }

@@ -162,6 +162,12 @@ impl Batch {
                 .unwrap_or_else(|| e.attrs.authored(site.resident(e)));
             let shape = s.map_or_else(|| e.slots[old.unwrap()].shape, |s| s.shape);
             let next = parent.child(a, shape, nested)?;
+            if e.attrs.version.is_some()
+                && a.animation.has_exit()
+                && !scale::pixels(ENTER_OFFSET_LIMIT, next.scale).is_finite()
+            {
+                return Err("exit translation exceeds device range".into());
+            }
             if s.map_or_else(
                 || e.slots[old.unwrap()].stats.mounted_enter,
                 |s| s.stats.mounted_enter,

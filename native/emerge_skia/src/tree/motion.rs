@@ -7,21 +7,25 @@ use std::{
 };
 use wire::regular::Spec;
 
+pub(super) mod exit;
 pub(super) mod size;
 type Point = Arc<OnceLock<Instant>>;
 #[derive(Clone, Default)]
-pub(crate) struct Endpoints(Option<Arc<[Point]>>);
+pub(crate) struct Endpoints(Option<Arc<[Point]>>, bool);
 impl Endpoints {
-    pub fn observe(&self, at: Instant) {
+    pub fn observe(&self, at: Instant) -> bool {
+        let mut observed = false;
         for p in self.0.as_deref().unwrap_or_default() {
-            let _ = p.set(at);
+            observed |= p.set(at).is_ok();
         }
+        self.1 && observed
     }
 }
 #[derive(Clone)]
 pub(super) enum Property {
     Regular(Spec),
     Enter(Spec, Arc<declaration::Block>),
+    Exit(Spec, exit::Pose),
     ChangeSize(Arc<size::Run>),
     #[cfg(test)]
     Width(f64, f64),
@@ -97,7 +101,7 @@ impl Property {
     fn spec(&self) -> Option<Spec> {
         match self {
             Self::Regular(spec) => Some(*spec),
-            Self::Enter(_, _) | Self::ChangeSize(_) => None,
+            Self::Exit(..) | Self::Enter(_, _) | Self::ChangeSize(_) => None,
             #[cfg(test)]
             _ => None,
         }
@@ -120,6 +124,7 @@ impl Track {
             Property::Enter(_, captured) => captured,
             _ => &self.source,
         };
+        change.exit_before = matches!(self.property, Property::Exit(..));
         change.pose_before = Some((self.current, source.clone()));
     }
     fn value(&self, at: Instant) -> (Sample, bool) {
@@ -132,7 +137,7 @@ impl Track {
         );
         match self.property {
             Property::ChangeSize(ref w) => w.sample(at),
-            Property::Enter(spec, _) | Property::Regular(spec) => {
+            Property::Exit(spec, _) | Property::Enter(spec, _) | Property::Regular(spec) => {
                 let (pos, done) = spec.position(elapsed);
                 (Sample::Value(pos), done)
             }
@@ -153,7 +158,10 @@ impl Track {
                             lerp(f64::from(x[i]), f64::from(y[i])).round() as u8
                         })))
                     }
-                    Property::Regular(_) | Property::ChangeSize(_) | Property::Enter(_, _) => {
+                    Property::Exit(..)
+                    | Property::Regular(_)
+                    | Property::ChangeSize(_)
+                    | Property::Enter(_, _) => {
                         unreachable!()
                     }
                 };
@@ -228,12 +236,61 @@ impl Motion {
     }
     pub fn inherit(&mut self, old: &mut Self, v: &declaration::Records) {
         for (k, t) in old.tracks.drain().filter(|(k, _)| {
-            v.get(*k)
-                .is_some_and(|r| r.stats.mounted_enter || r.block.attrs.animation.sampled())
+            v.get(*k).is_some_and(|r| {
+                r.stats.mounted_enter
+                    || r.block.attrs.animation.sampled()
+                    || r.block.attrs.animation.has_exit()
+            })
         }) {
             let running = t.slot.is_some();
             self.insert(k, t, running);
         }
+    }
+    pub fn bind_exit(
+        &mut self,
+        k: Key,
+        source: &Arc<declaration::Block>,
+        from: exit::Pose,
+        done: &Point,
+        change: &mut changes::Change,
+        at: Instant,
+    ) {
+        if self
+            .tracks
+            .get(&k)
+            .is_some_and(|t| matches!(t.property, Property::Exit(..)))
+        {
+            return;
+        }
+        self.withdraw(k, change);
+        let spec = Spec::from_exit(&source.attrs, &source.raw);
+        let mut pose = source.attrs.clone();
+        from.apply(&mut pose);
+        self.insert(
+            k,
+            Track {
+                source: source.clone(),
+                pose,
+                property: Property::Exit(spec, from),
+                start: at,
+                #[cfg(test)]
+                duration: Duration::ZERO,
+                first: Some(Default::default()),
+                end: Some(done.clone()),
+                current: Sample::Value(0.),
+                terminal: false,
+                slot: None,
+            },
+            true,
+        );
+    }
+    pub fn prior_exit(&self, k: Key, s: Sample, a: &mut Attrs) {
+        let t = &self.tracks[&k];
+        let Property::Exit(spec, from) = t.property else {
+            unreachable!()
+        };
+        from.apply(a);
+        spec.apply_from(&t.source.raw, s.value().unwrap(), a, Some(from));
     }
     pub fn withdraw(&mut self, k: Key, change: &mut changes::Change) {
         if let Some(t) = self.tracks.get_mut(&k) {
@@ -358,6 +415,9 @@ impl Tree {
                 continue;
             }
             let dirty = match &t.property {
+                Property::Exit(spec, from) => {
+                    spec.apply_from(&t.source.raw, v.value().unwrap(), &mut t.pose, Some(*from))
+                }
                 Property::Enter(spec, captured) if !done => {
                     v.apply(&mut t.pose, &captured.raw, Some(*spec))
                 }
@@ -373,6 +433,7 @@ impl Tree {
             t.current = v;
             t.terminal = done;
             if dirty {
+                self.exits.changed(k);
                 e.touch(k);
                 changed = true;
             }
@@ -381,6 +442,7 @@ impl Tree {
     }
     pub(crate) fn motion_endpoints(&self) -> Endpoints {
         let m = &self.elements.attrs.motion;
+        let mut retires_exit = false;
         let points: Vec<_> = m
             .active
             .iter()
@@ -395,13 +457,12 @@ impl Tree {
                     }
                     return Some(first.clone());
                 }
-                t.end
-                    .as_ref()
-                    .filter(|p| t.terminal && p.get().is_none())
-                    .cloned()
+                let end = t.end.as_ref().filter(|p| t.terminal && p.get().is_none())?;
+                retires_exit |= matches!(t.property, Property::Exit(..));
+                Some(end.clone())
             })
             .collect();
-        Endpoints((!points.is_empty()).then(|| points.into()))
+        Endpoints((!points.is_empty()).then(|| points.into()), retires_exit)
     }
     #[cfg(test)]
     pub(super) fn linear(

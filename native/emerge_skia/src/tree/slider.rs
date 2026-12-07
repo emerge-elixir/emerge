@@ -17,11 +17,11 @@ pub(super) struct Range {
 }
 impl Attrs {
     pub(super) fn slider_params(&self, raw: &[u8]) -> Result<(Range, f64), &'static str> {
-        if self.slider_at.contains(&0) {
+        if self.shape_at.contains(&0) {
             return Err("missing slider range, value or step");
         }
         let [min, max, value, step] = self
-            .slider_at
+            .shape_at
             .map(|at| f64::from_be_bytes(raw[at as usize..][..8].try_into().unwrap()));
         if min >= max || step < 0. {
             return Err("invalid slider range or step");

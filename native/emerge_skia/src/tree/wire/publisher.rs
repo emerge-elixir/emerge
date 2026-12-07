@@ -2,6 +2,7 @@
 //! a pinned root and changed keys, never a wire message for layout to reapply.
 use super::{batch::Batch, *};
 mod base;
+mod departing;
 use crate::tree::declaration::{Block, Mounts, Order, Pages, Record, Records};
 use base::{BaseRoom, FlatRoom};
 use smallvec::SmallVec;
@@ -16,6 +17,7 @@ struct Totals {
     sliders: usize,
     styled: usize,
     animations: usize,
+    exits: usize,
     changes: usize,
     multiline: usize,
     bound: usize,
@@ -39,11 +41,12 @@ impl Totals {
     fn count(&mut self, shape: Shape, a: &Attrs, raw: usize, enter: bool, add: bool) {
         let count = |n: &mut usize, v: usize| if add { *n += v } else { *n -= v };
         count(&mut self.nodes, 1);
+        count(&mut self.exits, usize::from(a.animation.has_exit()));
         count(&mut self.styled, usize::from(a.states.any()));
         count(&mut self.changes, usize::from(a.changes_size()));
         count(
             &mut self.animations,
-            usize::from(enter || a.animation.sampled()),
+            usize::from(enter || a.animation.sampled() || a.animation.has_exit()),
         );
         count(&mut self.raw, raw);
         count(
@@ -69,7 +72,10 @@ impl Totals {
         count(&mut self.clip_nearby, usize::from(a.clip_nearby));
         count(&mut self.scrolls, usize::from(a.scroll.tracked()));
         self.had_scroll_callback |= add && a.scroll.emit;
-        count(&mut self.groups, usize::from(enter || a.priced_group()));
+        count(
+            &mut self.groups,
+            usize::from(enter || a.animation.has_exit() || a.priced_group()),
+        );
         count(&mut self.poses, usize::from(a.priced_pose()));
         count(&mut self.materials, usize::from(a.priced_material()));
         count(&mut self.material_bytes, a.priced_bytes());
@@ -80,7 +86,7 @@ impl Totals {
 // A workspace is sent only on growth. Its arrays are provisioned against the
 // declaration, not borrowed from a computing tree. In steady state a turn
 // carries no computed stores. Two glyph generations can overlap in measure.
-const DIMENSIONS: usize = 28;
+const DIMENSIONS: usize = 29;
 #[derive(Default, Clone, Copy)]
 struct Capacity {
     // Already reserved by the writer for old and staged generational keys.
@@ -160,6 +166,7 @@ impl Capacity {
                 t.styled.min(interaction::styles::MAX_ACTIVE),
                 t.animations,
                 t.changes,
+                t.exits,
             ],
             window,
         })
@@ -222,6 +229,7 @@ impl Capacity {
             styled,
             animations,
             changes,
+            exits,
         ] = self.dimensions;
         let editors = single + multi;
         let hits = paint::HitDemand {
@@ -268,6 +276,7 @@ impl Capacity {
             0,    // active state masks priced below
             0,    // sparse animation owners priced below
             0,    // presentation receipts priced below
+            0,    // installed exit sources priced below
         ];
         let legacy = std::iter::once(keys)
             .chain(self.dimensions)
@@ -382,6 +391,7 @@ impl Capacity {
                         + interaction::styles::credit(styled)
                         + motion::Motion::credit(animations)
                         + motion::size::Bank::credit(changes)
+                        + motion::exit::Bank::credit(exits)
                         + paint::hover_credit(hover, SESSION_READERS)
                         + paint::slider_credit(sliders, SESSION_READERS)
                         + paint::bound_stop_credit(bound, SESSION_READERS),
@@ -402,6 +412,7 @@ impl Capacity {
         t.workspace = Some(Arc::new(std::sync::Mutex::new(grant)));
         base_room.reserve(&mut t)?;
         t.elements.attrs.motion.reserve(animations)?;
+        t.exits.reserve(exits)?;
         t.elements.attrs.motion.sizes = motion::size::Bank::provision(changes)?;
         t.elements
             .editors
@@ -453,12 +464,15 @@ pub(crate) struct Publication {
     sliders: Vec<(u64, slider::Mounted)>,
     removed: Arc<[Key]>,
     root_slots: RootSlots,
+    projection: Option<Arc<declaration::Projected>>,
     workspace: Option<Box<Tree>>,
     totals: Totals,
     scale: f32,
     strikes: Arc<text::Strikes>,
 }
 pub(crate) struct Publisher {
+    exit_ends: Vec<Arc<std::sync::OnceLock<std::time::Instant>>>,
+    held: departing::Holds,
     shelf: Option<editor::Shelf>,
     elements: Elements,
     root: Option<Key>,
@@ -473,6 +487,9 @@ pub(crate) struct Publisher {
 /// Work supplied by the provisioner. Only the NIF writes the draft directory.
 /// Its base stays pinned so removing an entry cannot reclaim a subtree here.
 pub(crate) struct Draft {
+    exit_ends: Vec<Arc<std::sync::OnceLock<std::time::Instant>>>,
+    held: departing::Holds,
+    evicted: Option<Arc<[Key]>>,
     shelf: Option<editor::Shelf>,
     publication: Option<Publication>,
     withdrawals: SmallVec<[Arc<Block>; 4]>,
@@ -517,6 +534,7 @@ impl Draft {
         debug_assert_eq!(self.cursor, self.removed.len() + self.writes.len());
         let mut p = self.publication.take().expect("single commit");
         p.version = self.version.clone();
+        p.version.projected = p.projection.take();
         p
     }
 }
@@ -529,6 +547,8 @@ impl Publisher {
         let mut batch = Batch::default();
         batch.live = true;
         Self {
+            held: Default::default(),
+            exit_ends: Vec::new(),
             storage,
             shelf: None,
             elements: Elements {
@@ -570,7 +590,7 @@ impl Publisher {
         let normal = std::mem::take(&mut self.batch);
         self.batch.live = true;
         self.batch.catalog = catalog;
-        let result = self.stage(rows, scale, height);
+        let result = self.stage(rows, scale, height, || Ok(Default::default()));
         self.batch = normal;
         result
     }
@@ -579,7 +599,18 @@ impl Publisher {
             self.pages.trim();
         }
     }
+    pub fn has_finished_exit(&self) -> bool {
+        self.exit_ends.iter().any(|e| e.get().is_some())
+    }
+    pub fn cleanup(&mut self, scale: f32, height: Option<f32>) -> Result<Draft> {
+        self.prepare_at(
+            stream::Stream::bounded(0, &self.storage)?.finish()?,
+            scale,
+            height,
+        )
+    }
     pub fn collected(&mut self) {
+        self.held.collect(&mut self.elements);
         self.pages.reclaim();
     }
     #[cfg(test)]
@@ -592,13 +623,29 @@ impl Publisher {
         scale: f32,
         height: Option<f32>,
     ) -> Result<Draft> {
-        let result = self.stage(rows, scale, height);
+        self.prepare_with_frame(rows, scale, height, || Ok(Default::default()))
+    }
+    pub fn prepare_with_frame(
+        &mut self,
+        rows: stream::Rows,
+        scale: f32,
+        height: Option<f32>,
+        shown: impl FnOnce() -> Result<ExitFrame>,
+    ) -> Result<Draft> {
+        let result = self.stage(rows, scale, height, shown);
         // Retire this proof in its own turn, even on refusal. A fitting edit
         // after a large upload must not have to clear the upload's workset.
         self.batch.reset();
         result
     }
-    fn stage(&mut self, mut rows: stream::Rows, scale: f32, height: Option<f32>) -> Result<Draft> {
+    fn stage(
+        &mut self,
+        mut rows: stream::Rows,
+        scale: f32,
+        height: Option<f32>,
+        shown: impl FnOnce() -> Result<ExitFrame>,
+    ) -> Result<Draft> {
+        self.held.collect(&mut self.elements);
         let b = &mut self.batch;
         let e = &mut self.elements;
         rows.validate(b, e, self.root, self.budget)?;
@@ -619,6 +666,7 @@ impl Publisher {
         if media.extent > self.storage.media.single_limit() {
             return Err(storage::LIMIT.into());
         }
+        let departing = departing::Departure::prepare(b, e, &mut rows.document, shown)?;
         let mut t = self.totals;
         // Withdraw first: a batch may replace every one of the 64 font sizes.
         for s in &b.entries {
@@ -729,13 +777,22 @@ impl Publisher {
         } else {
             e.slots.capacity()
         };
-        let demand = Capacity::for_tree(t, keys, tree, framed, height, scale)?;
-        let growth = self
-            .capacity
-            .grow(demand, self.budget)
-            .or_else(|| font_notice.then_some(self.capacity));
-        let workspace = growth
-            .map(|c| c.provision(&self.storage.workspace))
+        let resident = e.slots.len() - e.ids.len() + departing.members;
+        let provision = |visual: Totals, stats: Subtree, framed| -> Result<_> {
+            let demand = Capacity::for_tree(visual, keys, stats, framed, height, scale)?;
+            let growth = self
+                .capacity
+                .grow(demand, self.budget)
+                .or_else(|| font_notice.then_some(self.capacity));
+            Ok((
+                growth,
+                growth
+                    .map(|c| c.provision(&self.storage.workspace))
+                    .transpose()?,
+            ))
+        };
+        let plain_workspace = (resident == 0)
+            .then(|| provision(t, tree, framed))
             .transpose()?;
         const RECORD: usize = size_of::<Record>() + 32;
         // Keep document admission conservative: include logical raw bytes
@@ -921,7 +978,10 @@ impl Publisher {
             b.removed_keys(e).collect()
         };
         let high = e.slots.len() + e.free_indices.len();
-        let indices = removed
+        let indices = departing
+            .evicted
+            .as_ref()
+            .unwrap_or(&removed)
             .iter()
             .rev()
             .map(|&k| e.slots[k].index)
@@ -929,7 +989,7 @@ impl Publisher {
             .chain(high..)
             .take(new)
             .collect::<Vec<_>>();
-        let inserted = b
+        let inserted: Vec<Key> = b
             .entries
             .iter()
             .filter(|s| s.attached && s.inserted)
@@ -1064,8 +1124,63 @@ impl Publisher {
             let defs = b.definitions.capacity() * flags;
             eprintln!("listener_draft records={records} blocks={blocks} definitions={defs}");
         }
+        let mut visual = t;
+        let mut visual_strikes = strikes.clone();
+        let build = || -> Result<_> {
+            if let Some(pair) = plain_workspace {
+                return Ok((None, pair));
+            }
+            writes.sort_unstable_by_key(|(k, _)| *k);
+            let public = |k: Key| {
+                let m = e.slots.get(k)?;
+                if m.private() || b.get(m.id).is_some_and(|s| !s.attached) {
+                    return None;
+                }
+                writes
+                    .binary_search_by_key(&k, |(key, _)| *key)
+                    .ok()
+                    .map(|i| &writes[i].1)
+                    .or_else(|| version.get(k))
+            };
+            let groups = self.held.branches().chain(departing.branches.iter());
+            let projection = departing::project(
+                groups,
+                public,
+                &mut visual,
+                &mut visual_strikes,
+                &mut rows.document,
+            )?;
+            if media.extent + visual_strikes.media_credit() > self.storage.media.single_limit() {
+                return Err(storage::LIMIT.into());
+            }
+            let stats = root
+                .and_then(|k| projection.as_ref()?.records.get(&k))
+                .map_or(tree, |r| r.stats);
+            if stats.height > MAX_DEPTH {
+                return Err(format!("visual tree depth exceeds {MAX_DEPTH}"));
+            }
+            let mut demand = visual;
+            demand.nodes = demand.nodes.max(t.nodes + resident);
+            Ok((projection, provision(demand, stats, None)?))
+        };
+        let (projection, (growth, workspace)) = match build() {
+            Ok(v) => v,
+            Err(e2) => {
+                for k in inserted {
+                    e.remove_mount(k);
+                }
+                return Err(e2);
+            }
+        };
+        let resident_limit =
+            resident_limit.saturating_sub(projection.as_ref().map_or(0, |v| v.resident_extent()));
+        let exit_ends = projection
+            .iter()
+            .flat_map(|p| p.branches.iter().map(|b| b.done.clone()))
+            .collect();
         let publication = Some(Publication {
             _descriptors: descriptors,
+            projection,
             root,
             version: Records::default(),
             changes,
@@ -1074,9 +1189,9 @@ impl Publisher {
             removed: removed.clone(),
             root_slots,
             workspace,
-            totals: t,
+            totals: visual,
             scale,
-            strikes: strikes.clone(),
+            strikes: visual_strikes,
         });
         if let Err(error) = self.pages.reserve(
             removed
@@ -1092,6 +1207,9 @@ impl Publisher {
         }
         let pages = std::mem::take(&mut self.pages);
         Ok(Draft {
+            exit_ends,
+            held: departing.holds,
+            evicted: departing.evicted,
             shelf,
             publication,
             withdrawals,
@@ -1130,7 +1248,9 @@ impl Publisher {
                 .owners
                 .fetch_sub(group.len(), std::sync::atomic::Ordering::Relaxed);
         }
-        for &k in d.removed.iter() {
+        self.exit_ends = d.exit_ends;
+        self.held.commit(d.held, e);
+        for &k in d.evicted.as_ref().unwrap_or(&d.removed).iter() {
             let m = e.remove_mount(k);
             e.free_indices.push(m.index);
         }
@@ -1184,11 +1304,21 @@ impl Publisher {
         scale: f32,
         height: Option<f32>,
     ) -> Result<Publication> {
+        self.apply_with_frame(wire, scale, height, Default::default())
+    }
+    #[cfg(test)]
+    pub(in crate::tree) fn apply_with_frame(
+        &mut self,
+        wire: &[u8],
+        scale: f32,
+        height: Option<f32>,
+        frame: ExitFrame,
+    ) -> Result<Publication> {
         let mut stream = stream::Stream::bounded(wire.len(), &self.storage)?;
         for (i, part) in wire.chunks(stream::CHUNK).enumerate() {
             stream.push(i * stream::CHUNK, part)?;
         }
-        let mut d = self.prepare_at(stream.finish()?, scale, height)?;
+        let mut d = self.prepare_with_frame(stream.finish()?, scale, height, || Ok(frame))?;
         while !d.apply_slice() {}
         if let Err(e) = d.check_extent() {
             self.release(d, false);
@@ -1296,10 +1426,30 @@ impl Publication {
         // paintless child. Never substitute the surviving parent's new summary.
         t.layers.navigation_changed |= lost_navigation;
         for &k in self.removed.iter() {
-            if e.slots.contains_key(k) {
+            if self.version.get(k).is_some() {
+                if e.slots.contains_key(k) {
+                    e.privatize(k);
+                }
+            } else if e.slots.contains_key(k) {
+                t.exits.bind(k, false);
                 t.layers.evict(k);
                 t.output.forget_material(k);
                 e.evict(k);
+            }
+        }
+        if let Some(p) = &previous.projected {
+            for k in p
+                .records
+                .keys()
+                .copied()
+                .filter(|k| self.version.get(*k).is_none())
+            {
+                if e.slots.contains_key(k) {
+                    t.exits.bind(k, false);
+                    t.layers.evict(k);
+                    t.output.forget_material(k);
+                    e.evict(k);
+                }
             }
         }
         let old = e
@@ -1342,18 +1492,26 @@ impl Publication {
         let mut bind = |c: Change| {
             let k = c.key;
             let r = self.version.get(k).unwrap();
+            let private = self.version.projected.is_some() && self.version.public(k).is_none();
+            t.exits
+                .bind(k, !private && r.block.attrs.animation.has_exit());
             if !e.slots.contains_key(k) {
-                e.slots.cache(k, Mount::new(r.id, r.shape, r.index));
-                e.ids.insert(r.id, k);
+                let id = if private { 0 } else { r.id };
+                e.slots.cache(k, Mount::new(id, r.shape, r.index));
+                if !private {
+                    e.ids.insert(id, k);
+                }
             }
             let m = &mut e.slots[k];
-            e.attrs.motion.bind(
-                k,
-                &r.block,
-                &mut m.change,
-                at,
-                r.stats.mounted_enter && previous.get(k).is_none(),
-            );
+            if !private {
+                e.attrs.motion.bind(
+                    k,
+                    &r.block,
+                    &mut m.change,
+                    at,
+                    r.stats.mounted_enter && previous.get(k).is_none(),
+                );
+            }
             if (m.parent, m.slot) != (r.parent, r.slot) {
                 m.change.old_parent.get_or_insert((m.parent, m.slot));
             }
@@ -1393,7 +1551,35 @@ impl Publication {
                 })
             });
         }
+        if !rebuild {
+            for p in [previous.projected.as_ref(), self.version.projected.as_ref()]
+                .into_iter()
+                .flatten()
+            {
+                for &key in p.records.keys().filter(|k| self.version.get(**k).is_some()) {
+                    bind(Change {
+                        key,
+                        art: ArtChange::Keep,
+                        membership: true,
+                    });
+                }
+            }
+        }
         self.changes.iter().copied().for_each(bind);
+        if let Some(p) = &self.version.projected {
+            for b in &p.branches {
+                let k = b.root();
+                let prior = e.attrs[k].clone();
+                let r = self.version.get(k).unwrap();
+                e.attrs
+                    .motion
+                    .bind_exit(k, &r.block, b.from, &b.done, &mut e.slots[k].change, at);
+                if prior.offset != e.attrs[k].offset || prior.opacity != e.attrs[k].opacity {
+                    t.layers.invalidate_attrs(e, k, &prior, &r.block.raw);
+                }
+                e.touch(k);
+            }
+        }
         for (id, mut slider) in self.sliders {
             let k = e.ids[&id];
             if e.sliders
@@ -1422,6 +1608,7 @@ impl Publication {
         // A display resize may have rebased the prior turn to a different
         // scale. Restore this version's proofs before preparing another epoch.
         if !rebuild && t.layers.prepared_scale != self.scale {
+            t.exits.invalidate();
             self.version.each(|k, r| e.slots[k].admitted = r.inputs);
         }
         t.output.cancel_fits(e);

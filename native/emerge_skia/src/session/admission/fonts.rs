@@ -1,8 +1,5 @@
 //! The registration call returns after admission, not after display installation.
 use super::*;
-// Reserved writer ticket for a synchronous registration. It participates in
-// the same display-change cancellation and commit CAS as a tree submission.
-pub(super) const FONT: u64 = CLOSED - 4;
 pub(super) struct FontLoad {
     name: String,
     weight: u32,
@@ -29,7 +26,7 @@ impl Admission {
         }
         if self
             .state
-            .compare_exchange(0, FONT, Ordering::AcqRel, Ordering::Acquire)
+            .compare_exchange(0, MAINTENANCE, Ordering::AcqRel, Ordering::Acquire)
             .is_err()
         {
             return Err("renderer busy or stopping during font registration".into());
@@ -94,53 +91,33 @@ impl Admission {
         }
         let display = self.display.load(Ordering::Acquire);
         let h = f32::from_bits((display >> 32) as u32);
-        let draft = if writer.has_root() {
-            let mut d = writer.prepare_fonts(
+        if writer.has_root() {
+            let d = writer.prepare_fonts(
                 catalog.clone(),
                 f32::from_bits(display as u32),
                 h.is_finite().then_some(h),
             )?;
-            while !d.apply_slice() {}
-            if let Err(e) = d.check_extent() {
-                writer.release(d, false);
-                return Err(e);
-            }
-            Some(d)
-        } else {
-            None
-        };
+            return self.publish_maintenance(
+                writer,
+                owner,
+                route,
+                d,
+                "display changed or renderer stopped during font registration",
+            );
+        }
         if self
             .state
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |state| {
                 // An unseen startup face needs no aperture; a configure arriving
                 // during preload must not make an otherwise valid startup fail.
-                (state == FONT || (draft.is_none() && state == (FONT | CANCEL)))
-                    .then_some(FONT | COMMIT)
+                (state == MAINTENANCE || state == (MAINTENANCE | CANCEL))
+                    .then_some(MAINTENANCE | COMMIT)
             })
             .is_err()
         {
-            if let Some(d) = draft {
-                writer.release(d, false)
-            }
             return Err("display changed or renderer stopped during font registration".into());
         }
-        if let Some(mut d) = draft {
-            let declaration = d.publish();
-            writer.release(d, true);
-            let edit = Accepted {
-                declaration,
-                revision: self.accepted.load(Ordering::Acquire),
-                route: route.clone(),
-                at: None,
-                times: Default::default(),
-            };
-            self.entries
-                .try_send(edit)
-                .expect("reserved font publication");
-            owner.actor.notify();
-        } else {
-            writer.set_fonts(catalog)
-        }
+        writer.set_fonts(catalog);
         Ok(())
     }
 }

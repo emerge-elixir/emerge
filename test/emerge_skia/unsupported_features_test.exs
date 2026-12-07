@@ -320,6 +320,37 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     Headless.pixels()
   end
 
+  test "unqualified exit leaves the target, entrance and listener intact" do
+    enter = Animation.animate_enter([[Transform.alpha(0)], [Transform.alpha(1)]], 250, :linear)
+
+    exit =
+      Animation.animate_exit(
+        [[width(px(5)), Transform.alpha(1)], [width(fill()), Transform.alpha(0)]],
+        200,
+        :linear
+      )
+
+    card =
+      el(
+        [width(px(24)), Background.color(:red), Event.on_click(:saved), enter, exit],
+        text("bye")
+      )
+
+    tree = row([], [card])
+    strict = start(config(:reject))
+    permissive = start(config(:warn_and_skip))
+
+    assert_raise RuntimeError, ~r/unsupported live exit/, fn ->
+      EmergeSkia.upload_tree(strict, tree)
+    end
+
+    {_, assigned} = EmergeSkia.upload_tree(permissive, tree)
+    assert [kept] = assigned.children
+
+    assert Map.delete(kept.attrs, :__attrs_hash) ==
+             Map.drop(card.attrs, [:__attrs_hash, :animate_exit])
+  end
+
   test "an unqualified enter is omitted as a whole, not partially played" do
     for {rows, repeat} <- [
           {[

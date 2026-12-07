@@ -76,7 +76,19 @@ installed frame shows the start pose. Edits to the same mounted element do not
 replay it; completion restores the latest ordinary attributes, not the last
 keyframe. One-shot rendering uses the ordinary attributes. Keep regular/change
 animation and interaction styles off this owner for its mounted lifetime.
-Exit on removal is not yet supported.
+
+To keep a departing notification visible, give that `el` an
+`Animation.animate_exit/4` with the same once-only translation/alpha fields.
+Use a non-root `el` in an `el`, row or column, with no child or a single
+ordinary text/empty child. The card can itself be a Nearby panel, but cannot
+host Nearby panels. Leave scrollbars, scroll positions, layout scale, file
+backgrounds, interaction styles and size/regular animation off the card and
+child. An entrance on the card can be interrupted by its exit.
+
+On removal, the card starts from its displayed pose and keeps its layout
+space until its last frame is displayed. It no longer receives input. Showing
+another card with the same key during dismissal mounts a new card; it does not
+reverse the departing one. One-shot export never plays the dismissal.
 
 Other animation declarations are still unsupported: in
 `:warn_and_skip` they are left off their owner; other attributes and callbacks

@@ -55,6 +55,7 @@ defmodule EmergeSkia.Compatibility do
             warnings: 0,
             regular_scope: regular_scope(),
             enter?: Native.enter_translations?(),
+            exit?: Native.exit_translations?(),
             pixel_change?: Native.pixel_width_change?(),
             label?: Native.content_label_change?(),
             accordion?: Native.content_accordion_change?(),
@@ -63,6 +64,7 @@ defmodule EmergeSkia.Compatibility do
           },
           0,
           false,
+          :root,
           :root
         )
 
@@ -103,7 +105,7 @@ defmodule EmergeSkia.Compatibility do
   defp description(:video), do: "skipping unsupported video/2 subtree"
   defp description(key), do: "skipping unsupported #{Keyword.fetch!(@attributes, key)} attribute"
 
-  defp visit(%Element{} = e, ctx, depth, hidden?, site) do
+  defp visit(%Element{} = e, ctx, depth, hidden?, site, host) do
     if depth > 512 or ctx.count >= 1_000_000,
       do: raise(ArgumentError, "tree exceeds depth or node limit")
 
@@ -114,7 +116,7 @@ defmodule EmergeSkia.Compatibility do
     ctx = claim(%{ctx | count: ctx.count + 1}, e.key)
     check_shape!(e.type, e.children)
     wide? = site == :wide_metrics or (ctx.label? and not label_metrics?(e.attrs))
-    {attrs, mask} = attributes(e, ctx, if(wide?, do: :wide_metrics, else: site))
+    {attrs, mask} = attributes(e, ctx, if(wide?, do: :wide_metrics, else: site), host)
 
     {hidden?, warnings} =
       cond do
@@ -134,10 +136,18 @@ defmodule EmergeSkia.Compatibility do
         true -> e.type
       end
 
-    {children, ctx} = edges(e.children, ctx, depth, hidden?, group, child_site)
+    {children, ctx} = edges(e.children, ctx, depth, hidden?, group, child_site, e.type)
 
     {nearby, ctx} =
-      edges(e.nearby, ctx, depth, hidden?, :nearby, if(wide?, do: :wide_metrics, else: :nearby))
+      edges(
+        e.nearby,
+        ctx,
+        depth,
+        hidden?,
+        :nearby,
+        if(wide?, do: :wide_metrics, else: :nearby),
+        e.type
+      )
 
     {if(!hidden?, do: %{e | attrs: attrs, children: children, nearby: nearby}), ctx}
   end
@@ -151,9 +161,9 @@ defmodule EmergeSkia.Compatibility do
     %{ctx | seen: MapSet.put(ctx.seen, key)}
   end
 
-  defp edges([], ctx, _, _, _, _), do: {[], ctx}
+  defp edges([], ctx, _, _, _, _, _), do: {[], ctx}
 
-  defp edges(items, ctx, depth, hidden?, group, site) do
+  defp edges(items, ctx, depth, hidden?, group, site, host) do
     {rev, ctx, _, _} =
       Enum.reduce(items, {[], ctx, nil, 0}, fn item, {acc, ctx, mode, n} ->
         if n >= 65_535, do: raise(ArgumentError, "too many children or nearby mounts")
@@ -163,7 +173,7 @@ defmodule EmergeSkia.Compatibility do
         if mode != nil and mode != keyed,
           do: raise(ArgumentError, "mixed keyed and unkeyed #{group} siblings")
 
-        {child, ctx} = visit(e, ctx, depth + 1, hidden?, site)
+        {child, ctx} = visit(e, ctx, depth + 1, hidden?, site, host)
 
         acc =
           cond do
@@ -321,13 +331,15 @@ defmodule EmergeSkia.Compatibility do
          %{
            regular_scope: scope,
            enter?: enter?,
+           exit?: exit?,
            pixel_change?: pixel_change?,
            label?: label?,
            accordion?: accordion?,
            legacy_fonts?: legacy_fonts?,
            legacy_spacing?: legacy_spacing?
          },
-         site
+         site,
+         host
        ) do
     {kept, mask} =
       Enum.reduce(attrs, {attrs, 0}, fn
@@ -355,6 +367,13 @@ defmodule EmergeSkia.Compatibility do
           if qualified?,
             do: {kept, mask},
             else: {Map.delete(kept, :animate_change), mask ||| @bits.animate_change}
+
+        {:animate_exit, val}, {kept, mask} when exit? ->
+          spec = Emerge.Engine.AttrValidation.normalize_animation!(:animate_exit, val)
+
+          if spec.repeat == :once and enter_translation?(spec) and exit_card?(element, host),
+            do: {kept, mask},
+            else: {Map.delete(kept, :animate_exit), mask ||| @bits.animate_exit}
 
         {:animate_enter, val}, {kept, mask} when enter? ->
           spec = Emerge.Engine.AttrValidation.normalize_animation!(:animate_enter, val)
@@ -399,6 +418,26 @@ defmodule EmergeSkia.Compatibility do
       {Map.put(kept, :__attrs_hash, Attrs.attrs_hash(kept)), mask}
     end
   end
+
+  defp exit_card?(%{type: :el, attrs: a, children: kids, nearby: []}, host)
+       when host in [:row, :column, :el] do
+    exit_box?(a) and abs(a[:move_x] || 0) <= 65_536 and abs(a[:move_y] || 0) <= 65_536 and
+      is_nil(a[:animate]) and is_nil(a[:animate_change]) and
+      Enum.all?(kids, fn c ->
+        c.type in [:text, :none] and c.nearby == [] and exit_box?(c.attrs) and
+          is_nil(c.attrs[:animate_enter]) and is_nil(c.attrs[:animate]) and
+          is_nil(c.attrs[:animate_change])
+      end)
+  end
+
+  defp exit_card?(_, _), do: false
+
+  defp exit_box?(a),
+    do:
+      no_overrides?(a) and is_nil(a[:layout_scale]) and a[:scrollbar_x] != true and
+        a[:scrollbar_y] != true and is_nil(a[:scroll_x]) and is_nil(a[:scroll_y]) and
+        is_nil(a[:scroll_position_x]) and is_nil(a[:scroll_position_y]) and
+        not match?({:image, _, _}, a[:background]) and not match?({:image, _}, a[:background])
 
   defp enter_translation?(%{repeat: repeat, keyframes: rows}) when repeat in [:once, 1] do
     Enum.all?(rows, fn row ->

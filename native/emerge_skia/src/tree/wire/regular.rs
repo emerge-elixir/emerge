@@ -163,11 +163,12 @@ fn check_duration(ms: f64, cycles: Option<u32>) -> Result<()> {
     }
     Ok(())
 }
-pub(super) fn validate_exit(data: &[u8]) -> Result<()> {
+pub(super) fn validate_exit(data: &[u8]) -> Result<bool> {
     let mut r = Reader(data);
-    rows(&mut r, true)?;
+    let reach = rows(&mut r, true)?;
     let (ms, _, cycles) = timing(&mut r, true)?;
-    check_duration(ms, cycles)
+    check_duration(ms, cycles)?;
+    Ok(!reach.has(1) && !reach.has(2) && reach.max_offset <= ENTER_OFFSET_LIMIT)
 }
 impl Spec {
     pub(super) fn decode(raw: &[u8], data: &[u8]) -> Result<(Self, Reach)> {
@@ -186,6 +187,10 @@ impl Spec {
             && reach.fields != 0
             && reach.fields & !allowed == 0
             && reach.max_offset <= ENTER_OFFSET_LIMIT
+    }
+    pub fn from_exit(a: &Attrs, raw: &[u8]) -> Self {
+        let data = Reader(&raw[a.shape_at[0] as usize..]).block().unwrap();
+        Self::read(raw, data).expect("validated translation exit")
     }
     pub fn from_attrs(a: &Attrs, raw: &[u8]) -> Self {
         let data = Reader(&raw[a.animation.offset()..]).block().unwrap();
@@ -282,6 +287,15 @@ impl Spec {
         })
     }
     pub fn apply(self, raw: &[u8], pos: f64, a: &mut Attrs) -> bool {
+        self.apply_from(raw, pos, a, None)
+    }
+    pub fn apply_from(
+        self,
+        raw: &[u8],
+        pos: f64,
+        a: &mut Attrs,
+        from: Option<motion::exit::Pose>,
+    ) -> bool {
         // Material values are copied at the sampled phase directly into the scene.
         if self.material.is_some() {
             return true;
@@ -289,7 +303,15 @@ impl Spec {
         let (i, u) = self.segment(pos);
         let mut start = [0.; FIELDS];
         for (tag, x) in self.fields(raw, i) {
-            start[index(tag).unwrap()] = x;
+            start[index(tag).unwrap()] = if let Some(p) = from.filter(|_| i == 0) {
+                match tag {
+                    31 | 32 => p.offset()[(tag - 31) as usize],
+                    35 => p.alpha(),
+                    _ => x,
+                }
+            } else {
+                x
+            };
         }
         let mut changed = false;
         let before = (a.offset, a.rotation, a.pose, a.opacity);

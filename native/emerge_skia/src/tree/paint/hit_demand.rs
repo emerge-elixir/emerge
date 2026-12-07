@@ -58,6 +58,7 @@ impl HitTopology {
     }
     pub(in crate::tree) fn owner(&mut self, shape: Shape, a: &Attrs, enter: bool) {
         let plain = !enter
+            && !a.animation.has_exit()
             && !a.animation.sampled()
             && !a.states.any()
             && a.layout_scale.is_none()
@@ -89,6 +90,7 @@ impl HitTopology {
         self.mouse = self.child_mouse | a.actions.mouse_bits();
         self.own = a.actions.any() || a.scroll.tracked() || shape == Shape::Paragraph;
         self.complex = enter
+            || a.animation.has_exit()
             || self.complex_children
             || a.animation.sampled()
             || a.states.any()

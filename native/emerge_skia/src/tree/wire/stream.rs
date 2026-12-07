@@ -339,12 +339,15 @@ impl Rows {
         // Only unknown names (formerly decoded as Sans) may have gained an
         // ordinal. A new variant of a known name needs no block copies.
         let candidates = || {
-            e.slots.iter().filter_map(|(k, m)| {
-                let block = &version.get(k).unwrap().block;
-                (block.attrs.family == Some(Family::Sans)
-                    || block.attrs.states.fonts.faces & Family::Sans.bit() != 0)
-                    .then_some((k, m, block))
-            })
+            e.slots
+                .iter()
+                .filter(|(_, m)| !m.private())
+                .filter_map(|(k, m)| {
+                    let block = &version.get(k).unwrap().block;
+                    (block.attrs.family == Some(Family::Sans)
+                        || block.attrs.states.fonts.faces & Family::Sans.bit() != 0)
+                        .then_some((k, m, block))
+                })
         };
         let owners = if new_name { candidates().count() } else { 0 };
         let scratch = batch::Batch::display_bytes::<true>(n as u128)

@@ -134,7 +134,46 @@ impl Batch {
             _ => false,
         }
     }
+    fn check_exit_site(&self, e: &Elements, id: u64) -> Result<()> {
+        let (_, a) = self.declaration(e, id);
+        if !self.live || !a.animation.has_exit() {
+            return Ok(());
+        }
+        let plain = |a: &Attrs| {
+            !a.states.any() && !a.scroll.tracked() && a.layout_scale.is_none() && !a.has_art()
+        };
+        let stats = self
+            .get(id)
+            .map_or_else(|| e.slots[e.ids[&id]].stats, |s| s.stats);
+        let host = self
+            .get(id)
+            .map_or_else(
+                || e.slots[e.ids[&id]].parent.map(|p| e.slots[p].id),
+                |s| s.parent,
+            )
+            .is_some_and(|p| {
+                matches!(
+                    self.declaration(e, p).0,
+                    Shape::El | Shape::Row | Shape::Column
+                )
+            });
+        if !host
+            || stats.mounts != 0
+            || !plain(a)
+            || a.shape_at[0] == 0
+            || a.animation.sampled() && a.motion_effect != MotionEffect::Enter
+            || a.offset.iter().any(|x| x.abs() > ENTER_OFFSET_LIMIT)
+            || !self.layout_children(e, id).all(|c| {
+                let (kind, a) = self.declaration(e, c);
+                matches!(kind, Shape::Text | Shape::Empty) && plain(a) && !a.animation.sampled()
+            })
+        {
+            return Err("unsupported live exit: expected a block El with translation or alpha and an optional text child".into());
+        }
+        Ok(())
+    }
     fn check_content_site(&self, e: &Elements, id: u64) -> Result<()> {
+        self.check_exit_site(e, id)?;
         let (_, owner) = self.declaration(e, id);
         match owner.motion_effect {
             MotionEffect::ContentHeight => {

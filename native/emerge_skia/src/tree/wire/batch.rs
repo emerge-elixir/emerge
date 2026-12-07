@@ -601,9 +601,6 @@ impl Batch {
             if !d.referenced {
                 return Err("unused attribute definition".into());
             }
-            if self.live && d.attrs.animation.has_exit() {
-                return Err("live animate_exit is unsupported".into());
-            }
         }
         let target_id = target.map_or(0, |k| e.slots[k].id);
         let parent = target.and_then(|k| e.slots[k].parent);
@@ -619,8 +616,7 @@ impl Batch {
             ));
         }
         self.visit(e, b)?;
-        if !self.live
-            && parent.is_none()
+        if parent.is_none()
             && let Some(id) = root
             && self.declaration(e, id).1.animation.has_exit()
         {

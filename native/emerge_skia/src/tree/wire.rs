@@ -424,7 +424,7 @@ fn decode_funded(
                 a.actions.set(tag, true);
             }
             tag @ 80..=83 if shape == Shape::Slider => {
-                let slot = &mut a.slider_at[(tag - 80) as usize];
+                let slot = &mut a.shape_at[(tag - 80) as usize];
                 if *slot != 0 {
                     return Err("duplicate slider parameter".into());
                 }
@@ -458,7 +458,10 @@ fn decode_funded(
                 if shape != Shape::El || a.animation.has_exit() {
                     return Err("expected one exit declaration on an El".into());
                 }
-                regular::validate_exit(r.block()?)?;
+                let offset = (raw.len() - r.0.len()) as u32;
+                if regular::validate_exit(r.block()?)? {
+                    a.shape_at[0] = offset;
+                }
                 a.animation.declare_exit();
             }
             tag @ (65 | 66) if !a.animation.sampled() => {

@@ -18,6 +18,7 @@ pub(super) struct Change {
     pub attrs: Option<declaration::LocalKey>,
     pub order: Option<OrderSpan<Key>>,
     pub before: Option<std::sync::Arc<declaration::Record>>,
+    pub exit_before: bool,
     pub pose_before: Option<(motion::Sample, std::sync::Arc<declaration::Block>)>,
 }
 impl Mount {
@@ -64,7 +65,7 @@ impl Elements {
     // mint a collidable number. A private occurrence is named by its existing
     // generational Key directly; 0 means no wire alias. All layout, text and
     // drawing storage stays keyed by k. No reverse ghost index is needed.
-    fn withdraw_name(&mut self, k: Key) {
+    pub(super) fn withdraw_name(&mut self, k: Key) {
         let id = std::mem::take(&mut self.slots[k].id);
         if id != 0 {
             let removed = self.ids.remove(&id);
@@ -386,18 +387,23 @@ impl Layers {
             if let Some((old, source)) = &change.pose_before {
                 // The mount spec can outlive a rebind or withdrawal. Sample its fields
                 // over the ordinary declaration that actually produced the old frame.
-                let (base, spec) = if source.attrs.motion_effect == MotionEffect::Enter {
-                    (
-                        change.before.as_ref().map(|r| &r.block).unwrap_or_else(|| {
-                            &e.attrs.version.as_ref().unwrap().get(k).unwrap().block
-                        }),
-                        Some(wire::regular::Spec::from_attrs(&source.attrs, &source.raw)),
-                    )
-                } else {
-                    (source, None)
-                };
+                let (base, spec) =
+                    if !change.exit_before && source.attrs.motion_effect == MotionEffect::Enter {
+                        (
+                            change.before.as_ref().map(|r| &r.block).unwrap_or_else(|| {
+                                &e.attrs.version.as_ref().unwrap().get(k).unwrap().block
+                            }),
+                            Some(wire::regular::Spec::from_attrs(&source.attrs, &source.raw)),
+                        )
+                    } else {
+                        (source, None)
+                    };
                 let mut prior = base.attrs.clone();
-                old.apply(&mut prior, &source.raw, spec);
+                if change.exit_before {
+                    e.attrs.motion.prior_exit(k, *old, &mut prior);
+                } else {
+                    old.apply(&mut prior, &source.raw, spec);
+                }
                 check_policies |= prior.scroll_policy.len != 0 || e.attrs[k].scroll_policy.len != 0;
                 self.invalidate_attrs(e, k, &prior, &base.raw);
             }
@@ -453,7 +459,7 @@ impl Layers {
             self.invalidate_scroll_policies(e);
         }
     }
-    fn invalidate_attrs(&mut self, e: &Elements, k: Key, old: &Attrs, old_raw: &[u8]) {
+    pub(super) fn invalidate_attrs(&mut self, e: &Elements, k: Key, old: &Attrs, old_raw: &[u8]) {
         let next = &e.attrs[k];
         let depth = e.depth(k);
         let shape = e.slots[k].shape;

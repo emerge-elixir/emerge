@@ -2309,6 +2309,7 @@ fn local_point(x: f32, y: f32, origin: [f32; 2], scale: f32) -> [f64; 2] {
 #[derive(Clone, Default)]
 pub(crate) struct Scene {
     pub(crate) size_frame: motion::size::Frame,
+    pub(crate) exit_frame: motion::exit::Frame,
     fonts: Option<Arc<text::Strikes>>,
     pub hover_epoch: u64,
     pub mouse_mask: u32,
@@ -2531,9 +2532,11 @@ impl Tree {
             None
         };
         let size_frame = self.elements.attrs.motion.size_frame()?;
+        let exit_frame = self.exits.frame(&self.elements)?;
         o.install();
         let scene = Scene {
             size_frame,
+            exit_frame,
             fonts: self
                 .layers
                 .text

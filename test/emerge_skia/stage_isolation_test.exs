@@ -97,6 +97,46 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
         )
       end
 
+      def render(%{pose: {:depart, show?}}) do
+        kids =
+          if show?,
+            do: [
+              el(
+                [
+                  key(:card),
+                  width(px(24)),
+                  height(fill()),
+                  Background.color(:red),
+                  Event.on_click(:card),
+                  Animation.animate_exit(
+                    [[Transform.alpha(1)], [Transform.alpha(0)]],
+                    400,
+                    :linear
+                  )
+                ],
+                none()
+              )
+            ],
+            else: []
+
+        row(
+          [width(fill()), height(fill())],
+          kids ++
+            [
+              el(
+                [
+                  key(:peer),
+                  width(fill()),
+                  height(fill()),
+                  Background.color(:blue),
+                  Event.on_click(:peer)
+                ],
+                none()
+              )
+            ]
+        )
+      end
+
       def render(%{pose: {:width_change, w, route}}) do
         row([width(fill()), height(fill())], [
           el(
@@ -557,6 +597,24 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
     end
 
     if @api == :headless do
+      test "a ready exit still leaves clicks on the installed card; its visible ghost does not",
+           %{v: v, r: r} do
+        send(v, {:pose, {:depart, true}})
+        stage(:installed, 3)
+        gate(r, :opportunity, true)
+        send(v, {:pose, {:depart, false}})
+        stage(:ready, 4)
+        click_point(r, {8.0, 4.0})
+        assert_receive {:routed, {:card, %{x: 8.0, y: 4.0}}}
+        gate(r, :opportunity, false)
+        stage(:installed, 4)
+        click_point(r, {8.0, 4.0})
+        await_pixel(r, 4, {8, 4, 1, 1}, <<0, 0, 255, 255>>)
+        refute_received {:routed, {:card, _}}
+        click_point(r, {8.0, 4.0})
+        assert_receive {:routed, {:peer, %{x: 8.0, y: 4.0}}}
+      end
+
       test "holding the first ready entrance past its duration does not consume its clock", %{
         v: v,
         r: r

@@ -220,9 +220,7 @@ ordinary declaration with frame zero. Only a live new attachment captures the
 spec; later declarations cannot replay it. Detached layout/render ignores the
 clock. Detached tag `67` validates a once-only exit on a non-root El but never
 applies it to layout or paint. Rows can declare X/Y translation, alpha and/or
-width/height (pixel, content, fill or weighted fill). Live retained removal is
-still unsupported: strict submission rejects the policy; permissive projection
-omits it. A dormant exit does not suppress a supported regular first frame.
+width/height (pixel, content, fill or weighted fill). Live tag `67` accepts only bounded paint X/Y and alpha rows on a block El in an El, Row or Column, with an optional plain Text/Empty leaf. This narrower capability is independent of detached validation. A qualified card leaves its public order and input immediately in the removal scene but keeps its private layout slot until terminal installation. A dormant exit does not suppress a supported regular first frame.
 
 The retained reader uses the existing scroll tags. Axis enables are `7` (Y) and `8` (X). Legacy pixel offsets `38`/`39` retain their encoding; an explicit position on the same axis takes precedence in either field order:
 

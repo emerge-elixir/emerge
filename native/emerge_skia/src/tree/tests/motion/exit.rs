@@ -154,10 +154,379 @@ fn both_ingresses_refuse_malformed_exit_without_disturbing_the_accepted_tree() {
         }
         let good = set_bar(shared, bar(&[fade()]));
         d.patch(&good).unwrap();
-        assert_eq!(
-            p.apply(&good, 1.).err().unwrap(),
-            "live animate_exit is unsupported"
-        );
+        p.apply(&good, 1.).unwrap().install(&mut live);
         check_strip(&mut live, 20);
     }
+}
+
+#[test]
+fn a_cut_publication_parks_the_visual_in_its_slot_across_queued_reuse() {
+    for table in [false, true] {
+        let mut writer = Publisher::new(0);
+        let mut t = Tree::for_session(0);
+        let rgba = |s: &paint::Scene, x: usize| s.rasterize().unwrap()[4 * x..4 * x + 4].to_vec();
+        let draw = |t: &mut Tree| {
+            t.refresh(80., 10., 1.).unwrap();
+            t.seal().unwrap()
+        };
+        writer
+            .apply(&strip(table, bar(&[fade()])), 1.)
+            .unwrap()
+            .install(&mut t);
+        let old = draw(&mut t);
+        let pressed = old.hits.target_at(old.viewport, 5., 5.).unwrap().0;
+        let index = t.elements.slots[pressed.0].index;
+        let cut = writer
+            .apply_with_frame(&patch(2, 0, &[]), 1., None, old.exit_frame.clone())
+            .unwrap();
+        assert!(writer.apply(&set_bar(table, bar(&[])), 1.).is_err());
+        let green = block(&[px(1, 20.), px(2, 10.), color([0, 255, 0]), vec![40, 1]]);
+        let reuse = writer
+            .apply(
+                &patch(1, 1, &[edges(1, 1, &[2, 3]), node(2, 4, green, &[])]),
+                1.,
+            )
+            .unwrap();
+        cut.install(&mut t);
+        let parked = draw(&mut t);
+        assert_eq!(rgba(&parked, 5), [255, 0, 0, 255]);
+        assert!(parked.hits.listener_at(parked.viewport, 5., 5.).is_none());
+        assert_eq!(
+            parked.hits.target_at(parked.viewport, 25., 5.).unwrap().1,
+            3
+        );
+        reuse.install(&mut t);
+        let both = draw(&mut t);
+        assert_eq!(rgba(&both, 5), [255, 0, 0, 255]);
+        assert_eq!(rgba(&both, 25), [0, 255, 0, 255]);
+        assert_eq!(rgba(&both, 45), [0, 0, 255, 255]);
+        assert!(!both.hits.has_target(pressed));
+        assert!(old.hits.has_target(pressed));
+        let (key, id, x, ..) = both.hits.target_at(both.viewport, 25., 5.).unwrap();
+        assert_eq!((id, x), (2, 5.));
+        assert_ne!(pressed, key);
+        assert_eq!(t.elements.slots[pressed.0].index, index);
+        assert_ne!(t.elements.slots[key.0].index, index);
+        // Observe the old endpoint only after the replacement is visible. The
+        // same public id isn't a release token. Readers before, during and
+        // after the cut remain usable across reclamation.
+        let at = Instant::now();
+        t.motion_endpoints().observe(at);
+        t.sample_motion(at + Duration::from_secs(1));
+        let transparent = draw(&mut t);
+        assert_eq!(rgba(&transparent, 5), [0; 4]);
+        t.motion_endpoints().observe(at + Duration::from_secs(1));
+        let mut d = writer.cleanup(1., None).unwrap();
+        while !d.apply_slice() {}
+        d.check_extent().unwrap();
+        let clean = d.publish();
+        writer.release(d, true);
+        clean.install(&mut t);
+        writer.collected();
+        let final_frame = draw(&mut t);
+        assert_eq!(rgba(&final_frame, 5), [0, 255, 0, 255]);
+        assert_eq!(
+            final_frame
+                .hits
+                .target_at(final_frame.viewport, 5., 5.)
+                .unwrap()
+                .0,
+            key
+        );
+        assert_eq!(rgba(&both, 5), [255, 0, 0, 255]);
+        assert!(old.hits.has_target(pressed));
+    }
+}
+
+#[test]
+fn interrupted_exit_fades_from_installed_alpha_and_releases_only_after_terminal_install() {
+    let mut enter = scalar_spec(35, &[0., 1.], 100., "linear", &[0]);
+    enter[0] = 66;
+    for table in [false, true] {
+        let at = Instant::now();
+        let ms = |n| at + Duration::from_millis(n);
+        let draw = |t: &mut Tree| {
+            t.refresh(80., 10., 1.).unwrap();
+            t.seal().unwrap()
+        };
+        let mut p = Publisher::new(0);
+        let mut t = Tree::for_session(0);
+        p.apply(
+            &strip(
+                table,
+                bar(&[
+                    enter.clone(),
+                    exit(scalar_spec(35, &[0.8, 0.2], 360., "linear", &[0])),
+                ]),
+            ),
+            1.,
+        )
+        .unwrap()
+        .install_at(&mut t, at);
+        draw(&mut t);
+        t.motion_endpoints().observe(ms(100));
+        t.sample_motion(ms(142));
+        let shown = draw(&mut t);
+        let first = shown.rasterize().unwrap();
+        assert_eq!(&first[..4], &[107, 0, 0, 107]);
+        let old = shown.hits.target_at(shown.viewport, 5., 5.).unwrap().0;
+        t.sample_motion(ms(184));
+        let discarded = draw(&mut t);
+        assert_eq!(&discarded.rasterize().unwrap()[..4], &[214, 0, 0, 214]);
+        // New latest timing and destination; neither this edit nor the 84%
+        // candidate is the displayed source for the real removal.
+        p.apply(&set_bar(table, bar(&[fade()])), 1.)
+            .unwrap()
+            .install_at(&mut t, ms(185));
+        p.apply_with_frame(&patch(2, 0, &[]), 1., None, shown.exit_frame.clone())
+            .unwrap()
+            .install_at(&mut t, ms(200));
+        t.sample_motion(ms(260));
+        let start = draw(&mut t);
+        assert_eq!(start.rasterize().unwrap(), first);
+        assert!(!start.hits.has_target(old));
+        assert!(shown.hits.has_target(old));
+        t.motion_endpoints().observe(ms(260));
+        t.sample_motion(ms(350));
+        let half = draw(&mut t);
+        assert_eq!(&half.rasterize().unwrap()[..4], &[54, 0, 0, 54]);
+        assert_eq!(half.hits.target_at(half.viewport, 25., 5.).unwrap().1, 3);
+        t.sample_motion(ms(440));
+        let clear = draw(&mut t);
+        assert_eq!(&clear.rasterize().unwrap()[..4], &[0; 4]);
+        let discarded_end = t.motion_endpoints();
+        drop(discarded_end);
+        assert!(!p.has_finished_exit());
+        assert!(t.motion_active());
+        assert!(clear.hits.target_at(clear.viewport, 5., 5.).is_none());
+        t.motion_endpoints().observe(ms(500));
+        assert!(p.has_finished_exit());
+        assert!(!t.motion_active());
+        let mut d = p.cleanup(1., None).unwrap();
+        while !d.apply_slice() {}
+        d.check_extent().unwrap();
+        let release = d.publish();
+        p.release(d, true);
+        release.install_at(&mut t, ms(501));
+        assert!(!p.has_finished_exit());
+        assert!(!t.motion_active());
+        drop(discarded);
+        let next = draw(&mut t);
+        assert_eq!(&next.rasterize().unwrap()[..4], &[0, 0, 255, 255]);
+        assert_eq!(next.hits.target_at(next.viewport, 5., 5.).unwrap().1, 3);
+        assert_eq!(start.rasterize().unwrap(), first);
+    }
+}
+
+#[test]
+fn a_never_displayed_card_does_not_take_a_visual_slot_on_removal() {
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    let initial = p.apply(&strip(true, bar(&[fade()])), 1.).unwrap();
+    let cut = p.apply(&patch(2, 0, &[]), 1.).unwrap();
+    initial.install(&mut t);
+    cut.install(&mut t);
+    check_strip(&mut t, 0);
+    assert!(!p.has_finished_exit());
+}
+
+#[test]
+fn multiple_departing_panels_keep_their_order_before_same_or_different_slot_replacements() {
+    use crate::tree::tests::nearby::mounted;
+    for slot in [6, 4] {
+        let mut p = Publisher::new(0);
+        let mut t = Tree::for_session(0);
+        let bg = |rgb| block(&[px(1, 20.), px(2, 10.), color(rgb), vec![61, 1], fade()]);
+        let host = || node(1, 4, block(&[px(1, 40.), px(2, 12.)]), &[]);
+        p.apply(
+            &upload(&[
+                mounted(host(), &[(6, 2), (6, 3)]),
+                node(2, 4, bg([255, 0, 0]), &[]),
+                node(3, 4, bg([0, 255, 0]), &[]),
+            ]),
+            1.,
+        )
+        .unwrap()
+        .install(&mut t);
+        let draw = |t: &mut Tree| {
+            t.refresh(60., 30., 1.).unwrap();
+            t.seal().unwrap()
+        };
+        let old = draw(&mut t);
+        let ink = old.rasterize().unwrap();
+        assert_eq!(&ink[..4], &[0, 255, 0, 255]);
+        let press = old.hits.listener_at(old.viewport, 5., 5.).unwrap().key;
+        let cut = p
+            .apply_with_frame(
+                &patch(1, 1, &[edges(1, 4, &[])]),
+                1.,
+                None,
+                old.exit_frame.clone(),
+            )
+            .unwrap();
+        let next = p
+            .apply(
+                &patch(
+                    1,
+                    1,
+                    &[
+                        mounted(edges(1, 4, &[]), &[(slot, 2)]),
+                        node(2, 4, bg([0, 0, 255]), &[]),
+                    ],
+                ),
+                1.,
+            )
+            .unwrap();
+        cut.install(&mut t);
+        let parked = draw(&mut t);
+        assert_eq!(parked.rasterize().unwrap(), ink);
+        assert!(parked.hits.captured(press, 5., 5.).is_none());
+        assert!(parked.hits.listener_at(parked.viewport, 5., 5.).is_none());
+        next.install(&mut t);
+        let both = draw(&mut t);
+        let y = if slot == 4 { 12 } else { 0 };
+        let off = y * 60 * 4;
+        let pixels = both.rasterize().unwrap();
+        assert_eq!(&pixels[off..off + 4], &[0, 0, 255, 255]);
+        if slot == 4 {
+            assert_eq!(&pixels[..4], &[0, 255, 0, 255]);
+        }
+        let hit = both
+            .hits
+            .listener_at(both.viewport, 5., y as f32 + 5.)
+            .unwrap();
+        assert_eq!((hit.id, hit.local), (2, [5., 5.]));
+        assert_ne!(hit.key, press);
+        assert!(old.hits.captured(press, 5., 5.).is_some());
+    }
+}
+
+#[test]
+fn live_cut_keeps_the_card_but_a_claimed_text_moves_only_once() {
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    let text = block(&[text("bye")[2..].to_vec(), vec![61, 1]]);
+    let full = upload(&[
+        node(1, 1, block(&[]), &[2, 4]),
+        node(2, 4, bar(&[fade()]), &[3]),
+        node(3, 5, text, &[]),
+        node(4, 4, block(&[px(1, 40.), px(2, 16.)]), &[]),
+    ]);
+    p.apply(&full, 1.).unwrap().install(&mut t);
+    let draw = |t: &mut Tree| {
+        t.refresh(80., 16., 1.).unwrap();
+        t.seal().unwrap()
+    };
+    let old = draw(&mut t);
+    let key = t.elements.ids[&3];
+    let cut = patch(1, 1, &[edges(1, 1, &[4]), edges(4, 4, &[3])]);
+    p.apply_with_frame(&cut, 1., None, old.exit_frame.clone())
+        .unwrap()
+        .install(&mut t);
+    let parked = draw(&mut t);
+    let ink = parked.rasterize().unwrap();
+    assert!(parked.hits.target_at(parked.viewport, 4., 5.).is_none());
+    assert_eq!(
+        parked
+            .hits
+            .listener_at(parked.viewport, 24., 5.)
+            .unwrap()
+            .key
+            .0,
+        key
+    );
+    for y in 0..10 {
+        for x in 0..20 {
+            assert_eq!(
+                &ink[4 * (y * 80 + x)..4 * (y * 80 + x) + 4],
+                &[255, 0, 0, 255]
+            );
+        }
+    }
+}
+
+#[test]
+fn unadmitted_visual_overlap_refuses_the_cut_before_names_or_input_change() {
+    let attrs = bar(&[fade()]);
+    let caption = text(&"x".repeat(900));
+    let initial = upload(&[
+        node(1, 1, block(&[]), &[2]),
+        node(2, 4, attrs.clone(), &[3]),
+        node(3, 5, caption.clone(), &[]),
+    ]);
+    let next = patch(2, 4, &[node(4, 4, attrs, &[5]), node(5, 5, caption, &[])]);
+    let show = |p: &mut Publisher| {
+        let mut t = Tree::for_session(0);
+        p.apply(&initial, 1.).unwrap().install(&mut t);
+        t.refresh(40., 10., 1.).unwrap();
+        let s = t.seal().unwrap();
+        (t, s)
+    };
+    // Price the same wire and new generational keys without a presented
+    // departure. Reusing the public tree's 900 glyphs isn't a valid overlap proof.
+    let grant = |t: &Tree| t.workspace.as_ref().unwrap().lock().unwrap().bytes();
+    let mut control = Publisher::new(0);
+    let (mut t, _scene) = show(&mut control);
+    let base = grant(&t);
+    control.apply(&next, 1.).unwrap().install(&mut t);
+    let limit = base.max(grant(&t));
+    let mut p = Publisher::with_storage(
+        0,
+        storage::Storage::with_limits(512 << 20, 2 * limit, 256 << 20),
+    );
+    let (mut t, old) = show(&mut p);
+    let id = old.hits.target_at(old.viewport, 2., 5.).unwrap().0;
+    assert_eq!(
+        p.apply_with_frame(&next, 1., None, old.exit_frame.clone())
+            .err()
+            .as_deref(),
+        Some(storage::LIMIT)
+    );
+    assert_eq!(t.encode(), initial);
+    assert!(old.hits.has_target(id));
+    assert!(!p.has_finished_exit());
+    assert!(p.apply(&set(4, 4, bar(&[])), 1.).is_err());
+    p.apply(&set(2, 4, bar(&[])), 1.).unwrap().install(&mut t);
+    t.refresh(40., 10., 1.).unwrap();
+    assert!(t.seal().unwrap().hits.has_target(id));
+}
+
+#[test]
+fn a_scale_change_rebases_installed_translation_not_an_unshown_edit() {
+    let at = Instant::now();
+    let move_to = exit(scalar_spec(31, &[0., 15.], 100., "linear", &[0]));
+    let card = |x| bar(&[number(31, x), move_to.clone()]);
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    let draw = |t: &mut Tree, scale| {
+        t.refresh(240., 30., scale).unwrap();
+        t.seal().unwrap()
+    };
+    let edge = |s: &Scene| {
+        s.rasterize()
+            .unwrap()
+            .chunks_exact(4)
+            .position(|rgba| rgba == [255, 0, 0, 255])
+    };
+    p.apply(&strip(true, card(5.)), 2.)
+        .unwrap()
+        .install_at(&mut t, at);
+    let old = draw(&mut t, 2.);
+    assert_eq!(edge(&old), Some(10));
+    p.apply(&set_bar(true, card(16.)), 3.)
+        .unwrap()
+        .install_at(&mut t, at);
+    let discarded = draw(&mut t, 3.);
+    assert_eq!(edge(&discarded), Some(48));
+    p.apply_with_frame(&patch(2, 0, &[]), 3., None, old.exit_frame.clone())
+        .unwrap()
+        .install_at(&mut t, at);
+    assert_eq!(edge(&draw(&mut t, 3.)), Some(15));
+    t.motion_endpoints().observe(at);
+    t.sample_motion(at + Duration::from_millis(50));
+    let mid = draw(&mut t, 2.);
+    assert_eq!(edge(&mid), Some(20));
+    assert!(mid.hits.listener_at(mid.viewport, 22., 1.).is_none());
+    assert_eq!(edge(&old), Some(10));
+    assert_eq!(edge(&discarded), Some(48));
 }
