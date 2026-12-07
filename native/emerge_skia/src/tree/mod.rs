@@ -344,6 +344,16 @@ enum MotionEffect {
     Material,
     ChangeWidth,
     ContentWidth,
+    ContentHeight,
+}
+impl MotionEffect {
+    fn content_pass(self) -> Option<layers::Pass> {
+        match self {
+            Self::ContentWidth => Some(layers::Pass::Measure),
+            Self::ContentHeight => Some(layers::Pass::Reflow),
+            _ => None,
+        }
+    }
 }
 #[derive(Clone, Debug, Default)]
 struct Attrs {

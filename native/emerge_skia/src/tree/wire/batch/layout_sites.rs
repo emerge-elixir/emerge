@@ -97,10 +97,62 @@ impl Batch {
             Err("multiline text is not in the first slice".into())
         }
     }
-    fn check_label(&self, e: &Elements, id: u64) -> Result<()> {
+    fn accordion_body(&self, e: &Elements, c: u64) -> bool {
+        let natural = |a: &Attrs| {
+            matches!(a.sizing.height, Length::Auto | Length::Content)
+                && a.layout_scale.is_none()
+                && a.rotation == Rotation::default()
+                && a.animation_at == 0
+                && !a.states.any()
+                && !a.scroll.port()
+                && !a.wide_label_metrics()
+                && a.decor.border == [0.; 4]
+                && a.sizing
+                    .padding
+                    .into_iter()
+                    .chain(a.sizing.spacing)
+                    .all(|n| n <= scale::LABEL_METRIC_LIMIT)
+        };
+        let (shape, a) = self.declaration(e, c);
+        if !natural(a) {
+            return false;
+        }
+        match shape {
+            Shape::Empty => a.sizing.padding == [0.; 4],
+            Shape::Paragraph if a.sizing.width == Length::Fill => {
+                let mut kids = self.layout_children(e, c);
+                kids.next().is_some_and(|id| {
+                    let (shape, t) = self.declaration(e, id);
+                    shape == Shape::Text
+                        && natural(t)
+                        && !t.multiline
+                        && t.float_side().is_none()
+                        && t.sizing.padding == [0.; 4]
+                        && matches!(t.sizing.width, Length::Auto | Length::Content)
+                }) && kids.next().is_none()
+            }
+            _ => false,
+        }
+    }
+    fn check_content_site(&self, e: &Elements, id: u64) -> Result<()> {
         let (_, owner) = self.declaration(e, id);
-        if owner.motion_effect != MotionEffect::ContentWidth {
-            return Ok(());
+        match owner.motion_effect {
+            MotionEffect::ContentHeight => {
+                let ordinary = self.site_parent(e, id).is_some_and(|p| {
+                    self.declaration(e, p).0 == Shape::Column
+                        && (self.root == Some(p) || self.site_parent(e, p).is_some())
+                });
+                let body = self.layout_children(e, id).next();
+                if owner.sizing.padding != [0.; 4]
+                    || !ordinary
+                    || !body.is_some_and(|c| self.accordion_body(e, c))
+                {
+                    return Err("content height change requires an unpadded El in an ordinary Column, with none or a fill-width single-text paragraph".into());
+                }
+                return Ok(());
+            }
+            MotionEffect::ContentWidth => (),
+            _ => return Ok(()),
         }
         let in_row = self
             .site_parent(e, id)
@@ -130,7 +182,13 @@ impl Batch {
             self.check_slider_slots(e, e.slots[p].id)?;
         }
         if let Some(p) = outside.filter(|&p| e.slots[p].shape == Shape::El) {
-            self.check_label(e, e.slots[p].id)?;
+            self.check_content_site(e, e.slots[p].id)?;
+        }
+        if let Some(p) = outside
+            .filter(|&p| e.slots[p].shape == Shape::Paragraph)
+            .and_then(|p| e.layout_parent(p))
+        {
+            self.check_content_site(e, e.slots[p].id)?;
         }
         // An inline El owns its panel(s); its ordinary Text only supplies
         // fragments. Check that source even on a closed move into prose.
@@ -162,7 +220,7 @@ impl Batch {
                 self.check_text_site(e, s.id)?;
             }
             if s.shape == Shape::El {
-                self.check_label(e, s.id)?;
+                self.check_content_site(e, s.id)?;
                 if self.declaration(e, s.id).1.scroll.port() && self.inline_text(e, s.id) {
                     return Err(
                         "scrollbars require a block container, not a paragraph continuation".into(),

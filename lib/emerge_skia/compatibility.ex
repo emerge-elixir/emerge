@@ -56,6 +56,7 @@ defmodule EmergeSkia.Compatibility do
             regular_scope: regular_scope(),
             pixel_change?: Native.pixel_width_change?(),
             label?: Native.content_label_change?(),
+            accordion?: Native.content_accordion_change?(),
             legacy_fonts?: not Native.registered_fonts?(),
             legacy_spacing?: not Native.font_spacing?()
           },
@@ -125,8 +126,14 @@ defmodule EmergeSkia.Compatibility do
     if hidden?, do: validate_hidden!(e, tag, attrs)
     group = if e.type == :slider, do: :slot, else: :child
 
-    {children, ctx} =
-      edges(e.children, ctx, depth, hidden?, group, if(wide?, do: :wide_metrics, else: e.type))
+    child_site =
+      cond do
+        wide? -> :wide_metrics
+        ctx.accordion? -> height_site(e, site)
+        true -> e.type
+      end
+
+    {children, ctx} = edges(e.children, ctx, depth, hidden?, group, child_site)
 
     {nearby, ctx} =
       edges(e.nearby, ctx, depth, hidden?, :nearby, if(wide?, do: :wide_metrics, else: :nearby))
@@ -199,6 +206,56 @@ defmodule EmergeSkia.Compatibility do
   defp check_shape!(:el, [_, _ | _]), do: raise(ArgumentError, "El supports at most one child")
   defp check_shape!(_, children) when is_list(children), do: :ok
 
+  defp height_site(%{type: type, attrs: a}, parent) when type in [:el, :column] do
+    independent? =
+      (a[:width] == :fill or match?({:px, _}, a[:width])) and is_nil(a[:layout_rotate]) and
+        is_nil(a[:animate]) and is_nil(a[:animate_change])
+
+    cond do
+      independent? and type == :el and match?({:px, _}, a[:height]) ->
+        :fixed_height_host
+
+      independent? and type == :column and parent in [:root, :fixed_height_host] and
+          a[:height] in [nil, :content] ->
+        :accordion_column
+
+      true ->
+        type
+    end
+  end
+
+  defp height_site(%{type: type}, _), do: type
+
+  defp accordion?(%{attrs: a, children: [body]}, :accordion_column) do
+    a[:width] == :fill and a[:height] == :content and unpadded?(a) and no_overrides?(a) and
+      is_nil(a[:layout_scale]) and accordion_body?(body)
+  end
+
+  defp accordion?(_, _), do: false
+
+  defp accordion_body?(%{type: :none, attrs: a}), do: natural_body?(a) and unpadded?(a)
+
+  defp accordion_body?(%{type: :paragraph, attrs: a, children: [%{type: :text, attrs: t}]}) do
+    natural_body?(a) and a[:width] == :fill and natural_body?(t) and unpadded?(t) and
+      t[:width] in [nil, :content] and t[:align_x] in [nil, :center] and
+      not String.contains?(t[:content] || "", ["\n", "\r"])
+  end
+
+  defp accordion_body?(_), do: false
+
+  defp natural_body?(a) do
+    a[:height] in [nil, :content] and is_nil(a[:layout_scale]) and is_nil(a[:layout_rotate]) and
+      is_nil(a[:animate]) and is_nil(a[:animate_change]) and no_overrides?(a) and
+      a[:scrollbar_x] != true and a[:scrollbar_y] != true and label_metrics?(a) and
+      zero_edges?(a[:border_width]) and
+      Enum.all?([a[:padding], a[:spacing], a[:spacing_xy]], &bounded_edges?/1)
+  end
+
+  defp bounded_edges?(nil), do: true
+  defp bounded_edges?(n) when is_number(n), do: n >= 0 and n <= 65536
+  defp bounded_edges?(t) when is_tuple(t), do: Enum.all?(Tuple.to_list(t), &bounded_edges?/1)
+  defp bounded_edges?(_), do: false
+
   defp label?(%{attrs: owner, children: [%{type: :text, attrs: text}]}, site)
        when site in [:row, :root] do
     owner[:width] == :content and unpadded?(owner) and unpadded?(text) and label_metrics?(text) and
@@ -264,6 +321,7 @@ defmodule EmergeSkia.Compatibility do
            regular_scope: scope,
            pixel_change?: pixel_change?,
            label?: label?,
+           accordion?: accordion?,
            legacy_fonts?: legacy_fonts?,
            legacy_spacing?: legacy_spacing?
          },
@@ -274,11 +332,21 @@ defmodule EmergeSkia.Compatibility do
         {:animate_change, val}, {kept, mask} when pixel_change? ->
           fields = Validation.validate_projection_attr!(:animate_change, val)
 
+          supported_axis? =
+            case fields do
+              %{width: _} ->
+                (match?({:px, x} when x <= @max_change_width, attrs[:width]) and
+                   no_overrides?(attrs)) or (label? and label?(element, site))
+
+              %{height: _} ->
+                accordion? and accordion?(element, site)
+
+              _ ->
+                false
+            end
+
           qualified? =
-            kind == :el and map_size(fields) == 1 and is_map_key(fields, :width) and
-              ((match?({:px, x} when x <= @max_change_width, attrs[:width]) and
-                  no_overrides?(attrs)) or
-                 (label? and label?(element, site))) and
+            kind == :el and map_size(fields) == 1 and supported_axis? and
               not Map.has_key?(attrs, :animate) and not Map.has_key?(attrs, :layout_rotate) and
               attrs[:scrollbar_x] != true and attrs[:scrollbar_y] != true
 

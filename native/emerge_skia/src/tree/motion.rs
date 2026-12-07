@@ -7,7 +7,7 @@ use std::{
 };
 use wire::regular::Spec;
 
-pub(super) mod width;
+pub(super) mod size;
 type Point = Arc<OnceLock<Instant>>;
 #[derive(Clone, Default)]
 pub(crate) struct Endpoints(Option<Arc<[Point]>>);
@@ -21,7 +21,7 @@ impl Endpoints {
 #[derive(Clone)]
 pub(super) enum Property {
     Regular(Spec),
-    ChangeWidth(Arc<width::Run>),
+    ChangeSize(Arc<size::Run>),
     #[cfg(test)]
     Width(f64, f64),
     #[cfg(test)]
@@ -30,7 +30,7 @@ pub(super) enum Property {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Sample {
     // The pinned declaration determines whether this is a regular row position
-    // or a logical change width; keep passive pose-before slots one scalar.
+    // or a logical size change; keep passive pose-before slots one scalar.
     Value(f64),
     #[cfg(test)]
     Base,
@@ -49,8 +49,8 @@ impl Sample {
     }
     pub fn apply(self, a: &mut Attrs, raw: &[u8], cached: Option<Spec>) -> bool {
         match self {
-            Self::Value(_) if a.motion_effect == MotionEffect::ContentWidth => false,
-            Self::Value(v) if a.changes_width() => {
+            Self::Value(_) if a.motion_effect.content_pass().is_some() => false,
+            Self::Value(v) if a.changes_size() => {
                 let changed = a.sizing.width != Length::Px(v);
                 a.sizing.width = Length::Px(v);
                 changed
@@ -87,16 +87,16 @@ struct Track {
     slot: Option<usize>,
 }
 impl Property {
-    fn width(&self) -> Option<&Arc<width::Run>> {
+    fn size(&self) -> Option<&Arc<size::Run>> {
         match self {
-            Self::ChangeWidth(w) => Some(w),
+            Self::ChangeSize(w) => Some(w),
             _ => None,
         }
     }
     fn spec(&self) -> Option<Spec> {
         match self {
             Self::Regular(spec) => Some(*spec),
-            Self::ChangeWidth(_) => None,
+            Self::ChangeSize(_) => None,
             #[cfg(test)]
             _ => None,
         }
@@ -104,7 +104,7 @@ impl Property {
 }
 impl Track {
     fn remember(&self, change: &mut changes::Change) {
-        if self.source.attrs.motion_effect == MotionEffect::ContentWidth
+        if self.source.attrs.motion_effect.content_pass().is_some()
             || change.cold
             || change.pose_before.is_some()
             || change
@@ -125,7 +125,7 @@ impl Track {
             },
         );
         match self.property {
-            Property::ChangeWidth(ref w) => w.sample(at),
+            Property::ChangeSize(ref w) => w.sample(at),
             Property::Regular(spec) => {
                 let (pos, done) = spec.position(elapsed);
                 (Sample::Value(pos), done)
@@ -147,7 +147,7 @@ impl Track {
                             lerp(f64::from(x[i]), f64::from(y[i])).round() as u8
                         })))
                     }
-                    Property::Regular(_) | Property::ChangeWidth(_) => unreachable!(),
+                    Property::Regular(_) | Property::ChangeSize(_) => unreachable!(),
                 };
                 (sample, u == 1.)
             }
@@ -156,7 +156,7 @@ impl Track {
 }
 #[derive(Default)]
 pub(super) struct Motion {
-    pub(super) widths: width::Bank,
+    pub(super) sizes: size::Bank,
     tracks: HashMap<Key, Track>,
     active: Vec<Key>,
 }
@@ -189,7 +189,7 @@ impl Motion {
         } else {
             self.tracks
                 .get(&k)
-                .filter(|t| t.source.attrs.motion_effect != MotionEffect::ContentWidth)
+                .filter(|t| t.source.attrs.motion_effect.content_pass().is_none())
                 .map(|t| &t.pose)
         }
     }
@@ -239,8 +239,8 @@ impl Motion {
         if source.attrs.animation_at == 0 {
             return;
         }
-        if source.attrs.changes_width() {
-            self.bind_width(k, source, change, at);
+        if source.attrs.changes_size() {
+            self.bind_size(k, source, change, at);
             return;
         }
         let spec = Spec::from_attrs(&source.attrs, &source.raw);
@@ -286,7 +286,7 @@ impl Tree {
         for i in (0..m.active.len()).rev() {
             let t = &m.tracks[&m.active[i]];
             if t.end.as_ref().is_some_and(|p| p.get().is_some())
-                || t.property.width().is_some_and(|w| w.finished())
+                || t.property.size().is_some_and(|w| w.finished())
             {
                 m.unlist(i);
             }
@@ -302,10 +302,10 @@ impl Tree {
             let (v, done) = t.value(at);
             t.terminal = done;
             if t.current != v {
-                if t.source.attrs.motion_effect == MotionEffect::ContentWidth {
+                if let Some(pass) = t.source.attrs.motion_effect.content_pass() {
                     t.current = v;
                     e.touch(k);
-                    self.layers.enqueue(layers::Pass::Measure, k, e);
+                    self.layers.enqueue(pass, k, e);
                     changed = true;
                     continue;
                 }

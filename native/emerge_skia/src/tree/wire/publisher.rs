@@ -40,7 +40,7 @@ impl Totals {
         let count = |n: &mut usize, v: usize| if add { *n += v } else { *n -= v };
         count(&mut self.nodes, 1);
         count(&mut self.styled, usize::from(a.states.any()));
-        count(&mut self.changes, usize::from(a.changes_width()));
+        count(&mut self.changes, usize::from(a.changes_size()));
         count(&mut self.animations, usize::from(a.animation_at != 0));
         count(&mut self.raw, raw);
         count(
@@ -378,7 +378,7 @@ impl Capacity {
                             * (SESSION_READERS + 1) as u128
                         + interaction::styles::credit(styled)
                         + motion::Motion::credit(animations)
-                        + motion::width::Bank::credit(changes)
+                        + motion::size::Bank::credit(changes)
                         + paint::hover_credit(hover, SESSION_READERS)
                         + paint::slider_credit(sliders, SESSION_READERS)
                         + paint::bound_stop_credit(bound, SESSION_READERS),
@@ -399,7 +399,7 @@ impl Capacity {
         t.workspace = Some(Arc::new(std::sync::Mutex::new(grant)));
         base_room.reserve(&mut t)?;
         t.elements.attrs.motion.reserve(animations)?;
-        t.elements.attrs.motion.widths = motion::width::Bank::provision(changes)?;
+        t.elements.attrs.motion.sizes = motion::size::Bank::provision(changes)?;
         t.elements
             .editors
             .try_reserve(editors)

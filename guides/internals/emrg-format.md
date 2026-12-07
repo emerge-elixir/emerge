@@ -241,6 +241,9 @@ Targets remain in the surrounding attribute block; no source geometry, clocks,
 groups, or history are serialized. Duplicate/conflicting policies, missing targets,
 regular-animation ownership conflicts, and trailing payload data are rejected.
 An absent policy removes it. First mount does not start an implicit change run.
+The retained renderer accepts a narrower subset than this framing: a single
+pixel width, measured label width, or wrapped accordion height at a qualified
+layout site. The measured height is not a new field or wire version.
 
 ## Compatibility Note
 

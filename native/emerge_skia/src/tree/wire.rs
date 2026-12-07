@@ -301,11 +301,18 @@ pub(super) mod regular;
 // Leave a finite device-space envelope for any earlier width from this policy,
 // including through reparenting or a later display scale change.
 const CHANGE_WIDTH_LIMIT: f64 = (1u128 << 64) as f64;
-pub(super) fn change_width_timing(data: &[u8]) -> Result<(std::time::Duration, regular::Curve)> {
+pub(super) fn change_size_timing(
+    data: &[u8],
+) -> Result<(MotionEffect, std::time::Duration, regular::Curve)> {
     let mut r = Reader(data);
-    if r.count()? != 1 || r.string()? != "width" {
-        return Err("unsupported change policy: expected width alone".into());
+    if r.count()? != 1 {
+        return Err("unsupported change policy: expected width or height alone".into());
     }
+    let field = match r.string()? {
+        "width" => MotionEffect::ChangeWidth,
+        "height" => MotionEffect::ContentHeight,
+        _ => return Err("unsupported change policy: expected width or height alone".into()),
+    };
     let duration = std::time::Duration::try_from_secs_f64(r.number()? / 1000.)
         .map_err(|_| "invalid change duration")?;
     if duration.is_zero() {
@@ -315,13 +322,13 @@ pub(super) fn change_width_timing(data: &[u8]) -> Result<(std::time::Duration, r
     if !r.0.is_empty() {
         return Err("trailing change policy bytes".into());
     }
-    Ok((duration, curve))
+    Ok((field, duration, curve))
 }
 impl Attrs {
-    pub(super) fn changes_width(&self) -> bool {
+    pub(super) fn changes_size(&self) -> bool {
         matches!(
             self.motion_effect,
-            MotionEffect::ChangeWidth | MotionEffect::ContentWidth
+            MotionEffect::ChangeWidth | MotionEffect::ContentWidth | MotionEffect::ContentHeight
         )
     }
 }
@@ -341,6 +348,7 @@ fn decode_funded(
     let mut a = Attrs::default();
     let mut largest_px = [0.; 2];
     let mut pixel_axes = [false; 2];
+    let mut literal_content_height = false;
     let mut regular = None;
     let (mut layout_angle, mut paint_angle, mut paint_scale) = (false, false, false);
     for _ in 0..r.count()? {
@@ -348,6 +356,9 @@ fn decode_funded(
             tag @ (1 | 2) => {
                 let i = usize::from(tag - 1);
                 pixel_axes[i] = r.0.first() == Some(&2);
+                if i == 1 {
+                    literal_content_height = r.0.first() == Some(&1);
+                }
                 let axis = (shape == Shape::Image
                     || (matches!(shape, Shape::El | Shape::Text) && i == 0))
                     .then_some(&mut a.declared_axes[i]);
@@ -436,11 +447,11 @@ fn decode_funded(
             }
             84 if a.animation_at == 0 => {
                 a.animation_at = (raw.len() - r.0.len()) as u32;
-                let (duration, _) = change_width_timing(r.block()?)?;
+                let (field, duration, _) = change_size_timing(r.block()?)?;
                 if std::time::Instant::now().checked_add(duration).is_none() {
                     return Err("invalid change duration".into());
                 }
-                a.motion_effect = MotionEffect::ChangeWidth;
+                a.motion_effect = field;
             }
             65 if a.animation_at == 0 => {
                 a.animation_at = (raw.len() - r.0.len()) as u32;
@@ -499,7 +510,21 @@ fn decode_funded(
     if a.actions.drag() && a.actions.has_competitor() {
         return Err("on_drag conflicts with activation or swipe".into());
     }
-    if a.changes_width() {
+    if a.motion_effect == MotionEffect::ContentHeight {
+        if shape != Shape::El
+            || a.sizing.height != Length::Content
+            || !literal_content_height
+            || a.sizing.width != Length::Fill
+            || states.any()
+            || a.scroll.port()
+            || layout_angle
+            || a.layout_scale.is_some()
+        {
+            return Err(
+                "unsupported height change: expected a fill-width content-height accordion".into(),
+            );
+        }
+    } else if a.changes_size() {
         let content =
             a.sizing.width == Length::Content && a.declared_axes[0] == DeclaredAxis::Content;
         if shape != Shape::El

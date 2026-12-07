@@ -75,17 +75,17 @@ fn pixel_change_interrupts_from_displayed_width_not_a_dropped_candidate() {
     update(&mut p, &mut t, row(attrs(40., 1000.)), 0);
     let first = frame(&mut t, at(0));
     verify(&first, 40);
-    first.width_frame.observe(at(0));
+    first.size_frame.observe(at(0));
     assert!(!t.motion_active());
     update(&mut p, &mut t, set(2, 4, attrs(300., 1000.)), 1);
     // No output progress: don't consume the interval against the hidden clock.
     drop(frame(&mut t, at(1)));
     let begin = frame(&mut t, at(300));
     verify(&begin, 40);
-    begin.width_frame.observe(at(300));
+    begin.size_frame.observe(at(300));
     drop(begin);
     let half = frame(&mut t, at(800));
-    half.width_frame.observe(at(800));
+    half.size_frame.observe(at(800));
     verify(&half, 170);
     let lost = frame(&mut t, at(1100));
     verify(&lost, 248);
@@ -93,14 +93,14 @@ fn pixel_change_interrupts_from_displayed_width_not_a_dropped_candidate() {
     verify(&frame(&mut t, at(1100)), 170);
     update(&mut p, &mut t, set(2, 4, attrs(300., 1000.)), 1100);
     let second = frame(&mut t, at(1100));
-    second.width_frame.observe(at(1100));
+    second.size_frame.observe(at(1100));
     drop(second);
     update(&mut p, &mut t, set(2, 4, attrs(300., 2000.)), 1100);
     verify(&frame(&mut t, at(1600)), 235);
     let terminal = frame(&mut t, at(2100));
     verify(&terminal, 300);
     assert!(t.motion_active());
-    terminal.width_frame.observe(at(2100));
+    terminal.size_frame.observe(at(2100));
     assert!(!t.motion_active());
     verify(&half, 170);
     verify(&first, 40);
@@ -114,7 +114,7 @@ fn unsupported_change_or_unqualified_source_never_replaces_the_accepted_width() 
     let wire = row(attrs(40., 100.));
     p.apply(&wire, 1.).unwrap().install_at(&mut t, start);
     let s = frame(&mut t, start);
-    s.width_frame.observe(start);
+    s.size_frame.observe(start);
     let mut d = Tree::default();
     d.upload(&wire).unwrap();
     let saved = d.encode();
@@ -181,13 +181,13 @@ fn five_width_scenes_are_independent_and_a_remount_cannot_consume_an_old_receipt
     p.apply(&row(attrs(20., 100.)), 1.)
         .unwrap()
         .install_at(&mut t, start);
-    frame(&mut t, start).width_frame.observe(start);
+    frame(&mut t, start).size_frame.observe(start);
     p.apply(&set(2, 4, attrs(120., 100.)), 1.)
         .unwrap()
         .install_at(&mut t, start);
     let pins = [0, 20, 40, 60, 80].map(|ms| {
         let s = frame(&mut t, at(ms));
-        s.width_frame.observe(at(ms));
+        s.size_frame.observe(at(ms));
         s
     });
     t.sample_motion(at(100));
@@ -207,11 +207,11 @@ fn five_width_scenes_are_independent_and_a_remount_cannot_consume_an_old_receipt
     p.apply(&super::super::at(row(attrs(75., 100.)), 1), 1.)
         .unwrap()
         .install_at(&mut t, at(101));
-    discarded.width_frame.observe(at(102));
+    discarded.size_frame.observe(at(102));
     assert!(t.motion_active());
     let fresh = frame(&mut t, at(102));
     verify(&fresh, 75);
-    fresh.width_frame.observe(at(102));
+    fresh.size_frame.observe(at(102));
     assert!(!t.motion_active());
     verify(&old, 100);
 }
@@ -225,7 +225,7 @@ fn width_policy_rechecks_its_source_envelope_after_display_or_ancestor_scale_gro
     p.apply(&row(attrs(hi, 100.)), 1.)
         .unwrap()
         .install_at(&mut t, start);
-    frame(&mut t, start).width_frame.observe(start);
+    frame(&mut t, start).size_frame.observe(start);
     p.apply(&set(2, 4, attrs(40., 100.)), 1.)
         .unwrap()
         .install_at(&mut t, start);
@@ -259,14 +259,14 @@ fn width_change_preserves_fractional_peer_allocation_and_withdrawal_is_immediate
         p.apply(&row(attrs(40., 1000.)), 1.)
             .unwrap()
             .install_at(&mut t, start);
-        frame(&mut t, start).width_frame.observe(start);
+        frame(&mut t, start).size_frame.observe(start);
         let update = |p: &mut Publisher, t: &mut Tree, a, ms| {
             p.apply(&set(2, 4, a), 1.).unwrap().install_at(t, at(ms))
         };
         update(&mut p, &mut t, attrs(300., 1000.), 0);
         if withdraw {
-            frame(&mut t, start).width_frame.observe(start);
-            frame(&mut t, at(250)).width_frame.observe(at(250));
+            frame(&mut t, start).size_frame.observe(start);
+            frame(&mut t, at(250)).size_frame.observe(at(250));
             update(&mut p, &mut t, attrs(300., 5000.), 250);
             verify(&frame(&mut t, at(500)), 170);
             update(
@@ -280,12 +280,12 @@ fn width_change_preserves_fractional_peer_allocation_and_withdrawal_is_immediate
         } else {
             let s = frame(&mut t, at(250));
             verify(&s, 40);
-            s.width_frame.observe(at(250));
+            s.size_frame.observe(at(250));
             let s = frame(&mut t, at(500));
             verify(&s, 105);
-            s.width_frame.observe(at(500));
+            s.size_frame.observe(at(500));
             update(&mut p, &mut t, attrs(50., 1000.), 500);
-            frame(&mut t, at(500)).width_frame.observe(at(500));
+            frame(&mut t, at(500)).size_frame.observe(at(500));
             let mid = frame(&mut t, at(1000));
             assert_eq!(t.layers.frames[t.elements.ids[&2]].width, 77.5);
             assert_eq!(t.layers.frames[t.elements.ids[&3]].width, 522.5);
@@ -297,7 +297,7 @@ fn width_change_preserves_fractional_peer_allocation_and_withdrawal_is_immediate
             );
             let end = frame(&mut t, at(1500));
             verify(&end, 50);
-            end.width_frame.observe(at(1500));
+            end.size_frame.observe(at(1500));
             assert!(!t.motion_active());
         }
     }
@@ -322,12 +322,12 @@ fn a_shared_width_policy_keeps_separate_presentations_across_workspace_growth() 
         ],
     );
     p.apply(&wire, 1.).unwrap().install_at(&mut t, start);
-    frame(&mut t, start).width_frame.observe(start);
+    frame(&mut t, start).size_frame.observe(start);
     p.apply(&set(2, 4, attrs(60., 100.)), 1.)
         .unwrap()
         .install_at(&mut t, start);
-    frame(&mut t, start).width_frame.observe(start);
-    frame(&mut t, at(50)).width_frame.observe(at(50));
+    frame(&mut t, start).size_frame.observe(start);
+    frame(&mut t, at(50)).size_frame.observe(at(50));
     let new = upload(&[
         node(1, 1, block(&[px(1, 600.), px(2, 20.)]), &[2, 3, 4]),
         node(2, 4, attrs(60., 100.), &[]),
@@ -337,7 +337,7 @@ fn a_shared_width_policy_keeps_separate_presentations_across_workspace_growth() 
     p.apply(&super::super::at(new, 1), 1.)
         .unwrap()
         .install_at(&mut t, at(50));
-    frame(&mut t, at(50)).width_frame.observe(at(50));
+    frame(&mut t, at(50)).size_frame.observe(at(50));
     let _s = frame(&mut t, at(75));
     for (id, w) in [(2, 50.), (3, 30.)] {
         assert_eq!(t.layers.frames[t.elements.ids[&id]].width, w);

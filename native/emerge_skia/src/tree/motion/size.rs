@@ -1,4 +1,4 @@
-//! A change run owns timing; its mount owns the last *displayed* logical width.
+//! A change run owns timing; its mount owns the last *displayed* logical size.
 //! Immutable scene receipts publish the sampled value only after successful draw.
 use super::*;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -31,17 +31,17 @@ impl Run {
     }
 }
 impl Motion {
-    pub(super) fn bind_width(
+    pub(super) fn bind_size(
         &mut self,
         k: Key,
         source: &Arc<declaration::Block>,
         change: &mut changes::Change,
         at: Instant,
     ) {
-        let content = source.attrs.motion_effect == MotionEffect::ContentWidth;
-        // A new content owner enrolls when ordinary measure has its destination.
+        let content = source.attrs.motion_effect.content_pass().is_some();
+        // A new content owner enrolls when ordinary layout has its destination.
         let to = if content {
-            let Some(run) = self.tracks.get(&k).and_then(|t| t.property.width()) else {
+            let Some(run) = self.tracks.get(&k).and_then(|t| t.property.size()) else {
                 return;
             };
             run.to
@@ -55,7 +55,7 @@ impl Motion {
                 return;
             }
             t.remember(change);
-            if t.property.width().is_some_and(|w| w.to == to) {
+            if t.property.size().is_some_and(|w| w.to == to) {
                 // Timing-only changes belong to the next transition.
                 t.source = source.clone();
                 t.pose.clone_from(&source.attrs);
@@ -63,9 +63,9 @@ impl Motion {
                 return;
             }
         }
-        self.start_width(k, source, to, at);
+        self.start_size(k, source, to, at);
     }
-    pub(in crate::tree) fn measured_width(
+    pub(in crate::tree) fn measured_size(
         &mut self,
         k: Key,
         source: &Arc<declaration::Block>,
@@ -74,13 +74,13 @@ impl Motion {
     ) -> f32 {
         let to = f64::from(target) / f64::from(scale);
         if let Some(t) = self.tracks.get(&k)
-            && t.property.width().is_some_and(|r| r.to == to)
+            && t.property.size().is_some_and(|r| r.to == to)
         {
             return scale::pixels(t.current.value().unwrap(), scale);
         }
-        scale::pixels(self.start_width(k, source, to, Instant::now()), scale)
+        scale::pixels(self.start_size(k, source, to, Instant::now()), scale)
     }
-    fn start_width(
+    fn start_size(
         &mut self,
         k: Key,
         source: &Arc<declaration::Block>,
@@ -90,7 +90,7 @@ impl Motion {
         let shown = self
             .tracks
             .get(&k)
-            .and_then(|t| t.property.width())
+            .and_then(|t| t.property.size())
             .map(|r| r.shown.clone())
             .unwrap_or_else(|| Arc::new(AtomicU64::new(f64::NAN.to_bits())));
         let last = f64::from_bits(shown.load(Ordering::Acquire));
@@ -98,7 +98,7 @@ impl Motion {
         let data = wire::Reader(&source.raw[source.attrs.animation_at as usize..])
             .block()
             .unwrap();
-        let (duration, curve) = wire::change_width_timing(data).unwrap();
+        let (_, duration, curve) = wire::change_size_timing(data).unwrap();
         let run = Arc::new(Run {
             shown,
             first: Default::default(),
@@ -116,7 +116,7 @@ impl Motion {
             Track {
                 source: source.clone(),
                 pose,
-                property: Property::ChangeWidth(run),
+                property: Property::ChangeSize(run),
                 start: at,
                 #[cfg(test)]
                 duration,
@@ -130,8 +130,8 @@ impl Motion {
         );
         from
     }
-    pub(in crate::tree) fn width_frame(&mut self) -> Option<Frame> {
-        if self.widths.slots.is_empty() {
+    pub(in crate::tree) fn size_frame(&mut self) -> Option<Frame> {
+        if self.sizes.slots.is_empty() {
             return Some(Frame::default());
         }
         let mut receipts = self
@@ -140,7 +140,7 @@ impl Motion {
             .filter_map(|k| {
                 let t = &self.tracks[k];
                 Some(Receipt(
-                    t.property.width()?.clone(),
+                    t.property.size()?.clone(),
                     t.current.value().unwrap(),
                     t.terminal,
                 ))
@@ -149,9 +149,9 @@ impl Motion {
         if receipts.peek().is_none() {
             return Some(Frame::default());
         }
-        let slots = &mut self.widths.slots;
+        let slots = &mut self.sizes.slots;
         let Some(index) = slots.iter().position(|r| Arc::strong_count(r) == 1) else {
-            let last = &slots[self.widths.latest];
+            let last = &slots[self.sizes.latest];
             return (last.iter().all(|s| {
                 receipts
                     .next()
@@ -159,7 +159,7 @@ impl Motion {
             }) && receipts.next().is_none())
             .then(|| Frame(Some(last.clone())));
         };
-        self.widths.latest = index;
+        self.sizes.latest = index;
         let slot = &mut slots[index];
         let values = Arc::get_mut(slot).unwrap();
         values.clear();
@@ -173,8 +173,8 @@ pub(crate) struct Frame(Option<Arc<Vec<Receipt>>>);
 impl Frame {
     pub(crate) fn observe(&self, at: Instant) {
         if let Some(batch) = &self.0 {
-            for Receipt(r, width, done) in batch.iter() {
-                r.shown.store(width.to_bits(), Ordering::Release);
+            for Receipt(r, size, done) in batch.iter() {
+                r.shown.store(size.to_bits(), Ordering::Release);
                 r.first.get_or_init(|| at);
                 if *done {
                     r.done.store(true, Ordering::Release);

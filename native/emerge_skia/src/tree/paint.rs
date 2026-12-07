@@ -568,7 +568,7 @@ pub(super) fn compose(l: &mut Layers, e: &Elements, k: Key, requested: Outputs) 
         };
         // A scroll recording can reuse the glyph body, but not child calls
         // carrying the previous reveal window (even on a paintless host).
-        let scoped = a.changes_width() || ctx.bars || (side == 1 && a.decor.radius != [0.; 4]);
+        let scoped = a.changes_size() || ctx.bars || (side == 1 && a.decor.radius != [0.; 4]);
         *changed |= scoped || next.side(side).scoped;
         next.side_mut(side).scoped = scoped;
         let own = own || ctx.bars;
@@ -2297,7 +2297,7 @@ fn local_point(x: f32, y: f32, origin: [f32; 2], scale: f32) -> [f64; 2] {
 /// No occurrence table, pool span, writable pixel target or mutable device state escapes.
 #[derive(Clone, Default)]
 pub(crate) struct Scene {
-    pub(crate) width_frame: motion::width::Frame,
+    pub(crate) size_frame: motion::size::Frame,
     fonts: Option<Arc<text::Strikes>>,
     pub hover_epoch: u64,
     pub mouse_mask: u32,
@@ -2519,10 +2519,10 @@ impl Tree {
         } else {
             None
         };
-        let width_frame = self.elements.attrs.motion.width_frame()?;
+        let size_frame = self.elements.attrs.motion.size_frame()?;
         o.install();
         let scene = Scene {
-            width_frame,
+            size_frame,
             fonts: self
                 .layers
                 .text

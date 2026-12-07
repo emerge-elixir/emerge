@@ -2835,7 +2835,7 @@ fn presenting_several_warm_width_changes_through_seal_needs_no_heap() {
                 t.sample_motion(at);
                 t.refresh(300., 20., 1.).unwrap();
                 let s = t.seal().unwrap();
-                s.width_frame.observe(at);
+                s.size_frame.observe(at);
                 s
             };
             let pin = pulse(&mut t, 0);
@@ -2851,4 +2851,40 @@ fn presenting_several_warm_width_changes_through_seal_needs_no_heap() {
             drop(pin);
         }
     })
+}
+
+#[test]
+fn a_warm_height_reveal_reuses_the_wrapped_lines_and_scene_banks() {
+    use super::motion::accordion::{panel, toggle};
+    use std::time::{Duration, Instant};
+    heap_test(|c| {
+        let mut p = Publisher::new(0);
+        let mut t = Tree::for_session(0);
+        let start = Instant::now();
+        let pulse = |t: &mut Tree, ms| {
+            let at = start + Duration::from_millis(ms);
+            t.sample_motion(at);
+            t.refresh(160., 200., 1.).unwrap();
+            let s = t.seal().unwrap();
+            s.size_frame.observe(at);
+            s
+        };
+        p.apply(&panel(false, None), 1.)
+            .unwrap()
+            .install_at(&mut t, start);
+        let pin = pulse(&mut t, 0);
+        p.apply(&toggle(true), 1.)
+            .unwrap()
+            .install_at(&mut t, start);
+        drop(pulse(&mut t, 0));
+        drop(pulse(&mut t, 10));
+        for ms in [50, 100, 150, 200] {
+            drop(
+                c.zero("sample, seal and observe a wrapping height change", || {
+                    pulse(&mut t, ms)
+                }),
+            );
+        }
+        drop(pin);
+    });
 }

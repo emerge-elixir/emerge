@@ -85,7 +85,7 @@ fn text_only_growth_and_shrink_follow_natural_targets_in_the_row_and_at_root() {
             .unwrap()
             .install_at(&mut t, start);
             let pin = verify(&mut t, start, scale, a, "S", root);
-            pin.width_frame.observe(start);
+            pin.size_frame.observe(start);
             assert!(!t.motion_active());
             for (ms, src, dst, word) in [(100, a, b, "Something"), (1200, b, a, "S")] {
                 p.apply(&set(4, 5, text(word)), scale)
@@ -94,7 +94,7 @@ fn text_only_growth_and_shrink_follow_natural_targets_in_the_row_and_at_root() {
                 for dt in [0, 250, 500, 750, 1000] {
                     let w = src + (dst - src) * dt as f32 / 1000.;
                     verify(&mut t, at(ms + dt), scale, w, word, root)
-                        .width_frame
+                        .size_frame
                         .observe(at(ms + dt));
                 }
                 assert!(!t.motion_active());
@@ -128,16 +128,16 @@ fn a_label_retargets_from_installed_ink_with_the_incoming_timing() {
             0,
         );
         verify(&mut t, at(0), 1., a, "S", false)
-            .width_frame
+            .size_frame
             .observe(at(0));
         t.motion_active();
         update(&mut p, &mut t, set(4, 5, text("Something")), 100);
         verify(&mut t, at(100), 1., a, "Something", false)
-            .width_frame
+            .size_frame
             .observe(at(100));
         let mid = (a + b) / 2.;
         verify(&mut t, at(600), 1., mid, "Something", false)
-            .width_frame
+            .size_frame
             .observe(at(600));
         let Some(ms) = retarget else {
             update(&mut p, &mut t, set(2, 4, owner(vec![1, 1], false, 0.)), 600);
@@ -163,7 +163,7 @@ fn a_label_retargets_from_installed_ink_with_the_incoming_timing() {
         );
         update(&mut p, &mut t, set(4, 5, text("Something else")), ms);
         verify(&mut t, at(ms), 1., mid, "Something else", false)
-            .width_frame
+            .size_frame
             .observe(at(ms));
         update(
             &mut p,
@@ -179,10 +179,10 @@ fn a_label_retargets_from_installed_ink_with_the_incoming_timing() {
             "Something else",
             false,
         )
-        .width_frame
+        .size_frame
         .observe(at(ms + 1000));
         verify(&mut t, at(ms + 2000), 1., c, "Something else", false)
-            .width_frame
+            .size_frame
             .observe(at(ms + 2000));
         assert!(!t.motion_active());
     }
@@ -200,7 +200,7 @@ fn a_label_rebases_its_presented_logical_width_on_display_scale_changes() {
     let a = natural("S", 1.);
     let b = natural("Something", 2.);
     verify(&mut t, start, 1., a, "S", false)
-        .width_frame
+        .size_frame
         .observe(start);
     t.motion_active();
     p.apply(&set(4, 5, text("Something")), 1.)
@@ -209,7 +209,7 @@ fn a_label_rebases_its_presented_logical_width_on_display_scale_changes() {
     assert!(t.layout(600., 60., 131072.).is_err());
     for (ms, w) in [(100, 2. * a), (600, (2. * a + b) / 2.), (1100, b)] {
         verify(&mut t, at(ms), 2., w, "Something", false)
-            .width_frame
+            .size_frame
             .observe(at(ms));
     }
 }
@@ -225,7 +225,7 @@ fn content_clock_survives_equal_destinations_and_stops_on_policy_withdrawal() {
         let at = at(ms);
         t.sample_motion(at);
         t.refresh(600., 60., 1.).unwrap();
-        t.seal().unwrap().width_frame.observe(at);
+        t.seal().unwrap().size_frame.observe(at);
         t.layers.frames[t.elements.ids[&2]].width
     };
     update(
@@ -266,7 +266,7 @@ fn unsupported_label_sites_or_metric_sources_refuse_the_whole_transaction() {
     p.apply(&good, 1.).unwrap().install_at(&mut t, at);
     let w = natural("S", 1.);
     let pin = verify(&mut t, at, 1., w, "S", false);
-    pin.width_frame.observe(at);
+    pin.size_frame.observe(at);
     assert!(!t.motion_active());
     let bad_child = block(&[vec![1, 0], text("S")[2..].to_vec()]);
     for bad in [
@@ -317,16 +317,16 @@ fn a_refused_layout_cannot_retarget_an_installed_text_run() {
         .unwrap()
         .install_at(&mut t, at(0));
     verify(&mut t, at(0), 1., a, "S", false)
-        .width_frame
+        .size_frame
         .observe(at(0));
     p.apply(&set(4, 5, text("Something")), 1.)
         .unwrap()
         .install_at(&mut t, at(100));
     verify(&mut t, at(100), 1., a, "Something", false)
-        .width_frame
+        .size_frame
         .observe(at(100));
     let pin = verify(&mut t, at(350), 1., a + 0.25 * (b - a), "Something", false);
-    pin.width_frame.observe(at(350));
+    pin.size_frame.observe(at(350));
     let saved = pin.rasterize().unwrap();
     p.apply(&set(4, 5, text("Something else")), 1.)
         .unwrap()
@@ -337,10 +337,10 @@ fn a_refused_layout_cannot_retarget_an_installed_text_run() {
         .unwrap()
         .install_at(&mut t, at(600));
     verify(&mut t, at(600), 1., (a + b) / 2., "Something", false)
-        .width_frame
+        .size_frame
         .observe(at(600));
     verify(&mut t, at(1100), 1., b, "Something", false)
-        .width_frame
+        .size_frame
         .observe(at(1100));
     assert!(!t.motion_active());
     assert_eq!(pin.rasterize().unwrap(), saved);
@@ -367,7 +367,7 @@ fn installed_content_hits_cross_the_stationary_pointer_in_the_pinned_time_window
         t.sample_motion(at);
         t.refresh(600., 60., 1.).unwrap();
         let s = t.seal().unwrap();
-        s.width_frame.observe(at);
+        s.size_frame.observe(at);
         s.hits.target_at(s.viewport, 50., 20.).unwrap().1
     };
     assert_eq!(target(&mut t, 0), 3);
@@ -415,7 +415,7 @@ fn two_labels_follow_child_replacement_on_independent_clocks_in_one_row() {
         t.sample_motion(at);
         t.refresh(600., 60., 1.).unwrap();
         let s = t.seal().unwrap();
-        s.width_frame.observe(at);
+        s.size_frame.observe(at);
         s
     };
     let pin = pulse(&mut t, 0);

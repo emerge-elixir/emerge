@@ -1403,7 +1403,7 @@ impl Layers {
         // before any parent can read the charge. Detached layout has no clock.
         if label && let Some(v) = &e.attrs.version {
             let block = &v.get(k).unwrap().block;
-            m.w = e.attrs.motion.measured_width(k, block, m.w, c.scale);
+            m.w = e.attrs.motion.measured_size(k, block, m.w, c.scale);
             m.min_w = m.w;
         }
         // Keep the site-independent demand in the memo, including on a closed move.
@@ -1648,7 +1648,7 @@ impl Layers {
         let heights = e.slots[k].shape.reflow(e, k, &mut cx);
         Fit::from_heights(e, k, width.outer, heights, cx.row_offer)
     }
-    fn reflow(&mut self, e: &Elements, k: Key) {
+    fn reflow(&mut self, e: &mut Elements, k: Key) {
         let n = &e.slots[k];
         let b = e.attrs[k].sizing;
         let width = self.width[k];
@@ -1662,7 +1662,28 @@ impl Layers {
             self.parent(Reflow, k, e);
             return;
         }
-        let next = known.unwrap_or_else(|| self.box_fit(e, k, width, Basis::Offered));
+        let mut next = known.unwrap_or_else(|| self.box_fit(e, k, width, Basis::Offered));
+        // Unlike a label width, paragraph height is known only after wrapping
+        // at the actual width. Neither the paragraph nor the empty child reads
+        // this parent's height. Use its ordinary fit, before charging the Column.
+        if e.attrs[k].motion_effect == MotionEffect::ContentHeight
+            && let Some(v) = &e.attrs.version
+        {
+            let natural = self.fit[e.children(k)[0]].size.h;
+            let block = &v.get(k).unwrap().block;
+            let h = e
+                .attrs
+                .motion
+                .measured_size(k, block, natural, self.context[k].inputs.scale);
+            next.local.h = h;
+            next.local.min_h = h;
+            next.size = next.local; // layout turns are not qualified here
+            if self.fit.get(k).is_none_or(|old| old.size.h != h)
+                && let Some(p) = n.parent
+            {
+                self.constrained.discard(p);
+            }
+        }
         let Fit {
             size: fit, local, ..
         } = next;

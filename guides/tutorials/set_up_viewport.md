@@ -59,6 +59,16 @@ on the Text, without layout rotation, scale or its own interaction overrides,
 and nonnegative letter/word spacing on the label path. This does not support switching
 between pixels and content, fill weights, or animating general container sizes.
 
+For an accordion, keep `Animation.change([height(content())], 450, :ease_in_out)`
+on an unpadded, fill-width `el` from mount. Swap its child between `none()` and
+a fill-width paragraph containing one plain text node. The paragraph wraps at
+its actual width; its contents change immediately, but the panel and following
+siblings reflow from the last displayed height. Put the panel in a natural-height
+column at the root or directly inside a pixel-height `el`. Give the column and
+that outer box fill or pixel widths. Use nonnegative text spacing; leave layout
+rotation, interaction overrides and scrollbars off the animated panel and its
+body. This is not a general transition between pixel, content and fill heights.
+
 Other animation declarations are still unsupported: in
 `:warn_and_skip` they are left off their owner; other attributes and callbacks
 still work. Both policies keep font families and letter/word spacing,

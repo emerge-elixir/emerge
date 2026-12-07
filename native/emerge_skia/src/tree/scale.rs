@@ -1,6 +1,6 @@
 //! Resource inputs at the most recently accepted site. No geometry, glyph run,
 //! drawing, or callback is computed or installed by admission.
-use super::{Attrs, Shape, text::Face};
+use super::{Attrs, Length, MotionEffect, Rotation, Shape, text::Face};
 
 // A label can present an inherited text width, then move to another scale.
 // Bound the declaring scale, font/gap magnitude, and receiving scale on that
@@ -10,6 +10,17 @@ pub(super) const LABEL_METRIC_LIMIT: f64 = 65536.;
 pub(super) fn pixels(authored: f64, factor: f32) -> f32 {
     (authored * f64::from(factor)) as f32
 }
+// A definite-height host isolates the Column's vertical reflow from any
+// width calculation above the host. Carry this through ordinary admission so
+// changing an ancestor of a closed accordion revalidates the site too.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum HeightSite {
+    #[default]
+    Root,
+    FixedHost,
+    Column,
+    Other,
+}
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Inputs {
     pub face: Face,
@@ -17,6 +28,7 @@ pub(super) struct Inputs {
     // Descendants inherit a declaration's device size, not a resolved fallback.
     declared_size: Option<f32>,
     wide_label_path: bool,
+    height_site: HeightSite,
 }
 impl Attrs {
     pub(super) fn wide_label_metrics(&self) -> bool {
@@ -46,6 +58,7 @@ impl Inputs {
                 weight: a.weight.unwrap_or(self.face.weight),
                 italic: a.italic.unwrap_or(self.face.italic),
             },
+            height_site: self.height_site,
             wide_label_path: self.wide_label_path
                 || a.wide_label_metrics()
                 || !(1. / 65536. ..=65536.).contains(&scale),
@@ -65,8 +78,29 @@ impl Inputs {
         if !scale.is_finite() || scale <= 0. {
             return Err("layout scale exceeds device range".into());
         }
-        let next = self.font(a, scale);
-        if a.motion_effect == super::MotionEffect::ContentWidth && next.wide_label_path {
+        let mut next = self.font(a, scale);
+        let plain_width = matches!(a.sizing.width, Length::Fill | Length::Px(_))
+            && a.rotation == Rotation::default()
+            && a.animation_at == 0;
+        next.height_site = match shape {
+            Shape::El if plain_width && matches!(a.sizing.height, Length::Px(_)) => {
+                HeightSite::FixedHost
+            }
+            Shape::Column
+                if plain_width
+                    && matches!(self.height_site, HeightSite::Root | HeightSite::FixedHost)
+                    && matches!(a.sizing.height, Length::Auto | Length::Content) =>
+            {
+                HeightSite::Column
+            }
+            _ => HeightSite::Other,
+        };
+        if a.motion_effect == MotionEffect::ContentHeight
+            && (self.height_site != HeightSite::Column || next.wide_label_path)
+        {
+            return Err("content height change requires a bounded metric path and an independently sized accordion Column".into());
+        }
+        if a.motion_effect == MotionEffect::ContentWidth && next.wide_label_path {
             return Err("content label metric or scale exceeds source envelope".into());
         }
         if (a.font_size.is_some() || shape.uses_glyphs()) && !next.font_size().is_finite() {

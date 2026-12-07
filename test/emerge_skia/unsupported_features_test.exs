@@ -333,6 +333,40 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     refute Map.has_key?(assigned.attrs, :animate_change)
   end
 
+  test "unsupported accordion sites keep the authored height, body and listener, not a partial policy" do
+    strict = start(config(:reject))
+    permissive = start(config(:warn_and_skip))
+
+    panel = fn body ->
+      el(
+        [
+          width(fill()),
+          Animation.change([height(content())], 100, :linear),
+          Event.on_click(:details)
+        ],
+        body
+      )
+    end
+
+    for {wrap, body} <- [
+          {&row([width(fill())], [&1]), none()},
+          {&column([width(fill())], [&1]),
+           paragraph([width(fill()), height(fill())], [text("two lines")])},
+          {&column([width(fill())], [&1]), column([], [text("nested")])}
+        ] do
+      tree = wrap.(panel.(body))
+
+      assert_raise RuntimeError, ~r/renderer_upload failed:/, fn ->
+        EmergeSkia.upload_tree(strict, tree)
+      end
+
+      assert %{children: [%{attrs: %{height: :content, on_click: _} = attrs, children: [^body]}]} =
+               EmergeSkia.Compatibility.project(permissive, tree)
+
+      refute Map.has_key?(attrs, :animate_change)
+    end
+  end
+
   test "unqualified text width policies keep the plain declaration but not a partial clock" do
     permissive = start(config(:warn_and_skip))
     strict = start(config(:reject))

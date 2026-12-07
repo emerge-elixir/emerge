@@ -57,7 +57,7 @@ fn changing_width_reveals_only_the_allocated_slice_of_descendant_ink_and_hits() 
                 t.sample_motion(at);
                 t.refresh(200., 30., 1.).unwrap();
                 let s = t.seal().unwrap();
-                s.width_frame.observe(at);
+                s.size_frame.observe(at);
                 s
             };
             // Static unadorned El intentionally permits ordinary overflow.
@@ -150,7 +150,7 @@ fn a_reveal_does_not_opt_its_nearby_panel_into_clipping() {
         t.sample_motion(at);
         t.refresh(120., 30., 1.).unwrap();
         let s = t.seal().unwrap();
-        s.width_frame.observe(at);
+        s.size_frame.observe(at);
         let pixels = s.rasterize().unwrap();
         for x in edge - 2..edge + 15 {
             let shown = visible && (edge..edge + 12).contains(&x);

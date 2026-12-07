@@ -414,10 +414,13 @@ impl Layers {
         let next = &e.attrs[k];
         let depth = e.depth(k);
         let shape = e.slots[k].shape;
-        if old.motion_effect != next.motion_effect
-            && [old.motion_effect, next.motion_effect].contains(&MotionEffect::ContentWidth)
-        {
-            self.enqueue(Pass::Measure, k, e);
+        if old.motion_effect != next.motion_effect {
+            for pass in [old.motion_effect, next.motion_effect]
+                .into_iter()
+                .filter_map(MotionEffect::content_pass)
+            {
+                self.enqueue(pass, k, e);
+            }
         }
         self.navigation_changed |= old.actions.has(interaction::Actions::MOUSE_LEAVE)
             != next.actions.has(interaction::Actions::MOUSE_LEAVE)
@@ -535,7 +538,7 @@ impl Layers {
         } else if a.height != b.height || a.spacing != b.spacing || a.padding != b.padding {
             invalidate(Pass::Reflow)
         }
-        let reveal_changed = old.changes_width() != next.changes_width();
+        let reveal_changed = old.changes_size() != next.changes_size();
         let clip_changed = reveal_changed
             || old.decor.radius != next.decor.radius
             || old.decor.border != next.decor.border;

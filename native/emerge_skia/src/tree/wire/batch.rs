@@ -334,17 +334,20 @@ impl Batch {
             // A newly attached policy cannot assume an old symbolic or unobserved
             // width as its source. Qualify introduction at the existing plain value.
             if let Some(i) = s.attrs
-                && self.definitions[i].attrs.changes_width()
+                && self.definitions[i].attrs.changes_size()
                 && let Some(k) = old
             {
                 let before = e.attrs.authored(k);
                 let next = &self.definitions[i].attrs;
-                if before.changes_width() && before.motion_effect != next.motion_effect {
-                    return Err(
-                        "switching between pixel and content width changes is unsupported".into(),
-                    );
+                if next.motion_effect == MotionEffect::ContentHeight
+                    && before.motion_effect != next.motion_effect
+                {
+                    return Err("content height policy must be present from mount".into());
                 }
-                if !before.changes_width()
+                if before.changes_size() && before.motion_effect != next.motion_effect {
+                    return Err("switching size-change axes or target kinds is unsupported".into());
+                }
+                if !before.changes_size()
                     && (before.animation_at != 0
                         || before.sizing.width != next.sizing.width
                         || before.declared_axes[0] != DeclaredAxis::Pixel)

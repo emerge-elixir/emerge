@@ -275,9 +275,9 @@ impl Shape {
         with_shape!(self, |S| S::place_children(Mounted::new(e, k), cx))
     }
     pub fn clips_children(self, a: &Attrs) -> bool {
-        // A width-change owner reveals its ordinary content inside its sampled
+        // A size-change owner reveals its ordinary content inside its sampled
         // frame. Keep an unqualified El's ordinary overflow behavior.
-        a.changes_width()
+        a.changes_size()
             || with_shape!(self, |S| {
                 <PaintOf<S> as PaintBehaviour<PayloadOf<S>>>::CLIP_CHILDREN
             })
