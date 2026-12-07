@@ -439,6 +439,11 @@ struct Change {
     art: ArtChange,
     membership: bool,
 }
+// The root prefix of removed has a parallel ordinal in its old ordinary or
+// Nearby order. Parent generation and Nearby tag are in the retiring mount,
+// not in the replacement's order. No old version needs to travel in the edit.
+type RootSlots = SmallVec<[u16; 4]>;
+type FormerEdge = (Attachment, Option<Slot>, u16);
 pub(crate) struct Publication {
     _descriptors: storage::Grant,
     version: Records,
@@ -447,6 +452,7 @@ pub(crate) struct Publication {
     fields: Vec<(u64, editor::Mounted)>,
     sliders: Vec<(u64, slider::Mounted)>,
     removed: Arc<[Key]>,
+    root_slots: RootSlots,
     workspace: Option<Box<Tree>>,
     totals: Totals,
     scale: f32,
@@ -757,7 +763,17 @@ impl Publisher {
                     .ok_or(storage::LIMIT)?,
             )
             .ok_or(storage::LIMIT)?;
-        let descriptors = rows.document.reserve(256 + touched * 96)?;
+        let roots = b.removal_roots();
+        let slot_bytes = if roots.len() > 4 {
+            32 + size_of::<u16>() * roots.len()
+        } else {
+            0
+        };
+        let descriptors = rows
+            .document
+            .reserve(256 + touched * 96 + size_of::<RootSlots>() + slot_bytes)?;
+        let mut root_slots = RootSlots::with_capacity(roots.len());
+        root_slots.extend(roots.iter().map(|s| s.old_ordinal));
         let (blocks_extent, metadata_extent) =
             b.definitions
                 .iter()
@@ -899,16 +915,10 @@ impl Publisher {
                     + block.bindings.as_ref().map_or(0, |keys| keys.grant.bytes());
             }
         }
-        let mut removed = b
-            .entries
-            .iter()
-            .filter(|s| !s.attached)
-            .filter_map(|s| e.live(s.id))
-            .peekable();
-        let removed: Arc<[_]> = if removed.peek().is_none() {
+        let removed: Arc<[_]> = if root_slots.is_empty() {
             Arc::default()
         } else {
-            removed.collect()
+            b.removed_keys(e).collect()
         };
         let high = e.slots.len() + e.free_indices.len();
         let indices = removed
@@ -1062,6 +1072,7 @@ impl Publisher {
             fields,
             sliders,
             removed: removed.clone(),
+            root_slots,
             workspace,
             totals: t,
             scale,
@@ -1192,6 +1203,24 @@ impl Publisher {
     }
 }
 impl Publication {
+    // Only the old accepted tree identifies these occurrences. None is a
+    // viewport retirement, never a site at which to retain a visual.
+    pub(in crate::tree) fn departures<'a>(
+        &'a self,
+        e: &'a Elements,
+    ) -> impl Iterator<Item = (Key, Option<FormerEdge>)> + 'a {
+        self.removed
+            .iter()
+            .zip(&self.root_slots)
+            .filter_map(|(&k, &index)| {
+                let m = e.slots.get(k)?;
+                Some((
+                    k,
+                    m.parent
+                        .map(|p| (Attachment(p, e.slots[p].attachment), m.slot, index)),
+                ))
+            })
+    }
     #[cfg(any(test, feature = "bench-diagnostics"))]
     pub(in crate::tree) fn listener_handoff(&self, installed: &Tree) -> [usize; 2] {
         // Sample before inheriting or dropping any arrays. A scene pin or a
@@ -1217,6 +1246,11 @@ impl Publication {
             );
         }
         let previous = t.elements.attrs.version.clone().unwrap_or_default();
+        let lost_navigation = self.departures(&t.elements).any(|(k, _)| {
+            t.elements.slots[k]
+                .stats
+                .affects_navigation(t.layers.has_hover_styles)
+        });
         let rebuild = self.workspace.is_some();
         if let Some(mut workspace) = self.workspace {
             let e = &mut t.elements;
@@ -1261,11 +1295,11 @@ impl Publication {
             *t = *workspace;
         }
         let e = &mut t.elements;
+        // The old branch summary covers descendants, including a listener on a
+        // paintless child. Never substitute the surviving parent's new summary.
+        t.layers.navigation_changed |= lost_navigation;
         for &k in self.removed.iter() {
             if e.slots.contains_key(k) {
-                t.layers.navigation_changed |= e.slots[k]
-                    .stats
-                    .affects_navigation(t.layers.has_hover_styles);
                 t.layers.evict(k);
                 t.output.forget_material(k);
                 e.evict(k);

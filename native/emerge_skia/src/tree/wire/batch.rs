@@ -3,7 +3,9 @@
 use super::*;
 mod domains;
 mod layout_sites;
+mod removals;
 use domains::Domains;
+use removals::Cuts;
 use std::hash::{BuildHasher, RandomState};
 
 pub(super) struct Definition {
@@ -21,7 +23,7 @@ pub(super) struct Edit {
     pub shape: Shape,
     pub parent: Option<u64>,
     pub slot: Option<Slot>,
-    pub depth: usize,
+    pub(super) old_ordinal: u16,
     pub stats: Subtree,
     pub attached: bool,
     pub inserted: bool,
@@ -49,7 +51,7 @@ pub(super) struct Batch {
     pub orders: Orders<u64>,
     stack: Vec<(u64, Option<u64>, Option<Slot>, usize)>,
     post: Vec<usize>,
-    displaced: Vec<Key>,
+    cuts: Cuts,
     pub victims: Vec<Key>,
     pub undo: Vec<(usize, capacity::Bound)>,
     pub root: Option<u64>,
@@ -75,7 +77,6 @@ impl Batch {
         pool::reserve(&mut self.entries, n)?;
         pool::reserve(&mut self.stack, n)?;
         pool::reserve(&mut self.post, n)?;
-        pool::reserve(&mut self.displaced, n)?;
         pool::reserve(&mut self.victims, n)?;
         pool::reserve(&mut self.undo, n)?;
         self.domains.reserve(n)?;
@@ -97,7 +98,7 @@ impl Batch {
         }
         self.stack.clear();
         self.post.clear();
-        self.displaced.clear();
+        self.cuts = Cuts::default();
         self.victims.clear();
         self.undo.clear();
         self.domains.clear();
@@ -136,7 +137,7 @@ impl Batch {
             shape,
             parent: None,
             slot: None,
-            depth: 0,
+            old_ordinal: 0,
             stats: Subtree::default(),
             attached: false,
             inserted: false,
@@ -160,7 +161,6 @@ impl Batch {
         s.stats = m.stats;
         s.parent = m.parent.map(|p| e.slots[p].id);
         s.slot = m.slot;
-        s.depth = e.depth(k);
         s.attached = true;
         Ok(i)
     }
@@ -363,7 +363,6 @@ impl Batch {
             s.inserted = old.is_none();
             s.parent = parent;
             s.slot = slot;
-            s.depth = depth;
             self.post.push(i);
             if let Some(span) = s.order {
                 let edges = self.orders.get(span);
@@ -413,7 +412,8 @@ impl Batch {
         }
         Ok(())
     }
-    fn fold(&mut self, e: &Elements) -> Result<()> {
+    fn fold(&mut self, e: &Elements) -> Result<bool> {
+        let mut reordered = false;
         for &i in self.post.iter().rev() {
             let s = &mut self.entries[i];
             let Some(order) = s.order else {
@@ -450,13 +450,11 @@ impl Batch {
                     self.entries[i].order = None;
                     self.orders.release(order);
                 } else {
-                    let end = self.displaced.len() + e.owned(k).len();
-                    pool::reserve(&mut self.displaced, end)?;
-                    self.displaced.extend_from_slice(e.owned(k));
+                    reordered = true;
                 }
             }
         }
-        Ok(())
+        Ok(reordered)
     }
     fn replace_edge(
         &mut self,
@@ -465,21 +463,23 @@ impl Batch {
         target: Key,
         root: Option<u64>,
         b: Budget,
-    ) -> Result<()> {
+    ) -> Result<usize> {
         let i = self.old(e, parent, b)?;
         let edges = e.order(parent);
         let children = edges.keys;
+        let at = children
+            .iter()
+            .position(|&k| k == target)
+            .expect("owned target");
         let len = children.len() - usize::from(root.is_none());
         self.order(
             i,
             len,
-            children.iter().filter_map(|&c| {
-                if c == target {
-                    root
-                } else {
-                    Some(e.slots[c].id)
-                }
-            }),
+            children[..at]
+                .iter()
+                .map(|&k| e.slots[k].id)
+                .chain(root)
+                .chain(children[at + 1..].iter().map(|&k| e.slots[k].id)),
             edges.tags.len() - usize::from(root.is_none() && e.slots[target].slot.is_some()),
             edges
                 .nearby()
@@ -487,7 +487,11 @@ impl Batch {
             b,
         )?;
         self.entries[i].membership = true;
-        Ok(())
+        Ok(if e.slots[target].slot.is_some() {
+            at - edges.children().len()
+        } else {
+            at
+        })
     }
     fn ancestors(&mut self, e: &Elements, mut parent: Option<Key>, b: Budget) -> Result<()> {
         while let Some(k) = parent {
@@ -620,20 +624,21 @@ impl Batch {
             return Err("animate_exit is not allowed on the viewport root".into());
         }
         self.within_target(e, target)?;
-        self.fold(e)?;
+        let reordered = self.fold(e)?;
         self.root = if parent.is_none() {
             root
         } else {
             previous.map(|k| e.slots[k].id)
         };
+        let mut splice = None;
         if let Some(k) = target {
             if root != Some(target_id) {
-                let end = self.displaced.len() + 1;
-                pool::reserve(&mut self.displaced, end)?;
-                self.displaced.push(k);
-                if let Some(p) = parent {
-                    self.replace_edge(e, p, k, root, b)?;
-                }
+                // The rest of a sparse target's siblings are implicit survivors.
+                let ordinal = match parent {
+                    Some(p) => self.replace_edge(e, p, k, root, b)?,
+                    None => 0,
+                };
+                splice = Some((k, ordinal));
             }
             if root
                 .and_then(|id| self.get(id))
@@ -643,18 +648,6 @@ impl Batch {
             }
         }
         self.check_layout_sites(e, parent)?;
-        // Claims are complete. Retire only actual absences, stopping at moved
-        // subtrees even when an old owner was removed before its new owner.
-        while let Some(k) = self.displaced.pop() {
-            if self.get(e.slots[k].id).is_some() {
-                continue;
-            }
-            let i = self.old(e, k, b)?;
-            self.entries[i].attached = false;
-            let end = self.displaced.len() + e.owned(k).len();
-            pool::reserve(&mut self.displaced, end)?;
-            self.displaced.extend_from_slice(e.owned(k));
-        }
-        Ok(())
+        self.retire_missing(e, splice, reordered, b)
     }
 }

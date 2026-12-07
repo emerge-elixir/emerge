@@ -507,6 +507,11 @@ impl Tree {
         if changed_site {
             e.topology += 1;
         }
+        // Pressure eviction can reclaim every old mount before the detach loop.
+        self.layers.navigation_changed |= b
+            .removal_roots()
+            .iter()
+            .any(|s| s.stats.affects_navigation(self.layers.has_hover_styles));
         for &k in &b.victims {
             self.layers.evict(k);
             self.output.forget_material(k);
@@ -517,11 +522,6 @@ impl Tree {
         for s in &b.entries {
             if !s.attached {
                 if let Some(&k) = e.ids.get(&s.id) {
-                    // Its final parent can now contain *no* stops; don't rely
-                    // on the parent's new summary to remove the old ordinal.
-                    self.layers.navigation_changed |= e.slots[k]
-                        .stats
-                        .affects_navigation(self.layers.has_hover_styles);
                     self.layers.drop_recordings(k);
                     self.output.forget_material(k);
                     e.detach(k);

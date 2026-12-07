@@ -148,3 +148,38 @@ fn newly_declared_stops_require_admission_before_the_pinned_workspace_or_order_c
     );
     assert_eq!(new.hits.listener_at(new.viewport, 5., 45.).unwrap().id, 4);
 }
+
+#[test]
+fn a_reclaimed_subtree_cannot_leave_its_press_target_in_tab_order() {
+    let mut t = Tree::for_session(0);
+    let fixed = block(&[px(1, 20.), px(2, 20.)]);
+    let stop = block(&[px(1, 20.), px(2, 20.), vec![61, 1]]);
+    t.upload(&upload(&[
+        node(1, 1, block(&[]), &[2, 3]),
+        node(2, 4, stop.clone(), &[]),
+        node(3, 4, fixed.clone(), &[4]),
+        node(4, 4, fixed, &[5]),
+        node(5, 4, stop, &[]),
+    ]))
+    .unwrap();
+    let seal = |t: &mut Tree| {
+        t.refresh(60., 40., 1.).unwrap();
+        t.seal().unwrap()
+    };
+    let old = seal(&mut t);
+    let nav = old.navigation.as_ref().unwrap();
+    let departed = nav.tab(None, true).unwrap();
+    assert_eq!(departed.id, 5);
+    let incoming = node(6, 5, text(&"abc".repeat(128)), &[]);
+    t.patch(&patch(4, 6, &[incoming])).unwrap();
+    let new = seal(&mut t);
+    let nav = new.navigation.as_ref().unwrap();
+    assert_eq!(nav.tab(None, true).unwrap().id, 2);
+    assert!(nav.get(departed.key).is_none());
+    assert!(new.hits.captured(departed.key, 21., 1.).is_none());
+    assert_eq!(
+        old.navigation.as_ref().unwrap().tab(None, true).unwrap().id,
+        5
+    );
+    assert!(old.hits.captured(departed.key, 21., 1.).is_some());
+}

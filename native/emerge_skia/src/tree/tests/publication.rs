@@ -730,3 +730,64 @@ fn a_refused_custom_strike_keeps_the_accepted_text_and_old_pixels() {
     tree.refresh(120., 36., 1.).unwrap();
     assert_ne!(tree.seal().unwrap().rasterize().unwrap(), old);
 }
+
+#[test]
+fn a_removal_retains_only_the_vacated_edges_of_surviving_hosts() {
+    use attribute_table::{record, table};
+    use nearby::mounted;
+    // Host: [kept, removed wrapper, moved child]; two front panels. Keep
+    // the wrapper's text under a new parent and promote the moved child.
+    let leaf = |id| node(id, 4, block(&[]), &[]);
+    let full = upload(&[
+        mounted(node(1, 1, block(&[]), &[2, 3, 4]), &[(6, 7), (6, 8)]),
+        leaf(2),
+        node(3, 4, block(&[]), &[5]),
+        node(5, 5, text("move me"), &[]),
+        leaf(4),
+        leaf(7),
+        node(8, 4, block(&[]), &[9]),
+        leaf(9),
+    ]);
+    for shared in [false, true] {
+        let mut t = Tree::for_session(0);
+        let mut p = Publisher::new(0);
+        p.apply(&full, 1.).unwrap().install(&mut t);
+        let host = t.elements.ids[&1];
+        let host = Attachment(host, t.elements.slots[host].attachment);
+        let panels = mounted(edges(1, 1, &[4, 6, 2]), &[(6, 7)]);
+        let next = if shared {
+            table(1, 1, &[(4, block(&[]))], &[panels, record(6, 0, 4, &[5])])
+        } else {
+            patch(1, 1, &[panels, node(6, 4, block(&[]), &[5])])
+        };
+        let cut = p.apply(&next, 1.).unwrap();
+        let sites = cut
+            .departures(&t.elements)
+            .map(|(k, site)| (t.elements.slots[k].id, site))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            sites,
+            [
+                (3, Some((host, None, 1))),
+                (8, Some((host, Some(Slot::Front), 1)))
+            ]
+        );
+        // Queue a sparse splice before the actor has applied the first cut.
+        let second = p.apply(&patch(7, 10, &[leaf(10)]), 1.).unwrap();
+        cut.install(&mut t);
+        let moved = t.elements.ids[&5];
+        assert_eq!(t.elements.slots[moved].parent, Some(t.elements.ids[&6]));
+        assert_eq!(
+            second.departures(&t.elements).collect::<Vec<_>>(),
+            [(t.elements.ids[&7], Some((host, Some(Slot::Front), 0)))]
+        );
+        second.install(&mut t);
+        let retire = p.apply(&patch(1, 4, &[]), 1.).unwrap();
+        assert_eq!(
+            retire.departures(&t.elements).collect::<Vec<_>>(),
+            [(host.0, None)]
+        );
+        retire.install(&mut t);
+        assert_eq!(t.root, Some(t.elements.ids[&4]));
+    }
+}
