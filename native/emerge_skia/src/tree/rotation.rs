@@ -89,7 +89,7 @@ impl Subtree {
         }
         if self.enter_axes != 0
             && (a.rotation != Rotation::default()
-                || a.animation.has_exit()
+                || a.animation.has_exit() && !a.bounded_pixel_axes(self.enter_axes)
                 || a.scroll.port()
                 || (0..2).any(|i| {
                     self.enter_axes & (1 << i) != 0 && a.declared_axes[i] != DeclaredAxis::Pixel

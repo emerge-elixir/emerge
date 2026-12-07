@@ -158,17 +158,11 @@ impl Batch {
                 )
             });
         let axes = a.exit_axes();
-        let sizes = [a.sizing.width, a.sizing.height];
-        let size_source = (0..2).all(|i| {
-            axes & (1 << i) == 0
-                || a.declared_axes[i] == DeclaredAxis::Pixel
-                    && matches!(sizes[i],Length::Px(v) if v<=ENTER_OFFSET_LIMIT)
-        });
         if !host
             || stats.mounts != 0
             || !plain(a)
             || a.exit_offset() == 0
-            || !size_source
+            || !a.bounded_pixel_axes(axes | a.change_pixel_axes() | stats.enter_axes)
             || axes != 0 && a.rotation != Rotation::default()
             || a.animation.sampled()
                 && a.motion_effect != MotionEffect::Enter

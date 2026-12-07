@@ -601,13 +601,22 @@ defmodule EmergeSkia.Compatibility do
 
   defp exit_card?(%{type: :el, attrs: a, children: kids, nearby: []}, host, extensions, axes)
        when host in [:row, :column, :el] do
+    hold? = (extensions &&& 33_554_432) != 0
+
     exit_box?(a) and abs(a[:move_x] || 0) <= 65_536 and abs(a[:move_y] || 0) <= 65_536 and
-      (is_nil(a[:animate]) or ((extensions &&& 8192) != 0 and successor?(a.animate, extensions))) and
+      (is_nil(a[:animate]) or ((extensions &&& 8192) != 0 and successor?(a.animate, extensions)) or
+         (hold? and
+            pixel_entrance?(
+              Emerge.Engine.AttrValidation.normalize_animation!(a.animate),
+              a,
+              extensions
+            ))) and
       (is_nil(a[:animate_change]) or
          ((extensions &&& 32768) != 0 and
             Enum.all?(
               Map.keys(a.animate_change),
-              &(&1 in [:move_x, :move_y, :alpha] or &1 in axes)
+              &(&1 in [:move_x, :move_y, :alpha] or &1 in axes or
+                  (hold? and &1 in [:width, :height] and match?({:px, v} when v <= 65_536, a[&1])))
             ))) and
       Enum.all?(kids, fn c ->
         c.type in [:text, :none] and c.nearby == [] and exit_box?(c.attrs) and
@@ -645,7 +654,10 @@ defmodule EmergeSkia.Compatibility do
   defp pixel_entrance?(%{keyframes: [first | _] = rows} = spec, attrs, extensions) do
     axes = Enum.filter([:width, :height], &Map.has_key?(first, &1))
 
-    (extensions &&& 65536) != 0 and axes != [] and is_nil(attrs[:animate_exit]) and
+    (extensions &&& 65536) != 0 and axes != [] and
+      (is_nil(attrs[:animate_exit]) or
+         ((extensions &&& 33_554_432) != 0 and
+            Enum.all?(axes, &match?({:px, v} when v <= 65_536, attrs[&1])))) and
       is_nil(attrs[:layout_rotate]) and attrs[:scrollbar_x] != true and
       attrs[:scrollbar_y] != true and Enum.all?(axes, &match?({:px, _}, attrs[&1])) and
       Enum.all?(rows, fn row -> Enum.all?(axes, &match?({:px, v} when v <= 65_536, row[&1])) end) and

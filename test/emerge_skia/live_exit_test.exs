@@ -3,14 +3,14 @@ defmodule EmergeSkia.LiveExitTest do
   use Emerge.UI
   alias Emerge.TestSupport.Headless
 
-  defp strip(show?, policy) do
+  defp strip(show?, policy, base \\ 24) do
     departed =
       if show? do
         [
           el(
             [
               key(:card),
-              width(px(24)),
+              width(px(base)),
               height(fill()),
               Background.color(:red),
               Event.on_press(:card)
@@ -40,6 +40,9 @@ defmodule EmergeSkia.LiveExitTest do
         ]
     )
   end
+
+  defp run(:regular, rows), do: Animation.animate(rows, 640, :linear, :loop)
+  defp run(:entrance, rows), do: Animation.animate_enter(rows, 640, :linear, :loop)
 
   defp ink(p, x), do: binary_part(p, x * 4, 4)
 
@@ -73,6 +76,33 @@ defmodule EmergeSkia.LiveExitTest do
   end
 
   for policy <- [:reject, :warn_and_skip] do
+    for kind <- [:regular, :entrance] do
+      test "#{policy} freezes the displayed #{kind} pixel width for a paint-only cut" do
+        spec = run(unquote(kind), [[width(px(20))], [width(px(44))]])
+        exit = Animation.animate_exit([[Transform.alpha(1)], [Transform.alpha(0)]], 480, :linear)
+
+        {pid, _} =
+          Headless.mount({80, 16}, fn -> strip(true, [exit, spec], 4) end, [],
+            unsupported_features: unquote(policy)
+          )
+
+        Headless.pixels_matching(fn p ->
+          ink(p, 25) == <<255, 0, 0, 255>> and ink(p, 40) == <<0, 0, 255, 255>>
+        end)
+
+        send(pid, {:scene, fn -> strip(false, []) end})
+
+        Headless.pixels_matching(fn p ->
+          case ink(p, 19) do
+            <<a, 0, 0, a>> when a in 20..220 -> ink(p, 45) == <<0, 0, 255, 255>>
+            _ -> false
+          end
+        end)
+
+        Headless.pixels_matching(&(ink(&1, 1) == <<0, 0, 255, 255>>))
+      end
+    end
+
     test "#{policy} shrinks the departing slot before its fill peer takes the released pixels" do
       exit =
         Animation.animate_exit(

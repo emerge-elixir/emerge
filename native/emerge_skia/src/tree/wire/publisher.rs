@@ -1595,6 +1595,7 @@ impl Publication {
                 if prior.offset != e.attrs[k].offset
                     || prior.opacity != e.attrs[k].opacity
                     || prior.sizing != e.attrs[k].sizing
+                    || prior.reveals_size() != e.attrs[k].reveals_size()
                 {
                     t.layers.invalidate_attrs(e, k, &prior, &r.block.raw);
                 }

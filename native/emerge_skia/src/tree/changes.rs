@@ -633,7 +633,7 @@ impl Layers {
         } else if a.height != b.height || a.spacing != b.spacing || a.padding != b.padding {
             invalidate(Pass::Reflow)
         }
-        let reveal_changed = old.changes_size() != next.changes_size();
+        let reveal_changed = old.reveals_size() != next.reveals_size();
         let clip_changed = reveal_changed
             || old.decor.radius != next.decor.radius
             || old.decor.border != next.decor.border;

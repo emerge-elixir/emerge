@@ -579,7 +579,7 @@ pub(super) fn compose(l: &mut Layers, e: &Elements, k: Key, requested: Outputs) 
         };
         // A scroll recording can reuse the glyph body, but not child calls
         // carrying the previous reveal window (even on a paintless host).
-        let scoped = a.changes_size() || ctx.bars || (side == 1 && a.decor.radius != [0.; 4]);
+        let scoped = a.reveals_size() || ctx.bars || (side == 1 && a.decor.radius != [0.; 4]);
         *changed |= scoped || next.side(side).scoped;
         next.side_mut(side).scoped = scoped;
         let own = own || ctx.bars;

@@ -688,17 +688,20 @@ fn decode_funded(
         .is_some_and(|axes| {
             !layout_angle
                 && !a.scroll.port()
-                && !a.animation.has_exit()
+                && (!a.animation.has_exit() || a.bounded_pixel_axes(axes))
                 && (0..2).all(|i| axes & (1 << i) == 0 || pixel_axes[i])
         });
     if let Some((at, spec, reach)) = entrance {
         if let Some(axes) = spec.entrance_axes(&reach) {
             if layout_angle
-                || a.animation.has_exit()
+                || a.animation.has_exit() && !a.bounded_pixel_axes(axes)
                 || a.scroll.port()
                 || (0..2).any(|i| axes & (1 << i) != 0 && !pixel_axes[i])
             {
-                return Err("pixel entrance requires plain pixel axes without a scrollport, layout turn or exit".into());
+                return Err(
+                    "pixel entrance requires independent pixel axes and a bounded exit source"
+                        .into(),
+                );
             }
             a.shape_at[3] = u32::from(axes);
         }

@@ -9,27 +9,34 @@ pub(in crate::tree) struct Pose {
     scale: f32,
     opacity: Option<u8>,
     extent: [f32; 2],
+    held: u8,
+    reveal: bool,
     ink: [Option<u32>; 2],
 }
 impl Pose {
     fn at(k: Key, e: &Elements, frames: &SecondaryMap<Key, Rect>) -> Self {
         let a = &e.attrs[k];
         let scale = e.slots[k].admitted.scale;
-        let channels = e
+        let (held, channels) = e
             .attrs
             .motion
             .tracks
             .get(&k)
-            .map_or([false; 2], |t| match &t.property {
-                Property::Regular(s) => s.solid_channels(&t.source.raw),
-                Property::Enter(s, captured) if !t.terminal => s.solid_channels(&captured.raw),
-                _ => [false; 2],
+            .map_or((0, [false; 2]), |t| match &t.property {
+                Property::Regular(s) => s.cut_channels(&t.source.raw),
+                Property::Enter(s, captured) if !t.terminal => s.cut_channels(&captured.raw),
+                Property::Enter(..) if t.source.attrs.animation.follows() => {
+                    Spec::from_attrs(&t.source.attrs, &t.source.raw).cut_channels(&t.source.raw)
+                }
+                _ => (t.source.attrs.change_pixel_axes(), [false; 2]),
             });
         // A later declaration may own size even when this frame only had a
         // paint exit. Never substitute authored dimensions for a missing slot.
         let extent = frames.get(k).map_or([-1.; 2], |f| [f.width, f.height]);
         Self {
             extent,
+            held,
+            reveal: a.reveals_size(),
             ink: [
                 a.background.filter(|_| channels[0]),
                 a.color.filter(|_| channels[1]),
@@ -48,20 +55,37 @@ impl Pose {
     pub fn length(self, i: usize) -> f64 {
         f64::from(self.extent[i]) / f64::from(self.scale)
     }
-    pub fn check_extent(self, axes: u8) -> Result<(), String> {
+    pub fn for_cut(self, b: &declaration::Block, enter: u8) -> Result<Self, String> {
+        let a = &b.attrs;
+        let regular = if a.animation.follows() {
+            Spec::from_attrs(a, &b.raw).cut_channels(&b.raw).0
+        } else {
+            0
+        };
+        let axes = self.held | a.exit_axes() | a.change_pixel_axes() | enter | regular;
+        if !a.bounded_pixel_axes(axes) {
+            return Err("departing size requires bounded literal axes".into());
+        }
         if (0..2).any(|i| {
             axes & (1 << i) != 0 && !(0. ..=wire::ENTER_OFFSET_LIMIT).contains(&self.length(i))
         }) {
             return Err("installed exit extent exceeds pixel range".into());
         }
-        Ok(())
+        Ok(Self { held: axes, ..self })
     }
     pub fn apply(self, a: &mut Attrs) {
-        if a.exit_axes() & 1 != 0 {
+        if self.held != 0 {
+            a.motion_effect = if self.reveal {
+                MotionEffect::FrozenReveal
+            } else {
+                MotionEffect::None
+            };
+        }
+        if self.held & 1 != 0 {
             a.sizing.width = Length::Px(self.length(0));
             a.line_floor = None;
         }
-        if a.exit_axes() & 2 != 0 {
+        if self.held & 2 != 0 {
             a.sizing.height = Length::Px(self.length(1));
             a.height_floor = None;
         }

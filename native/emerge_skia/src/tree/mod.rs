@@ -354,6 +354,8 @@ enum MotionEffect {
     ColumnKeyframes(bool),
     ContentWidth,
     ContentHeight,
+    // Private visual sample only; not a change policy or a clock.
+    FrozenReveal,
 }
 impl MotionEffect {
     fn natural_key(self) -> bool {
@@ -488,14 +490,37 @@ impl Attrs {
     fn exit_axes(&self) -> u8 {
         (self.shape_at[0] >> 30) as u8
     }
+    fn reveals_size(&self) -> bool {
+        self.motion_effect == MotionEffect::FrozenReveal || self.changes_size()
+    }
+    fn change_pixel_axes(&self) -> u8 {
+        match self.motion_effect {
+            MotionEffect::ChangeWidth => 1,
+            MotionEffect::ChangeHeight => 2,
+            MotionEffect::ChangeGroup(mask) => mask & 3,
+            _ => 0,
+        }
+    }
+    fn bounded_pixel_axes(&self, axes: u8) -> bool {
+        [self.sizing.width, self.sizing.height]
+            .into_iter()
+            .enumerate()
+            .all(|(i, l)| {
+                axes & (1 << i) == 0
+                    || self.declared_axes[i] == DeclaredAxis::Pixel
+                        && matches!(l,Length::Px(v) if v<=wire::ENTER_OFFSET_LIMIT)
+            })
+    }
     fn exit_captures_change(&self) -> bool {
         use motion::fields::Field;
-        let axes = self.exit_axes();
-        let captured = Field::X.bit() | Field::Y.bit() | Field::Alpha.bit() | axes;
+        let captured = Field::X.bit()
+            | Field::Y.bit()
+            | Field::Alpha.bit()
+            | Field::Width.bit()
+            | Field::Height.bit();
         match self.motion_effect {
             MotionEffect::ChangeGroup(mask) => mask & !captured == 0,
-            MotionEffect::ChangeWidth => axes & 1 != 0,
-            MotionEffect::ChangeHeight => axes & 2 != 0,
+            MotionEffect::ChangeWidth | MotionEffect::ChangeHeight => true,
             _ => false,
         }
     }

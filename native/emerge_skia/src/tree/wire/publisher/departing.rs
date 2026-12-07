@@ -112,7 +112,7 @@ impl Departure {
                         + n * (size_of::<(Key, Arc<Record>)>() + size_of::<Mount>() + 128),
                 )?;
                 let r = records.get(root).unwrap();
-                from.check_extent(r.block.attrs.exit_axes())?;
+                let from = from.for_cut(&r.block, r.stats.enter_axes)?;
                 let captured = if n == 1 + children.len() {
                     r.clone()
                 } else {

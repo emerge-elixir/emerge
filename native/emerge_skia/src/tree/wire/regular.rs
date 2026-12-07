@@ -404,13 +404,21 @@ impl Spec {
             && r.max_offset <= ENTER_OFFSET_LIMIT)
             .then_some(axes)
     }
-    pub fn solid_channels(self, raw: &[u8]) -> [bool; 2] {
+    // On an exit-eligible block, identify just the animated channels that
+    // must not revert to base when the captured clock is removed.
+    pub fn cut_channels(self, raw: &[u8]) -> (u8, [bool; 2]) {
         if self.material.is_some() {
-            return [false; 2];
+            return (0, [false; 2]);
         }
-        self.fields(raw, 0).fold([false; 2], |[b, f], (tag, _)| {
-            [b || tag == 12, f || tag == 17]
-        })
+        self.fields(raw, 0)
+            .fold((0, [false; 2]), |(axes, [bg, fg]), (tag, _)| {
+                let axes = match tag {
+                    1 => axes | 1,
+                    2 => axes | 2,
+                    _ => axes,
+                };
+                (axes, [bg || tag == 12, fg || tag == 17])
+            })
     }
     pub fn sizes_axis(self, raw: &[u8], axis: usize) -> bool {
         self.material.is_none()

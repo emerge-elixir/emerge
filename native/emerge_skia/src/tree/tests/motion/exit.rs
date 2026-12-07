@@ -861,3 +861,130 @@ fn pixel_exit_reads_the_last_parent_offer_and_rebases_it_at_the_cut() {
         .install_at(&mut t, at);
     assert_eq!(edge(&draw(&mut t, 80., 1.)), 9);
 }
+
+#[test]
+fn a_paint_cut_holds_only_the_displayed_pixel_axes_of_the_interrupted_policy() {
+    let at = Instant::now();
+    let ms = |n| at + Duration::from_millis(n);
+    let draw = |t: &mut Tree, n| {
+        t.sample_motion(ms(n));
+        t.refresh(80., 10., 1.).unwrap();
+        t.seal().unwrap()
+    };
+    let reg = keyframes(
+        &[block(&[px(1, 12.)]), block(&[px(1, 52.)])],
+        100.,
+        "linear",
+        &[0],
+    );
+    for tag in [65, 66, 84] {
+        let card = |w, active| {
+            let mut fields = vec![
+                px(1, w),
+                px(2, 10.),
+                color([255, 0, 0]),
+                vec![40, 1],
+                fade(),
+            ];
+            if active {
+                if tag == 84 {
+                    fields.push(sidebar::policy("width", 100., "linear"));
+                } else {
+                    let mut s = reg.clone();
+                    s[0] = tag;
+                    fields.push(s);
+                }
+            }
+            block(&fields)
+        };
+        let mut t = Tree::for_session(0);
+        let mut p = Publisher::new(0);
+        p.apply(&strip(true, card(12., true)), 1.)
+            .unwrap()
+            .install_at(&mut t, at);
+        draw(&mut t, 0).size_frame.observe(at);
+        t.motion_endpoints().observe(at);
+        if tag == 84 {
+            p.apply(&set_bar(true, card(52., true)), 1.)
+                .unwrap()
+                .install_at(&mut t, at);
+            draw(&mut t, 0).size_frame.observe(at);
+        }
+        let installed = draw(&mut t, 50);
+        let k = installed
+            .hits
+            .target_at(installed.viewport, 30., 2.)
+            .unwrap()
+            .0;
+        // An accepted withdrawal/new base and a later sample are not evidence
+        // that this geometry was displayed. Captured entrances also survive
+        // the withdrawal while public, but must stop ticking in private.
+        p.apply(&set_bar(true, card(8., false)), 1.)
+            .unwrap()
+            .install_at(&mut t, ms(60));
+        let later = draw(&mut t, 75);
+        assert!(later.rasterize().unwrap() != installed.rasterize().unwrap());
+        p.apply_with_frame(&patch(2, 0, &[]), 1., None, installed.exit_frame.clone())
+            .unwrap()
+            .install_at(&mut t, ms(100));
+        let first = draw(&mut t, 100);
+        assert!(first.rasterize().unwrap() == installed.rasterize().unwrap());
+        t.motion_endpoints().observe(ms(100));
+        let mid = draw(&mut t, 190);
+        let ink = mid.rasterize().unwrap();
+        assert_eq!(&ink[31 * 4..33 * 4], &[128, 0, 0, 128, 0, 0, 255, 255]);
+        assert!(!mid.hits.has_target(k));
+        assert_eq!(
+            mid.hits
+                .target_at(mid.viewport, 35., 3.)
+                .map(|(_, i, x, y)| (i, x, y)),
+            Some((3, 3., 3.))
+        );
+        assert!(installed.hits.has_target(k));
+    }
+}
+
+#[test]
+fn a_cut_after_policy_withdrawal_keeps_the_installed_text_reveal_not_just_box_size() {
+    let at = Instant::now();
+    let attrs = |change: bool| {
+        let fields = [px(1, 16.), px(2, 30.), vec![40, 1], fade()]
+            .into_iter()
+            .chain(change.then(|| sidebar::policy("width", 100., "linear")))
+            .collect::<Vec<_>>();
+        block(&fields)
+    };
+    let mut t = Tree::for_session(0);
+    let mut p = Publisher::new(0);
+    p.apply(
+        &upload(&[
+            node(1, 1, block(&[px(1, 120.), px(2, 30.)]), &[2]),
+            node(2, 4, attrs(true), &[3]),
+            node(3, 5, text("Live Preview"), &[]),
+        ]),
+        1.,
+    )
+    .unwrap()
+    .install_at(&mut t, at);
+    let draw = |t: &mut Tree| {
+        t.refresh(120., 30., 1.).unwrap();
+        t.seal().unwrap()
+    };
+    let shown = draw(&mut t);
+    let saved = shown.rasterize().unwrap();
+    let overflow = |p: &[u8]| {
+        p.chunks_exact(4)
+            .enumerate()
+            .any(|(i, c)| i % 120 > 20 && c[3] != 0)
+    };
+    assert!(!overflow(&saved));
+    assert!(saved.chunks_exact(4).any(|c| c[3] != 0));
+    p.apply(&set(2, 4, attrs(false)), 1.)
+        .unwrap()
+        .install_at(&mut t, at);
+    assert!(overflow(&draw(&mut t).rasterize().unwrap()));
+    p.apply_with_frame(&patch(2, 0, &[]), 1., None, shown.exit_frame.clone())
+        .unwrap()
+        .install_at(&mut t, at);
+    assert!(saved == draw(&mut t).rasterize().unwrap());
+}
