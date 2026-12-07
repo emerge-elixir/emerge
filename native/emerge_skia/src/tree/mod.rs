@@ -356,9 +356,35 @@ impl MotionEffect {
         }
     }
 }
+// A framed attr block is <=64 MiB. Keep the dormant exit bit alongside the
+// sampled policy's wire offset, so static mounts don't pay another attr word.
+#[derive(Clone, Copy, Debug, Default)]
+struct AnimationDecl(u32);
+impl AnimationDecl {
+    const EXIT: u32 = 1 << 31;
+    fn sampled(self) -> bool {
+        self.offset() != 0
+    }
+    fn offset(self) -> usize {
+        (self.0 & !Self::EXIT) as usize
+    }
+    fn set_offset(&mut self, offset: usize) {
+        const {
+            assert!(wire::MAX_BYTES < AnimationDecl::EXIT as usize);
+        }
+        debug_assert!(offset > 0 && offset <= wire::MAX_BYTES);
+        self.0 = (self.0 & Self::EXIT) | offset as u32;
+    }
+    fn declare_exit(&mut self) {
+        self.0 |= Self::EXIT;
+    }
+    fn has_exit(self) -> bool {
+        self.0 & Self::EXIT != 0
+    }
+}
 #[derive(Clone, Debug, Default)]
 struct Attrs {
-    animation_at: u32,
+    animation: AnimationDecl,
     motion_effect: MotionEffect,
     states: wire::states::Handle,
     sizing: BoxStyle,

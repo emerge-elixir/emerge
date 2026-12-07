@@ -43,7 +43,7 @@ impl Totals {
         count(&mut self.changes, usize::from(a.changes_size()));
         count(
             &mut self.animations,
-            usize::from(enter || a.animation_at != 0),
+            usize::from(enter || a.animation.sampled()),
         );
         count(&mut self.raw, raw);
         count(
@@ -1301,7 +1301,7 @@ impl Publication {
                 if self
                     .version
                     .get(c.key)
-                    .is_some_and(|r| !r.stats.mounted_enter && r.block.attrs.animation_at == 0)
+                    .is_some_and(|r| !r.stats.mounted_enter && !r.block.attrs.animation.sampled())
                     && e.slots.contains_key(c.key)
                 {
                     e.attrs.motion.withdraw(c.key, &mut e.slots[c.key].change);

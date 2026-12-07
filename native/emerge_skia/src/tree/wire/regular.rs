@@ -70,75 +70,111 @@ impl Reach {
         self.max_offset
     }
 }
+// Both readers validate each framed row; only tracks that can run need a fixed stride.
+fn rows(r: &mut Reader, exit: bool) -> Result<Reach> {
+    let mut reach = Reach::default();
+    let mut schema = None;
+    let frames = r.count()?;
+    if frames < 2 {
+        return Err("animation needs at least two keyframes".into());
+    }
+    for _ in 0..frames {
+        let row = r.block()?;
+        if let Some(kind) = Material::of(row) {
+            if exit {
+                return Err("unsupported exit keyframe field".into());
+            }
+            let (n, format, extent) = kind.check(&row[3..])?;
+            let signature = (kind, n, format);
+            if reach.fields != 0 || schema.replace(signature).is_some_and(|s| s != signature) {
+                return Err("inconsistent material keyframes".into());
+            }
+            reach.shadow_extent = reach.shadow_extent.max(extent);
+            continue;
+        }
+        if schema.is_some() {
+            return Err("inconsistent material keyframes".into());
+        }
+        let mut k = Reader(row);
+        let mut fields = 0;
+        let n = k.count()?;
+        if !(1..=FIELDS).contains(&n) {
+            return Err("unsupported animation keyframe fields".into());
+        }
+        for _ in 0..n {
+            let tag = k.byte()?;
+            if exit && !matches!(tag, 1 | 2 | 31 | 32 | ALPHA) {
+                return Err("unsupported exit keyframe field".into());
+            }
+            let bit = 1 << index(tag)?;
+            if fields & bit != 0 {
+                return Err("duplicate animation keyframe field".into());
+            }
+            fields |= bit;
+            if matches!(tag, 1 | 2) {
+                if let Some(px) = k.keyframe_px(exit)? {
+                    let largest = &mut reach.max_px[(tag - 1) as usize];
+                    *largest = largest.max(px);
+                }
+                continue;
+            }
+            let value = k.signed()?;
+            match tag {
+                31 | 32 => reach.max_offset = reach.max_offset.max(value.abs()),
+                ZOOM if !(value as f32).is_finite() => {
+                    return Err("paint scale exceeds device range".into());
+                }
+                _ => (),
+            }
+        }
+        if reach.fields != 0 && reach.fields != fields {
+            return Err("inconsistent animation keyframes".into());
+        }
+        reach.fields = fields;
+        if !k.0.is_empty() {
+            return Err("trailing animation keyframe bytes".into());
+        }
+    }
+    Ok(reach)
+}
+fn timing(r: &mut Reader, exit: bool) -> Result<(f64, Curve, Option<u32>)> {
+    let ms = r.number()?;
+    let curve = Curve::read(r)?;
+    let repeat = r.byte()?;
+    if exit && repeat != 0 {
+        return Err("animate_exit repeat must be :once".into());
+    }
+    let cycles = match repeat {
+        0 => Some(1),
+        1 => None,
+        2 => Some(r.long()? as u32),
+        _ => return Err("invalid animation repeat".into()),
+    };
+    if !r.0.is_empty() {
+        return Err("trailing animation bytes".into());
+    }
+    Ok((ms, curve, cycles))
+}
+fn check_duration(ms: f64, cycles: Option<u32>) -> Result<()> {
+    let total = Duration::try_from_secs_f64(ms * f64::from(cycles.unwrap_or(1)) / 1000.)
+        .map_err(|_| "invalid animation duration")?;
+    if total.is_zero() || cycles == Some(0) || Instant::now().checked_add(total).is_none() {
+        return Err("invalid animation duration or repeat".into());
+    }
+    Ok(())
+}
+pub(super) fn validate_exit(data: &[u8]) -> Result<()> {
+    let mut r = Reader(data);
+    rows(&mut r, true)?;
+    let (ms, _, cycles) = timing(&mut r, true)?;
+    check_duration(ms, cycles)
+}
 impl Spec {
     pub(super) fn decode(raw: &[u8], data: &[u8]) -> Result<(Self, Reach)> {
         let mut r = Reader(data);
-        let mut reach = Reach::default();
-        let mut schema = None;
-        for _ in 0..r.count()? {
-            let row = r.block()?;
-            if let Some(kind) = Material::of(row) {
-                let (n, format, extent) = kind.check(&row[3..])?;
-                let signature = (kind, n, format);
-                if reach.fields != 0 || schema.replace(signature).is_some_and(|s| s != signature) {
-                    return Err("inconsistent material keyframes".into());
-                }
-                reach.shadow_extent = reach.shadow_extent.max(extent);
-                continue;
-            }
-            if schema.is_some() {
-                return Err("inconsistent material keyframes".into());
-            }
-            let mut k = Reader(row);
-            let mut fields = 0;
-            let n = k.count()?;
-            if !(1..=FIELDS).contains(&n) {
-                return Err("unsupported animation keyframe fields".into());
-            }
-            for _ in 0..n {
-                let tag = k.byte()?;
-                let bit = 1 << index(tag)?;
-                if fields & bit != 0 {
-                    return Err("duplicate animation keyframe field".into());
-                }
-                fields |= bit;
-                let value = if matches!(tag, 1 | 2) {
-                    if k.byte()? != 2 {
-                        return Err(
-                            "unsupported animation keyframe field: expected pixel length".into(),
-                        );
-                    }
-                    let px = k.number()?;
-                    let largest = &mut reach.max_px[(tag - 1) as usize];
-                    *largest = largest.max(px);
-                    px
-                } else {
-                    k.signed()?
-                };
-                match tag {
-                    31 | 32 => reach.max_offset = reach.max_offset.max(value.abs()),
-                    ZOOM if !(value as f32).is_finite() => {
-                        return Err("paint scale exceeds device range".into());
-                    }
-                    _ => (),
-                }
-            }
-            if reach.fields != 0 && reach.fields != fields {
-                return Err("inconsistent animation keyframes".into());
-            }
-            reach.fields = fields;
-            if !k.0.is_empty() {
-                return Err("trailing animation keyframe bytes".into());
-            }
-        }
+        let reach = rows(&mut r, false)?;
         let spec = Self::read(raw, data)?;
-        let total =
-            Duration::try_from_secs_f64(spec.ms * f64::from(spec.cycles.unwrap_or(1)) / 1000.)
-                .map_err(|_| "invalid animation duration")?;
-        if total.is_zero() || spec.cycles == Some(0) || Instant::now().checked_add(total).is_none()
-        {
-            return Err("invalid animation duration or repeat".into());
-        }
+        check_duration(spec.ms, spec.cycles)?;
         Ok((spec, reach))
     }
     pub(super) fn supports_enter(self, reach: &Reach) -> bool {
@@ -152,7 +188,7 @@ impl Spec {
             && reach.max_offset <= ENTER_OFFSET_LIMIT
     }
     pub fn from_attrs(a: &Attrs, raw: &[u8]) -> Self {
-        let data = Reader(&raw[a.animation_at as usize..]).block().unwrap();
+        let data = Reader(&raw[a.animation.offset()..]).block().unwrap();
         Self::read(raw, data).expect("validated regular spec")
     }
     fn read(raw: &[u8], data: &[u8]) -> Result<Self> {
@@ -165,17 +201,7 @@ impl Spec {
         let material = Material::of(row);
         let stride = 4 + row.len();
         r.take((usize::from(frames) - 1) * stride)?;
-        let ms = r.number()?;
-        let curve = Curve::read(&mut r)?;
-        let cycles = match r.byte()? {
-            0 => Some(1),
-            1 => None,
-            2 => Some(r.long()? as u32),
-            _ => return Err("invalid animation repeat".into()),
-        };
-        if !r.0.is_empty() {
-            return Err("trailing animation bytes".into());
-        }
+        let (ms, curve, cycles) = timing(&mut r, false)?;
         Ok(Self {
             bytes: decoration::Bytes::of(raw, data),
             frames,

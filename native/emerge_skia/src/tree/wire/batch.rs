@@ -348,7 +348,7 @@ impl Batch {
                     return Err("switching size-change axes or target kinds is unsupported".into());
                 }
                 if !before.changes_size()
-                    && (before.animation_at != 0
+                    && (before.animation.sampled()
                         || before.sizing.width != next.sizing.width
                         || before.declared_axes[0] != DeclaredAxis::Pixel)
                 {
@@ -590,8 +590,13 @@ impl Batch {
         root: Option<u64>,
         b: Budget,
     ) -> Result<()> {
-        if self.definitions.iter().any(|d| !d.referenced) {
-            return Err("unused attribute definition".into());
+        for d in &self.definitions {
+            if !d.referenced {
+                return Err("unused attribute definition".into());
+            }
+            if self.live && d.attrs.animation.has_exit() {
+                return Err("live animate_exit is unsupported".into());
+            }
         }
         let target_id = target.map_or(0, |k| e.slots[k].id);
         let parent = target.and_then(|k| e.slots[k].parent);
@@ -607,6 +612,13 @@ impl Batch {
             ));
         }
         self.visit(e, b)?;
+        if !self.live
+            && parent.is_none()
+            && let Some(id) = root
+            && self.declaration(e, id).1.animation.has_exit()
+        {
+            return Err("animate_exit is not allowed on the viewport root".into());
+        }
         self.within_target(e, target)?;
         self.fold(e)?;
         self.root = if parent.is_none() {

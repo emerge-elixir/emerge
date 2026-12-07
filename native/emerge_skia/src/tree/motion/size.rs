@@ -95,7 +95,7 @@ impl Motion {
             .unwrap_or_else(|| Arc::new(AtomicU64::new(f64::NAN.to_bits())));
         let last = f64::from_bits(shown.load(Ordering::Acquire));
         let from = if last.is_finite() { last } else { to };
-        let data = wire::Reader(&source.raw[source.attrs.animation_at as usize..])
+        let data = wire::Reader(&source.raw[source.attrs.animation.offset()..])
             .block()
             .unwrap();
         let (_, duration, curve) = wire::change_size_timing(data).unwrap();

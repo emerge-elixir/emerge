@@ -226,7 +226,7 @@ impl Motion {
     pub fn inherit(&mut self, old: &mut Self, v: &declaration::Records) {
         for (k, t) in old.tracks.drain().filter(|(k, _)| {
             v.get(*k)
-                .is_some_and(|r| r.stats.mounted_enter || r.block.attrs.animation_at != 0)
+                .is_some_and(|r| r.stats.mounted_enter || r.block.attrs.animation.sampled())
         }) {
             let running = t.slot.is_some();
             self.insert(k, t, running);
@@ -263,7 +263,7 @@ impl Motion {
             self.withdraw(k, change);
             return;
         }
-        if source.attrs.animation_at == 0 {
+        if !source.attrs.animation.sampled() {
             return;
         }
         if source.attrs.changes_size() {

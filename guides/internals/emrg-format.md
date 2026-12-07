@@ -218,7 +218,11 @@ Retained tag `66` accepts one run of paint X/Y translation and/or alpha on an
 El, with the same nonempty field set in every row. It does not replace the
 ordinary declaration with frame zero. Only a live new attachment captures the
 spec; later declarations cannot replay it. Detached layout/render ignores the
-clock. Tag `67` is not yet supported.
+clock. Detached tag `67` validates a once-only exit on a non-root El but never
+applies it to layout or paint. Rows can declare X/Y translation, alpha and/or
+width/height (pixel, content, fill or weighted fill). Live retained removal is
+still unsupported: strict submission rejects the policy; permissive projection
+omits it. A dormant exit does not suppress a supported regular first frame.
 
 The retained reader uses the existing scroll tags. Axis enables are `7` (Y) and `8` (X). Legacy pixel offsets `38`/`39` retain their encoding; an explicit position on the same axis takes precedence in either field order:
 

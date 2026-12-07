@@ -4,7 +4,7 @@
 use super::*;
 
 impl Batch {
-    fn declaration<'a>(&'a self, e: &'a Elements, id: u64) -> (Shape, &'a Attrs) {
+    pub(super) fn declaration<'a>(&'a self, e: &'a Elements, id: u64) -> (Shape, &'a Attrs) {
         let edit = self.get(id);
         let shape = edit.map_or_else(|| e.slots[e.ids[&id]].shape, |s| s.shape);
         let attrs = edit
@@ -102,7 +102,7 @@ impl Batch {
             matches!(a.sizing.height, Length::Auto | Length::Content)
                 && a.layout_scale.is_none()
                 && a.rotation == Rotation::default()
-                && a.animation_at == 0
+                && !a.animation.sampled()
                 && !a.states.any()
                 && !a.scroll.port()
                 && !a.wide_label_metrics()

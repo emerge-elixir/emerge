@@ -446,19 +446,26 @@ fn decode_funded(
             28 | 29 => {
                 r.flag()?;
             }
-            84 if a.animation_at == 0 => {
-                a.animation_at = (raw.len() - r.0.len()) as u32;
+            84 if !a.animation.sampled() => {
+                a.animation.set_offset(raw.len() - r.0.len());
                 let (field, duration, _) = change_size_timing(r.block()?)?;
                 if std::time::Instant::now().checked_add(duration).is_none() {
                     return Err("invalid change duration".into());
                 }
                 a.motion_effect = field;
             }
-            tag @ (65 | 66) if a.animation_at == 0 => {
+            67 => {
+                if shape != Shape::El || a.animation.has_exit() {
+                    return Err("expected one exit declaration on an El".into());
+                }
+                regular::validate_exit(r.block()?)?;
+                a.animation.declare_exit();
+            }
+            tag @ (65 | 66) if !a.animation.sampled() => {
                 if tag == 66 {
                     a.motion_effect = MotionEffect::Enter;
                 }
-                a.animation_at = (raw.len() - r.0.len()) as u32;
+                a.animation.set_offset(raw.len() - r.0.len());
                 regular = Some(regular::Spec::decode(raw, r.block()?)?);
             }
             79 => {

@@ -81,7 +81,7 @@ impl Inputs {
         let mut next = self.font(a, scale);
         let plain_width = matches!(a.sizing.width, Length::Fill | Length::Px(_))
             && a.rotation == Rotation::default()
-            && a.animation_at == 0;
+            && !a.animation.sampled();
         next.height_site = match shape {
             Shape::El if plain_width && matches!(a.sizing.height, Length::Px(_)) => {
                 HeightSite::FixedHost
