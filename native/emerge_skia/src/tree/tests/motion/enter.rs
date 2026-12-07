@@ -341,3 +341,30 @@ fn a_repeating_entrance_wraps_at_the_boundary_and_only_a_finite_run_releases() {
         }
     }
 }
+
+#[test]
+fn a_solid_paint_entrance_blends_channels_then_releases_to_the_latest_base() {
+    let at = Instant::now();
+    let ms = |n| at + Duration::from_millis(n);
+    let first = block(&[color([0, 0, 255]), number(31, 0.)]);
+    let last = block(&[number(31, 20.), vec![12, 0, 1, 255, 0, 0, 255]]);
+    let spec = enter(keyframes(&[first, last], 100., "linear", &[0]));
+    let initial = card(attrs(12., [0, 255, 0], Some(spec)));
+    let mut d = Tree::default();
+    d.upload(&initial).unwrap();
+    check(&frame(&mut d, at), 12, [0, 255, 0]);
+    let mut t = Tree::for_session(0);
+    let mut p = Publisher::new(0);
+    p.apply(&initial, 1.).unwrap().install_at(&mut t, at);
+    let unseen = frame(&mut t, ms(20));
+    check(&unseen, 0, [0, 0, 255]);
+    t.motion_endpoints().observe(ms(20));
+    p.apply(&set(2, 4, attrs(11., [255, 255, 0], None)), 1.)
+        .unwrap()
+        .install_at(&mut t, ms(22));
+    let half = frame(&mut t, ms(70));
+    check(&half, 10, [128, 0, 128]);
+    let base = frame(&mut t, ms(120));
+    check(&base, 11, [255, 255, 0]);
+    check(&unseen, 0, [0, 0, 255]);
+}

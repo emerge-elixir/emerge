@@ -584,7 +584,9 @@ fn decode_funded(
         };
         let enter = a.motion_effect == MotionEffect::Enter;
         if enter && !spec.supports_enter(&reach) {
-            return Err("unsupported enter animation: expected translation or alpha".into());
+            return Err(
+                "unsupported enter animation: expected solid ink, translation or alpha".into(),
+            );
         }
         if !owner_ok
             || (states.any()

@@ -346,6 +346,30 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
              Map.drop(card.attrs, [:__attrs_hash, :animate_exit])
   end
 
+  test "a permissive solid entrance delivers its own ink before releasing to base" do
+    renderer = start(config(:warn_and_skip))
+
+    tree =
+      el(
+        [
+          width(px(20)),
+          height(px(10)),
+          Background.color(:green),
+          Animation.animate_enter(
+            [[Background.color(:red)], [Background.color(:blue)]],
+            250,
+            :linear
+          )
+        ],
+        none()
+      )
+
+    {_, assigned} = EmergeSkia.upload_tree(renderer, tree)
+    assert assigned.attrs.animate_enter == tree.attrs.animate_enter
+    assert binary_part(Headless.pixels(), 0, 4) == <<255, 0, 0, 255>>
+    Headless.pixels_matching(&(binary_part(&1, 0, 4) == <<0, 255, 0, 255>>))
+  end
+
   test "an unqualified enter is omitted as a whole, not partially played" do
     for {rows, repeat} <- [
           {[

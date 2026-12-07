@@ -413,3 +413,43 @@ fn halfway_tint_matches_an_ordinary_edit_of_every_stop_and_angle() {
         assert!(actual.rasterize().unwrap() == frame(&mut d, start, 80., 40.).rasterize().unwrap());
     }
 }
+
+#[test]
+fn regular_solid_background_and_inherited_text_ink_match_ordinary_edits() {
+    let fields = |c: [u8; 4], d: [u8; 4]| {
+        vec![
+            [vec![12, 0, 1], c.to_vec()].concat(),
+            [vec![17, 1], d.to_vec()].concat(),
+        ]
+    };
+    let scene = |a: Vec<Bytes>| {
+        upload(&[
+            node(
+                1,
+                4,
+                block(&[vec![px(1, 90.), px(2, 30.)], a].concat()),
+                &[2],
+            ),
+            node(2, 5, text("Ink"), &[]),
+        ])
+    };
+    let rows = [
+        block(&fields([0, 80, 40, 255], [240, 0, 0, 255])),
+        block(&fields([80, 160, 40, 127], [40, 200, 0, 127])),
+    ];
+    let at = Instant::now();
+    let mut t = Tree::for_session(0);
+    Publisher::new(0)
+        .apply(&scene(vec![keyframes(&rows, 100., "linear", &[0])]), 1.)
+        .unwrap()
+        .install_at(&mut t, at);
+    let first = frame(&mut t, at, 90., 30.);
+    let mid = frame(&mut t, at + Duration::from_millis(50), 90., 30.);
+    let mut d = Tree::default();
+    d.upload(&scene(fields([40, 120, 40, 191], [140, 100, 0, 191])))
+        .unwrap();
+    let target = frame(&mut d, at, 90., 30.).rasterize().unwrap();
+    assert!(first.rasterize().unwrap() != target);
+    assert!(mid.rasterize().unwrap() == target);
+    assert!(target.chunks_exact(4).any(|p| p != &target[..4]));
+}

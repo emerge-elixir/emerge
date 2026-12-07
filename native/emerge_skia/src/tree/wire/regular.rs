@@ -9,7 +9,7 @@ const LAYOUT_TURN: u8 = 79;
 const PAINT_TURN: u8 = 33;
 const ZOOM: u8 = 34;
 const ALPHA: u8 = 35;
-const FIELDS: usize = 14;
+const FIELDS: usize = 16;
 // Internal scalar channels; these tags are never accepted from the wire.
 const PAD: u8 = 128;
 const GAP: u8 = 132;
@@ -18,6 +18,8 @@ fn index(tag: u8) -> Result<usize> {
         31..=35 => Ok((tag - 31) as usize),
         LAYOUT_TURN => Ok(5),
         1 | 2 => Ok(5 + tag as usize),
+        12 => Ok(14),
+        17 => Ok(15),
         3 => Ok(8),
         4 | 36 => Ok(12),
         PAD..=133 => Ok(8 + usize::from(tag - PAD)),
@@ -90,8 +92,12 @@ fn rows(r: &mut Reader, exit: bool) -> Result<Reach> {
     if frames < 2 {
         return Err("animation needs at least two keyframes".into());
     }
-    for _ in 0..frames {
+    let mut stride = None;
+    for i in 0..frames {
         let row = r.block()?;
+        if !exit && i + 1 < frames && stride.replace(row.len()).is_some_and(|s| s != row.len()) {
+            return Err("inconsistent animation row stride".into());
+        }
         if let Some(kind) = Material::of(row) {
             if exit {
                 return Err("unsupported exit keyframe field".into());
@@ -128,6 +134,13 @@ fn rows(r: &mut Reader, exit: bool) -> Result<Reach> {
             }
             fields |= bit;
             match tag {
+                12 | 17 => {
+                    if tag == 12 && k.byte()? != 0 {
+                        return Err("expected a solid animated background".into());
+                    }
+                    k.color()?;
+                    continue;
+                }
                 3 => {
                     format[0] = k.0.first().copied();
                     reach.max_padding = k.padding()?.into_iter().fold(reach.max_padding, f64::max);
@@ -212,7 +225,7 @@ impl Spec {
         Ok((spec, reach))
     }
     pub(super) fn supports_enter(self, reach: &Reach) -> bool {
-        let allowed = [31, 32, ALPHA]
+        let allowed = [12, 17, 31, 32, ALPHA]
             .into_iter()
             .fold(0, |mask, tag| mask | (1 << index(tag).unwrap()));
         self.material.is_none()
@@ -243,7 +256,8 @@ impl Spec {
         let row = r.block()?;
         let material = Material::of(row);
         let stride = 4 + row.len();
-        r.take((usize::from(frames) - 1) * stride)?;
+        r.take((usize::from(frames) - 2) * stride)?;
+        r.block()?;
         let (ms, curve, cycles) = timing(&mut r, false)?;
         Ok(Self {
             bytes: decoration::Bytes::of(raw, data),
@@ -266,8 +280,11 @@ impl Spec {
         if self.frames != other.frames || self.stride != other.stride {
             return false;
         }
-        let tail = 2 + usize::from(self.frames) * self.stride;
-        a[tail..] == b[tail..]
+        let tail = |data: &[u8]| {
+            let n = 2 + (usize::from(self.frames) - 1) * self.stride;
+            n + 4 + u32::from_be_bytes(data[n..n + 4].try_into().unwrap()) as usize
+        };
+        a[tail(a)..] == b[tail(b)..]
             && (0..usize::from(self.frames)).all(|i| {
                 let mut values = [None; FIELDS];
                 for (tag, x) in self.fields(raw, i) {
@@ -292,22 +309,36 @@ impl Spec {
     }
     fn fields(self, raw: &[u8], i: usize) -> impl Iterator<Item = (u8, f64)> + '_ {
         let row = self.bytes.start as usize + 2 + i * self.stride;
-        let mut data = &raw[row + 6..row + self.stride];
+        let mut data = &Reader(&raw[row..]).block().unwrap()[2..];
         std::iter::from_fn(move || {
             let (&tag, rest) = data.split_first()?;
             let skip = usize::from(matches!(tag, 1 | 2)); // validated pixel discriminator
+            let ink = matches!(tag, 12 | 17);
+            let mut packed = None;
+            if ink {
+                let mut r = Reader(&rest[usize::from(tag == 12)..]);
+                packed = Some(f64::from(r.color().unwrap()));
+                data = r.0;
+            }
             let (base, n, uniform, prefix) = match tag {
                 3 => (PAD, 4, rest[0] == 0, 1),
                 4 | 36 => (GAP, 2, tag == 4, 0),
                 _ => (tag, 1, false, skip),
             };
-            let (values, tail) = rest[prefix..].split_at(if uniform { 8 } else { 8 * n });
-            data = tail;
+            let values = if ink {
+                &[][..]
+            } else {
+                let (values, tail) = rest[prefix..].split_at(if uniform { 8 } else { 8 * n });
+                data = tail;
+                values
+            };
             Some((0..n).map(move |i| {
                 let j = if uniform { 0 } else { 8 * i };
                 (
                     base + i as u8,
-                    f64::from_be_bytes(values[j..j + 8].try_into().unwrap()),
+                    packed.unwrap_or_else(|| {
+                        f64::from_be_bytes(values[j..j + 8].try_into().unwrap())
+                    }),
                 )
             }))
         })
@@ -367,6 +398,24 @@ impl Spec {
         let before = (a.offset, a.rotation, a.pose, a.opacity);
         for (tag, y) in self.fields(raw, i + 1) {
             let x = start[index(tag).unwrap()];
+            if matches!(tag, 12 | 17) {
+                let a0 = (x as u32).to_be_bytes();
+                let b = (y as u32).to_be_bytes();
+                let color = Some(u32::from_be_bytes(std::array::from_fn(|i| {
+                    (f64::from(a0[i]) + (f64::from(b[i]) - f64::from(a0[i])) * u).round() as u8
+                })));
+                let (v, g) = if tag == 12 {
+                    changed |= a.has_art();
+                    a.image_src = Default::default();
+                    (&mut a.background, &mut a.decor.background_gradient)
+                } else {
+                    (&mut a.color, &mut a.font_gradient)
+                };
+                changed |= *v != color || g.len != 0;
+                *v = color;
+                *g = Default::default();
+                continue;
+            }
             let value = if u == 1. {
                 y
             } else if x.signum() == y.signum() {

@@ -408,7 +408,8 @@ defmodule EmergeSkia.Compatibility do
 
           if kind == :el and no_overrides?(attrs) and is_nil(attrs[:animate]) and
                is_nil(attrs[:animate_change]) and
-               ((extensions &&& 1) != 0 or spec.repeat in [:once, 1]) and enter_translation?(spec),
+               ((extensions &&& 1) != 0 or spec.repeat in [:once, 1]) and
+               (enter_translation?(spec) or solid_policy?(spec, extensions, &enter_translation?/1)),
              do: {kept, mask},
              else: {Map.delete(kept, :animate_enter), mask ||| @bits.animate_enter}
 
@@ -491,6 +492,31 @@ defmodule EmergeSkia.Compatibility do
     end
   end
 
+  # Direct row lookup needs a common stride up to (but not including) the
+  # last row. The terminal color may therefore use a different wire format.
+  defp solid_policy?(%{keyframes: [first | _] = rows} = spec, extensions, supported?) do
+    keys = Enum.filter([:background, :font_color], &Map.has_key?(first, &1))
+
+    if (extensions &&& 64) != 0 and keys != [] do
+      widths =
+        Enum.map(rows, fn row ->
+          Enum.reduce_while(keys, 0, fn key, n ->
+            case row[key] do
+              {:color_rgb, _} -> {:cont, n + 4}
+              {:color_rgba, _} -> {:cont, n + 5}
+              name when is_atom(name) -> {:cont, n + 3 + byte_size(Atom.to_string(name))}
+              _ -> {:halt, :unsupported}
+            end
+          end)
+        end)
+
+      :unsupported not in widths and length(Enum.uniq(Enum.drop(widths, -1))) == 1 and
+        supported?.(%{spec | keyframes: Enum.map(rows, &Map.drop(&1, keys))})
+    else
+      false
+    end
+  end
+
   # Size and transform tracks may compose color-only interaction styles.
   defp extended_regular?(kind, attrs, %{keyframes: [first | _]} = spec, extensions) do
     metrics = [:padding, :spacing, :spacing_xy]
@@ -508,7 +534,10 @@ defmodule EmergeSkia.Compatibility do
             true -> :pixels
           end
 
-        regular?(:el, Map.drop(attrs, @states), spec, mode)
+        plain = Map.drop(attrs, @states)
+
+        regular?(:el, plain, spec, mode) or
+          solid_policy?(spec, extensions, &regular?(:el, plain, &1, mode))
 
       kind in [:row, :column, :wrapped_row, :wrapped_column] ->
         (extensions &&& 8) != 0 and fields -- metrics == []
