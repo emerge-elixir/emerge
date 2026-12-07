@@ -636,6 +636,20 @@ fn decode_funded(
                     a.svg_color = None;
                     a.svg_gradient = span;
                 }
+                regular::Material::Background => {
+                    a.background = None;
+                    a.image_src = Default::default();
+                    a.decor.background_gradient = span;
+                }
+                regular::Material::Border => {
+                    a.decor.border_color = None;
+                    a.decor.border_gradient = span;
+                }
+                regular::Material::Font => {
+                    a.color = None;
+                    a.font_gradient = span;
+                    a.motion_effect = MotionEffect::FontMaterial;
+                }
                 regular::Material::Shadows => {
                     a.decor.shadows = span;
                     a.decor.max_shadow = reach.shadow_extent;

@@ -343,6 +343,7 @@ enum MotionEffect {
     None,
     Alpha,
     Material,
+    FontMaterial,
     Enter,
     ChangeWidth,
     ChangeHeight,

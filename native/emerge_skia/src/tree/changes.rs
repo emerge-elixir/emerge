@@ -386,6 +386,12 @@ impl Layers {
                 }
             }
             if let Some((old, source)) = &change.pose_before {
+                if source.attrs.motion_effect == MotionEffect::FontMaterial
+                    || e.attrs[k].motion_effect == MotionEffect::FontMaterial
+                {
+                    e.slots[k].ink_revision += 1;
+                    self.enqueue(Pass::PaintContext, k, e);
+                }
                 // The mount spec can outlive a rebind or withdrawal. Sample its fields
                 // over the ordinary declaration that actually produced the old frame.
                 let (base, spec) = if change.enter_before {
@@ -620,8 +626,9 @@ impl Layers {
             self.enqueue(Pass::PaintContext, k, e)
         }
         let paint_changed = reveal_changed
-            || old.motion_effect == MotionEffect::Material
-            || next.motion_effect == MotionEffect::Material
+            || [old.motion_effect, next.motion_effect]
+                .into_iter()
+                .any(|m| matches!(m, MotionEffect::Material | MotionEffect::FontMaterial))
             || old.clip_nearby != next.clip_nearby
             || old.has_art() != next.has_art()
             || old.image_fit != next.image_fit

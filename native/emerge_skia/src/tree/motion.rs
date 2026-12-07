@@ -601,6 +601,9 @@ impl Elements {
             && match kind {
                 wire::regular::Material::Svg => t.pose.svg_gradient,
                 wire::regular::Material::Shadows => t.pose.decor.shadows,
+                wire::regular::Material::Background => t.pose.decor.background_gradient,
+                wire::regular::Material::Border => t.pose.decor.border_gradient,
+                wire::regular::Material::Font => t.pose.font_gradient,
             } == span
             && let Some(pos) = t.current.value()
         {

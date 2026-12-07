@@ -391,7 +391,9 @@ impl Spec {
     }
     fn payload(self, raw: &[u8], i: usize) -> &[u8] {
         let row = self.bytes.start as usize + 2 + i * self.stride;
-        &raw[row + 7..row + self.stride]
+        self.material
+            .unwrap()
+            .payload(&Reader(&raw[row..]).block().unwrap()[3..])
     }
     pub(super) fn material_span(self, raw: &[u8]) -> decoration::Bytes {
         decoration::Bytes::of(raw, self.payload(raw, 0))

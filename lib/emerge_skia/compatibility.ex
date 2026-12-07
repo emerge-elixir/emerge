@@ -537,6 +537,11 @@ defmodule EmergeSkia.Compatibility do
       (extensions &&& 4) == 0 or not size_styles?(attrs, extensions) ->
         false
 
+      kind == :el and (extensions &&& 1024) != 0 and
+        fields in [[:background], [:font_color], [:border_color]] and
+          match?({:color_gradient, _, _}, first[hd(fields)]) ->
+        no_overrides?(attrs) and uniform_colors?(spec.keyframes, hd(fields))
+
       kind == :el ->
         mode =
           cond do
@@ -622,9 +627,15 @@ defmodule EmergeSkia.Compatibility do
 
     colors = fn row ->
       case row[key] do
-        {:color_gradient, stops, _} when key == :svg_color and length(stops) <= 256 -> stops
-        shadows when key == :box_shadow -> Enum.map(shadows, & &1.color)
-        _ -> :unsupported
+        {:color_gradient, stops, _}
+        when key in [:svg_color, :font_color, :border_color, :background] and length(stops) <= 256 ->
+          stops
+
+        shadows when key == :box_shadow ->
+          Enum.map(shadows, & &1.color)
+
+        _ ->
+          :unsupported
       end
     end
 

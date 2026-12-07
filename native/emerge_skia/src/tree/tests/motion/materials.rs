@@ -599,3 +599,58 @@ fn border_samples_keep_each_corner_side_and_child_inset_on_the_same_frame() {
         }
     }
 }
+
+#[test]
+fn background_border_and_inherited_font_gradients_match_each_plain_three_stop_frame() {
+    let at = Instant::now();
+    for tag in [12, 15, 17] {
+        let field = |u: f64| {
+            let v = |a: f64, b: f64| (a + (b - a) * u).round() as u8;
+            let mut f = gradient(
+                &[
+                    [v(0., 255.); 4],
+                    [v(20., 40.), v(40., 80.), v(60., 120.), v(0., 200.)],
+                    [v(255., 0.), 0, v(0., 255.), 255],
+                ],
+                -90. + 540. * u,
+            );
+            f[0] = tag;
+            if tag == 12 {
+                f.insert(1, 0);
+            }
+            f
+        };
+        let doc = |f: Bytes| {
+            upload(&[
+                node(
+                    1,
+                    4,
+                    block(&[
+                        px(1, 120.),
+                        px(2, 32.),
+                        [vec![14, 0], 4f64.to_be_bytes().to_vec()].concat(),
+                        f,
+                    ]),
+                    &[2],
+                ),
+                node(2, 5, text("Gradient ink"), &[]),
+            ])
+        };
+        let mut t = Tree::for_session(0);
+        Publisher::new(0)
+            .apply(&doc(spec(&[field(0.), field(1.)], 100., &[0])), 1.)
+            .unwrap()
+            .install_at(&mut t, at);
+        let pins = [0, 25, 50, 75, 100].map(|ms| {
+            let s = frame(&mut t, at + Duration::from_millis(ms), 120., 32.);
+            let mut d = Tree::default();
+            d.upload(&doc(field(ms as f64 / 100.))).unwrap();
+            let target = frame(&mut d, at, 120., 32.).rasterize().unwrap();
+            (s, target)
+        });
+        assert!(pins[0].1 != pins[2].1);
+        for (s, want) in pins {
+            assert!(s.rasterize().unwrap() == want, "tag {tag}");
+        }
+    }
+}

@@ -6,22 +6,31 @@ use super::*;
 pub(in crate::tree) enum Kind {
     Shadows,
     Svg,
+    Background,
+    Border,
+    Font,
 }
 impl Kind {
     pub(super) fn of(row: &[u8]) -> Option<Self> {
-        match row.get(..3)? {
-            [0, 1, 52] => Some(Self::Shadows),
-            [0, 1, 63] => Some(Self::Svg),
+        match row {
+            [0, 1, 52, ..] => Some(Self::Shadows),
+            [0, 1, 63, ..] => Some(Self::Svg),
+            [0, 1, 12, 0, 3, ..] => Some(Self::Background),
+            [0, 1, 15, 3, ..] => Some(Self::Border),
+            [0, 1, 17, 3, ..] => Some(Self::Font),
             _ => None,
         }
+    }
+    pub(super) fn payload(self, field: &[u8]) -> &[u8] {
+        &field[usize::from(self == Self::Background)..]
     }
     // Uniform RGB or RGBA across the table makes both the field and the row
     // stride exact. No offset table or stop list per occurrence.
     pub(super) fn check(self, data: &[u8]) -> Result<(usize, u8, f64)> {
-        let mut r = Reader(data);
+        let mut r = Reader(self.payload(data));
         let n = match self {
             Self::Shadows => usize::from(r.byte()?),
-            Self::Svg => {
+            _ => {
                 if r.byte()? != 3 {
                     return Err("animated SVG tint requires a gradient".into());
                 }
@@ -52,7 +61,7 @@ impl Kind {
                 r.flag()?;
             }
         }
-        if self == Self::Svg {
+        if self != Self::Shadows {
             r.signed()?;
         }
         if !r.0.is_empty() {
@@ -79,7 +88,7 @@ impl Blend<'_> {
         }
         let mut a = Reader(from);
         let mut b = Reader(to);
-        let head = if kind == Kind::Svg { 5 } else { 1 };
+        let head = if kind != Kind::Shadows { 5 } else { 1 };
         emit(a.take(head).unwrap());
         b.take(head).unwrap();
         let scalar = |a: &mut Reader, b: &mut Reader| {
@@ -92,7 +101,7 @@ impl Blend<'_> {
                 x * (1. - u) + y * u
             }
         };
-        let tail = usize::from(kind == Kind::Svg) * 8;
+        let tail = usize::from(kind != Kind::Shadows) * 8;
         while a.0.len() > tail {
             if kind == Kind::Shadows {
                 for _ in 0..4 {
@@ -117,7 +126,7 @@ impl Blend<'_> {
                 b.byte().unwrap();
             }
         }
-        if kind == Kind::Svg {
+        if kind != Kind::Shadows {
             emit(&scalar(&mut a, &mut b).to_be_bytes());
         }
     }
