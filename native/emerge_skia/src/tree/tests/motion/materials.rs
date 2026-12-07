@@ -654,3 +654,101 @@ fn background_border_and_inherited_font_gradients_match_each_plain_three_stop_fr
         }
     }
 }
+
+#[test]
+fn interaction_owns_only_selected_ink_and_reveals_the_current_regular_phase() {
+    use crate::tree::interaction::styles;
+    let at = Instant::now();
+    let ink = |rgb: [u8; 3]| [vec![17, 0], rgb.to_vec()].concat();
+    let bg = |u: f64| [(240. * (1. - u)) as u8, 16, (240. * u) as u8];
+    let fg = |u: f64| [(200. * u) as u8; 3];
+    let green = [0, 255, 0];
+    let yellow = [255, 255, 0];
+    let red = [255, 0, 0];
+    let doc = |fields: Vec<Bytes>| {
+        upload(&[
+            node(
+                1,
+                4,
+                block(&[vec![px(1, 84.), px(2, 30.), vec![40, 1]], fields].concat()),
+                &[2],
+            ),
+            node(2, 5, text("Ink"), &[]),
+        ])
+    };
+    let animated = doc(vec![
+        color(green),
+        state(46, &[color(green)]),
+        state(59, &[ink(yellow)]),
+        state(60, &[color(red)]),
+        keyframes(
+            &[
+                block(&[color(bg(0.)), ink(fg(0.))]),
+                block(&[color(bg(1.)), ink(fg(1.))]),
+            ],
+            100.,
+            "linear",
+            &[0],
+        ),
+    ]);
+    let mut t = Tree::for_session(0);
+    Publisher::new(0)
+        .apply(&animated, 1.)
+        .unwrap()
+        .install_at(&mut t, at);
+    let first = frame(&mut t, at, 84., 30.);
+    let id = first.hits.target_at(first.viewport, 5., 5.).unwrap().0;
+    let styles = styles::Inbox::default();
+    for (ms, mask) in [
+        (25, 0),
+        (25, 1),
+        (50, 1),
+        (50, 3),
+        (50, 7),
+        (75, 7),
+        (75, 3),
+        (75, 2),
+        (75, 0),
+        (100, 0),
+    ] {
+        let u = ms as f64 / 100.;
+        let mut sel = styles::Selection::default();
+        if mask & 1 != 0 {
+            sel.over.push(id);
+        }
+        if mask & 2 != 0 {
+            sel.focus = Some(id);
+        }
+        if mask & 4 != 0 {
+            sel.down = Some(id);
+        }
+        styles.post(&sel);
+        styles.collect(&mut t, false);
+        let time = at + Duration::from_millis(ms);
+        let advanced = t.sample_motion(time);
+        if ms == 75 && mask == 7 {
+            assert!(
+                !advanced,
+                "covered color channels are not an effective change"
+            );
+        }
+        t.refresh(84., 30., 1.).unwrap();
+        let s = t.seal().unwrap();
+        let mut d = Tree::default();
+        d.upload(&doc(vec![
+            color(if mask & 4 != 0 {
+                red
+            } else if mask & 1 != 0 {
+                green
+            } else {
+                bg(u)
+            }),
+            ink(if mask & 2 != 0 { yellow } else { fg(u) }),
+        ]))
+        .unwrap();
+        assert!(
+            s.rasterize().unwrap() == frame(&mut d, time, 84., 30.).rasterize().unwrap(),
+            "at {ms} mask={mask}"
+        );
+    }
+}

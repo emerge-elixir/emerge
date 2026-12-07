@@ -54,6 +54,9 @@ impl Sample {
         }
     }
     pub fn apply(self, a: &mut Attrs, raw: &[u8], cached: Option<Spec>) -> bool {
+        self.apply_selected(a, raw, cached, 0)
+    }
+    pub fn apply_selected(self, a: &mut Attrs, raw: &[u8], cached: Option<Spec>, mask: u8) -> bool {
         match self {
             Self::Value(_) if a.motion_effect.content_pass().is_some() => false,
             Self::Value(v) if a.changes_size() => {
@@ -68,7 +71,7 @@ impl Sample {
             }
             Self::Value(pos) => cached
                 .unwrap_or_else(|| Spec::from_attrs(a, raw))
-                .apply(raw, pos, a),
+                .apply_selected(raw, pos, a, None, mask),
             #[cfg(test)]
             Self::Base => false,
             #[cfg(test)]
@@ -260,6 +263,12 @@ impl Motion {
         }
     }
     // Color-only state selection changes ink, not the sampled geometry or clock.
+    pub fn select_style(&mut self, k: Key, mask: u8, c: &mut changes::Change) {
+        if let Some(t) = self.tracks.get(&k) {
+            t.remember(c);
+        }
+        self.select_colors(k, mask);
+    }
     pub fn select_colors(&mut self, k: Key, mask: u8) {
         if let Some(t) = self.tracks.get_mut(&k) {
             let a = t.source.styled(mask);
@@ -268,6 +277,14 @@ impl Motion {
             t.pose.image_src = a.image_src;
             t.pose.color = a.color;
             t.pose.font_gradient = a.font_gradient;
+            if let Property::Regular(spec) = t.property {
+                t.current.apply_selected(
+                    &mut t.pose,
+                    &t.source.raw,
+                    Some(spec),
+                    t.source.attrs.states.ink_mask(mask),
+                );
+            }
         }
     }
     fn unlist(&mut self, slot: usize) {
@@ -532,7 +549,17 @@ impl Tree {
                     t.release_enter();
                     true
                 }
-                _ => v.apply(&mut t.pose, &t.source.raw, t.property.spec()),
+                _ => {
+                    let mask = if t.source.attrs.states.any() {
+                        t.source
+                            .attrs
+                            .states
+                            .ink_mask(e.attrs.active.get(&k).copied().unwrap_or(0))
+                    } else {
+                        0
+                    };
+                    v.apply_selected(&mut t.pose, &t.source.raw, t.property.spec(), mask)
+                }
             };
             if dirty {
                 if e.slots[k].change.before.is_none() {

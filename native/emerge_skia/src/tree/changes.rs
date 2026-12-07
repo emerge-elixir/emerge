@@ -440,7 +440,12 @@ impl Layers {
                 if change.exit_before {
                     e.attrs.motion.prior_exit(k, *old, &mut prior);
                 } else {
-                    old.apply(&mut prior, &source.raw, spec);
+                    old.apply_selected(
+                        &mut prior,
+                        &source.raw,
+                        spec,
+                        base.attrs.states.ink_mask(change.style_before),
+                    );
                 }
                 check_policies |= prior.scroll_policy.len != 0 || e.attrs[k].scroll_policy.len != 0;
                 self.invalidate_attrs(e, k, &prior, &base.raw);

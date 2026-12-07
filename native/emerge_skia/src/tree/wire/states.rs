@@ -19,6 +19,7 @@ impl std::ops::Deref for Handle {
             at: [0; 3],
             padding_at: 0,
             mask: 0,
+            inks: [0; 2],
             wide_metrics: false,
             pose: false,
             art: false,
@@ -88,6 +89,7 @@ pub(in crate::tree) struct States {
     pub(super) padding_at: u32,
     pub(in crate::tree) pose: bool,
     mask: u8,
+    inks: [u8; 2],
     pub(in crate::tree) wide_metrics: bool,
     pub(in crate::tree) art: bool,
     pub(in crate::tree) fonts: text::StyleFonts,
@@ -142,13 +144,16 @@ impl States {
         }
         Ok(())
     }
-    pub(super) fn solid_colors(self, raw: &[u8], allow_ink: bool) -> Result<bool> {
-        for at in self.at.into_iter().filter(|&at| at != 0) {
+    pub(in crate::tree) fn ink_mask(self, selected: u8) -> u8 {
+        u8::from(self.inks[0] & selected != 0) | (u8::from(self.inks[1] & selected != 0) << 1)
+    }
+    pub(super) fn solid_colors(&mut self, raw: &[u8], allow_ink: bool) -> Result<bool> {
+        for (i, at) in self.at.into_iter().enumerate().filter(|(_, at)| *at != 0) {
             let mut r = Reader(Reader(&raw[at as usize..]).block()?);
             for _ in 0..r.count()? {
                 match r.byte()? {
-                    12 if r.byte()? == 0 => (),
-                    17 if allow_ink => (),
+                    12 if r.byte()? == 0 => self.inks[0] |= 1 << i,
+                    17 if allow_ink => self.inks[1] |= 1 << i,
                     _ => return Ok(false),
                 }
                 if r.0.first() == Some(&3) {

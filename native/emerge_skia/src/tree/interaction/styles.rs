@@ -73,7 +73,7 @@ impl Inbox {
                 c.before = Some(r.clone());
             }
             let src = r.block.styled(mask).image_src;
-            e.attrs.motion.select_colors(k, mask);
+            e.attrs.motion.select_style(k, mask, c);
             let rebind = r.block.attrs.states.art && src != r.block.styled(was).image_src;
             if rebind {
                 e.withdraw_art(k);

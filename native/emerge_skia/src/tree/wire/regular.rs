@@ -428,6 +428,16 @@ impl Spec {
         a: &mut Attrs,
         from: Option<motion::exit::Pose>,
     ) -> bool {
+        self.apply_selected(raw, pos, a, from, 0)
+    }
+    pub fn apply_selected(
+        self,
+        raw: &[u8],
+        pos: f64,
+        a: &mut Attrs,
+        from: Option<motion::exit::Pose>,
+        masked: u8,
+    ) -> bool {
         // Material values are copied at the sampled phase directly into the scene.
         if self.material.is_some() {
             return true;
@@ -452,6 +462,9 @@ impl Spec {
         for (tag, y) in self.fields(raw, i + 1) {
             let x = start[index(tag).unwrap()];
             if matches!(tag, 12 | 15 | 17) {
+                if tag == 12 && masked & 1 != 0 || tag == 17 && masked & 2 != 0 {
+                    continue;
+                }
                 let a0 = (x as u32).to_be_bytes();
                 let b = (y as u32).to_be_bytes();
                 let color = Some(u32::from_be_bytes(std::array::from_fn(|i| {
