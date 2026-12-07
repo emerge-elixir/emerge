@@ -350,16 +350,19 @@ enum MotionEffect {
     ChangeHeight,
     ShareWidth,
     ShareHeight,
-    RowKeyframes,
-    ColumnKeyframes,
+    RowKeyframes(bool),
+    ColumnKeyframes(bool),
     ContentWidth,
     ContentHeight,
 }
 impl MotionEffect {
+    fn natural_key(self) -> bool {
+        matches!(self, Self::RowKeyframes(true) | Self::ColumnKeyframes(true))
+    }
     fn keyframe_axis(self) -> Option<usize> {
         match self {
-            Self::RowKeyframes => Some(0),
-            Self::ColumnKeyframes => Some(1),
+            Self::RowKeyframes(_) => Some(0),
+            Self::ColumnKeyframes(_) => Some(1),
             _ => None,
         }
     }
@@ -367,8 +370,8 @@ impl MotionEffect {
         match self {
             Self::ContentWidth => Some(layers::Pass::Measure),
             Self::ContentHeight => Some(layers::Pass::Reflow),
-            Self::ShareHeight | Self::ColumnKeyframes => Some(layers::Pass::Place),
-            Self::ShareWidth | Self::RowKeyframes => Some(layers::Pass::Flow),
+            Self::ShareHeight | Self::ColumnKeyframes(_) => Some(layers::Pass::Place),
+            Self::ShareWidth | Self::RowKeyframes(_) => Some(layers::Pass::Flow),
             _ => None,
         }
     }

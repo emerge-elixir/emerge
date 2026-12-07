@@ -320,6 +320,7 @@ impl Spec {
         if r.count()? != 2 {
             return Err("expected two allocation keyframes".into());
         }
+        let mut natural = false;
         let mut next = || -> Result<u8> {
             let mut r = Reader(r.block()?);
             if r.count()? != 1 {
@@ -331,10 +332,13 @@ impl Spec {
             }
             let l = r.animation_length(true)?;
             if !r.0.is_empty()
-                || !matches!(l,Length::Px(v) if v<=CHANGE_WIDTH_LIMIT) && l.weight().is_none()
+                || !matches!(l,Length::Px(v) if v<=CHANGE_WIDTH_LIMIT)
+                    && l.weight().is_none()
+                    && l != Length::Content
             {
-                return Err("expected bounded pixel or fill width".into());
+                return Err("expected bounded pixel, content or fill length".into());
             }
+            natural |= l == Length::Content;
             Ok(axis)
         };
         let axis = next()?;
@@ -344,9 +348,9 @@ impl Spec {
         let (ms, _, cycles) = timing(&mut r, false)?;
         check_duration(ms, cycles)?;
         Ok(if axis == 1 {
-            MotionEffect::RowKeyframes
+            MotionEffect::RowKeyframes(natural)
         } else {
-            MotionEffect::ColumnKeyframes
+            MotionEffect::ColumnKeyframes(natural)
         })
     }
 

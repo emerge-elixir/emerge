@@ -905,3 +905,94 @@ fn a_regular_column_recomputes_its_two_allocations_at_a_new_inner_height_without
     assert!(!t.motion_active());
     assert_eq!(pin.hits.target_at(pin.viewport, 2., 81.).unwrap().3, 1.);
 }
+
+#[test]
+fn natural_length_keys_read_changed_child_demand_not_the_last_allocated_sample() {
+    let at = Instant::now();
+    let ms = |n| at + Duration::from_millis(n);
+    for axis in [1u8, 2] {
+        let (w, h, kind) = if axis == 1 {
+            (600, 20, 1)
+        } else {
+            (20, 600, 3)
+        };
+        let b = |v| block(&[px(axis, v), px(3 - axis, 10.), color([0, 255, 0])]);
+        let make = |len, child, extra: Option<Bytes>| {
+            let fields = [len, px(3 - axis, 20.), color([255, 0, 0]), vec![40, 1]]
+                .into_iter()
+                .chain(extra)
+                .collect::<Vec<_>>();
+            upload(&[
+                node(1, kind, block(&[px(1, w as f64), px(2, h as f64)]), &[2, 3]),
+                node(2, 4, block(&fields), &[4]),
+                node(4, 4, b(child), &[]),
+                node(
+                    3,
+                    4,
+                    block(&[vec![1, 0], vec![2, 0], color([0, 0, 255]), vec![40, 1]]),
+                    &[],
+                ),
+            ])
+        };
+        let reg = keyframes(
+            &[block(&[vec![axis, 0]]), block(&[vec![axis, 1]])],
+            100.,
+            "linear",
+            &[0],
+        );
+        let mut t = Tree::for_session(0);
+        let mut p = Publisher::new(0);
+        p.apply(&make(vec![axis, 1], 20., Some(reg)), 1.)
+            .unwrap()
+            .install_at(&mut t, at);
+        let check = |t: &mut Tree, time, edge, child| {
+            t.sample_motion(ms(time));
+            t.refresh(w as f32, h as f32, 1.).unwrap();
+            let s = t.seal().unwrap();
+            let mut d = Tree::default();
+            d.upload(&make(px(axis, edge), child, None)).unwrap();
+            d.refresh(w as f32, h as f32, 1.).unwrap();
+            let plain = d.seal().unwrap();
+            assert_eq!(
+                s.rasterize().unwrap(),
+                plain.rasterize().unwrap(),
+                "axis {axis}, ms {time}"
+            );
+            for n in 0..600 {
+                let (x, y) = if axis == 1 {
+                    (n as f32 + 0.5, 12.)
+                } else {
+                    (12., n as f32 + 0.5)
+                };
+                let hit = |s: &paint::Scene| {
+                    s.hits
+                        .target_at(s.viewport, x, y)
+                        .map(|(_, i, u, v)| (i, u, v))
+                };
+                assert_eq!(hit(&s), hit(&plain));
+            }
+            s
+        };
+        check(&mut t, 0, 300., 20.);
+        t.motion_endpoints().observe(at);
+        let pin = check(&mut t, 50, 160., 20.);
+        let saved = pin.rasterize().unwrap();
+        let reads_its_offer = block(&[vec![axis, 0], px(3 - axis, 10.)]);
+        assert!(p.apply(&set(4, 4, reads_its_offer), 1.).is_err());
+        check(&mut t, 50, 160., 20.);
+        p.apply(&set(4, 4, b(100.)), 1.)
+            .unwrap()
+            .install_at(&mut t, ms(50));
+        check(&mut t, 50, 200., 100.);
+        check(&mut t, 75, 150., 100.);
+        check(&mut t, 100, 100., 100.);
+        t.motion_endpoints().observe(ms(100));
+        assert!(!t.motion_active());
+        p.apply(&set(4, 4, b(60.)), 1.)
+            .unwrap()
+            .install_at(&mut t, ms(101));
+        check(&mut t, 200, 60., 60.);
+        assert!(!t.motion_active());
+        assert_eq!(pin.rasterize().unwrap(), saved);
+    }
+}

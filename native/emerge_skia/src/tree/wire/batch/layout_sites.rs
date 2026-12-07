@@ -202,8 +202,37 @@ impl Batch {
                 );
             }
         }
+        // A natural key needs an extent that does not read the dimension
+        // being animated. Width uses intrinsic demand; a paragraph height is
+        // fitted at its real, independent width. Never project a second tree.
+        if owner.motion_effect.natural_key() {
+            let i = owner.motion_effect.keyframe_axis().unwrap();
+            if self.inline_text(e, id)
+                || !self.layout_children(e, id).all(|c| {
+                    let (kind, a) = self.declaration(e, c);
+                    let l = [a.sizing.width, a.sizing.height][i];
+                    if i == 1 && self.accordion_body(e, c) {
+                        return true;
+                    }
+                    !a.animation.sampled()
+                        && !a.states.any()
+                        && a.rotation == Rotation::default()
+                        && a.layout_scale.is_none()
+                        && !a.wide_label_metrics()
+                        && (matches!(kind, Shape::El | Shape::Text | Shape::Empty)
+                            && matches!(l,Length::Px(v) if v<=CHANGE_WIDTH_LIMIT)
+                            || matches!(kind, Shape::Text | Shape::Empty)
+                                && matches!(l, Length::Auto | Length::Content)
+                                && !a.multiline)
+                })
+            {
+                return Err(
+                    "content keyframes require an independent ordinary child extent".into(),
+                );
+            }
+        }
         match owner.motion_effect {
-            MotionEffect::ShareWidth | MotionEffect::RowKeyframes => {
+            MotionEffect::ShareWidth | MotionEffect::RowKeyframes(_) => {
                 if !self
                     .site_parent(e, id)
                     .is_some_and(|p| self.declaration(e, p).0 == Shape::Row)
@@ -212,7 +241,7 @@ impl Batch {
                 }
                 return Ok(());
             }
-            MotionEffect::ShareHeight | MotionEffect::ColumnKeyframes => {
+            MotionEffect::ShareHeight | MotionEffect::ColumnKeyframes(_) => {
                 if !self
                     .site_parent(e, id)
                     .is_some_and(|p| self.declaration(e, p).0 == Shape::Column)

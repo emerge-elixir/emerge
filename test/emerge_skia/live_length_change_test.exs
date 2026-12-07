@@ -68,6 +68,36 @@ defmodule EmergeSkia.LiveLengthChangeTest do
     end
 
     for axis <- [:width, :height] do
+      test "#{policy} resolves a natural #{axis} key from its child, including a patch after completion" do
+        {wrap, dim, cross, view, stride} = orientation(unquote(axis))
+        run = Animation.animate([[dim.(fill())], [dim.(content())]], 480, :linear)
+
+        scene = fn extent ->
+          wrap.([dim.(px(80)), cross.(px(10))], [
+            el(
+              [dim.(content()), cross.(fill()), Background.color(:red), run],
+              el([dim.(px(extent)), cross.(fill())], none())
+            ),
+            el([dim.(fill()), cross.(fill()), Background.color(:blue)], none())
+          ])
+        end
+
+        {pid, _} =
+          Headless.mount(view, fn -> scene.(8) end, [], unsupported_features: unquote(policy))
+
+        edge = fn left, right ->
+          Headless.pixels_matching(fn p ->
+            binary_part(p, stride * left, 4) == <<255, 0, 0, 255>> and
+              binary_part(p, stride * right, 4) == <<0, 0, 255, 255>>
+          end)
+        end
+
+        edge.(12, 36)
+        edge.(7, 8)
+        send(pid, {:scene, fn -> scene.(24) end})
+        edge.(23, 24)
+      end
+
       test "#{policy} delivers an intermediate regular weighted #{axis} and the jointly allocated endpoint" do
         {wrap, dim, cross, view, stride} = orientation(unquote(axis))
 

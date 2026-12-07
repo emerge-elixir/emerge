@@ -346,3 +346,67 @@ fn two_panels_in_one_column_charge_their_independent_display_clocks() {
     step(None, 1600, a, b);
     assert!(!t.motion_active());
 }
+
+#[test]
+fn regular_content_height_key_reads_the_current_wrap_at_an_unchanged_phase() {
+    let at = Instant::now();
+    let half = at + Duration::from_millis(50);
+    let reg = keyframes(
+        &[block(&[px(2, 10.)]), block(&[vec![2, 1]])],
+        100.,
+        "linear",
+        &[0],
+    );
+    let make = |height: Option<f64>| {
+        let fields = [
+            vec![1, 0],
+            height.map_or(vec![2, 1], |v| px(2, v)),
+            color([48, 64, 104]),
+            vec![40, 1],
+        ]
+        .into_iter()
+        .chain(height.is_none().then(|| reg.clone()))
+        .collect::<Vec<_>>();
+        let mut nodes = vec![
+            node(1, 3, block(&[vec![1, 0], px(2, 400.)]), &[2, 3]),
+            node(2, 4, block(&fields), &[4]),
+        ];
+        nodes.extend(body(true));
+        nodes.push(node(
+            3,
+            4,
+            block(&[vec![1, 0], vec![2, 0], color([0, 0, 255]), vec![40, 1]]),
+            &[],
+        ));
+        upload(&nodes)
+    };
+    let mut t = Tree::for_session(0);
+    let mut p = Publisher::new(0);
+    p.apply(&make(None), 1.).unwrap().install_at(&mut t, at);
+    for (time, w, u) in [
+        (at, 320., 0.),
+        (half, 320., 0.5),
+        (half, 160., 0.5),
+        (at + Duration::from_millis(100), 160., 1.),
+    ] {
+        t.sample_motion(time);
+        t.refresh(w, 400., 1.).unwrap();
+        let s = t.seal().unwrap();
+        let h = 10. + (natural(w, 1.) - 10.) * u;
+        assert_eq!(t.layers.frames[t.elements.ids[&3]].y, h, "width {w} u={u}");
+        let mut d = Tree::default();
+        d.upload(&make(Some(h as f64))).unwrap();
+        d.refresh(w, 400., 1.).unwrap();
+        let plain = d.seal().unwrap();
+        assert!(s.rasterize().unwrap() == plain.rasterize().unwrap());
+        for y in 0..400 {
+            let hit = |s: &paint::Scene| {
+                s.hits
+                    .target_at(s.viewport, 5., y as f32 + 0.5)
+                    .map(|(_, i, x, y)| (i, x, y))
+            };
+            assert_eq!(hit(&s), hit(&plain));
+        }
+        t.motion_endpoints().observe(time);
+    }
+}

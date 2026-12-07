@@ -171,6 +171,11 @@ impl Motion {
     pub(in crate::tree) fn allocation(&self, k: Key) -> Option<(u64, u32, u32)> {
         self.tracks.get(&k)?.allocation.map(|v| v.0)
     }
+    pub(in crate::tree) fn clear_allocation(&mut self, k: Key) {
+        if let Some(t) = self.tracks.get_mut(&k) {
+            t.allocation = None;
+        }
+    }
     pub(in crate::tree) fn set_allocation(
         &mut self,
         k: Key,

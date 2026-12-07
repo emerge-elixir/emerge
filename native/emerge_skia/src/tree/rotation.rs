@@ -225,7 +225,9 @@ impl Subtree {
             b.width,
             matches!(
                 a.motion_effect,
-                MotionEffect::ChangeWidth | MotionEffect::ShareWidth | MotionEffect::RowKeyframes
+                MotionEffect::ChangeWidth
+                    | MotionEffect::ShareWidth
+                    | MotionEffect::RowKeyframes(_)
             ),
         );
         let height_peer = dynamic_peer(
@@ -235,20 +237,21 @@ impl Subtree {
                 a.motion_effect,
                 MotionEffect::ChangeHeight
                     | MotionEffect::ShareHeight
-                    | MotionEffect::ColumnKeyframes
+                    | MotionEffect::ColumnKeyframes(_)
             ),
         );
         self.own = Dependencies {
             row_widths: (u8::from(a.animation.0 & AnimationDecl::SCALE != 0) * Dependencies::SCALE)
                 | (u8::from(a.motion_effect == MotionEffect::ShareWidth)
                     * Dependencies::CHANGE_FILL)
-                | (u8::from(a.motion_effect == MotionEffect::RowKeyframes) * Dependencies::REGULAR)
+                | (u8::from(matches!(a.motion_effect, MotionEffect::RowKeyframes(_)))
+                    * Dependencies::REGULAR)
                 | (u8::from(a.motion_effect == MotionEffect::ChangeWidth)
                     * Dependencies::CHANGE_PX)
                 | (u8::from(width_peer) * Dependencies::DYNAMIC_PEER)
                 | (u8::from(b.width.weight().is_some()) * Dependencies::FILL),
             column: (u8::from(projects_offer) * Dependencies::PROJECTS)
-                | (u8::from(a.motion_effect == MotionEffect::ColumnKeyframes)
+                | (u8::from(matches!(a.motion_effect, MotionEffect::ColumnKeyframes(_)))
                     * Dependencies::REGULAR)
                 | (u8::from(a.motion_effect == MotionEffect::ChangeHeight)
                     * Dependencies::CHANGE_PX)

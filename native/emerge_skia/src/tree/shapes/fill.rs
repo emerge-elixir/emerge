@@ -70,7 +70,7 @@ impl<'e> Mounted<'e, Children> {
     pub(super) fn width_slot(&self, cx: &FlowCx<'_>, c: Key) -> Slot<'e> {
         if matches!(
             self.elements.attrs[c].motion_effect,
-            MotionEffect::ShareWidth | MotionEffect::RowKeyframes
+            MotionEffect::ShareWidth | MotionEffect::RowKeyframes(_)
         ) && let Some(v) = self
             .elements
             .attrs
@@ -152,9 +152,15 @@ pub(in crate::tree) enum FillShares {
     Boundary(f64),
 }
 impl FillShares {
-    // Resolve all incoming finite widths together, not against other children's
-    // current samples. Only direct children of an admitted Row share this pool.
-    pub(in crate::tree) fn prepare_regular(e: &mut Elements, k: Key, inner: f32, axis: usize) {
+    // Resolve endpoint charges together, not against the other children's
+    // current samples. Only direct participants of this fixed Row or Column share the pool.
+    pub(in crate::tree) fn prepare_regular(
+        e: &mut Elements,
+        k: Key,
+        inner: f32,
+        axis: usize,
+        natural: impl Fn(Key) -> f32,
+    ) {
         let scale = e.layout_scale(k);
         let basis = (e.topology, inner.to_bits(), scale.to_bits());
         let kids = e.children(k);
@@ -171,6 +177,9 @@ impl FillShares {
         let ends = wire::regular::Spec::from_attrs(&b.attrs, &b.raw)
             .pool_lengths(&b.raw)
             .map(|l| {
+                if l == Length::Content {
+                    return natural(owner);
+                }
                 if let Length::Px(px) = l {
                     return scale::pixels(px, e.layout_scale(owner));
                 }

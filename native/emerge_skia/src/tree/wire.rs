@@ -557,7 +557,9 @@ fn decode_funded(
             || layout_angle
             || a.layout_scale.is_some()
             || a.scroll.port()
-            || !(pixel_axes[axis] || literal_fill[axis])
+            || !(pixel_axes[axis]
+                || literal_fill[axis]
+                || a.motion_effect.natural_key() && a.declared_axes[axis] == DeclaredAxis::Content)
         {
             return Err("regular fill keys require a plain main-axis participant".into());
         }

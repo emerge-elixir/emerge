@@ -360,7 +360,7 @@ impl<const M: usize, const W: bool, const T: u8> LayoutBehaviour for Linear<M, W
             if M == Y
                 && matches!(
                     e.attrs[c].motion_effect,
-                    MotionEffect::ShareHeight | MotionEffect::ColumnKeyframes
+                    MotionEffect::ShareHeight | MotionEffect::ColumnKeyframes(_)
                 )
             {
                 e.attrs.motion.allocation_charge(c, e.layout_scale(c))
