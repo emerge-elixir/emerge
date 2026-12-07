@@ -350,10 +350,15 @@ impl Batch {
                 if before.changes_size() && before.motion_effect != next.motion_effect {
                     return Err("switching size-change axes or target kinds is unsupported".into());
                 }
+                let height = next.motion_effect == MotionEffect::ChangeHeight;
                 if !before.changes_size()
                     && (before.animation.sampled()
-                        || before.sizing.width != next.sizing.width
-                        || before.declared_axes[0] != DeclaredAxis::Pixel)
+                        || if height {
+                            before.sizing.height != next.sizing.height
+                        } else {
+                            before.sizing.width != next.sizing.width
+                        }
+                        || before.declared_axes[usize::from(height)] != DeclaredAxis::Pixel)
                 {
                     return Err(
                         "attach pixel-width change at the unchanged plain width before retargeting"

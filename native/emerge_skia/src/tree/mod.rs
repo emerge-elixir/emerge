@@ -345,6 +345,7 @@ enum MotionEffect {
     Material,
     Enter,
     ChangeWidth,
+    ChangeHeight,
     ContentWidth,
     ContentHeight,
 }

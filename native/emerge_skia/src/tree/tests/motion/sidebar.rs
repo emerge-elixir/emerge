@@ -343,3 +343,63 @@ fn a_shared_width_policy_keeps_separate_presentations_across_workspace_growth() 
         assert_eq!(t.layers.frames[t.elements.ids[&id]].width, w);
     }
 }
+
+#[test]
+fn pixel_height_retargets_from_installed_height_and_reflows_the_following_click() {
+    let attrs = |h| {
+        block(&[
+            vec![1, 0],
+            px(2, h),
+            color([255, 0, 0]),
+            policy("height", 100., "linear"),
+        ])
+    };
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    let at = Instant::now();
+    let now = |n| at + Duration::from_millis(n);
+    p.apply(
+        &upload(&[
+            node(1, 3, block(&[px(1, 20.), px(2, 100.)]), &[2, 3]),
+            node(2, 4, attrs(10.), &[]),
+            node(
+                3,
+                4,
+                block(&[vec![1, 0], vec![2, 0], vec![40, 1], color([0, 0, 255])]),
+                &[],
+            ),
+        ]),
+        1.,
+    )
+    .unwrap()
+    .install_at(&mut t, at);
+    let draw = |t: &mut Tree, ms, h: usize, install| {
+        t.sample_motion(now(ms));
+        t.refresh(20., 100., 1.).unwrap();
+        let s = t.seal().unwrap();
+        let p = s.rasterize().unwrap();
+        assert_eq!(&p[80 * h..80 * h + 4], &[0, 0, 255, 255]);
+        assert_eq!(&p[80 * h - 4..80 * h], &[255, 0, 0, 255]);
+        assert_eq!(
+            s.hits.target_at(s.viewport, 1., h as f32 + 2.).unwrap().3,
+            2.
+        );
+        if install {
+            s.size_frame.observe(now(ms));
+        }
+    };
+    draw(&mut t, 0, 10, true);
+    p.apply(&set(2, 4, attrs(90.)), 1.)
+        .unwrap()
+        .install_at(&mut t, at);
+    draw(&mut t, 0, 10, true);
+    draw(&mut t, 50, 50, true);
+    draw(&mut t, 75, 70, false);
+    p.apply(&set(2, 4, attrs(10.)), 1.)
+        .unwrap()
+        .install_at(&mut t, now(75));
+    draw(&mut t, 75, 50, true);
+    draw(&mut t, 125, 30, true);
+    draw(&mut t, 175, 10, true);
+    assert!(!t.motion_active());
+}

@@ -45,7 +45,11 @@ impl Motion {
                 return;
             };
             run.to
-        } else if let Length::Px(px) = source.attrs.sizing.width {
+        } else if let Length::Px(px) = if source.attrs.motion_effect == MotionEffect::ChangeHeight {
+            source.attrs.sizing.height
+        } else {
+            source.attrs.sizing.width
+        } {
             px
         } else {
             unreachable!()

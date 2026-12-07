@@ -355,7 +355,9 @@ defmodule EmergeSkia.Compatibility do
                    no_overrides?(attrs)) or (label? and label?(element, site))
 
               %{height: _} ->
-                accordion? and accordion?(element, site)
+                ((extensions &&& 2) != 0 and
+                   match?({:px, h} when h <= @max_change_width, attrs[:height]) and
+                   no_overrides?(attrs)) or (accordion? and accordion?(element, site))
 
               _ ->
                 false

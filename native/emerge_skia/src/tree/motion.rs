@@ -56,8 +56,13 @@ impl Sample {
         match self {
             Self::Value(_) if a.motion_effect.content_pass().is_some() => false,
             Self::Value(v) if a.changes_size() => {
-                let changed = a.sizing.width != Length::Px(v);
-                a.sizing.width = Length::Px(v);
+                let axis = if a.motion_effect == MotionEffect::ChangeHeight {
+                    &mut a.sizing.height
+                } else {
+                    &mut a.sizing.width
+                };
+                let changed = *axis != Length::Px(v);
+                *axis = Length::Px(v);
                 changed
             }
             Self::Value(pos) => cached

@@ -311,7 +311,7 @@ pub(super) fn change_size_timing(
     }
     let field = match r.string()? {
         "width" => MotionEffect::ChangeWidth,
-        "height" => MotionEffect::ContentHeight,
+        "height" => MotionEffect::ChangeHeight,
         _ => return Err("unsupported change policy: expected width or height alone".into()),
     };
     let duration = std::time::Duration::try_from_secs_f64(r.number()? / 1000.)
@@ -329,7 +329,10 @@ impl Attrs {
     pub(super) fn changes_size(&self) -> bool {
         matches!(
             self.motion_effect,
-            MotionEffect::ChangeWidth | MotionEffect::ContentWidth | MotionEffect::ContentHeight
+            MotionEffect::ChangeWidth
+                | MotionEffect::ChangeHeight
+                | MotionEffect::ContentWidth
+                | MotionEffect::ContentHeight
         )
     }
 }
@@ -360,8 +363,8 @@ fn decode_funded(
                 if i == 1 {
                     literal_content_height = r.0.first() == Some(&1);
                 }
-                let axis = (shape == Shape::Image
-                    || (matches!(shape, Shape::El | Shape::Text) && i == 0))
+                let axis = (matches!(shape, Shape::Image | Shape::El)
+                    || (shape == Shape::Text && i == 0))
                     .then_some(&mut a.declared_axes[i]);
                 let (len, largest, floor) = r.length(raw, axis)?;
                 largest_px[i] = largest;
@@ -524,7 +527,8 @@ fn decode_funded(
     if a.actions.drag() && a.actions.has_competitor() {
         return Err("on_drag conflicts with activation or swipe".into());
     }
-    if a.motion_effect == MotionEffect::ContentHeight {
+    if a.motion_effect == MotionEffect::ChangeHeight && !pixel_axes[1] {
+        a.motion_effect = MotionEffect::ContentHeight;
         if shape != Shape::El
             || a.sizing.height != Length::Content
             || !literal_content_height
@@ -539,23 +543,25 @@ fn decode_funded(
             );
         }
     } else if a.changes_size() {
-        let content =
-            a.sizing.width == Length::Content && a.declared_axes[0] == DeclaredAxis::Content;
+        let axis = usize::from(a.motion_effect == MotionEffect::ChangeHeight);
+        let content = axis == 0
+            && a.sizing.width == Length::Content
+            && a.declared_axes[0] == DeclaredAxis::Content;
         if shape != Shape::El
-            || !(pixel_axes[0] || content)
+            || !(pixel_axes[axis] || content)
             || (states.any() && !(content && states.only_solid_backgrounds(raw)?))
             || a.scroll.port()
             || layout_angle
         {
-            return Err("unsupported width change: expected a pixel-width El or a content-width label, without scrolling, layout rotation or unqualified interaction styles".into());
+            return Err("unsupported dimension change: expected a pixel-sized El or a content-width label, without scrolling, layout rotation or unqualified interaction styles".into());
         }
         if content {
             a.motion_effect = MotionEffect::ContentWidth;
         } else {
-            if largest_px[0] > CHANGE_WIDTH_LIMIT {
-                return Err("pixel-width change exceeds source envelope".into());
+            if largest_px[axis] > CHANGE_WIDTH_LIMIT {
+                return Err("pixel dimension change exceeds source envelope".into());
             }
-            largest_px[0] = CHANGE_WIDTH_LIMIT;
+            largest_px[axis] = CHANGE_WIDTH_LIMIT;
         }
     }
     if let Some((spec, reach)) = regular {
