@@ -1050,3 +1050,115 @@ fn mixed_length_table_jumps_to_each_segment_and_clamps_the_last_cycle() {
     t.motion_endpoints().observe(ms(900));
     verify(&frame(&mut t, ms(1700)), 72);
 }
+
+#[test]
+fn static_piecewise_peers_bound_the_endpoint_and_resplit_each_sample() {
+    let at = Instant::now();
+    let ms = |n| at + Duration::from_millis(n);
+    for (axis, w, h, kind, name) in [(1, 600., 20., 1, "width"), (2, 20., 600., 3, "height")] {
+        let fill = || vec![axis, 0];
+        let style = |l, rgb, spec: Option<Bytes>| {
+            let fields = [l, px(3 - axis, 20.), color(rgb), vec![40, 1]]
+                .into_iter()
+                .chain(spec)
+                .collect::<Vec<_>>();
+            block(&fields)
+        };
+        // min(max(3u,80px),max(cap,u)): this needs the ordinary piecewise
+        // evaluator and its original wire offsets, not just a folded clamp.
+        let peer = |cap: f64| {
+            [
+                vec![axis, 4, 5, 3],
+                3f64.to_be_bytes().to_vec(),
+                vec![2],
+                80f64.to_be_bytes().to_vec(),
+                vec![5, 2],
+                cap.to_be_bytes().to_vec(),
+                vec![0],
+            ]
+            .concat()
+        };
+        let doc = |owner, cap| {
+            upload(&[
+                node(1, kind, block(&[px(1, w), px(2, h)]), &[2, 3, 4]),
+                node(2, 4, owner, &[]),
+                node(3, 4, style(peer(cap), [0, 255, 0], None), &[]),
+                node(4, 4, style(fill(), [0, 0, 255], None), &[]),
+            ])
+        };
+        for change in [false, true] {
+            let mut p = Publisher::new(0);
+            let mut t = Tree::for_session(0);
+            let owner = |l| {
+                style(
+                    l,
+                    [255, 0, 0],
+                    Some(if change {
+                        policy(name, 100., "linear")
+                    } else {
+                        keyframes(
+                            &[block(&[px(axis, 20.)]), block(&[fill()])],
+                            100.,
+                            "linear",
+                            &[0],
+                        )
+                    }),
+                )
+            };
+            let check = |t: &mut Tree, n, extent, cap| {
+                t.sample_motion(ms(n));
+                t.refresh(w as f32, h as f32, 1.).unwrap();
+                let s = t.seal().unwrap();
+                let mut d = Tree::default();
+                d.upload(&doc(style(px(axis, extent), [255, 0, 0], None), cap))
+                    .unwrap();
+                d.refresh(w as f32, h as f32, 1.).unwrap();
+                let plain = d.seal().unwrap();
+                assert!(
+                    s.rasterize().unwrap() == plain.rasterize().unwrap(),
+                    "axis {axis}, ms {n}, change={change}"
+                );
+                for i in 0..600 {
+                    let (x, y) = if axis == 1 {
+                        (i as f32 + 0.5, 2.)
+                    } else {
+                        (2., i as f32 + 0.5)
+                    };
+                    let hit = |s: &paint::Scene| {
+                        s.hits
+                            .target_at(s.viewport, x, y)
+                            .map(|(_, i, u, v)| (i, u, v))
+                    };
+                    assert_eq!(hit(&s), hit(&plain));
+                }
+                s
+            };
+            p.apply(&doc(owner(px(axis, 20.)), 240.), 1.)
+                .unwrap()
+                .install_at(&mut t, at);
+            let first = check(&mut t, 0, 20., 240.);
+            let saved = first.rasterize().unwrap();
+            first.size_frame.observe(at);
+            t.motion_endpoints().observe(at);
+            if change {
+                p.apply(&set(2, 4, owner(fill())), 1.)
+                    .unwrap()
+                    .install_at(&mut t, at);
+                check(&mut t, 0, 20., 240.).size_frame.observe(at);
+            }
+            check(&mut t, 50, 100., 240.).size_frame.observe(ms(50));
+            let reads_content = style(vec![axis, 4, 0, 1], [0, 255, 0], None);
+            assert!(p.apply(&set(3, 4, reads_content), 1.).is_err());
+            if !change {
+                p.apply(&set(3, 4, style(peer(160.), [0, 255, 0], None)), 1.)
+                    .unwrap()
+                    .install_at(&mut t, ms(50));
+                check(&mut t, 50, 110., 160.);
+                check(&mut t, 100, 200., 160.);
+            } else {
+                check(&mut t, 100, 180., 240.);
+            }
+            assert_eq!(first.rasterize().unwrap(), saved);
+        }
+    }
+}

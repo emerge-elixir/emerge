@@ -68,6 +68,30 @@ defmodule EmergeSkia.LiveLengthChangeTest do
     end
 
     for axis <- [:width, :height] do
+      test "#{policy} accounts for a static capped peer in the regular #{axis} pool" do
+        {wrap, dim, cross, view, stride} = orientation(unquote(axis))
+        run = Animation.animate([[dim.(px(8))], [dim.(fill())]], 420, :linear)
+
+        tree =
+          wrap.([dim.(px(80)), cross.(px(10))], [
+            el([dim.(px(8)), cross.(fill()), run, Background.color(:red)], none()),
+            el([dim.(min(px(20), fill(3))), cross.(fill()), Background.color(:green)], none()),
+            el([dim.(fill()), cross.(fill()), Background.color(:blue)], none())
+          ])
+
+        Headless.mount(view, fn -> tree end, [], unsupported_features: unquote(policy))
+        pixel = fn p, n -> binary_part(p, n * stride, 4) end
+
+        Headless.pixels_matching(fn p ->
+          pixel.(p, 12) == <<255, 0, 0, 255>> and pixel.(p, 24) != <<255, 0, 0, 255>>
+        end)
+
+        Headless.pixels_matching(fn p ->
+          pixel.(p, 29) == <<255, 0, 0, 255>> and pixel.(p, 30) != <<255, 0, 0, 255>> and
+            pixel.(p, 49) != <<0, 0, 255, 255>> and pixel.(p, 50) == <<0, 0, 255, 255>>
+        end)
+      end
+
       test "#{policy} presents a narrow middle #{axis} before the wide terminal key" do
         {wrap, dim, cross, view, stride} = orientation(unquote(axis))
 

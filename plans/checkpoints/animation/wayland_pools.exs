@@ -1,0 +1,89 @@
+# On an isolated scale-1 1280x720 compositor with a fullscreen surface at (0,0):
+# MIX_ENV=test mix run plans/checkpoints/animation/wayland_pools.exs vulkan
+# One screencopy contains both edges; this does not measure scanout or FPS.
+defmodule WaylandPools do
+  use Emerge.UI
+
+  def run(api) do
+    {:ok, r} =
+      EmergeSkia.start(%Emerge.Config{
+        output: %Emerge.Config.Window{backend: :wayland, size: {1280, 720}},
+        renderer: [api: api, target_fps: 60],
+        assets: [otp_app: :emerge]
+      })
+
+    try do
+      {:ok, %{rendering_api: %{selected: ^api}}} = EmergeSkia.renderer_info(r)
+      {state, _} = EmergeSkia.upload_tree(r, scene(false))
+      await(fn {w, h} -> w == 40 and h == 180 end)
+      EmergeSkia.patch_tree(r, state, scene(true))
+      up = await(fn {w, h} -> w in 80..150 and h in 45..140 end)
+      peak = await(fn {w, h} -> w in 174..180 and h in 20..28 end)
+      down = await(fn {w, h} -> w in 65..130 and h in 100..215 end)
+      {20, 270} = await(&(&1 == {20, 270}))
+      IO.inspect({api, up, peak, down, {20, 270}}, label: "compositor red extents (Row, Column)")
+    after
+      EmergeSkia.stop(r)
+    end
+  end
+
+  defp scene(active?) do
+    bands =
+      for {wrap, dim, cross, initial, keys} <- [
+            {&row/2, &width/1, &height/1, 40, [px(40), fill(), content()]},
+            {&column/2, &height/1, &width/1, 180, [fill(), content(), fill(3)]}
+          ] do
+        run =
+          if active?,
+            do: [Animation.animate(Enum.map(keys, &[dim.(&1)]), 2400, :linear)],
+            else: []
+
+        wrap.([dim.(px(600)), cross.(px(20))], [
+          el(
+            [dim.(px(initial)), cross.(fill()), Background.color(:red) | run],
+            el([dim.(px(20)), cross.(fill())], none())
+          ),
+          el(
+            [dim.(min(px(240), fill(3))), cross.(fill()), Background.color(color_rgb(0, 255, 0))],
+            none()
+          ),
+          el([dim.(fill()), cross.(fill()), Background.color(:blue)], none())
+        ])
+      end
+
+    column([width(fill()), height(fill())], bands)
+  end
+
+  defp await(pred) do
+    until = System.monotonic_time(:millisecond) + 8000
+
+    Enum.reduce_while(Stream.repeatedly(&capture/0), nil, fn v, _ ->
+      cond do
+        pred.(v) -> {:halt, v}
+        System.monotonic_time(:millisecond) >= until -> raise "missing edge: last #{inspect(v)}"
+        true -> {:cont, nil}
+      end
+    end)
+  end
+
+  defp capture do
+    {"P6\n600 620\n255\n" <> rgb, 0} = System.cmd("grim", ["-g", "0,0 600x620", "-t", "ppm", "-"])
+
+    edge = fn off, step ->
+      colors = Enum.map(0..599, fn i -> binary_part(rgb, 3 * (off + step * i), 3) end)
+      n = Enum.count(colors, &(&1 in [<<255, 0, 0>>, <<0, 255, 0>>, <<0, 0, 255>>]))
+
+      if n >= 596 and List.last(colors) == <<0, 0, 255>>,
+        do: length(Enum.take_while(colors, &(&1 == <<255, 0, 0>>)))
+    end
+
+    {edge.(600 * 6, 1), edge.(600 * 20 + 6, 600)}
+  end
+end
+
+WaylandPools.run(
+  Map.fetch!(
+    %{"raster" => :raster, "opengl" => :opengl, "vulkan" => :vulkan},
+    List.first(System.argv())
+  )
+)

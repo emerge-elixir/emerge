@@ -310,7 +310,8 @@ defmodule EmergeSkia.Compatibility do
           kind == :column and not independent_column_child?(e) ->
             {:halt, nil}
 
-          literal? and is_nil(c[:animate]) and is_nil(c[:animate_change]) ->
+          is_nil(c[:animate]) and is_nil(c[:animate_change]) and
+              (literal? or ((ext &&& 8_388_608) != 0 and independent_bound?(c[axis]))) ->
             {:cont, mode}
 
           literal? and mode != regular and is_nil(c[:animate]) and
@@ -370,6 +371,12 @@ defmodule EmergeSkia.Compatibility do
   end
 
   defp pool_keys?(_, _, _, _), do: false
+
+  defp independent_bound?({op, a, b}) when op in [:min, :max],
+    do: independent_bound?(a) and independent_bound?(b)
+
+  defp independent_bound?({:px, _}), do: true
+  defp independent_bound?(v), do: fill_length?(v)
 
   defp fill_length?(width), do: width == :fill or match?({:fill, _}, width)
 

@@ -215,7 +215,11 @@ impl Subtree {
         let dynamic_peer = |axis: usize, length: Length, allow: bool| {
             self.enter_axes & (1 << axis) != 0
                 || shape != Shape::El
-                || !matches!(length, Length::Px(_) | Length::Fill | Length::Weighted(_))
+                || !(matches!(length, Length::Px(_)) || length.independent_fill())
+                || matches!(
+                    a.declared_axes[axis],
+                    DeclaredAxis::BoundContent | DeclaredAxis::FillContent
+                )
                 || a.rotation != Rotation::default()
                 || a.layout_scale.is_some()
                 || a.animation.sampled() && !allow
