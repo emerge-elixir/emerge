@@ -5,6 +5,8 @@
 use super::*;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+thread_local! {static ENDPOINT_GROUPS:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};}
 
 #[derive(Clone, Copy)]
 pub(super) struct Slot<'a> {
@@ -152,6 +154,10 @@ pub(in crate::tree) enum FillShares {
     Boundary(f64),
 }
 impl FillShares {
+    #[cfg(test)]
+    pub(in crate::tree) fn take_endpoint_groups() -> usize {
+        ENDPOINT_GROUPS.replace(0)
+    }
     // Resolve endpoint charges together, not against the other children's
     // current samples. Only direct participants of this fixed Row or Column share the pool.
     pub(in crate::tree) fn prepare_regular(
@@ -173,6 +179,8 @@ impl FillShares {
         if e.attrs.motion.allocation(owner) == Some(basis) {
             return;
         }
+        #[cfg(test)]
+        ENDPOINT_GROUPS.set(ENDPOINT_GROUPS.get() + 1);
         if e.slots[k].stats.children.multiple(axis) {
             Self::joint_regular(e, k, inner, axis, basis);
             return;

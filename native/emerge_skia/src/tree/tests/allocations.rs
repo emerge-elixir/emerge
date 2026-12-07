@@ -1506,6 +1506,7 @@ fn bounded_splits(c: &Counter) {
 }
 
 mod row_content;
+mod shared_motion;
 
 fn heap_test(run: impl FnOnce(Counter)) {
     if std::env::var_os("EMERGE_TREE_HEAP_CHILD").is_none() {
