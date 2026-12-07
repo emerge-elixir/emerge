@@ -996,3 +996,57 @@ fn natural_length_keys_read_changed_child_demand_not_the_last_allocated_sample()
         assert_eq!(pin.rasterize().unwrap(), saved);
     }
 }
+
+#[test]
+fn mixed_length_table_jumps_to_each_segment_and_clamps_the_last_cycle() {
+    let at = Instant::now();
+    let ms = |n| at + Duration::from_millis(n);
+    let weight = [vec![1, 3], 3f64.to_be_bytes().to_vec()].concat();
+    let rows = [px(1, 44.), vec![1, 0], weight, vec![1, 1], px(1, 16.)].map(|l| block(&[l]));
+    let attrs = |keys: &[Bytes]| {
+        block(&[
+            px(1, 10.),
+            px(2, 20.),
+            color([255, 0, 0]),
+            vec![40, 1],
+            keyframes(keys, 400., "ease_in_out", &[2, 0, 0, 0, 2]),
+        ])
+    };
+    let mut t = Tree::for_session(0);
+    let mut p = Publisher::new(0);
+    p.apply(&row(attrs(&rows)), 1.)
+        .unwrap()
+        .install_at(&mut t, at);
+    verify(&frame(&mut t, at), 44);
+    t.motion_endpoints().observe(at);
+    let pin = frame(&mut t, ms(25));
+    verify(&pin, 60);
+    // The limit counts rows rather than assuming a fixed byte stride. An
+    // invalid tail in a sparse replacement must leave this clock untouched.
+    let mut many = vec![block(&[vec![1, 0]]); 32];
+    many.push(block(&[px(1, 300.)]));
+    assert!(p.apply(&set(2, 4, attrs(&many)), 1.).is_err());
+    for (n, w) in [
+        (150, 375),
+        (250, 225),
+        (350, 8),
+        (400, 44),
+        (725, 1),
+        (800, 16),
+    ] {
+        verify(&frame(&mut t, ms(n)), w);
+    }
+    t.motion_endpoints().observe(ms(800));
+    assert!(!t.motion_active());
+    verify(&pin, 60);
+    // First and last mask bits, including a wide row at index 31.
+    many.remove(1);
+    many[0] = block(&[px(1, 60.)]);
+    many[31] = block(&[px(1, 72.)]);
+    p.apply(&set(2, 4, attrs(&many)), 1.)
+        .unwrap()
+        .install_at(&mut t, ms(900));
+    verify(&frame(&mut t, ms(900)), 60);
+    t.motion_endpoints().observe(ms(900));
+    verify(&frame(&mut t, ms(1700)), 72);
+}

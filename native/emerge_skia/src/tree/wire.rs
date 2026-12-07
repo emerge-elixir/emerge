@@ -500,7 +500,8 @@ fn decode_funded(
                 match regular::Spec::decode(raw, data) {
                     Ok(s) => regular = Some(s),
                     Err(e) if live && shape == Shape::El => {
-                        a.motion_effect = regular::Spec::validate_pool_pair(data).map_err(|_| e)?;
+                        (a.motion_effect, a.shape_at[3]) =
+                            regular::Spec::validate_pool(data).map_err(|_| e)?;
                     }
                     Err(e) if !live && shape == Shape::El => {
                         still_regular = Some(regular::StillLengths::read(data).map_err(|_| e)?)

@@ -46,6 +46,10 @@ fn set_bar(shared: bool, attrs: Bytes) -> Bytes {
     }
 }
 fn check_strip(t: &mut Tree, width: usize) {
+    assert_strip(t, width);
+    assert!(!t.motion_active());
+}
+fn assert_strip(t: &mut Tree, width: usize) {
     t.refresh(80., 10., 1.).unwrap();
     let s = t.seal().unwrap();
     let data = s.rasterize().unwrap();
@@ -63,7 +67,6 @@ fn check_strip(t: &mut Tree, width: usize) {
             Some((id, (x - origin) as f64 + 0.5, 2.))
         );
     }
-    assert!(!t.motion_active());
 }
 #[test]
 fn detached_exit_preserves_ordinary_allocation_or_regular_frame_zero() {
@@ -670,7 +673,19 @@ fn one_shot_symbolic_regular_uses_only_row_zero_and_a_symbolic_enter_uses_neithe
                 check_strip(&mut d, width);
             }
             let mut p = Publisher::new(0);
-            assert!(p.apply(&strip(shared, bar(&[reg.clone()])), 1.).is_err());
+            let at = Instant::now();
+            let mut live = Tree::for_session(0);
+            p.apply(&strip(shared, bar(std::slice::from_ref(&reg))), 1.)
+                .unwrap()
+                .install_at(&mut live, at);
+            assert_strip(&mut live, w);
+            live.motion_endpoints().observe(at);
+            assert!(
+                p.apply(&set_bar(shared, bar(std::slice::from_ref(&ent))), 1.)
+                    .is_err()
+            );
+            live.sample_motion(at + Duration::from_millis(50));
+            assert_strip(&mut live, 40);
         }
     }
 }

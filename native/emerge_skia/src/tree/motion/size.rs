@@ -168,6 +168,14 @@ impl Motion {
             from,
         )
     }
+    pub(in crate::tree) fn pool_lengths(&self, k: Key) -> [Length; 2] {
+        let t = &self.tracks[&k];
+        t.property.spec().unwrap().pool_lengths(
+            &t.source.raw,
+            t.source.attrs.shape_at[3],
+            t.current.value().unwrap(),
+        )
+    }
     pub(in crate::tree) fn allocation(&self, k: Key) -> Option<(u64, u32, u32)> {
         self.tracks.get(&k)?.allocation.map(|v| v.0)
     }

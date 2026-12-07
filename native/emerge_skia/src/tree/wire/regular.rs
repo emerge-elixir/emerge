@@ -1,5 +1,6 @@
 //! Regular keyframes share one clock. Equal field sets give rows a
-//! fixed wire stride; field *order* is not part of the declaration contract.
+//! common stride in ordinary tracks; single-length pools index mixed row widths by bitmap.
+//! Field *order* is not part of the declaration contract.
 use super::*;
 mod material;
 pub(in crate::tree) use material::{Blend, Kind as Material};
@@ -315,14 +316,23 @@ impl StillLengths {
     }
 }
 impl Spec {
-    pub fn validate_pool_pair(data: &[u8]) -> Result<MotionEffect> {
+    // Each single-length row costs eight framing/tag bytes, plus one f64
+    // for px or weighted fill. The prefix popcount locates any segment in
+    // constant time, including after missed cycles. No per-owner row index.
+    fn pool_offset(mask: u32, i: usize) -> usize {
+        8 * (i + (mask & ((1u32 << i) - 1)).count_ones() as usize)
+    }
+    pub fn validate_pool(data: &[u8]) -> Result<(MotionEffect, u32)> {
         let mut r = Reader(data);
-        if r.count()? != 2 {
-            return Err("expected two allocation keyframes".into());
+        let n = r.count()?;
+        if !(2..=32).contains(&n) {
+            return Err("expected 2 to 32 allocation keyframes".into());
         }
         let mut natural = false;
-        let mut next = || -> Result<u8> {
-            let mut r = Reader(r.block()?);
+        let mut mask = 0;
+        let mut next = |i| -> Result<u8> {
+            let row = r.block()?;
+            let mut r = Reader(row);
             if r.count()? != 1 {
                 return Err("expected one dimension keyframe".into());
             }
@@ -339,19 +349,27 @@ impl Spec {
                 return Err("expected bounded pixel, content or fill length".into());
             }
             natural |= l == Length::Content;
+            if row.len() == 12 {
+                mask |= 1u32 << i;
+            }
             Ok(axis)
         };
-        let axis = next()?;
-        if next()? != axis {
-            return Err("inconsistent dimension keyframes".into());
+        let axis = next(0)?;
+        for i in 1..n {
+            if next(i)? != axis {
+                return Err("inconsistent dimension keyframes".into());
+            }
         }
         let (ms, _, cycles) = timing(&mut r, false)?;
         check_duration(ms, cycles)?;
-        Ok(if axis == 1 {
-            MotionEffect::RowKeyframes(natural)
-        } else {
-            MotionEffect::ColumnKeyframes(natural)
-        })
+        Ok((
+            if axis == 1 {
+                MotionEffect::RowKeyframes(natural)
+            } else {
+                MotionEffect::ColumnKeyframes(natural)
+            },
+            mask,
+        ))
     }
 
     pub(super) fn decode(raw: &[u8], data: &[u8]) -> Result<(Self, Reach)> {
@@ -407,18 +425,32 @@ impl Spec {
     }
     pub fn from_attrs(a: &Attrs, raw: &[u8]) -> Self {
         let data = Reader(&raw[a.animation.offset()..]).block().unwrap();
-        Self::read(raw, data).expect("validated regular spec")
+        Self::read_rows(
+            raw,
+            data,
+            a.motion_effect.keyframe_axis().map(|_| a.shape_at[3]),
+        )
+        .expect("validated regular spec")
     }
     fn read(raw: &[u8], data: &[u8]) -> Result<Self> {
+        Self::read_rows(raw, data, None)
+    }
+    fn read_rows(raw: &[u8], data: &[u8], pool: Option<u32>) -> Result<Self> {
         let mut r = Reader(data);
         let frames = r.count()? as u16;
         if frames < 2 {
             return Err("animation needs at least two keyframes".into());
         }
-        let row = r.block()?;
-        let material = Material::of(row);
-        let stride = 4 + row.len();
-        r.take((usize::from(frames) - 2) * stride)?;
+        let last = usize::from(frames) - 1;
+        let (material, stride) = if let Some(mask) = pool {
+            r.take(Self::pool_offset(mask, last))?;
+            (None, 0)
+        } else {
+            let row = r.block()?;
+            let stride = 4 + row.len();
+            r.take((last - 1) * stride)?;
+            (Material::of(row), stride)
+        };
         r.block()?;
         let (ms, curve, cycles) = timing(&mut r, false)?;
         Ok(Self {
@@ -460,16 +492,18 @@ impl Spec {
                     .all(|(tag, x)| values[index(tag).unwrap()] == Some(x))
             })
     }
-    pub fn pool_lengths(self, raw: &[u8]) -> [Length; 2] {
-        std::array::from_fn(|i| {
-            let off = self.bytes.start as usize + 2 + i * self.stride;
-            let data = Reader(&raw[off..]).block().unwrap();
+    pub fn pool_lengths(self, raw: &[u8], mask: u32, pos: f64) -> [Length; 2] {
+        let i = self.segment_index(pos);
+        let off = self.bytes.start as usize + 2 + Self::pool_offset(mask, i);
+        let mut r = Reader(&raw[off..]);
+        std::array::from_fn(|_| {
+            let data = r.block().unwrap();
             Reader(&data[3..]).animation_length(true).unwrap()
         })
     }
     pub fn pool_sample(self, pos: f64, ends: [f32; 2]) -> f32 {
         let [a, b] = ends.map(f64::from);
-        (a + (b - a) * self.curve.ease(pos)) as f32
+        (a + (b - a) * self.segment(pos).1) as f32
     }
     pub fn position(self, elapsed: Duration) -> (f64, bool) {
         let elapsed = elapsed.as_secs_f64() * 1000.;
@@ -521,8 +555,11 @@ impl Spec {
         })
         .flatten()
     }
+    pub fn segment_index(self, pos: f64) -> usize {
+        (pos as usize).min(usize::from(self.frames) - 2)
+    }
     fn segment(self, pos: f64) -> (usize, f64) {
-        let i = (pos as usize).min(usize::from(self.frames) - 2);
+        let i = self.segment_index(pos);
         let t = pos - i as f64;
         let u = self.curve.ease(t);
         (i, u)

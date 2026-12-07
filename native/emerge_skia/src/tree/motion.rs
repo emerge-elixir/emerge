@@ -536,6 +536,13 @@ impl Tree {
                 continue;
             }
             if let Some(pass) = t.source.attrs.motion_effect.content_pass() {
+                if t.source.attrs.motion_effect.keyframe_axis().is_some()
+                    && let Some(s) = t.property.spec()
+                    && s.segment_index(t.current.value().unwrap())
+                        != s.segment_index(v.value().unwrap())
+                {
+                    t.allocation = None;
+                }
                 t.current = v;
                 t.terminal = done;
                 e.touch(k);

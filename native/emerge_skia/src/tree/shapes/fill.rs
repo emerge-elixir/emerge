@@ -173,40 +173,37 @@ impl FillShares {
         if e.attrs.motion.allocation(owner) == Some(basis) {
             return;
         }
-        let b = &e.attrs.version.as_ref().unwrap().get(owner).unwrap().block;
-        let ends = wire::regular::Spec::from_attrs(&b.attrs, &b.raw)
-            .pool_lengths(&b.raw)
-            .map(|l| {
-                if l == Length::Content {
-                    return natural(owner);
-                }
-                if let Length::Px(px) = l {
-                    return scale::pixels(px, e.layout_scale(owner));
-                }
-                let slot = |c| {
-                    let length = if c == owner {
-                        l
-                    } else {
-                        let b = e.attrs[c].sizing;
-                        [b.width, b.height][axis]
-                    };
-                    let fixed = if let Length::Px(v) = length {
-                        scale::pixels(v, e.layout_scale(c))
-                    } else {
-                        0.
-                    };
-                    Slot::new(e, c, length, fixed)
+        let ends = e.attrs.motion.pool_lengths(owner).map(|l| {
+            if l == Length::Content {
+                return natural(owner);
+            }
+            if let Length::Px(px) = l {
+                return scale::pixels(px, e.layout_scale(owner));
+            }
+            let slot = |c| {
+                let length = if c == owner {
+                    l
+                } else {
+                    let b = e.attrs[c].sizing;
+                    [b.width, b.height][axis]
                 };
-                Self::group(
-                    Some(inner),
-                    scale::pixels(e.attrs[k].main_spacing(axis).charge(), scale),
-                    kids,
-                    slot,
-                )
-                .unwrap()
-                .offer(slot(owner))
-                .unwrap()
-            });
+                let fixed = if let Length::Px(v) = length {
+                    scale::pixels(v, e.layout_scale(c))
+                } else {
+                    0.
+                };
+                Slot::new(e, c, length, fixed)
+            };
+            Self::group(
+                Some(inner),
+                scale::pixels(e.attrs[k].main_spacing(axis).charge(), scale),
+                kids,
+                slot,
+            )
+            .unwrap()
+            .offer(slot(owner))
+            .unwrap()
+        });
         e.attrs.motion.set_allocation(owner, basis, ends);
     }
     pub(in crate::tree) fn prepare_change(e: &mut Elements, k: Key, inner: f32, axis: usize) {

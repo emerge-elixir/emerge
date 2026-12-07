@@ -68,6 +68,31 @@ defmodule EmergeSkia.LiveLengthChangeTest do
     end
 
     for axis <- [:width, :height] do
+      test "#{policy} presents a narrow middle #{axis} before the wide terminal key" do
+        {wrap, dim, cross, view, stride} = orientation(unquote(axis))
+
+        run =
+          Animation.animate(Enum.map([fill(), px(8), fill(3)], &[dim.(&1)]), 640, :ease_in_out)
+
+        tree =
+          wrap.([dim.(px(80)), cross.(px(10))], [
+            el([dim.(px(32)), cross.(fill()), Background.color(:red), run], none()),
+            el([dim.(fill()), cross.(fill()), Background.color(:blue)], none())
+          ])
+
+        Headless.mount(view, fn -> tree end, [], unsupported_features: unquote(policy))
+
+        Headless.pixels_matching(fn p ->
+          binary_part(p, 7 * stride, 4) == <<255, 0, 0, 255>> and
+            binary_part(p, 12 * stride, 4) == <<0, 0, 255, 255>>
+        end)
+
+        Headless.pixels_matching(fn p ->
+          binary_part(p, 59 * stride, 4) == <<255, 0, 0, 255>> and
+            binary_part(p, 60 * stride, 4) == <<0, 0, 255, 255>>
+        end)
+      end
+
       test "#{policy} resolves a natural #{axis} key from its child, including a patch after completion" do
         {wrap, dim, cross, view, stride} = orientation(unquote(axis))
         run = Animation.animate([[dim.(fill())], [dim.(content())]], 480, :linear)
