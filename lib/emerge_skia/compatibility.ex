@@ -501,7 +501,13 @@ defmodule EmergeSkia.Compatibility do
         false
 
       kind == :el ->
-        mode = if (extensions &&& 8) != 0, do: :box, else: :pixels
+        mode =
+          cond do
+            (extensions &&& 32) != 0 -> :port
+            (extensions &&& 8) != 0 -> :box
+            true -> :pixels
+          end
+
         regular?(:el, Map.drop(attrs, @states), spec, mode)
 
       kind in [:row, :column, :wrapped_row, :wrapped_column] ->
@@ -537,11 +543,12 @@ defmodule EmergeSkia.Compatibility do
         :turns ->
           fixed?.(:width) and fixed?.(:height) and fields in [[:rotate], [:layout_rotate]]
 
-        mode when mode in [:transforms, :pixels, :box] ->
+        mode when mode in [:transforms, :pixels, :box, :port] ->
           (not Map.has_key?(first, :layout_rotate) or (fixed?.(:width) and fixed?.(:height))) and
             Enum.all?(
               fields --
-                (sizes ++ if(mode == :box, do: [:padding, :spacing, :spacing_xy], else: [])),
+                (sizes ++
+                   if(mode in [:box, :port], do: [:padding, :spacing, :spacing_xy], else: [])),
               &(&1 in [:move_x, :move_y, :rotate, :layout_rotate, :scale, :alpha])
             ) and
             pixel_rows?(sizes, mode, attrs, rows)
@@ -599,8 +606,8 @@ defmodule EmergeSkia.Compatibility do
 
   defp pixel_rows?([], _, _, _), do: true
 
-  defp pixel_rows?(axes, mode, attrs, rows) when mode in [:pixels, :box] do
-    attrs[:scrollbar_x] != true and attrs[:scrollbar_y] != true and
+  defp pixel_rows?(axes, mode, attrs, rows) when mode in [:pixels, :box, :port] do
+    (mode == :port or (attrs[:scrollbar_x] != true and attrs[:scrollbar_y] != true)) and
       Enum.all?(rows, fn row -> Enum.all?(axes, &match?({:px, _}, row[&1])) end)
   end
 

@@ -290,6 +290,8 @@ impl Ports {
             state.view.visual_epoch = self.serial;
             state.visual.reset(&mut state.view);
         }
+        let old_extent = state.extent;
+        let same_scale = state.view.scale == scale;
         state.extent = extent;
         state.view.scale = scale;
         let mut jumped = false;
@@ -323,6 +325,16 @@ impl Ports {
                 self.serial += 1;
                 p.epoch = self.serial;
                 p.pos = jump.unwrap_or(0.);
+            } else if jump.is_none()
+                && same_scale
+                && old_extent[i] != extent[i]
+                && old_range[i] != state.view.range[i]
+                && e.attrs.motion.sizes_axis(k, i)
+            {
+                // The viewport edge moved, not the content under the pointer.
+                // Preserve its pixel offset (clamped to the new range), without
+                // manufacturing input, cancelling capture or replaying an echo.
+                p.pos = fraction(p.pos * f64::from(old_range[i]), range);
             }
         }
         state.view.emit = spec.emit;

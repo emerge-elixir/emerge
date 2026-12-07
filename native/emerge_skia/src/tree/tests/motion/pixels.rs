@@ -266,7 +266,7 @@ fn malformed_or_unfunded_pixel_rows_never_replace_the_accepted_run() {
         block(&[policy(&[px(1, 1e38)])]),
         block(&[policy(&[px(1, 4.), px(1, 5.)])]),
         block(&[policy(&[px(2, 10.)])]),
-        block(&[policy(&[px(1, 15.)]), vec![8, 1]]),
+        block(&[policy(&[px(1, 15.)]), vec![8, 2]]),
         block(&[policy(&[px(1, 8e37)]), px(2, 8e37), number(79, 45.)]),
     ] {
         for wire in [
@@ -377,6 +377,97 @@ fn row_padding_and_gaps_reflow_like_plain_edits_including_border_insets() {
                     .map(|(_, id, x, y)| (id, x, y))
             };
             assert_eq!(at(&s), at(&control));
+        }
+    }
+}
+
+#[test]
+fn a_directly_animated_port_preserves_pixel_offset_until_the_edge_clamps_it() {
+    for axis in [1, 2] {
+        for scale in [0.5, 1., 2.] {
+            let at = Instant::now();
+            let xy = |x, y| if axis == 1 { (x, y) } else { (y, x) };
+            let (w, h) = xy((600. * scale) as usize, (60. * scale) as usize);
+            let wire = upload(&[
+                node(
+                    1,
+                    if axis == 1 { 1 } else { 3 },
+                    block(&[px(axis, 600.), px(3 - axis, 60.)]),
+                    &[2, 3],
+                ),
+                node(
+                    2,
+                    4,
+                    block(&[
+                        vec![9 - axis, 1],
+                        vec![3 - axis, 0],
+                        pixel_spec(axis, &[40., 120.]),
+                        color([255, 0, 0]),
+                        vec![40, 1],
+                    ]),
+                    &[4],
+                ),
+                node(
+                    4,
+                    4,
+                    block(&[
+                        px(axis, 80.),
+                        px(3 - axis, 20.),
+                        color([0, 255, 0]),
+                        vec![40, 1],
+                    ]),
+                    &[],
+                ),
+                node(
+                    3,
+                    4,
+                    block(&[vec![1, 0], vec![2, 0], color([0, 0, 255]), vec![40, 1]]),
+                    &[],
+                ),
+            ]);
+            let mut p = Publisher::new(0);
+            let mut t = Tree::for_session(0);
+            p.apply(&wire, scale).unwrap().install_at(&mut t, at);
+            t.refresh(w as f32, h as f32, scale).unwrap();
+            t.seal().unwrap();
+            let i = usize::from(axis - 1);
+            let mut pos = [0.; 2];
+            pos[i] = 15. / 40.;
+            assert!(crate::tree::tests::scrolling::set_input(
+                &mut t, 2, pos, 1, None
+            ));
+            for ms in [0, 250, 500, 750, 1000] {
+                t.sample_motion(at + Duration::from_millis(ms));
+                t.refresh(w as f32, h as f32, scale).unwrap();
+                let s = t.seal().unwrap();
+                let v = t.layers.scroll.view(t.elements.ids[&2]);
+                let port = (40. + 80. * ms as f32 / 1000.) * scale;
+                let range = (80. * scale - port).max(0.);
+                let offset = (15. * scale).min(range);
+                assert_eq!(v.range[i], range);
+                assert_eq!(v.offset()[i], offset);
+                let green = (80. * scale - offset).min(port);
+                let pixels = s.rasterize().unwrap();
+                for n in 0..(600. * scale) as usize {
+                    let (x, y) = xy(n, (5. * scale) as usize);
+                    let (id, rgb) = if (n as f32) < green {
+                        (4, [0, 255, 0, 255])
+                    } else if (n as f32) < port {
+                        (2, [255, 0, 0, 255])
+                    } else {
+                        (3, [0, 0, 255, 255])
+                    };
+                    let off = (w * y + x) * 4;
+                    assert_eq!(&pixels[off..off + 4], rgb);
+                    assert_eq!(
+                        s.hits
+                            .target_at(s.viewport, x as f32 + 0.5, y as f32 + 0.5)
+                            .unwrap()
+                            .1,
+                        id
+                    );
+                }
+            }
         }
     }
 }

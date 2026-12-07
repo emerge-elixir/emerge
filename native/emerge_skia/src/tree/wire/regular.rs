@@ -220,6 +220,12 @@ impl Spec {
             && reach.fields & !allowed == 0
             && reach.max_offset <= ENTER_OFFSET_LIMIT
     }
+    pub fn sizes_axis(self, raw: &[u8], axis: usize) -> bool {
+        self.material.is_none()
+            && self
+                .fields(raw, 0)
+                .any(|(tag, _)| usize::from(tag) == axis + 1)
+    }
     pub fn from_exit(a: &Attrs, raw: &[u8]) -> Self {
         let data = Reader(&raw[a.shape_at[0] as usize..]).block().unwrap();
         Self::read(raw, data).expect("validated translation exit")

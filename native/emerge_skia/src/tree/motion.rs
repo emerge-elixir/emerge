@@ -183,6 +183,11 @@ pub(super) struct Motion {
     active: Vec<Key>,
 }
 impl Motion {
+    pub fn sizes_axis(&self, k: Key, axis: usize) -> bool {
+        self.tracks.get(&k).is_some_and(
+            |t| matches!(t.property, Property::Regular(s) if s.sizes_axis(&t.source.raw,axis)),
+        )
+    }
     pub fn has_tracks(&self) -> bool {
         !self.tracks.is_empty()
     }

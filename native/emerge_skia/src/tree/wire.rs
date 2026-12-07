@@ -612,9 +612,6 @@ fn decode_funded(
         largest_px[0] = largest_px[0]
             .max(reach.max_spacing)
             .max(reach.max_padding + a.decor.border.into_iter().fold(0., f64::max));
-        if size_track && a.scroll.port() {
-            return Err("animated pixel sizes on a scrollport are unsupported".into());
-        }
         for (i, max) in reach.max_px.into_iter().enumerate() {
             largest_px[i] = largest_px[i].max(max);
             pixel_axes[i] |= reach.has((1 + i) as u8);
