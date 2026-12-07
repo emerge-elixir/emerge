@@ -1273,3 +1273,82 @@ fn finite_regular_siblings_hold_the_joint_goal_while_passive_fill_keeps_its_rese
         }
     }
 }
+
+#[test]
+fn a_fill_pool_reads_the_independent_viewport_offer_through_cross_axis_wrappers() {
+    let at = Instant::now();
+    let ms = |n| at + Duration::from_millis(n);
+    for (axis, pool, cross) in [(1, 1, 3), (2, 3, 1)] {
+        let full = || block(&[vec![1, 0], vec![2, 0]]);
+        let main = || block(&[vec![axis, 0], px(3 - axis, 12.)]);
+        let moving = |duration, rgb| {
+            block(&[
+                vec![axis, 0],
+                px(3 - axis, 12.),
+                color(rgb),
+                vec![40, 1],
+                keyframes(
+                    &[block(&[px(axis, 40.)]), block(&[vec![axis, 0]])],
+                    duration,
+                    "linear",
+                    &[0],
+                ),
+            ])
+        };
+        let doc = upload(&[
+            node(1, 4, full(), &[5]),
+            node(5, cross, main(), &[6]),
+            node(6, pool, main(), &[2, 3]),
+            node(2, 4, moving(100., [255, 0, 0]), &[]),
+            node(3, 4, moving(200., [0, 0, 255]), &[]),
+        ]);
+        let mut t = Tree::for_session(0);
+        let mut p = Publisher::new(0);
+        p.apply(&doc, 1.).unwrap().install_at(&mut t, at);
+        let check = |t: &mut Tree, n, offer, a, b| {
+            t.sample_motion(ms(n));
+            let (w, h) = if axis == 1 {
+                (offer, 12.)
+            } else {
+                (12., offer)
+            };
+            t.refresh(w, h, 1.).unwrap();
+            let s = t.seal().unwrap();
+            let data = s.rasterize().unwrap();
+            for i in 0..offer as usize {
+                let (rgb, id, start) = if i < a {
+                    ([255, 0, 0, 255], 2, 0)
+                } else if i < a + b {
+                    ([0, 0, 255, 255], 3, a)
+                } else {
+                    ([0, 0, 0, 0], 0, 0)
+                };
+                let (x, y) = if axis == 1 { (i, 2) } else { (2, i) };
+                let off = 4 * (w as usize * y + x);
+                assert_eq!(&data[off..off + 4], &rgb);
+                assert_eq!(
+                    s.hits
+                        .target_at(s.viewport, x as f32 + 0.5, y as f32 + 0.5)
+                        .map(|(_, i, x, y)| (i, if axis == 1 { x } else { y })),
+                    (id != 0).then(|| (id, (i - start) as f64 + 0.5))
+                );
+            }
+            s
+        };
+        let old = check(&mut t, 0, 600., 40, 40);
+        t.motion_endpoints().observe(at);
+        check(&mut t, 50, 600., 170, 105);
+        check(&mut t, 50, 800., 220, 130);
+        let dependent = block(&[vec![axis, 1], px(3 - axis, 12.)]);
+        assert!(
+            p.apply(&set(1, 4, dependent), 1.).is_err(),
+            "closed move lost its independent offer"
+        );
+        check(&mut t, 100, 800., 400, 220);
+        t.motion_endpoints().observe(ms(100));
+        check(&mut t, 200, 600., 300, 300);
+        t.motion_endpoints().observe(ms(200));
+        assert!(!t.motion_active());
+        assert!(old.hits.target_at(old.viewport, 2., 2.).is_some());
+    }
+}

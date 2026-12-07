@@ -68,6 +68,41 @@ defmodule EmergeSkia.LiveLengthChangeTest do
     end
 
     for axis <- [:width, :height] do
+      test "#{policy} reoffers a fill-sized regular #{axis} pool after a wrapper edit" do
+        {wrap, dim, cross, view, stride} = orientation(unquote(axis))
+        run = Animation.animate([[dim.(px(8))], [dim.(fill(3))]], 480, :linear)
+
+        scene = fn extent ->
+          el(
+            [dim.(px(extent)), cross.(fill())],
+            wrap.([dim.(fill()), cross.(fill())], [
+              el([dim.(px(8)), cross.(fill()), run, Background.color(:red)], none()),
+              el([dim.(fill()), cross.(fill()), Background.color(:blue)], none())
+            ])
+          )
+        end
+
+        {pid, _} =
+          Headless.mount(view, fn -> scene.(80) end, [], unsupported_features: unquote(policy))
+
+        pixel = fn p, n -> binary_part(p, n * stride, 4) end
+
+        Headless.pixels_matching(fn p ->
+          pixel.(p, 15) == <<255, 0, 0, 255>> and pixel.(p, 50) == <<0, 0, 255, 255>>
+        end)
+
+        Headless.pixels_matching(fn p ->
+          pixel.(p, 59) == <<255, 0, 0, 255>> and pixel.(p, 60) == <<0, 0, 255, 255>>
+        end)
+
+        send(pid, {:scene, fn -> scene.(64) end})
+
+        Headless.pixels_matching(fn p ->
+          pixel.(p, 47) == <<255, 0, 0, 255>> and pixel.(p, 48) == <<0, 0, 255, 255>> and
+            pixel.(p, 64) == <<0, 0, 0, 0>>
+        end)
+      end
+
       test "#{policy} holds one regular #{axis} charge while the other finishes" do
         {wrap, dim, cross, view, stride} = orientation(unquote(axis))
 

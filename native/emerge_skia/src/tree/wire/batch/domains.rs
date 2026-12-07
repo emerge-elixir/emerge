@@ -161,7 +161,11 @@ impl Batch {
                 .and_then(|s| s.attrs.map(|i| &self.definitions[i].attrs))
                 .unwrap_or_else(|| e.attrs.authored(site.resident(e)));
             let shape = s.map_or_else(|| e.slots[old.unwrap()].shape, |s| s.shape);
-            let next = parent.child(a, shape, nested)?;
+            let ordinary = s.map_or_else(
+                || e.slots[old.unwrap()].slot.is_none(),
+                |s| s.slot.is_none(),
+            );
+            let next = parent.ordinary(ordinary).child(a, shape, nested)?;
             if e.attrs.version.is_some()
                 && a.animation.has_exit()
                 && !scale::pixels(ENTER_OFFSET_LIMIT, next.scale).is_finite()

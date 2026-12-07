@@ -29,6 +29,9 @@ pub(super) struct Inputs {
     declared_size: Option<f32>,
     wide_label_path: bool,
     height_site: HeightSite,
+    // Low bits: independent cross/unary offers passed to direct children.
+    // High pair: definite pool on the parent's own linear axis.
+    offers: u8,
 }
 impl Attrs {
     pub(super) fn wide_label_metrics(&self) -> bool {
@@ -74,6 +77,7 @@ impl Inputs {
     pub fn display(scale: f32) -> Self {
         Self {
             scale,
+            offers: 3,
             ..Self::default()
         }
     }
@@ -89,12 +93,19 @@ impl Inputs {
                 italic: a.italic.unwrap_or(self.face.italic),
             },
             height_site: self.height_site,
+            offers: self.offers,
             wide_label_path: self.wide_label_path
                 || a.wide_label_metrics()
                 || !(1. / 65536. ..=65536.).contains(&scale),
             declared_size: a.font_size.map(|s| pixels(s, scale)).or(self.declared_size),
             scale,
         }
+    }
+    pub fn ordinary(mut self, yes: bool) -> Self {
+        if !yes {
+            self.offers = 0;
+        }
+        self
     }
     pub fn child(self, a: &Attrs, shape: Shape, nested: bool) -> Result<Self, String> {
         let local = a.layout_scale.unwrap_or(1.);
@@ -105,6 +116,34 @@ impl Inputs {
             return Err("layout scale exceeds device range".into());
         }
         let mut next = self.font(a, scale);
+        if a.motion_effect
+            .keyframe_axis()
+            .is_some_and(|axis| self.offers & (4 << axis) == 0)
+        {
+            return Err(
+                "regular length pool requires an independently offered linear main axis".into(),
+            );
+        }
+        let plain = a.rotation == Rotation::default()
+            && a.layout_scale.is_none()
+            && !a.scroll.port()
+            && !a.animation.sampled();
+        let definite = [a.sizing.width, a.sizing.height]
+            .into_iter()
+            .enumerate()
+            .fold(0u8, |mask, (i, l)| {
+                let fixed = matches!(l,Length::Px(v) if v<=super::wire::CHANGE_WIDTH_LIMIT);
+                let fill = plain && l == Length::Fill && self.offers & (1 << i) != 0;
+                mask | (u8::from(fixed || fill) << i)
+            });
+        // A pool on the distributing axis does not confer an independent
+        // offer on its participants. Only the unary/cross path passes one on.
+        next.offers = match shape {
+            Shape::Row => ((definite & 1) << 2) | if plain { definite & 2 } else { 0 },
+            Shape::Column => ((definite & 2) << 2) | if plain { definite & 1 } else { 0 },
+            Shape::El if plain => definite,
+            _ => 0,
+        };
         let plain_width = matches!(a.sizing.width, Length::Fill | Length::Px(_))
             && a.rotation == Rotation::default()
             && !a.animation.sampled();

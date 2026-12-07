@@ -66,7 +66,7 @@ defmodule EmergeSkia.Compatibility do
           0,
           false,
           :root,
-          :root
+          {:root, 3}
         )
 
       warn(r, ctx.warnings)
@@ -106,7 +106,7 @@ defmodule EmergeSkia.Compatibility do
   defp description(:video), do: "skipping unsupported video/2 subtree"
   defp description(key), do: "skipping unsupported #{Keyword.fetch!(@attributes, key)} attribute"
 
-  defp visit(%Element{} = e, ctx, depth, hidden?, site, host) do
+  defp visit(%Element{} = e, ctx, depth, hidden?, site, {host, incoming}) do
     if depth > 512 or ctx.count >= 1_000_000,
       do: raise(ArgumentError, "tree exceeds depth or node limit")
 
@@ -142,7 +142,7 @@ defmodule EmergeSkia.Compatibility do
 
     child_site =
       cond do
-        allocation = (ctx.extensions &&& 16) != 0 and allocation_site(e, ctx.extensions) ->
+        allocation = (ctx.extensions &&& 16) != 0 and allocation_site(e, ctx.extensions, incoming) ->
           allocation
 
         wide? ->
@@ -155,7 +155,16 @@ defmodule EmergeSkia.Compatibility do
           e.type
       end
 
-    {children, ctx} = edges(e.children, ctx, depth, hidden?, group, child_site, e.type)
+    {children, ctx} =
+      edges(
+        e.children,
+        ctx,
+        depth,
+        hidden?,
+        group,
+        child_site,
+        {e.type, child_offers(e, incoming, ctx.extensions)}
+      )
 
     {nearby, ctx} =
       edges(
@@ -165,7 +174,7 @@ defmodule EmergeSkia.Compatibility do
         hidden?,
         :nearby,
         if(wide?, do: :wide_metrics, else: :nearby),
-        e.type
+        {e.type, 0}
       )
 
     {if(!hidden?, do: %{e | attrs: attrs, children: children, nearby: nearby}), ctx}
@@ -287,14 +296,20 @@ defmodule EmergeSkia.Compatibility do
   defp bounded_edges?(t) when is_tuple(t), do: Enum.all?(Tuple.to_list(t), &bounded_edges?/1)
   defp bounded_edges?(_), do: false
 
-  defp allocation_site(%{type: kind, attrs: a, children: kids}, ext)
+  defp allocation_site(%{type: kind, attrs: a, children: kids} = e, ext, incoming)
        when kind in [:row, :column] do
     {axis, change, regular, gate} =
       if kind == :row,
         do: {:width, :allocation_row, :keyframe_row, 262_144},
         else: {:height, :height_pool, :keyframe_column, 1_048_576}
 
-    if match?({:px, v} when v <= @max_change_width, a[axis]) and is_nil(a[:animate]) and
+    fixed? = match?({:px, v} when v <= @max_change_width, a[axis])
+
+    offered? =
+      (ext &&& 134_217_728) != 0 and a[axis] == :fill and (incoming &&& axis_bit(axis)) != 0 and
+        offer_host?(e)
+
+    if (fixed? or offered?) and is_nil(a[:animate]) and
          (kind == :row or
             ((ext &&& 524_288) != 0 and
                Enum.any?(kids, &(&1.attrs[:animate] || &1.attrs[:animate_change])))) do
@@ -333,6 +348,8 @@ defmodule EmergeSkia.Compatibility do
       end)
       |> case do
         :joint -> regular
+        ^regular -> regular
+        _ when not fixed? -> nil
         :passive when kind == :row -> :allocation_row
         :passive -> nil
         mode -> mode
@@ -340,7 +357,32 @@ defmodule EmergeSkia.Compatibility do
     end
   end
 
-  defp allocation_site(_, _), do: nil
+  defp allocation_site(_, _, _), do: nil
+  defp axis_bit(:width), do: 1
+  defp axis_bit(:height), do: 2
+
+  defp offer_host?(%{attrs: a}),
+    do:
+      is_nil(a[:layout_rotate]) and is_nil(a[:layout_scale]) and is_nil(a[:animate]) and
+        is_nil(a[:animate_change]) and is_nil(a[:animate_enter]) and a[:scrollbar_x] != true and
+        a[:scrollbar_y] != true
+
+  defp child_offers(%{type: kind, attrs: a} = e, incoming, ext)
+       when kind in [:el, :column, :row] and (ext &&& 134_217_728) != 0 do
+    if offer_host?(e) do
+      Enum.reduce([:width, :height], 0, fn axis, mask ->
+        bit = axis_bit(axis)
+
+        if {kind, axis} not in [{:row, :width}, {:column, :height}] and
+             (match?({:px, v} when v <= @max_change_width, a[axis]) or
+                (a[axis] == :fill and (incoming &&& bit) != 0)), do: mask ||| bit, else: mask
+      end)
+    else
+      0
+    end
+  end
+
+  defp child_offers(_, _, _), do: 0
 
   defp independent_column_child?(%{type: kind, attrs: a, children: kids}) do
     kind not in [:image, :wrapped_column] and is_nil(a[:layout_rotate]) and
