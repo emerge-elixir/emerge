@@ -632,3 +632,44 @@ fn a_cut_replaces_a_paint_change_with_an_exit_from_its_installed_sample() {
         assert!(shown.hits.has_target(k));
     }
 }
+
+#[test]
+fn one_shot_symbolic_regular_uses_only_row_zero_and_a_symbolic_enter_uses_neither_endpoint() {
+    let weight = |v: f64| [vec![1, 3], v.to_be_bytes().to_vec()].concat();
+    for (first, w) in [
+        (px(1, 10.), 10),
+        (vec![1, 0], 40),
+        (vec![1, 1], 0),
+        (weight(3.), 60),
+    ] {
+        let reg = keyframes(
+            &[block(&[first]), block(&[vec![1, 0]]), block(&[px(1, 32.)])],
+            100.,
+            "linear",
+            &[1],
+        );
+        let mut ent = reg.clone();
+        ent[0] = 66;
+        for shared in [false, true] {
+            let mut d = Tree::default();
+            for (i, fields, width) in [
+                (0, vec![ent.clone()], 20),
+                (1, vec![reg.clone()], w),
+                (2, vec![reg.clone(), ent.clone()], w),
+                (3, vec![ent.clone(), reg.clone(), fade()], w),
+            ] {
+                let a = bar(&fields);
+                if i == 0 {
+                    let bytes = strip(shared, a);
+                    d.upload(&bytes).unwrap();
+                    assert_eq!(d.encode(), bytes);
+                } else {
+                    d.patch(&set_bar(shared, a)).unwrap();
+                }
+                check_strip(&mut d, width);
+            }
+            let mut p = Publisher::new(0);
+            assert!(p.apply(&strip(shared, bar(&[reg.clone()])), 1.).is_err());
+        }
+    }
+}

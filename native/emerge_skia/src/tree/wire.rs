@@ -368,6 +368,7 @@ fn decode_funded(
     let mut literal_fill_width = false;
     let mut literal_content_height = false;
     let mut paint_offsets = [0; 5];
+    let (mut still_regular, mut still_enter) = (None, None);
     let mut regular = None;
     let mut entrance = None;
     let (mut layout_angle, mut paint_angle, mut paint_scale) = (false, false, false);
@@ -471,7 +472,7 @@ fn decode_funded(
             28 | 29 => {
                 r.flag()?;
             }
-            84 if !a.animation.sampled() && entrance.is_none() => {
+            84 if !a.animation.sampled() && entrance.is_none() && still_enter.is_none() => {
                 a.animation.set_offset(raw.len() - r.0.len());
                 let times = change_timing(r.block()?)?;
                 let mask = Field::ALL
@@ -496,11 +497,26 @@ fn decode_funded(
             }
             65 if !a.animation.sampled() => {
                 a.animation.set_offset(raw.len() - r.0.len());
-                regular = Some(regular::Spec::decode(raw, r.block()?)?);
+                let data = r.block()?;
+                match regular::Spec::decode(raw, data) {
+                    Ok(s) => regular = Some(s),
+                    Err(e) if !live && shape == Shape::El => {
+                        still_regular = Some(regular::StillLengths::read(data).map_err(|_| e)?)
+                    }
+                    Err(e) => return Err(e),
+                }
             }
-            66 if entrance.is_none() && !a.changes() => {
+            66 if entrance.is_none() && still_enter.is_none() && !a.changes() => {
                 let offset = raw.len() - r.0.len();
-                let (spec, reach) = regular::Spec::decode(raw, r.block()?)?;
+                let data = r.block()?;
+                let (spec, reach) = match regular::Spec::decode(raw, data) {
+                    Ok(s) => s,
+                    Err(e) if !live && shape == Shape::El => {
+                        still_enter = Some(regular::StillLengths::read(data).map_err(|_| e)?);
+                        continue;
+                    }
+                    Err(e) => return Err(e),
+                };
                 if shape != Shape::El
                     || !(spec.supports_enter(&reach) || spec.entrance_axes(&reach).is_some())
                 {
@@ -672,7 +688,7 @@ fn decode_funded(
                 );
             }
             a.shape_at[1] = at as u32;
-        } else {
+        } else if still_regular.is_none() {
             a.motion_effect = MotionEffect::Enter;
             a.animation.set_offset(at);
             regular = Some((spec, reach));
@@ -795,6 +811,14 @@ fn decode_funded(
             if live && reach.has(78) {
                 a.layout_scale = Some(1.);
             }
+        }
+    }
+    for (still, draw) in [(still_enter, false), (still_regular, true)] {
+        if let Some(still) = still {
+            if layout_angle || states.any() {
+                return Err("unsupported one-shot symbolic length composition".into());
+            }
+            still.prepare(&mut a, &mut largest_px, draw);
         }
     }
     a.pose_declared = layout_angle || paint_angle || paint_scale;

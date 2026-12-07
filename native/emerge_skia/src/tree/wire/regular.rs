@@ -102,7 +102,14 @@ impl Reach {
     }
 }
 // Both readers validate each framed row; only tracks that can run need a fixed stride.
-fn rows(r: &mut Reader, exit: bool) -> Result<Reach> {
+#[derive(PartialEq, Eq, Clone, Copy)]
+enum Mode {
+    Run,
+    Exit,
+    StillLengths,
+}
+fn rows(r: &mut Reader, mode: Mode) -> Result<Reach> {
+    let exit = mode == Mode::Exit;
     let mut reach = Reach::default();
     let mut schema = None;
     let mut box_format = None;
@@ -113,11 +120,14 @@ fn rows(r: &mut Reader, exit: bool) -> Result<Reach> {
     let mut stride = None;
     for i in 0..frames {
         let row = r.block()?;
-        if !exit && i + 1 < frames && stride.replace(row.len()).is_some_and(|s| s != row.len()) {
+        if mode == Mode::Run
+            && i + 1 < frames
+            && stride.replace(row.len()).is_some_and(|s| s != row.len())
+        {
             return Err("inconsistent animation row stride".into());
         }
         if let Some(kind) = Material::of(row) {
-            if exit {
+            if mode != Mode::Run {
                 return Err("unsupported exit keyframe field".into());
             }
             let (n, format, extent) = kind.check(&row[3..])?;
@@ -140,6 +150,9 @@ fn rows(r: &mut Reader, exit: bool) -> Result<Reach> {
         }
         for _ in 0..n {
             let tag = k.byte()?;
+            if mode == Mode::StillLengths && !matches!(tag, 1 | 2) {
+                return Err("unsupported symbolic keyframe composition".into());
+            }
             if exit && !matches!(tag, 1 | 2 | 31 | 32 | ALPHA) {
                 return Err("unsupported exit keyframe field".into());
             }
@@ -184,7 +197,7 @@ fn rows(r: &mut Reader, exit: bool) -> Result<Reach> {
                 _ => (),
             }
             if matches!(tag, 1 | 2) {
-                if let Some(px) = k.keyframe_px(exit)? {
+                if let Some(px) = k.keyframe_px(mode != Mode::Run)? {
                     let largest = &mut reach.max_px[(tag - 1) as usize];
                     *largest = largest.max(px);
                 }
@@ -251,15 +264,60 @@ fn check_duration(ms: f64, cycles: Option<u32>) -> Result<()> {
 }
 pub(super) fn validate_exit(data: &[u8]) -> Result<bool> {
     let mut r = Reader(data);
-    let reach = rows(&mut r, true)?;
+    let reach = rows(&mut r, Mode::Exit)?;
     let (ms, _, cycles) = timing(&mut r, true)?;
     check_duration(ms, cycles)?;
     Ok(!reach.has(1) && !reach.has(2) && reach.max_offset <= ENTER_OFFSET_LIMIT)
 }
+/// One-shot layout only needs the first row, but *every* endpoint and timing
+/// field must validate. No fixed-stride Spec or live length track is built.
+pub(super) struct StillLengths {
+    first: [Option<Length>; 2],
+    max: [f64; 2],
+}
+impl StillLengths {
+    pub fn read(data: &[u8]) -> Result<Self> {
+        let mut r = Reader(data);
+        let reach = rows(&mut r, Mode::StillLengths)?;
+        let (ms, _, cycles) = timing(&mut r, false)?;
+        check_duration(ms, cycles)?;
+        let mut r = Reader(data);
+        r.count()?;
+        let mut k = Reader(r.block()?);
+        let mut first = [None; 2];
+        for _ in 0..k.count()? {
+            let tag = k.byte()?;
+            first[usize::from(tag - 1)] = Some(k.animation_length(true)?);
+        }
+        Ok(Self {
+            first,
+            max: reach.max_px,
+        })
+    }
+    pub fn prepare(&self, a: &mut Attrs, largest: &mut [f64; 2], regular: bool) {
+        for (i, first) in self.first.iter().enumerate() {
+            largest[i] = largest[i].max(self.max[i]);
+            if let Some(l) = *first
+                && regular
+            {
+                a.declared_axes[i] = match l {
+                    Length::Px(_) => DeclaredAxis::Pixel,
+                    Length::Content => DeclaredAxis::Content,
+                    _ => DeclaredAxis::Fill,
+                };
+                if i == 0 {
+                    (a.sizing.width, a.line_floor) = (l, None);
+                } else {
+                    (a.sizing.height, a.height_floor) = (l, None);
+                }
+            }
+        }
+    }
+}
 impl Spec {
     pub(super) fn decode(raw: &[u8], data: &[u8]) -> Result<(Self, Reach)> {
         let mut r = Reader(data);
-        let reach = rows(&mut r, false)?;
+        let reach = rows(&mut r, Mode::Run)?;
         let spec = Self::read(raw, data)?;
         check_duration(spec.ms, spec.cycles)?;
         Ok((spec, reach))

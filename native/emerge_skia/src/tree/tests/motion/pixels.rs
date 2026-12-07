@@ -259,8 +259,6 @@ fn malformed_or_unfunded_pixel_rows_never_replace_the_accepted_run() {
     let policy =
         |fields: &[Bytes]| keyframes(&[block(&[px(1, 10.)]), block(fields)], 100., "linear", &[0]);
     for attrs in [
-        block(&[policy(&[vec![1, 0]])]),
-        block(&[policy(&[vec![1, 1]])]),
         block(&[policy(&[px(1, -1.)])]),
         block(&[policy(&[px(1, f64::NAN)])]),
         block(&[policy(&[px(1, 1e38)])]),

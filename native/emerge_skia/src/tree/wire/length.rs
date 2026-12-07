@@ -61,13 +61,21 @@ impl Reader<'_> {
     // Keyframes may contain leaves but not static min/max expressions. Running
     // size tracks still require a literal pixel length and a fixed row stride.
     pub(super) fn keyframe_px(&mut self, allow_symbolic: bool) -> Result<Option<f64>> {
+        Ok(match self.animation_length(allow_symbolic)? {
+            Length::Px(px) => Some(px),
+            _ => None,
+        })
+    }
+    pub(super) fn animation_length(&mut self, allow_symbolic: bool) -> Result<Length> {
         let tag = self.byte()?;
         if !allow_symbolic && tag != 2 {
             return Err("unsupported animation keyframe field: expected pixel length".into());
         }
         Ok(match self.leaf(tag)? {
-            Leaf::Px(px) => Some(px),
-            _ => None,
+            Leaf::Px(px) => Length::Px(px),
+            Leaf::Fill => Length::Fill,
+            Leaf::Content => Length::Content,
+            Leaf::Weight(w) => Length::Weighted(w),
         })
     }
     fn leaf(&mut self, tag: u8) -> Result<Leaf> {
