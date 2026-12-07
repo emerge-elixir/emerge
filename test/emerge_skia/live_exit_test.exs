@@ -13,8 +13,8 @@ defmodule EmergeSkia.LiveExitTest do
               width(px(24)),
               height(fill()),
               Background.color(:red),
-              Event.on_press(:card),
-              policy
+              Event.on_press(:card)
+              | List.wrap(policy)
             ],
             text("bye")
           )
@@ -42,6 +42,35 @@ defmodule EmergeSkia.LiveExitTest do
   end
 
   defp ink(p, x), do: binary_part(p, x * 4, 4)
+
+  test "a regular paint card can depart under the permissive policy" do
+    regular =
+      Animation.animate(
+        [[Background.color(:green)], [Background.color(:green)]],
+        500,
+        :linear,
+        :loop
+      )
+
+    exit = Animation.animate_exit([[Transform.alpha(1)], [Transform.alpha(0)]], 250, :linear)
+
+    {pid, _} =
+      Headless.mount({80, 16}, fn -> strip(true, [regular, exit]) end, [],
+        unsupported_features: :warn_and_skip
+      )
+
+    assert ink(Headless.pixels(), 23) == <<0, 255, 0, 255>>
+    send(pid, {:scene, fn -> strip(false, []) end})
+
+    Headless.pixels_matching(fn p ->
+      case ink(p, 23) do
+        <<0, g, 0, a>> -> a in 15..230 and g > 0
+        _ -> false
+      end
+    end)
+
+    Headless.pixels_matching(&(ink(&1, 1) == <<0, 0, 255, 255>>))
+  end
 
   for policy <- [:reject, :warn_and_skip] do
     test "#{policy} keeps a fading removal in layout without its press route" do

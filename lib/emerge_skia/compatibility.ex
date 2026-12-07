@@ -265,7 +265,8 @@ defmodule EmergeSkia.Compatibility do
 
   defp natural_body?(a) do
     a[:height] in [nil, :content] and is_nil(a[:layout_scale]) and is_nil(a[:layout_rotate]) and
-      is_nil(a[:animate]) and is_nil(a[:animate_change]) and no_overrides?(a) and
+      is_nil(a[:animate]) and
+      is_nil(a[:animate_change]) and no_overrides?(a) and
       a[:scrollbar_x] != true and a[:scrollbar_y] != true and label_metrics?(a) and
       zero_edges?(a[:border_width]) and
       Enum.all?([a[:padding], a[:spacing], a[:spacing_xy]], &bounded_edges?/1)
@@ -406,9 +407,10 @@ defmodule EmergeSkia.Compatibility do
         {:animate_exit, val}, {kept, mask} when exit? ->
           spec = Emerge.Engine.AttrValidation.normalize_animation!(:animate_exit, val)
 
-          if spec.repeat == :once and enter_translation?(spec) and exit_card?(element, host),
-            do: {kept, mask},
-            else: {Map.delete(kept, :animate_exit), mask ||| @bits.animate_exit}
+          if spec.repeat == :once and enter_translation?(spec) and
+               exit_card?(element, host, extensions),
+             do: {kept, mask},
+             else: {Map.delete(kept, :animate_exit), mask ||| @bits.animate_exit}
 
         {:animate_enter, val}, {kept, mask} when enter? ->
           spec = Emerge.Engine.AttrValidation.normalize_animation!(:animate_enter, val)
@@ -458,10 +460,11 @@ defmodule EmergeSkia.Compatibility do
     end
   end
 
-  defp exit_card?(%{type: :el, attrs: a, children: kids, nearby: []}, host)
+  defp exit_card?(%{type: :el, attrs: a, children: kids, nearby: []}, host, extensions)
        when host in [:row, :column, :el] do
     exit_box?(a) and abs(a[:move_x] || 0) <= 65_536 and abs(a[:move_y] || 0) <= 65_536 and
-      is_nil(a[:animate]) and is_nil(a[:animate_change]) and
+      (is_nil(a[:animate]) or ((extensions &&& 8192) != 0 and successor?(a.animate, extensions))) and
+      is_nil(a[:animate_change]) and
       Enum.all?(kids, fn c ->
         c.type in [:text, :none] and c.nearby == [] and exit_box?(c.attrs) and
           is_nil(c.attrs[:animate_enter]) and is_nil(c.attrs[:animate]) and
@@ -469,7 +472,7 @@ defmodule EmergeSkia.Compatibility do
       end)
   end
 
-  defp exit_card?(_, _), do: false
+  defp exit_card?(_, _, _), do: false
 
   defp exit_box?(a),
     do:

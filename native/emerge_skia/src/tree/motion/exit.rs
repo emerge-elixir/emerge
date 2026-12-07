@@ -8,12 +8,27 @@ pub(in crate::tree) struct Pose {
     device: [f32; 2],
     scale: f32,
     opacity: Option<u8>,
+    ink: [Option<u32>; 2],
 }
 impl Pose {
     fn at(k: Key, e: &Elements) -> Self {
         let a = &e.attrs[k];
         let scale = e.slots[k].admitted.scale;
+        let channels = e
+            .attrs
+            .motion
+            .tracks
+            .get(&k)
+            .map_or([false; 2], |t| match &t.property {
+                Property::Regular(s) => s.solid_channels(&t.source.raw),
+                Property::Enter(s, captured) if !t.terminal => s.solid_channels(&captured.raw),
+                _ => [false; 2],
+            });
         Self {
+            ink: [
+                a.background.filter(|_| channels[0]),
+                a.color.filter(|_| channels[1]),
+            ],
             device: a.offset.map(|x| scale::pixels(x, scale)),
             scale,
             opacity: a.opacity,
@@ -26,6 +41,14 @@ impl Pose {
         })
     }
     pub fn apply(self, a: &mut Attrs) {
+        if let Some(bg) = self.ink[0] {
+            a.background = Some(bg);
+            a.decor.background_gradient = Default::default();
+        }
+        if let Some(fg) = self.ink[1] {
+            a.color = Some(fg);
+            a.font_gradient = Default::default();
+        }
         a.offset = self.offset();
         a.opacity = self.opacity;
     }

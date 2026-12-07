@@ -161,7 +161,9 @@ impl Batch {
             || stats.mounts != 0
             || !plain(a)
             || a.shape_at[0] == 0
-            || a.animation.sampled() && a.motion_effect != MotionEffect::Enter
+            || a.animation.sampled()
+                && a.motion_effect != MotionEffect::Enter
+                && !a.animation.follows()
             || a.offset.iter().any(|x| x.abs() > ENTER_OFFSET_LIMIT)
             || !self.layout_children(e, id).all(|c| {
                 let (kind, a) = self.declaration(e, c);

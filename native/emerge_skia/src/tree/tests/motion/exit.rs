@@ -530,3 +530,54 @@ fn a_scale_change_rebases_installed_translation_not_an_unshown_edit() {
     assert_eq!(edge(&old), Some(10));
     assert_eq!(edge(&discarded), Some(48));
 }
+
+#[test]
+fn a_cut_stops_regular_paint_and_fades_its_displayed_ink_and_translation_in_place() {
+    let at = Instant::now();
+    let ms = |n| at + Duration::from_millis(n);
+    let draw = |t: &mut Tree| {
+        t.refresh(80., 10., 1.).unwrap();
+        t.seal().unwrap()
+    };
+    let spec = keyframes(
+        &[
+            block(&[color([200, 0, 0]), number(31, 0.)]),
+            block(&[number(31, 10.), color([0, 200, 0])]),
+        ],
+        100.,
+        "linear",
+        &[1],
+    );
+    for shared in [false, true] {
+        let mut p = Publisher::new(0);
+        let mut t = Tree::for_session(0);
+        p.apply(&strip(shared, bar(&[spec.clone(), fade()])), 1.)
+            .unwrap()
+            .install_at(&mut t, at);
+        t.sample_motion(ms(50));
+        let shown = draw(&mut t);
+        let front = shown.rasterize().unwrap();
+        assert_eq!(&front[5 * 4..6 * 4], [100, 100, 0, 255]);
+        let k = shown.hits.target_at(shown.viewport, 6., 2.).unwrap().0;
+        t.sample_motion(ms(75));
+        let discard = draw(&mut t);
+        assert!(discard.rasterize().unwrap() != front);
+        p.apply_with_frame(&patch(2, 0, &[]), 1., None, shown.exit_frame.clone())
+            .unwrap()
+            .install_at(&mut t, ms(80));
+        let ghost = draw(&mut t);
+        assert!(ghost.rasterize().unwrap() == front);
+        assert!(!ghost.hits.has_target(k));
+        t.motion_endpoints().observe(ms(82));
+        t.sample_motion(ms(172));
+        let mid = draw(&mut t);
+        let ink = mid.rasterize().unwrap();
+        assert_eq!(&ink[5 * 4..6 * 4], [50, 50, 0, 128]);
+        assert_eq!(&ink[..4], [0; 4]);
+        assert!(shown.hits.has_target(k));
+        assert_eq!(
+            &shown.rasterize().unwrap()[5 * 4..6 * 4],
+            [100, 100, 0, 255]
+        );
+    }
+}

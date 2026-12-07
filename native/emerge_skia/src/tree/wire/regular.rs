@@ -273,6 +273,14 @@ impl Spec {
             && reach.fields & !allowed == 0
             && reach.max_offset <= ENTER_OFFSET_LIMIT
     }
+    pub fn solid_channels(self, raw: &[u8]) -> [bool; 2] {
+        if self.material.is_some() {
+            return [false; 2];
+        }
+        self.fields(raw, 0).fold([false; 2], |[b, f], (tag, _)| {
+            [b || tag == 12, f || tag == 17]
+        })
+    }
     pub fn sizes_axis(self, raw: &[u8], axis: usize) -> bool {
         self.material.is_none()
             && self
