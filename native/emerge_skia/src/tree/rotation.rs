@@ -126,7 +126,8 @@ impl Subtree {
                 || kids.column & Dependencies::HEIGHT_PEER != 0
                 || !(matches!(b.height,Length::Px(v) if v<=wire::CHANGE_WIDTH_LIMIT)
                     || kids.regular_height() && b.height == Length::Fill)
-                || a.animation.sampled())
+                || a.animation.sampled()
+                    && !(kids.regular_height() && a.motion_effect == MotionEffect::MainPixels))
         {
             return Err("fill-height change requires a fixed-height Column with independent pixel or fill peers".into());
         }
@@ -138,7 +139,8 @@ impl Subtree {
                 || kids.row_widths & Dependencies::DYNAMIC_PEER != 0
                 || !(matches!(b.width,Length::Px(v) if v <= wire::CHANGE_WIDTH_LIMIT)
                     || kids.regular_width() && b.width == Length::Fill)
-                || a.animation.sampled())
+                || a.animation.sampled()
+                    && !(kids.regular_width() && a.motion_effect == MotionEffect::MainPixels))
         {
             return Err(
                 "fill-width change requires a fixed-width Row with unrotated pixel or fill peers"

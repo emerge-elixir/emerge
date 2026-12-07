@@ -1352,3 +1352,87 @@ fn a_fill_pool_reads_the_independent_viewport_offer_through_cross_axis_wrappers(
         assert!(old.hits.target_at(old.viewport, 2., 2.).is_some());
     }
 }
+
+#[test]
+fn a_completed_fill_child_follows_its_pixel_parent_through_wrap_without_a_new_clock() {
+    let at = Instant::now();
+    for (axis, shape) in [(1, 1), (2, 3)] {
+        let pool = |end: f64| {
+            block(&[
+                vec![axis, 0],
+                px(3 - axis, 12.),
+                keyframes(
+                    &[block(&[px(axis, 200.)]), block(&[px(axis, end)])],
+                    2000.,
+                    "linear",
+                    &[1],
+                ),
+            ])
+        };
+        let doc = upload(&[
+            node(1, shape, pool(600.), &[2, 3]),
+            node(
+                2,
+                4,
+                block(&[
+                    vec![axis, 0],
+                    px(3 - axis, 12.),
+                    color([255, 0, 0]),
+                    vec![40, 1],
+                    keyframes(
+                        &[block(&[px(axis, 40.)]), block(&[vec![axis, 0]])],
+                        1000.,
+                        "ease_in",
+                        &[0],
+                    ),
+                ]),
+                &[],
+            ),
+            node(
+                3,
+                4,
+                block(&[
+                    vec![axis, 0],
+                    px(3 - axis, 12.),
+                    color([0, 0, 255]),
+                    vec![40, 1],
+                ]),
+                &[],
+            ),
+        ]);
+        let mut p = Publisher::new(0);
+        let mut t = Tree::for_session(0);
+        p.apply(&doc, 1.).unwrap().install_at(&mut t, at);
+        let xy = |x, y| if axis == 1 { (x, y) } else { (y, x) };
+        let (w, h) = xy(600., 12.);
+        let check = |t: &mut Tree, ms, room: f32, child: f32| {
+            let now = at + Duration::from_millis(ms);
+            t.sample_motion(now);
+            t.refresh(w, h, 1.).unwrap();
+            let s = t.seal().unwrap();
+            let f = t.layers.frames[t.elements.ids[&3]];
+            assert_eq!(xy(f.x, f.y).0, child);
+            assert_eq!(xy(f.width, f.height).0, room - child);
+            let (x, y) = xy(child + 1., 2.);
+            let (_, id, lx, ly) = s.hits.target_at(s.viewport, x, y).unwrap();
+            assert_eq!(id, 3);
+            assert_eq!(if axis == 1 { lx } else { ly }, 1.);
+            let pixels = s.rasterize().unwrap();
+            let off = 4 * (w as usize * y as usize + x as usize);
+            assert_eq!(&pixels[off..off + 4], &[0, 0, 255, 255]);
+            let (x, y) = xy(room + 1., 2.);
+            assert!(s.hits.target_at(s.viewport, x, y).is_none());
+            t.motion_endpoints().observe(now);
+            s
+        };
+        let first = check(&mut t, 0, 200., 40.);
+        check(&mut t, 500, 300., 53.75);
+        check(&mut t, 1000, 400., 200.);
+        assert!(p.apply(&set(1, shape, pool(65537.)), 1.).is_err());
+        check(&mut t, 1500, 500., 250.);
+        check(&mut t, 2000, 200., 100.);
+        assert!(t.motion_active());
+        let (x, y) = xy(60., 2.);
+        assert_eq!(first.hits.target_at(first.viewport, x, y).unwrap().1, 3);
+    }
+}

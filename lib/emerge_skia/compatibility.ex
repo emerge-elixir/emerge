@@ -309,7 +309,9 @@ defmodule EmergeSkia.Compatibility do
       (ext &&& 134_217_728) != 0 and a[axis] == :fill and (incoming &&& axis_bit(axis)) != 0 and
         offer_host?(e)
 
-    if (fixed? or offered?) and is_nil(a[:animate]) and
+    moving? = main_pixels?(e, ext)
+
+    if (((fixed? or offered?) and is_nil(a[:animate])) or moving?) and
          (kind == :row or
             ((ext &&& 524_288) != 0 and
                Enum.any?(kids, &(&1.attrs[:animate] || &1.attrs[:animate_change])))) do
@@ -349,7 +351,7 @@ defmodule EmergeSkia.Compatibility do
       |> case do
         :joint -> regular
         ^regular -> regular
-        _ when not fixed? -> nil
+        _ when not fixed? or moving? -> nil
         :passive when kind == :row -> :allocation_row
         :passive -> nil
         mode -> mode
@@ -358,6 +360,20 @@ defmodule EmergeSkia.Compatibility do
   end
 
   defp allocation_site(_, _, _), do: nil
+
+  defp main_pixels?(%{type: k, attrs: %{animate: spec} = a}, ext)
+       when k in [:row, :column] and (ext &&& 268_435_456) != 0 do
+    axis = if k == :row, do: :width, else: :height
+
+    is_nil(a[:layout_rotate]) and is_nil(a[:layout_scale]) and no_overrides?(a) and
+      a[:scrollbar_x] != true and a[:scrollbar_y] != true and
+      Enum.all?(Emerge.Engine.AttrValidation.normalize_animation!(spec).keyframes, fn row ->
+        map_size(row) == 1 and match?({:px, v} when v <= 65_536, row[axis])
+      end)
+  end
+
+  defp main_pixels?(_, _), do: false
+
   defp axis_bit(:width), do: 1
   defp axis_bit(:height), do: 2
 
@@ -605,7 +621,7 @@ defmodule EmergeSkia.Compatibility do
           spec = Emerge.Engine.AttrValidation.normalize_animation!(val)
 
           # The parent checked the whole pool, including each regular owner.
-          if site in [:keyframe_row, :keyframe_column] or
+          if site in [:keyframe_row, :keyframe_column] or main_pixels?(element, extensions) or
                regular?(kind, attrs, spec, scope) or
                scaled_regular?(element, spec, extensions, host) or
                extended_regular?(kind, attrs, spec, extensions),

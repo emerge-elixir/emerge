@@ -356,6 +356,8 @@ enum MotionEffect {
     ContentHeight,
     // Private visual sample only; not a change policy or a clock.
     FrozenReveal,
+    // Literal main-axis regular track on the allocating Row or Column itself.
+    MainPixels,
 }
 impl MotionEffect {
     fn natural_key(self) -> bool {

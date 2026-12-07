@@ -10,6 +10,35 @@ defmodule EmergeSkia.StillLengthsTest do
     ])
   end
 
+  test "a pixel parent and a fill child resolve both first keys in the same still" do
+    for {wrap, dim, cross, w, h, stride} <- [
+          {&row/2, &width/1, &height/1, 80, 10, 4},
+          {&column/2, &height/1, &width/1, 10, 80, 40}
+        ] do
+      opts = [otp_app: :emerge, width: w, height: h]
+      parent = Animation.animate([[dim.(px(40))], [dim.(px(80))]], 500, :linear)
+      child = Animation.animate([[dim.(fill(3))], [dim.(px(8))]], 200, :linear)
+
+      scene = fn extent, share, run, kid ->
+        wrap.([dim.(extent), cross.(fill()) | run], [
+          el([dim.(share), cross.(fill()), Background.color(:red) | kid], none()),
+          el([dim.(fill()), cross.(fill()), Background.color(:blue)], none())
+        ])
+      end
+
+      active = scene.(fill(), px(8), [parent], [child])
+      plain = scene.(px(40), fill(3), [], [])
+      pixels = TreeRenderer.render_to_pixels(active, opts, 5000)
+      assert pixels == TreeRenderer.render_to_pixels(plain, opts, 5000)
+      assert binary_part(pixels, 29 * stride, 4) == <<255, 0, 0, 255>>
+      assert binary_part(pixels, 30 * stride, 4) == <<0, 0, 255, 255>>
+      assert binary_part(pixels, 40 * stride, 4) == <<0, 0, 0, 0>>
+
+      assert TreeRenderer.render_to_png(active, opts, 5000) ==
+               TreeRenderer.render_to_png(plain, opts, 5000)
+    end
+  end
+
   test "one-shot regular lengths use their first allocation in RGBA and PNG; lifecycle lengths are dormant" do
     opts = [otp_app: :emerge, width: 80, height: 10]
 

@@ -1,10 +1,11 @@
 # On an isolated scale-1 1280x720 compositor with a fullscreen surface at (0,0):
 # MIX_ENV=test mix run plans/checkpoints/animation/wayland_pools.exs vulkan
+# Append moving for a literal pixel parent and shorter-lived fill child.
 # One screencopy contains both edges; this does not measure scanout or FPS.
 defmodule WaylandPools do
   use Emerge.UI
 
-  def run(api) do
+  def run(api, moving?) do
     {:ok, r} =
       EmergeSkia.start(%Emerge.Config{
         output: %Emerge.Config.Window{backend: :wayland, size: {1280, 720}},
@@ -14,17 +15,64 @@ defmodule WaylandPools do
 
     try do
       {:ok, %{rendering_api: %{selected: ^api}}} = EmergeSkia.renderer_info(r)
-      {state, _} = EmergeSkia.upload_tree(r, scene(false))
-      await(fn {w, h} -> w == 40 and h == 180 end)
-      EmergeSkia.patch_tree(r, state, scene(true))
-      up = await(fn {w, h} -> w in 80..150 and h in 45..140 end)
-      peak = await(fn {w, h} -> w in 174..180 and h in 20..28 end)
-      down = await(fn {w, h} -> w in 65..130 and h in 100..215 end)
-      {20, 270} = await(&(&1 == {20, 270}))
-      IO.inspect({api, up, peak, down, {20, 270}}, label: "compositor red extents (Row, Column)")
+
+      if moving? do
+        {state, _} = EmergeSkia.upload_tree(r, moving(false))
+        await(&(&1 == {40, 240}))
+        EmergeSkia.patch_tree(r, state, moving(true))
+        middle = await(fn {w, h} -> w in 165..195 and h in 165..195 end)
+        late = await(fn {w, h} -> w in 218..248 and h in 110..142 end)
+        {260, 100} = await(&(&1 == {260, 100}))
+        IO.inspect({api, middle, late, {260, 100}}, label: "moving parent, red child extents")
+      else
+        {state, _} = EmergeSkia.upload_tree(r, scene(false))
+        await(fn {w, h} -> w == 40 and h == 180 end)
+        EmergeSkia.patch_tree(r, state, scene(true))
+        up = await(fn {w, h} -> w in 80..150 and h in 45..140 end)
+        peak = await(fn {w, h} -> w in 174..180 and h in 20..28 end)
+        down = await(fn {w, h} -> w in 65..130 and h in 100..215 end)
+        {20, 270} = await(&(&1 == {20, 270}))
+
+        IO.inspect({api, up, peak, down, {20, 270}},
+          label: "compositor red extents (Row, Column)"
+        )
+      end
     after
       EmergeSkia.stop(r)
     end
+  end
+
+  defp moving(active?) do
+    bands =
+      for {wrap, dim, cross, from, to, initial} <- [
+            {&row/2, &width/1, &height/1, 200, 520, 40},
+            {&column/2, &height/1, &width/1, 520, 200, 240}
+          ] do
+        # Without motion each fill-sized pool gets a literal unary main offer.
+        # Both children reach fill first and must follow the actual moving offer.
+        parent =
+          if active?,
+            do: [Animation.animate([[dim.(px(from))], [dim.(px(to))]], 2400, :linear)],
+            else: []
+
+        child =
+          if active?,
+            do: [Animation.animate([[dim.(px(initial))], [dim.(fill())]], 800, :linear)],
+            else: []
+
+        el(
+          [dim.(px(600)), cross.(px(20)), Background.color(:blue)],
+          el(
+            [dim.(px(from)), cross.(fill())],
+            wrap.([dim.(fill()), cross.(fill()) | parent], [
+              el([dim.(px(initial)), cross.(fill()), Background.color(:red) | child], none()),
+              el([dim.(fill()), cross.(fill()), Background.color(color_rgb(0, 255, 0))], none())
+            ])
+          )
+        )
+      end
+
+    column([width(fill()), height(fill())], bands)
   end
 
   defp scene(active?) do
@@ -85,5 +133,6 @@ WaylandPools.run(
   Map.fetch!(
     %{"raster" => :raster, "opengl" => :opengl, "vulkan" => :vulkan},
     List.first(System.argv())
-  )
+  ),
+  Enum.at(System.argv(), 1) == "moving"
 )

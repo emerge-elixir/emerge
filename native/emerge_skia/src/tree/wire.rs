@@ -727,7 +727,20 @@ fn decode_funded(
     }
     let sampled_padding = regular.as_ref().is_some_and(|(_, r)| r.has(3) || r.has(14));
     if let Some((spec, reach)) = regular {
+        let main_pixels = match shape {
+            Shape::Row => reach.only(&[1]),
+            Shape::Column => reach.only(&[2]),
+            _ => false,
+        } && reach.max_px.into_iter().all(|v| v <= ENTER_OFFSET_LIMIT)
+            && !a.scroll.port()
+            && !layout_angle
+            && a.layout_scale.is_none()
+            && !states.any();
+        if main_pixels {
+            a.motion_effect = MotionEffect::MainPixels;
+        }
         let owner_ok = match spec.material {
+            None if main_pixels => true,
             Some(regular::Material::Svg) => shape == Shape::Image && a.svg_expected,
             None if reach.only(&[49, 50]) => matches!(
                 shape,

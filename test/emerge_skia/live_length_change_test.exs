@@ -68,6 +68,31 @@ defmodule EmergeSkia.LiveLengthChangeTest do
     end
 
     for axis <- [:width, :height] do
+      test "#{policy} follows a moving pixel #{axis} offer after the child finishes" do
+        {wrap, dim, cross, view, stride} = orientation(unquote(axis))
+        parent = Animation.animate([[dim.(px(40))], [dim.(px(80))]], 960, :linear)
+        child = Animation.animate([[dim.(px(8))], [dim.(fill())]], 320, :linear)
+
+        tree =
+          wrap.([dim.(fill()), cross.(fill()), parent], [
+            el([dim.(fill()), cross.(fill()), child, Background.color(:red)], none()),
+            el([dim.(fill()), cross.(fill()), Background.color(:blue)], none())
+          ])
+
+        Headless.mount(view, fn -> tree end, [], unsupported_features: unquote(policy))
+        pixel = fn p, n -> binary_part(p, n * stride, 4) end
+
+        Headless.pixels_matching(fn p ->
+          pixel.(p, 24) == <<255, 0, 0, 255>> and pixel.(p, 34) == <<0, 0, 255, 255>> and
+            pixel.(p, 70) == <<0, 0, 0, 0>>
+        end)
+
+        Headless.pixels_matching(fn p ->
+          pixel.(p, 39) == <<255, 0, 0, 255>> and pixel.(p, 40) == <<0, 0, 255, 255>> and
+            pixel.(p, 79) == <<0, 0, 255, 255>>
+        end)
+      end
+
       test "#{policy} reoffers a fill-sized regular #{axis} pool after a wrapper edit" do
         {wrap, dim, cross, view, stride} = orientation(unquote(axis))
         run = Animation.animate([[dim.(px(8))], [dim.(fill(3))]], 480, :linear)

@@ -9,6 +9,30 @@ use std::time::{Duration, Instant};
 
 fn fixture(n: u64, owners: u64, kind: &str, plain: Option<f64>) -> Bytes {
     let attr = |l, h| block(&[l, h]);
+    let moving = kind == "moving";
+    let room = if moving {
+        600. + 200. * ((plain.unwrap_or(0.) / 2.) % 1.)
+    } else {
+        1024.
+    };
+    let row = if moving {
+        if plain.is_some() {
+            attr(px(1, room), px(2, 4.))
+        } else {
+            block(&[
+                vec![1, 0],
+                px(2, 4.),
+                keyframes(
+                    &[block(&[px(1, 600.)]), block(&[px(1, 800.)])],
+                    2000.,
+                    "linear",
+                    &[1],
+                ),
+            ])
+        }
+    } else {
+        attr(vec![1, 0], px(2, 4.))
+    };
     let mut owner = vec![px(1, 4.), px(2, 4.), color([30, 100, 200])];
     if let Some(u) = plain {
         if kind == "paint" {
@@ -17,9 +41,9 @@ fn fixture(n: u64, owners: u64, kind: &str, plain: Option<f64>) -> Bytes {
             let end = if kind == "pixel" {
                 80.
             } else {
-                f64::from(1024f32 / owners as f32)
+                f64::from(room as f32 / owners as f32)
             };
-            owner[0] = px(1, 40. + (end - 40.) * u);
+            owner[0] = px(1, 40. + (end - 40.) * u.min(1.));
         }
     } else {
         owner.push(if kind == "paint" {
@@ -46,7 +70,7 @@ fn fixture(n: u64, owners: u64, kind: &str, plain: Option<f64>) -> Bytes {
         1,
         &[
             (3, attr(vec![1, 0], vec![2, 0])),
-            (1, attr(vec![1, 0], px(2, 4.))),
+            (1, row),
             (3, attr(vec![1, 0], vec![2, 1])),
             (4, block(&owner)),
             (4, passive),
@@ -71,7 +95,10 @@ fn run(c: Counter) {
     let owners = std::env::var("MOTION_OWNERS").map_or(8, |v| v.parse().unwrap());
     let kind = std::env::var("MOTION_CASE").unwrap_or_else(|_| "length".into());
     assert!(nodes > owners + 4 && owners > 0 && nodes <= 65000);
-    assert!(matches!(kind.as_str(), "paint" | "pixel" | "length"));
+    assert!(matches!(
+        kind.as_str(),
+        "paint" | "pixel" | "length" | "moving"
+    ));
     let wire = fixture(nodes, owners, &kind, None);
     let store = storage::Storage::default();
     let mut p = Publisher::with_storage(80, store.clone());
@@ -88,7 +115,7 @@ fn run(c: Counter) {
     });
     let cold_us = begin.elapsed().as_micros();
     let cold_bytes = (c.requested)();
-    let expected_groups = usize::from(kind == "length");
+    let expected_groups = usize::from(matches!(kind.as_str(), "length" | "moving"));
     assert_eq!(shapes::FillShares::take_endpoint_groups(), expected_groups);
     let mut times = [0u128; 119];
     let mut touches = 0;
@@ -125,7 +152,7 @@ fn run(c: Counter) {
                 .count(),
         );
         if n == 60 {
-            assert_plain(nodes, owners, &kind, u, &scene);
+            assert_plain(nodes, owners, &kind, u, &scene, &t);
         }
     }
     let now = at + Duration::from_secs(1);
@@ -139,10 +166,20 @@ fn run(c: Counter) {
     });
     let release_us = begin.elapsed().as_micros();
     let release_bytes = (c.requested)();
-    assert_plain(nodes, owners, &kind, 1., &end);
-    assert!(!t.motion_active());
-    assert!(!t.sample_motion(now + Duration::from_secs(1)));
+    assert_plain(nodes, owners, &kind, 1., &end, &t);
     let more_groups = shapes::FillShares::take_endpoint_groups();
+    let moving = kind == "moving";
+    assert_eq!(t.motion_active(), moving);
+    if moving {
+        for u in [1.5, 2., 2.25] {
+            assert!(t.sample_motion(at + Duration::from_secs_f64(u)));
+            t.refresh(1024., 1024., 1.).unwrap();
+            let s = t.seal().unwrap();
+            assert_plain(nodes, owners, &kind, u, &s, &t);
+        }
+    } else {
+        assert!(!t.sample_motion(now + Duration::from_secs(1)));
+    }
     times.sort_unstable();
     eprintln!(
         "case={kind} nodes={nodes} owners={owners} cold_us={cold_us} cold_calls={cold_calls:?} cold_requested={cold_bytes} warm_ns(p50,p95,max)={:?} warm_max_calls={max_warm:?} warm_max_requested={max_bytes} touched_max={touches} pass_visits_max={visits} passive_visits_max={passive_visits} cold_endpoint_groups={expected_groups} warm_endpoint_groups={more_groups} terminal_us={release_us} terminal_calls={release:?} terminal_requested={release_bytes} document_grants={:?} workspace_grants={:?}",
@@ -150,15 +187,20 @@ fn run(c: Counter) {
         store.document.bytes(),
         store.workspace.bytes()
     );
-    assert_eq!(more_groups, 0);
-    assert!(touches <= owners as usize);
+    assert_eq!(more_groups, if moving { 120 } else { 0 });
+    assert!(touches <= owners as usize + usize::from(moving));
     assert_eq!(passive_visits, 0);
     assert_eq!(max_warm, [0; 3]);
 }
-fn assert_plain(n: u64, owners: u64, kind: &str, u: f64, s: &Scene) {
+fn assert_plain(n: u64, owners: u64, kind: &str, u: f64, s: &Scene, t: &Tree) {
     let mut d = Tree::default();
     d.upload(&fixture(n, owners, kind, Some(u))).unwrap();
     d.refresh(1024., 1024., 1.).unwrap();
+    for id in (1..=2).chain(4..4 + owners) {
+        let actual = t.layers.frames[t.elements.ids[&id]];
+        let expected = d.layers.frames[d.elements.ids[&id]];
+        assert_eq!(actual, expected, "{kind} phase {u}");
+    }
     assert!(
         s.rasterize().unwrap() == d.seal().unwrap().rasterize().unwrap(),
         "{kind} phase {u}"
