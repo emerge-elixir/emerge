@@ -357,7 +357,7 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
              [Transform.move_y(12), Transform.rotate(0)],
              [Transform.move_y(0), Transform.rotate(90)]
            ], :once},
-          {[[Transform.alpha(0)], [Transform.alpha(1)]], :loop},
+          {[[Transform.scale(1)], [Transform.scale(2)]], :loop},
           {[[Transform.move_x(65_537)], [Transform.move_x(0)]], :once}
         ] do
       strict = start(config(:reject))

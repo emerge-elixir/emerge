@@ -691,6 +691,10 @@ fn exit_translations_nif() -> bool {
     true
 }
 #[rustler::nif]
+fn animation_extensions_nif() -> u32 {
+    1
+} // repeated translation/alpha enter
+#[rustler::nif]
 fn enter_translations_nif() -> bool {
     true
 }

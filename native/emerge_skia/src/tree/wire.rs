@@ -565,9 +565,7 @@ fn decode_funded(
         };
         let enter = a.motion_effect == MotionEffect::Enter;
         if enter && !spec.supports_enter(&reach) {
-            return Err(
-                "unsupported enter animation: expected once-only translation or alpha".into(),
-            );
+            return Err("unsupported enter animation: expected translation or alpha".into());
         }
         if states.any() || !owner_ok {
             return Err("unsupported regular animation owner or interaction overrides".into());

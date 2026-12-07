@@ -200,7 +200,7 @@ fn unqualified_enter_specs_leave_the_run_and_the_detached_tree_alone() {
     check(&frame(&mut t, start), 0, [255, 0, 0]);
     t.motion_endpoints().observe(start);
     for bad in [
-        enter(scalar_spec(31, &[0., 1.], 100., "linear", &[1])),
+        enter(scalar_spec(31, &[0., 1.], 100., "linear", &[2, 0, 0, 0, 0])),
         enter(scalar_spec(33, &[0., 90.], 100., "linear", &[0])),
         field(65537.),
     ] {
@@ -309,4 +309,35 @@ fn alpha_anchors_once_and_a_rebased_display_checks_the_captured_translation_afte
     );
     assert!(blank.rasterize().unwrap().iter().all(|&b| b == 0));
     check(&frame(&mut t, at(124)), 11, [255, 0, 0]);
+}
+
+#[test]
+fn a_repeating_entrance_wraps_at_the_boundary_and_only_a_finite_run_releases() {
+    for (repeat, finite) in [(&[1][..], false), (&[2, 0, 0, 0, 2][..], true)] {
+        let at = Instant::now();
+        let rgb = [255, 0, 0];
+        let wire = card(attrs(
+            7.,
+            rgb,
+            Some(enter(scalar_spec(31, &[0., 100.], 100., "linear", repeat))),
+        ));
+        let mut p = Publisher::new(0);
+        let mut t = Tree::for_session(0);
+        p.apply(&wire, 1.).unwrap().install_at(&mut t, at);
+        let first = at + Duration::from_secs(3);
+        check(&frame(&mut t, first), 0, rgb);
+        t.motion_endpoints().observe(first);
+        for (ms, x) in [
+            (50, 50),
+            (100, 0),
+            (150, 50),
+            (200, if finite { 7 } else { 0 }),
+            (250, if finite { 7 } else { 50 }),
+        ] {
+            let now = first + Duration::from_millis(ms);
+            check(&frame(&mut t, now), x, rgb);
+            t.motion_endpoints().observe(now);
+            assert_eq!(t.motion_active(), !finite || ms < 200);
+        }
+    }
 }

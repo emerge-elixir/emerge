@@ -55,6 +55,7 @@ defmodule EmergeSkia.Compatibility do
             warnings: 0,
             regular_scope: regular_scope(),
             enter?: Native.enter_translations?(),
+            extensions: Native.animation_extensions(),
             exit?: Native.exit_translations?(),
             pixel_change?: Native.pixel_width_change?(),
             label?: Native.content_label_change?(),
@@ -331,6 +332,7 @@ defmodule EmergeSkia.Compatibility do
          %{
            regular_scope: scope,
            enter?: enter?,
+           extensions: extensions,
            exit?: exit?,
            pixel_change?: pixel_change?,
            label?: label?,
@@ -379,7 +381,8 @@ defmodule EmergeSkia.Compatibility do
           spec = Emerge.Engine.AttrValidation.normalize_animation!(:animate_enter, val)
 
           if kind == :el and no_overrides?(attrs) and is_nil(attrs[:animate]) and
-               is_nil(attrs[:animate_change]) and enter_translation?(spec),
+               is_nil(attrs[:animate_change]) and
+               ((extensions &&& 1) != 0 or spec.repeat in [:once, 1]) and enter_translation?(spec),
              do: {kept, mask},
              else: {Map.delete(kept, :animate_enter), mask ||| @bits.animate_enter}
 
@@ -439,7 +442,7 @@ defmodule EmergeSkia.Compatibility do
         is_nil(a[:scroll_position_x]) and is_nil(a[:scroll_position_y]) and
         not match?({:image, _, _}, a[:background]) and not match?({:image, _}, a[:background])
 
-  defp enter_translation?(%{repeat: repeat, keyframes: rows}) when repeat in [:once, 1] do
+  defp enter_translation?(%{keyframes: rows}) do
     Enum.all?(rows, fn row ->
       Enum.all?(row, fn
         {:alpha, _} -> true

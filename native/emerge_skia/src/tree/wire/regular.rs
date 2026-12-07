@@ -182,8 +182,7 @@ impl Spec {
         let allowed = [31, 32, ALPHA]
             .into_iter()
             .fold(0, |mask, tag| mask | (1 << index(tag).unwrap()));
-        self.cycles == Some(1)
-            && self.material.is_none()
+        self.material.is_none()
             && reach.fields != 0
             && reach.fields & !allowed == 0
             && reach.max_offset <= ENTER_OFFSET_LIMIT

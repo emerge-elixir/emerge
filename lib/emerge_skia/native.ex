@@ -138,6 +138,15 @@ defmodule EmergeSkia.Native do
   defp exit_translations_nif, do: :erlang.nif_error(:nif_not_loaded)
 
   @doc false
+  def animation_extensions do
+    animation_extensions_nif()
+  catch
+    :error, :nif_not_loaded -> 0
+  end
+
+  defp animation_extensions_nif, do: :erlang.nif_error(:nif_not_loaded)
+
+  @doc false
   def enter_translations? do
     enter_translations_nif()
   catch

@@ -70,10 +70,10 @@ rotation, interaction overrides and scrollbars off the animated panel and its
 body. This is not a general transition between pixel, content and fill heights.
 
 To slide or fade in a newly mounted `el`, use `Animation.animate_enter/4` with
-once-only keyframes of `Transform.move_x/1`, `move_y/1` or `alpha/1` (alone or
+keyframes of `Transform.move_x/1`, `move_y/1` or `alpha/1` (alone or
 together). Keep each translation within ±65,536 logical pixels. The first
 installed frame shows the start pose. Edits to the same mounted element do not
-replay it; completion restores the latest ordinary attributes, not the last
+replay it. Use `:loop` to repeat indefinitely or a positive count for a finite run. Finite completion restores the latest ordinary attributes, not the last
 keyframe. One-shot rendering uses the ordinary attributes. Keep regular/change
 animation and interaction styles off this owner for its mounted lifetime.
 
