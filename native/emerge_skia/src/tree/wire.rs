@@ -575,7 +575,10 @@ fn decode_funded(
             || layout_angle
             || states.any() && !states.solid_colors(raw, true)?
         {
-            return Err("unsupported change policy: joint dimension change requires a pixel-sized El".into());
+            return Err(
+                "unsupported change policy: joint dimension change requires a pixel-sized El"
+                    .into(),
+            );
         }
         largest_px = [CHANGE_WIDTH_LIMIT; 2];
     } else if a.changes_size() {
@@ -685,6 +688,15 @@ fn decode_funded(
         if reach.has(14) {
             a.shape_at[2] = states.padding_at;
         }
+        if let Some([lo, hi]) = reach.scale_range {
+            if a.scroll.tracked() || a.has_art() {
+                return Err("animated layout scale requires a plain drawable El".into());
+            }
+            a.animation.0 |= AnimationDecl::SCALE;
+            let (l, h) = (lo as f32, hi as f32);
+            a.shape_at[1] = if f64::from(l) > lo { l.next_down() } else { l }.to_bits();
+            a.shape_at[3] = if f64::from(h) < hi { h.next_up() } else { h }.to_bits();
+        }
         if reach.wide_gap {
             a.animation.0 |= AnimationDecl::WIDE_GAP;
         }
@@ -723,6 +735,9 @@ fn decode_funded(
             .fold(largest_px[0].max(reach.largest_offset()), f64::max);
         if !enter && !(live && a.animation.follows()) {
             spec.apply(raw, 0., &mut a);
+            if live && reach.has(78) {
+                a.layout_scale = Some(1.);
+            }
         }
     }
     a.pose_declared = layout_angle || paint_angle || paint_scale;

@@ -143,7 +143,7 @@ impl Layers {
             return HeightOffers::Independent;
         }
         let b = e.attrs[k].sizing;
-        let s = m.admitted.scale;
+        let s = e.layout_scale(k);
         let inner =
             outer.map(|h| (h - (pixels(b.padding[0], s) + pixels(b.padding[2], s))).max(0.));
         if m.shape.passes_cross_height() {
@@ -206,7 +206,7 @@ impl Layers {
         {
             return local.w;
         }
-        let s = m.admitted.scale;
+        let s = e.layout_scale(k);
         let inner_h = (h - (pixels(b.padding[0], s) + pixels(b.padding[2], s))).max(0.);
         if self.context[k]
             .inner_offer
@@ -274,7 +274,7 @@ impl Layers {
             return Some(Constraint::Available(self.single_inner(
                 e,
                 k,
-                pixels(n, e.slots[k].admitted.scale),
+                pixels(n, e.layout_scale(k)),
             )));
         }
         // Only the wrapper's height is requested. Its outside width may
@@ -321,7 +321,7 @@ impl Layers {
                 return None;
             }
             let edge = self.known_height_edge(e, k)?;
-            let scale = e.slots[k].admitted.scale;
+            let scale = e.layout_scale(k);
             let pad = pixels(style.padding[0], scale) + pixels(style.padding[2], scale);
             let gap = pixels(style.spacing[1], scale);
             let sum = e
@@ -354,12 +354,12 @@ impl Layers {
     }
     pub(super) fn single_inner(&self, e: &Elements, k: Key, w: f32) -> f32 {
         let b = e.attrs[k].sizing;
-        let s = e.slots[k].admitted.scale;
+        let s = e.layout_scale(k);
         (w - (pixels(b.padding[1], s) + pixels(b.padding[3], s))).max(0.)
     }
     pub(super) fn single_column(&self, e: &Elements, k: Key) -> Demand {
         let b = e.attrs[k].sizing;
-        let s = e.slots[k].admitted.scale;
+        let s = e.layout_scale(k);
         let pad = pixels(b.padding[1], s) + pixels(b.padding[3], s);
         let one = e
             .children(k)
@@ -536,7 +536,7 @@ impl Layers {
                 heights,
                 inner,
                 offer_children,
-                scale: e.slots[k].admitted.scale,
+                scale: e.layout_scale(k),
                 basis,
             },
         );

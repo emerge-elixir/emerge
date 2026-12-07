@@ -34,7 +34,7 @@ fn natural(e: &Elements, k: Key) -> Demand {
     let (mut w, mut h) = size.unwrap_or((64., 64.));
     if size.is_some() {
         let b = a.sizing;
-        let s = e.slots[k].admitted.scale;
+        let s = e.layout_scale(k);
         let [t, r, d, l] = b.padding.map(|v| scale::pixels(v, s));
         match a.declared_axes {
             [DeclaredAxis::Pixel, DeclaredAxis::Content] => {
@@ -50,7 +50,7 @@ fn natural(e: &Elements, k: Key) -> Demand {
 }
 fn unallotted_height(e: &Elements, k: Key, inner: f32) -> f32 {
     let b = e.attrs[k].sizing;
-    let s = e.slots[k].admitted.scale;
+    let s = e.layout_scale(k);
     let inset = scale::pixels(b.padding[0], s) + scale::pixels(b.padding[2], s);
     b.height.resolve(inner + inset, || s)
 }
@@ -59,7 +59,7 @@ pub(super) fn independent_height(e: &Elements, k: Key) -> f32 {
 }
 fn projected_width(e: &Elements, k: Key, height: f32) -> Option<f32> {
     let (iw, ih) = e.images.source(k).dimensions()?;
-    let s = e.slots[k].admitted.scale;
+    let s = e.layout_scale(k);
     let b = e.attrs[k].sizing;
     Some(projected(
         height - (scale::pixels(b.padding[0], s) + scale::pixels(b.padding[2], s)),
@@ -69,7 +69,7 @@ fn projected_width(e: &Elements, k: Key, height: f32) -> Option<f32> {
 }
 pub(in crate::tree) fn width_at_height(e: &Elements, k: Key, height: f32) -> Option<f32> {
     let b = e.attrs[k].sizing;
-    let s = e.slots[k].admitted.scale;
+    let s = e.layout_scale(k);
     let w = projected_width(e, k, height)?;
     Some(b.width.resolve(
         w + (scale::pixels(b.padding[1], s) + scale::pixels(b.padding[3], s)),

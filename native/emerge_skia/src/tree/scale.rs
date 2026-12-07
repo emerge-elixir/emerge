@@ -41,6 +41,35 @@ impl Attrs {
                 .any(|n| !(0. ..=LABEL_METRIC_LIMIT).contains(&n))
     }
 }
+fn factor(parent: f32, local: f64, nested: bool) -> f32 {
+    if nested {
+        (parent * local as f32).max(f32::EPSILON)
+    } else {
+        pixels(local, parent)
+    }
+}
+impl super::Elements {
+    pub(super) fn layout_scale(&self, k: super::Key) -> f32 {
+        let m = &self.slots[k];
+        if !m.stats.own.samples_scale() || self.attrs.version.is_none() {
+            return m.admitted.scale;
+        }
+        // Only a drawable leaf owns this sample. Its parent is in the ordinary
+        // admitted domain; a live root's neutral admission is the display scale.
+        let parent = m.parent.map(|p| self.slots[p].admitted.scale);
+        factor(
+            parent.unwrap_or(m.admitted.scale),
+            self.attrs[k].layout_scale.unwrap(),
+            parent.is_some(),
+        )
+    }
+    pub(super) fn layout_inputs(&self, k: super::Key) -> Inputs {
+        Inputs {
+            scale: self.layout_scale(k),
+            ..self.slots[k].admitted
+        }
+    }
+}
 impl Inputs {
     pub fn display(scale: f32) -> Self {
         Self {
@@ -71,11 +100,7 @@ impl Inputs {
         let local = a.layout_scale.unwrap_or(1.);
         // Main's flat root path multiplies the wire f64 before narrowing. Its
         // nested path composes f32 factors and floors each edge at EPSILON.
-        let scale = if nested {
-            (self.scale * local as f32).max(f32::EPSILON)
-        } else {
-            pixels(local, self.scale)
-        };
+        let scale = factor(self.scale, local, nested);
         if !scale.is_finite() || scale <= 0. {
             return Err("layout scale exceeds device range".into());
         }
@@ -107,6 +132,16 @@ impl Inputs {
         if (a.font_size.is_some() || shape.uses_glyphs()) && !next.font_size().is_finite() {
             return Err("font size exceeds device range".into());
         }
+        let upper = if a.animation.0 & super::AnimationDecl::SCALE != 0 {
+            let [lo, hi] = [1, 3]
+                .map(|i| factor(self.scale, f64::from(f32::from_bits(a.shape_at[i])), nested));
+            if lo <= 0. || !hi.is_finite() {
+                return Err("animated layout scale exceeds device range".into());
+            }
+            hi.max(scale)
+        } else {
+            scale
+        };
         let b = a.sizing;
         if !std::iter::once(a.largest_length_px)
             .chain(b.padding)
@@ -115,7 +150,7 @@ impl Inputs {
             .chain(a.decor.radius)
             .chain(a.decor.border)
             .chain([a.decor.max_shadow])
-            .all(|v| pixels(v, scale).is_finite())
+            .all(|v| pixels(v, upper).is_finite())
         {
             return Err("scaled length exceeds device range".into());
         }

@@ -75,7 +75,7 @@ impl Swatches {
     }
     pub fn resolve(&self, saved: &mut Option<Ref<Swatch>>, e: &Elements, k: Key) -> Ref<Swatch> {
         if let Some(value) = saved
-            && value.style.scale == e.slots[k].admitted.scale
+            && value.style.scale == e.layout_scale(k)
         {
             return value.clone();
         }

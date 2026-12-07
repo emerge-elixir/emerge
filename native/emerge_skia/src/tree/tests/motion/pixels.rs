@@ -471,3 +471,107 @@ fn a_directly_animated_port_preserves_pixel_offset_until_the_edge_clamps_it() {
         }
     }
 }
+
+#[test]
+fn layout_scale_reads_same_frame_pixel_width_and_turn_before_sibling_allocation() {
+    let at = Instant::now();
+    let field = |u: f64, turn: bool| {
+        let v = vec![px(1, 20. + 20. * u), number(78, 1. + u)];
+        v.into_iter()
+            .chain(turn.then(|| number(79, 90. * u)))
+            .collect::<Vec<_>>()
+    };
+    let doc = |f: Vec<Bytes>, child, host| {
+        upload(&[
+            node(
+                1,
+                1,
+                block(&[px(1, 150.), px(2, 100.), number(78, host)]),
+                &[2, 3],
+            ),
+            node(
+                2,
+                4,
+                block(&[vec![px(2, 10.), color([255, 0, 0]), vec![40, 1]], f].concat()),
+                &[4],
+            ),
+            node(4, child, block(&[]), &[]),
+            node(
+                3,
+                4,
+                block(&[vec![1, 0], vec![2, 0], color([0, 0, 255]), vec![40, 1]]),
+                &[],
+            ),
+        ])
+    };
+    for turn in [false, true] {
+        for (display, host) in [(1., 1.), (2., 0.75)] {
+            let spec = keyframes(
+                &[block(&field(0., turn)), block(&field(1., turn))],
+                100.,
+                "linear",
+                &[0],
+            );
+            let mut t = Tree::for_session(0);
+            let mut p = Publisher::new(0);
+            p.apply(&doc(vec![spec.clone()], 6, host), display)
+                .unwrap()
+                .install_at(&mut t, at);
+            assert!(p.apply(&doc(vec![spec], 5, host), display).is_err());
+            let pins = [0, 25, 50, 75, 100].map(|ms| {
+                let mut d = Tree::default();
+                d.upload_scaled(&doc(field(ms as f64 / 100., turn), 6, host), display)
+                    .unwrap();
+                let w = 240.;
+                let h = 160.;
+                d.refresh(w, h, display).unwrap();
+                t.sample_motion(at + Duration::from_millis(ms));
+                t.refresh(w, h, display).unwrap();
+                assert_eq!(
+                    t.layers.frames[t.elements.ids[&3]],
+                    d.layers.frames[d.elements.ids[&3]]
+                );
+                if !turn && ms == 50 {
+                    assert_eq!(
+                        t.layers.frames[t.elements.ids[&2]].width,
+                        45. * display * host as f32
+                    );
+                }
+                let s = t.seal().unwrap();
+                let want = d.seal().unwrap();
+                for x in (0..240).step_by(2) {
+                    for y in (0..80).step_by(3) {
+                        let f = |s: &paint::Scene| {
+                            s.hits
+                                .target_at(s.viewport, x as f32 + 0.5, y as f32 + 0.5)
+                                .map(|p| (p.1, p.2, p.3))
+                        };
+                        assert_eq!(f(&s), f(&want));
+                    }
+                }
+                (s, want.rasterize().unwrap())
+            });
+            for (s, want) in pins {
+                assert!(s.rasterize().unwrap() == want);
+            }
+        }
+    }
+}
+
+#[test]
+fn an_unshown_scale_endpoint_is_checked_before_admission_or_display_rebase() {
+    let at = Instant::now();
+    let attrs = block(&[
+        px(1, 1e36),
+        px(2, 8.),
+        scalar_spec(78, &[1., 2.], 100., "linear", &[0]),
+    ]);
+    let doc = upload(&[node(1, 4, attrs, &[])]);
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    p.apply(&doc, 1.).unwrap().install_at(&mut t, at);
+    assert!(p.apply(&doc, 200.).is_err());
+    assert!(t.refresh(24., 12., 200.).is_err());
+    t.refresh(24., 12., 1.).unwrap();
+    t.seal().unwrap();
+}

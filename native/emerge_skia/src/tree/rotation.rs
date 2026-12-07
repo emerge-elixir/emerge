@@ -21,6 +21,10 @@ pub(super) struct Dependencies {
     pub constrained_measure: bool,
 }
 impl Dependencies {
+    const SCALE: u8 = 8;
+    pub fn samples_scale(self) -> bool {
+        self.row_widths & Self::SCALE != 0
+    }
     const FILL: u8 = 1;
     const CHANGE_FILL: u8 = 2;
     const DYNAMIC_PEER: u8 = 4;
@@ -157,8 +161,9 @@ impl Subtree {
                     MotionEffect::ChangeWidth | MotionEffect::ShareWidth
                 );
         self.own = Dependencies {
-            row_widths: (u8::from(a.motion_effect == MotionEffect::ShareWidth)
-                * Dependencies::CHANGE_FILL)
+            row_widths: (u8::from(a.animation.0 & AnimationDecl::SCALE != 0) * Dependencies::SCALE)
+                | (u8::from(a.motion_effect == MotionEffect::ShareWidth)
+                    * Dependencies::CHANGE_FILL)
                 | (u8::from(dynamic_peer) * Dependencies::DYNAMIC_PEER)
                 | (u8::from(b.width.weight().is_some()) * Dependencies::FILL),
             projects_offer,

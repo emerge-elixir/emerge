@@ -69,7 +69,7 @@ impl Layers {
     fn document_paragraph(&mut self, e: &Elements, k: Key, origin: [f32; 2], basis: Basis) -> f32 {
         let fit = self.lines(e, k, Some(origin), basis);
         let b = e.attrs[k].sizing;
-        let scale = e.slots[k].admitted.scale;
+        let scale = e.layout_scale(k);
         let content = fit + pixels(b.padding[0], scale) + pixels(b.padding[2], scale);
         // Shared flow grows even a shorter declared paragraph to contain its
         // text and local floats. Incoming floats aren't charged to its height.

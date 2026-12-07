@@ -165,7 +165,7 @@ impl Paragraphs {
         float_size: impl Fn(Key) -> FloatSize,
     ) -> (f32, bool) {
         let size = e.attrs[k].sizing;
-        let scale = e.slots[k].admitted.scale;
+        let scale = e.layout_scale(k);
         let [top, _, _, left] = size.padding.map(|v| scale::pixels(v, scale));
         let [gap, line_gap] = size.spacing.map(|v| scale::pixels(v, scale));
         let origin = document_origin.unwrap_or([0.; 2]);
@@ -284,7 +284,7 @@ fn insets(e: &Elements, owner: Key, source: Key) -> [f32; 4] {
         e.attrs[owner]
             .sizing
             .padding
-            .map(|v| scale::pixels(v, e.slots[owner].admitted.scale))
+            .map(|v| scale::pixels(v, e.layout_scale(owner)))
     }
 }
 #[derive(Clone, Copy)]

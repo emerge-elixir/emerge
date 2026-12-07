@@ -47,7 +47,7 @@ impl Material {
             font: copy(a.font_gradient),
             svg: copy(a.svg_gradient),
             background: a.background,
-            scale: e.slots[k].admitted.scale,
+            scale: e.layout_scale(k),
         }
     }
 }

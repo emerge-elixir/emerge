@@ -20,7 +20,7 @@ impl<'a> Slot<'a> {
             length,
             content,
             minimum: 0.,
-            scale: e.slots[k].admitted.scale,
+            scale: e.layout_scale(k),
             raw: if matches!(length, Length::Formula(_)) {
                 e.raw(k)
             } else {
@@ -75,7 +75,7 @@ impl<'e> Mounted<'e, Children> {
                 self.elements,
                 c,
                 Length::Px(v),
-                scale::pixels(v, self.elements.slots[c].admitted.scale),
+                scale::pixels(v, self.elements.layout_scale(c)),
             );
         }
         Slot::new(
@@ -154,7 +154,7 @@ impl FillShares {
     // Resolve all incoming finite widths together, not against other children's
     // current samples. Only direct children of an admitted Row share this pool.
     pub(in crate::tree) fn prepare_change(e: &mut Elements, k: Key, inner: f32) {
-        let scale = e.slots[k].admitted.scale;
+        let scale = e.layout_scale(k);
         let basis = (e.topology, inner.to_bits(), scale.to_bits());
         let kids = e.children(k);
         if !kids.iter().any(|&c| {
@@ -167,7 +167,7 @@ impl FillShares {
         let slot = |c| {
             let length = e.attrs.authored(c).sizing.width;
             let fixed = if let Length::Px(px) = length {
-                scale::pixels(px, e.slots[c].admitted.scale)
+                scale::pixels(px, e.layout_scale(c))
             } else {
                 0.
             };
@@ -180,9 +180,7 @@ impl FillShares {
             if a.motion_effect == MotionEffect::ShareWidth {
                 let dest = shares.offer(Slot::new(e, c, a.sizing.width, 0.)).unwrap();
                 let b = &e.attrs.version.as_ref().unwrap().get(c).unwrap().block;
-                e.attrs
-                    .motion
-                    .measured_size(c, b, dest, e.slots[c].admitted.scale);
+                e.attrs.motion.measured_size(c, b, dest, e.layout_scale(c));
                 e.attrs.motion.set_allocation(c, basis);
             }
         }
@@ -245,15 +243,12 @@ impl FillShares {
     fn declared_slot(e: &Elements, c: Key) -> Slot<'_> {
         let h = e.attrs[c].sizing.height;
         let basis = if h.declared_height_slot() {
-            h.resolve(0., || e.slots[c].admitted.scale)
+            h.resolve(0., || e.layout_scale(c))
         } else {
             image::independent_height(e, c)
         };
         let basis = if e.attrs[c].rotation.mixes_axes() && h.weight().is_none() {
-            let w = e.attrs[c]
-                .sizing
-                .width
-                .resolve(0., || e.slots[c].admitted.scale);
+            let w = e.attrs[c].sizing.width.resolve(0., || e.layout_scale(c));
             e.attrs[c].rotation.extent(w, basis).1
         } else {
             basis
@@ -275,7 +270,7 @@ impl FillShares {
         {
             return None;
         }
-        let s = e.slots[k].admitted.scale;
+        let s = e.layout_scale(k);
         let charge = scale::pixels(e.attrs[k].main_spacing(linear::Y).charge(), s);
         Self::group(Some(inner), charge, kids, |c| Self::declared_slot(e, c))
     }
@@ -287,7 +282,7 @@ impl FillShares {
     ) -> Option<Self> {
         let gap = scale::pixels(
             e.attrs[k].main_spacing(linear::Y).charge(),
-            e.slots[k].admitted.scale,
+            e.layout_scale(k),
         );
         Self::group(Some(inner), gap, e.children(k), |c| {
             Slot::new(e, c, e.attrs[c].sizing.height, basis(c))

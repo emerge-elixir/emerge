@@ -241,9 +241,9 @@ impl Length {
     // sees the same offer. Without a content leaf the folded clamp suffices.
     fn at_offer(self, e: &Elements, k: Key, basis: f32, offer: f32) -> f32 {
         if self.reads_fill_content() {
-            self.allotted(e.raw(k), basis, e.slots[k].admitted.scale, |_| offer)
+            self.allotted(e.raw(k), basis, e.layout_scale(k), |_| offer)
         } else {
-            self.resolve(offer, || e.slots[k].admitted.scale)
+            self.resolve(offer, || e.layout_scale(k))
         }
     }
     fn allotted(self, raw: &[u8], basis: f32, scale: f32, share: impl Fn(f64) -> f32) -> f32 {
@@ -368,6 +368,7 @@ impl MotionEffect {
 struct AnimationDecl(u32);
 impl AnimationDecl {
     const EXIT: u32 = 1 << 31;
+    const SCALE: u32 = 1 << 27;
     const BORDER: u32 = 1 << 28;
     const WIDE_GAP: u32 = 1 << 29;
     const FOLLOW: u32 = 1 << 30;
@@ -378,11 +379,12 @@ impl AnimationDecl {
         self.offset() != 0
     }
     fn offset(self) -> usize {
-        (self.0 & !(Self::EXIT | Self::FOLLOW | Self::WIDE_GAP | Self::BORDER)) as usize
+        (self.0 & !(Self::EXIT | Self::FOLLOW | Self::WIDE_GAP | Self::BORDER | Self::SCALE))
+            as usize
     }
     fn set_offset(&mut self, offset: usize) {
         const {
-            assert!(wire::MAX_BYTES < AnimationDecl::EXIT as usize);
+            assert!(wire::MAX_BYTES < AnimationDecl::SCALE as usize);
         }
         debug_assert!(offset > 0 && offset <= wire::MAX_BYTES);
         self.0 = (self.0 & Self::EXIT) | offset as u32;

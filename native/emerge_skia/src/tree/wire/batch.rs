@@ -15,6 +15,7 @@ pub(super) struct Definition {
     pub range: Range<usize>,
     pub owners: usize,
     referenced: bool,
+    bare: bool,
     pub local: Option<declaration::LocalKey>,
 }
 
@@ -266,6 +267,7 @@ impl Batch {
             range,
             owners: 0,
             referenced: false,
+            bare: false,
             local: None,
         });
         i
@@ -282,6 +284,7 @@ impl Batch {
         }
         self.entries[i].attrs = Some(index);
         d.referenced = true;
+        d.bare = len == 2;
         Ok(())
     }
     fn definition(

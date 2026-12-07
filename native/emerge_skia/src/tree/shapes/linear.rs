@@ -505,9 +505,7 @@ fn vertical_basis(e: &Elements, c: Key, fit: Size, minimum: bool) -> f32 {
     if a.sizing.height.weight().is_none() && !minimum {
         return fit.h;
     }
-    wrap_minimum(a.height_floor, fit.h, fit.min_h, || {
-        e.slots[c].admitted.scale
-    })
+    wrap_minimum(a.height_floor, fit.h, fit.min_h, || e.layout_scale(c))
 }
 
 /// Membership and allocation are the same whether the caller needs a width
@@ -523,7 +521,7 @@ pub(in crate::tree) struct ColumnGroups<'e> {
 impl<'e> ColumnGroups<'e> {
     pub fn new(e: &'e Elements, k: Key, height: f32) -> Self {
         let b = e.attrs[k].sizing;
-        let scale = e.slots[k].admitted.scale;
+        let scale = e.layout_scale(k);
         Self {
             e,
             groups: Groups(e.children(k)),
@@ -580,7 +578,7 @@ fn packed_widths<const N: usize>(
     widths: impl Fn(Key, Constraint) -> [f32; N],
 ) -> [f32; N] {
     let style = e.attrs[k].sizing;
-    let scale = e.slots[k].admitted.scale;
+    let scale = e.layout_scale(k);
     let [_, r, _, l] = style.padding.map(|v| scale::pixels(v, scale));
     let gx = scale::pixels(style.spacing[X], scale);
     let mut groups = ColumnGroups::new(e, k, height);
@@ -628,7 +626,7 @@ pub(in crate::tree) fn column_height(
     child: impl Fn(Key) -> (Size, Size),
 ) -> Option<f32> {
     let style = e.attrs[k].sizing;
-    let scale = e.slots[k].admitted.scale;
+    let scale = e.layout_scale(k);
     if let Length::Px(px) = style.height {
         return Some(scale::pixels(px, scale));
     }

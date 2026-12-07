@@ -9,7 +9,7 @@ const LAYOUT_TURN: u8 = 79;
 const PAINT_TURN: u8 = 33;
 const ZOOM: u8 = 34;
 const ALPHA: u8 = 35;
-const FIELDS: usize = 27;
+const FIELDS: usize = 28;
 const RADIUS: u8 = 134;
 const BORDER: u8 = 138;
 // Internal scalar channels; these tags are never accepted from the wire.
@@ -19,6 +19,7 @@ fn index(tag: u8) -> Result<usize> {
     match tag {
         31..=35 => Ok((tag - 31) as usize),
         LAYOUT_TURN => Ok(5),
+        78 => Ok(27),
         1 | 2 => Ok(5 + tag as usize),
         13 => Ok(18),
         14 => Ok(22),
@@ -75,6 +76,7 @@ pub(super) struct Reach {
     fields: u32,
     pub max_border: f64,
     pub max_radius: f64,
+    pub scale_range: Option<[f64; 2]>,
     pub max_gap: f64,
     pub wide_gap: bool,
     pub max_padding: f64,
@@ -194,6 +196,14 @@ fn rows(r: &mut Reader, exit: bool) -> Result<Reach> {
                 49 | 50 => {
                     reach.max_gap = reach.max_gap.max(value.abs());
                     reach.wide_gap |= !(0. ..=scale::LABEL_METRIC_LIMIT).contains(&value);
+                }
+                78 => {
+                    if !(1. / 65536. ..=65536.).contains(&value) {
+                        return Err("animated layout scale outside supported range".into());
+                    }
+                    let range = reach.scale_range.get_or_insert([value, value]);
+                    range[0] = range[0].min(value);
+                    range[1] = range[1].max(value);
                 }
                 ZOOM if !(value as f32).is_finite() => {
                     return Err("paint scale exceeds device range".into());
@@ -508,6 +518,10 @@ impl Spec {
                     *gap = Some(value);
                 }
                 PAINT_TURN => a.pose.degrees = (value % 360.) as f32,
+                78 => {
+                    changed |= a.layout_scale != Some(value);
+                    a.layout_scale = Some(value);
+                }
                 LAYOUT_TURN => (a.pose.degrees, a.rotation) = Rotation::degrees(value),
                 ZOOM => a.pose.zoom = value as f32,
                 ALPHA => a.opacity = decoration::opacity(value),

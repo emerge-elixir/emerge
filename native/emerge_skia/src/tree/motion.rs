@@ -429,7 +429,9 @@ impl Motion {
                 Some(Default::default()),
             )
         } else {
-            if source.attrs.animation.follows() {
+            if source.attrs.animation.follows()
+                || source.attrs.animation.0 & AnimationDecl::SCALE != 0
+            {
                 spec.apply(&source.raw, 0., &mut pose);
             }
             (Property::Regular(spec), None)

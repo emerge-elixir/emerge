@@ -424,6 +424,7 @@ defmodule EmergeSkia.Compatibility do
           spec = Emerge.Engine.AttrValidation.normalize_animation!(val)
 
           if regular?(kind, attrs, spec, scope) or
+               scaled_regular?(element, spec, extensions, host) or
                extended_regular?(kind, attrs, spec, extensions),
              do: {kept, mask},
              else: {Map.delete(kept, :animate), mask ||| @bits.animate}
@@ -533,6 +534,46 @@ defmodule EmergeSkia.Compatibility do
       false
     end
   end
+
+  defp scaled_regular?(
+         %{type: :el, nearby: [], children: children, attrs: attrs},
+         %{keyframes: [first | _] = rows} = spec,
+         extensions,
+         host
+       ) do
+    Map.has_key?(first, :layout_scale) and (extensions &&& 4096) != 0 and
+      host not in [:text_column, :paragraph] and
+      not Map.has_key?(first, :scale) and is_nil(attrs[:scale]) and
+      not Enum.any?(
+        [:background, :border_color, :font_color],
+        &match?({:color_gradient, _, _}, first[&1])
+      ) and
+      not match?({:image, _, _}, attrs[:background]) and
+      not match?({:image, _}, attrs[:background]) and
+      not Enum.any?(
+        [
+          :scrollbar_x,
+          :scrollbar_y,
+          :scroll_x,
+          :scroll_y,
+          :scroll_position_x,
+          :scroll_position_y
+        ],
+        &attrs[&1]
+      ) and
+      Enum.all?(children, fn c ->
+        c.type == :none and c.nearby == [] and Map.drop(c.attrs, [:__attrs_hash]) == %{}
+      end) and
+      Enum.all?(rows, &(&1.layout_scale >= 1 / 65536 and &1.layout_scale <= 65536)) and
+      extended_regular?(
+        :el,
+        attrs,
+        %{spec | keyframes: Enum.map(rows, &Map.delete(&1, :layout_scale))},
+        extensions
+      )
+  end
+
+  defp scaled_regular?(_, _, _, _), do: false
 
   # Size and transform tracks may compose color-only interaction styles.
   defp extended_regular?(kind, attrs, %{keyframes: [first | _]} = spec, extensions) do

@@ -175,6 +175,26 @@ impl Batch {
     fn check_content_site(&self, e: &Elements, id: u64) -> Result<()> {
         self.check_exit_site(e, id)?;
         let (_, owner) = self.declaration(e, id);
+        if owner.animation.0 & AnimationDecl::SCALE != 0 {
+            let stats = self
+                .get(id)
+                .map_or_else(|| e.slots[e.ids[&id]].stats, |s| s.stats);
+            if stats.mounts != 0
+                || self.inline_text(e, id)
+                || !self.layout_children(e, id).all(|c| {
+                    self.declaration(e, c).0 == Shape::Empty
+                        && self.get(c).and_then(|s| s.attrs).map_or_else(
+                            || e.raw(e.ids[&c]).len() == 2,
+                            |i| self.definitions[i].bare,
+                        )
+                })
+            {
+                return Err(
+                    "animated layout scale requires a drawable El without visual descendants"
+                        .into(),
+                );
+            }
+        }
         match owner.motion_effect {
             MotionEffect::ShareWidth => {
                 if !self

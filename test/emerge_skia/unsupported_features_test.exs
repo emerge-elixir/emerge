@@ -436,6 +436,34 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     end
   end
 
+  test "regular layout scale charges the row on the installed frame under both policies" do
+    tree =
+      row([width(px(60)), height(px(24))], [
+        el(
+          [
+            width(px(10)),
+            height(px(8)),
+            Background.color(:red),
+            Animation.animate([[scale(1)], [scale(2)]], 250, :linear)
+          ],
+          none()
+        ),
+        el([width(fill()), height(fill()), Background.color(:blue)], none())
+      ])
+
+    for policy <- [:reject, :warn_and_skip] do
+      r = start(config(policy))
+      {_, assigned} = EmergeSkia.upload_tree(r, tree)
+      assert Map.has_key?(hd(assigned.children).attrs, :animate)
+      assert binary_part(Headless.pixels(), 15 * 4, 4) == <<0, 0, 255, 255>>
+
+      Headless.pixels_matching(
+        &(binary_part(&1, 19 * 4, 4) == <<255, 0, 0, 255>> and
+            binary_part(&1, 20 * 4, 4) == <<0, 0, 255, 255>>)
+      )
+    end
+  end
+
   test "a paired literal change is kept whole and interpolates both dimensions" do
     tree = fn n ->
       el(

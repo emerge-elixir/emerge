@@ -798,7 +798,7 @@ impl Layers {
                     .attrs[k]
                     .sizing
                     .width
-                    .resolve(measured.min(w), || e.slots[k].admitted.scale),
+                    .resolve(measured.min(w), || e.layout_scale(k)),
             }
         } else if self.reads_width_offer(e, k) {
             edge.resolve(e, k, e.attrs[k].sizing.width, measured)
@@ -888,7 +888,7 @@ impl Layers {
             self.viewport = vp;
             return;
         };
-        if self.context.get(root).map(|c| c.inputs) != Some(e.slots[root].admitted) {
+        if self.context.get(root).map(|c| c.inputs) != Some(e.layout_inputs(root)) {
             self.enqueue(Context, root, e);
         }
         // Supply the incoming edge, even on promotion at unchanged viewport
@@ -1065,7 +1065,7 @@ impl Layers {
             return Some(document::BLOCK_HEIGHT);
         }
         if let Some(px) = e.slots[p].shape.cross_height_px(style) {
-            let s = e.slots[p].admitted.scale;
+            let s = e.layout_scale(p);
             Some(Constraint::Available(
                 (pixels(px, s) - (pixels(style.padding[0], s) + pixels(style.padding[2], s)))
                     .max(0.),
@@ -1082,7 +1082,7 @@ impl Layers {
     fn independent_inner(&self, e: &Elements, k: Key) -> Option<f32> {
         let m = &e.slots[k];
         let b = e.attrs[k].sizing;
-        let s = m.admitted.scale;
+        let s = e.layout_scale(k);
         let outer = match b.height {
             Length::Px(px) => pixels(px, s),
             h if m.stats.own.height_reader && h.weight().is_some() => {
@@ -1118,7 +1118,7 @@ impl Layers {
                 self.invalidate_early_heights(e, k);
             }
         }
-        let admitted = e.slots[k].admitted;
+        let admitted = e.layout_inputs(k);
         let ctx = if self.text.strikes.styled() {
             e.slots[k]
                 .parent
