@@ -447,19 +447,16 @@ impl Motion {
             self.remove(k);
         }
         let mut pose = source.attrs.clone();
-        let (property, first) = if mounted_enter {
+        let property = if mounted_enter {
             spec.apply(&source.raw, 0., &mut pose);
-            (
-                Property::Enter(spec, source.clone()),
-                Some(Default::default()),
-            )
+            Property::Enter(spec, source.clone())
         } else {
             if source.attrs.animation.follows()
                 || source.attrs.animation.0 & AnimationDecl::SCALE != 0
             {
                 spec.apply(&source.raw, 0., &mut pose);
             }
-            (Property::Regular(spec), None)
+            Property::Regular(spec)
         };
         self.insert(
             k,
@@ -471,7 +468,9 @@ impl Motion {
                 start: at,
                 #[cfg(test)]
                 duration: Duration::ZERO,
-                first,
+                // Predicted pulses can run before display installation. Keep the
+                // initial pose until this particular run has appeared on screen.
+                first: Some(Default::default()),
                 end: Some(Default::default()),
                 current: Sample::Value(0.),
                 terminal: false,

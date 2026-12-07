@@ -2788,11 +2788,9 @@ fn a_warm_composed_transform_pulse_through_seal_needs_no_heap() {
                 t.refresh(150., 80., 1.).unwrap();
                 (t.seal().unwrap(), t.motion_endpoints())
             };
-            if kind == "enter" {
-                t.refresh(150., 80., 1.).unwrap();
-                drop(t.seal().unwrap());
-                t.motion_endpoints().observe(start);
-            }
+            t.refresh(150., 80., 1.).unwrap();
+            drop(t.seal().unwrap());
+            t.motion_endpoints().observe(start);
             let (first, _) = pulse(&mut t, 10);
             drop(pulse(&mut t, 20));
             for ms in [30, 40, 50, 60] {

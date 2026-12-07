@@ -243,6 +243,7 @@ fn privatizing_a_running_visual_preserves_its_sample_without_running_its_old_clo
         .unwrap()
         .install_at(&mut t, at);
     let frame = scene(80., 10.);
+    present_initial(&mut t, at, 80., 10., 1.);
     t.sample_motion(at + Duration::from_millis(58));
     let before = frame(&mut t);
     let k = t.elements.ids[&2];

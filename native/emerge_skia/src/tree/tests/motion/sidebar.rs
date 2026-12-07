@@ -747,6 +747,7 @@ fn regular_pixel_and_weighted_row_keys_interpolate_allocations_not_weights() {
             .install_at(&mut t, at);
         let pin = frame(&mut t, ms(0));
         verify(&pin, start);
+        t.motion_endpoints().observe(at);
         verify(&frame(&mut t, ms(50)), mid);
         p.apply(&set(2, 4, attrs), 1.)
             .unwrap()

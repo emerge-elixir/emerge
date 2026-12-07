@@ -147,6 +147,7 @@ fn pixel_fields_interleave_with_transform_fields_and_keep_the_clock_on_reorder()
     p.apply(&doc(animated(false)), 2.)
         .unwrap()
         .install_at(&mut t, start);
+    present_initial(&mut t, start, 220., 120., 2.);
     for ms in [0, 25, 50, 100] {
         if ms == 50 {
             p.apply(&set(2, 4, animated(true)), 2.)
@@ -212,6 +213,7 @@ fn a_growing_child_reflows_a_wrapped_row_and_an_overflowing_axis_keeps_its_insta
         .apply(&doc(pixel_spec(1, &[30., 70., 30.])), 1.)
         .unwrap()
         .install_at(&mut t, start);
+    present_initial(&mut t, start, 100., 30., 1.);
     let mut pins = Vec::new();
     for (ms, width, range) in [
         (0, 30., 0.),
@@ -252,6 +254,7 @@ fn malformed_or_unfunded_pixel_rows_never_replace_the_accepted_run() {
     p.apply(&strip(1, good.clone()), 4.)
         .unwrap()
         .install_at(&mut t, start);
+    present_initial(&mut t, start, 800., 240., 4.);
     let mut d = Tree::default();
     d.upload_scaled(&strip(1, good), 4.).unwrap();
     d.refresh(800., 240., 4.).unwrap();
@@ -359,6 +362,7 @@ fn row_padding_and_gaps_reflow_like_plain_edits_including_border_insets() {
         &[0],
     )]);
     p.apply(&wire, 1.).unwrap().install_at(&mut t, now);
+    present_initial(&mut t, now, 180., 40., 1.);
     for ms in [0, 30, 60, 90, 120] {
         t.sample_motion(now + Duration::from_millis(ms));
         t.refresh(180., 40., 1.).unwrap();
@@ -428,6 +432,7 @@ fn a_directly_animated_port_preserves_pixel_offset_until_the_edge_clamps_it() {
             p.apply(&wire, scale).unwrap().install_at(&mut t, at);
             t.refresh(w as f32, h as f32, scale).unwrap();
             t.seal().unwrap();
+            t.motion_endpoints().observe(at);
             let i = usize::from(axis - 1);
             let mut pos = [0.; 2];
             pos[i] = 15. / 40.;
@@ -515,6 +520,7 @@ fn layout_scale_reads_same_frame_pixel_width_and_turn_before_sibling_allocation(
             p.apply(&doc(vec![spec.clone()], 6, host), display)
                 .unwrap()
                 .install_at(&mut t, at);
+            present_initial(&mut t, at, 240., 160., display);
             assert!(p.apply(&doc(vec![spec], 5, host), display).is_err());
             let pins = [0, 25, 50, 75, 100].map(|ms| {
                 let mut d = Tree::default();

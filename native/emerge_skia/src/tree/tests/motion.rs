@@ -10,6 +10,12 @@ mod pixels;
 mod reveal;
 pub(super) mod sidebar;
 mod transforms;
+// Display progress is explicit in the fixed-clock tests, just as on the backend.
+fn present_initial(t: &mut Tree, at: Instant, w: f32, h: f32, scale: f32) {
+    t.refresh(w, h, scale).unwrap();
+    let _scene = t.seal().unwrap();
+    t.motion_endpoints().observe(at);
+}
 fn tree(start: Instant, extra: &[Bytes]) -> Tree {
     let mut t = Tree::for_session(0);
     let a = block(
@@ -45,6 +51,7 @@ fn absolute_samples_move_pixels_and_hits_together_without_an_authored_revision()
         .unwrap()
         .clone();
     let installed = t.seal().unwrap();
+    t.motion_endpoints().observe(start);
     for ms in [16, 16, 48] {
         t.sample_motion(start + Duration::from_millis(ms));
         t.refresh(96., 12., 1.).unwrap();
@@ -253,6 +260,9 @@ fn rotating_child_matches_direct_edit_in_pixels_peer_slot_and_local_hits() {
                     assert_eq!(hit(&a, x as f32, y as f32), hit(&b, x as f32, y as f32));
                 }
             }
+            if ms == 0 {
+                t.motion_endpoints().observe(at);
+            }
             if ms == 100 {
                 assert!(t.motion_active());
                 t.motion_endpoints().observe(at);
@@ -277,6 +287,7 @@ fn regular_turn_frames_follow_segment_curves_cycles_and_terminal_phase() {
             .unwrap()
             .install_at(&mut t, start);
         let k = t.elements.ids[&2];
+        present_initial(&mut t, start, 300., 300., 1.);
         for &(ms, angle, active) in samples {
             let at = start + Duration::from_millis(ms);
             t.sample_motion(at);
@@ -334,6 +345,7 @@ fn refused_turn_edits_leave_the_accepted_run_and_one_shot_pose_alone() {
     let mut t = Tree::for_session(0);
     let mut p = Publisher::new(0);
     p.apply(&wire, 1.).unwrap().install_at(&mut t, start);
+    present_initial(&mut t, start, 300., 300., 1.);
     let mut detached = Tree::default();
     detached.upload(&wire).unwrap();
     let accepted = detached.encode();
@@ -413,6 +425,9 @@ fn five_rotation_scenes_keep_their_own_hit_geometry_through_blocked_completion_a
             t.layout(300., 300., 1.).unwrap();
             assert!(t.collect_if_available());
             let scene = t.seal().unwrap();
+            if ms == 0 {
+                t.motion_endpoints().observe(start);
+            }
             let pixels = scene.rasterize().unwrap();
             let local = hit(&scene);
             (scene, pixels, local, t.motion_endpoints())
@@ -436,6 +451,7 @@ fn five_rotation_scenes_keep_their_own_hit_geometry_through_blocked_completion_a
     let removed = order(1, 1, &[]);
     p.apply(&removed, 1.).unwrap().install_at(&mut t, end);
     p.apply(&at(wire, 1), 1.).unwrap().install_at(&mut t, end);
+    present_initial(&mut t, end, 300., 300., 1.);
     receipt.observe(end);
     assert!(t.motion_active());
     t.sample_motion(end + Duration::from_millis(50));
@@ -468,6 +484,7 @@ fn sharing_a_turn_definition_does_not_share_the_mount_clock_on_workspace_growth(
     p.apply(&wire(0, &[2]), 1.)
         .unwrap()
         .install_at(&mut t, start);
+    present_initial(&mut t, start, 300., 300., 1.);
     t.sample_motion(at(25));
     t.refresh(300., 300., 1.).unwrap();
     p.apply(&wire(1, &[2, 3]), 1.)
@@ -488,4 +505,45 @@ fn sharing_a_turn_definition_does_not_share_the_mount_clock_on_workspace_growth(
         t.motion_endpoints().observe(at(ms));
         assert_eq!(t.motion_active(), ms < 150);
     }
+}
+
+#[test]
+fn a_regular_replacement_waits_for_its_own_displayed_zero_not_a_retired_ready_pose() {
+    let at = Instant::now();
+    let ms = |n| at + Duration::from_millis(n);
+    let spec = |to| scalar_spec(31, &[0., to], 100., "linear", &[0]);
+    let mut t = Tree::for_session(0);
+    let mut p = Publisher::new(0);
+    p.apply(&rotation_row(spec(40.)), 1.)
+        .unwrap()
+        .install_at(&mut t, at);
+    let frame = |t: &mut Tree, time, offset: usize| {
+        t.sample_motion(ms(time));
+        t.refresh(300., 300., 1.).unwrap();
+        let s = t.seal().unwrap();
+        let x = offset + 1;
+        assert_eq!(&s.rasterize().unwrap()[4 * x..4 * x + 4], &[255, 0, 0, 255]);
+        assert_eq!(
+            s.hits
+                .target_at(s.viewport, x as f32, 2.)
+                .map(|(_, i, u, v)| (i, u, v)),
+            Some((2, 1., 2.))
+        );
+        s
+    };
+    let pin = frame(&mut t, 1000, 0);
+    let stale = t.motion_endpoints();
+    p.apply(&set(2, 4, rotor(spec(80.))), 1.)
+        .unwrap()
+        .install_at(&mut t, ms(1001));
+    stale.observe(ms(1001));
+    frame(&mut t, 2000, 0);
+    t.motion_endpoints().observe(ms(2000));
+    frame(&mut t, 2050, 40);
+    let done = frame(&mut t, 2150, 80);
+    drop(t.motion_endpoints());
+    assert!(t.motion_active());
+    assert_ne!(pin.rasterize().unwrap(), done.rasterize().unwrap());
+    t.motion_endpoints().observe(ms(2200));
+    assert!(!t.motion_active());
 }

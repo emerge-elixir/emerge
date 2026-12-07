@@ -54,6 +54,7 @@ fn a_shadow_loop_matches_ordinary_edits_without_layout_or_moving_the_hit() {
             .apply(&doc(spec(&[field(0.), field(1.)], 100., &[1])), 1.)
             .unwrap()
             .install_at(&mut t, start);
+        present_initial(&mut t, start, 800., 600., 1.);
         let pins = [0, 25, 50, 75, 100].map(|ms| {
             let s = frame(&mut t, at(ms), 800., 600.);
             if ms > 0 {
@@ -174,6 +175,7 @@ fn dense_nearby_tint_is_periodic_after_days_and_never_reappears_after_removal() 
     let mut p = Publisher::new(0);
     let mut t = Tree::for_session(0);
     p.apply(&wire, 1.).unwrap().install_at(&mut t, start);
+    present_initial(&mut t, start, 64., 64., 1.);
     let mut l = image_loader(true, 0);
     while let Some((ticket, request)) = t.next_image() {
         assert!(l.fulfill(request, |s| t.complete_image(&ticket, s)));
@@ -201,6 +203,7 @@ fn dense_nearby_tint_is_periodic_after_days_and_never_reappears_after_removal() 
         .apply(&upload(&[root(&[5]), marker]), 1.)
         .unwrap()
         .install_at(&mut clean, at(end));
+    present_initial(&mut clean, at(end), 64., 64., 1.);
     for ms in (0..2 * PERIOD).step_by(300) {
         assert!(pixels(&mut t, end + ms) == pixels(&mut clean, end + ms));
     }
@@ -227,6 +230,7 @@ fn scrolling_a_shadow_loop_keeps_the_scroll_and_shadow_on_the_same_frame() {
         .apply(&doc(spec(&[field(0.), field(1.)], 100., &[1])), 1.)
         .unwrap()
         .install_at(&mut t, now);
+    present_initial(&mut t, now, 800., 600., 1.);
     let mut d = Tree::for_session(0);
     Publisher::new(0)
         .apply(&doc(field(0.25)), 1.)
@@ -269,6 +273,7 @@ fn malformed_material_rows_cannot_replace_the_accepted_scene_or_clock() {
     p.apply(&doc(ok.clone()), 4.)
         .unwrap()
         .install_at(&mut t, now);
+    present_initial(&mut t, now, 128., 128., 1.);
     let mut d = Tree::default();
     d.upload_scaled(&doc(ok), 4.).unwrap();
     let saved = d.encode();
@@ -338,6 +343,7 @@ fn a_text_shadow_patch_during_a_shadow_pulse_matches_both_ordinary_edits() {
         )
         .unwrap()
         .install_at(&mut t, start);
+        present_initial(&mut t, start, 800., 600., 1.);
         let initial = frame(&mut t, start, 800., 600.);
         let id = t.elements.ids[&2];
         let r = t.layers.frames[id];
@@ -392,6 +398,7 @@ fn halfway_tint_matches_an_ordinary_edit_of_every_stop_and_angle() {
     p.apply(&doc(spec(&fields, 100., &[0])), 1.)
         .unwrap()
         .install_at(&mut t, start);
+    present_initial(&mut t, start, 80., 40., 1.);
     let bad = doc(spec(
         &[fields[0].clone(), gradient(&stops[1][..2], 0.)],
         100.,
@@ -443,6 +450,7 @@ fn regular_solid_background_and_inherited_text_ink_match_ordinary_edits() {
         .apply(&scene(vec![keyframes(&rows, 100., "linear", &[0])]), 1.)
         .unwrap()
         .install_at(&mut t, at);
+    present_initial(&mut t, at, 90., 30., 1.);
     let first = frame(&mut t, at, 90., 30.);
     let mid = frame(&mut t, at + Duration::from_millis(50), 90., 30.);
     let mut d = Tree::default();
@@ -492,6 +500,7 @@ fn signed_text_gaps_reflow_and_repaint_at_the_owning_scale() {
                 .apply(&doc(std::slice::from_ref(&spec)), scale)
                 .unwrap()
                 .install_at(&mut t, at);
+            present_initial(&mut t, at, 160. * scale, 24. * scale, scale);
             let mut prev = 0.;
             let pins = [0, 25, 50, 75, 100].map(|ms| {
                 let mut d = Tree::default();
@@ -576,6 +585,7 @@ fn border_samples_keep_each_corner_side_and_child_inset_on_the_same_frame() {
                 .apply(&plain(&[spec]), 1.)
                 .unwrap()
                 .install_at(&mut t, at);
+            present_initial(&mut t, at, 56., 42., 1.);
             let pins = [0, 25, 50, 75, 100].map(|ms| {
                 let s = frame(&mut t, at + Duration::from_millis(ms), 56., 42.);
                 let mut d = Tree::default();
@@ -641,6 +651,7 @@ fn background_border_and_inherited_font_gradients_match_each_plain_three_stop_fr
             .apply(&doc(spec(&[field(0.), field(1.)], 100., &[0])), 1.)
             .unwrap()
             .install_at(&mut t, at);
+        present_initial(&mut t, at, 120., 32., 1.);
         let pins = [0, 25, 50, 75, 100].map(|ms| {
             let s = frame(&mut t, at + Duration::from_millis(ms), 120., 32.);
             let mut d = Tree::default();
@@ -696,6 +707,7 @@ fn interaction_owns_only_selected_ink_and_reveals_the_current_regular_phase() {
         .apply(&animated, 1.)
         .unwrap()
         .install_at(&mut t, at);
+    present_initial(&mut t, at, 84., 30., 1.);
     let first = frame(&mut t, at, 84., 30.);
     let id = first.hits.target_at(first.viewport, 5., 5.).unwrap().0;
     let styles = styles::Inbox::default();

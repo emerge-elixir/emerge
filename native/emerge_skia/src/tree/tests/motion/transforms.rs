@@ -205,6 +205,7 @@ fn loop_move_and_finite_alpha_follow_reference_phase_without_affecting_the_next_
         )
         .unwrap()
         .install_at(&mut t, start);
+    present_initial(&mut t, start, 50., 10., 1.);
     t.sample_motion(start + Duration::from_millis(100));
     t.refresh(50., 10., 1.).unwrap();
     let data = t.seal().unwrap().rasterize().unwrap();
@@ -293,6 +294,7 @@ fn a_paint_track_on_a_fill_content_owner_uses_the_current_layout_offer_and_scale
         .apply(&declaration(&[spec]), 1.)
         .unwrap()
         .install_at(&mut t, start);
+    present_initial(&mut t, start, 80., 100., 1.);
     for (ms, width, scale, dy) in [
         (0, 80., 1., 0.),
         (25, 80., 1., 5.),
@@ -346,6 +348,7 @@ fn a_child_starting_outside_the_scroll_clip_moves_into_its_pixels_and_hit_window
         .apply_at(&bytes, 1., Some(50.))
         .unwrap()
         .install_at(&mut t, start);
+    present_initial(&mut t, start, 100., 50., 1.);
     for (ms, visible) in [(0, false), (100, true), (200, false)] {
         t.sample_motion(start + Duration::from_millis(ms));
         t.refresh(100., 50., 1.).unwrap();
@@ -455,6 +458,7 @@ fn a_rounded_alpha_plateau_does_not_dirty_layout_or_acknowledge_the_end_early() 
         .install_at(&mut t, start);
     t.refresh(160., 90., 1.).unwrap();
     let first = t.seal().unwrap();
+    t.motion_endpoints().observe(start);
     for ms in [50, 100] {
         assert!(!t.sample_motion(at(ms)));
         t.refresh(160., 90., 1.).unwrap();
@@ -498,6 +502,7 @@ fn a_stationary_point_beyond_the_host_stays_highlighted_until_the_target_wraps()
     let mut t = Tree::for_session(0);
     let at = Instant::now();
     p.apply(&wire, 1.).unwrap().install_at(&mut t, at);
+    present_initial(&mut t, at, 180., 82., 1.);
     let styles = styles::Inbox::default();
     let mut entered = None;
     for ms in (0..=1400).step_by(25) {

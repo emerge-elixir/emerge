@@ -554,6 +554,7 @@ fn a_cut_stops_regular_paint_and_fades_its_displayed_ink_and_translation_in_plac
         p.apply(&strip(shared, bar(&[spec.clone(), fade()])), 1.)
             .unwrap()
             .install_at(&mut t, at);
+        present_initial(&mut t, at, 80., 10., 1.);
         t.sample_motion(ms(50));
         let shown = draw(&mut t);
         let front = shown.rasterize().unwrap();
