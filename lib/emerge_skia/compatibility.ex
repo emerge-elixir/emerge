@@ -489,7 +489,9 @@ defmodule EmergeSkia.Compatibility do
        when host in [:row, :column, :el] do
     exit_box?(a) and abs(a[:move_x] || 0) <= 65_536 and abs(a[:move_y] || 0) <= 65_536 and
       (is_nil(a[:animate]) or ((extensions &&& 8192) != 0 and successor?(a.animate, extensions))) and
-      is_nil(a[:animate_change]) and
+      (is_nil(a[:animate_change]) or
+         ((extensions &&& 32768) != 0 and
+            Enum.all?(Map.keys(a.animate_change), &(&1 in [:move_x, :move_y, :alpha])))) and
       Enum.all?(kids, fn c ->
         c.type in [:text, :none] and c.nearby == [] and exit_box?(c.attrs) and
           is_nil(c.attrs[:animate_enter]) and is_nil(c.attrs[:animate]) and

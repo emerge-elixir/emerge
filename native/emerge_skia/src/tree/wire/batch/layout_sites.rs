@@ -157,6 +157,10 @@ impl Batch {
                     Shape::El | Shape::Row | Shape::Column
                 )
             });
+        use motion::fields::Field;
+        let captured = Field::X.bit() | Field::Y.bit() | Field::Alpha.bit();
+        let paint_change =
+            matches!(a.motion_effect, MotionEffect::ChangeGroup(mask) if mask & !captured == 0);
         if !host
             || stats.mounts != 0
             || !plain(a)
@@ -164,6 +168,7 @@ impl Batch {
             || a.animation.sampled()
                 && a.motion_effect != MotionEffect::Enter
                 && !a.animation.follows()
+                && !paint_change
             || a.offset.iter().any(|x| x.abs() > ENTER_OFFSET_LIMIT)
             || !self.layout_children(e, id).all(|c| {
                 let (kind, a) = self.declaration(e, c);

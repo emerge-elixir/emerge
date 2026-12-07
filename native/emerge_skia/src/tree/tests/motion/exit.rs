@@ -581,3 +581,54 @@ fn a_cut_stops_regular_paint_and_fades_its_displayed_ink_and_translation_in_plac
         );
     }
 }
+
+#[test]
+fn a_cut_replaces_a_paint_change_with_an_exit_from_its_installed_sample() {
+    let at = Instant::now();
+    let ms = |n| at + Duration::from_millis(n);
+    let card = |x| {
+        bar(&[
+            fade(),
+            number(31, x),
+            super::sidebar::policy("move_x", 100., "linear"),
+        ])
+    };
+    let draw = |t: &mut Tree, time| {
+        t.sample_motion(ms(time));
+        t.refresh(80., 10., 1.).unwrap();
+        t.seal().unwrap()
+    };
+    for shared in [false, true] {
+        let mut p = Publisher::new(0);
+        let mut t = Tree::for_session(0);
+        p.apply(&strip(shared, card(0.)), 1.)
+            .unwrap()
+            .install_at(&mut t, at);
+        draw(&mut t, 0).size_frame.observe(at);
+        p.apply(&set_bar(shared, card(12.)), 1.)
+            .unwrap()
+            .install_at(&mut t, ms(1));
+        draw(&mut t, 1).size_frame.observe(ms(1));
+        let shown = draw(&mut t, 51);
+        let k = shown.hits.target_at(shown.viewport, 7., 1.).unwrap().0;
+        let lost = draw(&mut t, 101);
+        assert_ne!(shown.rasterize().unwrap(), lost.rasterize().unwrap());
+        p.apply_with_frame(&patch(2, 0, &[]), 1., None, shown.exit_frame.clone())
+            .unwrap()
+            .install_at(&mut t, ms(102));
+        let start = draw(&mut t, 102);
+        assert!(!start.hits.has_target(k));
+        assert_eq!(shown.rasterize().unwrap(), start.rasterize().unwrap());
+        t.motion_endpoints().observe(ms(102));
+        let half = draw(&mut t, 192);
+        let ink = half.rasterize().unwrap();
+        assert_eq!(&ink[5 * 4..7 * 4], [0, 0, 0, 0, 128, 0, 0, 128]);
+        assert_eq!(
+            half.hits
+                .target_at(half.viewport, 21., 2.)
+                .map(|(_, i, x, y)| (i, x, y)),
+            Some((3, 1., 2.))
+        );
+        assert!(shown.hits.has_target(k));
+    }
+}

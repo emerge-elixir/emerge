@@ -73,6 +73,35 @@ defmodule EmergeSkia.LiveExitTest do
   end
 
   for policy <- [:reject, :warn_and_skip] do
+    test "#{policy} fades an interrupted change from the displayed offset" do
+      exit = Animation.animate_exit([[Transform.alpha(1)], [Transform.alpha(0)]], 350, :linear)
+
+      card = fn x ->
+        strip(true, [Animation.change([Transform.move_x(x)], 900, :linear), exit])
+      end
+
+      {pid, _} =
+        Headless.mount({80, 16}, fn -> card.(0) end, [], unsupported_features: unquote(policy))
+
+      assert ink(Headless.pixels(), 0) == <<255, 0, 0, 255>>
+      send(pid, {:scene, fn -> card.(20) end})
+
+      Headless.pixels_matching(fn p ->
+        ink(p, 0) == <<0, 0, 0, 0>> and ink(p, 10) == <<255, 0, 0, 255>>
+      end)
+
+      send(pid, {:scene, fn -> strip(false, []) end})
+
+      Headless.pixels_matching(fn p ->
+        case ink(p, 18) do
+          <<r, 0, 0, r>> -> r in 20..220 and ink(p, 0) == <<0, 0, 0, 0>>
+          _ -> false
+        end
+      end)
+
+      Headless.pixels_matching(&(ink(&1, 1) == <<0, 0, 255, 255>>))
+    end
+
     test "#{policy} keeps a fading removal in layout without its press route" do
       exit =
         Animation.animate_exit(
