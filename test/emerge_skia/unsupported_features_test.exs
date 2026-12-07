@@ -239,6 +239,48 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
            end) =~ "skipping unsupported"
   end
 
+  test "a fill-sized regular pool cannot inherit an offer through a split, Nearby or dependent wrapper" do
+    strict = start(config(:reject))
+    permissive = start(config(:warn_and_skip))
+    run = Animation.animate([[width(px(5))], [width(fill())]], 300, :linear)
+    child = el([width(px(9)), height(fill()), Event.on_click(:click), run], none())
+
+    pool =
+      row([width(fill()), height(px(10))], [child, el([width(fill()), height(fill())], none())])
+
+    parent_run = Animation.animate([[Transform.move_x(1)], [Transform.move_x(4)]], 300, :linear)
+
+    for {tree, slot} <- [
+          {row([width(px(60))], [pool]), :child},
+          {el([width(content())], pool), :child},
+          {el([width(fill()), rotate(10)], pool), :child},
+          {el([width(fill()), scale(2)], pool), :child},
+          {el([width(fill()), scrollbar_x()], pool), :child},
+          {el([width(fill()), parent_run], pool), :child},
+          {el([width(fill()), Nearby.in_front(pool)], none()), :nearby}
+        ] do
+      assert_raise RuntimeError, ~r/renderer_upload failed:/, fn ->
+        EmergeSkia.upload_tree(strict, tree)
+      end
+
+      projected = EmergeSkia.Compatibility.project(permissive, tree)
+      assert projected.attrs == tree.attrs
+
+      kept =
+        case slot do
+          :child ->
+            hd(projected.children)
+
+          :nearby ->
+            {_, e} = hd(projected.nearby)
+            e
+        end
+
+      assert %{attrs: %{width: {:px, 9}, on_click: _} = attrs} = hd(kept.children)
+      refute Map.has_key?(attrs, :animate)
+    end
+  end
+
   test "unqualified material tables are rejected or skipped without changing the base ink" do
     rgb = color_rgb(40, 100, 200)
     rgba = color_rgba(40, 100, 200, 1)

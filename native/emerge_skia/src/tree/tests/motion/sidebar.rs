@@ -1344,6 +1344,15 @@ fn a_fill_pool_reads_the_independent_viewport_offer_through_cross_axis_wrappers(
             p.apply(&set(1, 4, dependent), 1.).is_err(),
             "closed move lost its independent offer"
         );
+        let to_overlay = nearby::mounted(edges(1, 4, &[]), &[(6, 5)]);
+        let err = p
+            .apply(&patch(1, 1, &[to_overlay]), 1.)
+            .err()
+            .expect("closed branch changed from ordinary to Nearby");
+        assert_eq!(
+            err,
+            "regular length pool requires an independently offered linear main axis"
+        );
         check(&mut t, 100, 800., 400, 220);
         t.motion_endpoints().observe(ms(100));
         check(&mut t, 200, 600., 300, 300);
@@ -1434,5 +1443,66 @@ fn a_completed_fill_child_follows_its_pixel_parent_through_wrap_without_a_new_cl
         assert!(t.motion_active());
         let (x, y) = xy(60., 2.);
         assert_eq!(first.hits.target_at(first.viewport, x, y).unwrap().1, 3);
+    }
+}
+
+#[test]
+fn a_nested_terminal_fill_uses_the_new_400px_constraint_not_its_old_200px_box() {
+    // main: layout/tests/animation_groups.rs::nested_fill_endpoint_needs_current_parent_constraint_not_its_original_box
+    let parent = |w| block(&[px(1, w), px(2, 12.)]);
+    let doc = upload(&[
+        node(1, 1, parent(600.), &[2]),
+        node(2, 1, parent(200.), &[3]),
+        node(
+            3,
+            4,
+            block(&[
+                vec![1, 0],
+                px(2, 12.),
+                color([255, 0, 0]),
+                vec![40, 1],
+                keyframes(
+                    &[block(&[px(1, 40.)]), block(&[vec![1, 0]])],
+                    100.,
+                    "linear",
+                    &[0],
+                ),
+            ]),
+            &[],
+        ),
+    ]);
+    let mut t = Tree::for_session(0);
+    let mut p = Publisher::new(0);
+    let at = Instant::now();
+    let end = at + Duration::from_millis(100);
+    p.apply(&doc, 1.).unwrap().install_at(&mut t, at);
+    let frame = |t: &mut Tree, now| {
+        t.sample_motion(now);
+        t.refresh(600., 12., 1.).unwrap();
+        let s = t.seal().unwrap();
+        t.motion_endpoints().observe(now);
+        s
+    };
+    frame(&mut t, at);
+    let old = frame(&mut t, end);
+    assert!(!t.motion_active());
+    p.apply(&set(2, 1, parent(400.)), 1.)
+        .unwrap()
+        .install_at(&mut t, end);
+    let new = frame(&mut t, end);
+    assert!(!t.motion_active());
+    for (s, w) in [(old, 200usize), (new, 400)] {
+        let pixels = s.rasterize().unwrap();
+        assert_eq!(
+            &pixels[(w - 1) * 4..(w + 1) * 4],
+            &[255, 0, 0, 255, 0, 0, 0, 0]
+        );
+        assert_eq!(
+            s.hits
+                .target_at(s.viewport, w as f32 - 1., 2.)
+                .map(|(_, i, x, _)| (i, x)),
+            Some((3, w as f64 - 1.))
+        );
+        assert!(s.hits.target_at(s.viewport, w as f32 + 1., 2.).is_none());
     }
 }
