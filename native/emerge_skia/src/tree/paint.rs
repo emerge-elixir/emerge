@@ -397,7 +397,7 @@ impl PaintContext {
     fn hit(self, e: &Elements, k: Key) -> Option<HitSite> {
         let a = &e.attrs[k];
         let escapes = e.slots[k].slot.is_some_and(Slot::escapes);
-        if !a.actions.any() && !escapes {
+        if e.slots[k].private() || !a.actions.any() && !escapes {
             return None;
         }
         let clip = if a.posed() && e.slots[k].shape == Shape::Image {
@@ -529,6 +529,17 @@ pub(super) fn compose(l: &mut Layers, e: &Elements, k: Key, requested: Outputs) 
             // No child hit revision or comparison cache. An invalidated row
             // dirties the port once through the existing deduplicating queue.
             *changed = e.slots[k].shape == Shape::Row;
+            continue;
+        }
+        // A private occurrence is still a layout and drawing participant. It
+        // exports no input, including chrome, descendants and Nearby escapes.
+        if side == 1 && e.slots[k].private() {
+            let port = &mut next.pointer.side.port;
+            *changed = port.nonempty;
+            port.revision += u64::from(*changed);
+            port.nonempty = false;
+            port.exports = false;
+            next.pointer.site = None;
             continue;
         }
         let own = if side == 0 {

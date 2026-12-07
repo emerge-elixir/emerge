@@ -524,6 +524,9 @@ impl Tree {
                 if let Some(&k) = e.ids.get(&s.id) {
                     self.layers.drop_recordings(k);
                     self.output.forget_material(k);
+                    if s.ghost {
+                        e.privatize(k);
+                    }
                     e.detach(k);
                 }
                 continue;

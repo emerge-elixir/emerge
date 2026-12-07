@@ -1,6 +1,7 @@
 //! An exit is a declaration, not a regular track with a different tag. A
 //! detached tree has no presented removal from which to start a clock.
 use super::*;
+mod identity;
 use crate::tree::tests::attribute_table::{record, table};
 
 fn exit(mut spec: Bytes) -> Bytes {

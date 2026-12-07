@@ -388,7 +388,8 @@ impl Inbox {
             let mut p = field.state.lock().unwrap();
             p.queued = false;
             head = p.next.take();
-            if let Some(v) = t.elements.editors.get_mut(&key.0)
+            if t.elements.accepts_input(key)
+                && let Some(v) = t.elements.editors.get_mut(&key.0)
                 && Arc::ptr_eq(&v.input, &field)
             {
                 let (selection, mark) = p.composing.display(p.selection);
@@ -427,7 +428,7 @@ impl Inbox {
                 }
             }
         }
-        if let Some(next) = focus
+        if let Some(next) = focus.map(|a| a.filter(|k| t.elements.accepts_input(*k)))
             && t.elements.editor_focus != next
         {
             let old = std::mem::replace(&mut t.elements.editor_focus, next);

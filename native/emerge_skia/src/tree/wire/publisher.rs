@@ -744,7 +744,7 @@ impl Publisher {
         let order_size = |edges: Edges<'_, u64>| {
             size_of::<Order>() + 64 + size_of_val(edges.keys) + edges.tags.len()
         };
-        let touched = b.entries.len() + b.changed_inputs().count();
+        let touched = b.entries.len() + b.changed_input_bound();
         let shelf = match &self.shelf {
             Some(s) => Some(s.clone()),
             None if t.editors != 0 => Some(editor::Shelf::new(&mut rows.document)?),
@@ -1086,8 +1086,7 @@ impl Publisher {
             &mut rows.document,
         ) {
             for k in inserted {
-                let m = e.slots.remove(k).unwrap();
-                e.ids.remove(&m.id);
+                e.remove_mount(k);
             }
             return Err(error);
         }
@@ -1122,8 +1121,7 @@ impl Publisher {
             // Drop private reserves before announcing credit, not on the next edit.
             self.pages.trim();
             for k in d.inserted {
-                let m = e.slots.remove(k).unwrap();
-                e.ids.remove(&m.id);
+                e.remove_mount(k);
             }
             return;
         }
@@ -1133,8 +1131,7 @@ impl Publisher {
                 .fetch_sub(group.len(), std::sync::atomic::Ordering::Relaxed);
         }
         for &k in d.removed.iter() {
-            let m = e.slots.remove(k).unwrap();
-            e.ids.remove(&m.id);
+            let m = e.remove_mount(k);
             e.free_indices.push(m.index);
         }
         e.free_indices

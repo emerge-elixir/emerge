@@ -59,7 +59,7 @@ impl Inbox {
             let Some(r) = e.attrs.version.as_ref().and_then(|v| v.get(k)) else {
                 continue;
             };
-            if e.slots[k].attachment != a.1 {
+            if !e.accepts_input(a) {
                 continue;
             }
             let mask = selected(a) & r.block.attrs.states.present();

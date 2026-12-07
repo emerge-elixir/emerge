@@ -279,7 +279,9 @@ impl Output {
                     (owner, (part != Part::Content).then_some(outer)),
                     (source, ink.filter(|_| source != owner)),
                 ] {
-                    let Some(space) = space.filter(|_| e.attrs[target].actions.any()) else {
+                    let Some(space) = space
+                        .filter(|_| !e.slots[target].private() && e.attrs[target].actions.any())
+                    else {
                         continue;
                     };
                     let rect = if target == owner {

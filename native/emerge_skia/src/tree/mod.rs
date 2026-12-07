@@ -573,6 +573,11 @@ struct Elements {
     topology: u64,
 }
 impl Elements {
+    fn accepts_input(&self, Attachment(k, generation): Attachment) -> bool {
+        self.slots
+            .get(k)
+            .is_some_and(|m| !m.private() && m.detached.is_none() && m.attachment == generation)
+    }
     fn live(&self, id: u64) -> Option<Key> {
         self.ids
             .get(&id)
@@ -728,7 +733,7 @@ impl Tree {
         self.elements
             .slots
             .iter()
-            .filter(|(_, n)| n.detached.is_none())
+            .filter(|(_, n)| n.detached.is_none() && !n.private())
             .filter_map(|(k, n)| Some((n.id, *self.layers.frames.get(k)?)))
     }
     pub(crate) fn layout_entries(&self) -> [usize; 3] {

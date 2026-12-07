@@ -7,6 +7,7 @@ use paint::Outputs;
 pub(super) struct Change {
     listed: Option<usize>,
     pub cold: bool,
+    unpublished: bool,
     pub reattached: bool,
     pub membership: bool,
     pub old_parent: Option<(Option<Key>, Option<Slot>)>,
@@ -20,6 +21,9 @@ pub(super) struct Change {
     pub pose_before: Option<(motion::Sample, std::sync::Arc<declaration::Block>)>,
 }
 impl Mount {
+    pub fn private(&self) -> bool {
+        self.id == 0
+    }
     pub fn new(id: u64, shape: Shape, index: usize) -> Self {
         Self {
             id,
@@ -55,6 +59,29 @@ impl Elements {
                 self.slots[moved].change.listed = Some(i);
             }
         }
+    }
+    // Public wire IDs occupy all of 1..=u64::MAX. Do not steal bits or
+    // mint a collidable number. A private occurrence is named by its existing
+    // generational Key directly; 0 means no wire alias. All layout, text and
+    // drawing storage stays keyed by k. No reverse ghost index is needed.
+    fn withdraw_name(&mut self, k: Key) {
+        let id = std::mem::take(&mut self.slots[k].id);
+        if id != 0 {
+            let removed = self.ids.remove(&id);
+            debug_assert_eq!(removed, Some(k));
+        }
+    }
+    // The writer also uses this for rollback and physical retirement. A
+    // private slot no longer has a public alias to remove.
+    pub fn remove_mount(&mut self, k: Key) -> Mount {
+        self.withdraw_name(k);
+        self.slots.remove(k).expect("resident occurrence")
+    }
+    pub fn privatize(&mut self, k: Key) {
+        self.withdraw_name(k);
+        self.attrs.motion.freeze(k);
+        self.slots[k].change.unpublished = true;
+        self.touch(k);
     }
     pub fn detach(&mut self, k: Key) {
         self.unlist(k);
@@ -111,8 +138,7 @@ impl Elements {
         if self.slots[k].shape.editor() {
             self.editors.remove(&k);
         }
-        let m = self.slots.remove(k).unwrap();
-        self.ids.remove(&m.id);
+        let m = self.remove_mount(k);
         if let Some(id) = self.attrs.local_key(k) {
             self.release_block(id);
         }
@@ -169,6 +195,11 @@ impl Layers {
             }
             if change.image_draft {
                 self.invalidate_composition(k, depth, Outputs::Draw);
+            }
+            if change.unpublished {
+                self.navigation_changed |=
+                    e.slots[k].stats.affects_navigation(self.has_hover_styles);
+                self.invalidate_composition(k, depth, Outputs::Hit);
             }
             if let Some((old, next)) = slot_change {
                 // Front and behind share the same two-axis anchor.

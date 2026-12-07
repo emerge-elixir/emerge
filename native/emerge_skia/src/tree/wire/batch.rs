@@ -25,6 +25,8 @@ pub(super) struct Edit {
     pub slot: Option<Slot>,
     pub(super) old_ordinal: u16,
     pub stats: Subtree,
+    // A departing member whose public name must not reattach to this slot.
+    pub ghost: bool,
     pub attached: bool,
     pub inserted: bool,
     pub request_image: bool,
@@ -139,6 +141,7 @@ impl Batch {
             slot: None,
             old_ordinal: 0,
             stats: Subtree::default(),
+            ghost: false,
             attached: false,
             inserted: false,
             request_image: false,

@@ -10,6 +10,12 @@ pub(super) struct Cuts {
     end: usize,
 }
 
+#[derive(Clone, Copy)]
+enum Departure {
+    Root(usize),
+    Descendant { ghost: bool },
+}
+
 impl Batch {
     pub(in crate::tree::wire) fn removal_roots(&self) -> &[Edit] {
         &self.entries[self.cuts.roots.clone()]
@@ -24,12 +30,22 @@ impl Batch {
     }
     // Record a root or a descendant exactly once. A moved branch, including
     // a closed one whose interior the wire omitted, stops this walk here.
-    fn retire(&mut self, e: &Elements, k: Key, ordinal: usize, b: Budget) -> Result<()> {
+    fn retire(&mut self, e: &Elements, k: Key, departure: Departure, b: Budget) -> Result<()> {
         let id = e.slots[k].id;
         if self.position(id).is_none() {
             let i = self.old(e, k, b)?;
             self.entries[i].attached = false;
-            self.entries[i].old_ordinal = ordinal.try_into().expect("validated u16 edge count");
+            // Only a removal *root* chooses a policy. Descendants that really
+            // leave inherit that decision; a moved, claimed child stops the walk.
+            match departure {
+                Departure::Root(ordinal) => {
+                    self.entries[i].old_ordinal =
+                        ordinal.try_into().expect("validated u16 edge count");
+                    self.entries[i].ghost =
+                        e.slots[k].parent.is_some() && e.attrs.authored(k).animation.has_exit();
+                }
+                Departure::Descendant { ghost } => self.entries[i].ghost = ghost,
+            }
         }
         Ok(())
     }
@@ -45,7 +61,7 @@ impl Batch {
         }
         let start = self.entries.len();
         if let Some((k, ordinal)) = splice {
-            self.retire(e, k, ordinal, b)?;
+            self.retire(e, k, Departure::Root(ordinal), b)?;
         }
         if reordered {
             for j in 0..self.post.len() {
@@ -56,10 +72,10 @@ impl Batch {
                 }
                 let order = e.order(e.ids[&s.id]);
                 for (index, &k) in order.children().iter().enumerate() {
-                    self.retire(e, k, index, b)?;
+                    self.retire(e, k, Departure::Root(index), b)?;
                 }
                 for (index, (_, k)) in order.nearby().enumerate() {
-                    self.retire(e, k, index, b)?;
+                    self.retire(e, k, Departure::Root(index), b)?;
                 }
             }
         }
@@ -69,8 +85,9 @@ impl Batch {
         let mut cursor = start;
         while cursor < self.entries.len() {
             let k = e.ids[&self.entries[cursor].id];
+            let ghost = self.entries[cursor].ghost;
             for &child in e.owned(k) {
-                self.retire(e, child, 0, b)?;
+                self.retire(e, child, Departure::Descendant { ghost }, b)?;
             }
             cursor += 1;
         }

@@ -246,7 +246,8 @@ impl Inbox {
             head = p.next.take();
             let f = e.range.fraction(p.value);
             drop(p);
-            if let Some(m) = t.elements.sliders.get_mut(&k.0)
+            if t.elements.accepts_input(k)
+                && let Some(m) = t.elements.sliders.get_mut(&k.0)
                 && Arc::ptr_eq(&m.input, &e)
                 && m.fraction != f
             {

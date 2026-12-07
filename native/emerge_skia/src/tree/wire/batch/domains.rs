@@ -5,12 +5,33 @@ use super::*;
 use scale::Inputs;
 use text::{StrikeDelta, StrikeKey};
 
+// Fresh edits are addressed by wire ID before they acquire a slot. A
+// private visual has no wire name, even if its old name was just reused.
+#[derive(Clone, Copy)]
+enum Site {
+    Wire(u64, Inputs),
+    Private(Key, Inputs),
+}
+impl Site {
+    fn resident(self, e: &Elements) -> Key {
+        match self {
+            Self::Wire(id, _) => e.ids[&id],
+            Self::Private(k, _) => k,
+        }
+    }
+    fn with_inputs(self, next: Inputs) -> Self {
+        match self {
+            Self::Wire(id, _) => Self::Wire(id, next),
+            Self::Private(k, _) => Self::Private(k, next),
+        }
+    }
+}
 #[derive(Default)]
 pub(super) struct Domains {
     fonts: Option<text::FontDemand>,
     committed: bool,
-    stack: Vec<(u64, Inputs)>,
-    changed: Vec<(u64, Inputs)>,
+    stack: Vec<Site>,
+    changed: Vec<Site>,
     deltas: Vec<StrikeDelta>,
     added: Vec<StrikeKey>,
 }
@@ -51,7 +72,7 @@ impl Batch {
     }
     pub(in crate::tree::wire) fn display_bytes<const FUNDED: bool>(n: u128) -> u128 {
         use base_price::array;
-        2 * array::<FUNDED, (u64, Inputs)>(n)
+        2 * array::<FUNDED, Site>(n)
             + array::<FUNDED, StrikeDelta>(2 * n)
             + array::<FUNDED, StrikeKey>(n)
     }
@@ -128,15 +149,17 @@ impl Batch {
         strikes: &text::Strikes,
         fresh_fonts: bool,
     ) -> Result<()> {
-        self.domains.stack.push((root, inherited));
-        while let Some((id, parent)) = self.domains.stack.pop() {
-            let old = e.live(id);
+        self.domains.stack.push(Site::Wire(root, inherited));
+        while let Some(site) = self.domains.stack.pop() {
+            let (i, old, parent) = match site {
+                Site::Wire(id, parent) => (self.position(id), e.live(id), parent),
+                Site::Private(k, parent) => (None, Some(k), parent),
+            };
             let old_inputs = old.map(|k| e.slots[k].admitted);
-            let i = self.position(id);
             let s = i.map(|i| &self.entries[i]);
             let a = s
                 .and_then(|s| s.attrs.map(|i| &self.definitions[i].attrs))
-                .unwrap_or_else(|| e.attrs.authored(e.ids[&id]));
+                .unwrap_or_else(|| e.attrs.authored(site.resident(e)));
             let shape = s.map_or_else(|| e.slots[old.unwrap()].shape, |s| s.shape);
             let next = parent.child(a, shape, nested)?;
             if s.map_or_else(
@@ -165,7 +188,7 @@ impl Batch {
                     .font_change(strikes, prev, a.states.fonts.at(next.scale))?;
             }
             if old_inputs != Some(next) {
-                self.domains.changed.push((id, next))
+                self.domains.changed.push(site.with_inputs(next))
             } else if !fresh_fonts {
                 continue;
             }
@@ -179,19 +202,35 @@ impl Batch {
                 }
             }
             if let Some(order) = order {
-                self.domains
-                    .stack
-                    .extend(self.orders.get(order).keys.iter().map(|&id| (id, next)));
+                self.domains.stack.extend(
+                    self.orders
+                        .get(order)
+                        .keys
+                        .iter()
+                        .map(|&id| Site::Wire(id, next)),
+                );
             } else {
                 self.domains
                     .stack
-                    .extend(e.owned(old.unwrap()).iter().map(|&k| (e.slots[k].id, next)));
+                    .extend(e.owned(old.unwrap()).iter().map(|&k| {
+                        if e.slots[k].private() {
+                            Site::Private(k, next)
+                        } else {
+                            Site::Wire(e.slots[k].id, next)
+                        }
+                    }));
             }
         }
         Ok(())
     }
+    pub(in crate::tree::wire) fn changed_input_bound(&self) -> usize {
+        self.domains.changed.len()
+    }
     pub(in crate::tree::wire) fn changed_inputs(&self) -> impl Iterator<Item = (u64, Inputs)> + '_ {
-        self.domains.changed.iter().copied()
+        self.domains.changed.iter().filter_map(|s| match *s {
+            Site::Wire(id, next) => Some((id, next)),
+            Site::Private(..) => None,
+        })
     }
     pub(in crate::tree::wire) fn commit_strikes(
         &self,
@@ -203,8 +242,12 @@ impl Batch {
     }
     pub(in crate::tree::wire) fn publish_domains(&self, e: &mut Elements, l: &mut Layers) {
         self.commit_strikes(&mut l.text.strikes);
-        for &(id, next) in &self.domains.changed {
-            e.slots[e.ids[&id]].admitted = next;
+        for &s in &self.domains.changed {
+            let (k, next) = match s {
+                Site::Wire(id, next) => (e.ids[&id], next),
+                Site::Private(k, next) => (k, next),
+            };
+            e.slots[k].admitted = next;
         }
     }
 }

@@ -667,6 +667,23 @@ fn decode_funded(
     a.sizing.padding = std::array::from_fn(|i| a.sizing.padding[i] + a.decor.border[i]);
     Ok((a, key_lists))
 }
+fn write_edges(out: &mut Vec<u8>, e: &Elements, edges: impl Iterator<Item = (Option<Slot>, Key)>) {
+    let at = out.len();
+    out.extend(0u16.to_be_bytes());
+    let mut count = 0u16;
+    for (slot, k) in edges {
+        let m = &e.slots[k];
+        if m.private() {
+            continue;
+        }
+        if let Some(slot) = slot {
+            out.push(slot as u8);
+        }
+        out.extend(m.id.to_be_bytes());
+        count += 1;
+    }
+    out[at..at + 2].copy_from_slice(&count.to_be_bytes());
+}
 impl Tree {
     pub fn encode(&self) -> Vec<u8> {
         self.encode_version(self.wire.table)
@@ -681,7 +698,8 @@ impl Tree {
                 .map_or(0, |k| self.elements.slots[k].id)
                 .to_be_bytes(),
         );
-        header.extend((self.elements.attached_count() as u32).to_be_bytes());
+        header.extend(0u32.to_be_bytes()); // public records written below
+        let mut count = 0u32;
         let mut out = if indexed {
             header.extend(0u32.to_be_bytes());
             Vec::new()
@@ -693,6 +711,10 @@ impl Tree {
         while let Some(k) = stack.pop() {
             let e = &self.elements;
             let n = &e.slots[k];
+            if n.private() {
+                continue;
+            }
+            count += 1;
             out.extend(n.id.to_be_bytes());
             out.extend([n.shape as u8, 3]);
             let raw = e.raw(k);
@@ -707,22 +729,16 @@ impl Tree {
             } else {
                 e.media.write(&e.attrs[k], raw, &mut seen, &mut out);
             }
-            let children = e.children(k);
-            out.extend((children.len() as u16).to_be_bytes());
-            for &c in children {
-                out.extend(e.slots[c].id.to_be_bytes())
-            }
             let order = e.order(k);
-            out.extend((order.tags.len() as u16).to_be_bytes());
-            for (slot, c) in order.nearby() {
-                out.push(slot as u8);
-                out.extend(e.slots[c].id.to_be_bytes());
-            }
+            write_edges(&mut out, e, order.children().iter().map(|&k| (None, k)));
+            write_edges(&mut out, e, order.nearby().map(|(slot, k)| (Some(slot), k)));
             stack.extend(order.keys.iter().rev())
         }
         if !indexed {
+            out[21..25].copy_from_slice(&count.to_be_bytes());
             return out;
         }
+        header[21..25].copy_from_slice(&count.to_be_bytes());
         if header.len() + out.len() > MAX_BYTES {
             // Sparse all-unique patches can make a full table export larger
             // than its admitted (fully expanded v10) representation.

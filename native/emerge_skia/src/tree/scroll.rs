@@ -366,12 +366,7 @@ fn target(e: &Elements, host: Key, id: u64, axis: usize) -> Option<Key> {
 impl Tree {
     pub(crate) fn scroll_input(&mut self, attachment: Attachment, update: Update) -> bool {
         let k = attachment.0;
-        if !self
-            .elements
-            .slots
-            .get(k)
-            .is_some_and(|m| m.attachment == attachment.1 && m.detached.is_none())
-        {
+        if !self.elements.accepts_input(attachment) {
             return false;
         }
         let Some(s) = self.layers.scroll.states.get_mut(&k) else {

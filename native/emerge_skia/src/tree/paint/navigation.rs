@@ -158,7 +158,7 @@ impl Order {
     // No geometry here: a pose change must not rebuild this index by itself.
     fn visit_hover(&mut self, e: &Elements, k: Key, parent: Option<Attachment>, inside: bool) {
         let m = &e.slots[k];
-        if m.stats.hit.mouse_mask() & Actions::HOVER_PATH == 0 && !inside {
+        if m.private() || m.stats.hit.mouse_mask() & Actions::HOVER_PATH == 0 && !inside {
             return;
         }
         let actions = e.attrs[k].actions;
@@ -192,7 +192,7 @@ impl Order {
         matrix: Matrix,
     ) {
         let m = &e.slots[k];
-        if m.stats.stops.is_empty() {
+        if m.private() || m.stats.stops.is_empty() {
             return;
         }
         let a = &e.attrs[k];

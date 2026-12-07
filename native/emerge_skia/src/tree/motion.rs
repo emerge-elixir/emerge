@@ -210,10 +210,13 @@ impl Motion {
             self.tracks.get_mut(k).unwrap().slot = Some(slot);
         }
     }
-    pub fn remove(&mut self, k: Key) {
+    pub fn freeze(&mut self, k: Key) {
         if let Some(i) = self.tracks.get(&k).and_then(|t| t.slot) {
             self.unlist(i);
         }
+    }
+    pub fn remove(&mut self, k: Key) {
+        self.freeze(k);
         self.tracks.remove(&k);
     }
     fn insert(&mut self, k: Key, mut t: Track, running: bool) {
