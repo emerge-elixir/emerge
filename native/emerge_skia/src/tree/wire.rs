@@ -500,8 +500,7 @@ fn decode_funded(
                 match regular::Spec::decode(raw, data) {
                     Ok(s) => regular = Some(s),
                     Err(e) if live && shape == Shape::El => {
-                        regular::Spec::validate_row_pair(data).map_err(|_| e)?;
-                        a.motion_effect = MotionEffect::RowKeyframes;
+                        a.motion_effect = regular::Spec::validate_pool_pair(data).map_err(|_| e)?;
                     }
                     Err(e) if !live && shape == Shape::El => {
                         still_regular = Some(regular::StillLengths::read(data).map_err(|_| e)?)
@@ -551,20 +550,25 @@ fn decode_funded(
     if !r.0.is_empty() {
         return Err("trailing attribute bytes".into());
     }
-    if a.motion_effect == MotionEffect::RowKeyframes {
+    if let Some(axis) = a.motion_effect.keyframe_axis() {
         if entrance.is_some()
             || a.animation.has_exit()
             || states.any()
             || layout_angle
             || a.layout_scale.is_some()
             || a.scroll.port()
-            || !(pixel_axes[0] || literal_fill[0])
+            || !(pixel_axes[axis] || literal_fill[axis])
         {
-            return Err("regular fill width requires a plain Row participant".into());
+            return Err("regular fill keys require a plain main-axis participant".into());
         }
-        largest_px[0] = largest_px[0].max(CHANGE_WIDTH_LIMIT);
-        a.sizing.width = Length::Fill;
-        a.line_floor = None;
+        largest_px[axis] = largest_px[axis].max(CHANGE_WIDTH_LIMIT);
+        if axis == 0 {
+            a.sizing.width = Length::Fill;
+            a.line_floor = None;
+        } else {
+            a.sizing.height = Length::Fill;
+            a.height_floor = None;
+        }
     }
     if shape == Shape::Slider {
         a.slider_params(raw)?;

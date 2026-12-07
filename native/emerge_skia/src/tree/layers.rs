@@ -1624,7 +1624,7 @@ impl Layers {
         let offer_children = old
             .is_none_or(|w| w.inner != inner || w.new_edge || w.child_height != width.child_height);
         if e.slots[k].stats.children.regular_width() && e.attrs.version.is_some() {
-            shapes::FillShares::prepare_regular(e, k, inner);
+            shapes::FillShares::prepare_regular(e, k, inner, 0);
         }
         if e.slots[k].stats.children.changes_fill() && e.attrs.version.is_some() {
             shapes::FillShares::prepare_change(e, k, inner, 0);
@@ -1873,10 +1873,15 @@ impl Layers {
             }
             self.enqueue(PaintContext, k, e);
         }
-        if e.slots[k].stats.children.changes_height() && e.attrs.version.is_some() {
+        let kids = e.slots[k].stats.children;
+        if (kids.changes_height() || kids.regular_height()) && e.attrs.version.is_some() {
             let pad = e.attrs[k].sizing.padding;
             let inner = (height - (pixels(pad[0], scale) + pixels(pad[2], scale))).max(0.);
-            shapes::FillShares::prepare_change(e, k, inner, 1);
+            if kids.regular_height() {
+                shapes::FillShares::prepare_regular(e, k, inner, 1);
+            } else {
+                shapes::FillShares::prepare_change(e, k, inner, 1);
+            }
         }
         e.slots[k].shape.place_children(
             e,

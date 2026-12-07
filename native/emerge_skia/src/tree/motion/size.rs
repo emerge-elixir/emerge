@@ -182,13 +182,11 @@ impl Motion {
     pub(in crate::tree) fn allocation_charge(&self, k: Key, scale: f32) -> Option<f32> {
         let t = self.tracks.get(&k)?;
         let pos = t.current.value()?;
-        Some(
-            if t.source.attrs.motion_effect == MotionEffect::RowKeyframes {
-                t.property.spec()?.width_sample(pos, t.allocation?.1)
-            } else {
-                scale::pixels(pos, scale)
-            },
-        )
+        Some(if t.source.attrs.motion_effect.keyframe_axis().is_some() {
+            t.property.spec()?.pool_sample(pos, t.allocation?.1)
+        } else {
+            scale::pixels(pos, scale)
+        })
     }
     pub(in crate::tree) fn measured_size(
         &mut self,

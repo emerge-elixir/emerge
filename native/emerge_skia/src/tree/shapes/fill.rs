@@ -154,13 +154,13 @@ pub(in crate::tree) enum FillShares {
 impl FillShares {
     // Resolve all incoming finite widths together, not against other children's
     // current samples. Only direct children of an admitted Row share this pool.
-    pub(in crate::tree) fn prepare_regular(e: &mut Elements, k: Key, inner: f32) {
+    pub(in crate::tree) fn prepare_regular(e: &mut Elements, k: Key, inner: f32, axis: usize) {
         let scale = e.layout_scale(k);
         let basis = (e.topology, inner.to_bits(), scale.to_bits());
         let kids = e.children(k);
         let Some(&owner) = kids
             .iter()
-            .find(|&&c| e.attrs[c].motion_effect == MotionEffect::RowKeyframes)
+            .find(|&&c| e.attrs[c].motion_effect.keyframe_axis() == Some(axis))
         else {
             return;
         };
@@ -169,7 +169,7 @@ impl FillShares {
         }
         let b = &e.attrs.version.as_ref().unwrap().get(owner).unwrap().block;
         let ends = wire::regular::Spec::from_attrs(&b.attrs, &b.raw)
-            .row_widths(&b.raw)
+            .pool_lengths(&b.raw)
             .map(|l| {
                 if let Length::Px(px) = l {
                     return scale::pixels(px, e.layout_scale(owner));
@@ -178,7 +178,8 @@ impl FillShares {
                     let length = if c == owner {
                         l
                     } else {
-                        e.attrs[c].sizing.width
+                        let b = e.attrs[c].sizing;
+                        [b.width, b.height][axis]
                     };
                     let fixed = if let Length::Px(v) = length {
                         scale::pixels(v, e.layout_scale(c))
@@ -189,7 +190,7 @@ impl FillShares {
                 };
                 Self::group(
                     Some(inner),
-                    scale::pixels(e.attrs[k].main_spacing(0).charge(), scale),
+                    scale::pixels(e.attrs[k].main_spacing(axis).charge(), scale),
                     kids,
                     slot,
                 )

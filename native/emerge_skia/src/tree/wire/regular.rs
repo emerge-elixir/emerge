@@ -315,15 +315,19 @@ impl StillLengths {
     }
 }
 impl Spec {
-    pub fn validate_row_pair(data: &[u8]) -> Result<()> {
+    pub fn validate_pool_pair(data: &[u8]) -> Result<MotionEffect> {
         let mut r = Reader(data);
         if r.count()? != 2 {
             return Err("expected two allocation keyframes".into());
         }
-        let mut next = || -> Result<Length> {
+        let mut next = || -> Result<u8> {
             let mut r = Reader(r.block()?);
-            if r.count()? != 1 || r.byte()? != 1 {
-                return Err("expected width keyframe".into());
+            if r.count()? != 1 {
+                return Err("expected one dimension keyframe".into());
+            }
+            let axis = r.byte()?;
+            if !matches!(axis, 1 | 2) {
+                return Err("expected width or height keyframe".into());
             }
             let l = r.animation_length(true)?;
             if !r.0.is_empty()
@@ -331,12 +335,19 @@ impl Spec {
             {
                 return Err("expected bounded pixel or fill width".into());
             }
-            Ok(l)
+            Ok(axis)
         };
-        next()?;
-        next()?;
+        let axis = next()?;
+        if next()? != axis {
+            return Err("inconsistent dimension keyframes".into());
+        }
         let (ms, _, cycles) = timing(&mut r, false)?;
-        check_duration(ms, cycles)
+        check_duration(ms, cycles)?;
+        Ok(if axis == 1 {
+            MotionEffect::RowKeyframes
+        } else {
+            MotionEffect::ColumnKeyframes
+        })
     }
 
     pub(super) fn decode(raw: &[u8], data: &[u8]) -> Result<(Self, Reach)> {
@@ -445,14 +456,14 @@ impl Spec {
                     .all(|(tag, x)| values[index(tag).unwrap()] == Some(x))
             })
     }
-    pub fn row_widths(self, raw: &[u8]) -> [Length; 2] {
+    pub fn pool_lengths(self, raw: &[u8]) -> [Length; 2] {
         std::array::from_fn(|i| {
             let off = self.bytes.start as usize + 2 + i * self.stride;
             let data = Reader(&raw[off..]).block().unwrap();
             Reader(&data[3..]).animation_length(true).unwrap()
         })
     }
-    pub fn width_sample(self, pos: f64, ends: [f32; 2]) -> f32 {
+    pub fn pool_sample(self, pos: f64, ends: [f32; 2]) -> f32 {
         let [a, b] = ends.map(f64::from);
         (a + (b - a) * self.curve.ease(pos)) as f32
     }

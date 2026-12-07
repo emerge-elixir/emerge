@@ -212,7 +212,7 @@ impl Batch {
                 }
                 return Ok(());
             }
-            MotionEffect::ShareHeight => {
+            MotionEffect::ShareHeight | MotionEffect::ColumnKeyframes => {
                 if !self
                     .site_parent(e, id)
                     .is_some_and(|p| self.declaration(e, p).0 == Shape::Column)

@@ -832,3 +832,76 @@ fn a_column_uses_the_installed_height_and_redistributes_the_residual_each_frame(
     assert!(!t.motion_active());
     assert_eq!(pin.hits.target_at(pin.viewport, 2., 376.).unwrap().3, 1.);
 }
+
+#[test]
+fn a_regular_column_recomputes_its_two_allocations_at_a_new_inner_height_without_restarting() {
+    let at = Instant::now();
+    let ms = |n| at + Duration::from_millis(n);
+    let weight = [vec![2, 3], 3f64.to_be_bytes().to_vec()].concat();
+    let spec = keyframes(
+        &[block(&[vec![2, 0]]), block(&[weight])],
+        100.,
+        "linear",
+        &[0],
+    );
+    let parent = |h| block(&[px(1, 20.), px(2, h)]);
+    let wire = upload(&[
+        node(1, 3, parent(160.), &[2, 3]),
+        node(
+            2,
+            4,
+            block(&[
+                px(1, 20.),
+                px(2, 20.),
+                color([255, 0, 0]),
+                vec![40, 1],
+                spec,
+            ]),
+            &[],
+        ),
+        node(
+            3,
+            4,
+            block(&[vec![1, 0], vec![2, 0], color([0, 0, 255]), vec![40, 1]]),
+            &[],
+        ),
+    ]);
+    let mut t = Tree::for_session(0);
+    let mut p = Publisher::new(0);
+    p.apply(&wire, 1.).unwrap().install_at(&mut t, at);
+    let check = |t: &mut Tree, time, edge, outer| {
+        t.sample_motion(ms(time));
+        t.refresh(20., 160., 1.).unwrap();
+        let s = t.seal().unwrap();
+        let ink = s.rasterize().unwrap();
+        for y in 0..160 {
+            let (rgba, hit) = if y < edge {
+                ([255, 0, 0, 255], Some((2, y)))
+            } else if y < outer {
+                ([0, 0, 255, 255], Some((3, y - edge)))
+            } else {
+                ([0; 4], None)
+            };
+            assert_eq!(&ink[80 * y..80 * y + 4], rgba, "{time}/{y}");
+            assert_eq!(
+                s.hits
+                    .target_at(s.viewport, 1., y as f32 + 0.5)
+                    .map(|(_, i, _, v)| (i, v)),
+                hit.map(|(i, y)| (i, y as f64 + 0.5))
+            );
+        }
+        s
+    };
+    let pin = check(&mut t, 0, 80, 160);
+    t.motion_endpoints().observe(at);
+    check(&mut t, 50, 100, 160);
+    p.apply(&set(1, 3, parent(80.)), 1.)
+        .unwrap()
+        .install_at(&mut t, ms(50));
+    check(&mut t, 50, 50, 80);
+    check(&mut t, 75, 55, 80);
+    check(&mut t, 100, 60, 80);
+    t.motion_endpoints().observe(ms(101));
+    assert!(!t.motion_active());
+    assert_eq!(pin.hits.target_at(pin.viewport, 2., 81.).unwrap().3, 1.);
+}

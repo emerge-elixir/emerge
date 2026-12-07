@@ -357,7 +357,12 @@ impl<const M: usize, const W: bool, const T: u8> LayoutBehaviour for Linear<M, W
         let gap = style.spacing.map(|v| scale::pixels(v, cx.scale));
         let [main_room, cross_room] = Self::axes([area.width, area.height]);
         let sampled = |c| {
-            if M == Y && e.attrs[c].motion_effect == MotionEffect::ShareHeight {
+            if M == Y
+                && matches!(
+                    e.attrs[c].motion_effect,
+                    MotionEffect::ShareHeight | MotionEffect::ColumnKeyframes
+                )
+            {
                 e.attrs.motion.allocation_charge(c, e.layout_scale(c))
             } else {
                 None

@@ -122,7 +122,7 @@ defmodule EmergeSkia.Compatibility do
       attributes(
         e,
         ctx,
-        if(wide? and site not in [:allocation_row, :keyframe_row, :height_pool],
+        if(wide? and site not in [:allocation_row, :keyframe_row, :height_pool, :keyframe_column],
           do: :wide_metrics,
           else: site
         ),
@@ -287,52 +287,49 @@ defmodule EmergeSkia.Compatibility do
   defp bounded_edges?(t) when is_tuple(t), do: Enum.all?(Tuple.to_list(t), &bounded_edges?/1)
   defp bounded_edges?(_), do: false
 
-  defp allocation_site(%{type: :row, attrs: a, children: kids}, extensions) do
-    if match?({:px, v} when v <= @max_change_width, a[:width]) and is_nil(a[:animate]) do
-      Enum.reduce_while(kids, :passive, fn %{type: kind, attrs: c}, mode ->
+  defp allocation_site(%{type: kind, attrs: a, children: kids}, ext)
+       when kind in [:row, :column] do
+    {axis, change, regular, gate} =
+      if kind == :row,
+        do: {:width, :allocation_row, :keyframe_row, 262_144},
+        else: {:height, :height_pool, :keyframe_column, 1_048_576}
+
+    if match?({:px, v} when v <= @max_change_width, a[axis]) and is_nil(a[:animate]) and
+         (kind == :row or
+            ((ext &&& 524_288) != 0 and
+               Enum.any?(kids, &(&1.attrs[:animate] || &1.attrs[:animate_change])))) do
+      Enum.reduce_while(kids, :passive, fn %{type: k, attrs: c} = e, mode ->
         cond do
-          kind != :el or not (match?({:px, _}, c[:width]) or fill_width?(c[:width])) or
+          k != :el or not (fill_length?(c[axis]) or match?({:px, _}, c[axis])) or
             not is_nil(c[:layout_rotate]) or not is_nil(c[:layout_scale]) or
               not is_nil(c[:animate_enter]) ->
+            {:halt, nil}
+
+          kind == :column and not independent_column_child?(e) ->
             {:halt, nil}
 
           is_nil(c[:animate]) and is_nil(c[:animate_change]) ->
             {:cont, mode}
 
-          mode != :keyframe_row and is_nil(c[:animate]) and
-              match?(%{width: _} = p when map_size(p) == 1, c[:animate_change]) ->
-            {:cont, :allocation_row}
+          mode != regular and is_nil(c[:animate]) and
+              match?(%{^axis => _} = p when map_size(p) == 1, c[:animate_change]) ->
+            {:cont, change}
 
-          mode == :passive and (extensions &&& 262_144) != 0 and is_nil(c[:animate_change]) and
+          mode == :passive and (ext &&& gate) != 0 and is_nil(c[:animate_change]) and
             is_nil(c[:animate_exit]) and no_overrides?(c) and c[:scrollbar_x] != true and
-            c[:scrollbar_y] != true and row_keys?(c[:animate]) ->
-            {:cont, :keyframe_row}
+            c[:scrollbar_y] != true and pool_keys?(c[:animate], axis) ->
+            {:cont, regular}
 
           true ->
             {:halt, nil}
         end
       end)
       |> case do
-        :passive -> :allocation_row
+        :passive when kind == :row -> :allocation_row
+        :passive -> nil
         mode -> mode
       end
     end
-  end
-
-  defp allocation_site(%{type: :column, attrs: a, children: kids}, ext) do
-    if (ext &&& 524_288) != 0 and match?({:px, h} when h <= @max_change_width, a[:height]) and
-         is_nil(a[:animate]) and
-         Enum.any?(kids, fn c ->
-           match?(%{height: _}, c.attrs[:animate_change]) and fill_width?(c.attrs[:height])
-         end) and
-         Enum.all?(kids, fn %{type: k, attrs: c} = e ->
-           k == :el and (fill_width?(c[:height]) or match?({:px, _}, c[:height])) and
-             is_nil(c[:layout_scale]) and is_nil(c[:layout_rotate]) and is_nil(c[:animate_enter]) and
-             is_nil(c[:animate]) and
-             (is_nil(c[:animate_change]) or
-                match?(%{height: _} = f when map_size(f) == 1, c[:animate_change])) and
-             independent_column_child?(e)
-         end), do: :height_pool
   end
 
   defp allocation_site(_, _), do: nil
@@ -342,22 +339,22 @@ defmodule EmergeSkia.Compatibility do
       Enum.all?(kids, &independent_column_child?/1)
   end
 
-  defp row_keys?(nil), do: false
+  defp pool_keys?(nil, _), do: false
 
-  defp row_keys?(spec) do
+  defp pool_keys?(spec, axis) do
     case Emerge.Engine.AttrValidation.normalize_animation!(spec).keyframes do
       [a, b] ->
         Enum.all?([a, b], fn row ->
           map_size(row) == 1 and
-            (fill_width?(row[:width]) or match?({:px, v} when v <= @max_change_width, row[:width]))
-        end) and (fill_width?(a[:width]) or fill_width?(b[:width]))
+            (fill_length?(row[axis]) or match?({:px, v} when v <= @max_change_width, row[axis]))
+        end) and (fill_length?(a[axis]) or fill_length?(b[axis]))
 
       _ ->
         false
     end
   end
 
-  defp fill_width?(width), do: width == :fill or match?({:fill, _}, width)
+  defp fill_length?(width), do: width == :fill or match?({:fill, _}, width)
 
   defp label?(%{attrs: owner, children: [%{type: :text, attrs: text}]}, site)
        when site in [:row, :root] do
@@ -451,14 +448,14 @@ defmodule EmergeSkia.Compatibility do
               %{width: _} when map_size(fields) == 1 ->
                 (match?({:px, x} when x <= @max_change_width, attrs[:width]) and
                    size_styles?(attrs, extensions)) or
-                  (site == :allocation_row and fill_width?(attrs[:width]) and
+                  (site == :allocation_row and fill_length?(attrs[:width]) and
                      size_styles?(attrs, extensions)) or (label? and label?(element, site))
 
               %{height: _} when map_size(fields) == 1 ->
                 ((extensions &&& 2) != 0 and
                    match?({:px, h} when h <= @max_change_width, attrs[:height]) and
                    size_styles?(attrs, extensions)) or
-                  (site == :height_pool and fill_width?(attrs[:height]) and
+                  (site == :height_pool and fill_length?(attrs[:height]) and
                      size_styles?(attrs, extensions)) or
                   (accordion? and accordion?(element, site))
 
@@ -521,7 +518,9 @@ defmodule EmergeSkia.Compatibility do
         {:animate, val}, {kept, mask} when scope != :none ->
           spec = Emerge.Engine.AttrValidation.normalize_animation!(val)
 
-          if (site == :keyframe_row and row_keys?(spec)) or regular?(kind, attrs, spec, scope) or
+          if (site == :keyframe_row and pool_keys?(spec, :width)) or
+               (site == :keyframe_column and pool_keys?(spec, :height)) or
+               regular?(kind, attrs, spec, scope) or
                scaled_regular?(element, spec, extensions, host) or
                extended_regular?(kind, attrs, spec, extensions),
              do: {kept, mask},

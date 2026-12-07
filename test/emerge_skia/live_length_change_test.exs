@@ -67,27 +67,34 @@ defmodule EmergeSkia.LiveLengthChangeTest do
       end)
     end
 
-    test "#{policy} delivers an intermediate regular weighted width and the jointly allocated endpoint" do
-      run = Animation.animate([[width(fill())], [width(fill(3))]], 480, :linear)
+    for axis <- [:width, :height] do
+      test "#{policy} delivers an intermediate regular weighted #{axis} and the jointly allocated endpoint" do
+        {wrap, dim, cross, view, stride} = orientation(unquote(axis))
 
-      tree =
-        row([width(px(80)), height(px(10))], [
-          el([width(px(8)), height(fill()), Background.color(:red), run], none()),
-          el([width(fill()), height(fill()), Background.color(:blue)], none())
-        ])
+        run = Animation.animate([[dim.(fill())], [dim.(fill(3))]], 480, :linear)
 
-      Headless.mount({80, 10}, fn -> tree end, [], unsupported_features: unquote(policy))
-      sample = fn p, x -> binary_part(p, 4 * x, 4) end
+        tree =
+          wrap.([dim.(px(80)), cross.(px(10))], [
+            el([dim.(px(8)), cross.(fill()), Background.color(:red), run], none()),
+            el([width(fill()), height(fill()), Background.color(:blue)], none())
+          ])
 
-      Headless.pixels_matching(fn p ->
-        sample.(p, 40) == <<255, 0, 0, 255>> and sample.(p, 54) == <<0, 0, 255, 255>>
-      end)
+        Headless.mount(view, fn -> tree end, [], unsupported_features: unquote(policy))
+        sample = fn p, x -> binary_part(p, stride * x, 4) end
 
-      Headless.pixels_matching(fn p ->
-        sample.(p, 59) == <<255, 0, 0, 255>> and sample.(p, 60) == <<0, 0, 255, 255>>
-      end)
+        Headless.pixels_matching(fn p ->
+          sample.(p, 40) == <<255, 0, 0, 255>> and sample.(p, 54) == <<0, 0, 255, 255>>
+        end)
+
+        Headless.pixels_matching(fn p ->
+          sample.(p, 59) == <<255, 0, 0, 255>> and sample.(p, 60) == <<0, 0, 255, 255>>
+        end)
+      end
     end
   end
+
+  defp orientation(:width), do: {&row/2, &width/1, &height/1, {80, 10}, 4}
+  defp orientation(:height), do: {&column/2, &height/1, &width/1, {10, 80}, 40}
 
   defp changes(initial, edited, x, policy \\ :reject) do
     {pid, renderer} =

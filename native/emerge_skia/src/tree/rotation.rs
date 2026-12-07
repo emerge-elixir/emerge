@@ -27,6 +27,9 @@ impl Dependencies {
     fn projects_offer(self) -> bool {
         self.column & Self::PROJECTS != 0
     }
+    pub fn regular_height(self) -> bool {
+        self.column & Self::REGULAR != 0
+    }
     pub fn changes_height(self) -> bool {
         self.column & Self::CHANGE_HEIGHT != 0
     }
@@ -58,7 +61,13 @@ impl Dependencies {
                     0
                 },
             reflows_height: self.reflows_height || child.reflows_height,
-            column: self.column | child.column,
+            column: self.column
+                | child.column
+                | if self.regular_height() && child.regular_height() {
+                    Self::MULTIPLE
+                } else {
+                    0
+                },
             fit_after_share: self.fit_after_share || child.fit_after_share,
             packed_share: self.packed_share || child.packed_share,
             width_sensitive_slot: self.width_sensitive_slot || child.width_sensitive_slot,
@@ -100,7 +109,13 @@ impl Subtree {
             };
         let kids = self.children;
         let b = a.sizing;
-        if kids.changes_height()
+        if kids.regular_height()
+            && (kids.changes_height()
+                || kids.column & (Dependencies::MULTIPLE | Dependencies::CHANGE_PX) != 0)
+        {
+            return Err("regular fill height requires passive allocation peers".into());
+        }
+        if (kids.changes_height() || kids.regular_height())
             && (shape != Shape::Column
                 || kids.height_reader
                 || kids.column & Dependencies::HEIGHT_PEER != 0
@@ -218,7 +233,9 @@ impl Subtree {
             b.height,
             matches!(
                 a.motion_effect,
-                MotionEffect::ChangeHeight | MotionEffect::ShareHeight
+                MotionEffect::ChangeHeight
+                    | MotionEffect::ShareHeight
+                    | MotionEffect::ColumnKeyframes
             ),
         );
         self.own = Dependencies {
@@ -231,6 +248,10 @@ impl Subtree {
                 | (u8::from(width_peer) * Dependencies::DYNAMIC_PEER)
                 | (u8::from(b.width.weight().is_some()) * Dependencies::FILL),
             column: (u8::from(projects_offer) * Dependencies::PROJECTS)
+                | (u8::from(a.motion_effect == MotionEffect::ColumnKeyframes)
+                    * Dependencies::REGULAR)
+                | (u8::from(a.motion_effect == MotionEffect::ChangeHeight)
+                    * Dependencies::CHANGE_PX)
                 | (u8::from(a.motion_effect == MotionEffect::ShareHeight)
                     * Dependencies::CHANGE_HEIGHT)
                 | (u8::from(height_peer) * Dependencies::HEIGHT_PEER),

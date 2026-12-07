@@ -429,8 +429,8 @@ impl Motion {
             }
             t.remember(change);
             if t.property.spec().is_some_and(|old| {
-                if t.source.attrs.motion_effect == MotionEffect::RowKeyframes
-                    || source.attrs.motion_effect == MotionEffect::RowKeyframes
+                if t.source.attrs.motion_effect.keyframe_axis().is_some()
+                    || source.attrs.motion_effect.keyframe_axis().is_some()
                 {
                     t.source.attrs.motion_effect == source.attrs.motion_effect
                         && old.identical(&t.source.raw, spec, &source.raw)
