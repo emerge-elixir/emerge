@@ -25,6 +25,12 @@ impl Dependencies {
     pub fn samples_scale(self) -> bool {
         self.row_widths & Self::SCALE != 0
     }
+    const REGULAR: u8 = 16;
+    const MULTIPLE: u8 = 32;
+    const CHANGE_PX: u8 = 64;
+    pub fn regular_width(self) -> bool {
+        self.row_widths & Self::REGULAR != 0
+    }
     const FILL: u8 = 1;
     const CHANGE_FILL: u8 = 2;
     const DYNAMIC_PEER: u8 = 4;
@@ -35,7 +41,13 @@ impl Dependencies {
     pub fn union(self, child: Self) -> Self {
         Self {
             height_reader: self.height_reader || child.height_reader,
-            row_widths: self.row_widths | child.row_widths,
+            row_widths: self.row_widths
+                | child.row_widths
+                | if self.regular_width() && child.regular_width() {
+                    Self::MULTIPLE
+                } else {
+                    0
+                },
             reflows_height: self.reflows_height || child.reflows_height,
             projects_offer: self.projects_offer || child.projects_offer,
             fit_after_share: self.fit_after_share || child.fit_after_share,
@@ -79,7 +91,13 @@ impl Subtree {
             };
         let kids = self.children;
         let b = a.sizing;
-        if kids.changes_fill()
+        if kids.regular_width()
+            && (kids.changes_fill()
+                || kids.row_widths & (Dependencies::MULTIPLE | Dependencies::CHANGE_PX) != 0)
+        {
+            return Err("regular fill width requires passive allocation peers".into());
+        }
+        if (kids.changes_fill() || kids.regular_width())
             && (shape != Shape::Row
                 || kids.row_widths & Dependencies::DYNAMIC_PEER != 0
                 || !matches!(b.width,Length::Px(v) if v <= wire::CHANGE_WIDTH_LIMIT)
@@ -169,12 +187,17 @@ impl Subtree {
             || a.animation.sampled()
                 && !matches!(
                     a.motion_effect,
-                    MotionEffect::ChangeWidth | MotionEffect::ShareWidth
+                    MotionEffect::ChangeWidth
+                        | MotionEffect::ShareWidth
+                        | MotionEffect::RowKeyframes
                 );
         self.own = Dependencies {
             row_widths: (u8::from(a.animation.0 & AnimationDecl::SCALE != 0) * Dependencies::SCALE)
                 | (u8::from(a.motion_effect == MotionEffect::ShareWidth)
                     * Dependencies::CHANGE_FILL)
+                | (u8::from(a.motion_effect == MotionEffect::RowKeyframes) * Dependencies::REGULAR)
+                | (u8::from(a.motion_effect == MotionEffect::ChangeWidth)
+                    * Dependencies::CHANGE_PX)
                 | (u8::from(dynamic_peer) * Dependencies::DYNAMIC_PEER)
                 | (u8::from(b.width.weight().is_some()) * Dependencies::FILL),
             projects_offer,

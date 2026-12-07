@@ -169,13 +169,26 @@ impl Motion {
         )
     }
     pub(in crate::tree) fn allocation(&self, k: Key) -> Option<(u64, u32, u32)> {
-        self.tracks.get(&k)?.allocation
+        self.tracks.get(&k)?.allocation.map(|v| v.0)
     }
-    pub(in crate::tree) fn set_allocation(&mut self, k: Key, basis: (u64, u32, u32)) {
-        self.tracks.get_mut(&k).unwrap().allocation = Some(basis);
+    pub(in crate::tree) fn set_allocation(
+        &mut self,
+        k: Key,
+        basis: (u64, u32, u32),
+        ends: [f32; 2],
+    ) {
+        self.tracks.get_mut(&k).unwrap().allocation = Some((basis, ends));
     }
-    pub(in crate::tree) fn shared_width(&self, k: Key) -> Option<f64> {
-        self.tracks.get(&k)?.current.value()
+    pub(in crate::tree) fn width_charge(&self, k: Key, scale: f32) -> Option<f32> {
+        let t = self.tracks.get(&k)?;
+        let pos = t.current.value()?;
+        Some(
+            if t.source.attrs.motion_effect == MotionEffect::RowKeyframes {
+                t.property.spec()?.width_sample(pos, t.allocation?.1)
+            } else {
+                scale::pixels(pos, scale)
+            },
+        )
     }
     pub(in crate::tree) fn measured_size(
         &mut self,

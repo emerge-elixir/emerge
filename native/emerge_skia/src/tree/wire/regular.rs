@@ -315,6 +315,30 @@ impl StillLengths {
     }
 }
 impl Spec {
+    pub fn validate_row_pair(data: &[u8]) -> Result<()> {
+        let mut r = Reader(data);
+        if r.count()? != 2 {
+            return Err("expected two allocation keyframes".into());
+        }
+        let mut next = || -> Result<Length> {
+            let mut r = Reader(r.block()?);
+            if r.count()? != 1 || r.byte()? != 1 {
+                return Err("expected width keyframe".into());
+            }
+            let l = r.animation_length(true)?;
+            if !r.0.is_empty()
+                || !matches!(l,Length::Px(v) if v<=CHANGE_WIDTH_LIMIT) && l.weight().is_none()
+            {
+                return Err("expected bounded pixel or fill width".into());
+            }
+            Ok(l)
+        };
+        next()?;
+        next()?;
+        let (ms, _, cycles) = timing(&mut r, false)?;
+        check_duration(ms, cycles)
+    }
+
     pub(super) fn decode(raw: &[u8], data: &[u8]) -> Result<(Self, Reach)> {
         let mut r = Reader(data);
         let reach = rows(&mut r, Mode::Run)?;
@@ -392,6 +416,9 @@ impl Spec {
             cycles,
         })
     }
+    pub fn identical(self, raw: &[u8], other: Self, next: &[u8]) -> bool {
+        self.bytes.get(raw) == other.bytes.get(next)
+    }
     pub fn same(self, raw: &[u8], other: Self, next: &[u8]) -> bool {
         let (a, b) = (self.bytes.get(raw), other.bytes.get(next));
         if a == b {
@@ -417,6 +444,17 @@ impl Spec {
                     .fields(next, i)
                     .all(|(tag, x)| values[index(tag).unwrap()] == Some(x))
             })
+    }
+    pub fn row_widths(self, raw: &[u8]) -> [Length; 2] {
+        std::array::from_fn(|i| {
+            let off = self.bytes.start as usize + 2 + i * self.stride;
+            let data = Reader(&raw[off..]).block().unwrap();
+            Reader(&data[3..]).animation_length(true).unwrap()
+        })
+    }
+    pub fn width_sample(self, pos: f64, ends: [f32; 2]) -> f32 {
+        let [a, b] = ends.map(f64::from);
+        (a + (b - a) * self.curve.ease(pos)) as f32
     }
     pub fn position(self, elapsed: Duration) -> (f64, bool) {
         let elapsed = elapsed.as_secs_f64() * 1000.;

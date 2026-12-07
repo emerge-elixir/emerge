@@ -701,3 +701,40 @@ fn a_mixed_change_samples_each_field_once_and_reverses_only_replaced_fields() {
     assert!(!t.motion_active());
     assert!(shown.rasterize().is_ok());
 }
+
+#[test]
+fn regular_pixel_and_weighted_row_keys_interpolate_allocations_not_weights() {
+    let at = Instant::now();
+    let ms = |n| at + Duration::from_millis(n);
+    let weight = |v: f64| [vec![1, 3], v.to_be_bytes().to_vec()].concat();
+    let a = |from, to| {
+        block(&[
+            px(1, 10.),
+            px(2, 20.),
+            color([255, 0, 0]),
+            vec![40, 1],
+            keyframes(&[block(&[from]), block(&[to])], 100., "linear", &[1]),
+        ])
+    };
+    for (from, to, start, mid) in [
+        (px(1, 40.), vec![1, 0], 40, 170),
+        (vec![1, 0], weight(3.), 300, 375),
+        (weight(3.), px(1, 50.), 450, 250),
+    ] {
+        let mut p = Publisher::new(0);
+        let mut t = Tree::for_session(0);
+        let attrs = a(from, to);
+        p.apply(&row(attrs.clone()), 1.)
+            .unwrap()
+            .install_at(&mut t, at);
+        let pin = frame(&mut t, ms(0));
+        verify(&pin, start);
+        verify(&frame(&mut t, ms(50)), mid);
+        p.apply(&set(2, 4, attrs), 1.)
+            .unwrap()
+            .install_at(&mut t, ms(51));
+        verify(&frame(&mut t, ms(100)), start);
+        verify(&frame(&mut t, ms(150)), mid);
+        verify(&pin, start);
+    }
+}

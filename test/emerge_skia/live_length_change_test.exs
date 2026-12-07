@@ -37,6 +37,29 @@ defmodule EmergeSkia.LiveLengthChangeTest do
     )
   end
 
+  for policy <- [:reject, :warn_and_skip] do
+    test "#{policy} delivers an intermediate regular weighted width and the jointly allocated endpoint" do
+      run = Animation.animate([[width(fill())], [width(fill(3))]], 480, :linear)
+
+      tree =
+        row([width(px(80)), height(px(10))], [
+          el([width(px(8)), height(fill()), Background.color(:red), run], none()),
+          el([width(fill()), height(fill()), Background.color(:blue)], none())
+        ])
+
+      Headless.mount({80, 10}, fn -> tree end, [], unsupported_features: unquote(policy))
+      sample = fn p, x -> binary_part(p, 4 * x, 4) end
+
+      Headless.pixels_matching(fn p ->
+        sample.(p, 40) == <<255, 0, 0, 255>> and sample.(p, 54) == <<0, 0, 255, 255>>
+      end)
+
+      Headless.pixels_matching(fn p ->
+        sample.(p, 59) == <<255, 0, 0, 255>> and sample.(p, 60) == <<0, 0, 255, 255>>
+      end)
+    end
+  end
+
   defp changes(initial, edited, x, policy \\ :reject) do
     {pid, renderer} =
       Headless.mount({600, 60}, initial, [:pointer_move], unsupported_features: policy)

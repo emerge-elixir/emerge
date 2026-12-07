@@ -203,7 +203,7 @@ impl Batch {
             }
         }
         match owner.motion_effect {
-            MotionEffect::ShareWidth => {
+            MotionEffect::ShareWidth | MotionEffect::RowKeyframes => {
                 if !self
                     .site_parent(e, id)
                     .is_some_and(|p| self.declaration(e, p).0 == Shape::Row)

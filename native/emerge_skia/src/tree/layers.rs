@@ -1623,6 +1623,9 @@ impl Layers {
         }
         let offer_children = old
             .is_none_or(|w| w.inner != inner || w.new_edge || w.child_height != width.child_height);
+        if e.slots[k].stats.children.regular_width() && e.attrs.version.is_some() {
+            shapes::FillShares::prepare_regular(e, k, inner);
+        }
         if e.slots[k].stats.children.changes_fill() && e.attrs.version.is_some() {
             shapes::FillShares::prepare_change(e, k, inner);
         }

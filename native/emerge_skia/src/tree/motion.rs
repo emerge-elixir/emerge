@@ -88,7 +88,7 @@ impl Sample {
     }
 }
 struct Track {
-    allocation: Option<(u64, u32, u32)>,
+    allocation: Option<((u64, u32, u32), [f32; 2])>,
     source: Arc<declaration::Block>,
     pose: Attrs,
     property: Property,
@@ -428,10 +428,16 @@ impl Motion {
                 return;
             }
             t.remember(change);
-            if t.property
-                .spec()
-                .is_some_and(|old| old.same(&t.source.raw, spec, &source.raw))
-            {
+            if t.property.spec().is_some_and(|old| {
+                if t.source.attrs.motion_effect == MotionEffect::RowKeyframes
+                    || source.attrs.motion_effect == MotionEffect::RowKeyframes
+                {
+                    t.source.attrs.motion_effect == source.attrs.motion_effect
+                        && old.identical(&t.source.raw, spec, &source.raw)
+                } else {
+                    old.same(&t.source.raw, spec, &source.raw)
+                }
+            }) {
                 t.pose.clone_from(&source.attrs);
                 t.current.apply(&mut t.pose, &source.raw, Some(spec));
                 t.property = Property::Regular(spec);

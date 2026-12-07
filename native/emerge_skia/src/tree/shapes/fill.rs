@@ -68,15 +68,16 @@ impl<'a> Slot<'a> {
 
 impl<'e> Mounted<'e, Children> {
     pub(super) fn width_slot(&self, cx: &FlowCx<'_>, c: Key) -> Slot<'e> {
-        if self.elements.attrs[c].motion_effect == MotionEffect::ShareWidth
-            && let Some(v) = self.elements.attrs.motion.shared_width(c)
+        if matches!(
+            self.elements.attrs[c].motion_effect,
+            MotionEffect::ShareWidth | MotionEffect::RowKeyframes
+        ) && let Some(v) = self
+            .elements
+            .attrs
+            .motion
+            .width_charge(c, self.elements.layout_scale(c))
         {
-            return Slot::new(
-                self.elements,
-                c,
-                Length::Px(v),
-                scale::pixels(v, self.elements.layout_scale(c)),
-            );
+            return Slot::new(self.elements, c, Length::Px(0.), v);
         }
         Slot::new(
             self.elements,
@@ -153,6 +154,51 @@ pub(in crate::tree) enum FillShares {
 impl FillShares {
     // Resolve all incoming finite widths together, not against other children's
     // current samples. Only direct children of an admitted Row share this pool.
+    pub(in crate::tree) fn prepare_regular(e: &mut Elements, k: Key, inner: f32) {
+        let scale = e.layout_scale(k);
+        let basis = (e.topology, inner.to_bits(), scale.to_bits());
+        let kids = e.children(k);
+        let Some(&owner) = kids
+            .iter()
+            .find(|&&c| e.attrs[c].motion_effect == MotionEffect::RowKeyframes)
+        else {
+            return;
+        };
+        if e.attrs.motion.allocation(owner) == Some(basis) {
+            return;
+        }
+        let b = &e.attrs.version.as_ref().unwrap().get(owner).unwrap().block;
+        let ends = wire::regular::Spec::from_attrs(&b.attrs, &b.raw)
+            .row_widths(&b.raw)
+            .map(|l| {
+                if let Length::Px(px) = l {
+                    return scale::pixels(px, e.layout_scale(owner));
+                }
+                let slot = |c| {
+                    let length = if c == owner {
+                        l
+                    } else {
+                        e.attrs[c].sizing.width
+                    };
+                    let fixed = if let Length::Px(v) = length {
+                        scale::pixels(v, e.layout_scale(c))
+                    } else {
+                        0.
+                    };
+                    Slot::new(e, c, length, fixed)
+                };
+                Self::group(
+                    Some(inner),
+                    scale::pixels(e.attrs[k].main_spacing(0).charge(), scale),
+                    kids,
+                    slot,
+                )
+                .unwrap()
+                .offer(slot(owner))
+                .unwrap()
+            });
+        e.attrs.motion.set_allocation(owner, basis, ends);
+    }
     pub(in crate::tree) fn prepare_change(e: &mut Elements, k: Key, inner: f32) {
         let scale = e.layout_scale(k);
         let basis = (e.topology, inner.to_bits(), scale.to_bits());
@@ -181,7 +227,7 @@ impl FillShares {
                 let dest = shares.offer(Slot::new(e, c, a.sizing.width, 0.)).unwrap();
                 let b = &e.attrs.version.as_ref().unwrap().get(c).unwrap().block;
                 e.attrs.motion.measured_size(c, b, dest, e.layout_scale(c));
-                e.attrs.motion.set_allocation(c, basis);
+                e.attrs.motion.set_allocation(c, basis, [0.; 2]);
             }
         }
     }

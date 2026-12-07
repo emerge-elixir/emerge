@@ -500,6 +500,10 @@ fn decode_funded(
                 let data = r.block()?;
                 match regular::Spec::decode(raw, data) {
                     Ok(s) => regular = Some(s),
+                    Err(e) if live && shape == Shape::El => {
+                        regular::Spec::validate_row_pair(data).map_err(|_| e)?;
+                        a.motion_effect = MotionEffect::RowKeyframes;
+                    }
                     Err(e) if !live && shape == Shape::El => {
                         still_regular = Some(regular::StillLengths::read(data).map_err(|_| e)?)
                     }
@@ -547,6 +551,21 @@ fn decode_funded(
     }
     if !r.0.is_empty() {
         return Err("trailing attribute bytes".into());
+    }
+    if a.motion_effect == MotionEffect::RowKeyframes {
+        if entrance.is_some()
+            || a.animation.has_exit()
+            || states.any()
+            || layout_angle
+            || a.layout_scale.is_some()
+            || a.scroll.port()
+            || !(pixel_axes[0] || literal_fill_width)
+        {
+            return Err("regular fill width requires a plain Row participant".into());
+        }
+        largest_px[0] = largest_px[0].max(CHANGE_WIDTH_LIMIT);
+        a.sizing.width = Length::Fill;
+        a.line_floor = None;
     }
     if shape == Shape::Slider {
         a.slider_params(raw)?;

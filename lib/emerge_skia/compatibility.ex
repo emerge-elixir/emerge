@@ -122,7 +122,7 @@ defmodule EmergeSkia.Compatibility do
       attributes(
         e,
         ctx,
-        if(wide? and site != :allocation_row, do: :wide_metrics, else: site),
+        if(wide? and site not in [:allocation_row, :keyframe_row], do: :wide_metrics, else: site),
         host
       )
 
@@ -139,10 +139,17 @@ defmodule EmergeSkia.Compatibility do
 
     child_site =
       cond do
-        (ctx.extensions &&& 16) != 0 and share_row?(e) -> :allocation_row
-        wide? -> :wide_metrics
-        ctx.accordion? -> height_site(e, site)
-        true -> e.type
+        allocation = (ctx.extensions &&& 16) != 0 and allocation_site(e, ctx.extensions) ->
+          allocation
+
+        wide? ->
+          :wide_metrics
+
+        ctx.accordion? ->
+          height_site(e, site)
+
+        true ->
+          e.type
       end
 
     {children, ctx} = edges(e.children, ctx, depth, hidden?, group, child_site, e.type)
@@ -277,18 +284,54 @@ defmodule EmergeSkia.Compatibility do
   defp bounded_edges?(t) when is_tuple(t), do: Enum.all?(Tuple.to_list(t), &bounded_edges?/1)
   defp bounded_edges?(_), do: false
 
-  defp share_row?(%{type: :row, attrs: a, children: kids}) do
-    match?({:px, v} when v <= @max_change_width, a[:width]) and is_nil(a[:animate]) and
-      Enum.all?(kids, fn %{type: kind, attrs: c} ->
-        kind == :el and (match?({:px, _}, c[:width]) or fill_width?(c[:width])) and
-          is_nil(c[:layout_rotate]) and is_nil(c[:layout_scale]) and is_nil(c[:animate]) and
-          is_nil(c[:animate_enter]) and
-          (is_nil(c[:animate_change]) or
-             match?(%{width: _} = p when map_size(p) == 1, c[:animate_change]))
+  defp allocation_site(%{type: :row, attrs: a, children: kids}, extensions) do
+    if match?({:px, v} when v <= @max_change_width, a[:width]) and is_nil(a[:animate]) do
+      Enum.reduce_while(kids, :passive, fn %{type: kind, attrs: c}, mode ->
+        cond do
+          kind != :el or not (match?({:px, _}, c[:width]) or fill_width?(c[:width])) or
+            not is_nil(c[:layout_rotate]) or not is_nil(c[:layout_scale]) or
+              not is_nil(c[:animate_enter]) ->
+            {:halt, nil}
+
+          is_nil(c[:animate]) and is_nil(c[:animate_change]) ->
+            {:cont, mode}
+
+          mode != :keyframe_row and is_nil(c[:animate]) and
+              match?(%{width: _} = p when map_size(p) == 1, c[:animate_change]) ->
+            {:cont, :allocation_row}
+
+          mode == :passive and (extensions &&& 262_144) != 0 and is_nil(c[:animate_change]) and
+            is_nil(c[:animate_exit]) and no_overrides?(c) and c[:scrollbar_x] != true and
+            c[:scrollbar_y] != true and row_keys?(c[:animate]) ->
+            {:cont, :keyframe_row}
+
+          true ->
+            {:halt, nil}
+        end
       end)
+      |> case do
+        :passive -> :allocation_row
+        mode -> mode
+      end
+    end
   end
 
-  defp share_row?(_), do: false
+  defp allocation_site(_, _), do: nil
+  defp row_keys?(nil), do: false
+
+  defp row_keys?(spec) do
+    case Emerge.Engine.AttrValidation.normalize_animation!(spec).keyframes do
+      [a, b] ->
+        Enum.all?([a, b], fn row ->
+          map_size(row) == 1 and
+            (fill_width?(row[:width]) or match?({:px, v} when v <= @max_change_width, row[:width]))
+        end) and (fill_width?(a[:width]) or fill_width?(b[:width]))
+
+      _ ->
+        false
+    end
+  end
+
   defp fill_width?(width), do: width == :fill or match?({:fill, _}, width)
 
   defp label?(%{attrs: owner, children: [%{type: :text, attrs: text}]}, site)
@@ -450,7 +493,7 @@ defmodule EmergeSkia.Compatibility do
         {:animate, val}, {kept, mask} when scope != :none ->
           spec = Emerge.Engine.AttrValidation.normalize_animation!(val)
 
-          if regular?(kind, attrs, spec, scope) or
+          if (site == :keyframe_row and row_keys?(spec)) or regular?(kind, attrs, spec, scope) or
                scaled_regular?(element, spec, extensions, host) or
                extended_regular?(kind, attrs, spec, extensions),
              do: {kept, mask},
