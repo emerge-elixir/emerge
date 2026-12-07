@@ -395,8 +395,33 @@ defmodule EmergeSkia.Compatibility do
                 false
             end
 
+          supported_fields? =
+            (extensions &&& 16384) != 0 and size_styles?(attrs, extensions) and
+              not Enum.any?(
+                [:scroll_position_x, :scroll_position_y, :scroll_x, :scroll_y],
+                &attrs[&1]
+              ) and
+              Enum.all?(fields, fn {name, _} ->
+                case {name, Map.get(attrs, name)} do
+                  {axis, {:px, v}} when axis in [:width, :height] ->
+                    v <= @max_change_width
+
+                  {axis, v} when axis in [:move_x, :move_y, :scale] and is_number(v) ->
+                    abs(v) <= 65_536 and (axis != :scale or is_nil(attrs[:layout_scale]))
+
+                  {:alpha, v} when is_number(v) ->
+                    v >= 0 and v <= 1
+
+                  {:rotate, v} when is_number(v) ->
+                    true
+
+                  _ ->
+                    false
+                end
+              end)
+
           qualified? =
-            kind == :el and supported_axis? and
+            kind == :el and (supported_axis? or supported_fields?) and
               not Map.has_key?(attrs, :animate) and not Map.has_key?(attrs, :layout_rotate) and
               attrs[:scrollbar_x] != true and attrs[:scrollbar_y] != true
 

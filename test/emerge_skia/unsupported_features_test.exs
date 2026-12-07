@@ -485,6 +485,36 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     end
   end
 
+  test "paint change keeps its installed translation and independent alpha clock" do
+    tree = fn x, a ->
+      el(
+        [
+          width(px(10)),
+          height(px(10)),
+          Background.color(:red),
+          Animation.change([Transform.move_x(x)], 220, :linear),
+          Animation.change([Transform.alpha(a)], 440, :linear)
+        ],
+        none()
+      )
+    end
+
+    for policy <- [:reject, :warn_and_skip] do
+      r = start(config(policy))
+      {state, assigned} = EmergeSkia.upload_tree(r, tree.(0, 1))
+      assert map_size(assigned.attrs.animate_change) == 2
+      assert binary_part(Headless.pixels(), 0, 4) == <<255, 0, 0, 255>>
+      EmergeSkia.patch_tree(r, state, tree.(25, 0.2))
+
+      Headless.pixels_matching(fn p ->
+        <<_, _, _, a>> = binary_part(p, 25 * 4, 4)
+        binary_part(p, 0, 4) == <<0, 0, 0, 0>> and a in 80..220
+      end)
+
+      Headless.pixels_matching(&(binary_part(&1, 25 * 4, 4) == <<51, 0, 0, 51>>))
+    end
+  end
+
   test "a mixed change policy is skipped or refused as a whole; both authored targets survive projection" do
     tree = el([Animation.change([width(px(7)), height(content())], 100, :linear)], none())
     strict = start(config(:reject))

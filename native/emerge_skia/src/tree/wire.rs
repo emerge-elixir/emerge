@@ -302,20 +302,17 @@ pub(super) const ENTER_OFFSET_LIMIT: f64 = 65_536.;
 // Leave a finite device-space envelope for any earlier width from this policy,
 // including through reparenting or a later display scale change.
 pub(super) const CHANGE_WIDTH_LIMIT: f64 = (1u128 << 64) as f64;
+use motion::fields::Field;
 pub(super) type AxisTiming = (std::time::Duration, regular::Curve);
-pub(super) fn change_size_timing(data: &[u8]) -> Result<[Option<AxisTiming>; 2]> {
+pub(super) fn change_timing(data: &[u8]) -> Result<[Option<AxisTiming>; 7]> {
     let mut r = Reader(data);
     let n = r.count()?;
-    if !(1..=2).contains(&n) {
-        return Err("unsupported change policy: expected width or height".into());
+    if !(1..=7).contains(&n) {
+        return Err("unsupported change policy: expected one to seven fields".into());
     }
-    let mut axes = [None; 2];
+    let mut axes = [None; 7];
     for _ in 0..n {
-        let axis = match r.string()? {
-            "width" => 0,
-            "height" => 1,
-            _ => return Err("unsupported change policy: expected width or height".into()),
-        };
+        let axis = Field::named(r.string()?).ok_or("unsupported change policy field")? as usize;
         let d = std::time::Duration::try_from_secs_f64(r.number()? / 1000.)
             .map_err(|_| "invalid change duration")?;
         if d.is_zero() || std::time::Instant::now().checked_add(d).is_none() {
@@ -334,11 +331,16 @@ pub(super) fn change_size_timing(data: &[u8]) -> Result<[Option<AxisTiming>; 2]>
     Ok(axes)
 }
 impl Attrs {
+    pub(super) fn changes(&self) -> bool {
+        matches!(self.motion_effect, MotionEffect::ChangeGroup(_)) || self.changes_size()
+    }
     pub(super) fn changes_size(&self) -> bool {
+        if let MotionEffect::ChangeGroup(m) = self.motion_effect {
+            return m & 3 != 0;
+        }
         matches!(
             self.motion_effect,
             MotionEffect::ChangeWidth
-                | MotionEffect::ChangeAxes
                 | MotionEffect::ChangeHeight
                 | MotionEffect::ShareWidth
                 | MotionEffect::ContentWidth
@@ -365,6 +367,7 @@ fn decode_funded(
     let mut pixel_axes = [false; 2];
     let mut literal_fill_width = false;
     let mut literal_content_height = false;
+    let mut paint_offsets = [0; 5];
     let mut regular = None;
     let mut entrance = None;
     let (mut layout_angle, mut paint_angle, mut paint_scale) = (false, false, false);
@@ -455,6 +458,9 @@ fn decode_funded(
             30 => a.text_align = Some(r.alignment("text alignment")?),
             12 => r.background(&mut a, raw, shape)?,
             tag @ (13..=15 | 17 | 31..=35 | 47..=52) => {
+                if (31..=35).contains(&tag) {
+                    paint_offsets[usize::from(tag - 31)] = (raw.len() - r.0.len()) as u32;
+                }
                 paint_angle |= tag == 33;
                 paint_scale |= tag == 34;
                 r.decorative(tag, raw, shape, &mut a, false, false)?;
@@ -467,11 +473,15 @@ fn decode_funded(
             }
             84 if !a.animation.sampled() && entrance.is_none() => {
                 a.animation.set_offset(raw.len() - r.0.len());
-                a.motion_effect = match change_size_timing(r.block()?)? {
-                    [Some(_), Some(_)] => MotionEffect::ChangeAxes,
-                    [Some(_), None] => MotionEffect::ChangeWidth,
-                    [None, Some(_)] => MotionEffect::ChangeHeight,
-                    _ => unreachable!(),
+                let times = change_timing(r.block()?)?;
+                let mask = Field::ALL
+                    .into_iter()
+                    .filter(|&f| times[f as usize].is_some())
+                    .fold(0, |m, f| m | f.bit());
+                a.motion_effect = match mask {
+                    1 => MotionEffect::ChangeWidth,
+                    2 => MotionEffect::ChangeHeight,
+                    m => MotionEffect::ChangeGroup(m),
                 };
             }
             67 => {
@@ -488,7 +498,7 @@ fn decode_funded(
                 a.animation.set_offset(raw.len() - r.0.len());
                 regular = Some(regular::Spec::decode(raw, r.block()?)?);
             }
-            66 if entrance.is_none() && !a.changes_size() => {
+            66 if entrance.is_none() && !a.changes() => {
                 let offset = raw.len() - r.0.len();
                 let (spec, reach) = regular::Spec::decode(raw, r.block()?)?;
                 if shape != Shape::El || !spec.supports_enter(&reach) {
@@ -567,20 +577,41 @@ fn decode_funded(
                 "unsupported height change: expected a fill-width content-height accordion".into(),
             );
         }
-    } else if a.motion_effect == MotionEffect::ChangeAxes {
+    } else if let MotionEffect::ChangeGroup(mask) = a.motion_effect {
         if shape != Shape::El
-            || pixel_axes != [true; 2]
-            || largest_px.iter().any(|&v| v > CHANGE_WIDTH_LIMIT)
             || a.scroll.port()
             || layout_angle
             || states.any() && !states.solid_colors(raw, true)?
         {
-            return Err(
-                "unsupported change policy: joint dimension change requires a pixel-sized El"
-                    .into(),
-            );
+            return Err("unsupported change policy owner".into());
         }
-        largest_px = [CHANGE_WIDTH_LIMIT; 2];
+        a.shape_at[1..].copy_from_slice(&paint_offsets[2..]);
+        for f in Field::of(mask) {
+            match f {
+                Field::Width | Field::Height => {
+                    let i = f as usize;
+                    if !pixel_axes[i] || largest_px[i] > CHANGE_WIDTH_LIMIT {
+                        return Err("unsupported change policy: group size requires a literal pixel dimension".into());
+                    }
+                    largest_px[i] = CHANGE_WIDTH_LIMIT;
+                }
+                _ => {
+                    if paint_offsets[f as usize - 2] == 0 {
+                        return Err("missing authored change target".into());
+                    }
+                    let v = f.target(&a, raw);
+                    match f {
+                        Field::X | Field::Y if v.abs() <= ENTER_OFFSET_LIMIT => {
+                            largest_px[0] = largest_px[0].max(ENTER_OFFSET_LIMIT)
+                        }
+                        Field::Alpha if (0. ..=1.).contains(&v) => (),
+                        Field::Turn => (),
+                        Field::Zoom if v.abs() <= ENTER_OFFSET_LIMIT => (),
+                        _ => return Err("unsupported change policy target range".into()),
+                    }
+                }
+            }
+        }
     } else if a.changes_size() {
         let axis = usize::from(a.motion_effect == MotionEffect::ChangeHeight);
         let content = axis == 0

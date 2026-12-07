@@ -80,7 +80,10 @@ impl Attrs {
         self.has_rules() || self.states.rules
     }
     pub fn priced_group(&self) -> bool {
-        self.motion_effect == MotionEffect::Alpha || self.opacity.is_some() || self.states.group
+        matches!(self.motion_effect, MotionEffect::ChangeGroup(m) if m & super::motion::fields::Field::Alpha.bit()!=0)
+            || self.motion_effect == MotionEffect::Alpha
+            || self.opacity.is_some()
+            || self.states.group
     }
     pub fn priced_pose(&self) -> bool {
         self.pose_declared || self.states.pose

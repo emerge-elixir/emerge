@@ -8,7 +8,7 @@ pub(in crate::tree) struct Run {
     first: OnceLock<Instant>,
     done: AtomicBool,
     from: f64,
-    to: f64,
+    pub(super) to: f64,
     duration: Duration,
     curve: wire::regular::Curve,
 }
@@ -24,7 +24,14 @@ impl Run {
             (Sample::Value(self.to), true)
         } else {
             (
-                Sample::Value(self.from + (self.to - self.from) * self.curve.ease(t)),
+                Sample::Value({
+                    let u = self.curve.ease(t);
+                    if self.from.signum() == self.to.signum() {
+                        self.from + (self.to - self.from) * u
+                    } else {
+                        self.from * (1. - u) + self.to * u
+                    }
+                }),
                 false,
             )
         }
@@ -37,36 +44,25 @@ fn axis(a: &Attrs) -> usize {
     ))
 }
 impl Track {
-    pub(super) fn axes(&self) -> [f64; 2] {
-        [self.pose.sizing.width, self.pose.sizing.height].map(|v| match v {
-            Length::Px(p) => p,
-            _ => unreachable!(),
-        })
-    }
     fn axis_run(&self, i: usize) -> Option<(&Arc<Run>, f64)> {
         match &self.property {
-            Property::ChangeAxes(r) => Some((&r[i], self.axes()[i])),
+            Property::ChangeGroup(g) => g.get(fields::Field::ALL[i]),
             Property::ChangeSize(r) if axis(&self.source.attrs) == i => {
                 Some((r, self.current.value().unwrap()))
             }
             _ => None,
         }
     }
-    fn receipts(&self) -> [Option<Receipt>; 2] {
+    fn receipts(&self) -> arrayvec::ArrayVec<Receipt, 7> {
         match &self.property {
-            Property::ChangeAxes(r) => {
-                let v = self.axes();
-                std::array::from_fn(|i| Some(Receipt(r[i].clone(), v[i], v[i] == r[i].to)))
-            }
-            Property::ChangeSize(r) => [
-                Some(Receipt(
-                    r.clone(),
-                    self.current.value().unwrap(),
-                    self.terminal,
-                )),
-                None,
-            ],
-            _ => [None, None],
+            Property::ChangeGroup(g) => g.receipts().map(|(r, v, d)| Receipt(r, v, d)).collect(),
+            Property::ChangeSize(r) => std::iter::once(Receipt(
+                r.clone(),
+                self.current.value().unwrap(),
+                self.terminal,
+            ))
+            .collect(),
+            _ => Default::default(),
         }
     }
 }
@@ -78,24 +74,28 @@ impl Motion {
         change: &mut changes::Change,
         at: Instant,
     ) {
-        if let Some(t) = self.tracks.get(&k) {
+        if let Some(t) = self.tracks.get_mut(&k) {
             if Arc::ptr_eq(&t.source, source) {
                 return;
             }
             t.remember(change);
         }
-        if source.attrs.motion_effect == MotionEffect::ChangeAxes {
-            let goals = [source.attrs.sizing.width, source.attrs.sizing.height].map(|v| match v {
-                Length::Px(n) => n,
-                _ => unreachable!(),
-            });
-            let timing = Self::timing(source);
-            let pair =
-                std::array::from_fn::<_, 2, _>(|i| self.run(k, i, goals[i], timing[i].unwrap()));
-            let [w, h] = pair;
+        if let MotionEffect::ChangeGroup(mask) = source.attrs.motion_effect {
+            let times = Self::timing(source);
             let mut pose = source.attrs.clone();
-            pose.sizing.width = Length::Px(w.1);
-            pose.sizing.height = Length::Px(h.1);
+            let g = fields::Group::new(
+                fields::Field::of(mask).map(|f| {
+                    let (r, v) = self.run(
+                        k,
+                        f as usize,
+                        f.target(&source.attrs, &source.raw),
+                        times[f as usize].unwrap(),
+                    );
+                    (f, r, v)
+                }),
+                &mut pose,
+            );
+            let terminal = g.receipts().all(|(_, _, d)| d);
             self.remove(k);
             self.insert(
                 k,
@@ -103,14 +103,14 @@ impl Motion {
                     allocation: None,
                     source: source.clone(),
                     pose,
-                    property: Property::ChangeAxes([w.0, h.0]),
+                    property: Property::ChangeGroup(g),
                     start: at,
                     #[cfg(test)]
                     duration: Duration::ZERO,
                     first: None,
                     end: None,
                     current: Sample::Value(0.),
-                    terminal: w.1 == goals[0] && h.1 == goals[1],
+                    terminal,
                     slot: None,
                 },
                 true,
@@ -131,11 +131,11 @@ impl Motion {
         };
         self.start_size(k, source, to, at);
     }
-    fn timing(source: &declaration::Block) -> [Option<wire::AxisTiming>; 2] {
+    fn timing(source: &declaration::Block) -> [Option<wire::AxisTiming>; 7] {
         let data = wire::Reader(&source.raw[source.attrs.animation.offset()..])
             .block()
             .unwrap();
-        wire::change_size_timing(data).unwrap()
+        wire::change_timing(data).unwrap()
     }
     fn run(
         &self,
@@ -233,7 +233,7 @@ impl Motion {
         let mut receipts = self
             .active
             .iter()
-            .flat_map(|k| self.tracks[k].receipts().into_iter().flatten())
+            .flat_map(|k| self.tracks[k].receipts())
             .peekable();
         if receipts.peek().is_none() {
             return Some(Frame::default());
@@ -291,14 +291,17 @@ impl Bank {
         }
         Ok(bank)
     }
-    pub(in crate::tree) fn credit(n: usize) -> u128 {
+    pub(in crate::tree) fn credit(n: usize, field_sets: usize) -> u128 {
         if n == 0 {
             return 0;
         }
         let n = n as u128;
         let s = SESSION_READERS as u128;
         let arc = 2 * size_of::<usize>();
-        base_price::array::<true, Arc<Vec<Receipt>>>(s)
+        2 * field_sets as u128
+            * (base_price::allocation::<true>(size_of::<fields::Group>() as u128)
+                + base_price::allocation::<true>((arc + size_of::<fields::Snapshot>()) as u128))
+            + base_price::array::<true, Arc<Vec<Receipt>>>(s)
             + s * (base_price::allocation::<true>((arc + size_of::<Vec<Receipt>>()) as u128)
                 + base_price::array::<true, Receipt>(n))
             + (s + 2)

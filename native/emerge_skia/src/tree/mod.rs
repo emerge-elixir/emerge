@@ -346,7 +346,7 @@ enum MotionEffect {
     FontMaterial,
     Enter,
     ChangeWidth,
-    ChangeAxes,
+    ChangeGroup(u8),
     ChangeHeight,
     ShareWidth,
     ContentWidth,
@@ -408,7 +408,8 @@ struct Attrs {
     height_floor: Option<Bounds<f64>>,
     align: [Option<Alignment>; 2],
     space_evenly: bool,
-    // Slider: range/value offsets. El: exit (slot zero) and paired enter (slot one) offsets.
+    // Shape-specific metadata. On an El, slot zero is the exit offset; a change
+    // group uses slots 1..4 for raw paint angle, zoom and alpha targets.
     shape_at: [u32; 4],
     // Admission also checks operands masked by a tighter bound. This is not a layout input.
     largest_length_px: f64,

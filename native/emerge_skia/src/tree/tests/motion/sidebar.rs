@@ -603,3 +603,101 @@ fn changing_two_pixel_axes_keeps_field_clocks_and_installed_sources_independent(
     assert!(!t.motion_active());
     assert_ne!(first.rasterize().unwrap(), shown.rasterize().unwrap());
 }
+
+#[test]
+fn a_mixed_change_samples_each_field_once_and_reverses_only_replaced_fields() {
+    let at = Instant::now();
+    let ms = |n| at + Duration::from_millis(n);
+    let names = [
+        "width", "height", "move_x", "move_y", "rotate", "scale", "alpha",
+    ];
+    let attrs = |values: [f64; 7], tracked| {
+        let [w, h, x, y, turn, zoom, alpha] = values;
+        let mut f = vec![
+            px(1, w),
+            px(2, h),
+            number(31, x),
+            number(32, y),
+            number(33, turn),
+            number(34, zoom),
+            number(35, alpha),
+            color([255, 0, 0]),
+            vec![40, 1],
+        ];
+        if tracked {
+            let data = names
+                .into_iter()
+                .zip([100., 200., 200., 200., 200., 200., 200.])
+                .fold(vec![0, 7], |mut b, (name, d)| {
+                    b.extend_from_slice(&policy(name, d, "linear")[7..]);
+                    b
+                });
+            f.push([&[84][..], &(data.len() as u32).to_be_bytes(), &data].concat());
+        }
+        block(&f)
+    };
+    let a = [20., 10., 0., 0., 0., 1., 1.];
+    let b = [60., 50., 20., 10., 90., 1.5, 0.2];
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    p.apply(&row(attrs(a, true)), 1.)
+        .unwrap()
+        .install_at(&mut t, at);
+    let check = |t: &mut Tree, time, values, ack| {
+        let mut d = Tree::default();
+        d.upload(&row(attrs(values, false))).unwrap();
+        let now = ms(time);
+        t.sample_motion(now);
+        t.refresh(160., 80., 1.).unwrap();
+        d.refresh(160., 80., 1.).unwrap();
+        let s = t.seal().unwrap();
+        let want = d.seal().unwrap();
+        assert!(
+            s.rasterize().unwrap() == want.rasterize().unwrap(),
+            "at {time}"
+        );
+        for x in (0..160).step_by(2) {
+            for y in (0..80).step_by(2) {
+                let hit = |s: &paint::Scene| {
+                    s.hits
+                        .target_at(s.viewport, x as f32 + 0.5, y as f32 + 0.5)
+                        .map(|p| (p.1, p.2, p.3))
+                };
+                assert_eq!(hit(&s), hit(&want));
+            }
+        }
+        if ack {
+            s.size_frame.observe(now);
+        }
+        s
+    };
+    let v = |phase: f64| {
+        std::array::from_fn(|i| {
+            a[i] + (b[i] - a[i]) * if i == 0 { (phase * 2.).min(1.) } else { phase }
+        })
+    };
+    check(&mut t, 0, a, true);
+    p.apply(&set(2, 4, attrs(b, true)), 1.)
+        .unwrap()
+        .install_at(&mut t, at);
+    check(&mut t, 1, a, true);
+    let shown = check(&mut t, 51, v(0.25), true);
+    check(&mut t, 101, v(0.5), false);
+    let mut reversed = b;
+    reversed[0] = 20.;
+    reversed[6] = 1.;
+    p.apply(&set(2, 4, attrs(reversed, true)), 1.)
+        .unwrap()
+        .install_at(&mut t, ms(101));
+    let mut start = v(0.5);
+    start[0] = 40.;
+    start[6] = 0.8;
+    check(&mut t, 101, start, true);
+    let mut half = v(0.75);
+    half[0] = 30.;
+    half[6] = 0.85;
+    check(&mut t, 151, half, true);
+    check(&mut t, 301, reversed, true);
+    assert!(!t.motion_active());
+    assert!(shown.rasterize().is_ok());
+}

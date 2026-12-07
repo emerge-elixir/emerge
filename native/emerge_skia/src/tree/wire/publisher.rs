@@ -19,6 +19,7 @@ struct Totals {
     animations: usize,
     exits: usize,
     changes: usize,
+    field_sets: usize,
     multiline: usize,
     bound: usize,
     hover: usize,
@@ -42,11 +43,17 @@ impl Totals {
         let count = |n: &mut usize, v: usize| if add { *n += v } else { *n -= v };
         count(&mut self.nodes, 1);
         count(&mut self.exits, usize::from(a.animation.has_exit()));
+        count(
+            &mut self.field_sets,
+            usize::from(matches!(a.motion_effect, MotionEffect::ChangeGroup(_))),
+        );
         count(&mut self.styled, usize::from(a.states.any()));
         count(
             &mut self.changes,
-            usize::from(a.changes_size())
-                + usize::from(a.motion_effect == MotionEffect::ChangeAxes),
+            match a.motion_effect {
+                MotionEffect::ChangeGroup(m) => m.count_ones() as usize,
+                _ => usize::from(a.changes_size()),
+            },
         );
         count(
             &mut self.animations,
@@ -90,7 +97,7 @@ impl Totals {
 // A workspace is sent only on growth. Its arrays are provisioned against the
 // declaration, not borrowed from a computing tree. In steady state a turn
 // carries no computed stores. Two glyph generations can overlap in measure.
-const DIMENSIONS: usize = 29;
+const DIMENSIONS: usize = 30;
 #[derive(Default, Clone, Copy)]
 struct Capacity {
     // Already reserved by the writer for old and staged generational keys.
@@ -171,6 +178,7 @@ impl Capacity {
                 t.animations,
                 t.changes,
                 t.exits,
+                t.field_sets,
             ],
             window,
         })
@@ -234,6 +242,7 @@ impl Capacity {
             animations,
             changes,
             exits,
+            field_sets,
         ] = self.dimensions;
         let editors = single + multi;
         let hits = paint::HitDemand {
@@ -280,6 +289,7 @@ impl Capacity {
             0,    // active state masks priced below
             0,    // sparse animation owners priced below
             0,    // presentation receipts priced below
+            0,    // sparse multi-field change sets priced below
             0,    // installed exit sources priced below
         ];
         let legacy = std::iter::once(keys)
@@ -394,7 +404,7 @@ impl Capacity {
                             * (SESSION_READERS + 1) as u128
                         + interaction::styles::credit(styled)
                         + motion::Motion::credit(animations)
-                        + motion::size::Bank::credit(changes)
+                        + motion::size::Bank::credit(changes, field_sets)
                         + motion::exit::Bank::credit(exits)
                         + paint::hover_credit(hover, SESSION_READERS)
                         + paint::slider_credit(sliders, SESSION_READERS)

@@ -11,7 +11,7 @@ pub(super) enum Prior {
     None,
     Local(declaration::LocalKey),
     Sample(motion::Sample, std::sync::Arc<declaration::Block>),
-    Axes([f64; 2]),
+    Fields(std::sync::Arc<motion::fields::Snapshot>),
 }
 impl Prior {
     pub fn local(&self) -> Option<declaration::LocalKey> {
@@ -407,14 +407,13 @@ impl Layers {
                     self.enqueue(p, k, e);
                 }
             }
-            if let Prior::Axes(axes) = change.prior {
+            if let Prior::Fields(values) = &change.prior {
                 let base =
                     change.before.as_ref().map(|r| &r.block).unwrap_or_else(|| {
                         &e.attrs.version.as_ref().unwrap().get(k).unwrap().block
                     });
                 let mut old = base.styled(change.style_before).clone();
-                old.sizing.width = Length::Px(axes[0]);
-                old.sizing.height = Length::Px(axes[1]);
+                values.apply(&mut old);
                 self.invalidate_attrs(e, k, &old, &base.raw);
             }
             if let Prior::Sample(old, source) = &change.prior {

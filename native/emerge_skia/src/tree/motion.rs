@@ -1,6 +1,7 @@
 //! Actor-local effective attrs. Only running owners are visited at a display
 //! opportunity. A regular terminal pose stays effective without a ticking run.
 use super::*;
+pub(in crate::tree) mod fields;
 use std::{
     sync::{Arc, OnceLock},
     time::{Duration, Instant},
@@ -21,13 +22,12 @@ impl Endpoints {
         self.1 && observed
     }
 }
-#[derive(Clone)]
 pub(super) enum Property {
     Regular(Spec),
     Enter(Spec, Arc<declaration::Block>),
     Exit(Spec, exit::Pose),
     ChangeSize(Arc<size::Run>),
-    ChangeAxes([Arc<size::Run>; 2]),
+    ChangeGroup(Box<fields::Group>),
     #[cfg(test)]
     Width(f64, f64),
     #[cfg(test)]
@@ -111,14 +111,14 @@ impl Property {
     fn spec(&self) -> Option<Spec> {
         match self {
             Self::Regular(spec) => Some(*spec),
-            Self::Exit(..) | Self::Enter(_, _) | Self::ChangeSize(_) | Self::ChangeAxes(_) => None,
+            Self::Exit(..) | Self::Enter(_, _) | Self::ChangeSize(_) | Self::ChangeGroup(_) => None,
             #[cfg(test)]
             _ => None,
         }
     }
 }
 impl Track {
-    fn remember(&self, change: &mut changes::Change) {
+    fn remember(&mut self, change: &mut changes::Change) {
         if self.source.attrs.motion_effect.content_pass().is_some()
             || change.cold
             || !change.prior.empty()
@@ -129,8 +129,8 @@ impl Track {
         {
             return;
         }
-        if matches!(self.property, Property::ChangeAxes(_)) {
-            change.prior = changes::Prior::Axes(self.axes());
+        if let Property::ChangeGroup(g) = &mut self.property {
+            change.prior = changes::Prior::Fields(g.previous());
             return;
         }
         let source = match &self.property {
@@ -180,7 +180,7 @@ impl Track {
             },
         );
         match self.property {
-            Property::ChangeAxes(_) => unreachable!("axes sampled together"),
+            Property::ChangeGroup(_) => unreachable!("axes sampled together"),
             Property::ChangeSize(ref w) => w.sample(at),
             Property::Exit(spec, _) | Property::Enter(spec, _) | Property::Regular(spec) => {
                 let (pos, done) = spec.position(elapsed);
@@ -205,7 +205,7 @@ impl Track {
                     }
                     Property::Exit(..)
                     | Property::Regular(_)
-                    | Property::ChangeAxes(_)
+                    | Property::ChangeGroup(_)
                     | Property::ChangeSize(_)
                     | Property::Enter(_, _) => {
                         unreachable!()
@@ -264,7 +264,7 @@ impl Motion {
     }
     // Color-only state selection changes ink, not the sampled geometry or clock.
     pub fn select_style(&mut self, k: Key, mask: u8, c: &mut changes::Change) {
-        if let Some(t) = self.tracks.get(&k) {
+        if let Some(t) = self.tracks.get_mut(&k) {
             t.remember(c);
         }
         self.select_colors(k, mask);
@@ -389,12 +389,14 @@ impl Motion {
             t.handoff(at);
         }
         if let Some(t) = self.tracks.get_mut(&k)
-            && let Property::Enter(spec, captured) = &t.property
+            && matches!(t.property, Property::Enter(..))
         {
             if !Arc::ptr_eq(&t.source, source) {
                 t.remember(change);
                 t.pose.clone_from(&source.attrs);
-                if !t.terminal {
+                if !t.terminal
+                    && let Property::Enter(spec, captured) = &t.property
+                {
                     t.current.apply(&mut t.pose, &captured.raw, Some(*spec));
                 }
                 t.source = source.clone();
@@ -412,7 +414,7 @@ impl Motion {
         if !source.attrs.animation.sampled() {
             return;
         }
-        if source.attrs.changes_size() {
+        if source.attrs.changes() {
             self.bind_size(k, source, change, at);
             return;
         }
@@ -485,7 +487,7 @@ impl Tree {
             }
             if t.end.as_ref().is_some_and(|p| p.get().is_some())
                 || t.property.size().is_some_and(|w| w.finished())
-                || matches!(&t.property,Property::ChangeAxes(r) if r.iter().all(|w|w.finished()))
+                || matches!(&t.property,Property::ChangeGroup(r) if r.finished())
             {
                 if matches!(t.property, Property::Enter(..)) {
                     m.remove(m.active[i]);
@@ -502,18 +504,21 @@ impl Tree {
         for i in 0..e.attrs.motion.active.len() {
             let k = e.attrs.motion.active[i];
             let t = e.attrs.motion.tracks.get_mut(&k).unwrap();
-            if let Property::ChangeAxes(r) = &t.property {
-                let samples = r.each_ref().map(|r| r.sample(at));
-                let axes = samples.map(|(v, _)| v.value().unwrap());
-                t.terminal = samples.iter().all(|(_, done)| *done);
-                if t.axes() != axes {
+            if let Property::ChangeGroup(g) = &t.property {
+                let (dirty, samples) = g.samples(at, &mut t.pose);
+                if dirty {
                     if e.slots[k].change.before.is_none() {
                         e.slots[k].change.style_before =
                             e.attrs.active.get(&k).copied().unwrap_or(0);
                     }
                     t.remember(&mut e.slots[k].change);
-                    t.pose.sizing.width = Length::Px(axes[0]);
-                    t.pose.sizing.height = Length::Px(axes[1]);
+                }
+                let Property::ChangeGroup(g) = &mut t.property else {
+                    unreachable!()
+                };
+                t.terminal = g.advance(samples);
+                if dirty {
+                    self.exits.changed(k);
                     e.touch(k);
                     changed = true;
                 }
