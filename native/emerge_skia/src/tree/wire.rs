@@ -302,34 +302,43 @@ pub(super) const ENTER_OFFSET_LIMIT: f64 = 65_536.;
 // Leave a finite device-space envelope for any earlier width from this policy,
 // including through reparenting or a later display scale change.
 pub(super) const CHANGE_WIDTH_LIMIT: f64 = (1u128 << 64) as f64;
-pub(super) fn change_size_timing(
-    data: &[u8],
-) -> Result<(MotionEffect, std::time::Duration, regular::Curve)> {
+pub(super) type AxisTiming = (std::time::Duration, regular::Curve);
+pub(super) fn change_size_timing(data: &[u8]) -> Result<[Option<AxisTiming>; 2]> {
     let mut r = Reader(data);
-    if r.count()? != 1 {
-        return Err("unsupported change policy: expected width or height alone".into());
+    let n = r.count()?;
+    if !(1..=2).contains(&n) {
+        return Err("unsupported change policy: expected width or height".into());
     }
-    let field = match r.string()? {
-        "width" => MotionEffect::ChangeWidth,
-        "height" => MotionEffect::ChangeHeight,
-        _ => return Err("unsupported change policy: expected width or height alone".into()),
-    };
-    let duration = std::time::Duration::try_from_secs_f64(r.number()? / 1000.)
-        .map_err(|_| "invalid change duration")?;
-    if duration.is_zero() {
-        return Err("invalid change duration".into());
+    let mut axes = [None; 2];
+    for _ in 0..n {
+        let axis = match r.string()? {
+            "width" => 0,
+            "height" => 1,
+            _ => return Err("unsupported change policy: expected width or height".into()),
+        };
+        let d = std::time::Duration::try_from_secs_f64(r.number()? / 1000.)
+            .map_err(|_| "invalid change duration")?;
+        if d.is_zero() || std::time::Instant::now().checked_add(d).is_none() {
+            return Err("invalid change duration".into());
+        }
+        if axes[axis]
+            .replace((d, regular::Curve::read(&mut r)?))
+            .is_some()
+        {
+            return Err("duplicate change axis".into());
+        }
     }
-    let curve = regular::Curve::read(&mut r)?;
     if !r.0.is_empty() {
         return Err("trailing change policy bytes".into());
     }
-    Ok((field, duration, curve))
+    Ok(axes)
 }
 impl Attrs {
     pub(super) fn changes_size(&self) -> bool {
         matches!(
             self.motion_effect,
             MotionEffect::ChangeWidth
+                | MotionEffect::ChangeAxes
                 | MotionEffect::ChangeHeight
                 | MotionEffect::ShareWidth
                 | MotionEffect::ContentWidth
@@ -458,11 +467,12 @@ fn decode_funded(
             }
             84 if !a.animation.sampled() && entrance.is_none() => {
                 a.animation.set_offset(raw.len() - r.0.len());
-                let (field, duration, _) = change_size_timing(r.block()?)?;
-                if std::time::Instant::now().checked_add(duration).is_none() {
-                    return Err("invalid change duration".into());
-                }
-                a.motion_effect = field;
+                a.motion_effect = match change_size_timing(r.block()?)? {
+                    [Some(_), Some(_)] => MotionEffect::ChangeAxes,
+                    [Some(_), None] => MotionEffect::ChangeWidth,
+                    [None, Some(_)] => MotionEffect::ChangeHeight,
+                    _ => unreachable!(),
+                };
             }
             67 => {
                 if shape != Shape::El || a.animation.has_exit() {
@@ -557,6 +567,17 @@ fn decode_funded(
                 "unsupported height change: expected a fill-width content-height accordion".into(),
             );
         }
+    } else if a.motion_effect == MotionEffect::ChangeAxes {
+        if shape != Shape::El
+            || pixel_axes != [true; 2]
+            || largest_px.iter().any(|&v| v > CHANGE_WIDTH_LIMIT)
+            || a.scroll.port()
+            || layout_angle
+            || states.any() && !states.solid_colors(raw, true)?
+        {
+            return Err("unsupported change policy: joint dimension change requires a pixel-sized El".into());
+        }
+        largest_px = [CHANGE_WIDTH_LIMIT; 2];
     } else if a.changes_size() {
         let axis = usize::from(a.motion_effect == MotionEffect::ChangeHeight);
         let content = axis == 0

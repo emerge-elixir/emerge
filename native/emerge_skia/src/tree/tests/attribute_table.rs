@@ -64,7 +64,7 @@ fn shared_blocks_have_independent_occurrences_and_one_resident_charge() {
     let replacement = table(2, 2, &[(4, block(&[px(1, 8.)]))], &[record(2, 0, 4, &[])]);
     detached.patch(&replacement).unwrap();
     assert_eq!(
-        detached.elements.slots[a].change.attrs,
+        detached.elements.slots[a].change.prior.local(),
         detached.elements.attrs.local_key(b)
     );
     detached.refresh(80., 20., 1.).unwrap();

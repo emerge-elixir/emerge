@@ -27,6 +27,7 @@ pub(super) enum Property {
     Enter(Spec, Arc<declaration::Block>),
     Exit(Spec, exit::Pose),
     ChangeSize(Arc<size::Run>),
+    ChangeAxes([Arc<size::Run>; 2]),
     #[cfg(test)]
     Width(f64, f64),
     #[cfg(test)]
@@ -107,7 +108,7 @@ impl Property {
     fn spec(&self) -> Option<Spec> {
         match self {
             Self::Regular(spec) => Some(*spec),
-            Self::Exit(..) | Self::Enter(_, _) | Self::ChangeSize(_) => None,
+            Self::Exit(..) | Self::Enter(_, _) | Self::ChangeSize(_) | Self::ChangeAxes(_) => None,
             #[cfg(test)]
             _ => None,
         }
@@ -117,7 +118,7 @@ impl Track {
     fn remember(&self, change: &mut changes::Change) {
         if self.source.attrs.motion_effect.content_pass().is_some()
             || change.cold
-            || change.pose_before.is_some()
+            || !change.prior.empty()
             || change
                 .before
                 .as_ref()
@@ -125,10 +126,14 @@ impl Track {
         {
             return;
         }
+        if matches!(self.property, Property::ChangeAxes(_)) {
+            change.prior = changes::Prior::Axes(self.axes());
+            return;
+        }
         let source = match &self.property {
             Property::Enter(_, _) if self.terminal => {
                 if self.source.attrs.animation.follows() {
-                    change.pose_before = Some((Sample::Value(0.), self.source.clone()));
+                    change.prior = changes::Prior::Sample(Sample::Value(0.), self.source.clone());
                 }
                 return;
             }
@@ -137,7 +142,7 @@ impl Track {
         };
         change.enter_before = matches!(self.property, Property::Enter(..));
         change.exit_before = matches!(self.property, Property::Exit(..));
-        change.pose_before = Some((self.current, source.clone()));
+        change.prior = changes::Prior::Sample(self.current, source.clone());
     }
     // The entrance release frame already contains frame zero of the successor.
     // Only its installation may start that regular clock.
@@ -172,6 +177,7 @@ impl Track {
             },
         );
         match self.property {
+            Property::ChangeAxes(_) => unreachable!("axes sampled together"),
             Property::ChangeSize(ref w) => w.sample(at),
             Property::Exit(spec, _) | Property::Enter(spec, _) | Property::Regular(spec) => {
                 let (pos, done) = spec.position(elapsed);
@@ -196,6 +202,7 @@ impl Track {
                     }
                     Property::Exit(..)
                     | Property::Regular(_)
+                    | Property::ChangeAxes(_)
                     | Property::ChangeSize(_)
                     | Property::Enter(_, _) => {
                         unreachable!()
@@ -459,6 +466,7 @@ impl Tree {
             }
             if t.end.as_ref().is_some_and(|p| p.get().is_some())
                 || t.property.size().is_some_and(|w| w.finished())
+                || matches!(&t.property,Property::ChangeAxes(r) if r.iter().all(|w|w.finished()))
             {
                 if matches!(t.property, Property::Enter(..)) {
                     m.remove(m.active[i]);
@@ -475,6 +483,23 @@ impl Tree {
         for i in 0..e.attrs.motion.active.len() {
             let k = e.attrs.motion.active[i];
             let t = e.attrs.motion.tracks.get_mut(&k).unwrap();
+            if let Property::ChangeAxes(r) = &t.property {
+                let samples = r.each_ref().map(|r| r.sample(at));
+                let axes = samples.map(|(v, _)| v.value().unwrap());
+                t.terminal = samples.iter().all(|(_, done)| *done);
+                if t.axes() != axes {
+                    if e.slots[k].change.before.is_none() {
+                        e.slots[k].change.style_before =
+                            e.attrs.active.get(&k).copied().unwrap_or(0);
+                    }
+                    t.remember(&mut e.slots[k].change);
+                    t.pose.sizing.width = Length::Px(axes[0]);
+                    t.pose.sizing.height = Length::Px(axes[1]);
+                    e.touch(k);
+                    changed = true;
+                }
+                continue;
+            }
             let (v, done) = t.value(at);
             let release = done && !t.terminal && matches!(t.property, Property::Enter(..));
             if t.current == v && !release {

@@ -3,6 +3,28 @@
 use super::*;
 use paint::Outputs;
 
+// Detached block replacement and live sampling are mutually exclusive. Keep
+// the two exact prior dimensions without another word per passive mount.
+#[derive(Default, Debug)]
+pub(super) enum Prior {
+    #[default]
+    None,
+    Local(declaration::LocalKey),
+    Sample(motion::Sample, std::sync::Arc<declaration::Block>),
+    Axes([f64; 2]),
+}
+impl Prior {
+    pub fn local(&self) -> Option<declaration::LocalKey> {
+        if let Self::Local(k) = self {
+            Some(*k)
+        } else {
+            None
+        }
+    }
+    pub fn empty(&self) -> bool {
+        matches!(self, Self::None)
+    }
+}
 #[derive(Default, Debug)]
 pub(super) struct Change {
     listed: Option<usize>,
@@ -15,12 +37,11 @@ pub(super) struct Change {
     pub style_before: u8,
     pub image_draft: bool,
     pub layout_before: Option<rotation::Dependencies>,
-    pub attrs: Option<declaration::LocalKey>,
+    pub prior: Prior,
     pub order: Option<OrderSpan<Key>>,
     pub before: Option<std::sync::Arc<declaration::Record>>,
     pub exit_before: bool,
     pub enter_before: bool,
-    pub pose_before: Option<(motion::Sample, std::sync::Arc<declaration::Block>)>,
 }
 impl Mount {
     pub fn private(&self) -> bool {
@@ -115,8 +136,8 @@ impl Elements {
             return;
         };
         let m = &mut self.slots[k];
-        if !m.change.cold && m.change.attrs.is_none() {
-            m.change.attrs = Some(id);
+        if !m.change.cold && m.change.prior.empty() {
+            m.change.prior = Prior::Local(id);
         } else {
             self.release_block(id);
         }
@@ -146,7 +167,7 @@ impl Elements {
         }
         self.attrs.remove(k);
         self.orders.release(m.children);
-        if let Some(id) = m.change.attrs {
+        if let Some(id) = m.change.prior.local() {
             self.release_block(id);
         }
         if let Some(s) = m.change.order {
@@ -243,7 +264,8 @@ impl Layers {
                         .as_ref()
                         .is_some_and(|r| r.block.attrs.line_floor.is_some())
                     || change
-                        .attrs
+                        .prior
+                        .local()
                         .as_ref()
                         .is_some_and(|old| e.attrs.blocks[*old].attrs.line_floor.is_some()))
             {
@@ -385,7 +407,17 @@ impl Layers {
                     self.enqueue(p, k, e);
                 }
             }
-            if let Some((old, source)) = &change.pose_before {
+            if let Prior::Axes(axes) = change.prior {
+                let base =
+                    change.before.as_ref().map(|r| &r.block).unwrap_or_else(|| {
+                        &e.attrs.version.as_ref().unwrap().get(k).unwrap().block
+                    });
+                let mut old = base.styled(change.style_before).clone();
+                old.sizing.width = Length::Px(axes[0]);
+                old.sizing.height = Length::Px(axes[1]);
+                self.invalidate_attrs(e, k, &old, &base.raw);
+            }
+            if let Prior::Sample(old, source) = &change.prior {
                 if source.attrs.motion_effect == MotionEffect::FontMaterial
                     || e.attrs[k].motion_effect == MotionEffect::FontMaterial
                 {
@@ -430,7 +462,7 @@ impl Layers {
                     {
                         e.slots[k].ink_revision += 1;
                     }
-                    if change.pose_before.is_none() {
+                    if change.prior.empty() {
                         self.invalidate_attrs(e, k, prior, &a.raw);
                     }
                 }
@@ -438,7 +470,7 @@ impl Layers {
                     self.invalidate_order(e, k, before.children.edges(), change.membership);
                 }
             }
-            if let Some(id) = change.attrs {
+            if let Some(id) = change.prior.local() {
                 let block = &e.attrs.blocks[id];
                 let (before, span) = (&block.attrs, block.raw);
                 check_policies |= before.scroll_policy.differs(

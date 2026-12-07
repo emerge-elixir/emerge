@@ -436,6 +436,27 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     end
   end
 
+  test "a paired literal change is kept whole and interpolates both dimensions" do
+    tree = fn n ->
+      el(
+        [Animation.change([width(px(n)), height(px(n))], 250, :linear), Background.color(:red)],
+        none()
+      )
+    end
+
+    area = fn frame -> for(<<255, 0, 0, 255 <- frame>>, reduce: 0, do: (a -> a + 1)) end
+
+    for policy <- [:reject, :warn_and_skip] do
+      r = start(config(policy))
+      {state, assigned} = EmergeSkia.upload_tree(r, tree.(4))
+      assert map_size(assigned.attrs.animate_change) == 2
+      assert area.(Headless.pixels()) == 16
+      EmergeSkia.patch_tree(r, state, tree.(20))
+      Headless.pixels_matching(&(area.(&1) in 17..399))
+      Headless.pixels_matching(&(area.(&1) == 400))
+    end
+  end
+
   test "a mixed change policy is skipped or refused as a whole; both authored targets survive projection" do
     tree = el([Animation.change([width(px(7)), height(content())], 100, :linear)], none())
     strict = start(config(:reject))

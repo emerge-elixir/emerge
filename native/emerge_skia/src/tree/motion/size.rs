@@ -30,6 +30,46 @@ impl Run {
         }
     }
 }
+fn axis(a: &Attrs) -> usize {
+    usize::from(matches!(
+        a.motion_effect,
+        MotionEffect::ChangeHeight | MotionEffect::ContentHeight
+    ))
+}
+impl Track {
+    pub(super) fn axes(&self) -> [f64; 2] {
+        [self.pose.sizing.width, self.pose.sizing.height].map(|v| match v {
+            Length::Px(p) => p,
+            _ => unreachable!(),
+        })
+    }
+    fn axis_run(&self, i: usize) -> Option<(&Arc<Run>, f64)> {
+        match &self.property {
+            Property::ChangeAxes(r) => Some((&r[i], self.axes()[i])),
+            Property::ChangeSize(r) if axis(&self.source.attrs) == i => {
+                Some((r, self.current.value().unwrap()))
+            }
+            _ => None,
+        }
+    }
+    fn receipts(&self) -> [Option<Receipt>; 2] {
+        match &self.property {
+            Property::ChangeAxes(r) => {
+                let v = self.axes();
+                std::array::from_fn(|i| Some(Receipt(r[i].clone(), v[i], v[i] == r[i].to)))
+            }
+            Property::ChangeSize(r) => [
+                Some(Receipt(
+                    r.clone(),
+                    self.current.value().unwrap(),
+                    self.terminal,
+                )),
+                None,
+            ],
+            _ => [None, None],
+        }
+    }
+}
 impl Motion {
     pub(super) fn bind_size(
         &mut self,
@@ -38,36 +78,95 @@ impl Motion {
         change: &mut changes::Change,
         at: Instant,
     ) {
-        let content = source.attrs.motion_effect.content_pass().is_some();
-        // A new content owner enrolls when ordinary layout has its destination.
-        let to = if content {
-            let Some(run) = self.tracks.get(&k).and_then(|t| t.property.size()) else {
-                return;
-            };
-            run.to
-        } else if let Length::Px(px) = if source.attrs.motion_effect == MotionEffect::ChangeHeight {
-            source.attrs.sizing.height
-        } else {
-            source.attrs.sizing.width
-        } {
-            px
-        } else {
-            unreachable!()
-        };
-        if let Some(t) = self.tracks.get_mut(&k) {
+        if let Some(t) = self.tracks.get(&k) {
             if Arc::ptr_eq(&t.source, source) {
                 return;
             }
             t.remember(change);
-            if t.property.size().is_some_and(|w| w.to == to) {
-                // Timing-only changes belong to the next transition.
-                t.source = source.clone();
-                t.pose.clone_from(&source.attrs);
-                t.current.apply(&mut t.pose, &source.raw, None);
-                return;
-            }
         }
+        if source.attrs.motion_effect == MotionEffect::ChangeAxes {
+            let goals = [source.attrs.sizing.width, source.attrs.sizing.height].map(|v| match v {
+                Length::Px(n) => n,
+                _ => unreachable!(),
+            });
+            let timing = Self::timing(source);
+            let pair =
+                std::array::from_fn::<_, 2, _>(|i| self.run(k, i, goals[i], timing[i].unwrap()));
+            let [w, h] = pair;
+            let mut pose = source.attrs.clone();
+            pose.sizing.width = Length::Px(w.1);
+            pose.sizing.height = Length::Px(h.1);
+            self.remove(k);
+            self.insert(
+                k,
+                Track {
+                    allocation: None,
+                    source: source.clone(),
+                    pose,
+                    property: Property::ChangeAxes([w.0, h.0]),
+                    start: at,
+                    #[cfg(test)]
+                    duration: Duration::ZERO,
+                    first: None,
+                    end: None,
+                    current: Sample::Value(0.),
+                    terminal: w.1 == goals[0] && h.1 == goals[1],
+                    slot: None,
+                },
+                true,
+            );
+            return;
+        }
+        let i = axis(&source.attrs);
+        let to = if source.attrs.motion_effect.content_pass().is_some() {
+            let Some((r, _)) = self.tracks.get(&k).and_then(|t| t.axis_run(i)) else {
+                self.remove(k);
+                return;
+            };
+            r.to
+        } else if let Length::Px(px) = [source.attrs.sizing.width, source.attrs.sizing.height][i] {
+            px
+        } else {
+            unreachable!()
+        };
         self.start_size(k, source, to, at);
+    }
+    fn timing(source: &declaration::Block) -> [Option<wire::AxisTiming>; 2] {
+        let data = wire::Reader(&source.raw[source.attrs.animation.offset()..])
+            .block()
+            .unwrap();
+        wire::change_size_timing(data).unwrap()
+    }
+    fn run(
+        &self,
+        k: Key,
+        i: usize,
+        to: f64,
+        (duration, curve): wire::AxisTiming,
+    ) -> (Arc<Run>, f64) {
+        let old = self.tracks.get(&k).and_then(|t| t.axis_run(i));
+        if let Some((run, value)) = old
+            && run.to == to
+        {
+            return (run.clone(), value);
+        }
+        let shown = old
+            .map(|(r, _)| r.shown.clone())
+            .unwrap_or_else(|| Arc::new(AtomicU64::new(f64::NAN.to_bits())));
+        let last = f64::from_bits(shown.load(Ordering::Acquire));
+        let from = if last.is_finite() { last } else { to };
+        (
+            Arc::new(Run {
+                shown,
+                first: Default::default(),
+                done: Default::default(),
+                from,
+                to,
+                duration,
+                curve,
+            }),
+            from,
+        )
     }
     pub(in crate::tree) fn allocation(&self, k: Key) -> Option<(u64, u32, u32)> {
         self.tracks.get(&k)?.allocation
@@ -100,27 +199,10 @@ impl Motion {
         to: f64,
         at: Instant,
     ) -> f64 {
-        let shown = self
-            .tracks
-            .get(&k)
-            .and_then(|t| t.property.size())
-            .map(|r| r.shown.clone())
-            .unwrap_or_else(|| Arc::new(AtomicU64::new(f64::NAN.to_bits())));
-        let last = f64::from_bits(shown.load(Ordering::Acquire));
-        let from = if last.is_finite() { last } else { to };
-        let data = wire::Reader(&source.raw[source.attrs.animation.offset()..])
-            .block()
-            .unwrap();
-        let (_, duration, curve) = wire::change_size_timing(data).unwrap();
-        let run = Arc::new(Run {
-            shown,
-            first: Default::default(),
-            done: Default::default(),
-            from,
-            to,
-            duration,
-            curve,
-        });
+        let i = axis(&source.attrs);
+        let (run, from) = self.run(k, i, to, Self::timing(source)[i].unwrap());
+        #[cfg(test)]
+        let duration = run.duration;
         self.remove(k);
         let mut pose = source.attrs.clone();
         Sample::Value(from).apply(&mut pose, &source.raw, None);
@@ -151,14 +233,7 @@ impl Motion {
         let mut receipts = self
             .active
             .iter()
-            .filter_map(|k| {
-                let t = &self.tracks[k];
-                Some(Receipt(
-                    t.property.size()?.clone(),
-                    t.current.value().unwrap(),
-                    t.terminal,
-                ))
-            })
+            .flat_map(|k| self.tracks[k].receipts().into_iter().flatten())
             .peekable();
         if receipts.peek().is_none() {
             return Some(Frame::default());

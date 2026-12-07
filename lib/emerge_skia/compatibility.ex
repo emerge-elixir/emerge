@@ -372,13 +372,20 @@ defmodule EmergeSkia.Compatibility do
 
           supported_axis? =
             case fields do
-              %{width: _} ->
+              %{width: _, height: _} when map_size(fields) == 2 ->
+                (extensions &&& 2048) != 0 and
+                  Enum.all?(
+                    [:width, :height],
+                    &match?({:px, n} when n <= @max_change_width, attrs[&1])
+                  ) and size_styles?(attrs, extensions)
+
+              %{width: _} when map_size(fields) == 1 ->
                 (match?({:px, x} when x <= @max_change_width, attrs[:width]) and
                    size_styles?(attrs, extensions)) or
                   (site == :allocation_row and fill_width?(attrs[:width]) and
                      size_styles?(attrs, extensions)) or (label? and label?(element, site))
 
-              %{height: _} ->
+              %{height: _} when map_size(fields) == 1 ->
                 ((extensions &&& 2) != 0 and
                    match?({:px, h} when h <= @max_change_width, attrs[:height]) and
                    size_styles?(attrs, extensions)) or (accordion? and accordion?(element, site))
@@ -388,7 +395,7 @@ defmodule EmergeSkia.Compatibility do
             end
 
           qualified? =
-            kind == :el and map_size(fields) == 1 and supported_axis? and
+            kind == :el and supported_axis? and
               not Map.has_key?(attrs, :animate) and not Map.has_key?(attrs, :layout_rotate) and
               attrs[:scrollbar_x] != true and attrs[:scrollbar_y] != true
 

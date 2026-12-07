@@ -43,7 +43,11 @@ impl Totals {
         count(&mut self.nodes, 1);
         count(&mut self.exits, usize::from(a.animation.has_exit()));
         count(&mut self.styled, usize::from(a.states.any()));
-        count(&mut self.changes, usize::from(a.changes_size()));
+        count(
+            &mut self.changes,
+            usize::from(a.changes_size())
+                + usize::from(a.motion_effect == MotionEffect::ChangeAxes),
+        );
         count(
             &mut self.animations,
             usize::from(enter || a.animation.sampled() || a.animation.has_exit()),

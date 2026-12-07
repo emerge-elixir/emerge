@@ -522,3 +522,84 @@ fn two_fill_goals_hold_the_earlier_allocation_without_sharing_a_clock() {
         assert_eq!(t.motion_active(), ms < 2000);
     }
 }
+
+#[test]
+fn changing_two_pixel_axes_keeps_field_clocks_and_installed_sources_independent() {
+    let at = Instant::now();
+    let ms = |n| at + Duration::from_millis(n);
+    let pair = |w, h, rev| {
+        let a = policy("width", 100., "linear");
+        let b = policy("height", 200., "linear");
+        let rows = if rev { [b, a] } else { [a, b] };
+        let body = [&[0, 2][..], &rows[0][7..], &rows[1][7..]].concat();
+        let p = [&[84][..], &(body.len() as u32).to_be_bytes(), &body].concat();
+        block(&[px(1, w), px(2, h), color([255, 0, 0]), vec![40, 1], p])
+    };
+    let mut t = Tree::for_session(0);
+    let mut p = Publisher::new(0);
+    p.apply(
+        &upload(&[
+            node(1, 1, block(&[px(1, 100.), px(2, 100.)]), &[2, 3]),
+            node(2, 4, pair(20., 20., false), &[]),
+            node(
+                3,
+                4,
+                block(&[vec![1, 0], vec![2, 0], color([0, 0, 255]), vec![40, 1]]),
+                &[],
+            ),
+        ]),
+        1.,
+    )
+    .unwrap()
+    .install_at(&mut t, at);
+    let check = |t: &mut Tree, n, w: usize, h: usize, ack| {
+        let now = ms(n);
+        t.sample_motion(now);
+        t.refresh(100., 100., 1.).unwrap();
+        let s = t.seal().unwrap();
+        let px = s.rasterize().unwrap();
+        for y in 0..100 {
+            for x in 0..100 {
+                let (ink, id) = if x >= w {
+                    ([0, 0, 255, 255], Some(3))
+                } else if y < h {
+                    ([255, 0, 0, 255], Some(2))
+                } else {
+                    ([0; 4], None)
+                };
+                assert_eq!(
+                    &px[4 * (100 * y + x)..4 * (100 * y + x + 1)],
+                    ink,
+                    "t={n} x{x} y{y}"
+                );
+                assert_eq!(
+                    s.hits
+                        .target_at(s.viewport, x as f32 + 0.5, y as f32 + 0.5)
+                        .map(|p| p.1),
+                    id
+                );
+            }
+        }
+        if ack {
+            s.size_frame.observe(now);
+        }
+        s
+    };
+    let first = check(&mut t, 0, 20, 20, true);
+    p.apply(&set(2, 4, pair(100., 100., true)), 1.)
+        .unwrap()
+        .install_at(&mut t, at);
+    check(&mut t, 1, 20, 20, true);
+    let shown = check(&mut t, 51, 60, 40, true);
+    check(&mut t, 76, 80, 50, false);
+    // Width reverses from displayed 60, not discarded 80. The unchanged
+    // height keeps its original start and reaches 80 at t=151.
+    p.apply(&set(2, 4, pair(20., 100., false)), 1.)
+        .unwrap()
+        .install_at(&mut t, ms(101));
+    check(&mut t, 101, 60, 60, true);
+    check(&mut t, 151, 40, 80, true);
+    check(&mut t, 201, 20, 100, true);
+    assert!(!t.motion_active());
+    assert_ne!(first.rasterize().unwrap(), shown.rasterize().unwrap());
+}
