@@ -13,14 +13,21 @@ pub(super) struct Dependencies {
     // cuts the path, unlike `height_reader` which also marks interior work.
     column: u8, // projected offer, changing height share and incompatible peer
     pub fit_after_share: bool,
-    // A pack which will read the Column share while deriving content width.
-    packed_share: bool,
+    // Ordinary-edge facts. Saturate passive participation at two; admission never
+    // needs to rescan a closed order to decide if a moving pool is bounded.
+    pool: u8,
     pub width_sensitive_slot: bool,
     pub width_sensitive_fit: bool,
     pub late_nonfill: bool,
     pub constrained_measure: bool,
 }
 impl Dependencies {
+    const PACKED_SHARE: u8 = 1; // Column share read while deriving content width
+    const PASSIVE: u8 = 2;
+    const MANY_PASSIVE: u8 = 4;
+    fn packed_share(self) -> bool {
+        self.pool & Self::PACKED_SHARE != 0
+    }
     const PROJECTS: u8 = 1;
     const CHANGE_HEIGHT: u8 = 2;
     const HEIGHT_PEER: u8 = 4;
@@ -77,7 +84,9 @@ impl Dependencies {
                     0
                 },
             fit_after_share: self.fit_after_share || child.fit_after_share,
-            packed_share: self.packed_share || child.packed_share,
+            pool: self.pool
+                | child.pool
+                | (u8::from(self.pool & child.pool & Self::PASSIVE != 0) * Self::MANY_PASSIVE),
             width_sensitive_slot: self.width_sensitive_slot || child.width_sensitive_slot,
             width_sensitive_fit: self.width_sensitive_fit || child.width_sensitive_fit,
             late_nonfill: self.late_nonfill || child.late_nonfill,
@@ -116,6 +125,12 @@ impl Subtree {
                 0
             };
         let kids = self.children;
+        if a.motion_effect == MotionEffect::MainPixels
+            && (kids.regular_width() || kids.regular_height())
+            && kids.pool & Dependencies::MANY_PASSIVE != 0
+        {
+            return Err("moving regular length pool supports at most one passive peer".into());
+        }
         let b = a.sizing;
         if kids.regular_height() && (kids.changes_height() || kids.competing(1)) {
             return Err("regular fill height requires passive allocation peers".into());
@@ -169,7 +184,8 @@ impl Subtree {
             && variable(b.height)
             && (!b.width.definite() || b.width.reads_fill_content())
             && ((pack && (self.direct > 1 || kids.projects_offer()))
-                || ((shape.passes_cross_height() || shape == Shape::Column) && kids.packed_share));
+                || ((shape.passes_cross_height() || shape == Shape::Column)
+                    && kids.packed_share()));
         let reads_width = b.width.weight().is_some()
             || (shape.wrap_width() && !b.width.definite())
             || (matches!(shape, Shape::Column | Shape::TextColumn)
@@ -178,7 +194,7 @@ impl Subtree {
         if shape == Shape::Column
             && (!b.width.definite() || b.width.reads_fill_content())
             && b.height.definite()
-            && kids.packed_share
+            && kids.packed_share()
             && kids.width_sensitive_slot
         {
             return Err("WrappedColumn packed width is needed before its height is assigned; a Column share depends on that same width".into());
@@ -277,7 +293,8 @@ impl Subtree {
             fit_after_share,
             reflows_height: local_reflows
                 || (mixes && (!matches!(b.width, Length::Px(_)) || b.height.weight().is_some())),
-            packed_share,
+            pool: (u8::from(packed_share) * Dependencies::PACKED_SHARE)
+                | (u8::from(a.motion_effect.keyframe_axis().is_none()) * Dependencies::PASSIVE),
             width_sensitive_fit,
             width_sensitive_slot: !b.height.independent_fill() && width_sensitive_fit,
             late_nonfill: late_turn && b.width.weight().is_none() && !fit_after_share,

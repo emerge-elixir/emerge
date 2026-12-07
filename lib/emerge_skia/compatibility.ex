@@ -311,7 +311,9 @@ defmodule EmergeSkia.Compatibility do
 
     moving? = main_pixels?(e, ext)
 
-    if (((fixed? or offered?) and is_nil(a[:animate])) or moving?) and
+    bounded_moving? = moving? and Enum.count_until(kids, &is_nil(&1.attrs[:animate]), 2) < 2
+
+    if (((fixed? or offered?) and is_nil(a[:animate])) or bounded_moving?) and
          (kind == :row or
             ((ext &&& 524_288) != 0 and
                Enum.any?(kids, &(&1.attrs[:animate] || &1.attrs[:animate_change])))) do

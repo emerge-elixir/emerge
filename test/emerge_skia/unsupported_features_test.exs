@@ -281,6 +281,23 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     end
   end
 
+  test "a rapidly changing offer cannot add an endpoint scan across passive peers" do
+    parent = Animation.animate([[width(px(40))], [width(px(60))]], 400, :linear)
+    child = Animation.animate([[width(px(8))], [width(fill())]], 200, :linear)
+    owner = el([width(px(9)), height(fill()), Event.on_click(:click), child], none())
+    peer = el([width(fill()), height(fill())], none())
+    tree = row([width(fill()), height(fill()), parent], [owner, peer, peer])
+
+    assert_raise RuntimeError,
+                 ~r/moving regular length pool supports at most one passive peer/,
+                 fn -> EmergeSkia.upload_tree(start(config(:reject)), tree) end
+
+    {_, assigned} = EmergeSkia.upload_tree(start(config(:warn_and_skip)), tree)
+    assert assigned.attrs.animate == tree.attrs.animate
+    assert [%{attrs: %{width: {:px, 9}, on_click: _} = attrs}, _, _] = assigned.children
+    refute Map.has_key?(attrs, :animate)
+  end
+
   test "unqualified material tables are rejected or skipped without changing the base ink" do
     rgb = color_rgb(40, 100, 200)
     rgba = color_rgba(40, 100, 200, 1)
