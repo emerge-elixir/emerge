@@ -57,6 +57,16 @@ impl Subtree {
         {
             return Err("combining a captured enter with regular/change animation or interaction overrides is unsupported".into());
         }
+        if self.enter_axes != 0
+            && (a.rotation != Rotation::default()
+                || a.animation.has_exit()
+                || a.scroll.port()
+                || (0..2).any(|i| {
+                    self.enter_axes & (1 << i) != 0 && a.declared_axes[i] != DeclaredAxis::Pixel
+                }))
+        {
+            return Err("captured pixel entrance needs independent pixel axes".into());
+        }
         self.hit.owner(shape, a, self.mounted_enter);
         self.draw.owner(shape, a, self.mounted_enter);
         self.stops
@@ -151,7 +161,8 @@ impl Subtree {
                 || (kids.projects_offer
                     && slot_reads_width
                     && (shape.allots_width() || !matches!(b.width, Length::Px(_)))));
-        let dynamic_peer = shape != Shape::El
+        let dynamic_peer = self.enter_axes & 1 != 0
+            || shape != Shape::El
             || !matches!(b.width, Length::Px(_) | Length::Fill | Length::Weighted(_))
             || a.rotation != Rotation::default()
             || a.layout_scale.is_some()

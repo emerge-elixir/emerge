@@ -497,6 +497,7 @@ struct Subtree {
     reads_anchor_height: bool,
     // Per attachment: the writer must still price a captured enter after an attribute edit.
     mounted_enter: bool,
+    enter_axes: u8,
     mounts: usize,
     escapes: usize,
     child_group_runs: usize,
@@ -518,6 +519,7 @@ impl Default for Subtree {
             mounted_constraints: false,
             reads_anchor_height: false,
             mounted_enter: false,
+            enter_axes: 0,
             mounts: 0,
             escapes: 0,
             child_group_runs: 0,

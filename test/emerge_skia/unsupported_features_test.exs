@@ -401,6 +401,29 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     end
   end
 
+  test "a pixel entrance moves its follower before releasing to the authored width" do
+    enter = Animation.animate_enter([[width(px(5))], [width(px(25))]], 350, :linear)
+
+    host =
+      row([width(px(60)), height(px(10))], [
+        el([width(px(30)), height(fill()), Background.color(:red), enter], none()),
+        el([width(fill()), height(fill()), Background.color(:blue)], none())
+      ])
+
+    for policy <- [:reject, :warn_and_skip] do
+      r = start(config(policy))
+      {_, assigned} = EmergeSkia.upload_tree(r, host)
+      assert hd(assigned.children).attrs.animate_enter
+
+      Headless.pixels_matching(fn p ->
+        binary_part(p, 12 * 4, 4) == <<255, 0, 0, 255>> and
+          binary_part(p, 24 * 4, 4) == <<0, 0, 255, 255>>
+      end)
+
+      Headless.pixels_matching(&(binary_part(&1, 29 * 4, 4) == <<255, 0, 0, 255>>))
+    end
+  end
+
   test "an unqualified enter is omitted as a whole, not partially played" do
     for {rows, repeat} <- [
           {[

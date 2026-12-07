@@ -443,7 +443,7 @@ defmodule EmergeSkia.Compatibility do
           if kind == :el and no_overrides?(attrs) and successor?(attrs[:animate], extensions) and
                is_nil(attrs[:animate_change]) and
                ((extensions &&& 1) != 0 or spec.repeat in [:once, 1]) and
-               entrance?(spec, extensions),
+               (entrance?(spec, extensions) or pixel_entrance?(spec, attrs, extensions)),
              do: {kept, mask},
              else: {Map.delete(kept, :animate_enter), mask ||| @bits.animate_enter}
 
@@ -513,6 +513,16 @@ defmodule EmergeSkia.Compatibility do
   defp successor?(val, extensions) do
     (extensions &&& 128) != 0 and
       entrance?(Emerge.Engine.AttrValidation.normalize_animation!(val), extensions)
+  end
+
+  defp pixel_entrance?(%{keyframes: [first | _] = rows} = spec, attrs, extensions) do
+    axes = Enum.filter([:width, :height], &Map.has_key?(first, &1))
+
+    (extensions &&& 65536) != 0 and axes != [] and is_nil(attrs[:animate_exit]) and
+      is_nil(attrs[:layout_rotate]) and attrs[:scrollbar_x] != true and
+      attrs[:scrollbar_y] != true and Enum.all?(axes, &match?({:px, _}, attrs[&1])) and
+      Enum.all?(rows, fn row -> Enum.all?(axes, &match?({:px, v} when v <= 65_536, row[&1])) end) and
+      entrance?(%{spec | keyframes: Enum.map(rows, &Map.drop(&1, axes))}, extensions)
   end
 
   defp entrance?(spec, extensions),

@@ -273,6 +273,15 @@ impl Spec {
             && reach.fields & !allowed == 0
             && reach.max_offset <= ENTER_OFFSET_LIMIT
     }
+    pub(super) fn entrance_axes(self, r: &Reach) -> Option<u8> {
+        let axes = u8::from(r.has(1)) | u8::from(r.has(2)) << 1;
+        (axes != 0
+            && self.material.is_none()
+            && r.only(&[1, 2, 12, 17, 31, 32, ALPHA])
+            && r.max_px.iter().all(|v| *v <= ENTER_OFFSET_LIMIT)
+            && r.max_offset <= ENTER_OFFSET_LIMIT)
+            .then_some(axes)
+    }
     pub fn solid_channels(self, raw: &[u8]) -> [bool; 2] {
         if self.material.is_some() {
             return [false; 2];

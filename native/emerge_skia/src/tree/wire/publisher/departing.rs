@@ -349,6 +349,7 @@ fn make_order(
 fn summarize(r: &Record, order: &Order, stats: impl Fn(Key) -> Subtree) -> Result<Subtree> {
     Subtree {
         mounted_enter: r.stats.mounted_enter,
+        enter_axes: r.stats.enter_axes,
         ..Subtree::over(order.edges().owned().map(|(s, c)| (s, stats(c))))
     }
     .with_layout(r.shape, &r.block.attrs)

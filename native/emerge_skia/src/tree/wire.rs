@@ -501,9 +501,11 @@ fn decode_funded(
             66 if entrance.is_none() && !a.changes() => {
                 let offset = raw.len() - r.0.len();
                 let (spec, reach) = regular::Spec::decode(raw, r.block()?)?;
-                if shape != Shape::El || !spec.supports_enter(&reach) {
+                if shape != Shape::El
+                    || !(spec.supports_enter(&reach) || spec.entrance_axes(&reach).is_some())
+                {
                     return Err(
-                        "unsupported enter animation: expected solid ink, translation or alpha"
+                        "unsupported enter animation: expected bounded pixel size, solid ink, translation or alpha"
                             .into(),
                     );
                 }
@@ -638,6 +640,16 @@ fn decode_funded(
         }
     }
     if let Some((at, spec, reach)) = entrance {
+        if let Some(axes) = spec.entrance_axes(&reach) {
+            if layout_angle
+                || a.animation.has_exit()
+                || a.scroll.port()
+                || (0..2).any(|i| axes & (1 << i) != 0 && !pixel_axes[i])
+            {
+                return Err("pixel entrance requires plain pixel axes without a scrollport, layout turn or exit".into());
+            }
+            a.shape_at[3] = u32::from(axes);
+        }
         if states.any() {
             return Err("unsupported enter animation with interaction overrides".into());
         }
