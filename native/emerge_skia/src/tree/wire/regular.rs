@@ -356,11 +356,7 @@ impl Spec {
             {
                 return Err("expected bounded pixel, content or fill length".into());
             }
-            joint &= if i == 0 {
-                matches!(l, Length::Px(_))
-            } else {
-                l.weight().is_some()
-            };
+            joint &= l.weight().is_some() || (i == 0 && matches!(l, Length::Px(_)));
             natural |= l == Length::Content;
             if row.len() == 12 {
                 mask |= 1u32 << i;

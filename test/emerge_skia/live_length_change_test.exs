@@ -128,6 +128,36 @@ defmodule EmergeSkia.LiveLengthChangeTest do
         end)
       end
 
+      test "#{policy} holds the final weighted #{axis} charge instead of taking the residual" do
+        {wrap, dim, cross, view, stride} = orientation(unquote(axis))
+
+        children =
+          for {from, to, ms, color} <- [
+                {fill(1), fill(3), 400, :red},
+                {px(8), fill(), 1000, :blue}
+              ] do
+            run = Animation.animate([[dim.(from)], [dim.(to)]], ms, :linear)
+            el([dim.(to), cross.(fill()), run, Background.color(color)], none())
+          end
+
+        tree = wrap.([dim.(px(80)), cross.(px(10))], children)
+        Headless.mount(view, fn -> tree end, [], unsupported_features: unquote(policy))
+        pixel = fn p, n -> binary_part(p, n * stride, 4) end
+        # First charge is near 72, then shrinks to 60. At the early finish
+        # the slow sibling is still short of 20; a released fill would hide the gap.
+        Headless.pixels_matching(fn p -> pixel.(p, 68) == <<255, 0, 0, 255>> end)
+
+        Headless.pixels_matching(fn p ->
+          pixel.(p, 59) == <<255, 0, 0, 255>> and pixel.(p, 60) == <<0, 0, 255, 255>> and
+            pixel.(p, 77) == <<0, 0, 0, 0>>
+        end)
+
+        Headless.pixels_matching(fn p ->
+          pixel.(p, 59) == <<255, 0, 0, 255>> and pixel.(p, 60) == <<0, 0, 255, 255>> and
+            pixel.(p, 79) == <<0, 0, 255, 255>>
+        end)
+      end
+
       test "#{policy} holds one regular #{axis} charge while the other finishes" do
         {wrap, dim, cross, view, stride} = orientation(unquote(axis))
 

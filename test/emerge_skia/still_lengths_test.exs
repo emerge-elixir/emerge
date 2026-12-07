@@ -39,6 +39,39 @@ defmodule EmergeSkia.StillLengthsTest do
     end
   end
 
+  test "two regular siblings export their joint source allocation, not either goal" do
+    opts = [otp_app: :emerge, width: 80, height: 10]
+
+    tree = fn active? ->
+      children =
+        for {from, to, ms, color} <- [{fill(1), fill(3), 400, :red}, {px(8), fill(), 1000, :blue}] do
+          policy =
+            if active?,
+              do: [Animation.animate([[width(from)], [width(to)]], ms, :linear)],
+              else: []
+
+          el(
+            [
+              width(if(active?, do: to, else: from)),
+              height(fill()),
+              Background.color(color) | policy
+            ],
+            none()
+          )
+        end
+
+      row([width(px(80)), height(px(10))], children)
+    end
+
+    {run, plain} = {tree.(true), tree.(false)}
+    pixels = TreeRenderer.render_to_pixels(run, opts, 5000)
+    assert binary_part(pixels, 71 * 4, 8) == <<255, 0, 0, 255, 0, 0, 255, 255>>
+    assert pixels == TreeRenderer.render_to_pixels(plain, opts, 5000)
+
+    assert TreeRenderer.render_to_png(run, opts, 5000) ==
+             TreeRenderer.render_to_png(plain, opts, 5000)
+  end
+
   test "one-shot regular lengths use their first allocation in RGBA and PNG; lifecycle lengths are dormant" do
     opts = [otp_app: :emerge, width: 80, height: 10]
 

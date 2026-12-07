@@ -1170,21 +1170,55 @@ fn finite_regular_siblings_hold_the_joint_goal_while_passive_fill_keeps_its_rese
         let dim = |w: f32, h: f32| if axis == 1 { (w, h) } else { (h, w) };
         let (w, h) = dim(600., 12.);
         let row = if axis == 1 { 1 } else { 3 };
-        for passive in [false, true] {
-            let goal = |i| {
-                if i == 0 && passive {
-                    [vec![axis, 3], 3f64.to_be_bytes().to_vec()].concat()
-                } else {
-                    vec![axis, 0]
-                }
-            };
-            let part = |i, active| {
+        let px40 = || px(axis, 40.);
+        let fill = || vec![axis, 0];
+        let weight = |w: f64| [vec![axis, 3], w.to_be_bytes().to_vec()].concat();
+        // Compare both endpoint allocations, with and without a passive fill peer.
+        for (from, to, [from_a, from_b], [wa, wb], passive) in [
+            (
+                [px40(), px40()],
+                [fill(), fill()],
+                [40., 40.],
+                [300., 300.],
+                false,
+            ),
+            (
+                [px40(), px40()],
+                [weight(3.), fill()],
+                [40., 40.],
+                [360., 120.],
+                true,
+            ),
+            (
+                [weight(1.), px40()],
+                [weight(3.), fill()],
+                [560., 40.],
+                [450., 150.],
+                false,
+            ),
+            (
+                [weight(1.), px40()],
+                [weight(3.), fill()],
+                [280., 40.],
+                [360., 120.],
+                true,
+            ),
+            (
+                [weight(3.), fill()],
+                [fill(), weight(3.)],
+                [450., 150.],
+                [150., 450.],
+                false,
+            ),
+        ] {
+            let part = |i: usize, active| {
+                let goal = to.get(i).cloned().unwrap_or_else(fill);
                 let rgb = [[255, 0, 0], [0, 255, 0], [0, 0, 255]][i];
-                let fields = [goal(i), px(3 - axis, 12.), color(rgb), vec![40, 1]]
+                let fields = [goal.clone(), px(3 - axis, 12.), color(rgb), vec![40, 1]]
                     .into_iter()
                     .chain((active && i < 2).then(|| {
                         keyframes(
-                            &[block(&[px(axis, 40.)]), block(&[goal(i)])],
+                            &[block(std::slice::from_ref(&from[i])), block(&[goal])],
                             1000. * (i + 1) as f64,
                             "linear",
                             &[0],
@@ -1210,7 +1244,6 @@ fn finite_regular_siblings_hold_the_joint_goal_while_passive_fill_keeps_its_rese
                     .collect::<Vec<_>>(),
                 )
             };
-            let (wa, wb) = if passive { (360., 120.) } else { (300., 300.) };
             for scale in [0.5, 1., 2.] {
                 for hz in [30u32, 60, 120] {
                     let mut t = Tree::for_session(0);
@@ -1226,8 +1259,8 @@ fn finite_regular_siblings_hold_the_joint_goal_while_passive_fill_keeps_its_rese
                     t.motion_endpoints().observe(at);
                     for step in 0..=2 * hz {
                         let time = f64::from(step) / f64::from(hz);
-                        let a = 40. + (wa - 40.) * (time as f32).min(1.);
-                        let b = 40. + (wb - 40.) * time as f32 / 2.;
+                        let a = from_a + (wa - from_a) * (time as f32).min(1.);
+                        let b = from_b + (wb - from_b) * time as f32 / 2.;
                         let sizes = [a, b, 600. - a - b];
                         let s = frame(&mut t, time);
                         let mut edge = 0.;
@@ -1257,6 +1290,15 @@ fn finite_regular_siblings_hold_the_joint_goal_while_passive_fill_keeps_its_rese
                             let pixels = s.rasterize().unwrap();
                             let offset = 4 * (y as usize * (w * scale) as usize + x as usize);
                             assert_eq!(&pixels[offset..offset + 4], &[255, 0, 0, 255]);
+                            if (from_a, wa) == (560., 450.) {
+                                // Releasing A as a weight now would paint red to 505, not 450.
+                                let (x, y) = dim(500. * scale, 2.);
+                                let off = 4 * (y as usize * (w * scale) as usize + x as usize);
+                                assert_eq!(&pixels[off..off + 4], &[0, 255, 0, 255]);
+                                let (_, id, u, v) = s.hits.target_at(s.viewport, x, y).unwrap();
+                                assert_eq!(id, 3);
+                                assert_eq!(if axis == 1 { u } else { v }, 50.);
+                            }
                         }
                         t.motion_endpoints()
                             .observe(at + Duration::from_secs_f64(time));
@@ -1505,4 +1547,92 @@ fn a_nested_terminal_fill_uses_the_new_400px_constraint_not_its_old_200px_box() 
         );
         assert!(s.hits.target_at(s.viewport, w as f32 + 1., 2.).is_none());
     }
+}
+
+#[test]
+fn a_sparse_passive_cap_edit_reprices_both_joint_keys_at_the_installed_phase() {
+    use crate::tree::tests::attribute_table::{record, table};
+    let at = Instant::now();
+    let ms = |n| at + Duration::from_millis(n);
+    let cap = |v: f64| {
+        block(&[
+            [vec![1, 4, 0, 2], v.to_be_bytes().to_vec()].concat(),
+            px(2, 8.),
+            color([0, 0, 255]),
+            vec![40, 1],
+        ])
+    };
+    let owner = |from: Bytes, to: Bytes, duration, rgb, repeat| {
+        block(&[
+            to.clone(),
+            px(2, 8.),
+            color(rgb),
+            vec![40, 1],
+            keyframes(
+                &[block(&[from]), block(&[to])],
+                duration,
+                "linear",
+                &[repeat],
+            ),
+        ])
+    };
+    let weight = |v: f64| [vec![1, 3], v.to_be_bytes().to_vec()].concat();
+    let fast = |repeat| owner(weight(1.), weight(3.), 1000., [0, 255, 0], repeat);
+    let doc = table(
+        0,
+        1,
+        &[
+            (1, block(&[px(1, 600.), px(2, 8.)])),
+            (4, owner(px(1, 40.), vec![1, 0], 2000., [255, 0, 0], 0)),
+            (4, fast(0)),
+            (4, cap(80.)),
+        ],
+        &[
+            record(1, 0, 1, &[2, 3, 4]),
+            record(2, 1, 4, &[]),
+            record(3, 2, 4, &[]),
+            record(4, 3, 4, &[]),
+        ],
+    );
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    p.apply(&doc, 1.).unwrap().install_at(&mut t, at);
+    let frame = |t: &mut Tree, n, widths: [f32; 2]| {
+        t.sample_motion(ms(n));
+        t.refresh(600., 8., 1.).unwrap();
+        let s = t.seal().unwrap();
+        for (i, w) in [2, 3].into_iter().zip(widths) {
+            assert_eq!(t.layers.frames[t.elements.ids[&i]].width, w);
+        }
+        t.motion_endpoints().observe(ms(n));
+        s
+    };
+    let preparations = shapes::FillShares::take_endpoint_groups;
+    preparations();
+    frame(&mut t, 0, [40., 480.]);
+    assert_eq!(preparations(), 1);
+    let old = frame(&mut t, 500, [62.5, 435.]);
+    assert_eq!(preparations(), 0);
+    p.apply(&set(4, 4, cap(60.)), 1.)
+        .unwrap()
+        .install_at(&mut t, ms(500));
+    let new = frame(&mut t, 500, [63.75, 452.5]);
+    assert_eq!(preparations(), 1);
+    let hit = |s: &paint::Scene| {
+        s.hits
+            .target_at(s.viewport, 510., 2.)
+            .map(|(_, i, x, _)| (i, x))
+    };
+    assert_eq!(hit(&old), Some((4, 12.5)));
+    assert_eq!(hit(&new), Some((3, 446.25)));
+    let off = 4 * (2 * 600 + 510);
+    assert_eq!(&old.rasterize().unwrap()[off..off + 4], &[0, 0, 255, 255]);
+    assert_eq!(&new.rasterize().unwrap()[off..off + 4], &[0, 255, 0, 255]);
+    // A looping replacement still cannot join this finite group.
+    assert!(p.apply(&set(3, 4, fast(1)), 1.).is_err());
+    frame(&mut t, 1000, [87.5, 405.]);
+    frame(&mut t, 2000, [135., 405.]);
+    assert_eq!(preparations(), 0);
+    assert!(!t.motion_active());
+    assert_eq!(hit(&old), Some((4, 12.5)));
 }

@@ -159,7 +159,7 @@ impl FillShares {
         ENDPOINT_GROUPS.replace(0)
     }
     // Resolve endpoint charges together, not against the other children's
-    // current samples. Only direct participants of this fixed Row or Column share the pool.
+    // current samples. Only direct participants of this Row or Column share the pool.
     pub(in crate::tree) fn prepare_regular(
         e: &mut Elements,
         k: Key,
@@ -218,14 +218,15 @@ impl FillShares {
         });
         e.attrs.motion.set_allocation(owner, basis, ends);
     }
-    // All participants here have one finite px -> fill segment. The first
-    // charges are independent; the final charges need exactly one joint solve.
-    // All cached pairs share the publication/offer stamp, not a phase clock.
-    fn joint_regular(e: &mut Elements, k: Key, inner: f32, axis: usize, basis: (u64, u32, u32)) {
-        let slot = |c| {
+    // Each end substitutes the same key index for every participating sibling.
+    // Literal starts need no split. Compute the source split lazily, once, if
+    // any owner starts at fill; passive peers retain their ordinary lengths.
+    fn joint_split(e: &Elements, k: Key, inner: f32, axis: usize, key: usize) -> Self {
+        let gap = scale::pixels(e.attrs[k].main_spacing(axis).charge(), e.layout_scale(k));
+        Self::group(Some(inner), gap, e.children(k), |c| {
             let a = &e.attrs[c];
             let l = if a.motion_effect.keyframe_axis() == Some(axis) {
-                e.attrs.motion.pool_lengths(c)[1]
+                e.attrs.motion.pool_lengths(c)[key]
             } else {
                 [a.sizing.width, a.sizing.height][axis]
             };
@@ -235,23 +236,28 @@ impl FillShares {
                 0.
             };
             Slot::new(e, c, l, px)
-        };
-        let gap = scale::pixels(e.attrs[k].main_spacing(axis).charge(), e.layout_scale(k));
-        let shares = Self::group(Some(inner), gap, e.children(k), slot)
-            .expect("joint regular pool has fill goals");
+        })
+        .expect("joint split includes a fill key")
+    }
+    fn joint_regular(e: &mut Elements, k: Key, inner: f32, axis: usize, basis: (u64, u32, u32)) {
+        let goal = Self::joint_split(e, k, inner, axis, 1);
+        let mut source = None;
         for i in 0..e.children(k).len() {
             let c = e.children(k)[i];
             if e.attrs[c].motion_effect.keyframe_axis() != Some(axis) {
                 continue;
             }
-            let [Length::Px(start), goal] = e.attrs.motion.pool_lengths(c) else {
-                unreachable!("qualified joint keys")
+            let [from, to] = e.attrs.motion.pool_lengths(c);
+            let start = if let Length::Px(px) = from {
+                scale::pixels(px, e.layout_scale(c))
+            } else {
+                source
+                    .get_or_insert_with(|| Self::joint_split(e, k, inner, axis, 0))
+                    .offer(Slot::new(e, c, from, 0.))
+                    .unwrap()
             };
-            let ends = [
-                scale::pixels(start, e.layout_scale(c)),
-                shares.offer(Slot::new(e, c, goal, 0.)).unwrap(),
-            ];
-            e.attrs.motion.set_allocation(c, basis, ends);
+            let end = goal.offer(Slot::new(e, c, to, 0.)).unwrap();
+            e.attrs.motion.set_allocation(c, basis, [start, end]);
         }
     }
     pub(in crate::tree) fn prepare_change(e: &mut Elements, k: Key, inner: f32, axis: usize) {

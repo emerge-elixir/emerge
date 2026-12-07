@@ -1,11 +1,11 @@
 # On an isolated scale-1 1280x720 compositor with a fullscreen surface at (0,0):
 # MIX_ENV=test mix run plans/checkpoints/animation/wayland_pools.exs vulkan
-# Append offer for a definite unary offer, or moving for a literal pixel parent.
+# Append offer for a unary offer, moving for a pixel parent, or joint for mixed sibling starts.
 # One screencopy contains both edges; this does not measure scanout or FPS.
 defmodule WaylandPools do
   use Emerge.UI
 
-  def run(api, mode) when mode in [nil, "offer", "moving"] do
+  def run(api, mode) when mode in [nil, "offer", "moving", "joint"] do
     {:ok, r} =
       EmergeSkia.start(%Emerge.Config{
         output: %Emerge.Config.Window{backend: :wayland, size: {1280, 720}},
@@ -16,30 +16,78 @@ defmodule WaylandPools do
     try do
       {:ok, %{rendering_api: %{selected: ^api}}} = EmergeSkia.renderer_info(r)
 
-      if mode == "moving" do
-        {state, _} = EmergeSkia.upload_tree(r, moving(false))
-        await(&(&1 == {40, 240}))
-        EmergeSkia.patch_tree(r, state, moving(true))
-        middle = await(fn {w, h} -> w in 165..195 and h in 165..195 end)
-        late = await(fn {w, h} -> w in 218..248 and h in 110..142 end)
-        {260, 100} = await(&(&1 == {260, 100}))
-        IO.inspect({api, middle, late, {260, 100}}, label: "moving parent, red child extents")
-      else
-        {state, _} = EmergeSkia.upload_tree(r, scene(false, mode))
-        await(fn {w, h} -> w == 40 and h == 180 end)
-        EmergeSkia.patch_tree(r, state, scene(true, mode))
-        up = await(fn {w, h} -> w in 80..150 and h in 45..140 end)
-        peak = await(fn {w, h} -> w in 174..180 and h in 20..28 end)
-        down = await(fn {w, h} -> w in 65..130 and h in 100..215 end)
-        {20, 270} = await(&(&1 == {20, 270}))
+      cond do
+        mode == "joint" ->
+          {state, _} = EmergeSkia.upload_tree(r, joint(false))
+          await(&(&1 == {560, 40}))
+          EmergeSkia.patch_tree(r, state, joint(true))
+          middle = await(fn {a, b} -> a in 490..520 and b in 58..78 end)
+          held = await(fn {a, b} -> a == 450 and b in 96..115 end)
+          await(&(&1 == {450, 150}))
 
-        IO.inspect({api, up, peak, down, {20, 270}},
-          label: "compositor red extents (Row, Column)"
-        )
+          IO.inspect({api, middle, held, {450, 150}},
+            label: "mixed sibling allocations (Row A, Column B)"
+          )
+
+        mode == "moving" ->
+          {state, _} = EmergeSkia.upload_tree(r, moving(false))
+          await(&(&1 == {40, 240}))
+          EmergeSkia.patch_tree(r, state, moving(true))
+          middle = await(fn {w, h} -> w in 165..195 and h in 165..195 end)
+          late = await(fn {w, h} -> w in 218..248 and h in 110..142 end)
+          {260, 100} = await(&(&1 == {260, 100}))
+          IO.inspect({api, middle, late, {260, 100}}, label: "moving parent, red child extents")
+
+        true ->
+          {state, _} = EmergeSkia.upload_tree(r, scene(false, mode))
+          await(fn {w, h} -> w == 40 and h == 180 end)
+          EmergeSkia.patch_tree(r, state, scene(true, mode))
+          up = await(fn {w, h} -> w in 80..150 and h in 45..140 end)
+          peak = await(fn {w, h} -> w in 174..180 and h in 20..28 end)
+          down = await(fn {w, h} -> w in 65..130 and h in 100..215 end)
+          {20, 270} = await(&(&1 == {20, 270}))
+
+          IO.inspect({api, up, peak, down, {20, 270}},
+            label: "compositor red extents (Row, Column)"
+          )
       end
     after
       EmergeSkia.stop(r)
     end
+  end
+
+  # Transpose and swap the children so each red band reports a different
+  # participant. Blue behind the pool also fills any unallocated tail.
+  defp joint(active?) do
+    bands =
+      for {wrap, dim, cross, order} <- [
+            {&row/2, &width/1, &height/1, [:a, :b]},
+            {&column/2, &height/1, &width/1, [:b, :a]}
+          ] do
+        kids =
+          for {key, i} <- Enum.with_index(order) do
+            {from, to, ms} =
+              if key == :a, do: {fill(1), fill(3), 1200}, else: {px(40), fill(), 2400}
+
+            run =
+              if active?,
+                do: [Animation.animate([[dim.(from)], [dim.(to)]], ms, :linear)],
+                else: []
+
+            el(
+              [
+                dim.(from),
+                cross.(fill()),
+                Background.color(if(i == 0, do: :red, else: :blue)) | run
+              ],
+              none()
+            )
+          end
+
+        wrap.([dim.(px(600)), cross.(px(20)), Background.color(:blue)], kids)
+      end
+
+    column([width(fill()), height(fill())], bands)
   end
 
   defp moving(active?) do

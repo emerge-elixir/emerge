@@ -692,8 +692,8 @@ fn exit_translations_nif() -> bool {
 }
 #[rustler::nif]
 fn animation_extensions_nif() -> u32 {
-    // All published extension bits through fixed-column regular height allocations.
-    (1 << 29) - 1
+    // All published extension bits through joint regular fill-start allocations.
+    (1 << 30) - 1
 }
 #[rustler::nif]
 fn enter_translations_nif() -> bool {

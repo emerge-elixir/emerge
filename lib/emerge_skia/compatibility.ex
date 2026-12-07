@@ -438,9 +438,12 @@ defmodule EmergeSkia.Compatibility do
 
     if valid? do
       case rows do
-        [%{^axis => {:px, _}}, %{^axis => goal}]
+        [%{^axis => start}, %{^axis => goal}]
         when (ext &&& 67_108_864) != 0 and spec.repeat in [:once, 1] ->
-          if fill_length?(goal), do: :joint, else: :solo
+          joint_start? =
+            match?({:px, _}, start) or ((ext &&& 536_870_912) != 0 and fill_length?(start))
+
+          if joint_start? and fill_length?(goal), do: :joint, else: :solo
 
         _ ->
           :solo
