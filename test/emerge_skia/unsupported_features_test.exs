@@ -424,6 +424,32 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     end
   end
 
+  test "a regular width starts at its first row after the mounted entrance" do
+    enter = Animation.animate_enter([[height(px(2))], [height(px(8))]], 220, :linear)
+    regular = Animation.animate([[width(px(16))], [width(px(36))]], 500, :linear)
+
+    tree =
+      row([width(px(50)), height(px(10))], [
+        el([width(px(8)), height(px(8)), enter, regular, Background.color(:red)], none()),
+        el([width(fill()), height(fill()), Background.color(:blue)], none())
+      ])
+
+    for policy <- [:reject, :warn_and_skip] do
+      r = start(config(policy))
+      {_, assigned} = EmergeSkia.upload_tree(r, tree)
+      owner = hd(assigned.children)
+      assert owner.attrs.animate_enter && owner.attrs.animate
+      Headless.pixels_matching(&(binary_part(&1, 9 * 4, 4) == <<0, 0, 255, 255>>))
+
+      Headless.pixels_matching(fn p ->
+        binary_part(p, 20 * 4, 4) == <<255, 0, 0, 255>> and
+          binary_part(p, 30 * 4, 4) == <<0, 0, 255, 255>>
+      end)
+
+      Headless.pixels_matching(&(binary_part(&1, 35 * 4, 4) == <<255, 0, 0, 255>>))
+    end
+  end
+
   test "an unqualified enter is omitted as a whole, not partially played" do
     for {rows, repeat} <- [
           {[

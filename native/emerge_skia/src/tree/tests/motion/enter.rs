@@ -505,3 +505,88 @@ fn a_pixel_entrance_reflows_both_axes_then_releases_to_latest_authored_geometry(
     assert!(!t.motion_active());
     assert_eq!(pin.hits.target_at(pin.viewport, 17., 1.).unwrap().2, 1.);
 }
+
+#[test]
+fn a_pixel_successor_uses_its_own_displayed_zero_after_a_geometry_entrance() {
+    let at = Instant::now();
+    let ms = |n| at + Duration::from_millis(n);
+    let spec = |axis, lo, hi, looping| {
+        keyframes(
+            &[block(&[px(axis, lo)]), block(&[px(axis, hi)])],
+            100.,
+            "linear",
+            if looping { &[1] } else { &[0] },
+        )
+    };
+    let attrs = |combo: bool, end| {
+        let mut f = vec![
+            px(1, 12.),
+            px(2, 8.),
+            color([255, 0, 0]),
+            vec![40, 1],
+            spec(1, 16., end, true),
+        ];
+        if combo {
+            f.push(enter(spec(2, 4., 8., false)));
+        }
+        block(&f)
+    };
+    let tree = |a| {
+        upload(&[
+            node(1, 1, block(&[px(1, 60.), px(2, 12.)]), &[2, 3]),
+            node(2, 4, a, &[]),
+            node(
+                3,
+                4,
+                block(&[vec![1, 0], vec![2, 0], color([0, 0, 255]), vec![40, 1]]),
+                &[],
+            ),
+        ])
+    };
+    let check = |t: &mut Tree, time, w, h| {
+        t.sample_motion(ms(time));
+        t.refresh(60., 12., 1.).unwrap();
+        let s = t.seal().unwrap();
+        let ink = s.rasterize().unwrap();
+        for y in 0..12 {
+            for x in 0..60 {
+                let v = if x >= w {
+                    [0, 0, 255, 255]
+                } else if y < h {
+                    [255, 0, 0, 255]
+                } else {
+                    [0; 4]
+                };
+                let i = 4 * (y * 60 + x);
+                assert_eq!(&ink[i..i + 4], v, "{time} {x} {y} {w} {h}");
+            }
+        }
+        assert_eq!(
+            s.hits
+                .target_at(s.viewport, w as f32 + 1., 2.)
+                .map(|(_, i, u, v)| (i, u, v)),
+            Some((3, 1., 2.))
+        );
+        s
+    };
+    let doc = tree(attrs(true, 30.));
+    let mut t = Tree::for_session(0);
+    let mut p = Publisher::new(0);
+    let mut d = Tree::default();
+    d.upload(&doc).unwrap();
+    check(&mut d, 0, 16, 8);
+    p.apply(&doc, 1.).unwrap().install_at(&mut t, at);
+    check(&mut t, 20, 12, 4);
+    t.motion_endpoints().observe(ms(20));
+    let pin = check(&mut t, 70, 12, 6);
+    p.apply(&set(2, 4, attrs(false, 48.)), 1.)
+        .unwrap()
+        .install_at(&mut t, ms(71));
+    check(&mut t, 120, 16, 8);
+    check(&mut t, 280, 16, 8);
+    t.motion_endpoints().observe(ms(280));
+    assert!(t.motion_active());
+    check(&mut t, 330, 32, 8);
+    check(&mut t, 380, 16, 8);
+    assert_eq!(pin.hits.target_at(pin.viewport, 12.5, 2.).unwrap().2, 0.5);
+}

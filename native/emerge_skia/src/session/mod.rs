@@ -692,8 +692,8 @@ fn exit_translations_nif() -> bool {
 }
 #[rustler::nif]
 fn animation_extensions_nif() -> u32 {
-    // All published extension bits through bounded pixel entrances.
-    (1 << 17) - 1
+    // All published extension bits through pixel entrance/regular handoff.
+    (1 << 18) - 1
 }
 #[rustler::nif]
 fn enter_translations_nif() -> bool {

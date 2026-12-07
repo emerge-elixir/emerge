@@ -440,7 +440,7 @@ defmodule EmergeSkia.Compatibility do
         {:animate_enter, val}, {kept, mask} when enter? ->
           spec = Emerge.Engine.AttrValidation.normalize_animation!(:animate_enter, val)
 
-          if kind == :el and no_overrides?(attrs) and successor?(attrs[:animate], extensions) and
+          if kind == :el and no_overrides?(attrs) and enter_successor?(attrs, extensions) and
                is_nil(attrs[:animate_change]) and
                ((extensions &&& 1) != 0 or spec.repeat in [:once, 1]) and
                (entrance?(spec, extensions) or pixel_entrance?(spec, attrs, extensions)),
@@ -507,6 +507,16 @@ defmodule EmergeSkia.Compatibility do
         a[:scrollbar_y] != true and is_nil(a[:scroll_x]) and is_nil(a[:scroll_y]) and
         is_nil(a[:scroll_position_x]) and is_nil(a[:scroll_position_y]) and
         not match?({:image, _, _}, a[:background]) and not match?({:image, _}, a[:background])
+
+  defp enter_successor?(attrs, extensions) do
+    successor?(attrs[:animate], extensions) or
+      ((extensions &&& 131_072) != 0 and
+         pixel_entrance?(
+           Emerge.Engine.AttrValidation.normalize_animation!(attrs.animate),
+           attrs,
+           extensions
+         ))
+  end
 
   defp successor?(nil, _), do: true
 

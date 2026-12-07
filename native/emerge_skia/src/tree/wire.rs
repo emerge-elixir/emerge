@@ -639,6 +639,17 @@ fn decode_funded(
             largest_px[axis] = CHANGE_WIDTH_LIMIT;
         }
     }
+    // Only classify a size successor as handoff-capable when sampling it cannot
+    // change the allocation kind seen by the writer during the entrance.
+    let pixel_successor = regular
+        .as_ref()
+        .and_then(|(s, r)| s.entrance_axes(r))
+        .is_some_and(|axes| {
+            !layout_angle
+                && !a.scroll.port()
+                && !a.animation.has_exit()
+                && (0..2).all(|i| axes & (1 << i) == 0 || pixel_axes[i])
+        });
     if let Some((at, spec, reach)) = entrance {
         if let Some(axes) = spec.entrance_axes(&reach) {
             if layout_angle
@@ -654,8 +665,11 @@ fn decode_funded(
             return Err("unsupported enter animation with interaction overrides".into());
         }
         if let Some((next, r)) = &regular {
-            if !next.supports_enter(r) {
-                return Err("unsupported enter handoff: expected a regular paint policy".into());
+            if !(next.supports_enter(r) || pixel_successor) {
+                return Err(
+                    "unsupported enter handoff: expected paint or bounded literal pixel fields"
+                        .into(),
+                );
             }
             a.shape_at[1] = at as u32;
         } else {
@@ -686,7 +700,7 @@ fn decode_funded(
             _ => shape == Shape::El,
         };
         let enter = a.motion_effect == MotionEffect::Enter;
-        if !enter && spec.supports_enter(&reach) && shape == Shape::El {
+        if !enter && (spec.supports_enter(&reach) || pixel_successor) && shape == Shape::El {
             a.animation.0 |= AnimationDecl::FOLLOW;
         }
         if !owner_ok
