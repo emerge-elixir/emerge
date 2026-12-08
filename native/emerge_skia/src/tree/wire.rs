@@ -383,6 +383,7 @@ fn decode_funded(
     let mut paint_offsets = [0; 5];
     let (mut still_regular, mut still_enter) = (None, None);
     let mut regular = None;
+    let mut declared_change = None;
     let mut entrance = None;
     let mut fill_enter_at = None;
     let mut still_fill = false;
@@ -486,18 +487,19 @@ fn decode_funded(
             28 | 29 => {
                 r.flag()?;
             }
-            84 if !a.animation.sampled() && (still_enter.is_none() || still_fill) => {
-                a.animation.set_offset(raw.len() - r.0.len());
+            84 if declared_change.is_none() && (still_enter.is_none() || still_fill) => {
+                let offset = raw.len() - r.0.len();
                 let times = change_timing(r.block()?)?;
                 let mask = Field::ALL
                     .into_iter()
                     .filter(|&f| times[f as usize].is_some())
                     .fold(0, |m, f| m | f.bit());
-                a.motion_effect = match mask {
+                let effect = match mask {
                     1 => MotionEffect::ChangeWidth,
                     2 => MotionEffect::ChangeHeight,
                     m => MotionEffect::ChangeGroup(m),
                 };
+                declared_change = Some((offset, effect));
             }
             67 => {
                 if shape != Shape::El || a.animation.has_exit() {
@@ -549,7 +551,7 @@ fn decode_funded(
                     }
                     Err(e) if !live && shape == Shape::El => {
                         still_fill = regular::Spec::fill_entrance(raw, data);
-                        if a.changes() && !still_fill {
+                        if declared_change.is_some() && !still_fill {
                             return Err(e);
                         }
                         still_enter = Some(regular::StillLengths::read(data).map_err(|_| e)?);
@@ -594,6 +596,32 @@ fn decode_funded(
     }
     if !r.0.is_empty() {
         return Err("trailing attribute bytes".into());
+    }
+    // A one-shot has no change clock. Validate the authored dimension as
+    // usual, but reserve the row cursor for the disjoint regular paint spec.
+    let still_disjoint = declared_change.is_some() && a.animation.sampled();
+    if let Some((at, effect)) = declared_change {
+        if still_disjoint {
+            let axis = usize::from(effect == MotionEffect::ChangeHeight);
+            if live
+                || !matches!(
+                    effect,
+                    MotionEffect::ChangeWidth | MotionEffect::ChangeHeight
+                )
+                || !(pixel_axes[axis] || literal_fill[axis])
+                || !regular.as_ref().is_some_and(|(_, r)| r.only(&[35]))
+                || entrance.is_some()
+                || still_enter.is_some()
+                || still_font_enter.is_some()
+                || a.animation.has_exit()
+                || states.any()
+            {
+                return Err("unsupported composition of regular and change policies".into());
+            }
+        } else {
+            a.animation.set_offset(at);
+        }
+        a.motion_effect = effect;
     }
     if let Some(extent) = still_font_enter {
         largest_px[0] = largest_px[0].max(extent);
@@ -780,6 +808,9 @@ fn decode_funded(
             }
             largest_px[axis] = CHANGE_WIDTH_LIMIT;
         }
+    }
+    if still_disjoint {
+        a.motion_effect = MotionEffect::None;
     }
     // Only classify a size successor as handoff-capable when sampling it cannot
     // change the allocation kind seen by the writer during the entrance.

@@ -1638,3 +1638,66 @@ fn a_sparse_passive_cap_edit_reprices_both_joint_keys_at_the_installed_phase() {
     assert!(!t.motion_active());
     assert_eq!(hit(&old), Some((4, 12.5)));
 }
+
+#[test]
+fn detached_disjoint_policy_validates_both_orders_without_a_change_clock() {
+    use super::super::attribute_table::{record, table};
+    for reverse in [false, true] {
+        let fields = |change: Bytes, regular: Bytes| {
+            let attrs = if reverse {
+                [regular, change]
+            } else {
+                [change, regular]
+            };
+            block(&[&[vec![1, 0], px(2, 8.), color([255, 0, 0])][..], &attrs].concat())
+        };
+        let rows = |tag, last| {
+            keyframes(
+                &[block(&[number(tag, 0.5)]), block(&[number(tag, last)])],
+                100.,
+                "linear",
+                &[0],
+            )
+        };
+        let base = fields(policy("width", 500., "linear"), rows(35, 1.));
+        let doc = |b| {
+            upload(&[
+                node(1, 1, block(&[px(1, 80.), px(2, 8.)]), &[2, 3]),
+                node(2, 4, b, &[]),
+                node(
+                    3,
+                    4,
+                    block(&[vec![1, 0], px(2, 8.), color([0, 0, 255])]),
+                    &[],
+                ),
+            ])
+        };
+        let mut t = Tree::default();
+        t.upload(&doc(base.clone())).unwrap();
+        let sparse = table(2, 2, &[(4, base.clone())], &[record(2, 0, 4, &[])]);
+        t.patch(&sparse).unwrap();
+        assert!(Publisher::new(0).apply(&doc(base), 1.).is_err());
+        t.refresh(80., 8., 1.).unwrap();
+        let pin = t.seal().unwrap();
+        let pixels = pin.rasterize().unwrap();
+        assert_eq!(&pixels[39 * 4..41 * 4], &[128, 0, 0, 128, 0, 0, 255, 255]);
+        let saved = t.encode();
+        for invalid in [
+            fields(policy("width", -1., "linear"), rows(35, 1.)),
+            fields(policy("width", 500., "linear"), rows(35, f64::NAN)),
+            fields(policy("alpha", 500., "linear"), rows(35, 1.)),
+            fields(
+                policy("width", 500., "linear"),
+                keyframes(
+                    &[block(&[px(1, 8.)]), block(&[px(1, 40.)])],
+                    100.,
+                    "linear",
+                    &[0],
+                ),
+            ),
+        ] {
+            assert!(t.patch(&set(2, 4, invalid)).is_err());
+            assert!(t.encode() == saved && pin.rasterize().unwrap() == pixels);
+        }
+    }
+}
