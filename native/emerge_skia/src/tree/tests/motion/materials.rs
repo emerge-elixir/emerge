@@ -1036,3 +1036,50 @@ fn a_constant_file_backdrop_uses_ordinary_artwork_while_alpha_changes() {
         assert_eq!(s.hits.target_at(s.viewport, 12., 6.).unwrap().1, 1);
     }
 }
+
+#[test]
+fn one_shot_type_sizes_validate_unseen_rows_without_admitting_live_strikes() {
+    use super::super::attribute_table::{record, table};
+    let seal = |t: &mut Tree| {
+        t.refresh(160., 64., 2.).unwrap();
+        t.seal().unwrap()
+    };
+    let policy = |tag, last| {
+        let mut b = spec(&[number(16, 24.), number(16, last)], 100., &[0]);
+        b[0] = tag;
+        b
+    };
+    for tag in [65, 66] {
+        let fields = |last| block(&[policy(tag, last), px(1, 80.), px(2, 32.), number(16, 12.)]);
+        let doc = |attrs: Bytes| {
+            table(
+                0,
+                1,
+                &[(4, attrs), (5, text("Type"))],
+                &[record(1, 0, 4, &[2]), record(2, 1, 5, &[])],
+            )
+        };
+        let mut t = Tree::default();
+        t.upload_scaled(&doc(fields(36.)), 2.).unwrap();
+        let shown = seal(&mut t);
+        let want = shown.rasterize().unwrap();
+        let mut plain = Tree::default();
+        plain
+            .upload_scaled(
+                &doc(block(&[
+                    px(1, 80.),
+                    px(2, 32.),
+                    number(16, if tag == 65 { 24. } else { 12. }),
+                ])),
+                2.,
+            )
+            .unwrap();
+        assert!(seal(&mut plain).rasterize().unwrap() == want);
+        assert!(Publisher::new(0).apply(&doc(fields(36.)), 2.).is_err());
+        let saved = t.encode();
+        for bad in [-1., f64::NAN, f64::MAX] {
+            assert!(t.patch(&set(1, 4, fields(bad))).is_err());
+            assert!(t.encode() == saved && shown.rasterize().unwrap() == want);
+        }
+    }
+}

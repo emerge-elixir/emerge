@@ -41,6 +41,36 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     video([key(:video), Nearby.in_front(overlay)], :feed)
   end
 
+  test "a detached font-size table is not a live strike capability" do
+    strict = start(config(:reject))
+    permissive = start(config(:warn_and_skip))
+
+    tree =
+      el(
+        [
+          Font.size(12),
+          Event.on_press(:font),
+          Animation.animate(
+            [[Font.size(24), Font.letter_spacing(1)], [Font.size(36), Font.letter_spacing(2)]],
+            500,
+            :linear
+          )
+        ],
+        text("Type")
+      )
+
+    assert_raise RuntimeError, ~r/font size keyframes require detached output/, fn ->
+      EmergeSkia.upload_tree(strict, tree)
+    end
+
+    assert capture_log(fn ->
+             {_, projected} = EmergeSkia.upload_tree(permissive, tree)
+             refute Map.has_key?(projected.attrs, :animate)
+             assert projected.attrs.font_size == 12
+             assert projected.attrs.on_press == {self(), :font}
+           end) =~ "Animation.animate"
+  end
+
   test "policy belongs to the session; warnings are deduplicated across callers, raw EMRG stays strict" do
     permissive = start(config(:warn_and_skip))
     strict = start(%{config(:reject) | renderer: [api: :raster]})

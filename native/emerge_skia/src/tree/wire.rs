@@ -386,6 +386,7 @@ fn decode_funded(
     let mut entrance = None;
     let mut fill_enter_at = None;
     let mut still_fill = false;
+    let mut still_font_enter = None;
     let (mut layout_angle, mut paint_angle, mut paint_scale) = (false, false, false);
     for _ in 0..r.count()? {
         match r.byte()? {
@@ -511,7 +512,7 @@ fn decode_funded(
             65 if !a.animation.sampled() => {
                 a.animation.set_offset(raw.len() - r.0.len());
                 let data = r.block()?;
-                match regular::Spec::decode(raw, data) {
+                match regular::Spec::decode(raw, data, !live) {
                     Ok(s) => regular = Some(s),
                     Err(e)
                         if live && shape == Shape::El
@@ -529,10 +530,14 @@ fn decode_funded(
                     Err(e) => return Err(e),
                 }
             }
-            66 if entrance.is_none() && still_enter.is_none() && fill_enter_at.is_none() => {
+            66 if still_font_enter.is_none()
+                && entrance.is_none()
+                && still_enter.is_none()
+                && fill_enter_at.is_none() =>
+            {
                 let offset = raw.len() - r.0.len();
                 let data = r.block()?;
-                let (spec, reach) = match regular::Spec::decode(raw, data) {
+                let (spec, reach) = match regular::Spec::decode(raw, data, !live) {
                     Ok(s) => s,
                     Err(_)
                         if live
@@ -552,6 +557,13 @@ fn decode_funded(
                     }
                     Err(e) => return Err(e),
                 };
+                if !live && reach.has(16) && shape == Shape::El {
+                    // Validate all metrics and timing without creating a transient clock
+                    // or applying its first strike to the ordinary one-shot layout.
+                    still_font_enter =
+                        Some(reach.max_font.max(reach.max_gap * (4. * u16::MAX as f64)));
+                    continue;
+                }
                 if shape != Shape::El
                     || !(spec.supports_enter(&reach) || spec.entrance_axes(&reach).is_some())
                 {
@@ -582,6 +594,9 @@ fn decode_funded(
     }
     if !r.0.is_empty() {
         return Err("trailing attribute bytes".into());
+    }
+    if let Some(extent) = still_font_enter {
+        largest_px[0] = largest_px[0].max(extent);
     }
     if still_fill && a.changes() && (!a.allows_deferred_width() || !pixel_axes[0]) {
         return Err("fill entrance can defer only a literal width change".into());
@@ -848,7 +863,7 @@ fn decode_funded(
         let owner_ok = match spec.material {
             None if main_pixels => true,
             Some(regular::Material::Svg) => shape == Shape::Image && a.svg_expected,
-            None if reach.only(&[49, 50]) => matches!(
+            None if reach.only(&[16, 49, 50]) => matches!(
                 shape,
                 Shape::Text
                     | Shape::Paragraph
@@ -941,7 +956,9 @@ fn decode_funded(
         if reach.wide_gap {
             a.animation.0 |= AnimationDecl::WIDE_GAP;
         }
-        largest_px[0] = largest_px[0].max(reach.max_gap * (4. * u16::MAX as f64));
+        largest_px[0] = largest_px[0]
+            .max(reach.max_font)
+            .max(reach.max_gap * (4. * u16::MAX as f64));
         let size_track = reach.has(1) || reach.has(2);
         a.image_host_clip |= sampled_padding;
         largest_px[0] = largest_px[0]

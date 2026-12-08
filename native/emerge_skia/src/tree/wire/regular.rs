@@ -10,7 +10,7 @@ const LAYOUT_TURN: u8 = 79;
 const PAINT_TURN: u8 = 33;
 const ZOOM: u8 = 34;
 const ALPHA: u8 = 35;
-const FIELDS: usize = 28;
+const FIELDS: usize = 29;
 const RADIUS: u8 = 134;
 const BORDER: u8 = 138;
 // Internal scalar channels; these tags are never accepted from the wire.
@@ -21,6 +21,7 @@ fn index(tag: u8) -> Result<usize> {
         31..=35 => Ok((tag - 31) as usize),
         LAYOUT_TURN => Ok(5),
         78 => Ok(27),
+        16 => Ok(28),
         1 | 2 => Ok(5 + tag as usize),
         13 => Ok(18),
         14 => Ok(22),
@@ -76,6 +77,7 @@ impl Curve {
 pub(super) struct Reach {
     fields: u32,
     pub(super) backdrop: Option<(decoration::Bytes, ImageFit)>,
+    pub max_font: f64,
     pub max_border: f64,
     pub max_radius: f64,
     pub scale_range: Option<[f64; 2]>,
@@ -112,7 +114,7 @@ enum Mode {
     Exit,
     StillLengths,
 }
-fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
+fn rows(r: &mut Reader, mode: Mode, raw: &[u8], still: bool) -> Result<Reach> {
     let exit = mode == Mode::Exit;
     let mut reach = Reach::default();
     let mut schema = None;
@@ -231,6 +233,11 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
                     k.color()?;
                     continue;
                 }
+                16 if still => {
+                    reach.max_font = reach.max_font.max(k.number()?);
+                    continue;
+                }
+                16 => return Err("font size keyframes require detached output".into()),
                 13 | 14 => {
                     format[2 + usize::from(tag - 13)] = k.0.first().copied();
                     let max = if tag == 13 {
@@ -325,7 +332,7 @@ fn check_duration(ms: f64, cycles: Option<u32>) -> Result<()> {
 }
 pub(super) fn validate_exit(data: &[u8]) -> Result<Option<u8>> {
     let mut r = Reader(data);
-    let reach = rows(&mut r, Mode::Exit, data)?;
+    let reach = rows(&mut r, Mode::Exit, data, false)?;
     let (ms, _, cycles) = timing(&mut r, true)?;
     check_duration(ms, cycles)?;
     let axes = u8::from(reach.has(1)) | (u8::from(reach.has(2)) << 1);
@@ -343,7 +350,7 @@ pub(super) struct StillLengths {
 impl StillLengths {
     pub fn read(data: &[u8]) -> Result<Self> {
         let mut r = Reader(data);
-        let reach = rows(&mut r, Mode::StillLengths, data)?;
+        let reach = rows(&mut r, Mode::StillLengths, data, false)?;
         let (ms, _, cycles) = timing(&mut r, false)?;
         check_duration(ms, cycles)?;
         let mut r = Reader(data);
@@ -466,9 +473,12 @@ impl Spec {
         ))
     }
 
-    pub(super) fn decode(raw: &[u8], data: &[u8]) -> Result<(Self, Reach)> {
+    pub(super) fn decode(raw: &[u8], data: &[u8], still: bool) -> Result<(Self, Reach)> {
         let mut r = Reader(data);
-        let reach = rows(&mut r, Mode::Run, raw)?;
+        let reach = rows(&mut r, Mode::Run, raw, still)?;
+        if reach.has(16) && !reach.only(&[16, 49, 50]) {
+            return Err("unsupported one-shot font-size composition".into());
+        }
         let spec = Self::read(raw, data)?;
         check_duration(spec.ms, spec.cycles)?;
         Ok((spec, reach))
@@ -882,6 +892,10 @@ impl Spec {
                     let i = usize::from(tag - GAP);
                     changed |= a.sizing.spacing[i] != value;
                     a.sizing.spacing[i] = value;
+                }
+                16 => {
+                    changed |= a.font_size != Some(value);
+                    a.font_size = Some(value);
                 }
                 31 | 32 => a.offset[(tag - 31) as usize] = value,
                 49 | 50 => {
