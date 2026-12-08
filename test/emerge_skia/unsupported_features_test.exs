@@ -41,6 +41,31 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     video([key(:video), Nearby.in_front(overlay)], :feed)
   end
 
+  test "a finite literal child cannot masquerade as the independent loop of a content parent" do
+    parent = Animation.animate([[width(px(40))], [width(content())]], 300, :linear)
+    child = Animation.animate([[width(px(10))], [width(px(30))]], 600, :linear)
+
+    doc =
+      row([width(px(20)), height(px(10)), parent], [
+        el([width(px(10)), height(px(10)), child, Event.on_click(:leaf)], none())
+      ])
+
+    strict = start(config(:reject))
+    permissive = start(config(:warn_and_skip))
+
+    assert_raise RuntimeError, ~r/content parent requires one ordinary looping pixel leaf/, fn ->
+      EmergeSkia.upload_tree(strict, doc)
+    end
+
+    assert capture_log(fn ->
+             {_, result} = EmergeSkia.upload_tree(permissive, doc)
+             refute Map.has_key?(result.attrs, :animate)
+             assert result.attrs.width == {:px, 20}
+             assert hd(result.children).attrs.animate == hd(doc.children).attrs.animate
+             assert hd(result.children).attrs.on_click == {self(), :leaf}
+           end) =~ "Animation.animate"
+  end
+
   test "an oversized disjoint fill pool keeps the alpha, plain share, listener and a legal sibling change" do
     ink = Animation.animate([[Transform.alpha(1.0)], [Transform.alpha(0.5)]], 500, :linear)
 

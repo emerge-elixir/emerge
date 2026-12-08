@@ -31,6 +31,7 @@ defmodule WaylandPools do
              "slider-rail",
              "opacity-size",
              "opacity-share",
+             "natural-loop",
              "viewport-row",
              "viewport-column"
            ] do
@@ -47,6 +48,36 @@ defmodule WaylandPools do
       cond do
         mode in ["cross-row", "viewport-row", "viewport-column"] ->
           viewport(r, api, mode)
+
+        mode == "natural-loop" ->
+          tree =
+            row(
+              [
+                width(px(10)),
+                height(px(10)),
+                Background.color(:blue),
+                Animation.animate([[width(px(200))], [width(content())]], 1500, :linear)
+              ],
+              [
+                el(
+                  [
+                    width(px(8)),
+                    height(px(10)),
+                    Background.color(:red),
+                    Animation.animate([[width(px(40))], [width(px(120))]], 3000, :linear, :loop)
+                  ],
+                  none()
+                )
+              ]
+            )
+
+          EmergeSkia.upload_tree(r, tree)
+          capture = fn -> strip_colors(240) end
+          initial = await(fn {r, b} -> r in 40..49 and b > 110 end, capture)
+          mid = await(fn {r, b} -> r in 53..72 and b in 20..95 end, capture)
+          released = await(fn {r, b} -> r in 90..120 and b == 0 end, capture)
+          wrap = await(fn {r, b} -> r in 40..60 and b == 0 end, capture)
+          IO.inspect({api, initial, mid, released, wrap}, label: mode)
 
         mode in ["opacity-size", "opacity-share"] ->
           tree = fn goal ->

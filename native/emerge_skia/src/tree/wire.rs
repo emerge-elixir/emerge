@@ -676,6 +676,27 @@ fn decode_funded(
             a.height_floor = None;
         }
     }
+    if let MotionEffect::NaturalParent(i) = a.motion_effect {
+        let axis = usize::from(i);
+        if entrance.is_some()
+            || declared_change.is_some()
+            || states.any()
+            || a.scroll.port()
+            || layout_angle
+            || a.layout_scale.is_some()
+            || a.sizing.padding != [0.; 4]
+            || a.decor.border != [0.; 4]
+        {
+            return Err("content parent requires an untransformed linear root".into());
+        }
+        largest_px[axis] = largest_px[axis].max(ENTER_OFFSET_LIMIT);
+        a.declared_axes[axis] = DeclaredAxis::Content;
+        if axis == 0 {
+            (a.sizing.width, a.line_floor) = (Length::Content, None);
+        } else {
+            (a.sizing.height, a.height_floor) = (Length::Content, None);
+        }
+    }
     if let Some(axis) = a.motion_effect.viewport_axis() {
         if entrance.is_some()
             || states.any()
@@ -1019,7 +1040,11 @@ fn decode_funded(
             && shape == Shape::El
             && let Some(axis) = spec.literal_pair(&reach)
         {
-            a.motion_effect = MotionEffect::LiteralPair(axis);
+            a.motion_effect = if spec.loops() {
+                MotionEffect::LiteralLoop(axis)
+            } else {
+                MotionEffect::LiteralPair(axis)
+            };
         } else if !enter && reach.only(&[31, 32, 33, 34, 35]) {
             a.motion_effect = MotionEffect::PaintOnly(reach.has(35));
         } else if !enter && reach.has(35) {

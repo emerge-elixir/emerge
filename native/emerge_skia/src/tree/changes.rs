@@ -520,6 +520,15 @@ impl Layers {
         let next = &e.attrs[k];
         let depth = e.depth(k);
         let shape = e.slots[k].shape;
+        // A replacement loop can start at the old width/height. Observe its
+        // run identity at this opportunity even when no new measure propagates.
+        if matches!(next.motion_effect, MotionEffect::LiteralLoop(_))
+            && !std::ptr::eq(old_raw, e.raw(k))
+            && let Some(p) = e.layout_parent(k)
+            && let MotionEffect::NaturalParent(_) = e.attrs[p].motion_effect
+        {
+            self.enqueue(e.attrs[p].motion_effect.content_pass().unwrap(), p, e);
+        }
         // A replaced offer-relative width can have the same normalized Fill
         // and incoming offer but a different first sample. Flow owns that width.
         for axis in [old, next]
@@ -531,7 +540,8 @@ impl Layers {
         // Replacing a regular length table can leave the normalized Fill
         // declaration and effect unchanged. Its new track still needs a first
         // allocation, even when the pulse has exactly the previous timestamp.
-        if old.allocation_effect() != next.allocation_effect()
+        if matches!(next.motion_effect, MotionEffect::NaturalParent(_))
+            || old.allocation_effect() != next.allocation_effect()
             || (next.motion_effect.keyframe_axis().is_some()
                 || next.shared_opacity_axis().is_some())
                 && e.attrs.version.is_some()

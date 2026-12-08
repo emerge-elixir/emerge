@@ -17,7 +17,7 @@ mod repeats;
 mod reveal;
 pub(super) mod sidebar;
 mod transforms;
-mod viewport;
+pub(super) mod viewport;
 mod withdraw;
 // Display progress is explicit in the fixed-clock tests, just as on the backend.
 fn present_initial(t: &mut Tree, at: Instant, w: f32, h: f32, scale: f32) {

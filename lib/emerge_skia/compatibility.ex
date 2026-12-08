@@ -489,6 +489,39 @@ defmodule EmergeSkia.Compatibility do
 
   defp paint_peer?(_, _), do: false
 
+  defp natural_parent?(
+         %{type: kind, attrs: a, children: [child], nearby: []},
+         %{keyframes: [first, last], repeat: repeat},
+         ext,
+         :root
+       )
+       when (ext &&& 1 <<< 52) != 0 and kind in [:row, :column] and repeat in [:once, 1] do
+    axis = if kind == :row, do: :width, else: :height
+    literal? = fn row -> map_size(row) == 1 and match?({:px, v} when v <= 65_536, row[axis]) end
+
+    plain? = fn a ->
+      no_overrides?(a) and
+        Enum.all?(
+          [:animate_enter, :animate_exit, :animate_change, :layout_rotate, :layout_scale],
+          &is_nil(a[&1])
+        ) and a[:scrollbar_x] != true and a[:scrollbar_y] != true
+    end
+
+    plain?.(a) and Enum.all?([a[:padding], a[:border_width]], &zero_insets?/1) and
+      literal?.(first) and map_size(last) == 1 and last[axis] == :content and
+      viewport_cell?(child) and plain?.(child.attrs) and
+      case child.attrs[:animate] &&
+             Emerge.Engine.AttrValidation.normalize_animation!(child.attrs.animate) do
+        %{repeat: :loop, keyframes: [from, to]} -> literal?.(from) and literal?.(to)
+        _ -> false
+      end
+  end
+
+  defp natural_parent?(_, _, _, _), do: false
+
+  defp zero_insets?({t, r, b, l}), do: t == 0 and r == 0 and b == 0 and l == 0
+  defp zero_insets?(value), do: is_nil(value) or value == 0
+
   defp moving_main?(%{type: k, attrs: %{animate: spec} = a} = e, ext, {host, incoming})
        when k in [:row, :column] and (ext &&& 268_435_456) != 0 do
     axis = if k == :row, do: :width, else: :height
@@ -870,6 +903,7 @@ defmodule EmergeSkia.Compatibility do
           if rail_width?(host, element, spec, extensions) and
                (cross_loop?(element, spec, extensions, host, incoming) or
                   site in [:keyframe_row, :keyframe_column] or
+                  natural_parent?(element, spec, extensions, host) or
                   moving_main?(element, extensions, {host, incoming}) or
                   regular?(kind, attrs, spec, scope) or
                   scaled_regular?(element, spec, extensions, host) or

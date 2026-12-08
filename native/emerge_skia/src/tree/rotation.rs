@@ -186,6 +186,14 @@ impl Subtree {
                 0
             };
         let kids = self.children;
+        if let MotionEffect::NaturalParent(axis) = a.motion_effect
+            && (self.direct != 1
+                || self.mounts != 0
+                || !kids.literal_pair(usize::from(axis))
+                || kids.edge & Dependencies::LOOP_LEAF == 0)
+        {
+            return Err("content parent requires one ordinary looping pixel leaf".into());
+        }
         if kids.edge & Dependencies::OPACITY_SHARE != 0 && self.direct > RESET_POOL_LIMIT {
             return Err("disjoint fill change supports at most eight allocation peers".into());
         }
@@ -375,8 +383,8 @@ impl Subtree {
             && !a.states.any()
             && !a.scroll.port();
         let paint_only = leaf && matches!(a.motion_effect, MotionEffect::PaintOnly(_));
-        let literal = match a.motion_effect {
-            MotionEffect::LiteralPair(axis) if leaf => 2u8 << axis,
+        let literal = match a.motion_effect.literal_axis() {
+            Some(axis) if leaf => 2u8 << axis,
             _ => 0,
         };
         let dynamic_peer = |axis: usize, length: Length, allow: bool| {
@@ -467,6 +475,10 @@ impl Subtree {
             edge: u8::from(late_turn && b.width.weight().is_none() && !fit_after_share)
                 | (u8::from(a.shared_opacity_axis().is_some()) * Dependencies::OPACITY_SHARE)
                 | literal
+                | (u8::from(
+                    leaf && plain_geometry
+                        && matches!(a.motion_effect, MotionEffect::LiteralLoop(_)),
+                ) * Dependencies::LOOP_LEAF)
                 | if leaf && a.motion_effect.keyframe_axis().is_some() {
                     match a.shape_at[2] {
                         LOOP_FORWARD => Dependencies::LOOP_LEAF,

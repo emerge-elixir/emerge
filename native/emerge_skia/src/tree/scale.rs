@@ -118,6 +118,11 @@ impl Inputs {
         }
         let mut next = self.font(a, scale);
         let viewport = a.motion_effect.viewport_axis();
+        if matches!(a.motion_effect, MotionEffect::NaturalParent(_))
+            && self.height_site != HeightSite::Root
+        {
+            return Err("content parent keyframes need a linear viewport root".into());
+        }
         let cross = |axis| {
             self.offers & (16u8 << axis) != 0
                 && (axis == 0 || a.align[1].is_none_or(|v| v == super::Alignment::Start))

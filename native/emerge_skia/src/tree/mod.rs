@@ -344,7 +344,8 @@ enum MotionEffect {
     #[default]
     None,
     Alpha,
-    LiteralPair(u8), // two pixel keys: finite goal or current looping charge in a fixed pair
+    LiteralPair(u8), // finite goal on a pixel axis
+    LiteralLoop(u8), // current pixel charge; never extends a finite deadline
     PaintOnly(bool), // scalar paint transforms; bool prices the opacity group
     Material,
     FontMaterial,
@@ -364,6 +365,7 @@ enum MotionEffect {
     FrozenReveal,
     // Literal main-axis regular track on the allocating Row or Column itself.
     MainPixels,
+    NaturalParent(u8), // root linear main axis, measured from its independent literal child
     ViewportWidth,
     ViewportHeight,
 }
@@ -411,6 +413,12 @@ impl Attrs {
 }
 const RESET_POOL_LIMIT: usize = 8;
 impl MotionEffect {
+    fn literal_axis(self) -> Option<usize> {
+        match self {
+            Self::LiteralPair(i) | Self::LiteralLoop(i) => Some(usize::from(i)),
+            _ => None,
+        }
+    }
     fn viewport_axis(self) -> Option<usize> {
         match self {
             Self::ViewportWidth => Some(0),
@@ -419,7 +427,9 @@ impl MotionEffect {
         }
     }
     fn length_table(self) -> bool {
-        self.keyframe_axis().is_some() || self.viewport_axis().is_some() || self == Self::FillEnter
+        self.keyframe_axis().is_some()
+            || self.viewport_axis().is_some()
+            || matches!(self, Self::FillEnter | Self::NaturalParent(_))
     }
     fn moving_main(self) -> bool {
         self == Self::MainPixels || self.viewport_axis().is_some()
@@ -436,8 +446,8 @@ impl MotionEffect {
     }
     fn content_pass(self) -> Option<layers::Pass> {
         match self {
-            Self::ContentWidth => Some(layers::Pass::Measure),
-            Self::ContentHeight => Some(layers::Pass::Reflow),
+            Self::ContentWidth | Self::NaturalParent(0) => Some(layers::Pass::Measure),
+            Self::ContentHeight | Self::NaturalParent(1) => Some(layers::Pass::Reflow),
             Self::ViewportHeight | Self::ShareHeight | Self::ColumnKeyframes(_) => {
                 Some(layers::Pass::Place)
             }

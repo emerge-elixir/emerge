@@ -144,6 +144,37 @@ impl Motion {
             .unwrap()
             .pool_lengths(&t.source.raw, 3, 0.)
     }
+    // The looping child has an independent pixel declaration. Its ordinary
+    // measurement is already final at this pass, with no read of our offer.
+    pub(in crate::tree) fn natural_parent(
+        &mut self,
+        k: Key,
+        child: Key,
+        natural: f32,
+        scale: f32,
+    ) -> f32 {
+        let t = &self.tracks[&k];
+        let spec = t.property.spec().unwrap();
+        let pos = t.current.value().unwrap();
+        if pos >= 1. {
+            return natural;
+        }
+        let [Length::Px(from), Length::Content] =
+            spec.pool_lengths(&t.source.raw, t.source.attrs.shape_at[3], pos)
+        else {
+            unreachable!("validated content segment")
+        };
+        let cycle = self.loop_cycle(child).expect("validated looping child");
+        self.follow_literal(
+            k,
+            child,
+            (0, 0, scale.to_bits()),
+            (cycle, 0),
+            [scale::pixels(from, scale), natural],
+        );
+        let a = self.tracks[&k].allocation.unwrap();
+        spec.pool_sample_since(pos, a.ends, a.anchor)
+    }
     // The root has no allocating parent: plain fill receives exactly its viewport edge.
     pub(in crate::tree) fn viewport_extent(&self, k: Key, offer: f32, scale: f32) -> f32 {
         let t = &self.tracks[&k];

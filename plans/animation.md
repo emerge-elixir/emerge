@@ -76,3 +76,5 @@ A pixel width/height, paint X/Y, rotation, zoom or opacity can change alone or i
 **Detached content-parent export** now passes the ordinary first-row geometry, RGBA and PNG controls in both axes. [Reference and scope](checkpoints/animation/pool-reference.md#detached-content-parent-and-looping-fill-child). Live upward forecasting remains open.
 
 **Live disjoint ownership:** [regular opacity and a changing literal dimension](checkpoints/animation/fill-change.md#live-regular-opacity-beside-a-changing-pixel-dimension) can now share one block without sharing a clock. [Changing fill shares](checkpoints/animation/fill-change.md#live-regular-opacity-beside-a-changing-fill-share) now use the same installed source and an ordinary fixed pool goal. Both are separate from row-zero export; general disjoint fields remain open.
+
+**Live content parent:** a root Row or Column can [measure one looping literal child](checkpoints/animation/pool-reference.md#live-content-parent-around-a-literal-loop) during its own `px → content` run. A literal child is independent of the parent's sampled offer. The two-way parent/looping-fill case and the `upward` workload remain open.

@@ -2977,6 +2977,8 @@ fn pinned_finite_pairs_sample_in_flow_without_warm_heap_traffic() {
             super::motion::adjacent::doc(1, [3, 2], 2000., "linear"),
             super::motion::literal_peer::heap_wire(),
             super::motion::literal_peer::foreign::loop_wire(),
+            super::motion::viewport::natural::doc(1, 400.),
+            super::motion::viewport::natural::doc(2, 400.),
             super::motion::feedback::heap_wire(),
             super::motion::pixel_goal::heap_wire(),
         ] {

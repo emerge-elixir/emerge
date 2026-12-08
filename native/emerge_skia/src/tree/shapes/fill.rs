@@ -376,7 +376,7 @@ impl FillShares {
             let a = &e.attrs[c];
             let l = if a.motion_effect.keyframe_axis() == Some(axis) {
                 e.attrs.motion.pool_lengths(c)[key]
-            } else if a.motion_effect == MotionEffect::LiteralPair(axis as u8) {
+            } else if a.motion_effect.literal_axis() == Some(axis) {
                 e.attrs.motion.literal_keys(c)[key]
             } else {
                 [a.sizing.width, a.sizing.height][axis]
