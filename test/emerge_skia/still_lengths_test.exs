@@ -64,6 +64,33 @@ defmodule EmergeSkia.StillLengthsTest do
     end
   end
 
+  test "adjacent siblings export the two literal starts, not the turn or joint finish" do
+    opts = [width: 80, height: 10, otp_app: :emerge]
+
+    tree = fn active ->
+      kids =
+        for {keys, base, color} <- [
+              {[px(8), fill(), px(6)], px(6), :red},
+              {[px(10), fill()], fill(), :blue}
+            ] do
+          attrs =
+            if active,
+              do: [width(base), Animation.animate(Enum.map(keys, &[width(&1)]), 1000, :linear)],
+              else: [width(hd(keys))]
+
+          el([height(fill()), Background.color(color) | attrs], none())
+        end
+
+      row([width(px(80)), height(fill())], kids)
+    end
+
+    assert TreeRenderer.render_to_pixels(tree.(true), opts, 5000) ==
+             TreeRenderer.render_to_pixels(tree.(false), opts, 5000)
+
+    assert TreeRenderer.render_to_png(tree.(true), opts, 5000) ==
+             TreeRenderer.render_to_png(tree.(false), opts, 5000)
+  end
+
   test "two regular siblings export their joint source allocation, not either goal" do
     opts = [otp_app: :emerge, width: 80, height: 10]
 

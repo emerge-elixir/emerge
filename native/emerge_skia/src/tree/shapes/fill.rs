@@ -182,6 +182,28 @@ impl FillShares {
         }
         #[cfg(test)]
         ENDPOINT_GROUPS.set(ENDPOINT_GROUPS.get() + 1);
+        if e.slots[k].stats.children.adjacent_pool(axis) {
+            let [a, b] = *kids else {
+                unreachable!("validated adjacent pair")
+            };
+            let goal = Self::joint_split(e, k, inner, axis, 1);
+            for (c, peer) in [(a, b), (b, a)] {
+                let [from, to] = e.attrs.motion.pool_lengths(c);
+                let px = |l| match l {
+                    Length::Px(v) => scale::pixels(v, e.layout_scale(c)),
+                    _ => 0.,
+                };
+                let end = goal
+                    .offer(Slot::new(e, c, to, 0.))
+                    .unwrap_or_else(|| px(to));
+                // On an adjacent segment the track supplies its preceding goal, not
+                // a fresh split at the other owner's current width.
+                e.attrs
+                    .motion
+                    .continue_segment(c, peer, basis, px(from), end);
+            }
+            return;
+        }
         if e.slots[k].stats.children.restart_pool(axis) {
             Self::restart_intervals(e, k, inner, axis, basis);
             return;

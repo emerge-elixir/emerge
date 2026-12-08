@@ -19,6 +19,24 @@ Compared to `1807828`, Rust paths below `native/emerge_skia/src/tree`. Reran the
 
 This is not `adjacent_segments_use_previous_joint_endpoint_and_reanchor_siblings` or `looping_foreign_trajectories_are_characterized_per_sampling_schedule`. A repeating *fill source* is different even for two finite owners: in a pinned runtime probe (1u→3u twice beside 40px→fill over 3s) it starts at 560, but the second cycle starts at **523⅓**, not 560, beside a 76⅔ peer. This joint policy is now supported: `a_fill_repeat_reads_the_continuing_charge_at_the_first_sample_of_its_cycle` checks that exact reset and a first sample at 1.2s (502.8,84 rather than a replay of the unobserved 1s split). `repeating_fill_peers_share_coincident_starts_but_freeze_distinct_intervals_before_solving` follows pinned runtime traces for two repeating fill owners, with simultaneous and staggered wraps, both child orders, and a jump across both owners' boundaries. The predictions are frozen once per sample; no display clock is restarted. See the [scope and resource limit](fill-change.md#finite-repeats-from-fill).
 
+## Adjacent sibling segments
+
+**Covered:** `animation/lengths/tests.rs::adjacent_segments_use_previous_joint_endpoint_and_reanchor_siblings` on `1807828` → `tests/motion/adjacent.rs`. The red retained wire was refused (`regular fill width requires passive allocation peers`); it did not render a wrong midpoint. Bit 36 admits two ordinary participants in a stationary fixed-main-axis Row or Column: one once-only pixel→plain fill→pixel turn and one once-only pixel→plain fill policy. No weighted turn, foreign loop, passive third slot or cross-level forecast. Permissive projection can omit the turn in a three-child pool without dropping the legal forward policy, plain widths or listeners.
+
+| ms from first display | turning child | continuing child |
+| ---: | ---: | ---: |
+| 0 | 40 | 40 |
+| 500 | 170 | 105 |
+| 1000 | 300 | 170 |
+| 1500 | 170 | 365 |
+| 2000 | 40 | 560 |
+
+The second segment starts from **300**, the preceding joint goal. Its peer keeps its own clock: at the first opportunity on the new segment, freeze the peer’s old charge and interpolate the remaining curve to 560. If the boundary is first seen at 1200ms, the reference gives (248,196) then (170,332.5) at 1500ms, not (170,365). A sparse 600→800 offer at 1500ms on the on-time schedule preserves (170,365), then (105,562.5) and (40,760). When the peer has already finished, a changed target follows a linear interval to the group deadline. A replacement can change that target again without restarting the hold or letting an old terminal acknowledgement cut it short.
+
+Fixed-clock tests check both axes, child orders, 0.5×/1×/2×, positions, pixels, local picks, pinned readers and idle. Additional fixtures check unequal periods, remaining cubic easing, missed samples, sparse scale/offer change and replacing a turn with a shorter one during a hold. Ordinary layout prepares one joint goal on the first sample and one on the turn; warm interior ticks need no endpoint solve. The pinned equal-duration heap gate measures zero allocator calls from sample through seal, including the turn (not a claim about new terminal receipts or presentation).
+
+Public binary headless tests exercise both submission policies; detached RGBA and PNG equal ordinary edits to the **two literal starts**. Wayland `wayland_pools.exs <api> adjacent` crops on raster/OpenGL/Vulkan saw the red child near its turn (285/287/287), then shrinking (187/190/184) beside an expanding blue child, then (40,560) on all three. Crops are not a timing oracle. Native: 612 passed, 4 ignored; strict Clippy and format clean. 149 focused Mix tests including the hover sweep; 44 headless stages and 12 private Wayland peer tests passed. The full seed-17 run had the same 15 failing names as the preceding handoff checkpoint (21 exclusions). Both row controls delivered; the 20k content-patch gate still measured zero allocator calls from prepared apply through seal.
+
 ## Viewport-root continuations
 
 Reference: `animation/lengths/tests/continuation.rs`.

@@ -567,6 +567,34 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     end
   end
 
+  test "a third slot does not admit adjacent sibling keys or remove their ordinary targets" do
+    kids =
+      for keys <- [[px(8), fill(), px(6)], [px(8), fill()]] do
+        run = Animation.animate(Enum.map(keys, &[width(&1)]), 900, :linear)
+        el([width(List.last(keys)), height(fill()), Event.on_click(:owner), run], none())
+      end
+
+    tree = row([width(px(60)), height(fill())], kids ++ [el([width(px(4))], none())])
+
+    assert_raise RuntimeError, ~r/adjacent length keys/, fn ->
+      EmergeSkia.upload_tree(start(config(:reject)), tree)
+    end
+
+    for children <- [tree.children, Enum.reverse(tree.children)] do
+      {_, projected} =
+        EmergeSkia.upload_tree(start(config(:warn_and_skip)), %{tree | children: children})
+
+      for {old, new} <- Enum.zip(children, projected.children) do
+        # Only the three-key policy conflicts. Its plain 6px slot permits
+        # the ordinary two-key sibling to run beside it and the 4px peer.
+        expected =
+          if old.attrs[:width] == px(6), do: Map.delete(old.attrs, :animate), else: old.attrs
+
+        assert Map.delete(new.attrs, :__attrs_hash) == Map.delete(expected, :__attrs_hash)
+      end
+    end
+  end
+
   test "an unsupported fill entrance leaves its plain width, listener and a legal sibling run" do
     enter = Animation.animate_enter([[width(px(20))], [width(fill())]], 400, :linear)
     owner = el([width(px(50)), height(fill()), enter, Event.on_click(:owner)], none())

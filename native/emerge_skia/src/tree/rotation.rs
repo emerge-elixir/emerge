@@ -29,6 +29,12 @@ impl Dependencies {
     const COMPLEX_CELL: u8 = 16;
     const FILL_ENTER: u8 = 64;
     const RESTART: u8 = 32;
+    const TURN: u8 = 128; // pool: three-key px / fill / px
+    const FORWARD: u8 = 8; // column byte: once-only px / fill companion (either axis)
+    pub fn adjacent_pool(self, axis: usize) -> bool {
+        self.multiple(axis) && self.pool & Self::TURN != 0
+    }
+
     pub fn restart_pool(self, axis: usize) -> bool {
         self.multiple(axis) && self.pool & Self::RESTART != 0
     }
@@ -173,6 +179,18 @@ impl Subtree {
             return Err("repeating fill starts require a stationary pool with at most eight direct children".into());
         }
         let b = a.sizing;
+        if (kids.adjacent_pool(0) || kids.adjacent_pool(1))
+            && (self.direct != 2
+                || kids.column & Dependencies::FORWARD == 0
+                || !matches!([b.width,b.height][usize::from(shape==Shape::Column)],Length::Px(v) if v<=wire::CHANGE_WIDTH_LIMIT)
+                || a.animation.sampled()
+                || a.states.any()
+                || a.scroll.port()
+                || a.rotation != Rotation::default()
+                || a.layout_scale.is_some())
+        {
+            return Err("adjacent length keys require a fixed linear pair with one once-only pixel-to-fill peer".into());
+        }
         if kids.pool & Dependencies::FILL_ENTER != 0
             && (shape != Shape::Row
                 || !matches!(b.width,Length::Px(v) if v<=wire::CHANGE_WIDTH_LIMIT)
@@ -346,6 +364,9 @@ impl Subtree {
                 | (u8::from(width_peer) * Dependencies::DYNAMIC_PEER)
                 | (u8::from(b.width.weight().is_some()) * Dependencies::FILL),
             column: solo(1)
+                | (u8::from(
+                    a.motion_effect.keyframe_axis().is_some() && a.shape_at[2] == PIXEL_TO_FILL,
+                ) * Dependencies::FORWARD)
                 | (u8::from(projects_offer) * Dependencies::PROJECTS)
                 | (u8::from(matches!(a.motion_effect, MotionEffect::ColumnKeyframes(_)))
                     * Dependencies::REGULAR)
@@ -357,7 +378,10 @@ impl Subtree {
             fit_after_share,
             reflows_height: local_reflows
                 || (mixes && (!matches!(b.width, Length::Px(_)) || b.height.weight().is_some())),
-            pool: (u8::from(fill_enter) * Dependencies::FILL_ENTER)
+            pool: (u8::from(
+                a.motion_effect.keyframe_axis().is_some() && a.shape_at[2] == FILL_TURN,
+            ) * Dependencies::TURN)
+                | (u8::from(fill_enter) * Dependencies::FILL_ENTER)
                 | (u8::from(
                     a.motion_effect.keyframe_axis().is_some() && a.shape_at[2] == RESTART_FILL,
                 ) * Dependencies::RESTART)

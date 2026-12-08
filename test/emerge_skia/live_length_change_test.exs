@@ -191,6 +191,33 @@ defmodule EmergeSkia.LiveLengthChangeTest do
         end)
       end
 
+      test "#{policy} turns a three-key #{axis} and reanchors its fill sibling" do
+        {wrap, dim, cross, _, _} = orientation(unquote(axis))
+        {view, stride} = if unquote(axis) == :width, do: {{600, 10}, 4}, else: {{10, 600}, 40}
+
+        kids =
+          for {keys, ink} <- [{[px(40), fill(), px(40)], :red}, {[px(40), fill()], :blue}] do
+            run = Animation.animate(Enum.map(keys, &[dim.(&1)]), 1200, :linear)
+            el([dim.(List.last(keys)), cross.(fill()), Background.color(ink), run], none())
+          end
+
+        Headless.mount(view, fn -> wrap.([dim.(px(600)), cross.(fill())], kids) end, [],
+          unsupported_features: unquote(policy)
+        )
+
+        edges = fn p ->
+          for ink <- [<<255, 0, 0, 255>>, <<0, 0, 255, 255>>],
+              do: Enum.count(0..599, fn n -> binary_part(p, n * stride, 4) == ink end)
+        end
+
+        for {a, b} <- [{270..300, 150..195}, {150..190, 325..401}, {40..40, 560..560}] do
+          Headless.pixels_matching(fn p ->
+            [red, blue] = edges.(p)
+            red in a and blue in b
+          end)
+        end
+      end
+
       test "#{policy} repeats a fill #{axis} source against the continuing sibling" do
         {wrap, dim, cross, _, _} = orientation(unquote(axis))
         {view, stride} = if unquote(axis) == :width, do: {{600, 10}, 4}, else: {{10, 600}, 40}

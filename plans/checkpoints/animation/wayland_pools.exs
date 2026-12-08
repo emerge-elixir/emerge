@@ -13,6 +13,7 @@ defmodule WaylandPools do
              "offer",
              "moving",
              "joint",
+             "adjacent",
              "repeat",
              "fill-repeat",
              "enter-change",
@@ -97,6 +98,15 @@ defmodule WaylandPools do
           change = await(fn {a, _} -> a in change_range end)
           terminal = await(fn {a, _} -> a == 50 end)
           IO.inspect({api, first, during, release, change, terminal}, label: "deferred width")
+
+        mode == "adjacent" ->
+          {state, _} = EmergeSkia.upload_tree(r, joint(false, :adjacent))
+          await(&(&1 == {40, 40}))
+          EmergeSkia.patch_tree(r, state, joint(true, :adjacent))
+          turn = await(fn {a, b} -> a in 285..300 and b in 157..192 end)
+          after_turn = await(fn {a, b} -> a in 150..190 and b in 325..402 end)
+          await(&(&1 == {40, 560}))
+          IO.inspect({api, turn, after_turn, {40, 560}}, label: "adjacent sibling charges")
 
         mode == "fill-repeat" ->
           {state, _} = EmergeSkia.upload_tree(r, joint(false, :fill_repeat))
@@ -216,6 +226,7 @@ defmodule WaylandPools do
           for {key, i} <- Enum.with_index(order) do
             {from, to, ms, repeat} =
               case {mode, key} do
+                {:adjacent, _} -> {px(40), fill(), 1600, :once}
                 {:fill_repeat, :a} -> {fill(1), fill(3), 1000, 2}
                 {:fill_repeat, :b} -> {px(40), fill(), 3000, :once}
                 {:repeat, :a} -> {px(40), fill(), 1000, 2}
@@ -224,9 +235,11 @@ defmodule WaylandPools do
                 {:once, :b} -> {px(40), fill(), 2400, :once}
               end
 
+            keys = if mode == :adjacent and key == :a, do: [from, to, from], else: [from, to]
+
             run =
               if active?,
-                do: [Animation.animate([[dim.(from)], [dim.(to)]], ms, :linear, repeat)],
+                do: [Animation.animate(Enum.map(keys, &[dim.(&1)]), ms, :linear, repeat)],
                 else: []
 
             el(

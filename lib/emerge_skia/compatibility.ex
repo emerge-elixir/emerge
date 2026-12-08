@@ -27,6 +27,7 @@ defmodule EmergeSkia.Compatibility do
   ]
   @spacing [:font_letter_spacing, :font_word_spacing]
   @max_change_width 1 <<< 64
+  @adjacent_lengths_bit 1 <<< 36
   @fill_enter_bit 1 <<< 34
   @fill_enter_change_bit 1 <<< 35
   @omitted Keyword.keys(@attributes)
@@ -118,6 +119,7 @@ defmodule EmergeSkia.Compatibility do
     tag = Patch.kind_tag!(e.type)
     ctx = claim(%{ctx | count: ctx.count + 1}, e.key)
     check_shape!(e.type, e.children)
+    site = projected_site(site, e)
     wide? = site == :wide_metrics or (ctx.label? and not label_metrics?(e.attrs))
 
     {attrs, mask} =
@@ -314,6 +316,18 @@ defmodule EmergeSkia.Compatibility do
   defp bounded_edges?(t) when is_tuple(t), do: Enum.all?(Tuple.to_list(t), &bounded_edges?/1)
   defp bounded_edges?(_), do: false
 
+  # Omitting a conflicting three-key policy may leave its forward peer in
+  # an ordinary two-key pool. Keep that peer; never shorten the turn table.
+  defp projected_site({:without_turn, axis, regular}, %{attrs: %{animate: spec}}) do
+    case Emerge.Engine.AttrValidation.normalize_animation!(spec).keyframes do
+      [%{^axis => {:px, _}}, %{^axis => :fill}, %{^axis => {:px, _}}] -> nil
+      _ -> regular
+    end
+  end
+
+  defp projected_site({:without_turn, _, regular}, _), do: regular
+  defp projected_site(site, _), do: site
+
   defp allocation_site(%{type: kind, attrs: a, children: kids} = e, ext, {host, incoming})
        when kind in [:row, :column] do
     {axis, change, regular, gate} =
@@ -335,7 +349,7 @@ defmodule EmergeSkia.Compatibility do
          (kind == :row or
             ((ext &&& 524_288) != 0 and
                Enum.any?(kids, &(&1.attrs[:animate] || &1.attrs[:animate_change])))) do
-      Enum.reduce_while(kids, :passive, fn %{type: k, attrs: c} = e, mode ->
+      Enum.reduce_while(kids, :passive, fn %{type: k, attrs: c} = child, mode ->
         literal? = fill_length?(c[axis]) or match?({:px, _}, c[axis])
 
         cond do
@@ -345,7 +359,7 @@ defmodule EmergeSkia.Compatibility do
                  ((ext &&& @fill_enter_bit) == 0 or not fill_enter?(c.animate_enter))) ->
             {:halt, nil}
 
-          kind == :column and not independent_column_child?(e) ->
+          kind == :column and not independent_column_child?(child) ->
             {:halt, nil}
 
           is_nil(c[:animate]) and is_nil(c[:animate_change]) and
@@ -356,20 +370,39 @@ defmodule EmergeSkia.Compatibility do
               match?(%{^axis => _} = p when map_size(p) == 1, c[:animate_change]) ->
             {:cont, change}
 
-          mode in [:passive, :joint] and (ext &&& gate) != 0 and is_nil(c[:animate_change]) and
+          mode in [:passive, :joint, :turn_only, :without_turn] and (ext &&& gate) != 0 and
+            is_nil(c[:animate_change]) and
             is_nil(c[:animate_exit]) and no_overrides?(c) and c[:scrollbar_x] != true and
               c[:scrollbar_y] != true ->
-            case pool_keys(e, axis, ext, literal?) do
+            joint = if mode in [:turn_only, :without_turn], do: :without_turn, else: :joint
+
+            case pool_keys(child, axis, ext, literal?) do
+              :turn ->
+                cond do
+                  fixed? and no_overrides?(a) and offer_host?(e) and
+                      forward_in_pair?(kids, axis) ->
+                    {:cont, :joint}
+
+                  mode == :passive ->
+                    {:cont, :turn_only}
+
+                  mode in [:joint, :without_turn] ->
+                    {:cont, :without_turn}
+
+                  true ->
+                    {:halt, nil}
+                end
+
               :restart ->
                 # Only this joint scope needs bounded source projections.
                 cond do
-                  not moving? and Enum.count_until(kids, 9) <= 8 -> {:cont, :joint}
+                  not moving? and Enum.count_until(kids, 9) <= 8 -> {:cont, joint}
                   mode == :passive -> {:cont, regular}
                   true -> {:halt, nil}
                 end
 
               :joint ->
-                {:cont, :joint}
+                {:cont, joint}
 
               :solo when mode == :passive ->
                 {:cont, regular}
@@ -384,6 +417,8 @@ defmodule EmergeSkia.Compatibility do
       end)
       |> case do
         :joint -> regular
+        :turn_only -> regular
+        :without_turn -> {:without_turn, axis, regular}
         ^regular -> regular
         _ when not fixed? or moving? -> nil
         :passive when kind == :row -> :allocation_row
@@ -467,6 +502,18 @@ defmodule EmergeSkia.Compatibility do
                not String.contains?(a[:content] || "", ["\n", "\r"]))))
   end
 
+  defp forward_in_pair?([_, _] = kids, axis) do
+    Enum.any?(kids, fn %{attrs: attrs} ->
+      not is_nil(attrs[:animate]) and
+        match?(
+          %{keyframes: [%{^axis => {:px, _}}, %{^axis => :fill}], repeat: n} when n in [:once, 1],
+          Emerge.Engine.AttrValidation.normalize_animation!(attrs.animate)
+        )
+    end)
+  end
+
+  defp forward_in_pair?(_, _), do: false
+
   defp pool_keys(%{attrs: %{animate: spec} = attrs, children: kids}, axis, ext, literal?) do
     spec = Emerge.Engine.AttrValidation.normalize_animation!(spec)
     rows = spec.keyframes
@@ -488,6 +535,10 @@ defmodule EmergeSkia.Compatibility do
 
     if valid? do
       case rows do
+        [%{^axis => {:px, _}}, %{^axis => :fill}, %{^axis => {:px, _}}]
+        when (ext &&& @adjacent_lengths_bit) != 0 and spec.repeat in [:once, 1] ->
+          :turn
+
         [%{^axis => start}, %{^axis => goal}]
         when (ext &&& 67_108_864) != 0 ->
           joint_start? =

@@ -2,6 +2,7 @@ use super::*;
 use crate::tree::motion::Property;
 use std::time::{Duration, Instant};
 pub(super) mod accordion;
+pub(super) mod adjacent;
 mod enter;
 mod exit;
 mod labels;

@@ -287,6 +287,7 @@ impl Track {
 #[derive(Default)]
 pub(super) struct Motion {
     pub(super) sizes: size::Bank,
+    sampled_at: Option<Instant>, // layout reads the same opportunity as the owners
     tracks: HashMap<Key, Track>,
     active: Vec<Key>,
 }
@@ -379,6 +380,7 @@ impl Motion {
         self.tracks.insert(k, t);
     }
     pub fn inherit(&mut self, old: &mut Self, v: &declaration::Records) {
+        self.sampled_at = old.sampled_at;
         for (k, t) in old.tracks.drain().filter(|(k, _)| {
             v.get(*k).is_some_and(|r| {
                 r.stats.mounted_enter
@@ -635,6 +637,7 @@ impl Tree {
         !e.attrs.motion.active.is_empty()
     }
     pub(crate) fn sample_motion(&mut self, at: Instant) -> bool {
+        let previous = self.elements.attrs.motion.sampled_at.replace(at);
         let mut changed = false;
         let e = &mut self.elements;
         for i in 0..e.attrs.motion.active.len() {
@@ -681,17 +684,23 @@ impl Tree {
                             .parent
                             .is_some_and(|p| e.slots[p].stats.children.restart_pool(axis))
                     });
-            if t.current == v && !release && !wrap {
+            if t.current == v && !release && !wrap && !t.holding_at(previous) {
                 t.terminal = done;
                 continue;
             }
             if let Some(pass) = t.source.attrs.motion_effect.content_pass() {
-                if t.source.attrs.motion_effect.keyframe_axis().is_some()
+                let mut adjacent = false;
+                if let Some(axis) = t.source.attrs.motion_effect.keyframe_axis()
                     && let Some(s) = t.property.spec()
                     && s.segment_index(t.current.value().unwrap())
                         != s.segment_index(v.value().unwrap())
                 {
-                    t.allocation = None;
+                    adjacent = e.slots[k]
+                        .parent
+                        .is_some_and(|p| e.slots[p].stats.children.adjacent_pool(axis));
+                    if !adjacent {
+                        t.allocation = None;
+                    }
                 }
                 t.current = v;
                 t.terminal = done;
@@ -702,7 +711,9 @@ impl Tree {
                 } else {
                     k
                 };
-                if wrap && let Some(axis) = e.attrs[k].motion_effect.keyframe_axis() {
+                if (wrap || adjacent)
+                    && let Some(axis) = e.attrs[k].motion_effect.keyframe_axis()
+                {
                     // Invalidate the group's usual first-owner stamp, keeping its old
                     // charges available until all new interval inputs have been read.
                     if let Some(first) = e
@@ -761,25 +772,27 @@ impl Tree {
     pub(crate) fn motion_endpoints(&self) -> Endpoints {
         let m = &self.elements.attrs.motion;
         let mut retires_exit = false;
-        let points: Vec<_> = m
-            .active
-            .iter()
-            .filter_map(|k| {
-                let t = &m.tracks[k];
-                if let Some(first) = &t.first
-                    && first.get().is_none()
-                {
-                    #[cfg(test)]
-                    if t.current == Sample::Base {
-                        return None;
+        let points: Vec<_> =
+            m.active
+                .iter()
+                .filter_map(|k| {
+                    let t = &m.tracks[k];
+                    if let Some(first) = &t.first
+                        && first.get().is_none()
+                    {
+                        #[cfg(test)]
+                        if t.current == Sample::Base {
+                            return None;
+                        }
+                        return Some(first.clone());
                     }
-                    return Some(first.clone());
-                }
-                let end = t.end.as_ref().filter(|p| t.terminal && p.get().is_none())?;
-                retires_exit |= matches!(t.property, Property::Exit(..));
-                Some(end.clone())
-            })
-            .collect();
+                    let end = t.end.as_ref().filter(|p| {
+                        t.terminal && !t.holding_at(m.sampled_at) && p.get().is_none()
+                    })?;
+                    retires_exit |= matches!(t.property, Property::Exit(..));
+                    Some(end.clone())
+                })
+                .collect();
         Endpoints((!points.is_empty()).then(|| points.into()), retires_exit)
     }
     #[cfg(test)]

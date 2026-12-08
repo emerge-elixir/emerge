@@ -7,6 +7,8 @@ pub(in crate::tree) type Basis = (u64, u32, u32);
 pub(super) struct Allocation {
     basis: Basis,
     dirty: bool,
+    segment: u8,
+    hold_end: f64, // nonzero: linear hold, in seconds since this owner started
     ends: [f32; 2],
     cycle: u32,
     anchor: f64,
@@ -45,6 +47,11 @@ impl Interval {
 }
 
 impl Track {
+    pub(super) fn holding_at(&self, at: Option<Instant>) -> bool {
+        self.allocation.is_some_and(|a| {
+            a.hold_end > 0. && self.elapsed(at.unwrap_or(self.start)).as_secs_f64() < a.hold_end
+        })
+    }
     // Enter reads the immutable mount table, even after its declaration is gone.
     fn pool_key(&self) -> Option<(Spec, &declaration::Block)> {
         match &self.property {
@@ -141,23 +148,112 @@ impl Motion {
         ends: [f32; 2],
         anchor: f64,
     ) {
+        self.cache_interval(k, basis, ends, anchor, 0.);
+    }
+    fn cache_interval(&mut self, k: Key, basis: Basis, ends: [f32; 2], anchor: f64, hold_end: f64) {
         let t = self.tracks.get_mut(&k).unwrap();
         t.allocation = Some(Allocation {
             basis,
             dirty: false,
+            segment: t.pool_key().map_or(0, |(s, _)| {
+                s.segment_index(t.current.value().unwrap()) as u8
+            }),
+            hold_end,
             ends,
             cycle: t.cycle,
             anchor,
         });
+    }
+    pub(in crate::tree) fn continue_segment(
+        &mut self,
+        k: Key,
+        peer: Key,
+        basis: Basis,
+        literal_start: f32,
+        end: f32,
+    ) {
+        let t = &self.tracks[&k];
+        let spec = t.property.spec().unwrap();
+        let pos = t.current.value().unwrap();
+        let phase = spec.segment_phase(pos);
+        let elapsed = t.elapsed(self.sampled_at.unwrap_or(t.start)).as_secs_f64();
+        let (from, anchor, hold_end) = match t.allocation {
+            None => (literal_start, 0., 0.),
+            Some(old) => {
+                let ends = old.at_scale(f32::from_bits(basis.2));
+                if usize::from(old.segment) != spec.segment_index(pos) {
+                    (ends[1], 0., 0.)
+                } else if ends[1] == end {
+                    (ends[0], old.anchor, old.hold_end)
+                } else {
+                    let current = if old.hold_end > 0. {
+                        hold_charge(ends, old.anchor, old.hold_end, elapsed)
+                    } else {
+                        spec.pool_sample_since(pos, ends, old.anchor)
+                    };
+                    let hold_end = if t.terminal {
+                        // A changed target may move an early finisher until the group's
+                        // remaining deadline. Replacing the peer cannot restart that hold.
+                        let p = &self.tracks[&peer];
+                        if old.hold_end > elapsed {
+                            old.hold_end
+                        } else if !p.terminal {
+                            elapsed
+                                + p.property
+                                    .spec()
+                                    .unwrap()
+                                    .remaining_seconds(p.current.value().unwrap())
+                        } else {
+                            0.
+                        }
+                    } else {
+                        0.
+                    };
+                    if hold_end > elapsed && current != end {
+                        (current, elapsed, hold_end)
+                    } else {
+                        (current, phase, 0.)
+                    }
+                }
+            }
+        };
+        if hold_end > elapsed
+            && t.allocation
+                .is_some_and(|old| old.at_scale(f32::from_bits(basis.2))[1] != end)
+        {
+            // Its original terminal may already have been presented. Only the
+            // new final allocation may retire this remaining linear interval.
+            let t = self.tracks.get_mut(&k).unwrap();
+            t.end = Some(Default::default());
+            if t.slot.is_none() {
+                t.slot = Some(self.active.len());
+                self.active.push(k);
+            }
+        }
+        self.cache_interval(k, basis, [from, end], anchor, hold_end);
     }
     pub(in crate::tree) fn allocation_charge(&self, k: Key, scale: f32) -> Option<f32> {
         let t = self.tracks.get(&k)?;
         let pos = t.current.value()?;
         Some(if let Some((spec, _)) = t.pool_key() {
             let a = t.allocation?;
-            spec.pool_sample_since(pos, a.ends, a.anchor)
+            if a.hold_end > 0. {
+                hold_charge(
+                    a.ends,
+                    a.anchor,
+                    a.hold_end,
+                    t.elapsed(self.sampled_at.unwrap_or(t.start)).as_secs_f64(),
+                )
+            } else {
+                spec.pool_sample_since(pos, a.ends, a.anchor)
+            }
         } else {
             scale::pixels(pos, scale)
         })
     }
+}
+
+fn hold_charge(ends: [f32; 2], start: f64, end: f64, elapsed: f64) -> f32 {
+    let [a, b] = ends.map(f64::from);
+    (a + (b - a) * ((elapsed - start) / (end - start)).clamp(0., 1.)) as f32
 }

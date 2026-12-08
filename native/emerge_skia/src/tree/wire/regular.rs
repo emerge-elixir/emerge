@@ -338,6 +338,7 @@ impl Spec {
         let mut natural = false;
         let mut mask = 0;
         let mut joint = n == 2;
+        let mut simple = matches!(n, 2 | 3);
         let mut pixel_start = false;
         let mut next = |i| -> Result<u8> {
             let row = r.block()?;
@@ -366,6 +367,11 @@ impl Spec {
             if i == 0 {
                 pixel_start = matches!(l, Length::Px(_));
             }
+            simple &= if i == 1 {
+                l == Length::Fill
+            } else {
+                matches!(l, Length::Px(_))
+            };
             joint &= l.weight().is_some() || (i == 0 && pixel_start);
             natural |= l == Length::Content;
             if row.len() == 12 {
@@ -393,6 +399,8 @@ impl Spec {
             },
             mask,
             match cycles {
+                Some(1) if simple && n == 3 => FILL_TURN,
+                Some(1) if simple => PIXEL_TO_FILL,
                 Some(n) if joint && n > 1 && !pixel_start => RESTART_FILL,
                 Some(_) if joint => 1,
                 _ => 0,
@@ -568,9 +576,10 @@ impl Spec {
         })
     }
     pub fn pool_sample_since(self, pos: f64, ends: [f32; 2], anchor: f64) -> f32 {
+        let pos = self.segment_phase(pos);
         let [a, b] = ends.map(f64::from);
         let u = if anchor == 0. {
-            self.segment(pos).1
+            self.curve.ease(pos)
         } else if pos >= 1. {
             1.
         } else if pos <= anchor {
@@ -654,6 +663,12 @@ impl Spec {
     }
     pub fn segment_index(self, pos: f64) -> usize {
         (pos as usize).min(usize::from(self.frames) - 2)
+    }
+    pub fn segment_phase(self, pos: f64) -> f64 {
+        pos - self.segment_index(pos) as f64
+    }
+    pub fn remaining_seconds(self, pos: f64) -> f64 {
+        self.ms / 1000. * (1. - pos / f64::from(self.frames - 1))
     }
     fn segment(self, pos: f64) -> (usize, f64) {
         let i = self.segment_index(pos);
