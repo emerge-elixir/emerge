@@ -38,6 +38,14 @@ defmodule WaylandMaterials do
              [Transform.alpha(1.0), Background.tiled("test_assets/alpha_grid.png")]},
           else: {[a], [b]}
 
+      {a, b} =
+        if mode == "solid",
+          do: {[Background.color(:red)], [Background.color(color_rgba(0, 255, 0, 1.0))]},
+          else: {a, b}
+
+      keys =
+        if mode == "solid", do: [a, [Background.color(color_rgb(0, 0, 255))], b], else: [a, b]
+
       tree = fn fields ->
         el(
           [width(px(120)), height(px(30)), Background.color(:white)],
@@ -50,6 +58,7 @@ defmodule WaylandMaterials do
       first =
         await(fn p ->
           case mode do
+            "solid" -> p == :binary.copy(<<255, 0, 0>>, 3600)
             "lift" -> p == :binary.copy(<<0, 128, 128>>, 3600)
             "file" -> cyan?(p, 204)
             _ -> length(Enum.uniq(for <<v::24 <- p>>, do: v)) > 8
@@ -60,7 +69,7 @@ defmodule WaylandMaterials do
       last = await(fn p -> if mode == "file", do: cyan?(p, 0), else: p != first end)
       {s, _} = EmergeSkia.patch_tree(r, s, tree.(a))
       await(&(&1 == first))
-      EmergeSkia.patch_tree(r, s, tree.([Animation.animate([a, b], 800, :linear)]))
+      EmergeSkia.patch_tree(r, s, tree.([Animation.animate(keys, 800, :linear)]))
       await(&(&1 != first and &1 != last))
       await(&(&1 == last))
       IO.inspect({api, :intermediate, :ordinary_terminal})

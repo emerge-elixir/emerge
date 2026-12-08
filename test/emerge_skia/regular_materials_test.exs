@@ -49,6 +49,34 @@ defmodule EmergeSkia.RegularMaterialsTest do
       )
 
   for policy <- [:reject, :warn_and_skip] do
+    test "#{policy} follows a named, RGB and RGBA solid table through both segments" do
+      first = [Background.color(:red), Transform.move_x(0)]
+      mid = [Transform.move_x(4), Background.color(color_rgb(0, 0, 255))]
+      last = [Background.color(color_rgba(0, 255, 0, 0.5)), Transform.move_x(8)]
+
+      tree = fn fields ->
+        el(
+          [width(px(80)), height(px(40)), Background.color(:white)],
+          el([width(px(48)), height(fill()) | fields], none())
+        )
+      end
+
+      a = tree.(first)
+      b = tree.(last)
+      run = tree.([Animation.animate([first, mid, last], 450, :linear)])
+      assert pixels(run) == pixels(a)
+      {pid, _} = Headless.mount({80, 40}, fn -> a end, [], unsupported_features: unquote(policy))
+      send(pid, {:scene, fn -> run end})
+
+      Headless.pixels_matching(fn p ->
+        <<r, g, b, _>> = binary_part(p, 4 * 15, 4)
+        b > r and b > g and g > 0
+      end)
+
+      finish = pixels(b)
+      Headless.pixels_matching(&(&1 == finish))
+    end
+
     test "#{policy} binds a constant tiled file while animating its host alpha" do
       bg = Background.tiled("test_assets/alpha_grid.png")
       first = [bg, Transform.alpha(0.2)]

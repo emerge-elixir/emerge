@@ -966,7 +966,9 @@ defmodule EmergeSkia.Compatibility do
           end)
         end)
 
-      :unsupported not in widths and length(Enum.uniq(Enum.drop(widths, -1))) == 1 and
+      :unsupported not in widths and
+        (length(Enum.uniq(Enum.drop(widths, -1))) == 1 or
+           ((extensions &&& 1 <<< 43) != 0 and length(rows) <= 32)) and
         supported?.(%{spec | keyframes: Enum.map(rows, &Map.drop(&1, keys))})
     else
       false

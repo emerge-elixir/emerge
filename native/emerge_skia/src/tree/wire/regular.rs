@@ -145,6 +145,7 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8], still: bool) -> Result<Reach> {
         let small_gradient = variable && material != Some(Material::Shadows);
         if mode == Mode::Run
             && !variable
+            && !(material.is_none() && frames <= 32)
             && i + 1 < frames
             && stride.replace(row.len()).is_some_and(|s| s != row.len())
         {
@@ -593,7 +594,9 @@ impl Spec {
             let kind = Material::table(Reader(r.0), usize::from(frames))?;
             let row = r.block()?;
             let stride = 4 + row.len();
-            let stride = if kind.is_some_and(|k| k.variable(usize::from(frames), row)) {
+            let stride = if (kind.is_none() && frames <= 32)
+                || kind.is_some_and(|k| k.variable(usize::from(frames), row))
+            {
                 // Bounded variable rows carry their own byte lengths. The long
                 // Showcase table still jumps straight to either endpoint.
                 let mut same = true;
@@ -705,9 +708,18 @@ impl Spec {
         };
         (phase * f64::from(self.frames - 1), done, cycle)
     }
+    fn row(self, raw: &[u8], i: usize) -> &[u8] {
+        let at = self.bytes.start as usize + 2 + i * self.stride;
+        let mut r = Reader(&raw[at..]);
+        if self.stride == 0 {
+            for _ in 0..i {
+                r.block().unwrap();
+            }
+        }
+        r.block().unwrap()
+    }
     fn fields(self, raw: &[u8], i: usize) -> impl Iterator<Item = (u8, f64)> + '_ {
-        let row = self.bytes.start as usize + 2 + i * self.stride;
-        let mut data = &Reader(&raw[row..]).block().unwrap()[2..];
+        let mut data = &self.row(raw, i)[2..];
         std::iter::from_fn(move || {
             // File source and fit were proven identical and bound at admission.
             // Only its constant-length header is read on a paint pulse.
@@ -764,14 +776,7 @@ impl Spec {
         (i, u)
     }
     fn payload(self, raw: &[u8], i: usize) -> &[u8] {
-        let row = self.bytes.start as usize + 2 + i * self.stride;
-        let mut r = Reader(&raw[row..]);
-        if self.stride == 0 {
-            for _ in 0..i {
-                r.block().unwrap();
-            }
-        }
-        self.material.unwrap().payload(&r.block().unwrap()[3..])
+        self.material.unwrap().payload(&self.row(raw, i)[3..])
     }
     pub(super) fn material_span(self, raw: &[u8]) -> decoration::Bytes {
         decoration::Bytes::of(raw, self.payload(raw, 0))

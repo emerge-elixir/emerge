@@ -1083,3 +1083,74 @@ fn one_shot_type_sizes_validate_unseen_rows_without_admitting_live_strikes() {
         }
     }
 }
+
+#[test]
+fn unequal_solid_rows_keep_their_ink_and_translation_at_each_segment() {
+    let at = Instant::now();
+    let a = vec![12, 0, 2, 0, 3, b'r', b'e', b'd'];
+    let b = vec![12, 0, 0, 0, 0, 255];
+    let c = vec![12, 0, 1, 0, 255, 0, 127];
+    let rows = [
+        block(&[a.clone(), number(31, 0.)]),
+        block(&[number(31, 8.), b.clone()]),
+        block(&[c.clone(), number(31, 16.)]),
+    ];
+    let doc = |fields: &[Bytes]| {
+        upload(&[node(
+            1,
+            4,
+            block(&[vec![px(1, 20.), px(2, 8.), vec![40, 1]], fields.to_vec()].concat()),
+            &[],
+        )])
+    };
+    let mut keys = rows.iter().cycle().take(32).cloned().collect::<Vec<_>>();
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    let wire = |keys: &[Bytes]| doc(&[keyframes(keys, 310., "linear", &[0])]);
+    p.apply(&wire(&keys), 1.).unwrap().install_at(&mut t, at);
+    present_initial(&mut t, at, 40., 8., 1.);
+    let late = frame(&mut t, at + Duration::from_millis(305), 40., 8.);
+    let mut plain = Tree::default();
+    plain
+        .upload(&doc(&[number(31, 4.), color([128, 0, 128])]))
+        .unwrap();
+    assert!(late.rasterize().unwrap() == frame(&mut plain, at, 40., 8.).rasterize().unwrap());
+    keys.push(rows[2].clone());
+    assert!(p.apply(&wire(&keys), 1.).is_err());
+    for tag in [65, 66] {
+        let mut run = keyframes(&rows, 100., "linear", &[0]);
+        run[0] = tag;
+        let base = color([40, 40, 40]);
+        let mut t = Tree::for_session(0);
+        let mut p = Publisher::new(0);
+        p.apply(&doc(&[base.clone(), run.clone()]), 1.)
+            .unwrap()
+            .install_at(&mut t, at);
+        present_initial(&mut t, at, 40., 8., 1.);
+        let pins = [
+            (0, 0., &a),
+            (25, 4., &color([128, 0, 128])),
+            (50, 8., &b),
+            (75, 12., &vec![12, 0, 1, 0, 128, 128, 191]),
+            (
+                100,
+                if tag == 66 { 0. } else { 16. },
+                if tag == 66 { &base } else { &c },
+            ),
+        ]
+        .map(|(n, x, f)| {
+            let s = frame(&mut t, at + Duration::from_millis(n), 40., 8.);
+            let mut d = Tree::default();
+            d.upload(&doc(&[f.clone(), number(31, x)])).unwrap();
+            (s, frame(&mut d, at, 40., 8.), x as f32)
+        });
+        let mut d = Tree::default();
+        d.upload(&doc(&[run, base])).unwrap();
+        let still = frame(&mut d, at, 40., 8.).rasterize().unwrap();
+        assert!(still == pins[if tag == 66 { 4 } else { 0 }].1.rasterize().unwrap());
+        for (s, plain, x) in pins {
+            assert!(s.rasterize().unwrap() == plain.rasterize().unwrap());
+            assert_eq!(s.hits.target_at(s.viewport, x + 3., 4.).unwrap().2, 3.);
+        }
+    }
+}
