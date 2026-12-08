@@ -240,7 +240,7 @@ fn a_sparse_viewport_key_replacement_waits_for_its_own_display_and_cannot_move_b
         .expect("only the display supplies a viewport key");
     assert_eq!(
         err,
-        "length keys need the viewport or a definite Column cross width"
+        "length keys need the viewport or a definite ordinary cross offer"
     );
     assert_eq!(s.hits.target_at(s.viewport, 19., 2.).unwrap().1, 3);
     assert!(s.hits.target_at(s.viewport, 21., 2.).is_none());
@@ -334,4 +334,101 @@ fn a_cross_offered_row_reads_the_columns_padded_width_not_the_viewport() {
     t.motion_endpoints().observe(ms(2000));
     assert!(!t.motion_active());
     assert_eq!(pin.hits.target_at(pin.viewport, 76., 3.).unwrap().1, 4);
+}
+
+#[test]
+fn independent_cross_axis_loops_do_not_restart_a_finite_child() {
+    let at = Instant::now();
+    let ms = |n| at + Duration::from_millis(n);
+    for (axis, wrap, host) in [(1, 1, 3), (2, 3, 1)] {
+        for order in [[2, 5], [5, 2]] {
+            for scale in [0.5, 1., 2.] {
+                let xy = |m, c| if axis == 1 { (m, c) } else { (c, m) };
+                let run = |a, period, repeat| {
+                    keyframes(
+                        &[block(&[px(axis, a)]), block(&[vec![axis, 0]])],
+                        period,
+                        "linear",
+                        repeat,
+                    )
+                };
+                let leaf = |rgb| [px(axis, 600.), px(3 - axis, 8.), color(rgb), vec![40, 1]];
+                let with = |attrs: [Bytes; 4], policy| {
+                    block(&attrs.into_iter().chain([policy]).collect::<Vec<_>>())
+                };
+                let wire = upload(&[
+                    node(1, host, block(&[px(axis, 600.), px(3 - axis, 16.)]), &order),
+                    node(
+                        2,
+                        wrap,
+                        block(&[px(axis, 600.), px(3 - axis, 8.), run(200., 2000., &[1])]),
+                        &[3, 4],
+                    ),
+                    node(3, 4, with(leaf([255, 0, 0]), run(40., 1000., &[0])), &[]),
+                    node(
+                        4,
+                        4,
+                        block(&[
+                            vec![axis, 0],
+                            vec![3 - axis, 0],
+                            color([0, 0, 255]),
+                            vec![40, 1],
+                        ]),
+                        &[],
+                    ),
+                    node(5, 4, with(leaf([0, 255, 0]), run(100., 3000., &[1])), &[]),
+                ]);
+                let mut t = Tree::for_session(0);
+                let mut p = Publisher::new(0);
+                p.apply(&wire, scale).unwrap().install_at(&mut t, at);
+                let check = |t: &mut Tree, n, room: f32, a: f32, other: f32| {
+                    let (w, h) = xy(640. * scale, 16. * scale);
+                    t.sample_motion(ms(n));
+                    t.refresh(w, h, scale).unwrap();
+                    let s = t.seal().unwrap();
+                    let pixels = s.rasterize().unwrap();
+                    for (id, len) in [(2, room), (3, a), (4, room - a), (5, other)] {
+                        let f = t.layers.frames[t.elements.ids[&id]];
+                        assert!(
+                            (xy(f.width, f.height).0 / scale - len).abs() < 0.001,
+                            "{axis} at {n} for {id}: {f:?} expected {len}"
+                        );
+                    }
+                    let y = if order[0] == 2 { 2. } else { 10. };
+                    for (main, cross, id, local, rgba) in [
+                        (a + 2., y, 4, 2., [0, 0, 255, 255]),
+                        (other - 2., 12. - y, 5, other - 2., [0, 255, 0, 255]),
+                    ] {
+                        let (x, y) = xy(main * scale, cross * scale);
+                        let (_, hit, u, v) = s.hits.target_at(s.viewport, x, y).unwrap();
+                        assert_eq!(hit, id);
+                        assert!(((if axis == 1 { u } else { v }) - f64::from(local)).abs() < 0.001);
+                        let i = (y as usize * w as usize + x as usize) * 4;
+                        assert_eq!(&pixels[i..i + 4], &rgba);
+                    }
+                    let (x, y) = xy((other + 4.) * scale, (12. - y) * scale);
+                    assert!(s.hits.target_at(s.viewport, x, y).is_none());
+                    s
+                };
+                let pin = check(&mut t, 0, 200., 40., 100.);
+                let old = pin.rasterize().unwrap();
+                t.motion_endpoints().observe(at);
+                for (n, room, a, b) in [
+                    (500, 300., 95., 183.33333),
+                    (1000, 400., 200., 266.66666),
+                    (2000, 200., 100., 433.33333),
+                    (3000, 400., 200., 100.),
+                ] {
+                    check(&mut t, n, room, a, b);
+                    t.motion_endpoints().observe(ms(n));
+                    assert!(t.motion_active());
+                }
+                p.apply(&set(5, 4, block(&leaf([0, 255, 0]))), scale)
+                    .unwrap()
+                    .install_at(&mut t, ms(3000));
+                check(&mut t, 3100, 420., 210., 600.);
+                assert_eq!(pin.rasterize().unwrap(), old);
+            }
+        }
+    }
 }

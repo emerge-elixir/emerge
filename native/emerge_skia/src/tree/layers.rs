@@ -175,7 +175,14 @@ impl Constraint {
     }
     pub(super) fn resolve_height(self, e: &Elements, k: Key, fit: f32) -> f32 {
         let policy = e.attrs[k].sizing.height;
-        self.for_height(policy).resolve(e, k, policy, fit)
+        if let Self::Available(n) = self
+            && e.attrs[k].direct_offer_axis(|| e.parent_shape(k)) == Some(1)
+            && e.attrs.version.is_some()
+        {
+            e.attrs.motion.viewport_extent(k, n, e.layout_scale(k))
+        } else {
+            self.for_height(policy).resolve(e, k, policy, fit)
+        }
     }
     pub(super) fn resolve(self, e: &Elements, k: Key, policy: Length, fit: f32) -> f32 {
         match self {
@@ -896,18 +903,7 @@ impl Layers {
         // size. The viewport offers space, not alignment: the root offset is
         // always zero. Its own child placement still reads its declaration.
         let swap = e.attrs[root].rotation.swaps_axes();
-        let mut edges = if swap { [h, w] } else { [w, h] };
-        // A live symbolic root reads the viewport, not its previous box. Its
-        // children read the resulting ordinary edge; scene.viewport stays real.
-        if let Some(axis @ 1) = e.attrs[root].motion_effect.viewport_axis()
-            && e.attrs.version.is_some()
-        {
-            edges[axis] = e
-                .attrs
-                .motion
-                .viewport_extent(root, edges[axis], e.layout_scale(root));
-        }
-        let [local_w, local_h] = edges;
+        let [local_w, local_h] = if swap { [h, w] } else { [w, h] };
         self.offer_width(
             e,
             root,
@@ -1567,7 +1563,7 @@ impl Layers {
     fn width_for(&self, e: &Elements, k: Key, edge: Constraint, height: Option<f32>) -> Width {
         let b = e.attrs[k].sizing;
         let scale = self.context[k].inputs.scale;
-        let outer = if e.attrs[k].motion_effect.viewport_axis() == Some(0)
+        let outer = if e.attrs[k].direct_offer_axis(|| e.parent_shape(k)) == Some(0)
             && e.attrs.version.is_some()
             && let Constraint::Available(w) = edge
         {
@@ -1646,7 +1642,10 @@ impl Layers {
         }
         let offer_children = old
             .is_none_or(|w| w.inner != inner || w.new_edge || w.child_height != width.child_height);
-        if e.slots[k].stats.children.regular_width() && e.attrs.version.is_some() {
+        if e.slots[k].stats.children.regular_width()
+            && e.slots[k].shape == Shape::Row
+            && e.attrs.version.is_some()
+        {
             shapes::FillShares::prepare_regular(e, k, inner, 0, |c| self.measures[c].local.w);
         }
         if e.slots[k].stats.children.changes_fill() && e.attrs.version.is_some() {
@@ -1906,7 +1905,10 @@ impl Layers {
             self.enqueue(PaintContext, k, e);
         }
         let kids = e.slots[k].stats.children;
-        if (kids.changes_height() || kids.regular_height()) && e.attrs.version.is_some() {
+        if e.slots[k].shape == Shape::Column
+            && (kids.changes_height() || kids.regular_height())
+            && e.attrs.version.is_some()
+        {
             let pad = e.attrs[k].sizing.padding;
             let inner = (height - (pixels(pad[0], scale) + pixels(pad[2], scale))).max(0.);
             if kids.regular_height() {

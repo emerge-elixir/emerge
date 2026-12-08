@@ -366,6 +366,22 @@ enum MotionEffect {
 const RESTART_FILL: u32 = 2;
 const PIXEL_TO_FILL: u32 = 3;
 const FILL_TURN: u32 = 4;
+// A loop stays solo on a distributing axis, but may read an independent
+// cross offer directly. Only these literal→plain-fill rows use that path.
+const LOOP_FORWARD: u32 = 5;
+impl Attrs {
+    fn loop_axis(&self) -> Option<usize> {
+        self.motion_effect
+            .keyframe_axis()
+            .filter(|_| self.shape_at[2] == LOOP_FORWARD)
+    }
+    fn direct_offer_axis(&self, parent: impl FnOnce() -> Option<Shape>) -> Option<usize> {
+        self.motion_effect.viewport_axis().or_else(|| {
+            self.loop_axis()
+                .filter(|&axis| parent() == Some([Shape::Column, Shape::Row][axis]))
+        })
+    }
+}
 const RESET_POOL_LIMIT: usize = 8;
 impl MotionEffect {
     fn viewport_axis(self) -> Option<usize> {

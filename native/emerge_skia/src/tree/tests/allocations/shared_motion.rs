@@ -9,11 +9,13 @@ use std::time::{Duration, Instant};
 
 fn fixture(n: u64, owners: u64, kind: &str, plain: Option<f64>) -> Bytes {
     let attr = |l, h| block(&[l, h]);
-    let moving = matches!(kind, "moving" | "mixed");
-    let mixed = kind == "mixed";
+    let moving = matches!(kind, "moving" | "mixed" | "independent");
+    let independent = kind == "independent";
+    let mixed = kind == "mixed" || independent;
+    let period = if kind == "mixed" { 1. } else { 2. };
     let room = if moving {
         if mixed {
-            600. + 424. * plain.unwrap_or(0.).fract()
+            600. + 424. * (plain.unwrap_or(0.) / period).fract()
         } else {
             600. + 200. * ((plain.unwrap_or(0.) / 2.) % 1.)
         }
@@ -32,7 +34,7 @@ fn fixture(n: u64, owners: u64, kind: &str, plain: Option<f64>) -> Bytes {
                         block(&[px(1, 600.)]),
                         block(&[if mixed { vec![1, 0] } else { px(1, 800.) }]),
                     ],
-                    if mixed { 1000. } else { 2000. },
+                    period * 1000.,
                     "linear",
                     &[1],
                 ),
@@ -73,21 +75,50 @@ fn fixture(n: u64, owners: u64, kind: &str, plain: Option<f64>) -> Bytes {
         });
     }
     let passive = block(&[px(1, 4.), px(2, 4.), color([30, 100, 200])]);
+    let defs = [
+        (3, attr(vec![1, 0], vec![2, 0])),
+        (1, row),
+        (3, attr(vec![1, 0], vec![2, 1])),
+        (4, block(&owner)),
+        (4, passive),
+    ]
+    .into_iter()
+    .chain(independent.then(|| {
+        let ink = color([30, 100, 200]);
+        let style = if let Some(u) = plain {
+            block(&[px(1, 300. + 724. * (u / 3.).fract()), px(2, 4.), ink])
+        } else {
+            block(&[
+                px(1, 4.),
+                px(2, 4.),
+                ink,
+                keyframes(
+                    &[block(&[px(1, 300.)]), block(&[vec![1, 0]])],
+                    3000.,
+                    "linear",
+                    &[1],
+                ),
+            ])
+        };
+        (4, style)
+    }))
+    .collect::<Vec<_>>();
     table(
         0,
         1,
-        &[
-            (3, attr(vec![1, 0], vec![2, 0])),
-            (1, row),
-            (3, attr(vec![1, 0], vec![2, 1])),
-            (4, block(&owner)),
-            (4, passive),
-        ],
+        &defs,
         &(1..=n)
             .map(|i| match i {
+                1 if independent => record(1, 0, 3, &[2, 3, n]),
                 1 => record(1, 0, 3, &[2, 3]),
                 2 => record(2, 1, 1, &(4..4 + owners).collect::<Vec<_>>()),
-                3 => record(3, 2, 3, &(4 + owners..=n).collect::<Vec<_>>()),
+                3 => record(
+                    3,
+                    2,
+                    3,
+                    &(4 + owners..=n - u64::from(independent)).collect::<Vec<_>>(),
+                ),
+                i if independent && i == n => record(i, 5, 4, &[]),
                 i => record(i, if i < 4 + owners { 3 } else { 4 }, 4, &[]),
             })
             .collect::<Vec<_>>(),
@@ -105,7 +136,7 @@ fn run(c: Counter) {
     assert!(nodes > owners + 4 && owners > 0 && nodes <= 65000);
     assert!(matches!(
         kind.as_str(),
-        "paint" | "pixel" | "length" | "moving" | "mixed"
+        "paint" | "pixel" | "length" | "moving" | "mixed" | "independent"
     ));
     let wire = fixture(nodes, owners, &kind, None);
     let store = storage::Storage::default();
@@ -123,7 +154,10 @@ fn run(c: Counter) {
     });
     let cold_us = begin.elapsed().as_micros();
     let cold_bytes = (c.requested)();
-    let expected_groups = usize::from(matches!(kind.as_str(), "length" | "moving" | "mixed"));
+    let expected_groups = usize::from(matches!(
+        kind.as_str(),
+        "length" | "moving" | "mixed" | "independent"
+    ));
     assert_eq!(shapes::FillShares::take_endpoint_groups(), expected_groups);
     let mut times = [0u128; 119];
     let mut touches = 0;
@@ -156,7 +190,7 @@ fn run(c: Counter) {
             t.layers
                 .trace
                 .iter()
-                .filter(|(_, id, _)| *id >= 4 + owners)
+                .filter(|(_, id, _)| *id >= 4 + owners && !(kind == "independent" && *id == nodes))
                 .count(),
         );
         if n == 60 {
@@ -176,7 +210,7 @@ fn run(c: Counter) {
     let release_bytes = (c.requested)();
     assert_plain(nodes, owners, &kind, 1., &end, &t);
     let more_groups = shapes::FillShares::take_endpoint_groups();
-    let moving = matches!(kind.as_str(), "moving" | "mixed");
+    let moving = matches!(kind.as_str(), "moving" | "mixed" | "independent");
     assert_eq!(t.motion_active(), moving);
     if moving {
         for u in [1.5, 2., 2.25] {
@@ -188,6 +222,32 @@ fn run(c: Counter) {
     } else {
         assert!(!t.sample_motion(now + Duration::from_secs(1)));
     }
+    // Remove the foreign loop(s) just as in the pinned workload. The finite
+    // children keep their terminal fill charge, with no remaining clock.
+    if matches!(kind.as_str(), "mixed" | "independent") {
+        let when = at + Duration::from_secs(3);
+        let edit = set(2, 1, block(&[vec![1, 0], px(2, 4.)]));
+        p.apply(&edit, 1.).unwrap().install_at(&mut t, when);
+        if kind == "independent" {
+            p.apply(
+                &set(
+                    nodes,
+                    4,
+                    block(&[px(1, 4.), px(2, 4.), color([30, 100, 200])]),
+                ),
+                1.,
+            )
+            .unwrap()
+            .install_at(&mut t, when);
+        }
+        t.refresh(1024., 1024., 1.).unwrap();
+        drop(t.seal().unwrap());
+        assert_eq!(
+            t.layers.frames[t.elements.ids[&4]].width,
+            1024. / owners as f32
+        );
+        assert!(!t.motion_active());
+    }
     times.sort_unstable();
     eprintln!(
         "case={kind} nodes={nodes} owners={owners} cold_us={cold_us} cold_calls={cold_calls:?} cold_requested={cold_bytes} warm_ns(p50,p95,max)={:?} warm_max_calls={max_warm:?} warm_max_requested={max_bytes} touched_max={touches} pass_visits_max={visits} passive_visits_max={passive_visits} cold_endpoint_groups={expected_groups} warm_endpoint_groups={more_groups} terminal_us={release_us} terminal_calls={release:?} terminal_requested={release_bytes} document_grants={:?} workspace_grants={:?}",
@@ -196,7 +256,7 @@ fn run(c: Counter) {
         store.workspace.bytes()
     );
     assert_eq!(more_groups, if moving { 120 } else { 0 });
-    assert!(touches <= owners as usize + usize::from(moving));
+    assert!(touches <= owners as usize + usize::from(moving) + usize::from(kind == "independent"));
     assert_eq!(passive_visits, 0);
     assert_eq!(max_warm, [0; 3]);
 }
@@ -204,7 +264,10 @@ fn assert_plain(n: u64, owners: u64, kind: &str, u: f64, s: &Scene, t: &Tree) {
     let mut d = Tree::default();
     d.upload(&fixture(n, owners, kind, Some(u))).unwrap();
     d.refresh(1024., 1024., 1.).unwrap();
-    for id in (1..=2).chain(4..4 + owners) {
+    for id in (1..=2)
+        .chain(4..4 + owners)
+        .chain((kind == "independent").then_some(n))
+    {
         let actual = t.layers.frames[t.elements.ids[&id]];
         let expected = d.layers.frames[d.elements.ids[&id]];
         assert_eq!(actual, expected, "{kind} phase {u}");

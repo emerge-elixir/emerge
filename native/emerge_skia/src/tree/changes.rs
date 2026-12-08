@@ -509,8 +509,11 @@ impl Layers {
         let shape = e.slots[k].shape;
         // A replaced offer-relative width can have the same normalized Fill
         // and incoming offer but a different first sample. Flow owns that width.
-        if [old.motion_effect, next.motion_effect].contains(&MotionEffect::ViewportWidth) {
-            self.enqueue(Pass::Flow, k, e);
+        for axis in [old, next]
+            .into_iter()
+            .filter_map(|a| a.direct_offer_axis(|| e.parent_shape(k)))
+        {
+            self.enqueue([Pass::Flow, Pass::Place][axis], k, e);
         }
         // Replacing a regular length table can leave the normalized Fill
         // declaration and effect unchanged. Its new track still needs a first

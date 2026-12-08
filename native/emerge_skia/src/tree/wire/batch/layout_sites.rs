@@ -241,6 +241,24 @@ impl Batch {
                 );
             }
         }
+        if owner.loop_axis().is_some()
+            && owner
+                .direct_offer_axis(|| self.site_parent(e, id).map(|p| self.declaration(e, p).0))
+                .is_some()
+        {
+            let stats = self
+                .get(id)
+                .map_or_else(|| e.slots[e.ids[&id]].stats, |s| s.stats);
+            if stats.mounts == 0
+                && self.layout_children(e, id).all(|c| {
+                    self.declaration(e, c).0 == Shape::Empty
+                        && !self.declaration(e, c).1.animation.sampled()
+                })
+            {
+                return Ok(());
+            }
+            return Err("a cross-axis loop needs an ordinary leaf El".into());
+        }
         match owner.motion_effect {
             MotionEffect::ShareWidth | MotionEffect::RowKeyframes(_) => {
                 if !self

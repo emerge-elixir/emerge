@@ -206,10 +206,11 @@ impl Subtree {
                     .into(),
             );
         }
-        if kids.regular_height() && (kids.changes_height() || kids.competing(1)) {
+        let height_pool = kids.regular_height() && shape != Shape::Row;
+        if height_pool && (kids.changes_height() || kids.competing(1)) {
             return Err("regular fill height requires passive allocation peers".into());
         }
-        if (kids.changes_height() || kids.regular_height())
+        if (kids.changes_height() || height_pool)
             && (shape != Shape::Column
                 || kids.height_reader
                 || kids.column & Dependencies::HEIGHT_PEER != 0
@@ -220,10 +221,13 @@ impl Subtree {
         {
             return Err("fill-height change requires a fixed-height Column with independent pixel or fill peers".into());
         }
-        if kids.regular_width() && (kids.changes_fill() || kids.competing(0)) {
+        // Cross-width loops in a Column do not share a split or a deadline.
+        // Each candidate is checked at its incoming site in batch + domains.
+        let width_pool = kids.regular_width() && shape != Shape::Column;
+        if width_pool && (kids.changes_fill() || kids.competing(0)) {
             return Err("regular fill width requires passive allocation peers".into());
         }
-        if (kids.changes_fill() || kids.regular_width())
+        if (kids.changes_fill() || width_pool)
             && (shape != Shape::Row
                 || kids.row_widths & Dependencies::DYNAMIC_PEER != 0
                 || !(matches!(b.width,Length::Px(v) if v <= wire::CHANGE_WIDTH_LIMIT)
@@ -342,8 +346,10 @@ impl Subtree {
             ),
         );
         let solo = |axis| {
-            u8::from(a.motion_effect.keyframe_axis() == Some(axis) && a.shape_at[2] == 0)
-                * Dependencies::SOLO
+            u8::from(
+                a.motion_effect.keyframe_axis() == Some(axis)
+                    && matches!(a.shape_at[2], 0 | LOOP_FORWARD),
+            ) * Dependencies::SOLO
         };
         let plain_geometry =
             a.rotation == Rotation::default() && a.layout_scale.is_none() && !a.scroll.port();

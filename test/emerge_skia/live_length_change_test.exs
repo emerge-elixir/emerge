@@ -96,6 +96,69 @@ defmodule EmergeSkia.LiveLengthChangeTest do
     end
 
     for axis <- [:width, :height] do
+      test "#{policy} gives unrelated cross-axis #{axis} loops separate clocks" do
+        {wrap, dim, cross, _, _} = orientation(unquote(axis))
+
+        {host, view} =
+          if unquote(axis) == :width, do: {&column/2, {80, 10}}, else: {&row/2, {10, 80}}
+
+        band =
+          wrap.(
+            [
+              dim.(fill()),
+              cross.(px(5)),
+              Animation.animate([[dim.(px(40))], [dim.(fill())]], 1000, :linear, :loop)
+            ],
+            [
+              el(
+                [
+                  dim.(fill()),
+                  cross.(fill()),
+                  Background.color(:red),
+                  Animation.animate([[dim.(px(8))], [dim.(fill())]], 400, :linear)
+                ],
+                none()
+              ),
+              el([dim.(fill()), cross.(fill()), Background.color(:blue)], none())
+            ]
+          )
+
+        free =
+          el(
+            [
+              dim.(fill()),
+              cross.(px(5)),
+              Background.color(:green),
+              Animation.animate([[dim.(px(20))], [dim.(fill())]], 2000, :linear, :loop)
+            ],
+            none()
+          )
+
+        Headless.mount(view, fn -> host.([width(fill()), height(fill())], [band, free]) end, [],
+          unsupported_features: unquote(policy)
+        )
+
+        matches = fn rr, gg ->
+          Headless.pixels_matching(fn p ->
+            edge = fn off, ink ->
+              Enum.count(0..79, fn i ->
+                {x, y} = if unquote(axis) == :width, do: {i, off}, else: {off, i}
+                binary_part(p, 4 * (elem(view, 0) * y + x), 4) == ink
+              end)
+            end
+
+            r = edge.(2, <<255, 0, 0, 255>>)
+            b = edge.(2, <<0, 0, 255, 255>>)
+            g = edge.(7, <<0, 255, 0, 255>>)
+            r in rr and g in gg and abs(r - b) <= 1
+          end)
+        end
+
+        matches.(30..36, 35..45)
+        # Only the shorter parent wraps. The finite child follows its new share.
+        matches.(20..26, 50..60)
+      end
+
       test "#{policy} resolves a viewport #{axis} fill key before the child changes segment" do
         {wrap, dim, cross, view, stride} = orientation(unquote(axis))
 

@@ -20,6 +20,7 @@ defmodule WaylandPools do
              "fill-enter-change",
              "fill-enter",
              "cross-row",
+             "independent",
              "viewport-row",
              "viewport-column"
            ] do
@@ -36,6 +37,9 @@ defmodule WaylandPools do
       cond do
         mode in ["cross-row", "viewport-row", "viewport-column"] ->
           viewport(r, api, mode)
+
+        mode == "independent" ->
+          independent(r, api)
 
         mode == "fill-enter" ->
           scene = fn w, run ->
@@ -166,6 +170,53 @@ defmodule WaylandPools do
     after
       EmergeSkia.stop(r)
     end
+  end
+
+  defp independent(r, api) do
+    tree = fn active ->
+      run = fn n, ms, repeat ->
+        if active,
+          do: [Animation.animate([[width(px(n))], [width(fill())]], ms, :linear, repeat)],
+          else: []
+      end
+
+      band =
+        row([width(px(240)), height(px(10)) | run.(240, 1600, :loop)], [
+          el(
+            [width(px(40)), height(fill()), Background.color(:red) | run.(40, 650, :once)],
+            none()
+          ),
+          el([width(fill()), height(fill()), Background.color(:blue)], none())
+        ])
+
+      free =
+        el(
+          [width(px(100)), height(px(10)), Background.color(:green) | run.(100, 3200, :loop)],
+          none()
+        )
+
+      column([width(px(600)), height(px(20))], [band, free])
+    end
+
+    capture = fn ->
+      {ppm, 0} = System.cmd("grim", ["-g", "0,0 600x20", "-t", "ppm", "-"])
+      <<"P6\n600 20\n255\n", rgb::binary>> = ppm
+
+      count = fn y, ink ->
+        for(<<p::24 <- binary_part(rgb, y * 1800, 1800)>>, do: p) |> Enum.count(&(&1 == ink))
+      end
+
+      {count.(4, 0xFF0000), count.(4, 0x0000FF), count.(14, 0x00FF00)}
+    end
+
+    {s, _} = EmergeSkia.upload_tree(r, tree.(false))
+    await(&(&1 == {40, 200, 100}), capture)
+    {s, _} = EmergeSkia.patch_tree(r, s, tree.(true))
+    peak = await(fn {a, b, c} -> a in 245..295 and abs(a - b) <= 1 and c in 267..356 end, capture)
+    wrap = await(fn {a, b, c} -> a in 120..150 and abs(a - b) <= 1 and c in 345..405 end, capture)
+    EmergeSkia.patch_tree(r, s, tree.(false))
+    await(&(&1 == {40, 200, 100}), capture)
+    IO.inspect({api, peak, wrap}, label: "independent cross allocations")
   end
 
   defp viewport(r, api, mode) do

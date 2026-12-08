@@ -30,7 +30,8 @@ pub(super) struct Inputs {
     wide_label_path: bool,
     height_site: HeightSite,
     // Low bits: independent cross/unary offers passed to direct children.
-    // High pair: definite pool on the parent's own linear axis.
+    // Bits 2–3: distributing pool. Bits 4–5: independent *linear cross*
+    // offer (not an El unary offer). Clear all six at a Nearby edge.
     offers: u8,
 }
 impl Attrs {
@@ -117,16 +118,19 @@ impl Inputs {
         }
         let mut next = self.font(a, scale);
         let viewport = a.motion_effect.viewport_axis();
+        let cross = |axis| {
+            self.offers & (16u8 << axis) != 0
+                && (axis == 0 || a.align[1].is_none_or(|v| v == super::Alignment::Start))
+        };
         if viewport.is_some()
             && self.height_site != HeightSite::Root
-            && !(viewport == Some(0) && self.offers & 16 != 0)
+            && !viewport.is_some_and(cross)
         {
-            return Err("length keys need the viewport or a definite Column cross width".into());
+            return Err("length keys need the viewport or a definite ordinary cross offer".into());
         }
-        if a.motion_effect
-            .keyframe_axis()
-            .is_some_and(|axis| self.offers & (4 << axis) == 0)
-        {
+        if a.motion_effect.keyframe_axis().is_some_and(|axis| {
+            self.offers & (4 << axis) == 0 && !(a.loop_axis() == Some(axis) && cross(axis))
+        }) {
             return Err(
                 "regular length pool requires an independently offered linear main axis".into(),
             );
@@ -146,10 +150,11 @@ impl Inputs {
         // A pool on the distributing axis does not confer an independent
         // offer on its participants. Only the unary/cross path passes one on.
         next.offers = match shape {
-            Shape::Row => ((definite & 1) << 2) | if plain { definite & 2 } else { 0 },
-            // Keep a site bit as well as the independent width bit; an El can
-            // pass a unary offer but is not a distributing Column.
-            Shape::Column => ((definite & 2) << 2) | if plain { (definite & 1) * 17 } else { 0 },
+            Shape::Row | Shape::Column => {
+                let main = if shape == Shape::Row { 1 } else { 2 };
+                let cross = if plain { definite & !main } else { 0 };
+                ((definite & main) << 2) | cross | (cross << 4)
+            }
             Shape::El if plain => definite,
             _ => 0,
         };

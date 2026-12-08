@@ -704,7 +704,11 @@ impl Tree {
                 }
                 t.current = v;
                 t.terminal = done;
-                let owner = if t.source.attrs.motion_effect.viewport_axis().is_none()
+                let own_offer = t
+                    .source
+                    .attrs
+                    .direct_offer_axis(|| e.slots[k].parent.map(|p| e.slots[p].shape));
+                let owner = if own_offer.is_none()
                     && matches!(pass, layers::Pass::Flow | layers::Pass::Place)
                 {
                     e.layout_parent(k).unwrap()
