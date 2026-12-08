@@ -20,6 +20,9 @@ fn natural_row() -> Bytes {
     ])
 }
 fn looping_leaf(from: f64, ms: f64) -> Bytes {
+    motion_leaf(from, ms, true)
+}
+fn motion_leaf(from: f64, ms: f64, looping: bool) -> Bytes {
     block(&[
         px(1, 4.),
         px(2, 4.),
@@ -28,7 +31,7 @@ fn looping_leaf(from: f64, ms: f64) -> Bytes {
             &[block(&[px(1, from)]), block(&[vec![1, 0]])],
             ms,
             "linear",
-            &[1],
+            &[u8::from(looping)],
         ),
     ])
 }
@@ -347,6 +350,17 @@ fn run(c: Counter) {
         assert!(!t.motion_active());
         if coupled {
             measure_retarget(&c, &mut p, &mut t, nodes, owners, when);
+            if owners == 32 {
+                measure_active_retarget(
+                    &c,
+                    &mut p,
+                    &mut t,
+                    nodes,
+                    owners,
+                    when + Duration::from_secs(3),
+                    false,
+                );
+            }
         }
     }
     if upward {
@@ -369,7 +383,7 @@ fn run(c: Counter) {
         assert_eq!(t.layers.frames[t.elements.ids[&2]].width, 1024.);
         assert_eq!(t.layers.frames[t.elements.ids[&4]].width, 4.);
         assert!(!t.motion_active());
-        measure_natural_retarget(&c, &mut p, &mut t, nodes, owners, when);
+        measure_active_retarget(&c, &mut p, &mut t, nodes, owners, when, true);
     }
     times.sort_unstable();
     eprintln!(
@@ -392,32 +406,78 @@ fn run(c: Counter) {
     assert_eq!(max_warm, [0; 3]);
 }
 // Repeat at a sparse opportunity schedule, not the 120Hz measurement above.
-fn measure_natural_retarget(
+fn measure_active_retarget(
     c: &Counter,
     p: &mut Publisher,
     t: &mut Tree,
     nodes: u64,
     owners: u64,
     epoch: Instant,
+    natural: bool,
 ) {
     let at = |ms| epoch + Duration::from_secs(1) + Duration::from_millis(ms);
     let ids = (4..4 + owners).collect::<Vec<_>>();
-    let records = std::iter::once(record(2, 0, 1, &ids))
-        .chain(ids.iter().map(|&id| record(id, 1, 4, &[])))
-        .collect::<Vec<_>>();
-    p.apply(
-        &table(
+    let cells = ids.iter().map(|&id| record(id, 0, 4, &[]));
+    let restore = if natural {
+        table(
             2,
             2,
-            &[(1, natural_row()), (4, looping_leaf(40., 2000.))],
-            &records,
-        ),
-        1.,
-    )
-    .unwrap()
-    .install_at(t, at(0));
-    let changed = if owners == 1 { 4 } else { 5 };
-    let trace = if owners == 1 {
+            &[(4, looping_leaf(40., 2000.)), (1, natural_row())],
+            &cells.chain([record(2, 1, 1, &ids)]).collect::<Vec<_>>(),
+        )
+    } else {
+        // Clear the earlier finite specs before remounting the active trace;
+        // resubmitting an identical terminal spec must *not* restart it.
+        let kids = ids.iter().copied().chain([nodes]).collect::<Vec<_>>();
+        let row = block(&[vec![1, 0], px(2, 4.)]);
+        p.apply(
+            &table(
+                2,
+                2,
+                &[(4, block(&[px(1, 4.), px(2, 4.)])), (1, row.clone())],
+                &std::iter::once(record(2, 1, 1, &kids))
+                    .chain(cells.clone())
+                    .chain([record(nodes, 0, 4, &[])])
+                    .collect::<Vec<_>>(),
+            ),
+            1.,
+        )
+        .unwrap()
+        .install_at(t, epoch);
+        t.refresh(1024., 1024., 1.).unwrap();
+        drop(t.seal().unwrap());
+        t.motion_endpoints().observe(epoch);
+        table(
+            2,
+            2,
+            &[
+                (4, motion_leaf(40., 1000., false)),
+                (4, looping_leaf(200., 2000.)),
+                (1, row),
+            ],
+            &std::iter::once(record(2, 2, 1, &kids))
+                .chain(cells)
+                .chain([record(nodes, 1, 4, &[])])
+                .collect::<Vec<_>>(),
+        )
+    };
+    p.apply(&restore, 1.).unwrap().install_at(t, at(0));
+    let changed = if !natural {
+        nodes
+    } else if owners == 1 {
+        4
+    } else {
+        5
+    };
+    let trace = if !natural {
+        [
+            [1024., 40., 200.],
+            [1024., 33.65625, 150.],
+            [1024., 32.3875, 80.],
+            [1024., 31.364063, 40.],
+            [1024., 30.649693, 43.20984],
+        ]
+    } else if owners == 1 {
         [
             [600., 40., 40.],
             [390., 180., 180.],
@@ -456,12 +516,17 @@ fn measure_natural_retarget(
     let bytes = (c.requested)();
     let us = begin.elapsed().as_micros();
     let visits = t.layers.trace.len();
-    assert!(!t.layers.trace.iter().any(|(_, id, _)| *id >= 4 + owners));
+    assert!(
+        !t.layers
+            .trace
+            .iter()
+            .any(|(_, id, _)| *id >= 4 + owners && *id != changed)
+    );
     drop(show(t, 850, trace[3]));
     drop(show(t, 1000, trace[4]));
     assert!(pin.rasterize().unwrap() == old);
     eprintln!(
-        "separate natural/loop retarget nodes={nodes} patch_through_checked_seal_us={us} calls={calls:?} requested={bytes} pass_visits={visits}"
+        "separate active loop retarget natural={natural} nodes={nodes} patch_through_checked_seal_us={us} calls={calls:?} requested={bytes} pass_visits={visits}"
     );
 }
 // Separate from the 120-sample workload: restore the foreign loop beside
@@ -535,7 +600,7 @@ fn assert_plain(n: u64, owners: u64, kind: &str, u: f64, s: &Scene, t: &Tree) {
     d.refresh(1024., 1024., 1.).unwrap();
     for id in (1..=2)
         .chain(4..4 + owners)
-        .chain(matches!(kind, "independent" | "coupled").then_some(n))
+        .chain(matches!(kind, "independent" | "coupled" | "upward").then_some(n))
     {
         let actual = t.layers.frames[t.elements.ids[&id]];
         let expected = d.layers.frames[d.elements.ids[&id]];

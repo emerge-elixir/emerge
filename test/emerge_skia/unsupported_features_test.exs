@@ -161,6 +161,46 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
            end) =~ "Animation.animate"
   end
 
+  test "out-of-scope foreign loops keep all eligible finite peers in either order" do
+    cell = fn repeat ->
+      el(
+        [
+          width(px(4)),
+          height(px(10)),
+          Event.on_click(:leaf),
+          Animation.animate([[width(px(40))], [width(fill())]], 600, :linear, repeat)
+        ],
+        none()
+      )
+    end
+
+    for {finite, loops} <- [{33, 1}, {2, 2}], reverse <- [false, true] do
+      list = List.duplicate(cell.(:once), finite) ++ List.duplicate(cell.(:loop), loops)
+      kids = if reverse, do: Enum.reverse(list), else: list
+      doc = row([width(px(600)), height(px(10))], kids)
+      strict = start(config(:reject))
+      permissive = start(config(:warn_and_skip))
+
+      assert_raise RuntimeError, ~r/regular fill width requires passive allocation peers/, fn ->
+        EmergeSkia.upload_tree(strict, doc)
+      end
+
+      assert capture_log(fn ->
+               {_, pool} = EmergeSkia.upload_tree(permissive, doc)
+
+               for {old, new} <- Enum.zip(kids, pool.children) do
+                 spec = Emerge.Engine.AttrValidation.normalize_animation!(old.attrs.animate)
+
+                 if spec.repeat == :loop,
+                   do: refute(Map.has_key?(new.attrs, :animate)),
+                   else: assert(new.attrs.animate == old.attrs.animate)
+
+                 assert new.attrs.on_click == {self(), :leaf} and new.attrs.width == {:px, 4}
+               end
+             end) =~ "Animation.animate"
+    end
+  end
+
   test "a thirty-third competing upward clock does not partially install the group" do
     parent = Animation.animate([[width(px(600))], [width(content())]], 300, :linear)
     loop = Animation.animate([[width(px(40))], [width(fill())]], 600, :linear, :loop)

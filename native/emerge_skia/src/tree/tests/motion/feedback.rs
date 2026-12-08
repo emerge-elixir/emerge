@@ -482,3 +482,5 @@ fn a_forecast_pair_uses_its_cross_hosts_offer_and_preserves_clocks_on_edits() {
         }
     }
 }
+
+mod several;

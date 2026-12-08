@@ -37,6 +37,7 @@ defmodule WaylandPools do
              "distribution",
              "upward-loop",
              "competing-loops",
+             "finite-group",
              "viewport-row",
              "viewport-column"
            ] do
@@ -54,7 +55,7 @@ defmodule WaylandPools do
         mode in ["cross-row", "viewport-row", "viewport-column"] ->
           viewport(r, api, mode)
 
-        mode in ["distribution", "upward-loop", "competing-loops"] ->
+        mode in ["distribution", "upward-loop", "competing-loops", "finite-group"] ->
           cell = fn color ->
             el(
               [width(fill()), height(px(10)), Background.color(color)],
@@ -62,8 +63,37 @@ defmodule WaylandPools do
             )
           end
 
+          group = fn start ->
+            kids =
+              for {ink, first, ms, repeat} <- [
+                    {:red, 40, 1500, :once},
+                    {:green, 120, 900, :once},
+                    {:blue, start, 3000, :loop}
+                  ],
+                  do:
+                    el(
+                      [
+                        width(px(4)),
+                        height(px(10)),
+                        Background.color(ink),
+                        Animation.animate(
+                          [[width(px(first))], [width(fill())]],
+                          ms,
+                          :linear,
+                          repeat
+                        )
+                      ],
+                      none()
+                    )
+
+            column([width(px(600)), height(px(10))], [row([width(fill()), height(px(10))], kids)])
+          end
+
           tree =
             cond do
+              mode == "finite-group" ->
+                group.(200)
+
               mode == "distribution" ->
                 row(
                   [
@@ -133,7 +163,7 @@ defmodule WaylandPools do
                 )
             end
 
-          EmergeSkia.upload_tree(r, tree)
+          {state, _} = EmergeSkia.upload_tree(r, tree)
 
           capture = fn ->
             {"P6\n600 1\n255\n" <> rgb, 0} =
@@ -146,6 +176,24 @@ defmodule WaylandPools do
           end
 
           cond do
+            mode == "finite-group" ->
+              start =
+                await(
+                  fn {r, b, g} -> r in 39..50 and b in 199..225 and g in 119..135 end,
+                  capture
+                )
+
+              mid =
+                await(
+                  fn {r, b, g} -> r > 65 and g > 135 and b > 210 and r + g + b < 565 end,
+                  capture
+                )
+
+              release = await(fn {r, b, g} -> abs(r - g) <= 1 and r + b + g >= 598 end, capture)
+              EmergeSkia.patch_tree(r, state, group.(80))
+              patched = await(fn {r, b, g} -> r > 248 and g > 248 and b in 78..95 end, capture)
+              IO.inspect({api, start, mid, release, patched}, label: mode)
+
             mode == "competing-loops" ->
               start =
                 await(fn {a, b, g} -> a in 39..55 and b in 119..151 and g > 360 end, capture)

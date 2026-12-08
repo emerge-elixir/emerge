@@ -213,11 +213,12 @@ impl FillShares {
                 let mut keys = [k; 32];
                 keys[..n].copy_from_slice(kids);
                 return e.attrs.motion.forecast(
-                    k,
+                    &[k],
                     &keys[..n],
                     basis,
                     motion::allocation::Site::Natural,
                     |offer, others| Self::remaining(offer.unwrap_or(0.), others, 0.),
+                    |visible| visible,
                 );
             }
             let slots = [kids[0], *kids.last().unwrap()];
@@ -230,7 +231,7 @@ impl FillShares {
                 raw: &[],
             };
             return e.attrs.motion.forecast(
-                k,
+                &[k],
                 &[child],
                 basis,
                 motion::allocation::Site::Natural,
@@ -239,6 +240,7 @@ impl FillShares {
                         .and_then(|s| s.offer(unit))
                         .unwrap_or(0.)
                 },
+                |visible| visible,
             );
         }
         let child = (kids.len() == 1
@@ -265,18 +267,19 @@ impl FillShares {
         else {
             return;
         };
-        if e.slots[k].stats.children.feedback(axis) {
-            let [first, second] = *kids else {
-                unreachable!("validated finite/loop pair")
-            };
-            let keys = if e.attrs[first].shape_at[2] == LOOP_FORWARD {
-                [second, first]
-            } else {
-                [first, second]
-            };
+        let stats = &e.slots[k].stats;
+        if stats.children.feedback(axis) && (kids.len() == 2 || stats.finite_pool(axis)) {
+            let i = kids
+                .iter()
+                .position(|&id| e.attrs[id].shape_at[2] == LOOP_FORWARD)
+                .unwrap();
+            let n = kids.len();
+            let mut keys = [k; 33];
+            keys[..i].copy_from_slice(&kids[..i]);
+            keys[i..n - 1].copy_from_slice(&kids[i + 1..]);
+            keys[n - 1] = kids[i];
+            let finite = &keys[..n - 1];
             let gap = scale::pixels(e.attrs[k].main_spacing(axis).charge(), scale);
-            // The partner either supplies a frozen charge or has released to
-            // plain fill. In the latter case use the ordinary two-slot split.
             let unit = Slot {
                 shown: None,
                 length: Length::Fill,
@@ -285,23 +288,31 @@ impl FillShares {
                 scale,
                 raw: &[],
             };
-            let goal = |fixed: Option<f32>, _: f32| {
-                fixed.map_or_else(
-                    || {
-                        Self::group(Some(inner), gap, &keys, |_| unit)
-                            .unwrap()
-                            .offer(unit)
-                            .unwrap()
+            let split = |fixed: Option<f32>| {
+                Self::group(Some(inner), gap, &keys[..n], |c| match fixed {
+                    Some(v) if c == keys[n - 1] => Slot {
+                        length: Length::Px(0.),
+                        content: v,
+                        ..unit
                     },
-                    |v| Self::remaining(inner, v, gap),
-                )
+                    _ => unit,
+                })
+                .unwrap()
+                .offer(unit)
+                .unwrap()
             };
             e.attrs.motion.forecast(
-                keys[0],
-                &keys[1..],
+                finite,
+                &keys[n - 1..n],
                 basis,
                 motion::allocation::Site::Siblings(gap),
-                goal,
+                |debit, _| {
+                    debit.map_or_else(
+                        || split(None),
+                        |v| Self::remaining(inner, v, gap * (n - 1) as f32),
+                    )
+                },
+                |visible| split(Some(visible)),
             );
             return;
         }

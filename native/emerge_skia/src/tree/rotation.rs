@@ -51,10 +51,11 @@ impl Dependencies {
     pub fn literal_pair(self, axis: usize) -> bool {
         self.edge & (2 << axis) != 0
     }
-    // Only the two qualified direct edges can exempt a loop from SOLO.
+    // Marks the direct edges that can participate in a feedback pool.
     const LOOP_LEAF: u8 = 32;
     const FORWARD_LEAF: u8 = 64;
     const OPACITY_SHARE: u8 = 128;
+    const MULTIPLE_LOOPS: u8 = 32; // cell: more than one direct loop edge
     pub fn feedback(self, axis: usize) -> bool {
         self.multiple(axis)
             && self.edge & (Self::LOOP_LEAF | Self::FORWARD_LEAF)
@@ -147,7 +148,9 @@ impl Dependencies {
                 } else {
                     0
                 },
-            cell: self.cell | child.cell,
+            cell: self.cell
+                | child.cell
+                | (u8::from(self.edge & child.edge & Self::LOOP_LEAF != 0) * Self::MULTIPLE_LOOPS),
         }
     }
 }
@@ -159,6 +162,12 @@ impl Subtree {
             && self.mounts == 0
             && self.children.cell & 16 == 0
             && matches!(self.children.roles(axis), 1 | 4)
+    }
+    pub fn finite_pool(&self, axis: usize) -> bool {
+        (3..=33).contains(&self.direct)
+            && self.mounts == 0
+            && self.children.roles(axis) == 9
+            && self.children.cell & (16 | Dependencies::MULTIPLE_LOOPS) == 0
     }
     pub fn loop_children(&self, axis: usize) -> bool {
         (2..=32).contains(&self.direct)
@@ -262,17 +271,24 @@ impl Subtree {
         }
         let b = a.sizing;
         let pair_length = [b.width, b.height][usize::from(shape == Shape::Column)];
-        let plain_pair = self.direct == 2
-            && !a.animation.sampled()
+        let stationary = !a.animation.sampled()
             && !a.states.any()
             && !a.scroll.port()
             && a.rotation == Rotation::default()
             && a.layout_scale.is_none();
+        let plain_pair = self.direct == 2 && stationary;
+        let multi_forward = stationary
+            && self.finite_pool(usize::from(shape == Shape::Column))
+            && matches!(shape, Shape::Row | Shape::Column)
+            && a.sizing.spacing == [0.; 2]
+            && !a.space_evenly;
         let fixed_pair =
             plain_pair && matches!(pair_length,Length::Px(v) if v<=wire::CHANGE_WIDTH_LIMIT);
         // A fill pair still requires an independent offer at this site. Inputs
         // propagates no such offer along an ordinary distributing axis.
-        let forecast_pair = fixed_pair || plain_pair && pair_length == Length::Fill;
+        let forecast_pair = (plain_pair || multi_forward)
+            && (matches!(pair_length,Length::Px(v) if v<=wire::CHANGE_WIDTH_LIMIT)
+                || pair_length == Length::Fill);
         if kids.cell & 16 != 0
             && !upward
             && !(fixed_pair
@@ -527,11 +543,21 @@ impl Subtree {
             && a.align
                 .iter()
                 .all(|x| x.is_none_or(|v| v == Alignment::Start));
+        // Four independent bits: loop, plain fill, plain pixel, finite forward.
+        // An ineligible edge poisons every projection instead of resembling
+        // a finite owner once unioned with a looping sibling.
         let role = |i: usize| match [b.width, b.height][i] {
             Length::Fill if empty_slot && a.loop_axis() == Some(i) => 1,
             Length::Fill if empty_slot && plain => 2,
             Length::Px(v) if empty_slot && plain && v <= wire::ENTER_OFFSET_LIMIT => 4,
-            _ => 8,
+            Length::Fill
+                if empty_slot
+                    && a.motion_effect.keyframe_axis() == Some(i)
+                    && a.shape_at[2] == PIXEL_TO_FILL =>
+            {
+                8
+            }
+            _ => 15,
         };
         self.own = Dependencies {
             row_widths: (u8::from(fill_enter) * (Dependencies::REGULAR | Dependencies::SOLO))

@@ -29,7 +29,18 @@ pub(super) struct Allocation {
     anchor: f64,
 }
 impl Allocation {
+    fn presentation(self, t: &Track, spec: Spec, pos: f64, scale: f32, now: Instant) -> f32 {
+        let ends = self.at_scale(scale);
+        if self.hold_end > 0. {
+            hold_charge(ends, self.anchor, self.hold_end, t.hold_elapsed(self, now))
+        } else {
+            spec.pool_sample_since(pos, ends, self.anchor)
+        }
+    }
     fn at_scale(self, scale: f32) -> [f32; 2] {
+        if self.basis.2 == scale.to_bits() {
+            return self.ends;
+        }
         let ratio = f64::from(scale) / f64::from(f32::from_bits(self.basis.2));
         self.ends.map(|v| (f64::from(v) * ratio) as f32)
     }
@@ -371,6 +382,30 @@ impl Motion {
     }
     fn allocate(&mut self, k: Key, basis: Basis, ends: [f32; 2], joint: bool) {
         let t = self.tracks.get(&k).unwrap();
+        // Removing the foreign loop restores ordinary joint goals, not a
+        // license to jump a finite owner's still-running terminal hold.
+        if let Some(old) = t.allocation.filter(|a| {
+            matches!(a.peers, Peers::Feedback { .. } | Peers::Continuing) && a.hold_end > 0.
+        }) {
+            let now = self.sampled_at.unwrap_or(t.start);
+            let elapsed = t.hold_elapsed(old, now);
+            if elapsed < old.hold_end {
+                let prev = old.at_scale(f32::from_bits(basis.2));
+                let clock = t.peer_clock.clone();
+                let from = hold_charge(prev, old.anchor, old.hold_end, elapsed);
+                let anchor = t.elapsed(now).as_secs_f64();
+                let t = self.tracks.get_mut(&k).unwrap();
+                t.cache_interval(
+                    basis,
+                    [from, ends[1]],
+                    anchor,
+                    anchor + (old.hold_end - elapsed),
+                    Peers::Continuing,
+                );
+                t.peer_clock = clock.filter(|p| p.get().is_none());
+                return;
+            }
+        }
         let preserve = match &t.property {
             Property::Enter(s, ..) => Some(*s),
             Property::Regular(s)
@@ -565,21 +600,7 @@ impl Motion {
             let a = t.allocation?;
             // A new fill source can ask for its continuing peer before the
             // peer's interval has been rebased to the new layout scale.
-            let ends = if scale.to_bits() == a.basis.2 {
-                a.ends
-            } else {
-                a.at_scale(scale)
-            };
-            if a.hold_end > 0. {
-                hold_charge(
-                    ends,
-                    a.anchor,
-                    a.hold_end,
-                    t.hold_elapsed(a, self.sampled_at.unwrap_or(t.start)),
-                )
-            } else {
-                spec.pool_sample_since(pos, ends, a.anchor)
-            }
+            a.presentation(t, spec, pos, scale, self.sampled_at.unwrap_or(t.start))
         } else {
             scale::pixels(pos, scale)
         })

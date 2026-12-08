@@ -2,6 +2,7 @@
 //! goal. A sibling frees a residual slot; a content parent consumes the loop's
 //! visible size. Only the latter needs distinct visible and reserved charges.
 use super::*;
+mod finite;
 
 #[derive(Clone, Copy)]
 pub(in crate::tree) enum Site {
@@ -86,27 +87,26 @@ impl Motion {
             a.anchor,
         )
     }
-    /// One finite trajectory and the independently clocked loops at its real
+    /// The finite trajectories and independently clocked loops at their real
     /// allocation. Siblings borrow the finite charge; a natural parent offers
     /// its own prior extent. Compute all reservations before mutating any track.
     pub(in crate::tree) fn forecast(
         &mut self,
-        finite: Key,
+        finite: &[Key],
         loops: &[Key],
         basis: Basis,
         site: Site,
         goal: impl Fn(Option<f32>, f32) -> f32,
+        finite_goal: impl Fn(f32) -> f32,
     ) -> f32 {
-        let a = &self.tracks[&finite];
+        let a = &self.tracks[&finite[0]];
         let b = &self.tracks[&loops[0]];
         let now = self.sampled_at.unwrap_or(a.start.max(b.start));
         let scale = f32::from_bits(basis.2);
         let sa = a.property.spec().unwrap();
         let x = a.current.value().unwrap();
-        let terminal = a.terminal;
-        let parent_end = a.end.clone().unwrap();
-        let released = parent_end.get().is_some();
         let first = b.end.clone().unwrap();
+        let parent_end = a.end.clone().unwrap();
         let old_loop = |t: &Track| {
             let s = t.property.spec().unwrap();
             let cycle = s.loop_cycle(t.elapsed(now)).unwrap();
@@ -124,18 +124,22 @@ impl Motion {
                 Site::Natural => 0,
             },
         };
-        let same = a.allocation.is_some_and(|p| {
-            p.peers == stamp
-                && (!natural || p.basis.0 == basis.0)
-                && p.basis.1 == basis.1
-                && p.basis.2 == basis.2
-        }) && a
-            .peer_clock
-            .as_ref()
-            .is_some_and(|c| Arc::ptr_eq(c, &first));
-        let prior = a.allocation.map_or_else(
-            || a.first_pixel(sa, scale),
-            |p| sa.pool_sample_since(x, p.at_scale(scale), p.anchor),
+        let group = finite::Group {
+            now,
+            basis,
+            stamp,
+            natural,
+            foreign: &first,
+            loop_valid: old_loop(b).1.is_some(),
+        };
+        let inputs = finite.iter().fold(finite::Inputs::default(), |inputs, k| {
+            group.inspect(inputs, &self.tracks[k])
+        });
+        let (prior, same, terminal, released) = (
+            inputs.charge,
+            !inputs.changed,
+            !inputs.running,
+            !inputs.waiting,
         );
         let (reserved, shown, same, clean) = loops.iter().fold(
             (0f64, 0f32, same, true),
@@ -174,12 +178,6 @@ impl Motion {
         }
         #[cfg(test)]
         shapes::FillShares::count_endpoint_group();
-        let (from, v) = if same {
-            let p = a.allocation.unwrap();
-            (p.ends[0], p.anchor)
-        } else {
-            (prior, if a.allocation.is_some() { x } else { 0. })
-        };
         let visible = loops
             .iter()
             .map(|id| {
@@ -232,14 +230,19 @@ impl Motion {
                 }
             })
             .sum();
-        let dest = if natural {
-            visible
-        } else {
-            goal(Some(visible), 0.)
-        };
-        let a = self.tracks.get_mut(&finite).unwrap();
-        a.cache_interval(basis, [from, dest], v, 0., stamp);
-        a.peer_clock = Some(first);
-        sa.pool_sample_since(x, [from, dest], v)
+        let dest = finite_goal(visible);
+        finite
+            .iter()
+            .map(|k| {
+                let t = self.tracks.get_mut(k).unwrap();
+                let stays = group.same(t) && (loops.len() == 1 || same);
+                let size = group.resolve(t, dest, stays, inputs.latest.as_ref());
+                if t.slot.is_none() && t.holding_at(Some(now)) {
+                    t.slot = Some(self.active.len());
+                    self.active.push(*k);
+                }
+                size
+            })
+            .sum()
     }
 }

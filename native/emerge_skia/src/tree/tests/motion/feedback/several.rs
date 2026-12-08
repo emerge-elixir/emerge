@@ -1,0 +1,268 @@
+//! One looping fill competes with two finite owners. No assumption of equal
+//! run durations, start receipts or order. Pinned width/height driver on main.
+use super::*;
+#[test]
+fn a_foreign_loop_borrows_a_whole_finite_group_without_resetting_early_finishers() {
+    let epoch = Instant::now();
+    let at = |ms| epoch + Duration::from_secs(2) + Duration::from_millis(ms);
+    for axis in [1, 2] {
+        let kind = if axis == 1 { 1 } else { 3 };
+        let xy = |x, y| if axis == 1 { (x, y) } else { (y, x) };
+        for scale in [0.5, 1., 2.] {
+            for rev in [false, true] {
+                for edit in 0..9 {
+                    let mut p = Publisher::new(0);
+                    let mut t = Tree::for_session(0);
+                    let linear = |x| block(&[x, px(3 - axis, 12.)]);
+                    let ids = if rev { [4, 3, 2] } else { [2, 3, 4] };
+                    p.apply(
+                        &upload(&[
+                            node(10, 4 - kind, linear(px(axis, 1024.)), &[1]),
+                            node(1, kind, linear(vec![axis, 0]), &ids),
+                            node(2, 4, owner(axis, 40., 1000., "linear", false), &[]),
+                            node(
+                                3,
+                                4,
+                                owner(
+                                    axis,
+                                    if edit >= 4 { 120. } else { 40. },
+                                    if edit >= 4 { 600. } else { 1000. },
+                                    "linear",
+                                    false,
+                                ),
+                                &[],
+                            ),
+                            node(4, 4, owner(axis, 200., 2000., "linear", true), &[]),
+                        ]),
+                        scale,
+                    )
+                    .unwrap()
+                    .install_at(&mut t, epoch);
+                    let (w, h) = xy(1024. * scale, 12. * scale);
+                    t.refresh(w, h, scale).unwrap();
+                    drop(t.seal().unwrap());
+                    let mut pin = None;
+                    for (ms, expected) in [0, 250, 500, 600, 750, 850, 1000, 1250, 1500, 2000]
+                        .into_iter()
+                        .zip(TRACES[edit.min(4)][..5].iter().chain(if edit < 5 {
+                            &TRACES[edit][5..]
+                        } else {
+                            &HOLDS[edit - 5]
+                        }))
+                    {
+                        if (edit < 5 && ms == 600) || (edit >= 5 && ms == 850) {
+                            let change = match edit {
+                                1 | 5 => Some((4, owner(axis, 80., 500., "linear", true))),
+                                2 | 6 => Some((
+                                    4,
+                                    block(&[
+                                        px(axis, 80.),
+                                        px(3 - axis, 12.),
+                                        color([0, 0, 255]),
+                                        vec![40, 1],
+                                    ]),
+                                )),
+                                3 => Some((3, owner(axis, 70., 900., "linear", false))),
+                                7 => Some((2, owner(axis, 70., 900., "linear", false))),
+                                8 => Some((10, linear(px(axis, 800.)))),
+                                _ => None,
+                            };
+                            if let Some((id, b)) = change {
+                                p.apply(&set(id, if id == 10 { 4 - kind } else { 4 }, b), scale)
+                                    .unwrap()
+                                    .install_at(&mut t, at(ms));
+                            }
+                        }
+                        t.sample_motion(at(ms));
+                        t.refresh(w, h, scale).unwrap();
+                        let s = t.seal().unwrap();
+                        let pixels = s.rasterize().unwrap();
+                        let mut offset = 0f32;
+                        for id in ids {
+                            let width = expected[id as usize - 2];
+                            let f = t.layers.frames[t.elements.ids[&id]];
+                            assert!(
+                                (xy(f.width, f.height).0 / scale - width).abs() < 0.003,
+                                "axis {axis}, rev={rev}, edit={edit} ms={ms} id={id}: {f:?} expected {width}"
+                            );
+                            let room = if edit == 8 && ms >= 850 { 800. } else { 1024. };
+                            let local = width.min(room - offset) / 2.;
+                            let u = offset + local;
+                            let (x, y) = xy(u * scale, 2.);
+                            let hit = s.hits.target_at(s.viewport, x, y).unwrap();
+                            assert_eq!(hit.1, id);
+                            assert!((xy(hit.2 as f32, hit.3 as f32).0 - local).abs() < 0.003);
+                            let off = 4 * (w as usize * y as usize + x as usize);
+                            assert_eq!(
+                                &pixels[off..off + 3],
+                                if id == 4 { [0, 0, 255] } else { [255, 0, 0] }
+                            );
+                            offset += width;
+                        }
+                        if offset < 1022. {
+                            let (x, y) = xy((offset + 2.) * scale, 2.);
+                            assert_eq!(s.hits.target_at(s.viewport, x, y), None);
+                        }
+                        t.motion_endpoints().observe(at(ms));
+                        if ms == 0 {
+                            pin = Some((s, pixels));
+                        }
+                    }
+                    let (s, pix) = pin.unwrap();
+                    assert!(s.rasterize().unwrap() == pix);
+                    assert_eq!(t.motion_active(), edit != 2 && edit != 6);
+                }
+            }
+        }
+    }
+}
+const TRACES: [[[f32; 3]; 10]; 5] = [
+    [
+        [40.0, 40.0, 200.0],
+        [121.375, 121.375, 293.0],
+        [186.14285, 186.14285, 359.4286],
+        [210.19, 210.19, 376.7],
+        [244.03653, 244.03653, 399.90256],
+        [267.20825, 267.20825, 409.39236],
+        [302.60004, 302.60004, 418.79996],
+        [303.77597, 303.77597, 416.44806],
+        [316.2951, 316.2951, 391.40982],
+        [412.0, 412.0, 200.0],
+    ],
+    [
+        [40.0, 40.0, 200.0],
+        [121.375, 121.375, 293.0],
+        [186.14285, 186.14285, 359.4286],
+        [215.37143, 215.37143, 80.0],
+        [282.73642, 282.73642, 233.97714],
+        [312.7528, 312.7528, 281.63672],
+        [345.06052, 345.06052, 333.87897],
+        [432.8, 432.8, 158.40001],
+        [367.46667, 367.46667, 289.06668],
+        [367.46667, 367.46667, 289.06668],
+    ],
+    [
+        [40.0, 40.0, 200.0],
+        [121.375, 121.375, 293.0],
+        [186.14285, 186.14285, 359.4286],
+        [215.37143, 215.37143, 80.0],
+        [311.60715, 311.60715, 80.0],
+        [375.76428, 375.76428, 80.0],
+        [472.0, 472.0, 80.0],
+        [472.0, 472.0, 80.0],
+        [472.0, 472.0, 80.0],
+        [472.0, 472.0, 80.0],
+    ],
+    [
+        [40.0, 40.0, 200.0],
+        [121.375, 121.375, 293.0],
+        [186.14285, 186.14285, 359.4286],
+        [210.19, 70.0, 376.7],
+        [238.19574, 109.0435, 415.47806],
+        [256.34253, 132.36684, 434.9588],
+        [282.17188, 164.29861, 459.65622],
+        [282.17188, 214.2042, 484.66528],
+        [264.01276, 264.01276, 495.9745],
+        [412.0, 412.0, 200.0],
+    ],
+    [
+        [40.0, 120.0, 200.0],
+        [122.625, 224.375, 283.0],
+        [192.16666, 306.94443, 335.33334],
+        [219.50668, 339.1778, 345.64444],
+        [259.90656, 339.1778, 357.58255],
+        [287.0903, 335.78445, 362.61105],
+        [328.38763, 328.38763, 367.2247],
+        [328.96436, 328.96436, 366.0713],
+        [333.08734, 333.08734, 357.82532],
+        [412.0, 412.0, 200.0],
+    ],
+];
+
+// After the short finite owner starts its hold at .75: replace or withdraw
+// the loop, replace the longer owner, or resize the independent offer.
+const HOLDS: [[[f32; 3]; 5]; 4] = [
+    [
+        [289.22742, 336.79016, 80.0],
+        [424.30264, 424.30264, 175.39473],
+        [458.3722, 458.3722, 107.25564],
+        [432.8, 432.8, 158.40001],
+        [432.8, 432.8, 158.40001],
+    ],
+    [
+        [289.22742, 336.79016, 80.0],
+        [472.0, 472.0, 80.0],
+        [472.0, 472.0, 80.0],
+        [472.0, 472.0, 80.0],
+        [472.0, 472.0, 80.0],
+    ],
+    [
+        [70.0, 335.78445, 362.61105],
+        [110.6817, 314.0902, 395.81958],
+        [168.26027, 291.0856, 441.8288],
+        [218.88815, 276.15283, 471.6943],
+        [412.0, 412.0, 200.0],
+    ],
+    [
+        [289.22742, 336.79016, 362.61105],
+        [230.99634, 230.99634, 338.00732],
+        [227.92087, 227.92087, 344.15826],
+        [240.83614, 240.83614, 318.32773],
+        [300.0, 300.0, 200.0],
+    ],
+];
+
+#[test]
+fn a_forecast_hold_cannot_keep_the_uninstalled_start_of_a_replaced_peer() {
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    p.apply(
+        &upload(&[
+            node(1, 1, block(&[px(1, 1024.), px(2, 12.)]), &[2, 3, 4]),
+            node(2, 4, owner(1, 40., 1000., "linear", false), &[]),
+            node(3, 4, owner(1, 40., 1000., "linear", false), &[]),
+            node(4, 4, owner(1, 200., 2000., "linear", true), &[]),
+        ]),
+        1.,
+    )
+    .unwrap()
+    .install_at(&mut t, start);
+    let frame = |t: &mut Tree, ts, observe| {
+        t.sample_motion(at(ts));
+        t.refresh(1024., 12., 1.).unwrap();
+        drop(t.seal().unwrap());
+        if observe {
+            t.motion_endpoints().observe(at(ts));
+            t.motion_active();
+        }
+        [2, 3, 4].map(|id| t.layers.frames[t.elements.ids[&id]].width)
+    };
+    frame(&mut t, 0, true);
+    frame(&mut t, 500, true);
+    frame(&mut t, 1000, true);
+    let replace = |p: &mut Publisher, t: &mut Tree, ts, from| {
+        p.apply(&set(3, 4, owner(1, from, 500., "linear", false)), 1.)
+            .unwrap()
+            .install_at(t, at(ts))
+    };
+    replace(&mut p, &mut t, 1250, 70.);
+    let [held, unseen, _] = frame(&mut t, 1250, false);
+    assert_eq!(unseen, 70.);
+    assert_eq!(frame(&mut t, 1350, false)[0], held);
+    replace(&mut p, &mut t, 1350, 90.);
+    assert_eq!(frame(&mut t, 1350, false)[..2], [held, 90.]);
+    assert_eq!(frame(&mut t, 1500, true)[..2], [held, 90.]);
+    let mid = frame(&mut t, 1700, true);
+    let ordinary = (1024. - mid[2]) * 0.5;
+    assert!(
+        (mid[0] - (held + 0.4 * (ordinary - held))).abs() < 0.002,
+        "{held} -> {mid:?}"
+    );
+    let [a, b, l] = frame(&mut t, 2000, true);
+    assert!(
+        (a - b).abs() < 0.002 && (a + b + l - 1024.).abs() < 0.002,
+        "{a}/{b}/{l}"
+    );
+}

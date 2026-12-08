@@ -418,7 +418,8 @@ defmodule EmergeSkia.Compatibility do
                   (forward_in_pair?(kids, axis) and
                      (special != :feedback or
                         ((ext &&& 1 <<< 48) != 0 and Enum.all?(kids, &allocation_leaf?/1)))) or
-                    (special == :return and two_returns?(kids, axis))
+                    (special == :return and two_returns?(kids, axis)) or
+                    (special == :feedback and many_finite?(e, axis, ext))
 
                 cond do
                   (fixed? or (special == :feedback and offered? and (ext &&& 1 <<< 55) != 0)) and
@@ -429,7 +430,7 @@ defmodule EmergeSkia.Compatibility do
                   mode == :passive ->
                     {:cont, :one_special}
 
-                  mode in [:joint, :without_special] ->
+                  mode in [:joint, :one_special, :without_special] ->
                     {:cont, :without_special}
 
                   true ->
@@ -536,6 +537,20 @@ defmodule EmergeSkia.Compatibility do
 
   defp natural_parent?(_, _, _, _), do: false
 
+  defp many_finite?(%{attrs: a, children: kids, nearby: []}, axis, ext)
+       when (ext &&& 1 <<< 58) != 0 do
+    no_gaps?(a) and Enum.count_until(kids, 34) in 3..33 and
+      Enum.reduce_while(kids, 0, fn c, n ->
+        case not is_nil(c.attrs[axis]) && upward_role(c, axis) do
+          :loop when n == 0 -> {:cont, 1}
+          :finite -> {:cont, n}
+          _ -> {:halt, :invalid}
+        end
+      end) == 1
+  end
+
+  defp many_finite?(_, _, _), do: false
+
   defp many_upward?(kids, axis, ext),
     do:
       (ext &&& 1 <<< 57) != 0 and Enum.count_until(kids, 33) in 2..32 and
@@ -597,9 +612,11 @@ defmodule EmergeSkia.Compatibility do
             _ -> nil
           end
 
-        %{repeat: :loop, keyframes: [%{^axis => {:px, v}} = first, %{^axis => :fill} = last]}
-        when map_size(first) == 1 and map_size(last) == 1 and v <= @max_change_width ->
-          if is_nil(a[axis]) or fill_length?(a[axis]) or match?({:px, _}, a[axis]), do: :loop
+        %{repeat: rep, keyframes: [%{^axis => {:px, v}} = first, %{^axis => :fill} = last]}
+        when rep in [:loop, :once, 1] and map_size(first) == 1 and map_size(last) == 1 and
+               v <= @max_change_width ->
+          if is_nil(a[axis]) or fill_length?(a[axis]) or match?({:px, _}, a[axis]),
+            do: if(rep == :loop, do: :loop, else: :finite)
 
         _ ->
           nil

@@ -1,4 +1,4 @@
-# Actual coupled workload: one finite owner, one loop, remaining leaves passive.
+# Actual coupled/upward workload presentation, for one or 32 owners.
 # MIX_ENV=test mix run --no-start --no-compile plans/checkpoints/animation/shared_presentation.exs headless 5000
 # Or: <raster|opengl|vulkan> 5000 on a fullscreen scale-1 1280x720 Cage display.
 defmodule SharedPresentation do
@@ -34,10 +34,15 @@ defmodule SharedPresentation do
         tail = if looping?, do: leaf, else: cell([width(px(4))])
         row([width(fill()), height(px(4)) | parent], [leaf | List.duplicate(tail, owners - 1)])
       else
-        row([width(fill()), height(px(4))], [
-          cell([width(px(4)), owner.(40, 1000, :once)]),
-          if(looping?, do: cell([width(px(4)) | loop]), else: cell([width(px(4))], :red))
-        ])
+        foreign =
+          cond do
+            not looping? -> cell([width(px(4))], :red)
+            owners == 32 -> cell([width(px(4)) | loop], :yellow)
+            true -> cell([width(px(4)) | loop])
+          end
+
+        cells = List.duplicate(cell([width(px(4)), owner.(40, 1000, :once)]), owners)
+        row([width(fill()), height(px(4))], cells ++ [foreign])
       end
 
     passive = cell([width(px(4))])
@@ -57,7 +62,8 @@ defmodule SharedPresentation do
         strip = binary_part(data, 4 * w, w * 4)
 
         {for(<<v::32 <- strip>>, reduce: 0, do: (n -> n + if(v == 0x1E64C8FF, do: 1, else: 0))),
-         binary_part(strip, x * 4, 16) == :binary.copy(<<255, 0, 0, 255>>, 4)}
+         binary_part(strip, x * 4, 16) == :binary.copy(<<255, 0, 0, 255>>, 4),
+         for(<<v::32 <- strip>>, reduce: 0, do: (n -> n + if(v == 0xFFFF00FF, do: 1, else: 0)))}
     after
       4000 -> raise "no binary frame"
     end
@@ -71,14 +77,16 @@ defmodule SharedPresentation do
       System.cmd("grim", ["-g", "0,1 #{w}x1", "-t", "ppm", "-"])
 
     {for(<<v::24 <- strip>>, reduce: 0, do: (n -> n + if(v == @ink, do: 1, else: 0))),
-     binary_part(strip, x * 3, 12) == :binary.copy(<<255, 0, 0>>, 4)}
+     binary_part(strip, x * 3, 12) == :binary.copy(<<255, 0, 0>>, 4),
+     for(<<v::24 <- strip>>, reduce: 0, do: (n -> n + if(v == 0xFFFF00, do: 1, else: 0)))}
   end
 
   defp wait({mode, w, x}, range, until, mark \\ false) do
-    {n, marked?} = frame(mode, w, x)
+    {blue, marked?, yellow} = frame(mode, w, x)
+    n = if mark == :foreign, do: yellow, else: blue
 
     cond do
-      n in range and marked? == mark ->
+      n in range and marked? == (mark == true) ->
         n
 
       System.monotonic_time(:millisecond) >= until ->
@@ -91,7 +99,7 @@ defmodule SharedPresentation do
 
   def run(mode, n, kind, owners)
       when kind in [:coupled, :upward] and mode in [:headless, :raster, :opengl, :vulkan] and
-             n >= owners + 5 and (owners == 1 or (owners == 32 and kind == :upward)) do
+             n >= owners + 5 and owners in [1, 32] do
     {w, output, api} =
       if mode == :headless,
         do: {1024, %Emerge.Config.Headless{target: self(), size: {1024, 1024}}, :raster},
@@ -113,6 +121,7 @@ defmodule SharedPresentation do
 
       {x, r1, r2, r3, settled} =
         cond do
+          kind == :coupled and owners == 32 -> {w - 4, (w - 5)..w, 15..65, 75..205, w - 4}
           kind == :coupled -> {w - 4, 240..310, div(w, 2)..div(4 * w, 5), (w - 2)..w, w - 4}
           owners == 32 -> {0, 590..610, 700..760, 610..650, 124}
           true -> {0, 40..65, 105..130, 40..62, 0}
@@ -121,12 +130,22 @@ defmodule SharedPresentation do
       strip = {mode, w, x}
       first = wait(strip, r1, until)
       first_us = System.monotonic_time(:microsecond) - at
-      mid = wait(strip, r2, until)
-      release = wait(strip, r3, until)
+      foreign? = kind == :coupled and owners == 32
+      channel = if foreign?, do: :foreign, else: false
+      mid = wait(strip, r2, until, channel)
+      release = wait(strip, r3, until, channel)
+
+      if foreign? do
+        low = wait(strip, 25..54, until, :foreign)
+        wrap = wait(strip, 170..200, until, :foreign)
+        IO.inspect({low, wrap}, label: "native loop before and after wrap")
+      end
+
       # Color the withdrawn leaf red in this output-only control so a queued
       # near-terminal frame cannot be mistaken for installation of the patch.
       EmergeSkia.patch_tree(r, state, tree(n, false, kind, owners))
-      final = wait(strip, settled..settled, System.monotonic_time(:millisecond) + 4000, true)
+      low = if foreign?, do: settled - 32, else: settled
+      final = wait(strip, low..settled, System.monotonic_time(:millisecond) + 4000, true)
 
       IO.inspect(%{
         workload: kind,
@@ -149,6 +168,7 @@ end
   case type do
     [] -> {:coupled, 1}
     ["upward"] -> {:upward, 1}
+    ["coupled", "32"] -> {:coupled, 32}
     ["upward", "32"] -> {:upward, 32}
   end
 
