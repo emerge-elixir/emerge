@@ -692,8 +692,8 @@ fn exit_translations_nif() -> bool {
 }
 #[rustler::nif]
 fn animation_extensions_nif() -> u64 {
-    // Bit 33: a captured pixel entrance can defer a literal width change.
-    (1u64 << 34) - 1
+    // Bit 34: standalone pixel-to-fill width entrance in a fixed Row.
+    (1u64 << 35) - 1
 }
 #[rustler::nif]
 fn enter_translations_nif() -> bool {

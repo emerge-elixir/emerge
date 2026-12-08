@@ -136,7 +136,7 @@ impl Track {
             return;
         }
         let source = match &self.property {
-            Property::Enter(_, _, pending) if self.terminal => {
+            Property::Enter(_, _, pending) if self.terminal && !self.at_fill_endpoint() => {
                 if let Some(run) = pending {
                     change.prior =
                         changes::Prior::Sample(Sample::Value(run.from), self.source.clone());
@@ -188,6 +188,41 @@ impl Track {
                 &mut self.pose,
             );
         }
+    }
+    fn fill_entrance(&self) -> bool {
+        matches!(&self.property,Property::Enter(_,b,_) if b.attrs.motion_effect==MotionEffect::FillEnter)
+    }
+    fn at_fill_endpoint(&self) -> bool {
+        self.terminal
+            && self.pose.motion_effect == MotionEffect::RowKeyframes(false)
+            && self.fill_entrance()
+    }
+    fn needs_plain_width(&self) -> bool {
+        self.at_fill_endpoint() && self.source.attrs.sizing.width != Length::Fill
+    }
+    fn sample_fill_entrance(
+        &mut self,
+        pos: Sample,
+        done: bool,
+        change: &mut changes::Change,
+    ) -> bool {
+        if self.terminal {
+            // A fill base already has exactly this allocation. A distinct plain
+            // base needs its own release *after* the fill endpoint was displayed.
+            if !self.needs_plain_width() || self.end.as_ref().is_none_or(|p| p.get().is_none()) {
+                return false;
+            }
+            self.remember(change);
+            self.release_enter();
+            self.end = Some(Default::default());
+        } else {
+            if self.current == pos && !done {
+                return false;
+            }
+            self.current = pos;
+            self.terminal = done;
+        }
+        true
     }
     fn elapsed(&self, at: Instant) -> Duration {
         self.first.as_ref().map_or_else(
@@ -420,6 +455,8 @@ impl Motion {
             && matches!(t.property, Property::Enter(..))
         {
             if !Arc::ptr_eq(&t.source, source) {
+                let keep_fill =
+                    t.at_fill_endpoint() && t.end.as_ref().is_some_and(|p| p.get().is_none());
                 t.remember(change);
                 t.pose.clone_from(&source.attrs);
                 if let Property::Enter(spec, captured, pending) = &mut t.property {
@@ -430,19 +467,25 @@ impl Motion {
                         *spec,
                         &captured.raw,
                     );
-                    if !t.terminal {
-                        spec.apply(&captured.raw, t.current.value().unwrap(), &mut t.pose);
+                    if !t.terminal || keep_fill {
+                        spec.apply_enter(captured, t.current.value().unwrap(), &mut t.pose);
                     }
                 }
                 t.source = source.clone();
                 if t.terminal {
-                    t.release_enter();
+                    if !keep_fill {
+                        t.release_enter();
+                    }
                     t.end = Some(Default::default());
                 }
             }
             return;
         }
-        if source.attrs.motion_effect == MotionEffect::Enter && !mounted_enter {
+        if matches!(
+            source.attrs.motion_effect,
+            MotionEffect::Enter | MotionEffect::FillEnter
+        ) && !mounted_enter
+        {
             self.withdraw(k, change);
             return;
         }
@@ -489,7 +532,7 @@ impl Motion {
         }
         let mut pose = source.attrs.clone();
         let property = if mounted_enter {
-            spec.apply(&source.raw, 0., &mut pose);
+            spec.apply_enter(source, 0., &mut pose);
             let mut pending = None;
             size::Run::defer_width(
                 &mut pending,
@@ -536,6 +579,9 @@ impl Tree {
         for i in (0..m.active.len()).rev() {
             let t = m.tracks.get_mut(&m.active[i]).unwrap();
             if let Some(at) = t.end.as_ref().and_then(|p| p.get()).copied() {
+                if t.needs_plain_width() {
+                    continue;
+                }
                 t.handoff(at);
             }
             if t.end.as_ref().is_some_and(|p| p.get().is_some())
@@ -578,6 +624,15 @@ impl Tree {
                 continue;
             }
             let (v, done, cycle) = t.value(at);
+            if t.fill_entrance() {
+                if t.sample_fill_entrance(v, done, &mut e.slots[k].change) {
+                    let parent = e.layout_parent(k).expect("ordinary entrance");
+                    e.touch(k);
+                    self.layers.enqueue(layers::Pass::Flow, parent, e);
+                    changed = true;
+                }
+                continue;
+            }
             let release = done && !t.terminal && matches!(t.property, Property::Enter(..));
             let wrap = std::mem::replace(&mut t.cycle, cycle) != cycle
                 && t.source

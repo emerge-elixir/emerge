@@ -2712,7 +2712,8 @@ fn five_readers_pin_the_selected_style_not_the_next_pointer_or_document() {
 fn a_warm_composed_transform_pulse_through_seal_needs_no_heap() {
     use std::time::{Duration, Instant};
     heap_test(|c| {
-        for kind in ["paint", "pixels", "shadows", "svg", "enter"] {
+        for kind in ["paint", "pixels", "shadows", "svg", "enter", "fill_enter"] {
+            let entrance = matches!(kind, "enter" | "fill_enter");
             let values = |x, y, alpha| {
                 if kind == "svg" {
                     let stops = std::array::from_fn::<_, 181, _>(|i| [i as u8, x as u8, 255, 255]);
@@ -2720,6 +2721,9 @@ fn a_warm_composed_transform_pulse_through_seal_needs_no_heap() {
                 }
                 if kind == "shadows" {
                     return block(&[super::motion::materials::shadow(x, y, [15, 23, 42, 96])]);
+                }
+                if kind == "fill_enter" {
+                    return block(&[if x == 0. { px(1, 20.) } else { vec![1, 0] }]);
                 }
                 if kind == "enter" {
                     return block(&[number(31, x), number(32, y), number(35, alpha)]);
@@ -2740,9 +2744,9 @@ fn a_warm_composed_transform_pulse_through_seal_needs_no_heap() {
                 &[values(0., 0., 1.), values(40., 12., 0.25)],
                 100.,
                 "linear",
-                &[u8::from(kind != "enter")],
+                &[u8::from(!entrance)],
             );
-            if kind == "enter" {
+            if entrance {
                 spec[0] = 66;
             }
             let wire = upload(&[

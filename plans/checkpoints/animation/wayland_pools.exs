@@ -16,6 +16,7 @@ defmodule WaylandPools do
              "repeat",
              "fill-repeat",
              "enter-change",
+             "fill-enter",
              "viewport-row",
              "viewport-column"
            ] do
@@ -32,6 +33,30 @@ defmodule WaylandPools do
       cond do
         mode in ["viewport-row", "viewport-column"] ->
           viewport(r, api, mode)
+
+        mode == "fill-enter" ->
+          scene = fn w, run ->
+            enter =
+              if run,
+                do: [Animation.animate_enter([[width(px(20))], [width(fill())]], 1500, :linear)],
+                else: []
+
+            row([width(px(600)), height(px(20))], [
+              el([width(w), height(fill()), Background.color(:red) | enter], none()),
+              el([width(fill()), height(fill()), Background.color(:blue)], none())
+            ])
+          end
+
+          {s, _} = EmergeSkia.upload_tree(r, scene.(fill(), true))
+          first = await(fn {a, _} -> a in 20..50 end)
+          EmergeSkia.patch_tree(r, s, scene.(px(70), false))
+          mid = await(fn {a, _} -> a in 150..180 end)
+          late = await(fn {a, _} -> a in 260..290 end)
+          await(fn {a, _} -> a == 70 end)
+
+          IO.inspect({api, elem(first, 0), elem(mid, 0), elem(late, 0), 70},
+            label: "captured fill entrance"
+          )
 
         mode == "enter-change" ->
           scene = fn w ->

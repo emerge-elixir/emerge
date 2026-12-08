@@ -447,6 +447,19 @@ impl Spec {
                 .fields(raw, 0)
                 .any(|(tag, _)| usize::from(tag) == axis + 1)
     }
+    // Only the two-key, width-only finite entrance has a symbolic live slot.
+    pub fn fill_entrance(raw: &[u8], data: &[u8]) -> bool {
+        let Ok((MotionEffect::RowKeyframes(false), 1, _)) = Self::validate_pool(data, Shape::El)
+        else {
+            return false;
+        };
+        let Ok(s) = Self::read_rows(raw, data, Some(1)) else {
+            return false;
+        };
+        s.frames == 2
+            && s.cycles == Some(1)
+            && matches!(s.pool_lengths(raw,1,0.),[Length::Px(v),Length::Fill] if v<=ENTER_OFFSET_LIMIT)
+    }
     pub fn from_exit(a: &Attrs, raw: &[u8]) -> Self {
         let data = Reader(&raw[a.exit_offset()..]).block().unwrap();
         Self::read(raw, data).expect("validated translation exit")
@@ -456,6 +469,16 @@ impl Spec {
             .find(|(tag, _)| *tag == 1)
             .expect("validated width entrance")
             .1
+    }
+    pub fn apply_enter(self, captured: &declaration::Block, pos: f64, a: &mut Attrs) {
+        if captured.attrs.motion_effect == MotionEffect::FillEnter {
+            // Row Flow supplies this slot's interpolated ordinary allocation.
+            a.motion_effect = MotionEffect::RowKeyframes(false);
+            a.sizing.width = Length::Fill;
+            a.line_floor = None;
+        } else {
+            self.apply(&captured.raw, pos, a);
+        }
     }
     pub fn from_enter(a: &Attrs, raw: &[u8]) -> Self {
         if a.animation.follows() || a.width_change_enter() {

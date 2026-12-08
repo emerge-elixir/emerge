@@ -406,6 +406,9 @@ impl Batch {
                     || {
                         let Some(i) = s.attrs else { return (false, 0) };
                         let a = &self.definitions[i].attrs;
+                        if a.motion_effect == MotionEffect::FillEnter {
+                            return (true, Subtree::FILL_ENTER);
+                        }
                         let enter = a.motion_effect == MotionEffect::Enter
                             || a.width_change_enter()
                             || (a.animation.follows() && a.shape_at[1] != 0);

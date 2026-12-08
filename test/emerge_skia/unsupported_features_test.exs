@@ -567,6 +567,43 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     end
   end
 
+  test "an unsupported fill entrance leaves its plain width, listener and a legal sibling run" do
+    enter = Animation.animate_enter([[width(px(20))], [width(fill())]], 400, :linear)
+    owner = el([width(px(50)), height(fill()), enter, Event.on_click(:owner)], none())
+    peer = el([width(fill()), height(fill())], none())
+
+    regular =
+      el(
+        [
+          width(fill()),
+          height(fill()),
+          Animation.animate([[width(px(10))], [width(fill())]], 300, :linear)
+        ],
+        none()
+      )
+
+    for {wrap, peers} <- [
+          {&column/2, [peer]},
+          {&row/2, List.duplicate(peer, 8)},
+          {&row/2, [regular]}
+        ] do
+      scene = wrap.([width(px(60)), height(px(24))], [owner | peers])
+      strict = start(config(:reject))
+
+      assert_raise RuntimeError,
+                   ~r/Row allocation|stationary pixel Row|passive allocation peers/,
+                   fn -> EmergeSkia.upload_tree(strict, scene) end
+
+      {_, projected} = EmergeSkia.upload_tree(start(config(:warn_and_skip)), scene)
+      [first | rest] = projected.children
+
+      assert Map.delete(first.attrs, :__attrs_hash) ==
+               Map.drop(owner.attrs, [:__attrs_hash, :animate_enter])
+
+      assert Enum.map(rest, & &1.attrs[:animate]) == Enum.map(peers, & &1.attrs[:animate])
+    end
+  end
+
   test "a conflicting entrance outside the pixel-width handoff is skipped, not its change target" do
     for {field, kid} <- [{&height/1, none()}, {&width/1, text("child")}] do
       tree =

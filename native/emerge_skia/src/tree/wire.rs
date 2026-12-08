@@ -523,11 +523,25 @@ fn decode_funded(
                     Err(e) => return Err(e),
                 }
             }
-            66 if entrance.is_none() && still_enter.is_none() => {
+            66 if entrance.is_none()
+                && still_enter.is_none()
+                && a.motion_effect != MotionEffect::FillEnter =>
+            {
                 let offset = raw.len() - r.0.len();
                 let data = r.block()?;
                 let (spec, reach) = match regular::Spec::decode(raw, data) {
                     Ok(s) => s,
+                    Err(_)
+                        if live
+                            && shape == Shape::El
+                            && !a.animation.sampled()
+                            && regular::Spec::fill_entrance(raw, data) =>
+                    {
+                        a.motion_effect = MotionEffect::FillEnter;
+                        a.shape_at[3] = 1;
+                        a.animation.set_offset(offset);
+                        continue;
+                    }
                     Err(e) if !live && shape == Shape::El && !a.changes() => {
                         still_enter = Some(regular::StillLengths::read(data).map_err(|_| e)?);
                         continue;
@@ -564,6 +578,18 @@ fn decode_funded(
     }
     if !r.0.is_empty() {
         return Err("trailing attribute bytes".into());
+    }
+    if a.motion_effect == MotionEffect::FillEnter {
+        if !(pixel_axes[0] || a.sizing.width == Length::Fill)
+            || a.animation.has_exit()
+            || states.any()
+            || layout_angle
+            || a.layout_scale.is_some()
+            || a.scroll.port()
+        {
+            return Err("fill entrance requires a plain width participant".into());
+        }
+        largest_px[0] = largest_px[0].max(CHANGE_WIDTH_LIMIT);
     }
     if let Some(axis) = a.motion_effect.keyframe_axis() {
         if entrance.is_some()

@@ -46,6 +46,57 @@ defmodule EmergeSkia.PixelWidthChangeTest do
   end
 
   for policy <- [:reject, :warn_and_skip] do
+    test "#{policy} resolves a mounted fill entrance then releases its Row slot" do
+      build = fn base, entering ->
+        run =
+          if entering,
+            do: [Animation.animate_enter([[width(px(20))], [width(fill())]], 700, :linear)],
+            else: []
+
+        row([width(px(120)), height(fill())], [
+          el([width(base), height(fill()), Background.color(:red) | run], none()),
+          el(
+            [width(fill()), height(fill()), Background.color(:blue), Event.on_click(:peer)],
+            none()
+          )
+        ])
+      end
+
+      opts = [width: 120, height: 12, otp_app: :emerge]
+
+      pixels = fn w ->
+        EmergeSkia.TreeRenderer.render_to_pixels(build.(px(w), false), opts, 5000)
+      end
+
+      start = pixels.(20)
+      released = pixels.(10)
+      fill_endpoint = pixels.(60)
+
+      assert EmergeSkia.TreeRenderer.render_to_png(build.(px(10), true), opts, 5000) ==
+               EmergeSkia.TreeRenderer.render_to_png(build.(px(10), false), opts, 5000)
+
+      assert EmergeSkia.TreeRenderer.render_to_pixels(build.(px(10), true), opts, 5000) ==
+               released
+
+      {pid, r} =
+        Headless.mount({120, 12}, fn -> build.(fill(), true) end, [:pointer_button],
+          unsupported_features: unquote(policy)
+        )
+
+      assert Headless.pixels() == start
+      send(pid, {:scene, fn -> build.(px(10), false) end})
+      Headless.accepted_state(pid, 2)
+
+      Headless.pixels_matching(fn frame ->
+        binary_part(frame, 4 * 48, 4) == <<255, 0, 0, 255>> and
+          binary_part(frame, 4 * 58, 4) == <<0, 0, 255, 255>>
+      end)
+
+      Headless.pixels_matching(&(&1 == fill_endpoint))
+      Headless.pixels_matching(&(&1 == released))
+      BoxAssertions.click(r, {60.0, 6.0}, :peer, {50.0, 6.0})
+    end
+
     test "#{policy} keeps only the last width submitted during a pixel entrance" do
       build = fn w, animated ->
         attrs =

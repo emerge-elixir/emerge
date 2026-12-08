@@ -181,6 +181,17 @@ impl Batch {
     fn check_content_site(&self, e: &Elements, id: u64) -> Result<()> {
         self.check_exit_site(e, id)?;
         let (_, owner) = self.declaration(e, id);
+        let captured = self.get(id).map_or_else(
+            || e.slots[e.ids[&id]].stats.fill_enter(),
+            |s| s.stats.fill_enter(),
+        );
+        if (owner.motion_effect == MotionEffect::FillEnter || captured)
+            && !self
+                .site_parent(e, id)
+                .is_some_and(|p| self.declaration(e, p).0 == Shape::Row)
+        {
+            return Err("fill entrance requires an ordinary Row allocation".into());
+        }
         if owner.animation.0 & AnimationDecl::SCALE != 0 {
             let stats = self
                 .get(id)

@@ -11,6 +11,12 @@ pub(super) struct Allocation {
     cycle: u32,
     anchor: f64,
 }
+impl Allocation {
+    fn at_scale(self, scale: f32) -> [f32; 2] {
+        let ratio = f64::from(scale) / f64::from(f32::from_bits(self.basis.2));
+        self.ends.map(|v| (f64::from(v) * ratio) as f32)
+    }
+}
 // Freeze this interval's inputs before replacing *any* sibling's endpoints.
 #[derive(Clone, Copy)]
 pub(in crate::tree) struct Interval {
@@ -38,14 +44,25 @@ impl Interval {
     }
 }
 
+impl Track {
+    // Enter reads the immutable mount table, even after its declaration is gone.
+    fn pool_key(&self) -> Option<(Spec, &declaration::Block)> {
+        match &self.property {
+            Property::Enter(s, b, _) if b.attrs.motion_effect == MotionEffect::FillEnter => {
+                Some((*s, b))
+            }
+            Property::Regular(s) if self.source.attrs.motion_effect.keyframe_axis().is_some() => {
+                Some((*s, &self.source))
+            }
+            _ => None,
+        }
+    }
+}
 impl Motion {
     pub(in crate::tree) fn pool_lengths(&self, k: Key) -> [Length; 2] {
         let t = &self.tracks[&k];
-        t.property.spec().unwrap().pool_lengths(
-            &t.source.raw,
-            t.source.attrs.shape_at[3],
-            t.current.value().unwrap(),
-        )
+        let (s, b) = t.pool_key().unwrap();
+        s.pool_lengths(&b.raw, b.attrs.shape_at[3], t.current.value().unwrap())
     }
     // The root has no allocating parent: plain fill receives exactly its viewport edge.
     pub(in crate::tree) fn viewport_extent(&self, k: Key, offer: f32, scale: f32) -> f32 {
@@ -72,10 +89,10 @@ impl Motion {
         let t = &self.tracks[&k];
         let spec = t.property.spec().unwrap();
         let pos = t.current.value().unwrap();
-        let previous = t.allocation.filter(|a| a.cycle == t.cycle).map(|a| {
-            let factor = f64::from(scale) / f64::from(f32::from_bits(a.basis.2));
-            (a.ends.map(|v| (f64::from(v) * factor) as f32), a.anchor)
-        });
+        let previous = t
+            .allocation
+            .filter(|a| a.cycle == t.cycle)
+            .map(|a| (a.at_scale(scale), a.anchor));
         Interval {
             keys: self.pool_lengths(k),
             boundary: t
@@ -102,6 +119,21 @@ impl Motion {
         }
     }
     pub(in crate::tree) fn set_allocation(&mut self, k: Key, basis: Basis, ends: [f32; 2]) {
+        let t = self.tracks.get(&k).unwrap();
+        if let Property::Enter(s, _, _) = &t.property
+            && let Some(old) = t.allocation
+        {
+            // A reoffer keeps the old curve value at this phase, not its original source.
+            let prev = old.at_scale(f32::from_bits(basis.2));
+            let pos = t.current.value().unwrap();
+            if prev[1] != ends[1] {
+                let current = s.pool_sample_since(pos, prev, old.anchor);
+                self.anchor_allocation(k, basis, [current, ends[1]], pos);
+            } else {
+                self.anchor_allocation(k, basis, prev, old.anchor);
+            }
+            return;
+        }
         self.anchor_allocation(k, basis, ends, 0.);
     }
     pub(in crate::tree) fn anchor_allocation(
@@ -123,9 +155,9 @@ impl Motion {
     pub(in crate::tree) fn allocation_charge(&self, k: Key, scale: f32) -> Option<f32> {
         let t = self.tracks.get(&k)?;
         let pos = t.current.value()?;
-        Some(if t.source.attrs.motion_effect.keyframe_axis().is_some() {
+        Some(if let Some((spec, _)) = t.pool_key() {
             let a = t.allocation?;
-            t.property.spec()?.pool_sample_since(pos, a.ends, a.anchor)
+            spec.pool_sample_since(pos, a.ends, a.anchor)
         } else {
             scale::pixels(pos, scale)
         })

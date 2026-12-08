@@ -27,6 +27,7 @@ defmodule EmergeSkia.Compatibility do
   ]
   @spacing [:font_letter_spacing, :font_word_spacing]
   @max_change_width 1 <<< 64
+  @fill_enter_bit 1 <<< 34
   @omitted Keyword.keys(@attributes)
   @kinds [:video]
   @features @omitted ++ @kinds ++ [:custom_font]
@@ -122,7 +123,15 @@ defmodule EmergeSkia.Compatibility do
       attributes(
         e,
         ctx,
-        if(wide? and site not in [:allocation_row, :keyframe_row, :height_pool, :keyframe_column],
+        if(
+          wide? and
+            site not in [
+              :allocation_row,
+              :keyframe_row,
+              :height_pool,
+              :keyframe_column,
+              :fill_enter_row
+            ],
           do: :wide_metrics,
           else: site
         ),
@@ -145,6 +154,9 @@ defmodule EmergeSkia.Compatibility do
 
     child_site =
       cond do
+        (ctx.extensions &&& @fill_enter_bit) != 0 and fill_enter_row?(e) ->
+          :fill_enter_row
+
         allocation =
             (ctx.extensions &&& 16) != 0 and
               allocation_site(e, ctx.extensions, {host, incoming}) ->
@@ -328,7 +340,8 @@ defmodule EmergeSkia.Compatibility do
         cond do
           k != :el or
             not is_nil(c[:layout_rotate]) or not is_nil(c[:layout_scale]) or
-              not is_nil(c[:animate_enter]) ->
+              (not is_nil(c[:animate_enter]) and
+                 ((ext &&& @fill_enter_bit) == 0 or not fill_enter?(c.animate_enter))) ->
             {:halt, nil}
 
           kind == :column and not independent_column_child?(e) ->
@@ -661,7 +674,8 @@ defmodule EmergeSkia.Compatibility do
           if kind == :el and no_overrides?(attrs) and enter_successor?(attrs, extensions) and
                (is_nil(attrs[:animate_change]) or deferred_width?(element, spec, extensions)) and
                ((extensions &&& 1) != 0 or spec.repeat in [:once, 1]) and
-               (entrance?(spec, extensions) or pixel_entrance?(spec, attrs, extensions)),
+               (entrance?(spec, extensions) or pixel_entrance?(spec, attrs, extensions) or
+                  (site == :fill_enter_row and fill_enter?(val))),
              do: {kept, mask},
              else: {Map.delete(kept, :animate_enter), mask ||| @bits.animate_enter}
 
@@ -757,6 +771,42 @@ defmodule EmergeSkia.Compatibility do
         a[:scrollbar_y] != true and is_nil(a[:scroll_x]) and is_nil(a[:scroll_y]) and
         is_nil(a[:scroll_position_x]) and is_nil(a[:scroll_position_y]) and
         not match?({:image, _, _}, a[:background]) and not match?({:image, _}, a[:background])
+
+  # Resolve the transient before falling back to ordinary regular/change pools.
+  # If it can't share the site, its plain width still participates in those pools.
+  defp fill_enter_row?(%{type: :row, attrs: %{width: {:px, n}} = a, children: kids} = row)
+       when n <= @max_change_width do
+    offer_host?(row) and no_overrides?(a) and Enum.count_until(kids, 9) <= 8 and
+      Enum.reduce_while(kids, false, fn %{attrs: c} = e, seen ->
+        cond do
+          is_nil(c[:animate_enter]) and e.type == :el and is_nil(c[:animate]) and
+            is_nil(c[:animate_change]) and is_nil(c[:layout_scale]) and is_nil(c[:layout_rotate]) and
+              independent_bound?(c[:width]) ->
+            {:cont, seen}
+
+          !seen and viewport_cell?(e) and no_overrides?(c) and is_nil(c[:animate]) and
+            is_nil(c[:animate_change]) and is_nil(c[:animate_exit]) and
+            (c[:width] == :fill or match?({:px, v} when v <= @max_change_width, c[:width])) and
+              fill_enter?(c[:animate_enter]) ->
+            {:cont, true}
+
+          true ->
+            {:halt, false}
+        end
+      end)
+  end
+
+  defp fill_enter_row?(_), do: false
+
+  defp fill_enter?(nil), do: false
+
+  defp fill_enter?(value) do
+    match?(
+      %{keyframes: [%{width: {:px, n}} = a, %{width: :fill} = b], repeat: repeat}
+      when n <= 65_536 and map_size(a) == 1 and map_size(b) == 1 and repeat in [:once, 1],
+      Emerge.Engine.AttrValidation.normalize_animation!(:animate_enter, value)
+    )
+  end
 
   defp deferred_width?(%{attrs: a} = el, %{keyframes: [first | _]}, ext) do
     (ext &&& 8_589_934_592) != 0 and viewport_cell?(el) and is_nil(a[:animate]) and

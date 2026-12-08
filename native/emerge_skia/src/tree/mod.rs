@@ -345,6 +345,7 @@ enum MotionEffect {
     Material,
     FontMaterial,
     Enter,
+    FillEnter,
     ChangeWidth,
     ChangeGroup(u8),
     ChangeHeight,
@@ -373,7 +374,7 @@ impl MotionEffect {
         }
     }
     fn length_table(self) -> bool {
-        self.keyframe_axis().is_some() || self.viewport_axis().is_some()
+        self.keyframe_axis().is_some() || self.viewport_axis().is_some() || self == Self::FillEnter
     }
     fn moving_main(self) -> bool {
         self == Self::MainPixels || self.viewport_axis().is_some()
@@ -592,8 +593,13 @@ struct Subtree {
     children: rotation::Dependencies,
 }
 impl Subtree {
-    // Low two bits are the captured pixel axes. While this bit survives,
-    // even a retired entrance can only have displayed its original plain width at release.
+    // Low two bits are captured literal pixel axes. A captured sharing entrance
+    // instead needs proof of its Row site, even after its declaration is withdrawn.
+    const FILL_ENTER: u8 = 8;
+    fn fill_enter(&self) -> bool {
+        self.enter_geometry & Self::FILL_ENTER != 0
+    }
+    // If unchanged, even a retired literal entrance can only have released to the original width.
     const UNCHANGED_WIDTH: u8 = 4;
     fn enter_axes(&self) -> u8 {
         self.enter_geometry & 3

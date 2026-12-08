@@ -27,6 +27,7 @@ impl Dependencies {
     const MANY_PASSIVE: u8 = 4;
     const NONEMPTY: u8 = 8;
     const COMPLEX_CELL: u8 = 16;
+    const FILL_ENTER: u8 = 64;
     const RESTART: u8 = 32;
     pub fn restart_pool(self, axis: usize) -> bool {
         self.multiple(axis) && self.pool & Self::RESTART != 0
@@ -102,8 +103,26 @@ impl Dependencies {
 }
 impl Subtree {
     pub fn with_layout(mut self, shape: Shape, a: &Attrs) -> Result<Self, String> {
+        let fill_enter = self.fill_enter() || a.motion_effect == MotionEffect::FillEnter;
+        if fill_enter
+            && (self.mounts != 0
+                || self.children.pool & Dependencies::NONEMPTY != 0
+                || a.animation.has_exit()
+                || a.animation.sampled() && a.motion_effect != MotionEffect::FillEnter
+                || a.states.any()
+                || a.scroll.port()
+                || a.rotation != Rotation::default()
+                || a.layout_scale.is_some()
+                || !(a.sizing.width == Length::Fill
+                    || matches!(a.sizing.width,Length::Px(v) if v<=wire::CHANGE_WIDTH_LIMIT)))
+        {
+            return Err(
+                "fill entrance requires an independent El leaf and no competing animation".into(),
+            );
+        }
         if self.mounted_enter
             && ((a.animation.sampled()
+                && !(self.fill_enter() && a.motion_effect == MotionEffect::FillEnter)
                 && a.motion_effect != MotionEffect::Enter
                 && !a.animation.follows()
                 && !(self.enter_axes() == 1
@@ -154,6 +173,21 @@ impl Subtree {
             return Err("repeating fill starts require a stationary pool with at most eight direct children".into());
         }
         let b = a.sizing;
+        if kids.pool & Dependencies::FILL_ENTER != 0
+            && (shape != Shape::Row
+                || !matches!(b.width,Length::Px(v) if v<=wire::CHANGE_WIDTH_LIMIT)
+                || self.direct > 8
+                || a.animation.sampled()
+                || a.states.any()
+                || a.rotation != Rotation::default()
+                || a.layout_scale.is_some()
+                || a.scroll.port())
+        {
+            return Err(
+                "fill entrance requires a stationary pixel Row with at most eight participants"
+                    .into(),
+            );
+        }
         if kids.regular_height() && (kids.changes_height() || kids.competing(1)) {
             return Err("regular fill height requires passive allocation peers".into());
         }
@@ -274,6 +308,7 @@ impl Subtree {
             matches!(
                 a.motion_effect,
                 MotionEffect::ChangeWidth
+                    | MotionEffect::FillEnter
                     | MotionEffect::ShareWidth
                     | MotionEffect::RowKeyframes(_)
             ),
@@ -299,7 +334,8 @@ impl Subtree {
         let simple_cell =
             shape == Shape::El && plain_geometry && kids.pool & Dependencies::NONEMPTY == 0;
         self.own = Dependencies {
-            row_widths: solo(0)
+            row_widths: (u8::from(fill_enter) * (Dependencies::REGULAR | Dependencies::SOLO))
+                | solo(0)
                 | (u8::from(a.animation.0 & AnimationDecl::SCALE != 0) * Dependencies::SCALE)
                 | (u8::from(a.motion_effect == MotionEffect::ShareWidth)
                     * Dependencies::CHANGE_FILL)
@@ -321,9 +357,10 @@ impl Subtree {
             fit_after_share,
             reflows_height: local_reflows
                 || (mixes && (!matches!(b.width, Length::Px(_)) || b.height.weight().is_some())),
-            pool: (u8::from(
-                a.motion_effect.keyframe_axis().is_some() && a.shape_at[2] == RESTART_FILL,
-            ) * Dependencies::RESTART)
+            pool: (u8::from(fill_enter) * Dependencies::FILL_ENTER)
+                | (u8::from(
+                    a.motion_effect.keyframe_axis().is_some() && a.shape_at[2] == RESTART_FILL,
+                ) * Dependencies::RESTART)
                 | (u8::from(!empty_leaf) * Dependencies::NONEMPTY)
                 | (u8::from(!simple_cell) * Dependencies::COMPLEX_CELL)
                 | (u8::from(packed_share) * Dependencies::PACKED_SHARE)
