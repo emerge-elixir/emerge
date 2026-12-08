@@ -1,0 +1,44 @@
+--- a/lib/emerge_demo/showcase/view/code_block.ex
++++ b/lib/emerge_demo/showcase/view/code_block.ex
+@@ -32,8 +32,41 @@
+             paragraph_attrs: [Font.family("monospace"), Font.size(13)]
+           ]
+         )
++        |> compact_spans()
+     }
+   end
+
++  # Diagnostic only. Lower the formatter's style-only spans while compiling a
++  # literal; do not rewrite arbitrary user-authored elements in the reconciler.
++  defp compact_spans(block) do
++    lines =
++      Enum.map(block.children, fn line ->
++        %{line | children: Enum.map(line.children, &compact_span/1)}
++      end)
++
++    %{block | children: lines}
++  end
++
++  defp compact_span(
++         %{
++           type: :el,
++           key: nil,
++           nearby: [],
++           attrs: style,
++           children: [%{type: :text, key: nil, nearby: [], children: [], attrs: text} = leaf]
++         } = span
++       ) do
++    if Map.keys(style) -- [:font_color, :font_weight, :font_style, :font_underline, :__attrs_hash] ==
++         [] and
++         Map.keys(text) -- [:content, :__attrs_hash] == [] do
++      attrs = Map.merge(style, text)
++      %{leaf | attrs: Map.put(attrs, :__attrs_hash, Emerge.Engine.Tree.Attrs.attrs_hash(attrs))}
++    else
++      span
++    end
++  end
++
++  defp compact_span(span), do: span
++
+   def layout(%__MODULE__{tree: tree}), do: tree
+ end

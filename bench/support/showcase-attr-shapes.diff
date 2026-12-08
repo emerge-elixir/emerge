@@ -1,0 +1,15 @@
+--- a/lib/emerge/engine/attr_codec.ex
++++ b/lib/emerge/engine/attr_codec.ex
+@@ -134,6 +134,12 @@
+              (map_size(attrs) == 1 or (map_size(attrs) == 2 and is_map_key(attrs, :__attrs_hash))),
+       do: <<1::16, @type_tag.content, byte_size(text)::16, text::binary>>
+
++  def encode_attrs(%{__attrs_hash: _} = attrs) when map_size(attrs) == 1, do: <<0::16>>
++
++  def encode_attrs(%{font_color: color} = attrs)
++      when map_size(attrs) == 1 or (map_size(attrs) == 2 and is_map_key(attrs, :__attrs_hash)),
++      do: IO.iodata_to_binary([<<1::16, @type_tag.font_color>>, encode_color(color)])
++
+   def encode_attrs(attrs) when is_map(attrs) do
+     attrs
+     |> TreeAttrs.strip_runtime_attrs()
