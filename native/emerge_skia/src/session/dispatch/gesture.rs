@@ -212,7 +212,18 @@ impl Dispatcher {
             let listener = press_target();
             if !chrome {
                 let focus = listener.and_then(|t| s.navigation.as_ref()?.get(t.key));
-                self.focus_field(s, focus, source != Source::Mouse, cx);
+                let pick = listener
+                    .filter(|t| source == Source::Mouse && t.actions.has(Actions::EDITOR))
+                    .and_then(|t| {
+                        let word = self.clicks.press(t.key, (x, y), now);
+                        s.navigation.as_ref()?.pick(
+                            t.key,
+                            t.local,
+                            word,
+                            cx.mods & input::MOD_SHIFT != 0,
+                        )
+                    });
+                self.focus_field(s, focus, source != Source::Mouse, pick, cx);
             }
             let mode = if chrome {
                 Mode::Scroll
@@ -220,11 +231,9 @@ impl Dispatcher {
                 self.scroll.cancel();
                 Mode::Slider
             } else if source == Source::Mouse
-                && let Some(t) = listener.filter(|t| t.actions.has(Actions::EDITOR))
+                && listener.is_some_and(|t| t.actions.has(Actions::EDITOR))
             {
                 self.scroll.cancel();
-                let word = self.clicks.press(t.key, (x, y), now);
-                self.pick_text(s, t, word, cx.mods & input::MOD_SHIFT != 0, cx);
                 Mode::Editor
             } else if let Some(t) = listener.filter(|t| t.actions.drag()) {
                 self.scroll.stop_elastic(cx.owner, None);

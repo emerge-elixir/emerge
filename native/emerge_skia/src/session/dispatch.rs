@@ -302,16 +302,32 @@ impl Dispatcher {
         }
     }
     fn focus_to(&mut self, s: &Scene, next: Option<Stop>, cx: &Context<'_, '_>) {
-        self.focus_field(s, next, false, cx);
+        self.focus_field(s, next, false, None, cx);
     }
-    fn focus_field(&mut self, s: &Scene, next: Option<Stop>, touch: bool, cx: &Context<'_, '_>) {
+    fn focus_field(
+        &mut self,
+        s: &Scene,
+        next: Option<Stop>,
+        touch: bool,
+        pick: Option<crate::tree::editor::Pick>,
+        cx: &Context<'_, '_>,
+    ) {
+        let nav = s.navigation.as_ref();
+        let pick_new = || {
+            next.zip(pick).is_some_and(|(stop, pick)| {
+                nav.and_then(|n| n.editor(stop.key))
+                    .is_some_and(|f| cx.owner.editors.pick(stop.key, f, pick))
+            })
+        };
         if self.focus == next.map(|t| t.key) {
+            if pick_new() {
+                cx.owner.actor.notify();
+            }
             return;
         }
         if let Some(g) = self.gesture.as_mut().filter(|g| g.sliding().is_some()) {
             g.suppress();
         }
-        let nav = s.navigation.as_ref();
         if let Some(old) = self.focus.and_then(|k| nav?.get(k))
             && old.actions.has(Actions::BLUR)
         {
@@ -337,6 +353,10 @@ impl Dispatcher {
                 g.suppress();
                 self.scroll.cancel();
             }
+            // Publish the mouse pick from the installed line *before* focus.
+            // Otherwise a raced actor can reveal the old end caret first and
+            // move the line underneath the next drag event.
+            pick_new();
             cx.owner.editors.focus(self.focus.filter(|&k| editor(k)));
             cx.owner.actor.notify();
         }

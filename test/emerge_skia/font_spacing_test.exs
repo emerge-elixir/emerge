@@ -29,25 +29,33 @@ defmodule EmergeSkia.FontSpacingTest do
   end
 
   defp mono_renderer(kind, w, h, gap, value) do
-    {v, r} =
-      Headless.mount({w, h}, fn ->
-        apply(Input, kind, [
-          [
-            width(fill()),
-            height(fill()),
-            Font.size(20),
-            Font.family("local"),
-            Font.color(:black),
-            Background.color(:white),
-            Font.letter_spacing(gap),
-            Font.word_spacing(3),
-            Event.on_change(:edit)
-          ],
-          value
-        ])
-      end)
+    field = fn family ->
+      apply(Input, kind, [
+        [
+          width(fill()),
+          height(fill()),
+          Font.size(20),
+          Font.family(family),
+          Font.color(:black),
+          Background.color(:white),
+          Font.letter_spacing(gap),
+          Font.word_spacing(3),
+          Event.on_change(:edit)
+        ],
+        value
+      ])
+    end
 
-    Headless.pixels()
+    expected =
+      EmergeSkia.TreeRenderer.render_to_pixels(
+        field.(:monospace),
+        [otp_app: :emerge, width: w, height: h],
+        5000
+      )
+
+    {v, r} = Headless.mount({w, h}, fn -> field.("local") end)
+    before = Headless.pixels()
+    refute before == expected
     Headless.accepted_state(v, 1)
 
     mono =
@@ -57,7 +65,7 @@ defmodule EmergeSkia.FontSpacingTest do
       )
 
     :ok = EmergeSkia.load_font_file(r, "local", 400, false, mono)
-    Headless.pixels()
+    Headless.pixels_matching(&(&1 == expected))
     r
   end
 
@@ -68,6 +76,8 @@ defmodule EmergeSkia.FontSpacingTest do
     test "custom spaced #{kind} drag selects a scalar range" do
       r = mono_renderer(unquote(kind), unquote(w), unquote(h), 4, unquote(value))
       :ok = Headless.button(r, :press, 16, 5)
+      # Drag on an installed focused line, not merely on the pre-focus scene.
+      Headless.pixels()
       :ok = Headless.move(r, unquote(x), unquote(y))
       :ok = Headless.button(r, :release, unquote(x), unquote(y))
       :ok = EmergeSkia.send_input(r, {:text_commit, {"!", []}})
@@ -152,7 +162,7 @@ defmodule EmergeSkia.FontSpacingTest do
          end}
       )
 
-      assert Headless.pixels() == expected
+      Headless.pixels_matching(&(&1 == expected))
       :ok = Headless.move(r, 3, 3)
       assert Headless.pixels() == shift_second(base, 5)
     end
