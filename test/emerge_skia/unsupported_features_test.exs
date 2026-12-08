@@ -41,6 +41,39 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     video([key(:video), Nearby.in_front(overlay)], :feed)
   end
 
+  test "an oversized disjoint fill pool keeps the alpha, plain share, listener and a legal sibling change" do
+    ink = Animation.animate([[Transform.alpha(1.0)], [Transform.alpha(0.5)]], 500, :linear)
+
+    candidate =
+      el([Animation.change([width(fill(3))], 800, :linear), ink, Event.on_click(:click)], none())
+
+    peer = el([Animation.change([width(fill())], 600, :ease_in)], none())
+
+    tree =
+      row([width(px(80)), height(fill())], [
+        candidate,
+        peer | List.duplicate(el([width(px(1))], none()), 7)
+      ])
+
+    strict = start(config(:reject))
+    permissive = start(config(:warn_and_skip))
+
+    assert_raise RuntimeError, ~r/disjoint fill change supports at most eight/, fn ->
+      EmergeSkia.upload_tree(strict, tree)
+    end
+
+    assert capture_log(fn ->
+             {_, %{children: [changed, sibling | _]}} = EmergeSkia.upload_tree(permissive, tree)
+             refute Map.has_key?(changed.attrs, :animate_change)
+             assert changed.attrs.animate == candidate.attrs.animate
+
+             assert changed.attrs.width == candidate.attrs.width and
+                      changed.attrs.on_click == {self(), :click}
+
+             assert sibling.attrs.animate_change == peer.attrs.animate_change
+           end) =~ "Animation.change"
+  end
+
   test "unqualified rail width skips the whole table, but keeps the plain rail and click" do
     strict = start(config(:reject))
     permissive = start(config(:warn_and_skip))

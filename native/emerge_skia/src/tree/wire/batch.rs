@@ -350,30 +350,20 @@ impl Batch {
                 {
                     return Err("content height policy must be present from mount".into());
                 }
-                let width_share = |v| {
-                    matches!(
-                        v,
-                        MotionEffect::ChangeWidth
-                            | MotionEffect::ShareWidth
-                            | MotionEffect::OpacitySize(0)
-                    )
-                };
-                let height_share = |v| {
-                    matches!(
-                        v,
-                        MotionEffect::ChangeHeight
-                            | MotionEffect::ShareHeight
-                            | MotionEffect::OpacitySize(1)
-                    )
-                };
+                let width_share =
+                    |v| matches!(v, MotionEffect::ChangeWidth | MotionEffect::ShareWidth);
+                let height_share =
+                    |v| matches!(v, MotionEffect::ChangeHeight | MotionEffect::ShareHeight);
                 if before.changes_size()
                     && before.motion_effect != next.motion_effect
-                    && !(width_share(before.motion_effect) && width_share(next.motion_effect))
-                    && !(height_share(before.motion_effect) && height_share(next.motion_effect))
+                    && !(width_share(before.allocation_effect())
+                        && width_share(next.allocation_effect()))
+                    && !(height_share(before.allocation_effect())
+                        && height_share(next.allocation_effect()))
                 {
                     return Err("switching size-change axes or target kinds is unsupported".into());
                 }
-                let height = height_share(next.motion_effect);
+                let height = height_share(next.allocation_effect());
                 if !before.changes_size()
                     && !((e.slots[k].stats.unchanged_enter_width()
                         || e.slots[k].stats.fill_enter())

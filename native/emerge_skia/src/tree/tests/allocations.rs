@@ -2856,10 +2856,21 @@ fn presenting_several_warm_width_changes_through_seal_needs_no_heap() {
     use super::motion::sidebar::policy;
     use std::time::{Duration, Instant};
     heap_test(|c| {
-        for (label, opacity) in [(false, false), (true, false), (false, true)] {
+        for (label, opacity, share) in [
+            (false, false, false),
+            (true, false, false),
+            (false, true, false),
+            (false, true, true),
+        ] {
             let attrs = |w| {
                 let mut fields = vec![
-                    if label { vec![1, 1] } else { px(1, w) },
+                    if label {
+                        vec![1, 1]
+                    } else if share && w == 80. {
+                        vec![1, 0]
+                    } else {
+                        px(1, w)
+                    },
                     px(2, 20.),
                     color([255, 0, 0]),
                     policy("width", 100., "linear"),

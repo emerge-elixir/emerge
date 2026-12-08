@@ -30,6 +30,7 @@ defmodule WaylandPools do
              "reoffer",
              "slider-rail",
              "opacity-size",
+             "opacity-share",
              "viewport-row",
              "viewport-column"
            ] do
@@ -47,16 +48,24 @@ defmodule WaylandPools do
         mode in ["cross-row", "viewport-row", "viewport-column"] ->
           viewport(r, api, mode)
 
-        mode == "opacity-size" ->
+        mode in ["opacity-size", "opacity-share"] ->
           tree = fn goal ->
             el(
               [width(px(600)), height(px(10)), Background.color(:black)],
-              row([width(fill()), height(fill())], [
+              row([width(px(600)), height(fill())], [
                 el(
                   [
                     height(fill()),
                     Background.color(:red),
-                    Animation.change([width(px(goal))], 900, :linear),
+                    Animation.change(
+                      [
+                        width(
+                          if(mode == "opacity-share" and goal == 300, do: fill(), else: px(goal))
+                        )
+                      ],
+                      900,
+                      :linear
+                    ),
                     Animation.animate(
                       [[Transform.alpha(0.25)], [Transform.alpha(0.75)]],
                       700,

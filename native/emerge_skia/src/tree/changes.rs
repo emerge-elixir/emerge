@@ -421,7 +421,9 @@ impl Layers {
                             unreachable!()
                         };
                         old.opacity = *opacity;
-                        motion::fields::Field::ALL[i as usize].write(*size, &mut old);
+                        if old.shared_opacity_axis().is_none() {
+                            motion::fields::Field::ALL[i as usize].write(*size, &mut old);
+                        }
                     }
                     _ => unreachable!(),
                 }
@@ -529,12 +531,13 @@ impl Layers {
         // Replacing a regular length table can leave the normalized Fill
         // declaration and effect unchanged. Its new track still needs a first
         // allocation, even when the pulse has exactly the previous timestamp.
-        if old.motion_effect != next.motion_effect
-            || next.motion_effect.keyframe_axis().is_some()
+        if old.allocation_effect() != next.allocation_effect()
+            || (next.motion_effect.keyframe_axis().is_some()
+                || next.shared_opacity_axis().is_some())
                 && e.attrs.version.is_some()
                 && e.attrs.motion.allocation(k).is_none()
         {
-            for pass in [old.motion_effect, next.motion_effect]
+            for pass in [old.allocation_effect(), next.allocation_effect()]
                 .into_iter()
                 .filter_map(MotionEffect::content_pass)
             {

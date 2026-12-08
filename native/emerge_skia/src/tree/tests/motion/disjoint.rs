@@ -24,11 +24,14 @@ fn owner(axis: u8, goal: f64, ink: Option<Bytes>, change: bool, reverse: bool) -
     )
 }
 fn scene(axis: u8, a: Bytes) -> Bytes {
+    pool(axis, 80., a)
+}
+fn pool(axis: u8, extent: f64, a: Bytes) -> Bytes {
     upload(&[
         node(
             1,
             if axis == 1 { 1 } else { 3 },
-            block(&[px(axis, 80.), px(3 - axis, 8.)]),
+            block(&[px(axis, extent), px(3 - axis, 8.)]),
             &[2, 3],
         ),
         node(2, 4, a, &[]),
@@ -46,13 +49,23 @@ fn scene(axis: u8, a: Bytes) -> Bytes {
     ])
 }
 fn sample(t: &mut Tree, axis: u8, at: Instant, size: f32, alpha: u8) -> paint::Scene {
+    sample_in(t, axis, at, 80, size, alpha)
+}
+fn sample_in(
+    t: &mut Tree,
+    axis: u8,
+    at: Instant,
+    extent: u32,
+    size: f32,
+    alpha: u8,
+) -> paint::Scene {
     let xy = |x, y| if axis == 1 { (x, y) } else { (y, x) };
     t.sample_motion(at);
-    let (w, h) = xy(80., 8.);
+    let (w, h) = xy(extent as f32, 8.);
     t.refresh(w, h, 1.).unwrap();
     let s = t.seal().unwrap();
     let pixels = s.rasterize().unwrap();
-    for i in 0..80 {
+    for i in 0..extent {
         let (x, y) = xy(i as f32 + 0.5, 2.);
         let inside = (i as f32) < size;
         let (_, id, u, v) = s.hits.target_at(s.viewport, x, y).unwrap();
@@ -195,4 +208,147 @@ fn replacing_or_withdrawing_one_clock_does_not_restart_the_other() {
     let s = sample(&mut t, 1, at(1700), 65., 255);
     present(&t, &s, at(1700));
     assert!(!t.motion_active());
+}
+
+#[test]
+fn a_regular_opacity_and_fill_change_use_the_ordinary_joint_goal_and_displayed_source() {
+    use super::super::{
+        attribute_table::{record, table},
+        weighted::weight,
+    };
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    for axis in [1, 2] {
+        let attrs = |length| {
+            block(&[
+                length,
+                px(3 - axis, 8.),
+                color([255, 0, 0]),
+                vec![40, 1],
+                sidebar::policy(if axis == 1 { "width" } else { "height" }, 800., "linear"),
+                scalar_spec(35, &[0., 1.], 1000., "linear", &[0]),
+            ])
+        };
+        let mut p = Publisher::new(0);
+        let mut t = Tree::for_session(0);
+        p.apply(&pool(axis, 600., attrs(px(axis, 20.))), 1.)
+            .unwrap()
+            .install_at(&mut t, at(0));
+        let patch = |len| table(2, 2, &[(4, attrs(len))], &[record(2, 0, 4, &[])]);
+        let show = |t: &mut Tree, ms, n, a| {
+            let s = sample_in(t, axis, at(ms), 600, n, a);
+            present(t, &s, at(ms));
+            s
+        };
+        let first = show(&mut t, 0, 20., 0);
+        p.apply(&patch(vec![axis, 0]), 1.)
+            .unwrap()
+            .install_at(&mut t, at(400));
+        drop(show(&mut t, 400, 20., 102));
+        let half = show(&mut t, 600, 90., 153);
+        drop(sample_in(&mut t, axis, at(800), 600, 160., 204));
+        p.apply(&patch(weight(axis, 3.)), 1.)
+            .unwrap()
+            .install_at(&mut t, at(800));
+        drop(show(&mut t, 800, 90., 204));
+        drop(show(&mut t, 1000, 180., 255));
+        assert!(t.motion_active());
+        drop(show(&mut t, 1600, 450., 255));
+        assert!(!t.motion_active());
+        // Both clocks have idled. Editing only the actual host's offer starts
+        // a new size interval without restarting the completed regular ink.
+        p.apply(
+            &set(
+                1,
+                if axis == 1 { 1 } else { 3 },
+                block(&[px(axis, 800.), px(3 - axis, 8.)]),
+            ),
+            1.,
+        )
+        .unwrap()
+        .install_at(&mut t, at(1800));
+        let s = sample_in(&mut t, axis, at(1800), 800, 450., 255);
+        present(&t, &s, at(1800));
+        drop(s);
+        assert!(t.motion_active());
+        let s = sample_in(&mut t, axis, at(2200), 800, 525., 255);
+        present(&t, &s, at(2200));
+        drop(s);
+        // Withdrawing the fill policy restores its ordinary allocation without changing ink.
+        let b = block(&[
+            weight(axis, 3.),
+            px(3 - axis, 8.),
+            color([255, 0, 0]),
+            vec![40, 1],
+            scalar_spec(35, &[0., 1.], 1000., "linear", &[0]),
+        ]);
+        p.apply(&set(2, 4, b), 1.)
+            .unwrap()
+            .install_at(&mut t, at(2200));
+        let s = sample_in(&mut t, axis, at(2200), 800, 600., 255);
+        present(&t, &s, at(2200));
+        assert!(!t.motion_active());
+        let xy = if axis == 1 { (50., 1.) } else { (1., 50.) };
+        assert_eq!(
+            first.hits.target_at(first.viewport, xy.0, xy.1).unwrap().1,
+            3
+        );
+        assert_eq!(half.hits.target_at(half.viewport, xy.0, xy.1).unwrap().1, 2);
+    }
+}
+
+#[test]
+fn a_fill_mount_has_its_real_first_share_and_a_new_opacity_run_leaves_its_size_clock_alone() {
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    for axis in [1, 2] {
+        let mut p = Publisher::new(0);
+        let mut t = Tree::for_session(0);
+        let attrs = |n, ink: Option<[f64; 2]>| {
+            block(
+                &[
+                    &[
+                        super::super::weighted::weight(axis, n),
+                        px(3 - axis, 8.),
+                        color([255, 0, 0]),
+                        vec![40, 1],
+                        sidebar::policy(if axis == 1 { "width" } else { "height" }, 800., "linear"),
+                    ][..],
+                    &ink.map(|colors| scalar_spec(35, &colors, 400., "linear", &[1]))
+                        .into_iter()
+                        .collect::<Vec<_>>(),
+                ]
+                .concat(),
+            )
+        };
+        let put = |p: &mut Publisher, t: &mut Tree, ms, b| {
+            p.apply(&set(2, 4, b), 1.).unwrap().install_at(t, at(ms))
+        };
+        let up = Some([0., 1.]);
+        let down = Some([1., 0.]);
+        p.apply(&pool(axis, 80., attrs(1., up)), 1.)
+            .unwrap()
+            .install_at(&mut t, at(0));
+        drop(sample(&mut t, axis, at(0), 40., 0));
+        let s = sample(&mut t, axis, at(200), 40., 0);
+        present(&t, &s, at(200));
+        drop(s);
+        put(&mut p, &mut t, 400, attrs(3., up));
+        let s = sample(&mut t, axis, at(400), 40., 128);
+        present(&t, &s, at(400));
+        drop(s);
+        put(&mut p, &mut t, 600, attrs(3., down));
+        drop(sample(&mut t, axis, at(600), 45., 255));
+        let s = sample(&mut t, axis, at(800), 50., 255);
+        present(&t, &s, at(800));
+        drop(s);
+        let s = sample(&mut t, axis, at(1000), 55., 128);
+        present(&t, &s, at(1000));
+        drop(s);
+        put(&mut p, &mut t, 1000, attrs(3., None));
+        drop(sample(&mut t, axis, at(1000), 55., 255));
+        let s = sample(&mut t, axis, at(1200), 60., 255);
+        present(&t, &s, at(1200));
+        assert!(!t.motion_active());
+    }
 }

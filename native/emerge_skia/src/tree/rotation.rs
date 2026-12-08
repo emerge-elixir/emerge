@@ -36,6 +36,7 @@ impl Dependencies {
     // Only the two qualified direct edges can exempt a loop from SOLO.
     const LOOP_LEAF: u8 = 32;
     const FORWARD_LEAF: u8 = 64;
+    const OPACITY_SHARE: u8 = 128;
     pub fn feedback(self, axis: usize) -> bool {
         self.multiple(axis)
             && self.edge & (Self::LOOP_LEAF | Self::FORWARD_LEAF)
@@ -185,6 +186,9 @@ impl Subtree {
                 0
             };
         let kids = self.children;
+        if kids.edge & Dependencies::OPACITY_SHARE != 0 && self.direct > RESET_POOL_LIMIT {
+            return Err("disjoint fill change supports at most eight allocation peers".into());
+        }
         if a.motion_effect.viewport_axis().is_some()
             && (self.mounts != 0
                 || kids.pool & Dependencies::COMPLEX_CELL != 0
@@ -391,7 +395,7 @@ impl Subtree {
             0,
             b.width,
             matches!(
-                a.motion_effect,
+                a.allocation_effect(),
                 MotionEffect::ChangeWidth
                     | MotionEffect::FillEnter
                     | MotionEffect::ShareWidth
@@ -402,7 +406,7 @@ impl Subtree {
             1,
             b.height,
             matches!(
-                a.motion_effect,
+                a.allocation_effect(),
                 MotionEffect::ChangeHeight
                     | MotionEffect::ShareHeight
                     | MotionEffect::ColumnKeyframes(_)
@@ -424,11 +428,11 @@ impl Subtree {
             row_widths: (u8::from(fill_enter) * (Dependencies::REGULAR | Dependencies::SOLO))
                 | solo(0)
                 | (u8::from(a.animation.0 & AnimationDecl::SCALE != 0) * Dependencies::SCALE)
-                | (u8::from(a.motion_effect == MotionEffect::ShareWidth)
+                | (u8::from(a.allocation_effect() == MotionEffect::ShareWidth)
                     * Dependencies::CHANGE_FILL)
                 | (u8::from(matches!(a.motion_effect, MotionEffect::RowKeyframes(_)))
                     * Dependencies::REGULAR)
-                | (u8::from(!fill_enter && a.motion_effect == MotionEffect::ChangeWidth)
+                | (u8::from(!fill_enter && a.allocation_effect() == MotionEffect::ChangeWidth)
                     * Dependencies::CHANGE_PX)
                 | (u8::from(width_peer) * Dependencies::DYNAMIC_PEER)
                 | (u8::from(b.width.weight().is_some()) * Dependencies::FILL),
@@ -439,9 +443,9 @@ impl Subtree {
                 | (u8::from(projects_offer) * Dependencies::PROJECTS)
                 | (u8::from(matches!(a.motion_effect, MotionEffect::ColumnKeyframes(_)))
                     * Dependencies::REGULAR)
-                | (u8::from(a.motion_effect == MotionEffect::ChangeHeight)
+                | (u8::from(a.allocation_effect() == MotionEffect::ChangeHeight)
                     * Dependencies::CHANGE_PX)
-                | (u8::from(a.motion_effect == MotionEffect::ShareHeight)
+                | (u8::from(a.allocation_effect() == MotionEffect::ShareHeight)
                     * Dependencies::CHANGE_HEIGHT)
                 | (u8::from(height_peer) * Dependencies::HEIGHT_PEER),
             fit_after_share,
@@ -461,6 +465,7 @@ impl Subtree {
             width_sensitive_fit,
             width_sensitive_slot: !b.height.independent_fill() && width_sensitive_fit,
             edge: u8::from(late_turn && b.width.weight().is_none() && !fit_after_share)
+                | (u8::from(a.shared_opacity_axis().is_some()) * Dependencies::OPACITY_SHARE)
                 | literal
                 | if leaf && a.motion_effect.keyframe_axis().is_some() {
                     match a.shape_at[2] {

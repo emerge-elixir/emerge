@@ -3,8 +3,10 @@ defmodule EmergeSkia.LiveDisjointTest do
   use Emerge.UI
   alias Emerge.TestSupport.Headless
 
-  for policy <- [:reject, :warn_and_skip], axis <- [:width, :height] do
-    test "#{policy} displays changing ink and a changing #{axis} on the same El" do
+  for policy <- [:reject, :warn_and_skip],
+      axis <- [:width, :height],
+      goal <- [:pixels, :weighted] do
+    test "#{policy} displays changing ink and a #{goal} #{axis} on the same El" do
       {wrap, dim, cross, w, h, stride} =
         case unquote(axis) do
           :width -> {&row/2, &width/1, &height/1, 80, 10, 4}
@@ -26,7 +28,7 @@ defmodule EmergeSkia.LiveDisjointTest do
               Background.color(:red),
               cross.(fill()),
               ink,
-              Animation.change([dim.(px(target))], 600, :linear)
+              Animation.change([dim.(target)], 600, :linear)
             ],
             none()
           ),
@@ -38,7 +40,7 @@ defmodule EmergeSkia.LiveDisjointTest do
       end
 
       {pid, r} =
-        Headless.mount({w, h}, fn -> tree.(20) end, [], unsupported_features: unquote(policy))
+        Headless.mount({w, h}, fn -> tree.(px(20)) end, [], unsupported_features: unquote(policy))
 
       pixel = fn p, i -> binary_part(p, stride * i, 4) end
 
@@ -50,7 +52,12 @@ defmodule EmergeSkia.LiveDisjointTest do
       end
 
       Headless.pixels_matching(fn p -> red.(p, 19) and pixel.(p, 20) == <<0, 0, 255, 255>> end)
-      send(pid, {:scene, fn -> tree.(60) end})
+
+      send(
+        pid,
+        {:scene, fn -> tree.(if unquote(goal) == :weighted, do: fill(3), else: px(60)) end}
+      )
+
       Headless.pixels_matching(fn p -> red.(p, 30) and pixel.(p, 50) == <<0, 0, 255, 255>> end)
       final = fn p -> red.(p, 59) and pixel.(p, 60) == <<0, 0, 255, 255>> end
       shown = Headless.pixels_matching(final)

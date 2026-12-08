@@ -603,7 +603,7 @@ fn decode_funded(
     if let Some((at, effect)) = declared_change {
         if disjoint {
             let axis = usize::from(effect == MotionEffect::ChangeHeight);
-            if live && (!pixel_axes[axis] || a.layout_scale.is_some() || a.scroll.tracked())
+            if live && (a.layout_scale.is_some() || a.scroll.tracked())
                 || !matches!(
                     effect,
                     MotionEffect::ChangeWidth | MotionEffect::ChangeHeight

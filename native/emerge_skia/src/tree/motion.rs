@@ -26,7 +26,7 @@ impl Endpoints {
 }
 pub(super) enum Property {
     Regular(Spec),
-    OpacitySize(Spec, Arc<size::Run>, bool), // regular clock + size receipt
+    OpacitySize(Spec, Arc<size::Run>, f64, bool), // regular clock + size receipt
     Enter(Spec, Arc<declaration::Block>, Option<Arc<size::Run>>),
     Exit(Spec, exit::Pose),
     ChangeSize(Arc<size::Run>),
@@ -62,7 +62,11 @@ impl Sample {
     pub fn apply_selected(self, a: &mut Attrs, raw: &[u8], cached: Option<Spec>, mask: u8) -> bool {
         match self {
             Self::Value(_) if a.motion_effect.content_pass().is_some() => false,
-            Self::Value(v) if cached.is_none() && a.changes_size() => {
+            Self::Value(v)
+                if cached.is_none()
+                    && a.changes_size()
+                    && !matches!(a.motion_effect, MotionEffect::OpacitySize(_)) =>
+            {
                 let axis = if a.motion_effect == MotionEffect::ChangeHeight {
                     &mut a.sizing.height
                 } else {
@@ -690,7 +694,15 @@ impl Tree {
             }
             let (v, done, cycle) = t.value(at);
             if matches!(t.property, Property::OpacitySize(..)) {
-                if t.sample_opacity_size(at, v, done, &mut e.slots[k].change) {
+                let (dirty, pass) = t.sample_opacity_size(at, v, done, &mut e.slots[k].change);
+                if dirty {
+                    if let Some(pass) = pass {
+                        self.layers.enqueue(
+                            pass,
+                            e.layout_parent(k).expect("ordinary size allocation"),
+                            e,
+                        );
+                    }
                     e.touch(k);
                     changed = true;
                 }

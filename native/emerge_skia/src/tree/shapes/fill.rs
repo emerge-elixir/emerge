@@ -72,7 +72,7 @@ impl<'a> Slot<'a> {
 impl<'e> Mounted<'e, Children> {
     pub(super) fn width_slot(&self, cx: &FlowCx<'_>, c: Key) -> Slot<'e> {
         if matches!(
-            self.elements.attrs[c].motion_effect,
+            self.elements.attrs[c].allocation_effect(),
             MotionEffect::ShareWidth | MotionEffect::RowKeyframes(_)
         ) && let Some(v) = self
             .elements
@@ -418,7 +418,7 @@ impl FillShares {
         let basis = (e.topology, inner.to_bits(), scale.to_bits());
         let kids = e.children(k);
         if !kids.iter().any(|&c| {
-            e.attrs[c].motion_effect == effect && e.attrs.motion.allocation(c) != Some(basis)
+            e.attrs[c].allocation_effect() == effect && e.attrs.motion.allocation(c) != Some(basis)
         }) {
             return;
         }
@@ -437,7 +437,7 @@ impl FillShares {
         for i in 0..kids.len() {
             let c = e.children(k)[i];
             let a = &e.attrs[c];
-            if a.motion_effect == effect {
+            if a.allocation_effect() == effect {
                 let dest = shares
                     .offer(Slot::new(e, c, [a.sizing.width, a.sizing.height][axis], 0.))
                     .unwrap();

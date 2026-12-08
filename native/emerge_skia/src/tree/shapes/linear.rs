@@ -359,7 +359,7 @@ impl<const M: usize, const W: bool, const T: u8> LayoutBehaviour for Linear<M, W
         let sampled = |c| {
             if M == Y
                 && matches!(
-                    e.attrs[c].motion_effect,
+                    e.attrs[c].allocation_effect(),
                     MotionEffect::ShareHeight | MotionEffect::ColumnKeyframes(_)
                 )
             {

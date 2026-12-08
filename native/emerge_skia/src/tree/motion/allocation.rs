@@ -524,6 +524,11 @@ impl Motion {
     }
     pub(in crate::tree) fn allocation_charge(&self, k: Key, scale: f32) -> Option<f32> {
         let t = self.tracks.get(&k)?;
+        if matches!(t.source.attrs.motion_effect, MotionEffect::OpacitySize(_)) {
+            return t
+                .opacity_size()
+                .map(|(_, value, _)| scale::pixels(value, scale));
+        }
         let pos = t.current.value()?;
         Some(if let Some((spec, _)) = t.pool_key() {
             let a = t.allocation?;

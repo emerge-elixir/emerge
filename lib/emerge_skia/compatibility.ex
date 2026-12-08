@@ -332,6 +332,11 @@ defmodule EmergeSkia.Compatibility do
   end
 
   defp projected_site({:without_special, _, regular}, _), do: regular
+
+  defp projected_site({:plain_changes, axis, change}, %{attrs: a}) do
+    if a[:animate] && fill_length?(a[axis]), do: nil, else: change
+  end
+
   defp projected_site(site, _), do: site
 
   defp allocation_site(%{type: kind, attrs: a, children: kids} = e, ext, {host, incoming})
@@ -357,6 +362,12 @@ defmodule EmergeSkia.Compatibility do
          (kind == :row or
             ((ext &&& 524_288) != 0 and
                Enum.any?(kids, &(&1.attrs[:animate] || &1.attrs[:animate_change])))) do
+      paired? =
+        fixed? and is_nil(a[:animate]) and (ext &&& 1 <<< 51) != 0 and
+          Enum.count_until(kids, 9) <= 8
+
+      changes = if paired?, do: change, else: {:plain_changes, axis, change}
+
       Enum.reduce_while(kids, :passive, fn %{type: k, attrs: c} = child, mode ->
         literal? = fill_length?(c[axis]) or match?({:px, _}, c[axis])
 
@@ -370,12 +381,20 @@ defmodule EmergeSkia.Compatibility do
           kind == :column and not independent_column_child?(child) ->
             {:halt, nil}
 
+          not paired? and fill_length?(c[axis]) and
+            match?(%{^axis => _} = p when map_size(p) == 1, c[:animate_change]) and
+              paint_peer?(child, ext) ->
+            # Without the fill change, this is still an independent paint peer.
+            {:cont, mode}
+
           (is_nil(c[:animate]) or paint_peer?(child, ext)) and is_nil(c[:animate_change]) and
               (literal? or ((ext &&& 8_388_608) != 0 and independent_bound?(c[axis]))) ->
             {:cont, mode}
 
-          literal? and mode in [:passive, change] and is_nil(c[:animate]) and
-              match?(%{^axis => _} = p when map_size(p) == 1, c[:animate_change]) ->
+          literal? and mode in [:passive, change] and
+            match?(%{^axis => _} = p when map_size(p) == 1, c[:animate_change]) and
+              (is_nil(c[:animate]) or
+                 ((ext &&& 1 <<< 51) != 0 and disjoint_opacity?(c, c.animate_change, ext))) ->
             {:cont, change}
 
           mode in [:passive, :joint, :one_special, :without_special] and (ext &&& gate) != 0 and
@@ -441,8 +460,9 @@ defmodule EmergeSkia.Compatibility do
         :without_special -> {:without_special, axis, regular}
         ^regular -> regular
         _ when not fixed? or moving? -> nil
-        :passive when kind == :row -> :allocation_row
+        :passive when kind == :row -> changes
         :passive -> nil
+        ^change -> changes
         mode -> mode
       end
     end
@@ -905,7 +925,9 @@ defmodule EmergeSkia.Compatibility do
        when (ext &&& 1 <<< 50) != 0 and map_size(fields) == 1 do
     [axis] = Map.keys(fields)
 
-    axis in [:width, :height] and match?({:px, v} when v <= @max_change_width, attrs[axis]) and
+    axis in [:width, :height] and
+      (match?({:px, v} when v <= @max_change_width, attrs[axis]) or
+         ((ext &&& 1 <<< 51) != 0 and fill_length?(attrs[axis]))) and
       no_overrides?(attrs) and
       Enum.all?(
         [

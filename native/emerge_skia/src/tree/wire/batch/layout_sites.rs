@@ -258,7 +258,7 @@ impl Batch {
             }
             return Err("a cross-axis loop needs an ordinary leaf El".into());
         }
-        match owner.motion_effect {
+        match owner.allocation_effect() {
             MotionEffect::ShareWidth | MotionEffect::RowKeyframes(_) => {
                 if !self
                     .site_parent(e, id)

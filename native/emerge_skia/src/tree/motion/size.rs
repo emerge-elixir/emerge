@@ -99,7 +99,7 @@ fn axis(a: &Attrs) -> usize {
     ))
 }
 impl Track {
-    fn axis_run(&self, i: usize) -> Option<(&Arc<Run>, f64)> {
+    pub(super) fn axis_run(&self, i: usize) -> Option<(&Arc<Run>, f64)> {
         match &self.property {
             Property::ChangeGroup(g) => g.get(fields::Field::ALL[i]),
             Property::OpacitySize(..)
@@ -257,6 +257,23 @@ impl Motion {
         scale: f32,
     ) -> f32 {
         let to = f64::from(target) / f64::from(scale);
+        if let Some(i) = source.attrs.shared_opacity_axis() {
+            let t = &self.tracks[&k];
+            if let Some((r, value, _)) = t.opacity_size()
+                && r.to == to
+            {
+                return scale::pixels(value, scale);
+            }
+            let (run, value) = self.run(k, i, to, Self::timing(source)[i].unwrap());
+            let t = self.tracks.get_mut(&k).unwrap();
+            let spec = t.property.spec().expect("validated regular opacity");
+            t.property = Property::OpacitySize(spec, run, value, value == to);
+            if t.slot.is_none() {
+                t.slot = Some(self.active.len());
+                self.active.push(k);
+            }
+            return scale::pixels(value, scale);
+        }
         if let Some(t) = self.tracks.get(&k)
             && t.property.size().is_some_and(|r| r.to == to)
         {

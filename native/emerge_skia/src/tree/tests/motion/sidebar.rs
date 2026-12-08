@@ -1676,7 +1676,11 @@ fn detached_disjoint_policy_validates_both_orders_without_a_change_clock() {
         t.upload(&doc(base.clone())).unwrap();
         let sparse = table(2, 2, &[(4, base.clone())], &[record(2, 0, 4, &[])]);
         t.patch(&sparse).unwrap();
-        assert!(Publisher::new(0).apply(&doc(base), 1.).is_err());
+        assert!(
+            Publisher::new(0)
+                .apply(&upload(&[node(2, 4, base, &[])]), 1.)
+                .is_err()
+        ); // no live allocation at this site
         t.refresh(80., 8., 1.).unwrap();
         let pin = t.seal().unwrap();
         let pixels = pin.rasterize().unwrap();

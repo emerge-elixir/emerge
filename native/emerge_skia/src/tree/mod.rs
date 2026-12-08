@@ -376,6 +376,27 @@ const FILL_TURN: u32 = 4;
 const LOOP_FORWARD: u32 = 5;
 const FILL_TO_PIXEL: u32 = 6;
 impl Attrs {
+    fn shared_opacity_axis(&self) -> Option<usize> {
+        let MotionEffect::OpacitySize(i) = self.motion_effect else {
+            return None;
+        };
+        let i = usize::from(i);
+        [self.sizing.width, self.sizing.height][i]
+            .weight()
+            .map(|_| i)
+    }
+    // Layout qualifies the dimension, not the independent paint clock.
+    fn allocation_effect(&self) -> MotionEffect {
+        match self.motion_effect {
+            MotionEffect::OpacitySize(i) if self.shared_opacity_axis().is_some() => {
+                [MotionEffect::ShareWidth, MotionEffect::ShareHeight][i as usize]
+            }
+            MotionEffect::OpacitySize(i) => {
+                [MotionEffect::ChangeWidth, MotionEffect::ChangeHeight][i as usize]
+            }
+            other => other,
+        }
+    }
     fn loop_axis(&self) -> Option<usize> {
         self.motion_effect
             .keyframe_axis()

@@ -704,7 +704,8 @@ fn animation_extensions_nif() -> u64 {
     // Bit 48: finite and looping pixel-to-fill leaves in the same fixed pair.
     // Bit 49: a slider-imposed rail width takes precedence over regular pixel keys.
     // Bit 50: regular opacity and a change to one literal dimension.
-    (1u64 << 51) - 1
+    // Bit 51: an ordinary fill allocation can supply the disjoint size target.
+    (1u64 << 52) - 1
 }
 #[rustler::nif]
 fn enter_translations_nif() -> bool {
