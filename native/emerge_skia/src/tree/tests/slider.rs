@@ -162,3 +162,88 @@ fn unfunded_slider_histories_refuse_the_whole_draft_before_changing_the_installe
     t.refresh(200., 40., 1.).unwrap();
     assert_eq!(t.layers.frames[t.elements.ids[&3]].width, 90.);
 }
+
+#[test]
+fn imposed_rail_travel_wins_over_the_current_width_sample_after_a_resize() {
+    use std::time::{Duration, Instant};
+    let at = Instant::now();
+    let sample = motion::keyframes(
+        &[
+            block(&[px(1, 10.), number(35, 1.)]),
+            block(&[px(1, 210.), number(35, 0.)]),
+        ],
+        1000.,
+        "linear",
+        &[0],
+    );
+    let rail = |fields: &[Bytes]| {
+        block(&[&[px(2, 8.), color([255, 0, 0]), vec![40, 1]][..], fields].concat())
+    };
+    let host = |w| {
+        block(&[
+            number(80, 0.),
+            number(81, 100.),
+            number(82, 0.),
+            number(83, 1.),
+            px(1, w),
+            px(2, 40.),
+        ])
+    };
+    let doc = |w, extra: &[Bytes]| {
+        upload(&[
+            node(1, 13, host(w), &[2, 3, 4]),
+            node(2, 4, rail(extra), &[]),
+            node(3, 4, block(&[px(2, 8.)]), &[]),
+            node(4, 4, block(&[px(1, 40.), px(2, 40.)]), &[]),
+        ])
+    };
+    let mut t = Tree::for_session(0);
+    let mut p = Publisher::new(0);
+    p.apply(&doc(600., std::slice::from_ref(&sample)), 1.)
+        .unwrap()
+        .install_at(&mut t, at);
+    let mut first = None;
+    for (ms, width, opacity) in [
+        (0, 600., 1.),
+        (500, 600., 0.5),
+        (500, 500., 0.5),
+        (750, 500., 0.25),
+    ] {
+        let now = at + Duration::from_millis(ms);
+        if ms == 500 && width == 500. {
+            p.apply(&set(1, 13, host(width)), 1.)
+                .unwrap()
+                .install_at(&mut t, now);
+        }
+        t.sample_motion(now);
+        t.refresh(600., 40., 1.).unwrap();
+        let scene = t.seal().unwrap();
+        let edge = width as f32 - 20.;
+        let target = |x| {
+            scene
+                .hits
+                .target_at(scene.viewport, x, 20.)
+                .map(|(_, id, u, v)| (id, u, v))
+        };
+        assert_eq!(t.layers.frames[t.elements.ids[&2]].width, edge - 20.);
+        assert_eq!(target(edge - 0.5), Some((2, f64::from(edge) - 20.5, 4.)));
+        assert_ne!(target(edge + 0.5).map(|p| p.0), Some(2));
+        let mut plain = Tree::default();
+        plain.upload(&doc(width, &[number(35, opacity)])).unwrap();
+        plain.refresh(600., 40., 1.).unwrap();
+        assert_eq!(
+            scene.rasterize().unwrap(),
+            plain.seal().unwrap().rasterize().unwrap()
+        );
+        if ms == 0 {
+            first = Some(scene);
+            t.motion_endpoints().observe(at);
+        }
+    }
+    let pin = first.unwrap();
+    assert_eq!(pin.hits.target_at(pin.viewport, 579., 20.).unwrap().1, 2);
+    assert!(
+        p.apply(&set(2, 4, rail(&[px(1, 10.), sample])), 1.)
+            .is_err()
+    );
+}

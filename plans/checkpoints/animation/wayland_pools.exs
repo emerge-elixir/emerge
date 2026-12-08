@@ -28,6 +28,7 @@ defmodule WaylandPools do
              "pixel-goals",
              "withdraw",
              "reoffer",
+             "slider-rail",
              "viewport-row",
              "viewport-column"
            ] do
@@ -44,6 +45,48 @@ defmodule WaylandPools do
       cond do
         mode in ["cross-row", "viewport-row", "viewport-column"] ->
           viewport(r, api, mode)
+
+        mode == "slider-rail" ->
+          tree = fn width ->
+            anim =
+              Animation.animate(
+                [[width(px(10)), Transform.alpha(0.25)], [width(px(210)), Transform.alpha(1)]],
+                1500,
+                :linear
+              )
+
+            rail = el([height(px(10)), Background.color(:red), anim], none())
+
+            slider =
+              Slider.config(
+                track: rail,
+                filled_track: none(),
+                thumb: el([width(px(40)), height(px(10))], none())
+              )
+
+            Input.slider([width(px(width)), height(px(10)), slider], 0)
+          end
+
+          cap = fn ->
+            {"P6\n600 1\n255\n" <> rgb, 0} =
+              System.cmd("grim", ["-g", "0,5 600x1", "-t", "ppm", "-"])
+
+            for x <- [20, 479, 480, 579], do: :binary.decode_unsigned(binary_part(rgb, x * 3, 3))
+          end
+
+          {s, _} = EmergeSkia.upload_tree(r, tree.(600))
+
+          a =
+            await(
+              fn [c, d, e, f] ->
+                c == d and d == e and e == f and c in 0x400000..0xE00000 and rem(c, 65536) == 0
+              end,
+              cap
+            )
+
+          EmergeSkia.patch_tree(r, s, tree.(500))
+          b = await(fn [c, d, e, f] -> c == 0xFF0000 and d == c and e != c and f != c end, cap)
+          IO.inspect({api, a, b}, label: mode)
 
         mode == "reoffer" ->
           scene = fn extent ->

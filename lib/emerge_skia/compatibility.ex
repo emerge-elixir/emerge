@@ -222,6 +222,7 @@ defmodule EmergeSkia.Compatibility do
         if mode != nil and mode != keyed,
           do: raise(ArgumentError, "mixed keyed and unkeyed #{group} siblings")
 
+        host = if group == :slot and n < 2, do: {:slider_rail, 0}, else: host
         {child, ctx} = visit(e, ctx, depth + 1, hidden?, site, host)
 
         acc =
@@ -845,12 +846,13 @@ defmodule EmergeSkia.Compatibility do
           spec = Emerge.Engine.AttrValidation.normalize_animation!(val)
 
           # The parent checked the whole pool, including each regular owner.
-          if cross_loop?(element, spec, extensions, host, incoming) or
-               site in [:keyframe_row, :keyframe_column] or
-               moving_main?(element, extensions, {host, incoming}) or
-               regular?(kind, attrs, spec, scope) or
-               scaled_regular?(element, spec, extensions, host) or
-               extended_regular?(kind, attrs, spec, extensions),
+          if rail_width?(host, element, spec, extensions) and
+               (cross_loop?(element, spec, extensions, host, incoming) or
+                  site in [:keyframe_row, :keyframe_column] or
+                  moving_main?(element, extensions, {host, incoming}) or
+                  regular?(kind, attrs, spec, scope) or
+                  scaled_regular?(element, spec, extensions, host) or
+                  extended_regular?(kind, attrs, spec, extensions)),
              do: {kept, mask},
              else: {Map.delete(kept, :animate), mask ||| @bits.animate}
 
@@ -882,6 +884,21 @@ defmodule EmergeSkia.Compatibility do
       {Map.put(kept, :__attrs_hash, Attrs.attrs_hash(kept)), mask}
     end
   end
+
+  defp rail_width?(
+         :slider_rail,
+         %{type: k, attrs: a},
+         %{keyframes: [%{width: _} = row | _] = rows},
+         ext
+       ) do
+    (ext &&& 1 <<< 49) != 0 and k == :el and Map.keys(row) -- [:width, :alpha] == [] and
+      Enum.all?(rows, &match?({:px, v} when v <= 65_536, &1.width)) and
+      is_nil(a[:animate_enter]) and is_nil(a[:animate_exit]) and no_overrides?(a) and
+      is_nil(a[:layout_rotate]) and is_nil(a[:layout_scale]) and a[:scrollbar_x] != true and
+      a[:scrollbar_y] != true
+  end
+
+  defp rail_width?(_, _, _, _), do: true
 
   defp exit_axes(%{keyframes: [first | _] = rows} = spec, attrs, ext) do
     axes = Enum.filter([:width, :height], &Map.has_key?(first, &1))

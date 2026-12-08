@@ -331,6 +331,8 @@ impl Default for Pose {
 enum DeclaredAxis {
     #[default]
     Content,
+    // Omitted on the El; a regular pixel-width row supplied the effective width.
+    SampledAuto,
     Pixel,
     Bound,
     BoundContent,

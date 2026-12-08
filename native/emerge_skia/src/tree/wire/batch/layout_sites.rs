@@ -79,11 +79,10 @@ impl Batch {
         old - removed + added
     }
     fn check_slider_slots(&self, e: &Elements, id: u64) -> Result<()> {
-        if self
-            .layout_children(e, id)
-            .take(2)
-            .any(|c| self.declaration(e, c).1.sizing.width != Length::Auto)
-        {
+        if self.layout_children(e, id).take(2).any(|c| {
+            let a = self.declaration(e, c).1;
+            a.sizing.width != Length::Auto && a.declared_axes[0] != DeclaredAxis::SampledAuto
+        }) {
             Err("slider owns track widths".into())
         } else {
             Ok(())

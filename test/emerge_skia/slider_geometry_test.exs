@@ -27,6 +27,70 @@ defmodule EmergeSkia.SliderGeometryTest do
     )
   end
 
+  defp sampled_rail(w, policy) do
+    track = el([height(px(6)), Background.color(:red), Event.on_click(:rail) | policy], none())
+    blank = el([height(px(2))], none())
+    thumb = el([width(px(10)), height(px(12))], none())
+
+    Input.slider(
+      [
+        width(px(w)),
+        height(px(32)),
+        Slider.config(track: track, filled_track: blank, thumb: thumb)
+      ],
+      0.0
+    )
+  end
+
+  for policy <- [:reject, :warn_and_skip] do
+    test "#{policy} keeps the slider travel while the rail's width and opacity sample advances" do
+      run =
+        Animation.animate(
+          [[width(px(5)), Transform.alpha(0.25)], [width(px(15)), Transform.alpha(1.0)]],
+          500,
+          :linear
+        )
+
+      {pid, r} =
+        Headless.mount({100, 32}, fn -> sampled_rail(100, [run]) end, [],
+          unsupported_features: unquote(policy)
+        )
+
+      Headless.pixels_matching(fn p ->
+        <<red, 0, 0, a>> = sample(p, 100, 91, 16)
+        red == a and red in 64..220
+      end)
+
+      send(pid, {:scene, fn -> sampled_rail(80, [run]) end})
+
+      Headless.pixels_matching(fn p ->
+        sample(p, 100, 74, 16) == <<255, 0, 0, 255>> and sample(p, 100, 75, 16) == <<0, 0, 0, 0>>
+      end)
+
+      for phase <- [:press, :release], do: Headless.button(r, phase, 74.0, 16.0)
+      assert_receive {:application, {:rail, %{x: 69.0, y: 3.0}}}
+    end
+  end
+
+  test "detached rail still uses the imposed travel, with row zero's opacity" do
+    run =
+      Animation.animate(
+        [[width(px(5)), Transform.alpha(0.5)], [width(px(15)), Transform.alpha(1.0)]],
+        500,
+        :linear
+      )
+
+    opts = [width: 100, height: 32, otp_app: :emerge]
+
+    for render <- [
+          &EmergeSkia.TreeRenderer.render_to_pixels/3,
+          &EmergeSkia.TreeRenderer.render_to_png/3
+        ] do
+      assert render.(sampled_rail(80, [run]), opts, 5000) ==
+               render.(sampled_rail(80, [Transform.alpha(0.5)]), opts, 5000)
+    end
+  end
+
   test "padded custom slots follow min-relative steps and their own click routes" do
     {pid, r} = Headless.mount({100, 32}, fn -> custom(9) end)
     pixels = Headless.pixels()

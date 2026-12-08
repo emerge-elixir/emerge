@@ -41,6 +41,32 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     video([key(:video), Nearby.in_front(overlay)], :feed)
   end
 
+  test "unqualified rail width skips the whole table, but keeps the plain rail and click" do
+    strict = start(config(:reject))
+    permissive = start(config(:warn_and_skip))
+
+    run =
+      Animation.animate(
+        [[width(px(5)), Transform.alpha(0.5)], [width(px(65_537)), Transform.alpha(1.0)]],
+        500,
+        :linear
+      )
+
+    rail = el([height(px(6)), Background.color(:red), run, Event.on_click(:rail)], none())
+    tree = Input.slider([width(fill()), Slider.config(track: rail)], 0.0)
+
+    assert_raise RuntimeError, ~r/slider owns track widths/, fn ->
+      EmergeSkia.upload_tree(strict, tree)
+    end
+
+    assert capture_log(fn ->
+             {_, %{children: [projected | _]}} = EmergeSkia.upload_tree(permissive, tree)
+             refute Map.has_key?(projected.attrs, :animate)
+             assert projected.attrs.background == rail.attrs.background
+             assert projected.attrs.on_click == {self(), :rail}
+           end) =~ "Animation.animate"
+  end
+
   test "a detached font-size table is not a live strike capability" do
     strict = start(config(:reject))
     permissive = start(config(:warn_and_skip))

@@ -823,6 +823,10 @@ fn decode_funded(
                 && (!a.animation.has_exit() || a.bounded_pixel_axes(axes))
                 && (0..2).all(|i| axes & (1 << i) == 0 || pixel_axes[i])
         });
+    let standalone_regular = entrance.is_none()
+        && declared_change.is_none()
+        && still_enter.is_none()
+        && still_font_enter.is_none();
     if let Some((at, spec, reach)) = entrance {
         if let Some(axes) = spec.entrance_axes(&reach) {
             if layout_angle
@@ -1029,6 +1033,23 @@ fn decode_funded(
             .into_iter()
             .map(f64::abs)
             .fold(largest_px[0].max(reach.largest_offset()), f64::max);
+        // Distinguish frame zero from an authored width when this El becomes
+        // a slider rail. Its measured width is still ordinary intrinsic demand;
+        // only Flow has the real track travel to impose on its visible box.
+        if shape == Shape::El
+            && standalone_regular
+            && a.sizing.width == Length::Auto
+            && reach.has(1)
+            && reach.only(&[1, 35])
+            && reach.max_px[0] <= ENTER_OFFSET_LIMIT
+            && !layout_angle
+            && a.layout_scale.is_none()
+            && !a.scroll.port()
+            && !states.any()
+            && !a.animation.has_exit()
+        {
+            a.declared_axes[0] = DeclaredAxis::SampledAuto;
+        }
         if !enter && !(live && a.animation.follows()) {
             spec.apply(raw, 0., &mut a);
             if live && reach.has(78) {
