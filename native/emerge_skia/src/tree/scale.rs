@@ -134,7 +134,10 @@ impl Inputs {
             return Err("length keys need the viewport or a definite ordinary cross offer".into());
         }
         if a.motion_effect.keyframe_axis().is_some_and(|axis| {
-            self.offers & (4 << axis) == 0 && !(a.loop_axis() == Some(axis) && cross(axis))
+            let upward = a.loop_axis() == Some(axis) && self.offers & (64 << axis) != 0;
+            !upward
+                && self.offers & (4 << axis) == 0
+                && !(a.loop_axis() == Some(axis) && cross(axis))
         }) {
             return Err(
                 "regular length pool requires an independently offered linear main axis".into(),
@@ -155,6 +158,9 @@ impl Inputs {
         // A pool on the distributing axis does not confer an independent
         // offer on its participants. Only the unary/cross path passes one on.
         next.offers = match shape {
+            _ if matches!(a.motion_effect, MotionEffect::NaturalParent(_)) => {
+                if shape == Shape::Row { 64 } else { 128 }
+            }
             Shape::Row | Shape::Column => {
                 let main = if shape == Shape::Row { 1 } else { 2 };
                 let cross = if plain { definite & !main } else { 0 };

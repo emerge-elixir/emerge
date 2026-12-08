@@ -161,6 +161,9 @@ defmodule EmergeSkia.Compatibility do
         (ctx.extensions &&& @fill_enter_bit) != 0 and fill_enter_row?(e, ctx.extensions) ->
           :fill_enter_row
 
+        upward = upward_site(e, ctx.extensions, host) ->
+          upward
+
         allocation =
             (ctx.extensions &&& 16) != 0 and
               allocation_site(e, ctx.extensions, {host, incoming}) ->
@@ -515,7 +518,9 @@ defmodule EmergeSkia.Compatibility do
         [left, right] when (ext &&& 1 <<< 53) != 0 ->
           (to_content? or from_content?) and a[:space_evenly] != true and
             zero_insets?(a[:spacing]) and zero_insets?(a[:spacing_xy]) and
-            Enum.all?([left, right], &natural_fill_cell?(&1, axis))
+            (Enum.all?([left, right], &natural_fill_cell?(&1, axis)) or
+               (to_content? and (ext &&& 1 <<< 54) != 0 and
+                  upward_roles(left, right, axis) in [[:fill, :loop], [:fill, :pixel]]))
 
         _ ->
           false
@@ -523,6 +528,53 @@ defmodule EmergeSkia.Compatibility do
   end
 
   defp natural_parent?(_, _, _, _), do: false
+
+  # Derive the offer after projection: withdrawing the parent can leave an
+  # ordinary fixed pair. Its loop retains the rest of its current interval.
+  defp upward_site(%{type: kind, attrs: a, children: [left, right]} = e, ext, host)
+       when (ext &&& 1 <<< 54) != 0 and kind in [:row, :column] do
+    axis = if kind == :row, do: :width, else: :height
+    site = if kind == :row, do: :keyframe_row, else: :keyframe_column
+
+    if upward_roles(left, right, axis) == [:fill, :loop] and
+         ((host == :root and not is_nil(a[:animate]) and
+             natural_parent?(
+               e,
+               Emerge.Engine.AttrValidation.normalize_animation!(a.animate),
+               ext,
+               host
+             )) or
+            (natural_geometry?(a) and is_nil(a[:animate]) and offer_host?(e) and
+               match?({:px, v} when v <= @max_change_width, a[axis]))),
+       do: site
+  end
+
+  defp upward_site(_, _, _), do: nil
+
+  defp upward_roles(left, right, axis),
+    do: Enum.sort([upward_role(left, axis), upward_role(right, axis)])
+
+  defp upward_role(%{attrs: a} = e, axis) do
+    if allocation_leaf?(e) and natural_geometry?(a) and zero_insets?(a[:padding]) and
+         zero_insets?(a[:border_width]) and a[:align_x] in [nil, :left] and
+         a[:align_y] in [nil, :top] do
+      case a[:animate] && Emerge.Engine.AttrValidation.normalize_animation!(a.animate) do
+        nil ->
+          case a[axis] do
+            :fill -> :fill
+            {:px, v} when v <= 65536 -> :pixel
+            _ -> nil
+          end
+
+        %{repeat: :loop, keyframes: [%{^axis => {:px, v}} = first, %{^axis => :fill} = last]}
+        when map_size(first) == 1 and map_size(last) == 1 and v <= @max_change_width ->
+          if is_nil(a[axis]) or fill_length?(a[axis]) or match?({:px, _}, a[axis]), do: :loop
+
+        _ ->
+          nil
+      end
+    end
+  end
 
   defp natural_geometry?(a) do
     no_overrides?(a) and

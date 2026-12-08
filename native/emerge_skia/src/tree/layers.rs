@@ -1407,8 +1407,7 @@ impl Layers {
         }
         let mut m = self.intrinsic_box(e, k, b, c.scale);
         if e.attrs[k].motion_effect == MotionEffect::NaturalParent(0) {
-            let child = (e.children(k).len() == 1).then(|| e.children(k)[0]);
-            m.w = e.attrs.motion.natural_parent(k, child, m.w, c.scale);
+            m.w = shapes::FillShares::natural_extent(e, k, 0, m.w, c.scale);
             m.min_w = m.w;
         }
         // A text label's authored natural demand never consumes its own width
@@ -1697,15 +1696,18 @@ impl Layers {
         }
         let mut next = known.unwrap_or_else(|| self.box_fit(e, k, width, Basis::Offered));
         if e.attrs[k].motion_effect == MotionEffect::NaturalParent(1) {
-            let child = (e.children(k).len() == 1).then(|| e.children(k)[0]);
-            let h =
-                e.attrs
-                    .motion
-                    .natural_parent(k, child, next.local.h, self.context[k].inputs.scale);
+            let h = shapes::FillShares::natural_extent(
+                e,
+                k,
+                1,
+                next.local.h,
+                self.context[k].inputs.scale,
+            );
             next.local.h = h;
             next.local.min_h = h;
             next.size = next.local;
         }
+        let n = &e.slots[k];
         // Unlike a label width, paragraph height is known only after wrapping
         // at the actual width. Neither the paragraph nor the empty child reads
         // this parent's height. Use its ordinary fit, before charging the Column.

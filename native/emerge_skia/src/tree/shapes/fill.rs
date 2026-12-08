@@ -12,6 +12,7 @@ thread_local! {static ENDPOINT_GROUPS:std::cell::Cell<usize>=const{std::cell::Ce
 #[derive(Clone, Copy)]
 pub(super) struct Slot<'a> {
     length: Length,
+    shown: Option<f32>,
     content: f32,
     minimum: f32, // additional outer constraint supplied by the group, in device pixels
     scale: f32,
@@ -21,6 +22,7 @@ impl<'a> Slot<'a> {
     pub(super) fn new(e: &'a Elements, k: Key, length: Length, content: f32) -> Self {
         Self {
             length,
+            shown: None,
             content,
             minimum: 0.,
             scale: e.layout_scale(k),
@@ -80,7 +82,18 @@ impl<'e> Mounted<'e, Children> {
             .motion
             .allocation_charge(c, self.elements.layout_scale(c))
         {
-            return Slot::new(self.elements, c, Length::Px(0.), v);
+            let debit = if self.elements.attrs[c].loop_axis() == Some(0) {
+                self.elements
+                    .attrs
+                    .motion
+                    .reserved(c, v, self.elements.layout_scale(c))
+            } else {
+                v
+            };
+            return Slot {
+                shown: Some(v),
+                ..Slot::new(self.elements, c, Length::Px(0.), debit)
+            };
         }
         Slot::new(
             self.elements,
@@ -118,7 +131,8 @@ impl FlowCx<'_> {
                 .unwrap_or(s.content);
             self.assign_width(
                 c,
-                blend_charge(blend, s.content, width),
+                s.shown
+                    .unwrap_or_else(|| blend_charge(blend, s.content, width)),
                 i == 0 && break_before,
             );
         }
@@ -180,6 +194,45 @@ impl FillShares {
     }
     // Resolve endpoint charges together, not against the other children's
     // current samples. Only direct participants of this Row or Column share the pool.
+    pub(in crate::tree) fn natural_extent(
+        e: &mut Elements,
+        k: Key,
+        axis: usize,
+        natural: f32,
+        scale: f32,
+    ) -> f32 {
+        let kids = e.children(k);
+        if e.slots[k].stats.children.upward(axis) {
+            let [a, b] = *kids else {
+                unreachable!("qualified upward pair")
+            };
+            let child = if e.attrs[a].loop_axis() == Some(axis) {
+                a
+            } else {
+                b
+            };
+            let unit = Slot {
+                shown: None,
+                length: Length::Fill,
+                content: 0.,
+                minimum: 0.,
+                scale,
+                raw: &[],
+            };
+            return e.attrs.motion.forecast_pair(
+                [k, child],
+                (e.topology, 0, scale.to_bits()),
+                motion::allocation::Site::Natural,
+                |offer| {
+                    Self::group(offer, 0., &[a, b], |_| unit)
+                        .and_then(|s| s.offer(unit))
+                        .unwrap_or(0.)
+                },
+            );
+        }
+        let child = (kids.len() == 1).then(|| kids[0]);
+        e.attrs.motion.natural_parent(k, child, natural, scale)
+    }
     pub(in crate::tree) fn prepare_regular(
         e: &mut Elements,
         k: Key,
@@ -190,6 +243,9 @@ impl FillShares {
         let scale = e.layout_scale(k);
         let basis = (e.topology, inner.to_bits(), scale.to_bits());
         let kids = e.children(k);
+        if matches!(e.attrs[k].motion_effect, MotionEffect::NaturalParent(_)) {
+            return;
+        } // prepared bottom-up with the parent's natural extent
         let Some(&owner) = kids
             .iter()
             .find(|&&c| e.attrs[c].motion_effect.keyframe_axis() == Some(axis))
@@ -205,16 +261,11 @@ impl FillShares {
             } else {
                 [first, second]
             };
-            let starts = keys.map(|c| {
-                let [Length::Px(v), Length::Fill] = e.attrs.motion.pool_lengths(c) else {
-                    unreachable!("validated pixel-to-fill keys")
-                };
-                scale::pixels(v, e.layout_scale(c))
-            });
             let gap = scale::pixels(e.attrs[k].main_spacing(axis).charge(), scale);
             // The partner either supplies a frozen charge or has released to
             // plain fill. In the latter case use the ordinary two-slot split.
             let unit = Slot {
+                shown: None,
                 length: Length::Fill,
                 content: 0.,
                 minimum: 0.,
@@ -232,7 +283,12 @@ impl FillShares {
                     |v| Self::remaining(inner, v, gap),
                 )
             };
-            e.attrs.motion.forecast_pair(keys, basis, starts, gap, goal);
+            e.attrs.motion.forecast_pair(
+                keys,
+                basis,
+                motion::allocation::Site::Siblings(gap),
+                goal,
+            );
             return;
         }
         let peer = if e.slots[k].stats.children.literal_pair(axis) {

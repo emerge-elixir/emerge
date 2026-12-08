@@ -1,6 +1,8 @@
 //! Sparse regular length allocations. Cache device endpoints until the offer,
 //! declaration or participating cycle changes. No passive slot owns a clock.
 use super::*;
+mod forecast;
+pub(in crate::tree) use forecast::Site;
 
 pub(in crate::tree) type Basis = (u64, u32, u32);
 #[derive(Clone, Copy, PartialEq)]
@@ -11,6 +13,8 @@ enum Peers {
     LiteralLoop { cycle: u64, gap: u32 },
     Feedback { cycle: u64, gap: u32 }, // finite owner, borrowing a symbolic loop
     LoopForecast { cycle: u64, native: bool },
+    Upward { cycle: u64, debits: [f32; 2] }, // a partial parent fill can reserve more than it shows
+    ReleasedUpward { cycle: u64, debits: [f32; 2] },
     ReleasedLoop(u64), // keep the anchor only to the end of this interval
 }
 #[derive(Clone, Copy)]
@@ -83,7 +87,10 @@ impl Track {
 
     fn forecast_cycle(&self) -> Option<u64> {
         match self.allocation?.peers {
-            Peers::LoopForecast { cycle, .. } | Peers::ReleasedLoop(cycle) => Some(cycle),
+            Peers::LoopForecast { cycle, .. }
+            | Peers::Upward { cycle, .. }
+            | Peers::ReleasedUpward { cycle, .. }
+            | Peers::ReleasedLoop(cycle) => Some(cycle),
             _ => None,
         }
     }
@@ -91,11 +98,18 @@ impl Track {
     // moving either box. A second layout pass within that pulse must not.
     pub(super) fn begin_forecast(&mut self, at: Instant) -> bool {
         match self.allocation.map(|a| a.peers) {
-            Some(Peers::LoopForecast { .. }) => {
+            Some(Peers::Upward { cycle, .. })
+                if self.peer_clock.as_ref().is_some_and(|p| p.get().is_some())
+                    && self.property.spec().unwrap().loop_cycle(self.elapsed(at))
+                        == Some(cycle) =>
+            {
+                false
+            }
+            Some(Peers::LoopForecast { .. } | Peers::Upward { .. }) => {
                 self.allocation.as_mut().unwrap().dirty = true;
                 true
             }
-            Some(Peers::ReleasedLoop(cycle))
+            Some(Peers::ReleasedLoop(cycle) | Peers::ReleasedUpward { cycle, .. })
                 if self.property.spec().unwrap().loop_cycle(self.elapsed(at)) != Some(cycle) =>
             {
                 self.allocation = None;
@@ -307,91 +321,6 @@ impl Motion {
         t.cache_interval(basis, [from, ends[1]], anchor, 0., peers);
         t.peer_clock = Some(run.clone());
     }
-    // Keys are [finite, looping], regardless of child order. The allocating
-    // site supplies the fill goal beside a fixed charge (Some) or fill (None).
-    pub(in crate::tree) fn forecast_pair(
-        &mut self,
-        keys: [Key; 2],
-        basis: Basis,
-        starts: [f32; 2],
-        gap: f32,
-        goal: impl Fn(Option<f32>) -> f32,
-    ) {
-        let [Some(a), Some(b)] = self.tracks.get_disjoint_mut([&keys[0], &keys[1]]) else {
-            unreachable!("validated finite/loop pair")
-        };
-        let now = self.sampled_at.unwrap_or(a.start.max(b.start));
-        let [x, y] = [&*a, &*b].map(|t| t.current.value().unwrap());
-        let [sa, sb] = [&*a, &*b].map(|t| t.property.spec().unwrap());
-        let cycle = sb.loop_cycle(b.elapsed(now)).unwrap();
-        let peers = Peers::Feedback {
-            cycle,
-            gap: gap.to_bits(),
-        };
-        let loop_run = b.end.as_ref().unwrap();
-        let same = a
-            .allocation
-            .is_some_and(|p| p.peers == peers && p.basis.1 == basis.1 && p.basis.2 == basis.2)
-            && a.peer_clock
-                .as_ref()
-                .is_some_and(|p| Arc::ptr_eq(p, loop_run));
-        let released = a.end.as_ref().is_some_and(|p| p.get().is_some());
-        let loop_stamp = Peers::LoopForecast {
-            cycle,
-            native: released,
-        };
-        if same
-            && b.allocation
-                .is_some_and(|p| !p.dirty && p.peers == loop_stamp && p.basis == basis)
-        {
-            return;
-        }
-        let scale = f32::from_bits(basis.2);
-        // Both goals read the old intervals. Feeding A's newly solved charge
-        // to B here makes the result depend on sibling order.
-        let old_a = a.allocation.map(|p| (p.at_scale(scale), p.anchor));
-        let predicted_a = old_a.map_or(starts[0], |(ends, anchor)| {
-            sa.pool_sample_since(x, ends, anchor)
-        });
-        let old_b = b
-            .allocation
-            .filter(|_| b.forecast_cycle().is_none_or(|old| old == cycle));
-        let b_goal = if released
-            && same
-            && let Some(p) = old_b.filter(|p| p.peers == loop_stamp)
-        {
-            p.ends[1]
-        } else {
-            goal((!released).then_some(predicted_a))
-        };
-        let previous = old_b.map(|p| (p.at_scale(scale), p.anchor));
-        let predicted_b = previous.map(|(ends, anchor)| sb.pool_sample_since(y, ends, anchor));
-        let (b_ends, b_anchor) = match previous {
-            Some((ends, anchor)) if ends[1] == b_goal => (ends, anchor),
-            _ => (
-                [predicted_b.unwrap_or(starts[1]), b_goal],
-                if previous.is_some() { y } else { 0. },
-            ),
-        };
-        let (a_from, a_anchor) = if same {
-            let (ends, anchor) = old_a.unwrap();
-            (ends[0], anchor)
-        } else if old_a.is_some() {
-            (predicted_a, x)
-        } else {
-            (starts[0], 0.)
-        };
-        // Before release a new cycle has only its literal source to project.
-        // At release the other slot must instead take the actual residual.
-        let b_charge = if a.terminal {
-            sb.pool_sample_since(y, b_ends, b_anchor)
-        } else {
-            predicted_b.unwrap_or(starts[1])
-        };
-        a.cache_interval(basis, [a_from, goal(Some(b_charge))], a_anchor, 0., peers);
-        a.peer_clock = Some(loop_run.clone());
-        b.cache_interval(basis, b_ends, b_anchor, 0., loop_stamp);
-    }
     pub(in crate::tree) fn once_pair(&self, k: Key) -> bool {
         self.tracks
             .get(&k)
@@ -467,17 +396,28 @@ impl Motion {
             // on later publications even if they don't change either endpoint.
             let prev = old.at_scale(f32::from_bits(basis.2));
             let pos = t.current.value().unwrap();
-            let (ends, anchor) = if prev[1] == ends[1] {
+            let debit = old.debits(f32::from_bits(basis.2));
+            // A new ordinary split can match the visible goal without matching its debit.
+            let unchanged = prev[1] == ends[1] && debit[1] == ends[1];
+            let (ends, anchor) = if unchanged {
                 (prev, old.anchor)
             } else {
                 ([s.pool_sample_since(pos, prev, old.anchor), ends[1]], pos)
             };
-            (
-                ends,
-                anchor,
-                t.forecast_cycle()
+            let peers = match old.peers {
+                Peers::Upward { cycle, .. } | Peers::ReleasedUpward { cycle, .. } => {
+                    let debits = if unchanged {
+                        debit
+                    } else {
+                        [s.pool_sample_since(pos, debit, old.anchor), ends[1]]
+                    };
+                    Peers::ReleasedUpward { cycle, debits }
+                }
+                _ => t
+                    .forecast_cycle()
                     .map_or(Peers::Continuing, Peers::ReleasedLoop),
-            )
+            };
+            (ends, anchor, peers)
         } else {
             (
                 ends,

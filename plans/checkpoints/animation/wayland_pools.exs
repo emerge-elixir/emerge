@@ -33,6 +33,7 @@ defmodule WaylandPools do
              "opacity-share",
              "natural-loop",
              "distribution",
+             "upward-loop",
              "viewport-row",
              "viewport-column"
            ] do
@@ -50,7 +51,7 @@ defmodule WaylandPools do
         mode in ["cross-row", "viewport-row", "viewport-column"] ->
           viewport(r, api, mode)
 
-        mode == "distribution" ->
+        mode in ["distribution", "upward-loop"] ->
           cell = fn color ->
             el(
               [width(fill()), height(px(10)), Background.color(color)],
@@ -58,18 +59,40 @@ defmodule WaylandPools do
             )
           end
 
-          EmergeSkia.upload_tree(
-            r,
-            row(
-              [
-                width(px(10)),
-                height(px(10)),
-                Background.color(:green),
-                Animation.animate([[width(content())], [width(px(600))]], 1600, :linear)
-              ],
-              [cell.(:red), cell.(:blue)]
-            )
-          )
+          tree =
+            if mode == "distribution" do
+              row(
+                [
+                  width(px(10)),
+                  height(px(10)),
+                  Background.color(:green),
+                  Animation.animate([[width(content())], [width(px(600))]], 1600, :linear)
+                ],
+                [cell.(:red), cell.(:blue)]
+              )
+            else
+              row(
+                [
+                  width(px(10)),
+                  height(px(10)),
+                  Background.color(:green),
+                  Animation.animate([[width(px(200))], [width(content())]], 1600, :linear)
+                ],
+                [
+                  el(
+                    [
+                      height(px(10)),
+                      Background.color(:red),
+                      Animation.animate([[width(px(40))], [width(fill())]], 3200, :linear, :loop)
+                    ],
+                    none()
+                  ),
+                  el([width(fill()), height(px(10)), Background.color(:blue)], none())
+                ]
+              )
+            end
+
+          EmergeSkia.upload_tree(r, tree)
 
           capture = fn ->
             {"P6\n600 1\n255\n" <> rgb, 0} =
@@ -81,10 +104,18 @@ defmodule WaylandPools do
              Enum.count(pixels, &(&1 in [0x8000, 0xFF00]))}
           end
 
-          initial = await(fn {a, b, g} -> a in 20..24 and b in 20..24 and g < 45 end, capture)
-          mid = await(fn {a, b, g} -> a in 80..105 and abs(a - b) < 2 and g > 120 end, capture)
-          last = await(&(&1 == {300, 300, 0}), capture)
-          IO.inspect({api, initial, mid, last}, label: mode)
+          if mode == "upward-loop" do
+            start = await(fn {a, b, _} -> a in 39..43 and b > 142 end, capture)
+            mid = await(fn {a, b, g} -> a >= 45 and b > 15 and g > 20 end, capture)
+            release = await(fn {a, b, g} -> a in 30..45 and b == 0 and g == 0 end, capture)
+            later = await(fn {a, b, g} -> a < 24 and b == 0 and g == 0 end, capture)
+            IO.inspect({api, start, mid, release, later}, label: mode)
+          else
+            initial = await(fn {a, b, g} -> a in 20..24 and b in 20..24 and g < 45 end, capture)
+            mid = await(fn {a, b, g} -> a in 80..105 and abs(a - b) < 2 and g > 120 end, capture)
+            last = await(&(&1 == {300, 300, 0}), capture)
+            IO.inspect({api, initial, mid, last}, label: mode)
+          end
 
         mode == "natural-loop" ->
           tree =

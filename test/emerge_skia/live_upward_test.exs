@@ -1,0 +1,64 @@
+defmodule EmergeSkia.LiveUpwardTest do
+  use ExUnit.Case, async: false
+  use Emerge.UI
+  alias Emerge.TestSupport.Headless
+  alias EmergeSkia.TreeRenderer
+
+  for policy <- [:reject, :warn_and_skip], axis <- [:width, :height] do
+    test "#{policy} releases the parent #{axis} to a looping fill, not to the last viewport offer" do
+      {host, dim, cross, w, h, stride} =
+        if unquote(axis) == :width,
+          do: {&row/2, &width/1, &height/1, 240, 10, 4},
+          else: {&column/2, &height/1, &width/1, 10, 240, 40}
+
+      policy = fn a, b, d, repeat ->
+        Animation.animate([[dim.(a)], [dim.(b)]], d, :linear, repeat)
+      end
+
+      scene = fn x, run, child ->
+        host.([dim.(px(x)), cross.(px(10)), Background.color(:green) | run], [
+          el([cross.(px(10)), Background.color(:red), Event.on_click(:loop) | child], none()),
+          el([dim.(fill()), cross.(px(10)), Background.color(:blue)], none())
+        ])
+      end
+
+      tree =
+        scene.(10, [policy.(px(200), content(), 700, :once)], [
+          policy.(px(40), fill(), 1400, :loop)
+        ])
+
+      ordinary = scene.(200, [], [dim.(px(40))])
+      opts = [otp_app: :emerge, width: w, height: h]
+
+      assert TreeRenderer.render_to_pixels(tree, opts, 5000) ==
+               TreeRenderer.render_to_pixels(ordinary, opts, 5000)
+
+      assert TreeRenderer.render_to_png(tree, opts, 5000) ==
+               TreeRenderer.render_to_png(ordinary, opts, 5000)
+
+      {pid, r} = Headless.mount({w, h}, fn -> tree end, [], unsupported_features: unquote(policy))
+      pixel = fn p, i -> binary_part(p, stride * i, 4) end
+      red = <<255, 0, 0, 255>>
+      blue = <<0, 0, 255, 255>>
+      empty = <<0, 0, 0, 0>>
+      Headless.pixels_matching(fn p -> pixel.(p, 39) == red and pixel.(p, 180) == blue end)
+
+      Headless.pixels_matching(fn p ->
+        pixel.(p, 44) == red and pixel.(p, 63) == blue and
+          match?(<<0, g, 0, 255>> when g > 0, pixel.(p, 99)) and pixel.(p, 160) == empty
+      end)
+
+      Headless.pixels_matching(fn p -> pixel.(p, 8) == red and pixel.(p, 23) == empty end)
+      Headless.pixels_matching(fn p -> pixel.(p, 38) == red and pixel.(p, 43) == empty end)
+      for ph <- [:press, :release], do: Headless.button(r, ph, 2.0, 2.0)
+      assert_receive {:loop, %{x: 2.0, y: 2.0}}
+
+      # Remove only the parent's policy. The omitted-base loop still has a
+      # definite allocation. After a later child withdrawal both stop.
+      send(pid, {:scene, fn -> scene.(200, [], [policy.(px(40), fill(), 1400, :loop)]) end})
+      Headless.pixels_matching(fn p -> pixel.(p, 70) == red and pixel.(p, 170) == blue end, 2500)
+      send(pid, {:scene, fn -> scene.(200, [], [dim.(px(12))]) end})
+      Headless.pixels_matching(fn p -> pixel.(p, 11) == red and pixel.(p, 12) == blue end)
+    end
+  end
+end

@@ -377,6 +377,11 @@ impl<const M: usize, const W: bool, const T: u8> LayoutBehaviour for Linear<M, W
         };
         let slot = |c, cx: &PlaceCx<'_>| {
             if let Some(px) = sampled(c) {
+                let px = if e.attrs[c].loop_axis() == Some(1) {
+                    e.attrs.motion.reserved(c, px, e.layout_scale(c))
+                } else {
+                    px
+                };
                 return fill::Slot::new(e, c, Length::Px(0.), px);
             }
             let fit = cx.child(c);
@@ -421,11 +426,12 @@ impl<const M: usize, const W: bool, const T: u8> LayoutBehaviour for Linear<M, W
                 let fit = cx.child(c);
                 let height = e.attrs[c].sizing.height;
                 let (h, edge) = if M == Y {
-                    let allotted = sampled(c)
-                        .or_else(|| split.and_then(|s| s.offer(slot(c, cx))))
-                        .or_else(|| height.weight().map(|_| cx.local_height(c)));
-                    let allotted =
-                        allotted.map(|v| fill::blend_charge(blend, cx.local_height(c), v));
+                    let allotted = sampled(c).or_else(|| {
+                        split
+                            .and_then(|s| s.offer(slot(c, cx)))
+                            .or_else(|| height.weight().map(|_| cx.local_height(c)))
+                            .map(|v| fill::blend_charge(blend, cx.local_height(c), v))
+                    });
                     let edge = allotted.map_or(Constraint::Natural, Constraint::Assigned);
                     (allotted.unwrap_or(fit.h), edge)
                 } else if let Some(h) = cx.intrinsic_turn_height(c) {

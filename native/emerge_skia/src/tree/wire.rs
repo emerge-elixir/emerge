@@ -655,6 +655,11 @@ fn decode_funded(
         largest_px[0] = largest_px[0].max(CHANGE_WIDTH_LIMIT);
     }
     if let Some(axis) = a.motion_effect.keyframe_axis() {
+        let omitted =
+            a.loop_axis() == Some(axis) && [a.sizing.width, a.sizing.height][axis] == Length::Auto;
+        if omitted {
+            a.declared_axes[axis] = DeclaredAxis::SampledAuto;
+        }
         if entrance.is_some()
             || a.animation.has_exit()
             || states.any()
@@ -663,6 +668,7 @@ fn decode_funded(
             || a.scroll.port()
             || !(pixel_axes[axis]
                 || literal_fill[axis]
+                || omitted
                 || a.motion_effect.natural_key() && a.declared_axes[axis] == DeclaredAxis::Content)
         {
             return Err("regular fill keys require a plain main-axis participant".into());

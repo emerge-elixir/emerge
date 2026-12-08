@@ -2981,6 +2981,8 @@ fn pinned_finite_pairs_sample_in_flow_without_warm_heap_traffic() {
             super::motion::viewport::natural::doc(2, 400.),
             super::motion::viewport::distribution::doc(1, false, "ease_in_out"),
             super::motion::viewport::distribution::doc(2, true, "ease_out"),
+            super::motion::viewport::upward::doc(1, [2, 3], 1000., 400., ["ease_out", "ease_in"]),
+            super::motion::viewport::upward::doc(2, [3, 2], 1000., 400., ["ease_out", "ease_in"]),
             super::motion::feedback::heap_wire(),
             super::motion::pixel_goal::heap_wire(),
         ] {

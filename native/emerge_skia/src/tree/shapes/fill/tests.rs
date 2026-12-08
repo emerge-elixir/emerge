@@ -3,6 +3,7 @@ use std::cell::Cell;
 
 fn slot((weight, b): (f64, Option<Bounds<f32>>)) -> Slot<'static> {
     Slot {
+        shown: None,
         length: b.map_or(Length::Weighted(weight), |b| Length::BoundedFill {
             bounds: b.map(f64::from),
             weight,

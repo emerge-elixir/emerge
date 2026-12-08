@@ -350,7 +350,7 @@ impl Layers {
         e.slots[k].shape.packs_width(w)
             || (e.slots[k].shape == Shape::WrappedColumn
                 && w.reads_fill_content()
-                && e.slots[k].stats.children.width_sensitive_slot)
+                && e.slots[k].stats.children.width_sensitive_slot())
     }
     pub(super) fn single_inner(&self, e: &Elements, k: Key, w: f32) -> f32 {
         let b = e.attrs[k].sizing;

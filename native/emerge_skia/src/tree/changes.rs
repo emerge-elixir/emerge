@@ -295,7 +295,7 @@ impl Layers {
                 old.reflows_height != new_layout.reflows_height
                     || old.fit_after_share != new_layout.fit_after_share
                     || old.width_sensitive_fit != new_layout.width_sensitive_fit
-                    || old.width_sensitive_slot != new_layout.width_sensitive_slot
+                    || old.width_sensitive_slot() != new_layout.width_sensitive_slot()
             }) && let Some(p) = e.layout_parent(k)
                 && e.slots[p].stats.own.constrained_measure()
             {
@@ -522,7 +522,8 @@ impl Layers {
         let shape = e.slots[k].shape;
         // A replacement loop can start at the old width/height. Observe its
         // run identity at this opportunity even when no new measure propagates.
-        if matches!(next.motion_effect, MotionEffect::LiteralLoop(_))
+        if (matches!(next.motion_effect, MotionEffect::LiteralLoop(_))
+            || next.loop_axis().is_some())
             && !std::ptr::eq(old_raw, e.raw(k))
             && let Some(p) = e.layout_parent(k)
             && let MotionEffect::NaturalParent(_) = e.attrs[p].motion_effect

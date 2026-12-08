@@ -41,6 +41,65 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     video([key(:video), Nearby.in_front(overlay)], :feed)
   end
 
+  test "an upward forecast never borrows a third or Nearby edge; keep the legal fixed pair after projection" do
+    run = Animation.animate([[width(px(40))], [width(fill())]], 600, :linear, :loop)
+    child = el([height(px(10)), run, Event.on_click(:owner)], none())
+    fill = el([width(fill()), height(px(10))], none())
+
+    make = fn attrs, kids ->
+      row(
+        [
+          width(px(60)),
+          height(px(10)),
+          Animation.animate([[width(px(200))], [width(content())]], 300, :linear) | attrs
+        ],
+        kids
+      )
+    end
+
+    extra =
+      el(
+        [
+          width(px(5)),
+          height(px(10)),
+          Animation.animate([[Transform.alpha(1.0)], [Transform.alpha(0.5)]], 300, :linear)
+        ],
+        none()
+      )
+
+    for {attrs, kids} <- [
+          {[], [child, fill, extra]},
+          {[Nearby.in_front(extra)], [fill, child]},
+          {[], [child, child]}
+        ] do
+      tree = make.(attrs, kids)
+      strict = start(config(:reject))
+
+      assert_raise RuntimeError, ~r/renderer_upload failed:/, fn ->
+        EmergeSkia.upload_tree(strict, tree)
+      end
+
+      skip = start(config(:warn_and_skip))
+      {_, assigned} = EmergeSkia.upload_tree(skip, tree)
+      refute assigned.attrs[:animate]
+      assert assigned.attrs.width == {:px, 60}
+      assert Enum.any?(assigned.children, &(&1.attrs[:on_click] == {self(), :owner}))
+
+      case assigned do
+        %{children: [first, _, last]} ->
+          refute first.attrs[:animate]
+          assert last.attrs[:animate]
+
+        %{nearby: [_]} ->
+          assert List.last(assigned.children).attrs[:animate]
+          assert elem(hd(assigned.nearby), 1).attrs[:animate]
+
+        _ ->
+          assert Enum.all?(assigned.children, &is_nil(&1.attrs[:animate]))
+      end
+    end
+  end
+
   test "a symbolic inner size skips the whole parent distribution policy, not the cell or its listener" do
     cell = fn inner ->
       el(

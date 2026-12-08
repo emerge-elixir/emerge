@@ -787,6 +787,15 @@ impl Tree {
                 }
                 e.touch(k);
                 self.layers.enqueue(pass, owner, e);
+                if owner != k
+                    && matches!(e.attrs[owner].motion_effect, MotionEffect::NaturalParent(_))
+                {
+                    self.layers.enqueue(
+                        e.attrs[owner].motion_effect.content_pass().unwrap(),
+                        owner,
+                        e,
+                    );
+                }
                 if let MotionEffect::NaturalParent(axis) = e.attrs[k].motion_effect
                     && e.children(k).len() == 2
                 {
