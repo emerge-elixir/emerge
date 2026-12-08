@@ -206,15 +206,9 @@ impl FillShares {
         scale: f32,
     ) -> f32 {
         let kids = e.children(k);
-        if e.slots[k].stats.children.upward(axis) {
-            let [a, b] = *kids else {
-                unreachable!("qualified upward pair")
-            };
-            let child = if e.attrs[a].loop_axis() == Some(axis) {
-                a
-            } else {
-                b
-            };
+        if let Some(&child) = kids.iter().find(|&&c| e.attrs[c].loop_axis() == Some(axis)) {
+            let n = kids.len();
+            let slots = [kids[0], *kids.last().unwrap()];
             let unit = Slot {
                 shown: None,
                 length: Length::Fill,
@@ -225,16 +219,18 @@ impl FillShares {
             };
             return e.attrs.motion.forecast_pair(
                 [k, child],
-                (e.topology, 0, scale.to_bits()),
+                (e.attrs.motion.sizing_revision, 0, scale.to_bits()),
                 motion::allocation::Site::Natural,
                 |offer| {
-                    Self::group(offer, 0., &[a, b], |_| unit)
+                    Self::group(offer, 0., &slots[..n], |_| unit)
                         .and_then(|s| s.offer(unit))
                         .unwrap_or(0.)
                 },
             );
         }
-        let child = (kids.len() == 1).then(|| kids[0]);
+        let child = (kids.len() == 1
+            && matches!(e.attrs[kids[0]].motion_effect, MotionEffect::LiteralLoop(_)))
+        .then(|| kids[0]);
         e.attrs.motion.natural_parent(k, child, natural, scale)
     }
     pub(in crate::tree) fn prepare_regular(

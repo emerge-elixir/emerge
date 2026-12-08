@@ -12,7 +12,7 @@ defmodule SharedPresentation do
     }
   end
 
-  defp tree(n, looping?) do
+  defp tree(n, looping?, kind) do
     owner = fn first, ms, repeat ->
       Animation.animate([[width(px(first))], [width(fill())]], ms, :linear, repeat)
     end
@@ -20,32 +20,49 @@ defmodule SharedPresentation do
     loop = if looping?, do: [owner.(200, 2000, :loop)], else: []
 
     row =
-      row([width(fill()), height(px(4))], [
-        cell([width(px(4)), owner.(40, 1000, :once)]),
-        if(looping?, do: cell([width(px(4)) | loop]), else: cell([width(px(4))], :red))
-      ])
+      if kind == :upward do
+        parent =
+          if looping?,
+            do: [Animation.animate([[width(px(600))], [width(content())]], 1000, :linear)],
+            else: []
+
+        leaf =
+          if looping?,
+            do: cell([width(px(4)), owner.(40, 2000, :loop)]),
+            else: cell([width(px(4))], :red)
+
+        row([width(fill()), height(px(4)) | parent], [leaf])
+      else
+        row([width(fill()), height(px(4))], [
+          cell([width(px(4)), owner.(40, 1000, :once)]),
+          if(looping?, do: cell([width(px(4)) | loop]), else: cell([width(px(4))], :red))
+        ])
+      end
 
     passive = cell([width(px(4))])
 
     column([width(fill()), height(fill())], [
       row,
-      column([width(fill()), height(content())], List.duplicate(passive, n - 5))
+      column(
+        [width(fill()), height(content())],
+        List.duplicate(passive, n - if(kind == :coupled, do: 5, else: 4))
+      )
     ])
   end
 
-  defp frame(:headless, w) do
+  defp frame(:headless, w, x) do
     receive do
       {:emerge_skia_frame, %VideoInterop.Frame{storage: %VideoInterop.Binary{data: data}}} ->
         strip = binary_part(data, 4 * w, w * 4)
 
         {for(<<v::32 <- strip>>, reduce: 0, do: (n -> n + if(v == 0x1E64C8FF, do: 1, else: 0))),
-         binary_part(strip, (w - 4) * 4, 16) == :binary.copy(<<255, 0, 0, 255>>, 4)}
+         binary_part(strip, x * 4, 16) == :binary.copy(<<255, 0, 0, 255>>, 4)}
     after
       4000 -> raise "no binary frame"
     end
   end
 
-  defp frame(_, w) do
+  defp frame(_, w, x) do
     prefix = "P6\n#{w} 1\n255\n"
     sz = byte_size(prefix)
 
@@ -53,11 +70,11 @@ defmodule SharedPresentation do
       System.cmd("grim", ["-g", "0,1 #{w}x1", "-t", "ppm", "-"])
 
     {for(<<v::24 <- strip>>, reduce: 0, do: (n -> n + if(v == @ink, do: 1, else: 0))),
-     binary_part(strip, (w - 4) * 3, 12) == :binary.copy(<<255, 0, 0>>, 4)}
+     binary_part(strip, x * 3, 12) == :binary.copy(<<255, 0, 0>>, 4)}
   end
 
-  defp wait(mode, w, range, until, mark \\ false) do
-    {n, marked?} = frame(mode, w)
+  defp wait({mode, w, x}, range, until, mark \\ false) do
+    {n, marked?} = frame(mode, w, x)
 
     cond do
       n in range and marked? == mark ->
@@ -67,11 +84,13 @@ defmodule SharedPresentation do
         raise "expected #{inspect(range)}, last width #{n}"
 
       true ->
-        wait(mode, w, range, until, mark)
+        wait({mode, w, x}, range, until, mark)
     end
   end
 
-  def run(mode, n) when mode in [:headless, :raster, :opengl, :vulkan] and n >= 6 do
+  def run(mode, n, kind)
+      when kind in [:coupled, :upward] and mode in [:headless, :raster, :opengl, :vulkan] and
+             n >= 6 do
     {w, output, api} =
       if mode == :headless,
         do: {1024, %Emerge.Config.Headless{target: self(), size: {1024, 1024}}, :raster},
@@ -86,20 +105,28 @@ defmodule SharedPresentation do
 
     try do
       {:ok, %{rendering_api: %{selected: ^api}}} = EmergeSkia.renderer_info(r)
-      doc = tree(n, true)
+      doc = tree(n, true, kind)
       at = System.monotonic_time(:microsecond)
       {state, _} = EmergeSkia.upload_tree(r, doc)
       until = System.monotonic_time(:millisecond) + 4000
-      first = wait(mode, w, 240..310, until)
+
+      {x, r1, r2, r3, settled} =
+        if kind == :coupled,
+          do: {w - 4, 240..310, div(w, 2)..div(4 * w, 5), (w - 2)..w, w - 4},
+          else: {0, 40..65, 105..130, 40..62, 0}
+
+      strip = {mode, w, x}
+      first = wait(strip, r1, until)
       first_us = System.monotonic_time(:microsecond) - at
-      mid = wait(mode, w, div(w, 2)..div(4 * w, 5), until)
-      release = wait(mode, w, (w - 2)..w, until)
+      mid = wait(strip, r2, until)
+      release = wait(strip, r3, until)
       # Color the withdrawn leaf red in this output-only control so a queued
       # near-terminal frame cannot be mistaken for installation of the patch.
-      EmergeSkia.patch_tree(r, state, tree(n, false))
-      final = wait(mode, w, (w - 4)..(w - 4), System.monotonic_time(:millisecond) + 4000, true)
+      EmergeSkia.patch_tree(r, state, tree(n, false, kind))
+      final = wait(strip, settled..settled, System.monotonic_time(:millisecond) + 4000, true)
 
       IO.inspect(%{
+        workload: kind,
         output: mode,
         mounts: n,
         width: w,
@@ -112,5 +139,12 @@ defmodule SharedPresentation do
   end
 end
 
-[api, n] = System.argv()
-SharedPresentation.run(String.to_existing_atom(api), String.to_integer(n))
+[api, n | type] = System.argv()
+
+kind =
+  case type do
+    [] -> :coupled
+    ["upward"] -> :upward
+  end
+
+SharedPresentation.run(String.to_existing_atom(api), String.to_integer(n), kind)

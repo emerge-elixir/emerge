@@ -67,10 +67,12 @@ impl Motion {
             cycle,
             gap: gap.to_bits(),
         };
-        let same = a
-            .allocation
-            .is_some_and(|p| p.peers == stamp && p.basis.1 == basis.1 && p.basis.2 == basis.2)
-            && a.peer_clock.as_ref().is_some_and(|p| Arc::ptr_eq(p, run));
+        let same = a.allocation.is_some_and(|p| {
+            p.peers == stamp
+                && (!matches!(site, Site::Natural) || p.basis.0 == basis.0)
+                && p.basis.1 == basis.1
+                && p.basis.2 == basis.2
+        }) && a.peer_clock.as_ref().is_some_and(|p| Arc::ptr_eq(p, run));
         let released = a.end.as_ref().is_some_and(|p| p.get().is_some());
         let loop_stamp = Peers::LoopForecast {
             cycle,

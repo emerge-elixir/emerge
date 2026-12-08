@@ -61,4 +61,59 @@ defmodule EmergeSkia.LiveUpwardTest do
       Headless.pixels_matching(fn p -> pixel.(p, 11) == red and pixel.(p, 12) == blue end)
     end
   end
+
+  for policy <- [:reject, :warn_and_skip], axis <- [:width, :height] do
+    test "#{policy} releases a nested unary #{axis} and preserves the plain leaf after withdrawal" do
+      {host, wrap, dim, cross, w, h, stride} =
+        if unquote(axis) == :width,
+          do: {&column/2, &row/2, &width/1, &height/1, 240, 10, 4},
+          else: {&row/2, &column/2, &height/1, &width/1, 10, 240, 40}
+
+      owner = fn first, last, ms, repeat ->
+        Animation.animate([[dim.(first)], [dim.(last)]], ms, :linear, repeat)
+      end
+
+      scene = fn x, a, b, leaf ->
+        host.([dim.(px(240)), cross.(px(10))], [
+          wrap.([dim.(x), cross.(px(10)), Background.color(:green) | a], [
+            el(
+              [
+                dim.(px(leaf)),
+                cross.(px(10)),
+                Background.color(:red),
+                Event.on_click(:child) | b
+              ],
+              none()
+            )
+          ])
+        ])
+      end
+
+      parent = [owner.(px(200), content(), 700, :once)]
+      loop = [owner.(px(40), fill(), 1400, :loop)]
+      tree = scene.(fill(), parent, loop, 4)
+      ordinary = scene.(px(200), [], [], 40)
+      opts = [otp_app: :emerge, width: w, height: h]
+
+      for render <- [&TreeRenderer.render_to_pixels/3, &TreeRenderer.render_to_png/3],
+          do: assert(render.(tree, opts, 5000) == render.(ordinary, opts, 5000))
+
+      {pid, r} = Headless.mount({w, h}, fn -> tree end, [], unsupported_features: unquote(policy))
+      pixel = fn p, i -> binary_part(p, stride * i, 4) end
+      red = <<255, 0, 0, 255>>
+      empty = <<0, 0, 0, 0>>
+      green = fn p, i -> match?(<<0, g, 0, 255>> when g > 0, pixel.(p, i)) end
+      Headless.pixels_matching(fn p -> pixel.(p, 39) == red and green.(p, 190) end)
+
+      Headless.pixels_matching(fn p ->
+        pixel.(p, 53) == red and green.(p, 110) and pixel.(p, 170) == empty
+      end)
+
+      Headless.pixels_matching(fn p -> pixel.(p, 8) == red and pixel.(p, 30) == empty end)
+      send(pid, {:scene, fn -> scene.(fill(), parent, [], 80) end})
+      Headless.pixels_matching(fn p -> pixel.(p, 79) == red and pixel.(p, 80) == empty end)
+      for ph <- [:press, :release], do: Headless.button(r, ph, 2.0, 2.0)
+      assert_receive {:application, {:child, %{x: 2.0, y: 2.0}}}
+    end
+  end
 end

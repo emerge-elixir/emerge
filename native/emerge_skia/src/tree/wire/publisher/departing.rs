@@ -246,11 +246,12 @@ pub(super) fn project<'a>(
             }
             let parent = r.parent.unwrap();
             let parent = map.get(&parent).or_else(|| public(parent)).unwrap();
-            let inputs =
-                parent
-                    .inputs
-                    .ordinary(r.slot.is_none())
-                    .child(a, r.shape, t.scales != 0)?;
+            let inputs = parent.inputs.ordinary(r.slot.is_none()).child(
+                a,
+                r.shape,
+                t.scales != 0,
+                &r.stats,
+            )?;
             if *k == b.root() && !scale::pixels(ENTER_OFFSET_LIMIT, inputs.scale).is_finite() {
                 return Err("exit translation exceeds device range".into());
             }

@@ -165,7 +165,12 @@ impl Batch {
                 || e.slots[old.unwrap()].slot.is_none(),
                 |s| s.slot.is_none(),
             );
-            let next = parent.ordinary(ordinary).child(a, shape, nested)?;
+            let next = parent.ordinary(ordinary).child(
+                a,
+                shape,
+                nested,
+                s.map_or_else(|| &e.slots[old.unwrap()].stats, |s| &s.stats),
+            )?;
             if e.attrs.version.is_some()
                 && a.animation.has_exit()
                 && !scale::pixels(ENTER_OFFSET_LIMIT, next.scale).is_finite()

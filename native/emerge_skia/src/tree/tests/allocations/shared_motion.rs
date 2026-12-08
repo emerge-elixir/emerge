@@ -7,11 +7,37 @@ use crate::tree::tests::{
 };
 use std::time::{Duration, Instant};
 
+fn natural_row() -> Bytes {
+    block(&[
+        vec![1, 0],
+        px(2, 4.),
+        keyframes(
+            &[block(&[px(1, 600.)]), block(&[vec![1, 1]])],
+            1000.,
+            "linear",
+            &[0],
+        ),
+    ])
+}
+fn looping_leaf(from: f64, ms: f64) -> Bytes {
+    block(&[
+        px(1, 4.),
+        px(2, 4.),
+        color([30, 100, 200]),
+        keyframes(
+            &[block(&[px(1, from)]), block(&[vec![1, 0]])],
+            ms,
+            "linear",
+            &[1],
+        ),
+    ])
+}
 fn fixture(n: u64, owners: u64, kind: &str, plain: Option<f64>) -> Bytes {
     let attr = |l, h| block(&[l, h]);
     let moving = matches!(kind, "moving" | "mixed" | "independent");
     let independent = kind == "independent";
     let coupled = kind == "coupled";
+    let upward = kind == "upward";
     let mixed = kind == "mixed" || independent;
     let period = if kind == "mixed" { 1. } else { 2. };
     let room = if moving {
@@ -23,7 +49,13 @@ fn fixture(n: u64, owners: u64, kind: &str, plain: Option<f64>) -> Bytes {
     } else {
         1024.
     };
-    let row = if moving {
+    let row = if upward {
+        if let Some(u) = plain {
+            attr(px(1, upward_widths(owners, u)[0]), px(2, 4.))
+        } else {
+            natural_row()
+        }
+    } else if moving {
         if plain.is_some() {
             attr(px(1, room), px(2, 4.))
         } else {
@@ -58,6 +90,8 @@ fn fixture(n: u64, owners: u64, kind: &str, plain: Option<f64>) -> Bytes {
                 1,
                 if coupled {
                     copresented(owners, u)[0]
+                } else if upward {
+                    upward_widths(owners, u)[1]
                 } else {
                     40. + (end - 40.) * u.min(1.)
                 },
@@ -76,9 +110,9 @@ fn fixture(n: u64, owners: u64, kind: &str, plain: Option<f64>) -> Bytes {
                         vec![1, 0]
                     }]),
                 ],
-                1000.,
+                if upward { 2000. } else { 1000. },
                 "linear",
-                &[0],
+                &[u8::from(upward)],
             )
         });
     }
@@ -169,6 +203,16 @@ fn copresented(owners: u64, phase: f64) -> [f64; 2] {
     }
 }
 
+fn upward_widths(owners: u64, phase: f64) -> [f64; 2] {
+    match (owners, phase) {
+        (1, 0.5) => [358.74072, 117.48143],
+        (1, 1.) => [97.98852; 2],
+        (32, 0.5) => [780., 30.],
+        (32, 1.) => [642.24133, 20.070038],
+        _ => panic!("no upward reference capture for {owners} at {phase}"),
+    }
+}
+
 #[test]
 fn shared_motion_workload() {
     heap_test(run)
@@ -180,7 +224,7 @@ fn run(c: Counter) {
     assert!(nodes > owners + 4 && owners > 0 && nodes <= 65000);
     assert!(matches!(
         kind.as_str(),
-        "paint" | "pixel" | "length" | "moving" | "mixed" | "independent" | "coupled"
+        "paint" | "pixel" | "length" | "moving" | "mixed" | "independent" | "coupled" | "upward"
     ));
     let wire = fixture(nodes, owners, &kind, None);
     let store = storage::Storage::default();
@@ -200,7 +244,7 @@ fn run(c: Counter) {
     let cold_bytes = (c.requested)();
     let expected_groups = usize::from(matches!(
         kind.as_str(),
-        "length" | "moving" | "mixed" | "independent" | "coupled"
+        "length" | "moving" | "mixed" | "independent" | "coupled" | "upward"
     ));
     assert_eq!(shapes::FillShares::take_endpoint_groups(), expected_groups);
     let mut times = [0u128; 119];
@@ -259,7 +303,8 @@ fn run(c: Counter) {
     let more_groups = shapes::FillShares::take_endpoint_groups();
     let moving = matches!(kind.as_str(), "moving" | "mixed" | "independent");
     let coupled = kind == "coupled";
-    assert_eq!(t.motion_active(), moving || coupled);
+    let upward = kind == "upward";
+    assert_eq!(t.motion_active(), moving || coupled || upward);
     if moving {
         for u in [1.5, 2., 2.25] {
             assert!(t.sample_motion(at + Duration::from_secs_f64(u)));
@@ -267,7 +312,7 @@ fn run(c: Counter) {
             let s = t.seal().unwrap();
             assert_plain(nodes, owners, &kind, u, &s, &t);
         }
-    } else if !coupled {
+    } else if !coupled && !upward {
         assert!(!t.sample_motion(now + Duration::from_secs(1)));
     }
     // Remove the foreign loop(s) just as in the pinned workload. The finite
@@ -301,7 +346,31 @@ fn run(c: Counter) {
         );
         assert!(!t.motion_active());
         if coupled {
-            measure_retarget(c, &mut p, &mut t, nodes, owners, when);
+            measure_retarget(&c, &mut p, &mut t, nodes, owners, when);
+        }
+    }
+    if upward {
+        let when = now + Duration::from_micros(1);
+        let edit = table(
+            2,
+            2,
+            &[
+                (1, block(&[vec![1, 0], px(2, 4.)])),
+                (4, block(&[px(1, 4.), px(2, 4.), color([30, 100, 200])])),
+            ],
+            &std::iter::once(record(2, 0, 1, &(4..4 + owners).collect::<Vec<_>>()))
+                .chain((4..4 + owners).map(|id| record(id, 1, 4, &[])))
+                .collect::<Vec<_>>(),
+        );
+        p.apply(&edit, 1.).unwrap().install_at(&mut t, when);
+        t.sample_motion(when);
+        t.refresh(1024., 1024., 1.).unwrap();
+        drop(t.seal().unwrap());
+        assert_eq!(t.layers.frames[t.elements.ids[&2]].width, 1024.);
+        assert_eq!(t.layers.frames[t.elements.ids[&4]].width, 4.);
+        assert!(!t.motion_active());
+        if owners == 1 {
+            measure_natural_retarget(&c, &mut p, &mut t, nodes, when);
         }
     }
     times.sort_unstable();
@@ -311,44 +380,81 @@ fn run(c: Counter) {
         store.document.bytes(),
         store.workspace.bytes()
     );
-    assert_eq!(more_groups, if moving || coupled { 120 } else { 0 });
+    assert_eq!(
+        more_groups,
+        if moving || coupled || upward { 120 } else { 0 }
+    );
     assert!(
         touches
             <= owners as usize
-                + usize::from(moving)
+                + usize::from(moving || upward)
                 + usize::from(kind == "independent" || coupled)
     );
     assert_eq!(passive_visits, 0);
     assert_eq!(max_warm, [0; 3]);
 }
+// Repeat at a sparse opportunity schedule, not the 120Hz measurement above.
+fn measure_natural_retarget(
+    c: &Counter,
+    p: &mut Publisher,
+    t: &mut Tree,
+    nodes: u64,
+    epoch: Instant,
+) {
+    let at = |ms| epoch + Duration::from_secs(1) + Duration::from_millis(ms);
+    p.apply(
+        &table(
+            2,
+            2,
+            &[(1, natural_row()), (4, looping_leaf(40., 2000.))],
+            &[record(2, 0, 1, &[4]), record(4, 1, 4, &[])],
+        ),
+        1.,
+    )
+    .unwrap()
+    .install_at(t, at(0));
+    let show = |t: &mut Tree, ts, expected: [f32; 2]| {
+        t.sample_motion(at(ts));
+        t.refresh(1024., 1024., 1.).unwrap();
+        let s = t.seal().unwrap();
+        t.motion_endpoints().observe(at(ts));
+        for (id, w) in [2, 4].into_iter().zip(expected) {
+            assert!((t.layers.frames[t.elements.ids[&id]].width - w).abs() < 0.002);
+        }
+        s
+    };
+    let pin = show(t, 0, [600., 40.]);
+    let old = pin.rasterize().unwrap();
+    drop(show(t, 500, [390., 180.]));
+    let edit = set(4, 4, looping_leaf(80., 500.));
+    let begin = Instant::now();
+    let (_, calls) = c.measure(|| {
+        p.apply(&edit, 1.).unwrap().install_at(t, at(600));
+        drop(show(t, 600, [348., 80.]));
+    });
+    let bytes = (c.requested)();
+    let us = begin.elapsed().as_micros();
+    let visits = t.layers.trace.len();
+    assert!(!t.layers.trace.iter().any(|(_, id, _)| *id >= 5));
+    drop(show(t, 850, [199., 109.6]));
+    drop(show(t, 1000, [60.084995; 2]));
+    assert!(pin.rasterize().unwrap() == old);
+    eprintln!(
+        "separate natural/loop retarget nodes={nodes} patch_through_checked_seal_us={us} calls={calls:?} requested={bytes} pass_visits={visits}"
+    );
+}
 // Separate from the 120-sample workload: restore the foreign loop beside
 // the already released finite owners, then replace only that loop. A pinned
 // scene must remain usable while this new run starts at its displayed zero.
 fn measure_retarget(
-    c: Counter,
+    c: &Counter,
     p: &mut Publisher,
     t: &mut Tree,
     n: u64,
     owners: u64,
     epoch: Instant,
 ) {
-    let style = |start, ms| {
-        set(
-            n,
-            4,
-            block(&[
-                px(1, 4.),
-                px(2, 4.),
-                color([30, 100, 200]),
-                keyframes(
-                    &[block(&[px(1, start)]), block(&[vec![1, 0]])],
-                    ms,
-                    "linear",
-                    &[1],
-                ),
-            ]),
-        )
-    };
+    let style = |start, ms| set(n, 4, looping_leaf(start, ms));
     let frame = |t: &mut Tree, ts, loop_width: f32| {
         t.sample_motion(ts);
         t.refresh(1024., 1024., 1.).unwrap();
@@ -412,7 +518,7 @@ fn assert_plain(n: u64, owners: u64, kind: &str, u: f64, s: &Scene, t: &Tree) {
     {
         let actual = t.layers.frames[t.elements.ids[&id]];
         let expected = d.layers.frames[d.elements.ids[&id]];
-        if kind == "coupled" {
+        if matches!(kind, "coupled" | "upward") {
             assert!(
                 (actual.x - expected.x).abs() < 0.002
                     && (actual.width - expected.width).abs() < 0.002

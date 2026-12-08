@@ -915,6 +915,7 @@ impl Layers {
         );
         self.offer_placement(e, root, [0.; 2], Constraint::Available(local_h), false);
         if vp != self.viewport {
+            e.attrs.motion.sizing_revision += 1;
             if local_h != self.root_height(e, root) {
                 if Self::reads_early_height(e, root) {
                     self.enqueue(Measure, root, e);

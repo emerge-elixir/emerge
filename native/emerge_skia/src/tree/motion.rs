@@ -307,6 +307,8 @@ impl Track {
 #[derive(Default)]
 pub(super) struct Motion {
     pub(super) sizes: size::Bank,
+    // Published sizing/placement inputs, not paint patches or sampled poses.
+    pub(in crate::tree) sizing_revision: u64,
     sampled_at: Option<Instant>, // layout reads the same opportunity as the owners
     tracks: HashMap<Key, Track>,
     active: Vec<Key>,

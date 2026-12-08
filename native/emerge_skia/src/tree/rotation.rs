@@ -152,6 +152,14 @@ impl Dependencies {
     }
 }
 impl Subtree {
+    // One direct, explicitly sized child with no clock of its own or a
+    // px-to-fill loop. No other branch can affect this natural endpoint.
+    pub fn unary_natural(&self, axis: usize) -> bool {
+        self.direct == 1
+            && self.mounts == 0
+            && self.children.cell & 16 == 0
+            && matches!(self.children.roles(axis), 1 | 4)
+    }
     pub fn with_layout(mut self, shape: Shape, a: &Attrs) -> Result<Self, String> {
         let fill_enter = self.fill_enter() || a.has_fill_enter();
         if fill_enter
@@ -204,13 +212,17 @@ impl Subtree {
                 0
             };
         let kids = self.children;
-        let upward = matches!(a.motion_effect,MotionEffect::NaturalParent(i) if a.shape_at[3]==1 && kids.upward(i as usize));
+        let upward = matches!(a.motion_effect,MotionEffect::NaturalParent(i) if a.shape_at[3]==1 && (kids.upward(i as usize) || self.unary_natural(i as usize) && kids.roles(i as usize)==1));
         if let MotionEffect::NaturalParent(axis) = a.motion_effect
             && (self.mounts != 0
-                || !(self.direct == 1
-                    && a.shape_at[3] == 1
-                    && kids.literal_pair(usize::from(axis))
-                    && kids.edge & Dependencies::LOOP_LEAF != 0
+                || !(a.shape_at[3] == 1
+                    && !a.space_evenly
+                    && a.sizing.spacing == [0.; 2]
+                    && self.unary_natural(usize::from(axis))
+                    || self.direct == 1
+                        && a.shape_at[3] == 1
+                        && kids.literal_pair(usize::from(axis))
+                        && kids.edge & Dependencies::LOOP_LEAF != 0
                     || self.direct == 2
                         && !a.space_evenly
                         && a.sizing.spacing == [0.; 2]

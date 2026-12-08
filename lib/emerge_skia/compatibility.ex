@@ -161,7 +161,7 @@ defmodule EmergeSkia.Compatibility do
         (ctx.extensions &&& @fill_enter_bit) != 0 and fill_enter_row?(e, ctx.extensions) ->
           :fill_enter_row
 
-        upward = upward_site(e, ctx.extensions, host) ->
+        upward = upward_site(e, ctx.extensions, {host, incoming}) ->
           upward
 
         allocation =
@@ -497,7 +497,7 @@ defmodule EmergeSkia.Compatibility do
          %{type: kind, attrs: a, children: kids, nearby: []},
          %{keyframes: [first, last], repeat: repeat},
          ext,
-         :root
+         {host, incoming}
        )
        when (ext &&& 1 <<< 52) != 0 and kind in [:row, :column] and repeat in [:once, 1] do
     axis = if kind == :row, do: :width, else: :height
@@ -509,14 +509,18 @@ defmodule EmergeSkia.Compatibility do
     natural_geometry?(a) and zero_insets?(a[:padding]) and zero_insets?(a[:border_width]) and
       case kids do
         [child] ->
-          to_content? and viewport_cell?(child) and natural_geometry?(child.attrs) and
-            case child.attrs[:animate] &&
-                   Emerge.Engine.AttrValidation.normalize_animation!(child.attrs.animate) do
-              %{repeat: :loop, keyframes: [from, to]} -> literal?.(from) and literal?.(to)
-              _ -> false
-            end
+          to_content? and
+            ((host == :root and viewport_cell?(child) and natural_geometry?(child.attrs) and
+                case child.attrs[:animate] &&
+                       Emerge.Engine.AttrValidation.normalize_animation!(child.attrs.animate) do
+                  %{repeat: :loop, keyframes: [from, to]} -> literal?.(from) and literal?.(to)
+                  _ -> false
+                end) or
+               ((ext &&& 1 <<< 56) != 0 and unary_site?(host, incoming, axis, a) and
+                  not is_nil(child.attrs[axis]) and upward_role(child, axis) in [:loop, :pixel] and
+                  no_gaps?(a)))
 
-        [left, right] when (ext &&& 1 <<< 53) != 0 ->
+        [left, right] when host == :root and (ext &&& 1 <<< 53) != 0 ->
           (to_content? or from_content?) and a[:space_evenly] != true and
             zero_insets?(a[:spacing]) and zero_insets?(a[:spacing_xy]) and
             (Enum.all?([left, right], &natural_fill_cell?(&1, axis)) or
@@ -530,9 +534,32 @@ defmodule EmergeSkia.Compatibility do
 
   defp natural_parent?(_, _, _, _), do: false
 
+  defp no_gaps?(a),
+    do: a[:space_evenly] != true and zero_insets?(a[:spacing]) and zero_insets?(a[:spacing_xy])
+
+  defp unary_site?(host, incoming, axis, a),
+    do:
+      host == :root or
+        ((incoming &&& axis_bit(axis)) != 0 and
+           ((axis == :width and host == :column) or
+              (axis == :height and host == :row and a[:align_y] in [nil, :top])))
+
   # Derive the offer after projection: withdrawing the parent can leave an
   # ordinary fixed pair. Its loop retains the rest of its current interval.
-  defp upward_site(%{type: kind, attrs: a, children: [left, right]} = e, ext, host)
+  defp upward_site(%{type: kind, attrs: %{animate: spec}, children: [child]} = e, ext, site)
+       when (ext &&& 1 <<< 56) != 0 and kind in [:row, :column] do
+    axis = if kind == :row, do: :width, else: :height
+
+    if child.attrs[:animate] && upward_role(child, axis) == :loop &&
+         natural_parent?(e, Emerge.Engine.AttrValidation.normalize_animation!(spec), ext, site),
+       do: if(kind == :row, do: :keyframe_row, else: :keyframe_column)
+  end
+
+  defp upward_site(
+         %{type: kind, attrs: a, children: [left, right]} = e,
+         ext,
+         {host, _} = incoming
+       )
        when (ext &&& 1 <<< 54) != 0 and kind in [:row, :column] do
     axis = if kind == :row, do: :width, else: :height
     site = if kind == :row, do: :keyframe_row, else: :keyframe_column
@@ -543,7 +570,7 @@ defmodule EmergeSkia.Compatibility do
                e,
                Emerge.Engine.AttrValidation.normalize_animation!(a.animate),
                ext,
-               host
+               incoming
              )) or
             (natural_geometry?(a) and is_nil(a[:animate]) and offer_host?(e) and
                match?({:px, v} when v <= @max_change_width, a[axis]))),
@@ -980,7 +1007,7 @@ defmodule EmergeSkia.Compatibility do
           if rail_width?(host, element, spec, extensions) and
                (cross_loop?(element, spec, extensions, host, incoming) or
                   site in [:keyframe_row, :keyframe_column] or
-                  natural_parent?(element, spec, extensions, host) or
+                  natural_parent?(element, spec, extensions, {host, incoming}) or
                   moving_main?(element, extensions, {host, incoming}) or
                   regular?(kind, attrs, spec, scope) or
                   scaled_regular?(element, spec, extensions, host) or

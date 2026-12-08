@@ -108,7 +108,13 @@ impl Inputs {
         }
         self
     }
-    pub fn child(self, a: &Attrs, shape: Shape, nested: bool) -> Result<Self, String> {
+    pub fn child(
+        self,
+        a: &Attrs,
+        shape: Shape,
+        nested: bool,
+        subtree: &super::Subtree,
+    ) -> Result<Self, String> {
         let local = a.layout_scale.unwrap_or(1.);
         // Main's flat root path multiplies the wire f64 before narrowing. Its
         // nested path composes f32 factors and floors each edge at EPSILON.
@@ -118,15 +124,18 @@ impl Inputs {
         }
         let mut next = self.font(a, scale);
         let viewport = a.motion_effect.viewport_axis();
-        if matches!(a.motion_effect, MotionEffect::NaturalParent(_))
-            && self.height_site != HeightSite::Root
-        {
-            return Err("content parent keyframes need a linear viewport root".into());
-        }
         let cross = |axis| {
             self.offers & (16u8 << axis) != 0
                 && (axis == 0 || a.align[1].is_none_or(|v| v == super::Alignment::Start))
         };
+        if let MotionEffect::NaturalParent(i) = a.motion_effect
+            && self.height_site != HeightSite::Root
+            && !(a.shape_at[3] == 1
+                && subtree.unary_natural(usize::from(i))
+                && cross(usize::from(i)))
+        {
+            return Err("content parent keyframes need a linear viewport root or an independently offered unary loop".into());
+        }
         if viewport.is_some()
             && self.height_site != HeightSite::Root
             && !viewport.is_some_and(cross)

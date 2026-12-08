@@ -33,6 +33,7 @@ defmodule WaylandPools do
              "opacity-size",
              "opacity-share",
              "natural-loop",
+             "unary-loop",
              "distribution",
              "upward-loop",
              "viewport-row",
@@ -118,7 +119,9 @@ defmodule WaylandPools do
             IO.inspect({api, initial, mid, last}, label: mode)
           end
 
-        mode == "natural-loop" ->
+        mode in ["natural-loop", "unary-loop"] ->
+          unary = mode == "unary-loop"
+
           tree =
             row(
               [
@@ -133,19 +136,30 @@ defmodule WaylandPools do
                     width(px(8)),
                     height(px(10)),
                     Background.color(:red),
-                    Animation.animate([[width(px(40))], [width(px(120))]], 3000, :linear, :loop)
+                    Animation.animate(
+                      [[width(px(40))], [width(if(unary, do: fill(), else: px(120)))]],
+                      3000,
+                      :linear,
+                      :loop
+                    )
                   ],
                   none()
                 )
               ]
             )
 
+          tree = if unary, do: column([width(px(240)), height(px(10))], [tree]), else: tree
           EmergeSkia.upload_tree(r, tree)
           capture = fn -> strip_colors(240) end
           initial = await(fn {r, b} -> r in 40..49 and b > 110 end, capture)
           mid = await(fn {r, b} -> r in 53..72 and b in 20..95 end, capture)
-          released = await(fn {r, b} -> r in 90..120 and b == 0 end, capture)
-          wrap = await(fn {r, b} -> r in 40..60 and b == 0 end, capture)
+
+          released =
+            await(fn {r, b} -> r in if(unary, do: 15..30, else: 90..120) and b == 0 end, capture)
+
+          wrap =
+            await(fn {r, b} -> r in if(unary, do: 35..40, else: 40..60) and b == 0 end, capture)
+
           IO.inspect({api, initial, mid, released, wrap}, label: mode)
 
         mode in ["opacity-size", "opacity-share"] ->

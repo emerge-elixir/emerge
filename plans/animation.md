@@ -82,3 +82,5 @@ A pixel width/height, paint X/Y, rotation, zoom or opacity can change alone or i
 **Natural vs definite distribution:** [two passive fill cells](checkpoints/animation/pool-reference.md#natural-to-definite-child-distribution) now get their sampled natural-to-definite allowance in ordinary layout. A midway 320px root can give each cell 90px, not 160. The pinned outside-filter distribution assertion is mapped independently of the remaining implicit, transformed and mixed pool cases.
 
 **Shared workloads:** the [one-owner coupled fixture](checkpoints/animation/shared-workloads.md#coupled-one-finite-owner-in-an-offered-row) now matches the reference midpoint and finite release with 256/5000 mounts, including sparse replacement, headless delivery and Wayland captures. Multiple finite peers and the nested `upward` workload remain distinct gates.
+
+**Upward workload:** the [one-owner nested fixture](checkpoints/animation/shared-workloads.md#upward-a-natural-row-with-one-looping-child-in-a-column) now passes with 256/5000 mounts. This is a real cross offer and no passive fill inside the Row. The many-owner versions of both foreign-loop workloads remain open.
