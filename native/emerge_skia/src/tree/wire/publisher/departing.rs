@@ -112,7 +112,7 @@ impl Departure {
                         + n * (size_of::<(Key, Arc<Record>)>() + size_of::<Mount>() + 128),
                 )?;
                 let r = records.get(root).unwrap();
-                let from = from.for_cut(&r.block, r.stats.enter_axes)?;
+                let from = from.for_cut(&r.block, r.stats.enter_axes())?;
                 let captured = if n == 1 + children.len() {
                     r.clone()
                 } else {
@@ -354,7 +354,7 @@ fn make_order(
 fn summarize(r: &Record, order: &Order, stats: impl Fn(Key) -> Subtree) -> Result<Subtree> {
     Subtree {
         mounted_enter: r.stats.mounted_enter,
-        enter_axes: r.stats.enter_axes,
+        enter_geometry: r.stats.enter_geometry,
         ..Subtree::over(order.edges().owned().map(|(s, c)| (s, stats(c))))
     }
     .with_layout(r.shape, &r.block.attrs)

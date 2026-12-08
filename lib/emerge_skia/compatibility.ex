@@ -659,7 +659,7 @@ defmodule EmergeSkia.Compatibility do
           spec = Emerge.Engine.AttrValidation.normalize_animation!(:animate_enter, val)
 
           if kind == :el and no_overrides?(attrs) and enter_successor?(attrs, extensions) and
-               is_nil(attrs[:animate_change]) and
+               (is_nil(attrs[:animate_change]) or deferred_width?(element, spec, extensions)) and
                ((extensions &&& 1) != 0 or spec.repeat in [:once, 1]) and
                (entrance?(spec, extensions) or pixel_entrance?(spec, attrs, extensions)),
              do: {kept, mask},
@@ -757,6 +757,14 @@ defmodule EmergeSkia.Compatibility do
         a[:scrollbar_y] != true and is_nil(a[:scroll_x]) and is_nil(a[:scroll_y]) and
         is_nil(a[:scroll_position_x]) and is_nil(a[:scroll_position_y]) and
         not match?({:image, _, _}, a[:background]) and not match?({:image, _}, a[:background])
+
+  defp deferred_width?(%{attrs: a} = el, %{keyframes: [first | _]}, ext) do
+    (ext &&& 8_589_934_592) != 0 and viewport_cell?(el) and is_nil(a[:animate]) and
+      is_nil(a[:animate_exit]) and
+      match?(%{width: _} = p when map_size(p) == 1, a[:animate_change]) and
+      match?({:px, v} when v <= @max_change_width, a[:width]) and Map.has_key?(first, :width) and
+      not Map.has_key?(first, :height)
+  end
 
   defp enter_successor?(attrs, extensions) do
     successor?(attrs[:animate], extensions) or

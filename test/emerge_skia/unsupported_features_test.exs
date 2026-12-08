@@ -567,6 +567,30 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     end
   end
 
+  test "a conflicting entrance outside the pixel-width handoff is skipped, not its change target" do
+    for {field, kid} <- [{&height/1, none()}, {&width/1, text("child")}] do
+      tree =
+        el(
+          [
+            height(px(10)),
+            Animation.change([width(px(32))], 300, :linear),
+            Event.on_click(:saved),
+            Animation.animate_enter([[field.(px(8))], [field.(px(24))]], 200, :linear)
+          ],
+          kid
+        )
+
+      assert_raise RuntimeError, ~r/enter/, fn ->
+        EmergeSkia.upload_tree(start(config(:reject)), tree)
+      end
+
+      {_, projected} = EmergeSkia.upload_tree(start(config(:warn_and_skip)), tree)
+
+      assert Map.delete(projected.attrs, :__attrs_hash) ==
+               Map.drop(tree.attrs, [:__attrs_hash, :animate_enter])
+    end
+  end
+
   test "an unqualified enter is omitted as a whole, not partially played" do
     for {rows, repeat} <- [
           {[

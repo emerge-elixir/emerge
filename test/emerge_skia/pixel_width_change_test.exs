@@ -46,6 +46,60 @@ defmodule EmergeSkia.PixelWidthChangeTest do
   end
 
   for policy <- [:reject, :warn_and_skip] do
+    test "#{policy} keeps only the last width submitted during a pixel entrance" do
+      build = fn w, animated ->
+        attrs =
+          if animated do
+            [
+              if(w == 40, do: width(px(w)), else: Animation.change([width(px(w))], 400, :linear)),
+              Animation.animate_enter([[width(px(20))], [width(px(40))]], 700, :linear)
+            ]
+          else
+            [width(px(w))]
+          end
+
+        row([width(fill()), height(fill())], [
+          el([height(fill()), Background.color(:red) | attrs], none()),
+          el(
+            [
+              width(fill()),
+              height(fill()),
+              Background.color(:blue),
+              Event.on_mouse_move(:sample),
+              Event.on_click(:peer)
+            ],
+            none()
+          )
+        ])
+      end
+
+      opts = [width: 120, height: 12, otp_app: :emerge]
+      pixels = fn w -> EmergeSkia.TreeRenderer.render_to_pixels(build.(w, false), opts, 5000) end
+      start = pixels.(20)
+      goal = pixels.(50)
+      assert goal == EmergeSkia.TreeRenderer.render_to_pixels(build.(50, true), opts, 5000)
+
+      assert EmergeSkia.TreeRenderer.render_to_png(build.(50, true), opts, 5000) ==
+               EmergeSkia.TreeRenderer.render_to_png(build.(50, false), opts, 5000)
+
+      {pid, r} =
+        Headless.mount({120, 12}, fn -> build.(40, true) end, [:pointer_button, :pointer_move],
+          unsupported_features: unquote(policy)
+        )
+
+      assert Headless.pixels() == start
+      send(pid, {:scene, fn -> build.(100, true) end})
+      Headless.accepted_state(pid, 2)
+      inside = fn frame, x -> binary_part(frame, 4 * x, 4) == <<255, 0, 0, 255>> end
+      Headless.pixels_matching(&(inside.(&1, 24) and not inside.(&1, 35)))
+      send(pid, {:scene, fn -> build.(50, true) end})
+      Headless.accepted_state(pid, 3)
+      Headless.pixels_matching(&(inside.(&1, 42) and not inside.(&1, 48)))
+      Headless.pixels_matching(&(&1 == goal))
+      terminal_origin(r, 60.0, 10.0, goal, 8.0)
+      BoxAssertions.click(r, {60.0, 6.0}, :peer, {10.0, 6.0})
+    end
+
     test "#{policy} reflows the peer and installs hits as width changes without app ticks" do
       pixels = fn w ->
         EmergeSkia.TreeRenderer.render_to_pixels(

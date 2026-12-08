@@ -24,7 +24,7 @@ impl Pose {
             .get(&k)
             .map_or((0, [false; 2]), |t| match &t.property {
                 Property::Regular(s) => s.cut_channels(&t.source.raw),
-                Property::Enter(s, captured) if !t.terminal => s.cut_channels(&captured.raw),
+                Property::Enter(s, captured, _) if !t.terminal => s.cut_channels(&captured.raw),
                 Property::Enter(..) if t.source.attrs.animation.follows() => {
                     Spec::from_attrs(&t.source.attrs, &t.source.raw).cut_channels(&t.source.raw)
                 }

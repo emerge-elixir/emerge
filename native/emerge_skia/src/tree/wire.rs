@@ -331,6 +331,14 @@ pub(super) fn change_timing(data: &[u8]) -> Result<[Option<AxisTiming>; 7]> {
     Ok(axes)
 }
 impl Attrs {
+    pub(super) fn allows_deferred_width(&self) -> bool {
+        self.motion_effect == MotionEffect::ChangeWidth
+            && !self.animation.has_exit()
+            && self.layout_scale.is_none()
+    }
+    fn width_change_enter(&self) -> bool {
+        self.motion_effect == MotionEffect::ChangeWidth && self.shape_at[1] != 0
+    }
     pub(super) fn changes(&self) -> bool {
         matches!(self.motion_effect, MotionEffect::ChangeGroup(_)) || self.changes_size()
     }
@@ -471,7 +479,7 @@ fn decode_funded(
             28 | 29 => {
                 r.flag()?;
             }
-            84 if !a.animation.sampled() && entrance.is_none() && still_enter.is_none() => {
+            84 if !a.animation.sampled() && still_enter.is_none() => {
                 a.animation.set_offset(raw.len() - r.0.len());
                 let times = change_timing(r.block()?)?;
                 let mask = Field::ALL
@@ -515,12 +523,12 @@ fn decode_funded(
                     Err(e) => return Err(e),
                 }
             }
-            66 if entrance.is_none() && still_enter.is_none() && !a.changes() => {
+            66 if entrance.is_none() && still_enter.is_none() => {
                 let offset = raw.len() - r.0.len();
                 let data = r.block()?;
                 let (spec, reach) = match regular::Spec::decode(raw, data) {
                     Ok(s) => s,
-                    Err(e) if !live && shape == Shape::El => {
+                    Err(e) if !live && shape == Shape::El && !a.changes() => {
                         still_enter = Some(regular::StillLengths::read(data).map_err(|_| e)?);
                         continue;
                     }
@@ -741,7 +749,13 @@ fn decode_funded(
         if states.any() {
             return Err("unsupported enter animation with interaction overrides".into());
         }
-        if let Some((next, r)) = &regular {
+        if a.changes() {
+            if !a.allows_deferred_width() || spec.entrance_axes(&reach) != Some(1) {
+                return Err("enter/change handoff requires a matching literal pixel width".into());
+            }
+            a.shape_at[1] = at as u32;
+            regular = Some((spec, reach));
+        } else if let Some((next, r)) = &regular {
             if !(next.supports_enter(r) || pixel_successor) {
                 return Err(
                     "unsupported enter handoff: expected paint or bounded literal pixel fields"
@@ -789,7 +803,7 @@ fn decode_funded(
             ),
             _ => shape == Shape::El,
         };
-        let enter = a.motion_effect == MotionEffect::Enter;
+        let enter = a.motion_effect == MotionEffect::Enter || a.width_change_enter();
         if !enter && (spec.supports_enter(&reach) || pixel_successor) && shape == Shape::El {
             a.animation.0 |= AnimationDecl::FOLLOW;
         }

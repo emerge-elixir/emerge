@@ -692,8 +692,8 @@ fn exit_translations_nif() -> bool {
 }
 #[rustler::nif]
 fn animation_extensions_nif() -> u64 {
-    // Bit 32: restarting a fill source against the other current intervals.
-    (1u64 << 33) - 1
+    // Bit 33: a captured pixel entrance can defer a literal width change.
+    (1u64 << 34) - 1
 }
 #[rustler::nif]
 fn enter_translations_nif() -> bool {

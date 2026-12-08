@@ -7,12 +7,57 @@ pub(in crate::tree) struct Run {
     shown: Arc<AtomicU64>,
     first: OnceLock<Instant>,
     done: AtomicBool,
-    from: f64,
+    pub(super) from: f64,
     pub(super) to: f64,
     duration: Duration,
     curve: wire::regular::Curve,
 }
 impl Run {
+    // The entrance still owns the frame. Only prepare the latest successor;
+    // a first-mount/unchanged target releases directly to plain width.
+    pub(super) fn defer_width(
+        slot: &mut Option<Arc<Self>>,
+        source: &declaration::Block,
+        previous: Length,
+        spec: Spec,
+        raw: &[u8],
+    ) {
+        if source.attrs.motion_effect != MotionEffect::ChangeWidth {
+            *slot = None;
+            return;
+        }
+        let Length::Px(to) = source.attrs.sizing.width else {
+            unreachable!()
+        };
+        if slot.as_ref().is_some_and(|r| r.to == to) {
+            return;
+        }
+        let from = if previous == Length::Px(to) {
+            to
+        } else {
+            spec.final_width(raw)
+        };
+        *slot = Some(Self::width(source, from));
+    }
+    pub(super) fn width(source: &declaration::Block, from: f64) -> Arc<Self> {
+        let Length::Px(to) = source.attrs.sizing.width else {
+            unreachable!()
+        };
+        let (duration, curve) = Motion::timing(source)[0].unwrap();
+        Arc::new(Self {
+            shown: Arc::new(AtomicU64::new(from.to_bits())),
+            first: Default::default(),
+            done: Default::default(),
+            from,
+            to,
+            duration,
+            curve,
+        })
+    }
+    pub(super) fn install_source(&self, at: Instant) {
+        self.first.get_or_init(|| at);
+        self.done.store(self.from == self.to, Ordering::Release);
+    }
     pub(super) fn finished(&self) -> bool {
         self.done.load(Ordering::Acquire)
     }
@@ -193,6 +238,18 @@ impl Motion {
     ) -> f64 {
         let i = axis(&source.attrs);
         let (run, from) = self.run(k, i, to, Self::timing(source)[i].unwrap());
+        self.install_size(k, source, at, run, from);
+        from
+    }
+    pub(super) fn install_size(
+        &mut self,
+        k: Key,
+        source: &Arc<declaration::Block>,
+        at: Instant,
+        run: Arc<Run>,
+        from: f64,
+    ) {
+        let to = run.to;
         #[cfg(test)]
         let duration = run.duration;
         self.remove(k);
@@ -217,7 +274,6 @@ impl Motion {
             },
             true,
         );
-        from
     }
     pub(in crate::tree) fn size_frame(&mut self) -> Option<Frame> {
         if self.sizes.slots.is_empty() {

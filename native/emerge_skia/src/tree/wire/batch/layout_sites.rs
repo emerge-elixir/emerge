@@ -162,7 +162,7 @@ impl Batch {
             || stats.mounts != 0
             || !plain(a)
             || a.exit_offset() == 0
-            || !a.bounded_pixel_axes(axes | a.change_pixel_axes() | stats.enter_axes)
+            || !a.bounded_pixel_axes(axes | a.change_pixel_axes() | stats.enter_axes())
             || axes != 0 && a.rotation != Rotation::default()
             || a.animation.sampled()
                 && a.motion_effect != MotionEffect::Enter

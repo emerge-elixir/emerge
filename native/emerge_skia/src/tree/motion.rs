@@ -25,7 +25,7 @@ impl Endpoints {
 }
 pub(super) enum Property {
     Regular(Spec),
-    Enter(Spec, Arc<declaration::Block>),
+    Enter(Spec, Arc<declaration::Block>, Option<Arc<size::Run>>),
     Exit(Spec, exit::Pose),
     ChangeSize(Arc<size::Run>),
     ChangeGroup(Box<fields::Group>),
@@ -60,7 +60,7 @@ impl Sample {
     pub fn apply_selected(self, a: &mut Attrs, raw: &[u8], cached: Option<Spec>, mask: u8) -> bool {
         match self {
             Self::Value(_) if a.motion_effect.content_pass().is_some() => false,
-            Self::Value(v) if a.changes_size() => {
+            Self::Value(v) if cached.is_none() && a.changes_size() => {
                 let axis = if a.motion_effect == MotionEffect::ChangeHeight {
                     &mut a.sizing.height
                 } else {
@@ -113,7 +113,7 @@ impl Property {
     fn spec(&self) -> Option<Spec> {
         match self {
             Self::Regular(spec) => Some(*spec),
-            Self::Exit(..) | Self::Enter(_, _) | Self::ChangeSize(_) | Self::ChangeGroup(_) => None,
+            Self::Exit(..) | Self::Enter(..) | Self::ChangeSize(_) | Self::ChangeGroup(_) => None,
             #[cfg(test)]
             _ => None,
         }
@@ -136,13 +136,16 @@ impl Track {
             return;
         }
         let source = match &self.property {
-            Property::Enter(_, _) if self.terminal => {
-                if self.source.attrs.animation.follows() {
+            Property::Enter(_, _, pending) if self.terminal => {
+                if let Some(run) = pending {
+                    change.prior =
+                        changes::Prior::Sample(Sample::Value(run.from), self.source.clone());
+                } else if self.source.attrs.animation.follows() {
                     change.prior = changes::Prior::Sample(Sample::Value(0.), self.source.clone());
                 }
                 return;
             }
-            Property::Enter(_, captured) => captured,
+            Property::Enter(_, captured, _) => captured,
             _ => &self.source,
         };
         change.enter_before = matches!(self.property, Property::Enter(..));
@@ -152,6 +155,17 @@ impl Track {
     // The entrance release frame already contains frame zero of the successor.
     // Only its installation may start that regular clock.
     fn handoff(&mut self, installed: Instant) -> bool {
+        if let Property::Enter(_, _, pending) = &mut self.property
+            && let Some(run) = pending.take()
+        {
+            run.install_source(installed);
+            self.current = Sample::Value(run.from);
+            self.terminal = run.finished();
+            self.first = None;
+            self.end = None;
+            self.property = Property::ChangeSize(run);
+            return true;
+        }
         if !matches!(self.property, Property::Enter(..)) || !self.source.attrs.animation.follows() {
             return false;
         }
@@ -165,7 +179,9 @@ impl Track {
     }
     fn release_enter(&mut self) {
         self.pose.clone_from(&self.source.attrs);
-        if self.source.attrs.animation.follows() {
+        if let Property::Enter(_, _, Some(run)) = &self.property {
+            self.pose.sizing.width = Length::Px(run.from);
+        } else if self.source.attrs.animation.follows() {
             Spec::from_attrs(&self.source.attrs, &self.source.raw).apply(
                 &self.source.raw,
                 0.,
@@ -190,7 +206,7 @@ impl Track {
                 let (v, done) = w.sample(at);
                 (v, done, 0)
             }
-            Property::Exit(spec, _) | Property::Enter(spec, _) | Property::Regular(spec) => {
+            Property::Exit(spec, _) | Property::Enter(spec, ..) | Property::Regular(spec) => {
                 let (pos, done, cycle) = spec.position(elapsed);
                 (Sample::Value(pos), done, cycle)
             }
@@ -215,7 +231,7 @@ impl Track {
                     | Property::Regular(_)
                     | Property::ChangeGroup(_)
                     | Property::ChangeSize(_)
-                    | Property::Enter(_, _) => {
+                    | Property::Enter(..) => {
                         unreachable!()
                     }
                 };
@@ -391,11 +407,14 @@ impl Motion {
         change: &mut changes::Change,
         at: Instant,
         mounted_enter: bool,
+        released_width: Option<Length>,
     ) {
         if let Some(t) = self.tracks.get_mut(&k)
             && let Some(at) = t.end.as_ref().and_then(|p| p.get()).copied()
+            && !t.handoff(at)
+            && released_width.is_some()
         {
-            t.handoff(at);
+            self.remove(k);
         }
         if let Some(t) = self.tracks.get_mut(&k)
             && matches!(t.property, Property::Enter(..))
@@ -403,10 +422,17 @@ impl Motion {
             if !Arc::ptr_eq(&t.source, source) {
                 t.remember(change);
                 t.pose.clone_from(&source.attrs);
-                if !t.terminal
-                    && let Property::Enter(spec, captured) = &t.property
-                {
-                    t.current.apply(&mut t.pose, &captured.raw, Some(*spec));
+                if let Property::Enter(spec, captured, pending) = &mut t.property {
+                    size::Run::defer_width(
+                        pending,
+                        source,
+                        t.source.attrs.sizing.width,
+                        *spec,
+                        &captured.raw,
+                    );
+                    if !t.terminal {
+                        spec.apply(&captured.raw, t.current.value().unwrap(), &mut t.pose);
+                    }
                 }
                 t.source = source.clone();
                 if t.terminal {
@@ -423,8 +449,14 @@ impl Motion {
         if !source.attrs.animation.sampled() {
             return;
         }
-        if source.attrs.changes() {
-            self.bind_size(k, source, change, at);
+        if source.attrs.changes() && !mounted_enter {
+            if let Some(Length::Px(from)) = released_width {
+                // No entering track remains: its plain release was installed,
+                // and the writer proved its authored width never changed.
+                self.install_size(k, source, at, size::Run::width(source, from), from);
+            } else {
+                self.bind_size(k, source, change, at);
+            }
             return;
         }
         let spec = if mounted_enter {
@@ -458,7 +490,15 @@ impl Motion {
         let mut pose = source.attrs.clone();
         let property = if mounted_enter {
             spec.apply(&source.raw, 0., &mut pose);
-            Property::Enter(spec, source.clone())
+            let mut pending = None;
+            size::Run::defer_width(
+                &mut pending,
+                source,
+                source.attrs.sizing.width,
+                spec,
+                &source.raw,
+            );
+            Property::Enter(spec, source.clone(), pending)
         } else {
             if source.attrs.animation.follows()
                 || source.attrs.animation.0 & AnimationDecl::SCALE != 0
@@ -495,10 +535,8 @@ impl Tree {
         let m = &mut self.elements.attrs.motion;
         for i in (0..m.active.len()).rev() {
             let t = m.tracks.get_mut(&m.active[i]).unwrap();
-            if let Some(at) = t.end.as_ref().and_then(|p| p.get()).copied()
-                && t.handoff(at)
-            {
-                continue;
+            if let Some(at) = t.end.as_ref().and_then(|p| p.get()).copied() {
+                t.handoff(at);
             }
             if t.end.as_ref().is_some_and(|p| p.get().is_some())
                 || t.property.size().is_some_and(|w| w.finished())
@@ -593,10 +631,10 @@ impl Tree {
                 Property::Exit(spec, from) => {
                     spec.apply_from(&t.source.raw, v.value().unwrap(), &mut t.pose, Some(*from))
                 }
-                Property::Enter(spec, captured) if !done => {
-                    v.apply(&mut t.pose, &captured.raw, Some(*spec))
+                Property::Enter(spec, captured, _) if !done => {
+                    spec.apply(&captured.raw, v.value().unwrap(), &mut t.pose)
                 }
-                Property::Enter(_, _) => {
+                Property::Enter(..) => {
                     t.release_enter();
                     true
                 }

@@ -105,17 +105,21 @@ impl Subtree {
         if self.mounted_enter
             && ((a.animation.sampled()
                 && a.motion_effect != MotionEffect::Enter
-                && !a.animation.follows())
+                && !a.animation.follows()
+                && !(self.enter_axes() == 1
+                    && a.allows_deferred_width()
+                    && self.mounts == 0
+                    && self.children.pool & Dependencies::NONEMPTY == 0))
                 || a.states.any())
         {
             return Err("combining a captured enter with regular/change animation or interaction overrides is unsupported".into());
         }
-        if self.enter_axes != 0
+        if self.enter_axes() != 0
             && (a.rotation != Rotation::default()
-                || a.animation.has_exit() && !a.bounded_pixel_axes(self.enter_axes)
+                || a.animation.has_exit() && !a.bounded_pixel_axes(self.enter_axes())
                 || a.scroll.port()
                 || (0..2).any(|i| {
-                    self.enter_axes & (1 << i) != 0 && a.declared_axes[i] != DeclaredAxis::Pixel
+                    self.enter_axes() & (1 << i) != 0 && a.declared_axes[i] != DeclaredAxis::Pixel
                 }))
         {
             return Err("captured pixel entrance needs independent pixel axes".into());
@@ -253,7 +257,7 @@ impl Subtree {
                     && slot_reads_width
                     && (shape.allots_width() || !matches!(b.width, Length::Px(_)))));
         let dynamic_peer = |axis: usize, length: Length, allow: bool| {
-            self.enter_axes & (1 << axis) != 0
+            self.enter_axes() & (1 << axis) != 0
                 || shape != Shape::El
                 || !(matches!(length, Length::Px(_)) || length.independent_fill())
                 || matches!(

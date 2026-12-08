@@ -1525,6 +1525,14 @@ impl Publication {
                     &mut m.change,
                     at,
                     r.stats.mounted_enter && previous.get(k).is_none(),
+                    if r.block.attrs.motion_effect == MotionEffect::ChangeWidth {
+                        previous
+                            .get(k)
+                            .filter(|r| r.stats.unchanged_enter_width())
+                            .map(|r| r.block.attrs.sizing.width)
+                    } else {
+                        None
+                    },
                 );
             }
             if (m.parent, m.slot) != (r.parent, r.slot) {

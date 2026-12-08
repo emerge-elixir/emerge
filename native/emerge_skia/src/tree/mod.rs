@@ -578,7 +578,7 @@ struct Subtree {
     reads_anchor_height: bool,
     // Per attachment: the writer must still price a captured enter after an attribute edit.
     mounted_enter: bool,
-    enter_axes: u8,
+    enter_geometry: u8,
     mounts: usize,
     escapes: usize,
     child_group_runs: usize,
@@ -591,6 +591,17 @@ struct Subtree {
     own: rotation::Dependencies,
     children: rotation::Dependencies,
 }
+impl Subtree {
+    // Low two bits are the captured pixel axes. While this bit survives,
+    // even a retired entrance can only have displayed its original plain width at release.
+    const UNCHANGED_WIDTH: u8 = 4;
+    fn enter_axes(&self) -> u8 {
+        self.enter_geometry & 3
+    }
+    fn unchanged_enter_width(&self) -> bool {
+        self.enter_geometry & Self::UNCHANGED_WIDTH != 0
+    }
+}
 impl Default for Subtree {
     fn default() -> Self {
         Self {
@@ -600,7 +611,7 @@ impl Default for Subtree {
             mounted_constraints: false,
             reads_anchor_height: false,
             mounted_enter: false,
-            enter_axes: 0,
+            enter_geometry: 0,
             mounts: 0,
             escapes: 0,
             child_group_runs: 0,

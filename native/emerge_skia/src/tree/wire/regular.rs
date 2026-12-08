@@ -451,8 +451,14 @@ impl Spec {
         let data = Reader(&raw[a.exit_offset()..]).block().unwrap();
         Self::read(raw, data).expect("validated translation exit")
     }
+    pub fn final_width(self, raw: &[u8]) -> f64 {
+        self.fields(raw, usize::from(self.frames) - 1)
+            .find(|(tag, _)| *tag == 1)
+            .expect("validated width entrance")
+            .1
+    }
     pub fn from_enter(a: &Attrs, raw: &[u8]) -> Self {
-        if a.animation.follows() {
+        if a.animation.follows() || a.width_change_enter() {
             let data = Reader(&raw[a.shape_at[1] as usize..]).block().unwrap();
             Self::read(raw, data).expect("validated paired entrance")
         } else {

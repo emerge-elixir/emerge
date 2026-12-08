@@ -15,6 +15,7 @@ defmodule WaylandPools do
              "joint",
              "repeat",
              "fill-repeat",
+             "enter-change",
              "viewport-row",
              "viewport-column"
            ] do
@@ -31,6 +32,35 @@ defmodule WaylandPools do
       cond do
         mode in ["viewport-row", "viewport-column"] ->
           viewport(r, api, mode)
+
+        mode == "enter-change" ->
+          scene = fn w ->
+            target =
+              if w == 40, do: width(px(w)), else: Animation.change([width(px(w))], 800, :linear)
+
+            row([width(px(600)), height(px(20))], [
+              el(
+                [
+                  target,
+                  height(fill()),
+                  Background.color(:red),
+                  Animation.animate_enter([[width(px(20))], [width(px(40))]], 1500, :linear)
+                ],
+                none()
+              ),
+              el([width(fill()), height(fill()), Background.color(:blue)], none())
+            ])
+          end
+
+          {s, _} = EmergeSkia.upload_tree(r, scene.(40))
+          first = await(fn {a, _} -> a in 20..24 end)
+          {s, _} = EmergeSkia.patch_tree(r, s, scene.(100))
+          during = await(fn {a, _} -> a in 26..31 end)
+          EmergeSkia.patch_tree(r, s, scene.(50))
+          release = await(fn {a, _} -> a == 40 end)
+          change = await(fn {a, _} -> a in 44..47 end)
+          terminal = await(fn {a, _} -> a == 50 end)
+          IO.inspect({api, first, during, release, change, terminal}, label: "deferred width")
 
         mode == "fill-repeat" ->
           {state, _} = EmergeSkia.upload_tree(r, joint(false, :fill_repeat))

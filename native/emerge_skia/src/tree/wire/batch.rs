@@ -363,6 +363,7 @@ impl Batch {
                 }
                 let height = height_share(next.motion_effect);
                 if !before.changes_size()
+                    && !(e.slots[k].stats.unchanged_enter_width() && next.allows_deferred_width())
                     && (before.animation.sampled()
                         || if height {
                             before.sizing.height != next.sizing.height
@@ -401,17 +402,33 @@ impl Batch {
                 s.stats = e.slots[old.ok_or("keep requires live occurrence")?].stats;
             }
             if self.live {
-                (s.stats.mounted_enter, s.stats.enter_axes) = old.map_or_else(
+                (s.stats.mounted_enter, s.stats.enter_geometry) = old.map_or_else(
                     || {
                         let Some(i) = s.attrs else { return (false, 0) };
                         let a = &self.definitions[i].attrs;
                         let enter = a.motion_effect == MotionEffect::Enter
+                            || a.width_change_enter()
                             || (a.animation.follows() && a.shape_at[1] != 0);
-                        (enter, if enter { a.shape_at[3] as u8 } else { 0 })
+                        let axes = if enter { a.shape_at[3] as u8 } else { 0 };
+                        let plain = a.motion_effect == MotionEffect::Enter && axes == 1;
+                        (enter, axes | (u8::from(plain) * Subtree::UNCHANGED_WIDTH))
                     },
                     |k| {
                         let m = e.slots[k].stats;
-                        (m.mounted_enter, m.enter_axes)
+                        let changed = m.unchanged_enter_width()
+                            && s.attrs.is_some_and(|i| {
+                                let a = &self.definitions[i].attrs;
+                                a.motion_effect != MotionEffect::Enter
+                                    || a.sizing.width != e.attrs.authored(k).sizing.width
+                            });
+                        (
+                            m.mounted_enter,
+                            if changed {
+                                m.enter_axes()
+                            } else {
+                                m.enter_geometry
+                            },
+                        )
                     },
                 );
             }
@@ -460,7 +477,7 @@ impl Batch {
                 .map_or_else(|| &e.attrs[e.ids[&s.id]], |i| &self.definitions[i].attrs);
             s.stats = Subtree {
                 mounted_enter: s.stats.mounted_enter,
-                enter_axes: s.stats.enter_axes,
+                enter_geometry: s.stats.enter_geometry,
                 ..stats
             }
             .with_layout(s.shape, a)?;
@@ -540,7 +557,7 @@ impl Batch {
             };
             let stats = Subtree {
                 mounted_enter: m.stats.mounted_enter,
-                enter_axes: m.stats.enter_axes,
+                enter_geometry: m.stats.enter_geometry,
                 ..stats
             }
             .with_layout(m.shape, &e.attrs[k])?;
