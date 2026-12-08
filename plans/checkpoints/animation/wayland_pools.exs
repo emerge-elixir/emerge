@@ -16,6 +16,7 @@ defmodule WaylandPools do
              "repeat",
              "fill-repeat",
              "enter-change",
+             "fill-enter-change",
              "fill-enter",
              "viewport-row",
              "viewport-column"
@@ -58,10 +59,15 @@ defmodule WaylandPools do
             label: "captured fill entrance"
           )
 
-        mode == "enter-change" ->
+        mode in ["enter-change", "fill-enter-change"] ->
+          fill? = mode == "fill-enter-change"
+          last = if fill?, do: fill(), else: px(40)
+
           scene = fn w ->
             target =
-              if w == 40, do: width(px(w)), else: Animation.change([width(px(w))], 800, :linear)
+              if w == :mount,
+                do: width(last),
+                else: Animation.change([width(px(w))], 800, :linear)
 
             row([width(px(600)), height(px(20))], [
               el(
@@ -69,7 +75,7 @@ defmodule WaylandPools do
                   target,
                   height(fill()),
                   Background.color(:red),
-                  Animation.animate_enter([[width(px(20))], [width(px(40))]], 1500, :linear)
+                  Animation.animate_enter([[width(px(20))], [width(last)]], 1500, :linear)
                 ],
                 none()
               ),
@@ -77,13 +83,18 @@ defmodule WaylandPools do
             ])
           end
 
-          {s, _} = EmergeSkia.upload_tree(r, scene.(40))
-          first = await(fn {a, _} -> a in 20..24 end)
+          [initial_range, during_range, release_range, change_range] =
+            if fill?,
+              do: [20..50, 90..125, 295..300, 165..185],
+              else: [20..24, 26..31, 40..40, 44..47]
+
+          {s, _} = EmergeSkia.upload_tree(r, scene.(:mount))
+          first = await(fn {a, _} -> a in initial_range end)
           {s, _} = EmergeSkia.patch_tree(r, s, scene.(100))
-          during = await(fn {a, _} -> a in 26..31 end)
+          during = await(fn {a, _} -> a in during_range end)
           EmergeSkia.patch_tree(r, s, scene.(50))
-          release = await(fn {a, _} -> a == 40 end)
-          change = await(fn {a, _} -> a in 44..47 end)
+          release = await(fn {a, _} -> a in release_range end)
+          change = await(fn {a, _} -> a in change_range end)
           terminal = await(fn {a, _} -> a == 50 end)
           IO.inspect({api, first, during, release, change, terminal}, label: "deferred width")
 

@@ -48,9 +48,7 @@ impl Track {
     // Enter reads the immutable mount table, even after its declaration is gone.
     fn pool_key(&self) -> Option<(Spec, &declaration::Block)> {
         match &self.property {
-            Property::Enter(s, b, _) if b.attrs.motion_effect == MotionEffect::FillEnter => {
-                Some((*s, b))
-            }
+            Property::Enter(s, b, _) if b.attrs.has_fill_enter() => Some((*s, b)),
             Property::Regular(s) if self.source.attrs.motion_effect.keyframe_axis().is_some() => {
                 Some((*s, &self.source))
             }

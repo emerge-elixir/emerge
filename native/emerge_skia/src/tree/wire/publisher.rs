@@ -39,10 +39,13 @@ struct Totals {
     sizes: text::Sizes,
 }
 impl Totals {
-    fn count(&mut self, shape: Shape, a: &Attrs, raw: usize, enter: bool, add: bool) {
+    fn count(&mut self, shape: Shape, a: &Attrs, raw: usize, stats: &Subtree, add: bool) {
         let count = |n: &mut usize, v: usize| if add { *n += v } else { *n -= v };
         count(&mut self.nodes, 1);
-        count(&mut self.exits, usize::from(a.animation.has_exit()));
+        count(
+            &mut self.exits,
+            usize::from(a.animation.has_exit() || stats.fill_enter()),
+        );
         count(
             &mut self.field_sets,
             usize::from(matches!(a.motion_effect, MotionEffect::ChangeGroup(_))),
@@ -57,7 +60,7 @@ impl Totals {
         );
         count(
             &mut self.animations,
-            usize::from(enter || a.animation.sampled() || a.animation.has_exit()),
+            usize::from(stats.mounted_enter || a.animation.sampled() || a.animation.has_exit()),
         );
         count(&mut self.raw, raw);
         count(
@@ -85,7 +88,7 @@ impl Totals {
         self.had_scroll_callback |= add && a.scroll.emit;
         count(
             &mut self.groups,
-            usize::from(enter || a.animation.has_exit() || a.priced_group()),
+            usize::from(stats.mounted_enter || a.animation.has_exit() || a.priced_group()),
         );
         count(&mut self.poses, usize::from(a.priced_pose()));
         count(&mut self.materials, usize::from(a.priced_material()));
@@ -686,13 +689,7 @@ impl Publisher {
         for s in &b.entries {
             if let Some(k) = e.live(s.id) {
                 let a = &e.attrs[k];
-                t.count(
-                    s.shape,
-                    a,
-                    e.raw(k).len(),
-                    e.slots[k].stats.mounted_enter,
-                    false,
-                );
+                t.count(s.shape, a, e.raw(k).len(), &e.slots[k].stats, false);
                 for n in a.declared_font_sizes() {
                     t.sizes.remove(n);
                 }
@@ -726,7 +723,7 @@ impl Publisher {
                     e.attrs[k].svg_expected != a.svg_expected
                         || e.attrs[k].image_src.differs(e.raw(k), a.image_src, raw)
                 });
-            t.count(s.shape, a, raw.len(), s.stats.mounted_enter, true);
+            t.count(s.shape, a, raw.len(), &s.stats, true);
             for n in a.declared_font_sizes() {
                 t.sizes.add(n)?;
             }
@@ -1374,10 +1371,20 @@ impl Publication {
         };
         [bytes(installed), self.workspace.as_deref().map_or(0, bytes)]
     }
+    #[cfg(test)]
     pub fn install(self, t: &mut Tree) {
         self.install_at(t, std::time::Instant::now());
     }
+    #[cfg(test)]
     pub(in crate::tree) fn install_at(self, t: &mut Tree, at: std::time::Instant) {
+        self.install_with_display(t, at, |_| None);
+    }
+    pub(crate) fn install_with_display(
+        self,
+        t: &mut Tree,
+        at: std::time::Instant,
+        displayed_width: impl Fn(Key) -> Option<f64>,
+    ) {
         #[cfg(feature = "bench-diagnostics")]
         if t.root.is_some() && std::env::var_os("ROWS_LISTENER_LEDGER").is_some() {
             let [old, new] = self.listener_handoff(t);
@@ -1507,9 +1514,10 @@ impl Publication {
             let k = c.key;
             let r = self.version.get(k).unwrap();
             let private = self.version.projected.is_some() && self.version.public(k).is_none();
-            t.layers
-                .exits
-                .bind(k, !private && r.block.attrs.animation.has_exit());
+            t.layers.exits.bind(
+                k,
+                !private && (r.block.attrs.animation.has_exit() || r.stats.fill_enter()),
+            );
             if !e.slots.contains_key(k) {
                 let id = if private { 0 } else { r.id };
                 e.slots.cache(k, Mount::new(id, r.shape, r.index));
@@ -1525,13 +1533,20 @@ impl Publication {
                     &mut m.change,
                     at,
                     r.stats.mounted_enter && previous.get(k).is_none(),
-                    if r.block.attrs.motion_effect == MotionEffect::ChangeWidth {
-                        previous
-                            .get(k)
-                            .filter(|r| r.stats.unchanged_enter_width())
-                            .map(|r| r.block.attrs.sizing.width)
-                    } else {
-                        None
+                    || {
+                        if r.block.attrs.motion_effect == MotionEffect::ChangeWidth {
+                            previous.get(k).and_then(|r| {
+                                if r.stats.fill_enter() {
+                                    displayed_width(k).map(Length::Px)
+                                } else {
+                                    r.stats
+                                        .unchanged_enter_width()
+                                        .then_some(r.block.attrs.sizing.width)
+                                }
+                            })
+                        } else {
+                            None
+                        }
                     },
                 );
             }
@@ -1710,13 +1725,7 @@ mod hit_pricing {
         let mut t = Totals::default();
         for s in &batch.entries {
             let d = &batch.definitions[s.attrs.unwrap()];
-            t.count(
-                s.shape,
-                &d.attrs,
-                d.range.len(),
-                s.stats.mounted_enter,
-                true,
-            );
+            t.count(s.shape, &d.attrs, d.range.len(), &s.stats, true);
         }
         assert_eq!((t.nodes, t.scrolls, t.hosts), (60_001, 1, 0));
         let sites = paint::Sites::new(t.nodes, t.scrolls, t.images, root.escapes);

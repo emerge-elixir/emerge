@@ -2531,11 +2531,11 @@ impl Tree {
         } else {
             None
         };
-        let size_frame = self.elements.attrs.motion.size_frame()?;
         let exit_frame = self
             .layers
             .exits
             .frame(&self.elements, &self.layers.frames)?;
+        let size_frame = self.elements.attrs.motion.size_frame(&exit_frame)?;
         o.install();
         let scene = Scene {
             size_frame,

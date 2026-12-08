@@ -471,7 +471,7 @@ impl Spec {
             .1
     }
     pub fn apply_enter(self, captured: &declaration::Block, pos: f64, a: &mut Attrs) {
-        if captured.attrs.motion_effect == MotionEffect::FillEnter {
+        if captured.attrs.has_fill_enter() {
             // Row Flow supplies this slot's interpolated ordinary allocation.
             a.motion_effect = MotionEffect::RowKeyframes(false);
             a.sizing.width = Length::Fill;
@@ -483,7 +483,8 @@ impl Spec {
     pub fn from_enter(a: &Attrs, raw: &[u8]) -> Self {
         if a.animation.follows() || a.width_change_enter() {
             let data = Reader(&raw[a.shape_at[1] as usize..]).block().unwrap();
-            Self::read(raw, data).expect("validated paired entrance")
+            Self::read_rows(raw, data, a.has_fill_enter().then_some(1))
+                .expect("validated paired entrance")
         } else {
             Self::from_attrs(a, raw)
         }

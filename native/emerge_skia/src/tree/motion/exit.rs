@@ -1,4 +1,4 @@
-//! Installed exit sources. A scene owns immutable rows, not actor tracks. An
+//! Installed geometry for exits and fill-entrance width handoffs. A scene owns immutable rows, not actor tracks. An
 //! unchanged bank is constant time to seal. Between membership changes, each
 //! writable bank catches up only the occurrences changed since it was sealed.
 use super::*;
@@ -24,6 +24,9 @@ impl Pose {
             .get(&k)
             .map_or((0, [false; 2]), |t| match &t.property {
                 Property::Regular(s) => s.cut_channels(&t.source.raw),
+                Property::Enter(_, captured, _) if captured.attrs.has_fill_enter() => {
+                    (0, [false; 2])
+                }
                 Property::Enter(s, captured, _) if !t.terminal => s.cut_channels(&captured.raw),
                 Property::Enter(..) if t.source.attrs.animation.follows() => {
                     Spec::from_attrs(&t.source.attrs, &t.source.raw).cut_channels(&t.source.raw)
@@ -108,6 +111,9 @@ type Row = (Key, Pose);
 #[derive(Clone, Default)]
 pub(crate) struct Frame(Option<Arc<Vec<Row>>>);
 impl Frame {
+    pub(crate) fn width(&self, k: Key) -> Option<f64> {
+        self.get(k).map(|p| p.length(0))
+    }
     pub(in crate::tree) fn get(&self, k: Key) -> Option<Pose> {
         let rows = self.0.as_ref()?;
         Some(rows[rows.binary_search_by_key(&k, |r| r.0).ok()?].1)

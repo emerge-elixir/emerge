@@ -240,7 +240,7 @@ pub(super) fn project<'a>(
             {
                 return Err("unsupported visual exit subtree".into());
             }
-            t.count(r.shape, a, r.block.raw.len(), r.stats.mounted_enter, true);
+            t.count(r.shape, a, r.block.raw.len(), &r.stats, true);
             for n in a.declared_font_sizes() {
                 t.sizes.add(n)?;
             }

@@ -436,7 +436,7 @@ impl Layers {
                     (source, None)
                 };
                 let mut prior = base.styled(change.style_before).clone();
-                if change.enter_before && source.attrs.motion_effect == MotionEffect::FillEnter {
+                if change.enter_before && source.attrs.has_fill_enter() {
                     spec.unwrap().apply_enter(source, 0., &mut prior);
                 } else if change.exit_before {
                     e.attrs.motion.prior_exit(k, *old, &mut prior);

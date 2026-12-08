@@ -185,7 +185,7 @@ impl Batch {
             || e.slots[e.ids[&id]].stats.fill_enter(),
             |s| s.stats.fill_enter(),
         );
-        if (owner.motion_effect == MotionEffect::FillEnter || captured)
+        if (owner.has_fill_enter() || captured)
             && !self
                 .site_parent(e, id)
                 .is_some_and(|p| self.declaration(e, p).0 == Shape::Row)

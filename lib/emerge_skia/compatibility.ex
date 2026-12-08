@@ -28,6 +28,7 @@ defmodule EmergeSkia.Compatibility do
   @spacing [:font_letter_spacing, :font_word_spacing]
   @max_change_width 1 <<< 64
   @fill_enter_bit 1 <<< 34
+  @fill_enter_change_bit 1 <<< 35
   @omitted Keyword.keys(@attributes)
   @kinds [:video]
   @features @omitted ++ @kinds ++ [:custom_font]
@@ -154,7 +155,7 @@ defmodule EmergeSkia.Compatibility do
 
     child_site =
       cond do
-        (ctx.extensions &&& @fill_enter_bit) != 0 and fill_enter_row?(e) ->
+        (ctx.extensions &&& @fill_enter_bit) != 0 and fill_enter_row?(e, ctx.extensions) ->
           :fill_enter_row
 
         allocation =
@@ -774,7 +775,7 @@ defmodule EmergeSkia.Compatibility do
 
   # Resolve the transient before falling back to ordinary regular/change pools.
   # If it can't share the site, its plain width still participates in those pools.
-  defp fill_enter_row?(%{type: :row, attrs: %{width: {:px, n}} = a, children: kids} = row)
+  defp fill_enter_row?(%{type: :row, attrs: %{width: {:px, n}} = a, children: kids} = row, ext)
        when n <= @max_change_width do
     offer_host?(row) and no_overrides?(a) and Enum.count_until(kids, 9) <= 8 and
       Enum.reduce_while(kids, false, fn %{attrs: c} = e, seen ->
@@ -785,7 +786,10 @@ defmodule EmergeSkia.Compatibility do
             {:cont, seen}
 
           !seen and viewport_cell?(e) and no_overrides?(c) and is_nil(c[:animate]) and
-            is_nil(c[:animate_change]) and is_nil(c[:animate_exit]) and
+            (is_nil(c[:animate_change]) or
+               ((ext &&& @fill_enter_change_bit) != 0 and match?({:px, _}, c[:width]) and
+                  match?(%{width: _} = policy when map_size(policy) == 1, c[:animate_change]))) and
+            is_nil(c[:animate_exit]) and
             (c[:width] == :fill or match?({:px, v} when v <= @max_change_width, c[:width])) and
               fill_enter?(c[:animate_enter]) ->
             {:cont, true}
@@ -796,7 +800,7 @@ defmodule EmergeSkia.Compatibility do
       end)
   end
 
-  defp fill_enter_row?(_), do: false
+  defp fill_enter_row?(_, _), do: false
 
   defp fill_enter?(nil), do: false
 

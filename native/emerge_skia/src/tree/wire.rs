@@ -336,6 +336,10 @@ impl Attrs {
             && !self.animation.has_exit()
             && self.layout_scale.is_none()
     }
+    pub(super) fn has_fill_enter(&self) -> bool {
+        self.motion_effect == MotionEffect::FillEnter
+            || self.width_change_enter() && self.shape_at[2] == 1
+    }
     fn width_change_enter(&self) -> bool {
         self.motion_effect == MotionEffect::ChangeWidth && self.shape_at[1] != 0
     }
@@ -380,6 +384,8 @@ fn decode_funded(
     let (mut still_regular, mut still_enter) = (None, None);
     let mut regular = None;
     let mut entrance = None;
+    let mut fill_enter_at = None;
+    let mut still_fill = false;
     let (mut layout_angle, mut paint_angle, mut paint_scale) = (false, false, false);
     for _ in 0..r.count()? {
         match r.byte()? {
@@ -479,7 +485,7 @@ fn decode_funded(
             28 | 29 => {
                 r.flag()?;
             }
-            84 if !a.animation.sampled() && still_enter.is_none() => {
+            84 if !a.animation.sampled() && (still_enter.is_none() || still_fill) => {
                 a.animation.set_offset(raw.len() - r.0.len());
                 let times = change_timing(r.block()?)?;
                 let mask = Field::ALL
@@ -523,10 +529,7 @@ fn decode_funded(
                     Err(e) => return Err(e),
                 }
             }
-            66 if entrance.is_none()
-                && still_enter.is_none()
-                && a.motion_effect != MotionEffect::FillEnter =>
-            {
+            66 if entrance.is_none() && still_enter.is_none() && fill_enter_at.is_none() => {
                 let offset = raw.len() - r.0.len();
                 let data = r.block()?;
                 let (spec, reach) = match regular::Spec::decode(raw, data) {
@@ -534,15 +537,16 @@ fn decode_funded(
                     Err(_)
                         if live
                             && shape == Shape::El
-                            && !a.animation.sampled()
                             && regular::Spec::fill_entrance(raw, data) =>
                     {
-                        a.motion_effect = MotionEffect::FillEnter;
-                        a.shape_at[3] = 1;
-                        a.animation.set_offset(offset);
+                        fill_enter_at = Some(offset);
                         continue;
                     }
-                    Err(e) if !live && shape == Shape::El && !a.changes() => {
+                    Err(e) if !live && shape == Shape::El => {
+                        still_fill = regular::Spec::fill_entrance(raw, data);
+                        if a.changes() && !still_fill {
+                            return Err(e);
+                        }
                         still_enter = Some(regular::StillLengths::read(data).map_err(|_| e)?);
                         continue;
                     }
@@ -579,7 +583,22 @@ fn decode_funded(
     if !r.0.is_empty() {
         return Err("trailing attribute bytes".into());
     }
-    if a.motion_effect == MotionEffect::FillEnter {
+    if still_fill && a.changes() && (!a.allows_deferred_width() || !pixel_axes[0]) {
+        return Err("fill entrance can defer only a literal width change".into());
+    }
+    if let Some(at) = fill_enter_at {
+        if a.animation.sampled() {
+            if !a.allows_deferred_width() || !pixel_axes[0] {
+                return Err("fill entrance can defer only a literal width change".into());
+            }
+            a.shape_at[1] = at as u32;
+            // Slot two distinguishes the variable-stride entrance from literal width rows.
+            a.shape_at[2] = 1;
+        } else {
+            a.motion_effect = MotionEffect::FillEnter;
+            a.animation.set_offset(at);
+        }
+        a.shape_at[3] = 1;
         if !(pixel_axes[0] || a.sizing.width == Length::Fill)
             || a.animation.has_exit()
             || states.any()

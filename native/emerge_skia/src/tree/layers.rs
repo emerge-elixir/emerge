@@ -1886,7 +1886,7 @@ impl Layers {
             }
         }
         if changed(&mut self.frames, k, slot) || old != Some(local) {
-            if e.attrs[k].animation.has_exit() {
+            if e.attrs[k].animation.has_exit() || e.slots[k].stats.fill_enter() {
                 self.exits.changed(k);
             }
             if e.attrs[k].scroll.port() {

@@ -5,7 +5,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 pub(in crate::tree) struct Run {
     shown: Arc<AtomicU64>,
-    first: OnceLock<Instant>,
+    // Display time and logical source must come from the same installed scene.
+    first: OnceLock<(Instant, f64)>,
     done: AtomicBool,
     pub(super) from: f64,
     pub(super) to: f64,
@@ -20,7 +21,8 @@ impl Run {
         source: &declaration::Block,
         previous: Length,
         spec: Spec,
-        raw: &[u8],
+        captured: &declaration::Block,
+        renew_boundary: bool,
     ) {
         if source.attrs.motion_effect != MotionEffect::ChangeWidth {
             *slot = None;
@@ -29,13 +31,17 @@ impl Run {
         let Length::Px(to) = source.attrs.sizing.width else {
             unreachable!()
         };
-        if slot.as_ref().is_some_and(|r| r.to == to) {
+        if !renew_boundary && slot.as_ref().is_some_and(|r| r.to == to) {
             return;
         }
-        let from = if previous == Length::Px(to) {
+        if captured.attrs.has_fill_enter() && previous == Length::Px(to) && slot.is_none() {
+            // No target change. Display the ordinary plain release, without a successor clock.
+            return;
+        }
+        let from = if captured.attrs.has_fill_enter() || previous == Length::Px(to) {
             to
         } else {
-            spec.final_width(raw)
+            spec.final_width(&captured.raw)
         };
         *slot = Some(Self::width(source, from));
     }
@@ -54,27 +60,31 @@ impl Run {
             curve,
         })
     }
-    pub(super) fn install_source(&self, at: Instant) {
-        self.first.get_or_init(|| at);
-        self.done.store(self.from == self.to, Ordering::Release);
+    pub(super) fn install_source(&self, at: Instant) -> f64 {
+        let (_, from) = *self.first.get_or_init(|| (at, self.from));
+        self.done.store(from == self.to, Ordering::Release);
+        from
     }
     pub(super) fn finished(&self) -> bool {
         self.done.load(Ordering::Acquire)
     }
     pub(super) fn sample(&self, at: Instant) -> (Sample, bool) {
-        let t = self.first.get().map_or(0., |start| {
-            at.saturating_duration_since(*start).as_secs_f64() / self.duration.as_secs_f64()
+        let (t, from) = self.first.get().map_or((0., self.from), |&(start, from)| {
+            (
+                at.saturating_duration_since(start).as_secs_f64() / self.duration.as_secs_f64(),
+                from,
+            )
         });
-        if t >= 1. || self.from == self.to {
+        if t >= 1. || from == self.to {
             (Sample::Value(self.to), true)
         } else {
             (
                 Sample::Value({
                     let u = self.curve.ease(t);
-                    if self.from.signum() == self.to.signum() {
-                        self.from + (self.to - self.from) * u
+                    if from.signum() == self.to.signum() {
+                        from + (self.to - from) * u
                     } else {
-                        self.from * (1. - u) + self.to * u
+                        from * (1. - u) + self.to * u
                     }
                 }),
                 false,
@@ -98,13 +108,24 @@ impl Track {
             _ => None,
         }
     }
-    fn receipts(&self) -> arrayvec::ArrayVec<Receipt, 7> {
+    fn receipts(&self, k: Key, placed: &ExitFrame) -> arrayvec::ArrayVec<Receipt, 7> {
         match &self.property {
-            Property::ChangeGroup(g) => g.receipts().map(|(r, v, d)| Receipt(r, v, d)).collect(),
+            Property::Enter(_, _, Some(run)) if self.at_fill_endpoint() => {
+                std::iter::once(Receipt(
+                    run.clone(),
+                    placed.width(k).expect("placed fill owner"),
+                    Boundary::Fill,
+                ))
+                .collect()
+            }
+            Property::ChangeGroup(g) => g
+                .receipts()
+                .map(|(r, v, d)| Receipt(r, v, Boundary::Size(d)))
+                .collect(),
             Property::ChangeSize(r) => std::iter::once(Receipt(
                 r.clone(),
                 self.current.value().unwrap(),
-                self.terminal,
+                Boundary::Size(self.terminal),
             ))
             .collect(),
             _ => Default::default(),
@@ -275,14 +296,14 @@ impl Motion {
             true,
         );
     }
-    pub(in crate::tree) fn size_frame(&mut self) -> Option<Frame> {
+    pub(in crate::tree) fn size_frame(&mut self, placed: &ExitFrame) -> Option<Frame> {
         if self.sizes.slots.is_empty() {
             return Some(Frame::default());
         }
         let mut receipts = self
             .active
             .iter()
-            .flat_map(|k| self.tracks[k].receipts())
+            .flat_map(|k| self.tracks[k].receipts(*k, placed))
             .peekable();
         if receipts.peek().is_none() {
             return Some(Frame::default());
@@ -305,16 +326,30 @@ impl Motion {
         Some(Frame(Some(slot.clone())))
     }
 }
-struct Receipt(Arc<Run>, f64, bool);
+#[derive(Clone, Copy, PartialEq)]
+enum Boundary {
+    Size(bool),
+    Fill,
+}
+struct Receipt(Arc<Run>, f64, Boundary);
 #[derive(Clone, Default)]
 pub(crate) struct Frame(Option<Arc<Vec<Receipt>>>);
 impl Frame {
     pub(crate) fn observe(&self, at: Instant) {
         if let Some(batch) = &self.0 {
             for Receipt(r, size, done) in batch.iter() {
+                if *done == Boundary::Fill {
+                    // Latch the same first terminal scene as the entrance endpoint,
+                    // even if another ready reoffer installs before the actor resumes.
+                    r.first.get_or_init(|| {
+                        r.shown.store(size.to_bits(), Ordering::Release);
+                        (at, *size)
+                    });
+                    continue;
+                }
                 r.shown.store(size.to_bits(), Ordering::Release);
-                r.first.get_or_init(|| at);
-                if *done {
+                r.first.get_or_init(|| (at, r.from));
+                if *done == Boundary::Size(true) {
                     r.done.store(true, Ordering::Release);
                 }
             }

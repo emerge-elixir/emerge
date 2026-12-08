@@ -2712,8 +2712,16 @@ fn five_readers_pin_the_selected_style_not_the_next_pointer_or_document() {
 fn a_warm_composed_transform_pulse_through_seal_needs_no_heap() {
     use std::time::{Duration, Instant};
     heap_test(|c| {
-        for kind in ["paint", "pixels", "shadows", "svg", "enter", "fill_enter"] {
-            let entrance = matches!(kind, "enter" | "fill_enter");
+        for kind in [
+            "paint",
+            "pixels",
+            "shadows",
+            "svg",
+            "enter",
+            "fill_enter",
+            "fill_change",
+        ] {
+            let entrance = matches!(kind, "enter" | "fill_enter" | "fill_change");
             let values = |x, y, alpha| {
                 if kind == "svg" {
                     let stops = std::array::from_fn::<_, 181, _>(|i| [i as u8, x as u8, 255, 255]);
@@ -2722,7 +2730,7 @@ fn a_warm_composed_transform_pulse_through_seal_needs_no_heap() {
                 if kind == "shadows" {
                     return block(&[super::motion::materials::shadow(x, y, [15, 23, 42, 96])]);
                 }
-                if kind == "fill_enter" {
+                if matches!(kind, "fill_enter" | "fill_change") {
                     return block(&[if x == 0. { px(1, 20.) } else { vec![1, 0] }]);
                 }
                 if kind == "enter" {
@@ -2780,10 +2788,8 @@ fn a_warm_composed_transform_pulse_through_seal_needs_no_heap() {
             ]);
             let start = Instant::now();
             let mut t = Tree::for_session(0);
-            Publisher::new(0)
-                .apply(&wire, 1.)
-                .unwrap()
-                .install_at(&mut t, start);
+            let mut writer = Publisher::new(0);
+            writer.apply(&wire, 1.).unwrap().install_at(&mut t, start);
             if kind == "svg" {
                 let mut loader = super::images::image_loader(true, 0);
                 super::images::load(&mut t, &mut loader);
@@ -2797,10 +2803,35 @@ fn a_warm_composed_transform_pulse_through_seal_needs_no_heap() {
             drop(t.seal().unwrap());
             t.motion_endpoints().observe(start);
             let (first, _) = pulse(&mut t, 10);
+            if kind == "fill_change" {
+                let latest = block(&[
+                    px(1, 50.),
+                    px(2, 20.),
+                    color([255, 0, 0]),
+                    vec![40, 1],
+                    super::motion::sidebar::policy("width", 100., "linear"),
+                ]);
+                writer
+                    .apply(&set(2, 4, latest), 1.)
+                    .unwrap()
+                    .install_at(&mut t, start + Duration::from_millis(10));
+            }
             drop(pulse(&mut t, 20));
             for ms in [30, 40, 50, 60] {
                 let (next, _) = c.zero("warm composed sample through seal", || pulse(&mut t, ms));
                 drop(next);
+            }
+            if kind == "fill_change" {
+                let (boundary, ends) = pulse(&mut t, 100);
+                let at = start + Duration::from_millis(100);
+                boundary.size_frame.observe(at);
+                ends.observe(at);
+                assert!(t.motion_active());
+                drop(pulse(&mut t, 110));
+                for ms in [120, 130, 140] {
+                    let (next, _) = c.zero("warm width after fill handoff", || pulse(&mut t, ms));
+                    drop(next);
+                }
             }
             drop(first);
         }

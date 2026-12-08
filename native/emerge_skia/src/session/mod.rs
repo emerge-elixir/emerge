@@ -138,10 +138,11 @@ impl Display {
         let old = lock(&owner.front)?.replace(installed.clone());
         let previous = self.installed.replace(installed);
         let new = &self.installed.as_ref().unwrap().bundle;
+        // Publish the placed fill width before its endpoint can wake a pending change.
+        new.scene.size_frame.observe(now);
         if new.endpoints.observe(now) {
             owner.admission.event.notify();
         }
-        new.scene.size_frame.observe(now);
         env.run(|e| {
             self.input
                 .after_draw(owner, e, new, previous.as_ref().map(|i| &i.bundle))
@@ -692,8 +693,8 @@ fn exit_translations_nif() -> bool {
 }
 #[rustler::nif]
 fn animation_extensions_nif() -> u64 {
-    // Bit 34: standalone pixel-to-fill width entrance in a fixed Row.
-    (1u64 << 35) - 1
+    // Bits 34/35: pixel-to-fill Row entrance, then handoff to a pending pixel width.
+    (1u64 << 36) - 1
 }
 #[rustler::nif]
 fn enter_translations_nif() -> bool {

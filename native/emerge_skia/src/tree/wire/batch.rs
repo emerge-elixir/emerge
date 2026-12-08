@@ -363,7 +363,9 @@ impl Batch {
                 }
                 let height = height_share(next.motion_effect);
                 if !before.changes_size()
-                    && !(e.slots[k].stats.unchanged_enter_width() && next.allows_deferred_width())
+                    && !((e.slots[k].stats.unchanged_enter_width()
+                        || e.slots[k].stats.fill_enter())
+                        && next.allows_deferred_width())
                     && (before.animation.sampled()
                         || if height {
                             before.sizing.height != next.sizing.height
@@ -406,7 +408,7 @@ impl Batch {
                     || {
                         let Some(i) = s.attrs else { return (false, 0) };
                         let a = &self.definitions[i].attrs;
-                        if a.motion_effect == MotionEffect::FillEnter {
+                        if a.has_fill_enter() {
                             return (true, Subtree::FILL_ENTER);
                         }
                         let enter = a.motion_effect == MotionEffect::Enter

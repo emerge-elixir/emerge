@@ -155,11 +155,15 @@ impl Track {
     // The entrance release frame already contains frame zero of the successor.
     // Only its installation may start that regular clock.
     fn handoff(&mut self, installed: Instant) -> bool {
-        if let Property::Enter(_, _, pending) = &mut self.property
+        if let Property::Enter(_, captured, pending) = &mut self.property
             && let Some(run) = pending.take()
         {
-            run.install_source(installed);
-            self.current = Sample::Value(run.from);
+            let from = run.install_source(installed);
+            if captured.attrs.has_fill_enter() {
+                self.pose.clone_from(&self.source.attrs);
+                self.pose.sizing.width = Length::Px(from);
+            }
+            self.current = Sample::Value(from);
             self.terminal = run.finished();
             self.first = None;
             self.end = None;
@@ -190,15 +194,20 @@ impl Track {
         }
     }
     fn fill_entrance(&self) -> bool {
-        matches!(&self.property,Property::Enter(_,b,_) if b.attrs.motion_effect==MotionEffect::FillEnter)
+        matches!(&self.property,Property::Enter(_,b,_) if b.attrs.has_fill_enter())
     }
     fn at_fill_endpoint(&self) -> bool {
         self.terminal
             && self.pose.motion_effect == MotionEffect::RowKeyframes(false)
             && self.fill_entrance()
     }
+    fn pending_fill_change(&self) -> bool {
+        matches!(&self.property, Property::Enter(_, b, Some(_)) if b.attrs.has_fill_enter())
+    }
     fn needs_plain_width(&self) -> bool {
-        self.at_fill_endpoint() && self.source.attrs.sizing.width != Length::Fill
+        self.at_fill_endpoint()
+            && !self.pending_fill_change()
+            && self.source.attrs.sizing.width != Length::Fill
     }
     fn sample_fill_entrance(
         &mut self,
@@ -442,21 +451,31 @@ impl Motion {
         change: &mut changes::Change,
         at: Instant,
         mounted_enter: bool,
-        released_width: Option<Length>,
+        released_width: impl FnOnce() -> Option<Length>,
     ) {
-        if let Some(t) = self.tracks.get_mut(&k)
-            && let Some(at) = t.end.as_ref().and_then(|p| p.get()).copied()
-            && !t.handoff(at)
-            && released_width.is_some()
-        {
-            self.remove(k);
+        let released_width = std::cell::LazyCell::new(released_width);
+        let mut keep_fill = false;
+        if let Some(t) = self.tracks.get_mut(&k) {
+            let retire = if let Some(installed) = t.end.as_ref().and_then(|p| p.get()).copied() {
+                if t.pending_fill_change() {
+                    t.remember(change);
+                }
+                !t.handoff(installed)
+            } else {
+                keep_fill = t.at_fill_endpoint();
+                // A distinct plain release can only be prepared after the fill endpoint
+                // appeared. If the release was dropped, the installed width is still fill.
+                t.fill_entrance() && t.terminal && !t.at_fill_endpoint()
+            };
+            if retire && released_width.is_some() {
+                t.remember(change);
+                self.remove(k);
+            }
         }
         if let Some(t) = self.tracks.get_mut(&k)
             && matches!(t.property, Property::Enter(..))
         {
             if !Arc::ptr_eq(&t.source, source) {
-                let keep_fill =
-                    t.at_fill_endpoint() && t.end.as_ref().is_some_and(|p| p.get().is_none());
                 t.remember(change);
                 t.pose.clone_from(&source.attrs);
                 if let Property::Enter(spec, captured, pending) = &mut t.property {
@@ -465,7 +484,8 @@ impl Motion {
                         source,
                         t.source.attrs.sizing.width,
                         *spec,
-                        &captured.raw,
+                        captured,
+                        keep_fill,
                     );
                     if !t.terminal || keep_fill {
                         spec.apply_enter(captured, t.current.value().unwrap(), &mut t.pose);
@@ -490,12 +510,14 @@ impl Motion {
             return;
         }
         if !source.attrs.animation.sampled() {
+            self.withdraw(k, change);
             return;
         }
         if source.attrs.changes() && !mounted_enter {
-            if let Some(Length::Px(from)) = released_width {
-                // No entering track remains: its plain release was installed,
-                // and the writer proved its authored width never changed.
+            if !self.tracks.contains_key(&k)
+                && let Some(Length::Px(from)) = *released_width
+            {
+                // A proved literal release, or the latest display-installed Row allocation.
                 self.install_size(k, source, at, size::Run::width(source, from), from);
             } else {
                 self.bind_size(k, source, change, at);
@@ -539,7 +561,8 @@ impl Motion {
                 source,
                 source.attrs.sizing.width,
                 spec,
-                &source.raw,
+                source,
+                false,
             );
             Property::Enter(spec, source.clone(), pending)
         } else {
@@ -575,27 +598,41 @@ impl Motion {
 }
 impl Tree {
     pub(crate) fn motion_active(&mut self) -> bool {
-        let m = &mut self.elements.attrs.motion;
-        for i in (0..m.active.len()).rev() {
-            let t = m.tracks.get_mut(&m.active[i]).unwrap();
-            if let Some(at) = t.end.as_ref().and_then(|p| p.get()).copied() {
+        let e = &mut self.elements;
+        for i in (0..e.attrs.motion.active.len()).rev() {
+            let k = e.attrs.motion.active[i];
+            let m = &mut e.attrs.motion;
+            let t = m.tracks.get_mut(&k).unwrap();
+            let mut placed = false;
+            let retired = if let Some(at) = t.end.as_ref().and_then(|p| p.get()).copied() {
                 if t.needs_plain_width() {
                     continue;
                 }
-                t.handoff(at);
-            }
-            if t.end.as_ref().is_some_and(|p| p.get().is_some())
+                placed = t.pending_fill_change();
+                if placed {
+                    t.remember(&mut e.slots[k].change);
+                }
+                !t.handoff(at)
+            } else {
+                false
+            };
+            if retired
                 || t.property.size().is_some_and(|w| w.finished())
                 || matches!(&t.property,Property::ChangeGroup(r) if r.finished())
             {
                 if matches!(t.property, Property::Enter(..)) {
-                    m.remove(m.active[i]);
+                    m.remove(k);
                 } else {
                     m.unlist(i);
                 }
             }
+            if placed {
+                e.touch(k);
+                self.layers
+                    .enqueue(layers::Pass::Flow, e.layout_parent(k).unwrap(), e);
+            }
         }
-        !m.active.is_empty()
+        !e.attrs.motion.active.is_empty()
     }
     pub(crate) fn sample_motion(&mut self, at: Instant) -> bool {
         let mut changed = false;

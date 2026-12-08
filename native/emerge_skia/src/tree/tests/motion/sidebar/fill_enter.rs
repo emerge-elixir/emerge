@@ -26,8 +26,18 @@ fn a_fill_entrance_shares_the_row_until_releasing_to_the_latest_plain_width() {
     t.motion_endpoints().observe(ms(250));
     let pin = frame(&mut t, ms(500));
     verify(&pin, 90);
-    // Even a well-formed width change cannot yet consume this symbolic release.
-    assert!(p.apply(&set(2, 4, attrs(100., 1000.)), 1.).is_err());
+    // A competing height change cannot consume this symbolic release.
+    assert!(
+        p.apply(
+            &set(
+                2,
+                4,
+                block(&[px(1, 100.), px(2, 20.), policy("height", 1000., "linear")])
+            ),
+            1.
+        )
+        .is_err()
+    );
     p.apply(
         &set(
             2,
@@ -273,3 +283,5 @@ fn a_fill_entrance_uses_the_inner_offer_gaps_and_bounded_peer_of_ordinary_layout
     }
     assert!(!t.motion_active());
 }
+
+mod handoff;

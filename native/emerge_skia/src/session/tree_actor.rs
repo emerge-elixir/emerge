@@ -243,7 +243,18 @@ fn run_tree(owner: &Owner, wake: &Wake) -> Result<(), String> {
                 accepted.get_or_insert(at);
             }
             owner.stats.measure(stats::Metric::Patch, || {
-                edit.declaration.install(&mut c.tree)
+                edit.declaration
+                    .install_with_display(&mut c.tree, Instant::now(), |k| {
+                        owner
+                            .front
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .as_ref()?
+                            .bundle
+                            .scene
+                            .exit_frame
+                            .width(k)
+                    })
             });
             installed_publication = true;
             c.route = edit.route;

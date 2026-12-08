@@ -103,12 +103,12 @@ impl Dependencies {
 }
 impl Subtree {
     pub fn with_layout(mut self, shape: Shape, a: &Attrs) -> Result<Self, String> {
-        let fill_enter = self.fill_enter() || a.motion_effect == MotionEffect::FillEnter;
+        let fill_enter = self.fill_enter() || a.has_fill_enter();
         if fill_enter
             && (self.mounts != 0
                 || self.children.pool & Dependencies::NONEMPTY != 0
                 || a.animation.has_exit()
-                || a.animation.sampled() && a.motion_effect != MotionEffect::FillEnter
+                || a.animation.sampled() && !a.has_fill_enter() && !a.allows_deferred_width()
                 || a.states.any()
                 || a.scroll.port()
                 || a.rotation != Rotation::default()
@@ -122,7 +122,7 @@ impl Subtree {
         }
         if self.mounted_enter
             && ((a.animation.sampled()
-                && !(self.fill_enter() && a.motion_effect == MotionEffect::FillEnter)
+                && !(self.fill_enter() && (a.has_fill_enter() || a.allows_deferred_width()))
                 && a.motion_effect != MotionEffect::Enter
                 && !a.animation.follows()
                 && !(self.enter_axes() == 1
@@ -341,7 +341,7 @@ impl Subtree {
                     * Dependencies::CHANGE_FILL)
                 | (u8::from(matches!(a.motion_effect, MotionEffect::RowKeyframes(_)))
                     * Dependencies::REGULAR)
-                | (u8::from(a.motion_effect == MotionEffect::ChangeWidth)
+                | (u8::from(!fill_enter && a.motion_effect == MotionEffect::ChangeWidth)
                     * Dependencies::CHANGE_PX)
                 | (u8::from(width_peer) * Dependencies::DYNAMIC_PEER)
                 | (u8::from(b.width.weight().is_some()) * Dependencies::FILL),

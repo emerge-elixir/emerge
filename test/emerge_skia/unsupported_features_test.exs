@@ -604,6 +604,29 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     end
   end
 
+  test "a fill entrance cannot hand its Row slot to a two-axis change" do
+    owner =
+      el(
+        [
+          Animation.change([width(px(40)), height(px(16))], 300, :linear),
+          Event.on_click(:saved),
+          Animation.animate_enter([[width(px(8))], [width(fill())]], 200, :linear)
+        ],
+        none()
+      )
+
+    tree = row([width(px(100))], [owner, el([width(fill())], none())])
+
+    assert_raise RuntimeError, ~r/fill entrance/, fn ->
+      EmergeSkia.upload_tree(start(config(:reject)), tree)
+    end
+
+    {_, projected} = EmergeSkia.upload_tree(start(config(:warn_and_skip)), tree)
+
+    assert Map.delete(hd(projected.children).attrs, :__attrs_hash) ==
+             Map.drop(owner.attrs, [:__attrs_hash, :animate_enter])
+  end
+
   test "a conflicting entrance outside the pixel-width handoff is skipped, not its change target" do
     for {field, kid} <- [{&height/1, none()}, {&width/1, text("child")}] do
       tree =
