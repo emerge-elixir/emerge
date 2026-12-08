@@ -160,50 +160,27 @@ defmodule EmergeSkia.LiveLengthChangeTest do
       end
 
       test "#{policy} reserves the finite #{axis} peer's last pixel key" do
-        {wrap, dim, cross, view, stride} = orientation(unquote(axis))
+        finite_pair(unquote(axis), unquote(policy), [{px(8), fill()}, {px(8), px(20)}], [
+          {27..40, 10..12},
+          {60..60, 14..17},
+          {60..60, 20..20}
+        ])
+      end
 
-        tree = fn active ->
-          for {last, ink, duration} <- [{fill(), :red, 550}, {px(20), :blue, 1100}] do
-            run =
-              if active,
-                do: [Animation.animate([[dim.(px(8))], [dim.(last)]], duration, :linear)],
-                else: []
+      test "#{policy} swaps fill and pixel #{axis} allocation roles" do
+        finite_pair(unquote(axis), unquote(policy), [{fill(3), px(8)}, {px(8), fill()}], [
+          {32..50, 18..29},
+          {8..8, 40..52},
+          {8..8, 72..72}
+        ])
+      end
 
-            el(
-              [
-                dim.(if(active, do: last, else: px(8))),
-                cross.(fill()),
-                Background.color(ink) | run
-              ],
-              none()
-            )
-          end
-          |> then(&wrap.([dim.(px(80)), cross.(fill())], &1))
-        end
-
-        opts = [otp_app: :emerge, width: elem(view, 0), height: elem(view, 1)]
-
-        for render <- [
-              &EmergeSkia.TreeRenderer.render_to_pixels/3,
-              &EmergeSkia.TreeRenderer.render_to_png/3
-            ],
-            do: assert(render.(tree.(true), opts, 5000) == render.(tree.(false), opts, 5000))
-
-        Headless.mount(view, fn -> tree.(true) end, [], unsupported_features: unquote(policy))
-
-        matches = fn rr, bb ->
-          Headless.pixels_matching(fn p ->
-            edge = fn ink ->
-              Enum.count(0..79, fn i -> binary_part(p, stride * i, 4) == ink end)
-            end
-
-            edge.(<<255, 0, 0, 255>>) in rr and edge.(<<0, 0, 255, 255>>) in bb
-          end)
-        end
-
-        matches.(27..40, 10..12)
-        matches.(60..60, 14..17)
-        matches.(60..60, 20..20)
+      test "#{policy} releases both #{axis} fills to literal goals with free space left over" do
+        finite_pair(unquote(axis), unquote(policy), [{fill(3), px(8)}, {fill(), px(4)}], [
+          {27..40, 15..18},
+          {8..8, 9..12},
+          {8..8, 4..4}
+        ])
       end
 
       test "#{policy} does not wait for a paint-only #{axis} peer before holding the finite fill" do
@@ -622,6 +599,48 @@ defmodule EmergeSkia.LiveLengthChangeTest do
       w = width.(pixels)
       assert System.monotonic_time(:millisecond) < deadline
       advance(x, width, initial, intermediate? or (initial < w and w < x), deadline)
+    end
+  end
+
+  defp finite_pair(axis, policy, keys, checks) do
+    {wrap, dim, cross, view, stride} = orientation(axis)
+
+    tree = fn active ->
+      kids =
+        for {{first, last}, {ink, duration}} <- Enum.zip(keys, [{:red, 550}, {:blue, 1100}]) do
+          run =
+            if active,
+              do: [Animation.animate([[dim.(first)], [dim.(last)]], duration, :linear)],
+              else: []
+
+          el(
+            [
+              dim.(if(active, do: last, else: first)),
+              cross.(fill()),
+              Background.color(ink) | run
+            ],
+            none()
+          )
+        end
+
+      wrap.([dim.(px(80)), cross.(fill())], kids)
+    end
+
+    opts = [otp_app: :emerge, width: elem(view, 0), height: elem(view, 1)]
+
+    for render <- [
+          &EmergeSkia.TreeRenderer.render_to_pixels/3,
+          &EmergeSkia.TreeRenderer.render_to_png/3
+        ],
+        do: assert(render.(tree.(true), opts, 5000) == render.(tree.(false), opts, 5000))
+
+    Headless.mount(view, fn -> tree.(true) end, [], unsupported_features: policy)
+
+    for {rr, bb} <- checks do
+      Headless.pixels_matching(fn p ->
+        edge = fn ink -> Enum.count(0..79, fn i -> binary_part(p, stride * i, 4) == ink end) end
+        edge.(<<255, 0, 0, 255>>) in rr and edge.(<<0, 0, 255, 255>>) in bb
+      end)
     end
   end
 end

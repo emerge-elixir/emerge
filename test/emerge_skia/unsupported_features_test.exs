@@ -628,30 +628,41 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     end
   end
 
-  test "a third slot does not admit adjacent sibling keys or remove their ordinary targets" do
-    kids =
-      for keys <- [[px(8), fill(), px(6)], [px(8), fill()]] do
-        run = Animation.animate(Enum.map(keys, &[width(&1)]), 900, :linear)
-        el([width(List.last(keys)), height(fill()), Event.on_click(:owner), run], none())
+  for {special, last, error} <- [
+        {:turn, 6, ~r/adjacent length keys/},
+        {:return, 6, ~r/fill-to-pixel pairs/}
+      ] do
+    test "a third slot does not admit #{special} sibling keys or remove their ordinary targets" do
+      kids =
+        for keys <- [
+              if(unquote(special) == :turn,
+                do: [px(8), fill(), px(unquote(last))],
+                else: [fill(3), px(unquote(last))]
+              ),
+              [px(8), fill()]
+            ] do
+          run = Animation.animate(Enum.map(keys, &[width(&1)]), 900, :linear)
+          el([width(List.last(keys)), height(fill()), Event.on_click(:owner), run], none())
+        end
+
+      tree = row([width(px(60)), height(fill())], kids ++ [el([width(px(4))], none())])
+
+      assert_raise RuntimeError, unquote(Macro.escape(error)), fn ->
+        EmergeSkia.upload_tree(start(config(:reject)), tree)
       end
 
-    tree = row([width(px(60)), height(fill())], kids ++ [el([width(px(4))], none())])
+      for children <- [tree.children, Enum.reverse(tree.children)] do
+        {_, projected} =
+          EmergeSkia.upload_tree(start(config(:warn_and_skip)), %{tree | children: children})
 
-    assert_raise RuntimeError, ~r/adjacent length keys/, fn ->
-      EmergeSkia.upload_tree(start(config(:reject)), tree)
-    end
+        for {old, new} <- Enum.zip(children, projected.children) do
+          # Only the pair-specific policy conflicts. Its plain 6px slot permits
+          # the ordinary two-key sibling to run beside it and the 4px peer.
+          expected =
+            if old.attrs[:width] == px(6), do: Map.delete(old.attrs, :animate), else: old.attrs
 
-    for children <- [tree.children, Enum.reverse(tree.children)] do
-      {_, projected} =
-        EmergeSkia.upload_tree(start(config(:warn_and_skip)), %{tree | children: children})
-
-      for {old, new} <- Enum.zip(children, projected.children) do
-        # Only the three-key policy conflicts. Its plain 6px slot permits
-        # the ordinary two-key sibling to run beside it and the 4px peer.
-        expected =
-          if old.attrs[:width] == px(6), do: Map.delete(old.attrs, :animate), else: old.attrs
-
-        assert Map.delete(new.attrs, :__attrs_hash) == Map.delete(expected, :__attrs_hash)
+          assert Map.delete(new.attrs, :__attrs_hash) == Map.delete(expected, :__attrs_hash)
+        end
       end
     end
   end

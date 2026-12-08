@@ -9,6 +9,7 @@ mod labels;
 pub(super) mod literal_peer;
 pub(super) mod materials;
 mod paint_peer;
+pub(super) mod pixel_goal;
 mod pixels;
 mod repeats;
 mod reveal;

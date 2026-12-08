@@ -371,6 +371,7 @@ const FILL_TURN: u32 = 4;
 // A loop stays solo on a distributing axis, but may read an independent
 // cross offer directly. Only these literal→plain-fill rows use that path.
 const LOOP_FORWARD: u32 = 5;
+const FILL_TO_PIXEL: u32 = 6;
 impl Attrs {
     fn loop_axis(&self) -> Option<usize> {
         self.motion_effect

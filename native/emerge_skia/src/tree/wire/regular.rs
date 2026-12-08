@@ -405,6 +405,7 @@ impl Spec {
         let mut joint = n == 2;
         let mut simple = matches!(n, 2 | 3);
         let mut pixel_start = false;
+        let mut reverse = n == 2;
         let mut next = |i| -> Result<u8> {
             let row = r.block()?;
             let mut r = Reader(row);
@@ -429,6 +430,11 @@ impl Spec {
             {
                 return Err("viewport keys require bounded main-axis pixels or fill".into());
             }
+            reverse &= if i == 0 {
+                l.weight().is_some()
+            } else {
+                matches!(l, Length::Px(_))
+            };
             if i == 0 {
                 pixel_start = matches!(l, Length::Px(_));
             }
@@ -467,6 +473,7 @@ impl Spec {
                 None if n == 2 && simple => LOOP_FORWARD,
                 Some(1) if simple && n == 3 => FILL_TURN,
                 Some(1) if simple => PIXEL_TO_FILL,
+                Some(1) if reverse => FILL_TO_PIXEL,
                 Some(n) if joint && n > 1 && !pixel_start => RESTART_FILL,
                 Some(_) if joint => 1,
                 _ => 0,

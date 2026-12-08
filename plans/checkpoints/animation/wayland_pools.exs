@@ -23,6 +23,7 @@ defmodule WaylandPools do
              "independent",
              "paint-peer",
              "literal-peer",
+             "pixel-goals",
              "viewport-row",
              "viewport-column"
            ] do
@@ -40,17 +41,26 @@ defmodule WaylandPools do
         mode in ["cross-row", "viewport-row", "viewport-column"] ->
           viewport(r, api, mode)
 
-        mode == "literal-peer" ->
+        mode in ["literal-peer", "pixel-goals"] ->
+          {rows, mid, held, terminal} =
+            if mode == "pixel-goals",
+              do:
+                {[{fill(3), px(40), 1000, :red}, {fill(), px(100), 2000, :blue}],
+                 {220..270, 134..141}, {40, 115..125}, {40, 100}},
+              else:
+                {[{px(40), fill(), 1000, :red}, {px(40), px(140), 2000, :blue}],
+                 {200..280, 58..75}, {460, 90..110}, {460, 140}}
+
           tree =
             row(
               [width(px(600)), height(px(20))],
-              for {target, ms, ink} <- [{fill(), 1000, :red}, {px(140), 2000, :blue}] do
+              for {start, target, ms, ink} <- rows do
                 el(
                   [
                     width(target),
                     height(fill()),
                     Background.color(ink),
-                    Animation.animate([[width(px(40))], [width(target)]], ms, :linear)
+                    Animation.animate([[width(start)], [width(target)]], ms, :linear)
                   ],
                   none()
                 )
@@ -67,10 +77,10 @@ defmodule WaylandPools do
             {Enum.count(values, &(&1 == 0xFF0000)), Enum.count(values, &(&1 == 0x0000FF))}
           end
 
-          m = await(fn {a, b} -> a in 200..280 and b in 58..75 end, cap)
-          h = await(fn {a, b} -> a == 460 and b in 90..110 end, cap)
-          e = await(&(&1 == {460, 140}), cap)
-          IO.inspect({api, m, h, e}, label: "finite literal peer")
+          m = await(fn {a, b} -> a in elem(mid, 0) and b in elem(mid, 1) end, cap)
+          h = await(fn {a, b} -> a == elem(held, 0) and b in elem(held, 1) end, cap)
+          e = await(&(&1 == terminal), cap)
+          IO.inspect({api, m, h, e}, label: mode)
 
         mode == "paint-peer" ->
           finite = Animation.animate([[width(px(40))], [width(fill())]], 1200, :linear)

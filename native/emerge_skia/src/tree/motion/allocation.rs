@@ -7,7 +7,7 @@ pub(in crate::tree) type Basis = (u64, u32, u32);
 pub(super) struct Allocation {
     basis: Basis,
     dirty: bool,
-    literal_peer: bool,
+    paired: bool,
     segment: u8,
     hold_end: f64, // nonzero: linear hold, in seconds since this owner started
     ends: [f32; 2],
@@ -109,6 +109,9 @@ impl Motion {
             .filter(|a| !a.dirty)
             .map(|v| v.basis)
     }
+    pub(in crate::tree) fn needs_source(&self, k: Key) -> bool {
+        self.tracks[&k].allocation.is_none()
+    }
     pub(in crate::tree) fn interval(&self, k: Key, scale: f32) -> Interval {
         let t = &self.tracks[&k];
         let spec = t.property.spec().unwrap();
@@ -146,7 +149,7 @@ impl Motion {
         let t = self.tracks.get(&k).unwrap();
         let preserve = match &t.property {
             Property::Enter(s, ..) => Some(*s),
-            Property::Regular(s) if !t.terminal && t.allocation.is_some_and(|a| a.literal_peer) => {
+            Property::Regular(s) if !t.terminal && t.allocation.is_some_and(|a| a.paired) => {
                 Some(*s)
             }
             _ => None,
@@ -154,7 +157,7 @@ impl Motion {
         if let Some(s) = preserve
             && let Some(old) = t.allocation
         {
-            // Withdrawing a literal peer, like reoffering an entrance, keeps the old curve value at this phase, not its original source.
+            // Keep the admitted phase when a paired peer is withdrawn or an entrance is reoffered.
             let prev = old.at_scale(f32::from_bits(basis.2));
             let pos = t.current.value().unwrap();
             if prev[1] != ends[1] {
@@ -182,7 +185,7 @@ impl Motion {
         t.allocation = Some(Allocation {
             basis,
             dirty: false,
-            literal_peer: false,
+            paired: false,
             segment: t.pool_key().map_or(0, |(s, _)| {
                 s.segment_index(t.current.value().unwrap()) as u8
             }),
@@ -211,6 +214,11 @@ impl Motion {
             peer_track.source.attrs.motion_effect,
             MotionEffect::LiteralPair(_)
         );
+        let paired = literal
+            || [t, peer_track].into_iter().any(|t| {
+                t.source.attrs.motion_effect.keyframe_axis().is_some()
+                    && t.source.attrs.shape_at[2] == FILL_TO_PIXEL
+            });
         let pending = || {
             peer_track
                 .first
@@ -250,7 +258,7 @@ impl Motion {
                         } else if !p.terminal {
                             // An unshown replacement has no deadline yet. Its first
                             // installed scene anchors this newly admitted hold.
-                            if literal {
+                            if paired {
                                 clock = pending();
                             }
                             elapsed
@@ -288,22 +296,29 @@ impl Motion {
         self.cache_interval(k, basis, [from, end], anchor, hold_end);
         let t = self.tracks.get_mut(&k).unwrap();
         t.hold_clock = clock;
-        t.allocation.as_mut().unwrap().literal_peer = literal;
+        t.allocation.as_mut().unwrap().paired = paired;
     }
     pub(in crate::tree) fn allocation_charge(&self, k: Key, scale: f32) -> Option<f32> {
         let t = self.tracks.get(&k)?;
         let pos = t.current.value()?;
         Some(if let Some((spec, _)) = t.pool_key() {
             let a = t.allocation?;
+            // A new fill source can ask for its continuing peer before the
+            // peer's interval has been rebased to the new layout scale.
+            let ends = if scale.to_bits() == a.basis.2 {
+                a.ends
+            } else {
+                a.at_scale(scale)
+            };
             if a.hold_end > 0. {
                 hold_charge(
-                    a.ends,
+                    ends,
                     a.anchor,
                     a.hold_end,
                     t.hold_elapsed(a, self.sampled_at.unwrap_or(t.start)),
                 )
             } else {
-                spec.pool_sample_since(pos, a.ends, a.anchor)
+                spec.pool_sample_since(pos, ends, a.anchor)
             }
         } else {
             scale::pixels(pos, scale)

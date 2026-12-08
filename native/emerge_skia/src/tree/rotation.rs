@@ -25,6 +25,11 @@ impl Dependencies {
     pub fn late_nonfill(self) -> bool {
         self.edge & 1 != 0
     }
+    const PIXEL_GOAL: u8 = 8;
+    const TWO_PIXEL_GOALS: u8 = 16;
+    pub fn returning_pair(self, axis: usize) -> bool {
+        self.multiple(axis) && self.edge & Self::PIXEL_GOAL != 0
+    }
     pub fn literal_pair(self, axis: usize) -> bool {
         self.edge & (2 << axis) != 0
     }
@@ -108,7 +113,13 @@ impl Dependencies {
                 | (u8::from(self.pool & child.pool & Self::PASSIVE != 0) * Self::MANY_PASSIVE),
             width_sensitive_slot: self.width_sensitive_slot || child.width_sensitive_slot,
             width_sensitive_fit: self.width_sensitive_fit || child.width_sensitive_fit,
-            edge: self.edge | child.edge,
+            edge: self.edge
+                | child.edge
+                | if self.edge & child.edge & Self::PIXEL_GOAL != 0 {
+                    Self::TWO_PIXEL_GOALS
+                } else {
+                    0
+                },
             constrained_measure: self.constrained_measure || child.constrained_measure,
         }
     }
@@ -186,14 +197,22 @@ impl Subtree {
         }
         let b = a.sizing;
         let fixed_pair = self.direct == 2
-            && kids.column & Dependencies::FORWARD != 0
             && matches!([b.width,b.height][usize::from(shape==Shape::Column)],Length::Px(v) if v<=wire::CHANGE_WIDTH_LIMIT)
             && !a.animation.sampled()
             && !a.states.any()
             && !a.scroll.port()
             && a.rotation == Rotation::default()
             && a.layout_scale.is_none();
-        if (kids.adjacent_pool(0) || kids.adjacent_pool(1)) && !fixed_pair {
+        let forward_pair = fixed_pair && kids.column & Dependencies::FORWARD != 0;
+        if (kids.returning_pair(0) || kids.returning_pair(1))
+            && !(forward_pair || fixed_pair && kids.edge & Dependencies::TWO_PIXEL_GOALS != 0)
+        {
+            return Err(
+                "fill-to-pixel pairs require a stationary pixel pool with two finite partners"
+                    .into(),
+            );
+        }
+        if (kids.adjacent_pool(0) || kids.adjacent_pool(1)) && !forward_pair {
             return Err("adjacent length keys require a fixed linear pair with one once-only pixel-to-fill peer".into());
         }
         if kids.pool & Dependencies::FILL_ENTER != 0
@@ -223,7 +242,7 @@ impl Subtree {
                 kids.changes_height(),
             ),
         ] {
-            if kids.literal_pair(axis) && (change || pool) && (change || !fixed_pair) {
+            if kids.literal_pair(axis) && (change || pool) && (change || !forward_pair) {
                 return Err("finite literal peer requires a stationary pixel pool and one pixel-to-fill sibling".into());
             }
         }
@@ -429,7 +448,13 @@ impl Subtree {
                 | (u8::from(a.motion_effect.keyframe_axis().is_none()) * Dependencies::PASSIVE),
             width_sensitive_fit,
             width_sensitive_slot: !b.height.independent_fill() && width_sensitive_fit,
-            edge: u8::from(late_turn && b.width.weight().is_none() && !fit_after_share) | literal,
+            edge: u8::from(late_turn && b.width.weight().is_none() && !fit_after_share)
+                | literal
+                | if a.motion_effect.keyframe_axis().is_some() && a.shape_at[2] == FILL_TO_PIXEL {
+                    Dependencies::PIXEL_GOAL
+                } else {
+                    0
+                },
             constrained_measure,
             height_reader: kids.height_reader || shape.projects_height(a) || packed_share,
         };
