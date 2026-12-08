@@ -1023,6 +1023,15 @@ defmodule EmergeSkia.Compatibility do
       (extensions &&& 4) == 0 or not size_styles?(attrs, extensions) ->
         false
 
+      (extensions &&& 1 <<< 41) != 0 and kind == :el and fields == [:box_shadow] and
+        length(spec.keyframes) <= 32 and length(first.box_shadow) <= 8 ->
+        no_overrides?(attrs) and
+          Enum.all?(spec.keyframes, fn row ->
+            Enum.all?(row.box_shadow, fn shadow ->
+              inline_solid?(shadow.color) or inline_gradient?(shadow.color)
+            end)
+          end)
+
       (extensions &&& 1 <<< 39) != 0 and
         fields in [[:background], [:font_color], [:border_color], [:svg_color]] and
         length(spec.keyframes) <= 32 and

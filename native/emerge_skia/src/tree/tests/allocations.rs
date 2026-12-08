@@ -2716,6 +2716,7 @@ fn a_warm_composed_transform_pulse_through_seal_needs_no_heap() {
             "paint",
             "pixels",
             "shadows",
+            "gradient_shadows",
             "svg",
             "enter",
             "fill_enter",
@@ -2726,6 +2727,18 @@ fn a_warm_composed_transform_pulse_through_seal_needs_no_heap() {
                 if kind == "svg" {
                     let stops = std::array::from_fn::<_, 181, _>(|i| [i as u8, x as u8, 255, 255]);
                     return block(&[super::motion::materials::gradient(&stops, x)]);
+                }
+                if kind == "gradient_shadows" {
+                    let mut list = super::motion::materials::shadow(x, y, [15, 23, 42, 96]);
+                    if x != 0. {
+                        list.truncate(list.len() - 6);
+                        list.extend_from_slice(
+                            &super::motion::materials::gradient(&[[11, 22, 33, 255]; 181], 45.)
+                                [1..],
+                        );
+                        list.push(1);
+                    }
+                    return block(&[list]);
                 }
                 if kind == "shadows" {
                     return block(&[super::motion::materials::shadow(x, y, [15, 23, 42, 96])]);

@@ -907,3 +907,62 @@ fn a_solid_lifts_to_every_gradient_stop_without_losing_the_gradient_angle() {
         }
     }
 }
+
+#[test]
+fn each_shadow_lifts_its_own_stops_and_keeps_its_inset_until_the_endpoint() {
+    let at = Instant::now();
+    let solid = vec![0, 0, 0, 0];
+    let g = |s: &[[u8; 4]]| gradient(s, 90.)[1..].to_vec();
+    let end = g(&[[255, 0, 0, 255], [0, 255, 0, 128], [0, 0, 255, 0]]);
+    let mid = g(&[[128, 0, 0, 255], [0, 128, 0, 192], [0, 0, 128, 128]]);
+    let shadows = |x: f64, a: &Bytes, b: &Bytes, inset: u8| {
+        [
+            vec![52, 2],
+            [x, 4., 4., 2.]
+                .into_iter()
+                .flat_map(f64::to_be_bytes)
+                .collect(),
+            a.clone(),
+            vec![0],
+            [-x, 1., 2., 3.]
+                .into_iter()
+                .flat_map(f64::to_be_bytes)
+                .collect(),
+            b.clone(),
+            vec![inset],
+        ]
+        .concat()
+    };
+    let first = shadows(5., &solid, &end, 1);
+    let last = shadows(11., &end, &solid, 0);
+    let middle = shadows(8., &mid, &mid, 1);
+    let doc = |f: Bytes| {
+        upload(&[node(
+            1,
+            4,
+            block(&[px(1, 96.), px(2, 32.), f, color([80, 90, 100])]),
+            &[],
+        )])
+    };
+    let mut t = Tree::for_session(0);
+    let mut p = Publisher::new(0);
+    p.apply(&doc(spec(&[first.clone(), last.clone()], 100., &[0])), 1.)
+        .unwrap()
+        .install_at(&mut t, at);
+    present_initial(&mut t, at, 116., 48., 1.);
+    let pins = [(0, &first), (50, &middle), (100, &last)].map(|(n, f)| {
+        let s = frame(&mut t, at + Duration::from_millis(n), 116., 48.);
+        let mut plain = Tree::default();
+        plain.upload(&doc(f.clone())).unwrap();
+        (s, frame(&mut plain, at, 116., 48.).rasterize().unwrap())
+    });
+    assert!(pins[0].1 != pins[1].1 && pins[2].1 != pins[1].1);
+    for (s, want) in pins {
+        assert!(s.rasterize().unwrap() == want);
+    }
+    let bad = shadows(8., &g(&[[0; 4]; 2]), &solid, 0);
+    assert!(
+        p.apply(&doc(spec(&[first, last, bad], 100., &[0])), 1.)
+            .is_err()
+    );
+}

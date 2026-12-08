@@ -127,6 +127,7 @@ fn rows(r: &mut Reader, mode: Mode) -> Result<Reach> {
         None
     };
     let (mut stops, mut widest) = (0, 0);
+    let mut shadows = material::ShadowRows::default();
     for i in 0..frames {
         let row = r.block()?;
         let material = if let Some(kind) = table {
@@ -137,9 +138,10 @@ fn rows(r: &mut Reader, mode: Mode) -> Result<Reach> {
         } else {
             Material::of(row)
         };
-        let small_gradient = frames <= 32 && material.is_some_and(|k| k != Material::Shadows);
+        let variable = material.is_some_and(|k| k.variable(frames, row));
+        let small_gradient = variable && material != Some(Material::Shadows);
         if mode == Mode::Run
-            && !small_gradient
+            && !variable
             && i + 1 < frames
             && stride.replace(row.len()).is_some_and(|s| s != row.len())
         {
@@ -149,7 +151,13 @@ fn rows(r: &mut Reader, mode: Mode) -> Result<Reach> {
             if mode != Mode::Run {
                 return Err("unsupported exit keyframe field".into());
             }
-            let (n, format, extent) = kind.check(&row[3..], small_gradient)?;
+            let (n, format, extent) = if variable && kind == Material::Shadows {
+                let (n, size, extent) = shadows.check(&row[3..])?;
+                reach.max_material = reach.max_material.max(size);
+                (n, 2, extent)
+            } else {
+                kind.check(&row[3..], small_gradient)?
+            };
             if small_gradient {
                 if n > 0 && stops > 0 && stops != n {
                     return Err("inconsistent material keyframes".into());
@@ -556,7 +564,7 @@ impl Spec {
             let kind = Material::table(Reader(r.0), usize::from(frames))?;
             let row = r.block()?;
             let stride = 4 + row.len();
-            let stride = if frames <= 32 && kind.is_some_and(|k| k != Material::Shadows) {
+            let stride = if kind.is_some_and(|k| k.variable(usize::from(frames), row)) {
                 // Bounded variable rows carry their own byte lengths. The long
                 // Showcase table still jumps straight to either endpoint.
                 let mut same = true;

@@ -16,6 +16,21 @@ defmodule WaylandMaterials do
       a = if mode == "lift", do: Background.color(:teal), else: a
       b = Background.color(gradient([:white, color_rgba(40, 80, 120, 0.8), :blue], 450))
 
+      {a, b} =
+        if mode == "shadow" do
+          ink = gradient([:blue, color_rgba(20, 40, 60, 0.8), :red], 90)
+
+          list = fn outer, inner ->
+            {:box_shadow, a} = Border.shadow(offset: {4, 2}, color: outer)
+            {:box_shadow, b} = Border.inner_shadow(offset: {9, 1}, color: inner)
+            {:box_shadow, [a, b]}
+          end
+
+          {list.(:black, ink), list.(ink, :black)}
+        else
+          {a, b}
+        end
+
       tree = fn field ->
         el(
           [width(px(120)), height(px(30)), Background.color(:white)],

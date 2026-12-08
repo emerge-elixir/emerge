@@ -10,7 +10,57 @@ pub(in crate::tree) enum Kind {
     Border,
     Font,
 }
+// Stack-only schema used at admission; no shadow cursor or stop list per mount.
+#[derive(Default)]
+pub(super) struct ShadowRows {
+    stops: [usize; 8],
+}
+impl ShadowRows {
+    pub(super) fn check(&mut self, data: &[u8]) -> Result<(usize, usize, f64)> {
+        let mut r = Reader(data);
+        let n = usize::from(r.byte()?);
+        let mut extent = 0f64;
+        let slots = self
+            .stops
+            .get_mut(..n)
+            .ok_or("too many mixed shadow slots")?;
+        for count in slots.iter_mut() {
+            for v in [r.signed()?, r.signed()?, r.number()?, r.signed()?] {
+                extent = extent.max(v.abs());
+            }
+            if r.0.first() == Some(&3) {
+                r.byte()?;
+                let colors = r.long()?;
+                if !(2..=decoration::INLINE_STOPS).contains(&colors)
+                    || (*count != 0 && *count != colors)
+                {
+                    return Err("inconsistent shadow gradient stops".into());
+                }
+                *count = colors;
+                for _ in 0..colors {
+                    stop(&mut r)?;
+                }
+                r.signed()?;
+            } else {
+                stop(&mut r)?;
+            }
+            r.flag()?;
+        }
+        if !r.0.is_empty() {
+            return Err("trailing shadow bytes".into());
+        }
+        let size = 1 + slots
+            .iter()
+            .map(|n| 33 + if *n == 0 { 5 } else { 13 + 5 * n })
+            .sum::<usize>();
+        Ok((n, size.max(data.len()), extent))
+    }
+}
 impl Kind {
+    pub(super) fn variable(self, frames: usize, row: &[u8]) -> bool {
+        frames <= 32 && (self != Self::Shadows || matches!(row.get(3), Some(0..=8)))
+    }
+
     pub(super) fn of(row: &[u8]) -> Option<Self> {
         match row {
             [0, 1, 52, ..] => Some(Self::Shadows),
