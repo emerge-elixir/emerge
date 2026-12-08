@@ -421,7 +421,8 @@ defmodule EmergeSkia.Compatibility do
                     (special == :return and two_returns?(kids, axis))
 
                 cond do
-                  fixed? and no_overrides?(a) and offer_host?(e) and
+                  (fixed? or (special == :feedback and offered? and (ext &&& 1 <<< 55) != 0)) and
+                    no_overrides?(a) and offer_host?(e) and
                       partners ->
                     {:cont, :joint}
 

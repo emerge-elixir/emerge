@@ -242,13 +242,18 @@ impl Subtree {
             return Err("repeating fill starts require a stationary pool with at most eight direct children".into());
         }
         let b = a.sizing;
-        let fixed_pair = self.direct == 2
-            && matches!([b.width,b.height][usize::from(shape==Shape::Column)],Length::Px(v) if v<=wire::CHANGE_WIDTH_LIMIT)
+        let pair_length = [b.width, b.height][usize::from(shape == Shape::Column)];
+        let plain_pair = self.direct == 2
             && !a.animation.sampled()
             && !a.states.any()
             && !a.scroll.port()
             && a.rotation == Rotation::default()
             && a.layout_scale.is_none();
+        let fixed_pair =
+            plain_pair && matches!(pair_length,Length::Px(v) if v<=wire::CHANGE_WIDTH_LIMIT);
+        // A fill pair still requires an independent offer at this site. Inputs
+        // propagates no such offer along an ordinary distributing axis.
+        let forecast_pair = fixed_pair || plain_pair && pair_length == Length::Fill;
         if kids.cell & 16 != 0
             && !upward
             && !(fixed_pair
@@ -304,7 +309,7 @@ impl Subtree {
         }
         let height_pool = kids.regular_height() && shape != Shape::Row;
         if height_pool
-            && (kids.changes_height() || kids.competing(1) && !(fixed_pair && kids.feedback(1)))
+            && (kids.changes_height() || kids.competing(1) && !(forecast_pair && kids.feedback(1)))
         {
             return Err("regular fill height requires passive allocation peers".into());
         }
@@ -324,7 +329,7 @@ impl Subtree {
         // Each candidate is checked at its incoming site in batch + domains.
         let width_pool = kids.regular_width() && shape != Shape::Column;
         if width_pool
-            && (kids.changes_fill() || kids.competing(0) && !(fixed_pair && kids.feedback(0)))
+            && (kids.changes_fill() || kids.competing(0) && !(forecast_pair && kids.feedback(0)))
         {
             return Err("regular fill width requires passive allocation peers".into());
         }

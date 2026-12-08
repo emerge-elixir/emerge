@@ -419,3 +419,66 @@ fn mixed_deadlines_release_the_finite_leaf_against_the_frozen_loop_charge() {
         }
     }
 }
+
+#[test]
+fn a_forecast_pair_uses_its_cross_hosts_offer_and_preserves_clocks_on_edits() {
+    let epoch = Instant::now();
+    let at = |ms| epoch + Duration::from_millis(ms);
+    for axis in [1, 2] {
+        let kind = if axis == 1 { 1 } else { 3 };
+        let outer = 4 - kind;
+        let host = |v| block(&[px(axis, v), px(3 - axis, 12.)]);
+        for (order, scale) in [([2, 3], 0.5), ([3, 2], 1.), ([2, 3], 2.)] {
+            let band = Band { axis, order, scale };
+            let mut p = Publisher::new(0);
+            let mut t = Tree::for_session(0);
+            p.apply(
+                &upload(&[
+                    node(10, outer, host(600.), &[1]),
+                    node(1, kind, block(&[vec![axis, 0], px(3 - axis, 12.)]), &order),
+                    node(2, 4, owner(axis, 40., 1000., "linear", false), &[]),
+                    node(3, 4, owner(axis, 200., 2000., "linear", true), &[]),
+                ]),
+                scale,
+            )
+            .unwrap()
+            .install_at(&mut t, epoch);
+            let first = band.check(&mut t, epoch, [40., 200.]);
+            t.motion_endpoints().observe(epoch);
+            let pin = first.rasterize().unwrap();
+            for (ts, expected) in [
+                (500, [175., 290.]),
+                (600, [202., 296.]),
+                (750, [202.75, 80.]),
+                (850, [272.27, 123.45]),
+                (1000, [343.9625, 156.0375]),
+                (1250, [420., 80.]),
+                (1500, [335., 165.]),
+                (2000, [335., 165.]),
+            ] {
+                if ts == 600 {
+                    p.apply(&set(10, outer, host(500.)), scale)
+                        .unwrap()
+                        .install_at(&mut t, at(ts));
+                }
+                if ts == 750 {
+                    p.apply(&set(3, 4, owner(axis, 80., 500., "linear", true)), scale)
+                        .unwrap()
+                        .install_at(&mut t, at(ts));
+                }
+                band.check(&mut t, at(ts), expected);
+                t.motion_endpoints().observe(at(ts));
+                assert!(t.motion_active());
+            }
+            assert!(first.rasterize().unwrap() == pin); // An ancestor losing its definite cross offer must not partially publish.
+            assert!(
+                p.apply(
+                    &set(10, outer, block(&[vec![axis, 1], px(3 - axis, 12.)])),
+                    scale
+                )
+                .is_err()
+            );
+            band.check(&mut t, at(2250), [420., 80.]);
+        }
+    }
+}

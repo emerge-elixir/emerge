@@ -25,6 +25,7 @@ defmodule WaylandPools do
              "literal-peer",
              "literal-loop",
              "fill-loop",
+             "offered-loop",
              "pixel-goals",
              "withdraw",
              "reoffer",
@@ -327,12 +328,12 @@ defmodule WaylandPools do
           e = await(&(&1 == terminal), cap)
           IO.inspect({api, m, h, e}, label: mode)
 
-        mode in ["literal-loop", "fill-loop"] ->
-          feedback = mode == "fill-loop"
+        mode in ["literal-loop", "fill-loop", "offered-loop"] ->
+          feedback = mode != "literal-loop"
 
           tree =
             row(
-              [width(px(600)), height(px(20))],
+              [width(if(mode == "offered-loop", do: fill(), else: px(600))), height(px(20))],
               for {to, ink, period, repeat} <- [
                     {fill(), :red, 1000, :once},
                     {if(feedback, do: fill(), else: px(140)), :blue,
@@ -349,6 +350,11 @@ defmodule WaylandPools do
                 )
               end
             )
+
+          tree =
+            if mode == "offered-loop",
+              do: column([width(px(600)), height(px(20))], [tree]),
+              else: tree
 
           EmergeSkia.upload_tree(r, tree)
           cap = fn -> strip_colors(600) end

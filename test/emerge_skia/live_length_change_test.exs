@@ -273,6 +273,17 @@ defmodule EmergeSkia.LiveLengthChangeTest do
         )
       end
 
+      test "#{policy} uses a real cross offer for a finite/looping #{axis} pair" do
+        finite_pair(
+          unquote(axis),
+          unquote(policy),
+          [{px(8), fill()}, {px(8), fill()}],
+          [{25..38, 15..24}, {48..55, 24..32}, {40..46, 34..40}, {67..72, 8..13}],
+          :loop,
+          :offered
+        )
+      end
+
       test "#{policy} swaps fill and pixel #{axis} allocation roles" do
         finite_pair(unquote(axis), unquote(policy), [{fill(3), px(8)}, {px(8), fill()}], [
           {32..50, 18..29},
@@ -708,7 +719,7 @@ defmodule EmergeSkia.LiveLengthChangeTest do
     end
   end
 
-  defp finite_pair(axis, policy, keys, checks, blue_repeat \\ :once) do
+  defp finite_pair(axis, policy, keys, checks, blue_repeat \\ :once, site \\ :fixed) do
     {wrap, dim, cross, view, stride} = orientation(axis)
 
     tree = fn active ->
@@ -736,7 +747,12 @@ defmodule EmergeSkia.LiveLengthChangeTest do
           )
         end
 
-      wrap.([dim.(px(80)), cross.(fill())], kids)
+      if site == :offered do
+        host = if axis == :width, do: &column/2, else: &row/2
+        host.([dim.(px(80)), cross.(fill())], [wrap.([dim.(fill()), cross.(fill())], kids)])
+      else
+        wrap.([dim.(px(80)), cross.(fill())], kids)
+      end
     end
 
     opts = [otp_app: :emerge, width: elem(view, 0), height: elem(view, 1)]

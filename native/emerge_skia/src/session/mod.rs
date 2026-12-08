@@ -708,7 +708,8 @@ fn animation_extensions_nif() -> u64 {
     // Bit 52: px to natural main extent of one independent looping pixel child.
     // Bit 53: a natural linear endpoint blends the distribution of two ordinary fills.
     // Bit 54: finite root content endpoint above a looping fill and passive fill.
-    (1u64 << 55) - 1
+    // Bit 55: the finite/looping sibling pair can use an independently offered fill pool.
+    (1u64 << 56) - 1
 }
 #[rustler::nif]
 fn enter_translations_nif() -> bool {

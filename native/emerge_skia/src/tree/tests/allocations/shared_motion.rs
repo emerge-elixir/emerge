@@ -11,6 +11,7 @@ fn fixture(n: u64, owners: u64, kind: &str, plain: Option<f64>) -> Bytes {
     let attr = |l, h| block(&[l, h]);
     let moving = matches!(kind, "moving" | "mixed" | "independent");
     let independent = kind == "independent";
+    let coupled = kind == "coupled";
     let mixed = kind == "mixed" || independent;
     let period = if kind == "mixed" { 1. } else { 2. };
     let room = if moving {
@@ -53,7 +54,14 @@ fn fixture(n: u64, owners: u64, kind: &str, plain: Option<f64>) -> Bytes {
             } else {
                 f64::from(room as f32 / owners as f32)
             };
-            owner[0] = px(1, 40. + (end - 40.) * u.min(1.));
+            owner[0] = px(
+                1,
+                if coupled {
+                    copresented(owners, u)[0]
+                } else {
+                    40. + (end - 40.) * u.min(1.)
+                },
+            );
         }
     } else {
         owner.push(if kind == "paint" {
@@ -83,9 +91,25 @@ fn fixture(n: u64, owners: u64, kind: &str, plain: Option<f64>) -> Bytes {
         (4, passive),
     ]
     .into_iter()
-    .chain(independent.then(|| {
+    .chain((independent || coupled).then(|| {
         let ink = color([30, 100, 200]);
-        let style = if let Some(u) = plain {
+        let style = if coupled {
+            if let Some(u) = plain {
+                block(&[px(1, copresented(owners, u)[1]), px(2, 4.), ink])
+            } else {
+                block(&[
+                    px(1, 4.),
+                    px(2, 4.),
+                    ink,
+                    keyframes(
+                        &[block(&[px(1, 200.)]), block(&[vec![1, 0]])],
+                        2000.,
+                        "linear",
+                        &[1],
+                    ),
+                ])
+            }
+        } else if let Some(u) = plain {
             block(&[px(1, 300. + 724. * (u / 3.).fract()), px(2, 4.), ink])
         } else {
             block(&[
@@ -111,18 +135,38 @@ fn fixture(n: u64, owners: u64, kind: &str, plain: Option<f64>) -> Bytes {
             .map(|i| match i {
                 1 if independent => record(1, 0, 3, &[2, 3, n]),
                 1 => record(1, 0, 3, &[2, 3]),
-                2 => record(2, 1, 1, &(4..4 + owners).collect::<Vec<_>>()),
+                2 => record(
+                    2,
+                    1,
+                    1,
+                    &(4..4 + owners)
+                        .chain(coupled.then_some(n))
+                        .collect::<Vec<_>>(),
+                ),
                 3 => record(
                     3,
                     2,
                     3,
-                    &(4 + owners..=n - u64::from(independent)).collect::<Vec<_>>(),
+                    &(4 + owners..=n - u64::from(independent || coupled)).collect::<Vec<_>>(),
                 ),
-                i if independent && i == n => record(i, 5, 4, &[]),
+                i if (independent || coupled) && i == n => record(i, 5, 4, &[]),
                 i => record(i, if i < 4 + owners { 3 } else { 4 }, 4, &[]),
             })
             .collect::<Vec<_>>(),
     )
+}
+
+// Frame 60 and the finite deadline in main@1807828's actual 120Hz
+// workload. Re-solving just the midpoint from the initial declarations is
+// observably wrong. Other participant counts need their own oracle.
+fn copresented(owners: u64, phase: f64) -> [f64; 2] {
+    match (owners, phase) {
+        (1, 0.5) => [356.7502, 350.49957],
+        (1, 1.) => [615.7522, 408.24783],
+        (32, 0.5) => [33.65625, 150.],
+        (32, 1.) => [28.385416, 115.6667],
+        _ => panic!("no reference capture for {owners} owners at {phase}"),
+    }
 }
 
 #[test]
@@ -136,7 +180,7 @@ fn run(c: Counter) {
     assert!(nodes > owners + 4 && owners > 0 && nodes <= 65000);
     assert!(matches!(
         kind.as_str(),
-        "paint" | "pixel" | "length" | "moving" | "mixed" | "independent"
+        "paint" | "pixel" | "length" | "moving" | "mixed" | "independent" | "coupled"
     ));
     let wire = fixture(nodes, owners, &kind, None);
     let store = storage::Storage::default();
@@ -156,7 +200,7 @@ fn run(c: Counter) {
     let cold_bytes = (c.requested)();
     let expected_groups = usize::from(matches!(
         kind.as_str(),
-        "length" | "moving" | "mixed" | "independent"
+        "length" | "moving" | "mixed" | "independent" | "coupled"
     ));
     assert_eq!(shapes::FillShares::take_endpoint_groups(), expected_groups);
     let mut times = [0u128; 119];
@@ -168,7 +212,7 @@ fn run(c: Counter) {
     for (i, elapsed) in times.iter_mut().enumerate() {
         let n = i + 1;
         let u = n as f64 / 120.;
-        let now = at + Duration::from_secs_f64(u);
+        let now = at + Duration::from_micros(n as u64 * 1_000_000 / 120);
         let begin = Instant::now();
         let (scene, calls) = c.measure(|| {
             t.sample_motion(now);
@@ -190,7 +234,10 @@ fn run(c: Counter) {
             t.layers
                 .trace
                 .iter()
-                .filter(|(_, id, _)| *id >= 4 + owners && !(kind == "independent" && *id == nodes))
+                .filter(|(_, id, _)| {
+                    *id >= 4 + owners
+                        && !(matches!(kind.as_str(), "independent" | "coupled") && *id == nodes)
+                })
                 .count(),
         );
         if n == 60 {
@@ -211,7 +258,8 @@ fn run(c: Counter) {
     assert_plain(nodes, owners, &kind, 1., &end, &t);
     let more_groups = shapes::FillShares::take_endpoint_groups();
     let moving = matches!(kind.as_str(), "moving" | "mixed" | "independent");
-    assert_eq!(t.motion_active(), moving);
+    let coupled = kind == "coupled";
+    assert_eq!(t.motion_active(), moving || coupled);
     if moving {
         for u in [1.5, 2., 2.25] {
             assert!(t.sample_motion(at + Duration::from_secs_f64(u)));
@@ -219,16 +267,20 @@ fn run(c: Counter) {
             let s = t.seal().unwrap();
             assert_plain(nodes, owners, &kind, u, &s, &t);
         }
-    } else {
+    } else if !coupled {
         assert!(!t.sample_motion(now + Duration::from_secs(1)));
     }
     // Remove the foreign loop(s) just as in the pinned workload. The finite
     // children keep their terminal fill charge, with no remaining clock.
-    if matches!(kind.as_str(), "mixed" | "independent") {
-        let when = at + Duration::from_secs(3);
+    if matches!(kind.as_str(), "mixed" | "independent" | "coupled") {
+        let when = if coupled {
+            now + Duration::from_micros(1)
+        } else {
+            at + Duration::from_secs(3)
+        };
         let edit = set(2, 1, block(&[vec![1, 0], px(2, 4.)]));
         p.apply(&edit, 1.).unwrap().install_at(&mut t, when);
-        if kind == "independent" {
+        if kind == "independent" || coupled {
             p.apply(
                 &set(
                     nodes,
@@ -240,13 +292,17 @@ fn run(c: Counter) {
             .unwrap()
             .install_at(&mut t, when);
         }
+        t.sample_motion(when);
         t.refresh(1024., 1024., 1.).unwrap();
         drop(t.seal().unwrap());
         assert_eq!(
             t.layers.frames[t.elements.ids[&4]].width,
-            1024. / owners as f32
+            (if coupled { 1020. } else { 1024. }) / owners as f32
         );
         assert!(!t.motion_active());
+        if coupled {
+            measure_retarget(c, &mut p, &mut t, nodes, owners, when);
+        }
     }
     times.sort_unstable();
     eprintln!(
@@ -255,10 +311,96 @@ fn run(c: Counter) {
         store.document.bytes(),
         store.workspace.bytes()
     );
-    assert_eq!(more_groups, if moving { 120 } else { 0 });
-    assert!(touches <= owners as usize + usize::from(moving) + usize::from(kind == "independent"));
+    assert_eq!(more_groups, if moving || coupled { 120 } else { 0 });
+    assert!(
+        touches
+            <= owners as usize
+                + usize::from(moving)
+                + usize::from(kind == "independent" || coupled)
+    );
     assert_eq!(passive_visits, 0);
     assert_eq!(max_warm, [0; 3]);
+}
+// Separate from the 120-sample workload: restore the foreign loop beside
+// the already released finite owners, then replace only that loop. A pinned
+// scene must remain usable while this new run starts at its displayed zero.
+fn measure_retarget(
+    c: Counter,
+    p: &mut Publisher,
+    t: &mut Tree,
+    n: u64,
+    owners: u64,
+    epoch: Instant,
+) {
+    let style = |start, ms| {
+        set(
+            n,
+            4,
+            block(&[
+                px(1, 4.),
+                px(2, 4.),
+                color([30, 100, 200]),
+                keyframes(
+                    &[block(&[px(1, start)]), block(&[vec![1, 0]])],
+                    ms,
+                    "linear",
+                    &[1],
+                ),
+            ]),
+        )
+    };
+    let frame = |t: &mut Tree, ts, loop_width: f32| {
+        t.sample_motion(ts);
+        t.refresh(1024., 1024., 1.).unwrap();
+        let s = t.seal().unwrap();
+        t.motion_endpoints().observe(ts);
+        let width = |id| t.layers.frames[t.elements.ids[&id]].width;
+        assert!(
+            (width(n) - loop_width).abs() < 0.002
+                && (width(4) - (1024. - loop_width) / owners as f32).abs() < 0.002,
+            "{loop_width}: {}/{}",
+            width(4),
+            width(n)
+        );
+        s
+    };
+    let share = 1024. / (owners + 1) as f32;
+    let start = epoch + Duration::from_secs(1);
+    p.apply(&style(200., 2000.), 1.)
+        .unwrap()
+        .install_at(t, start);
+    let pin = frame(t, start, 200.);
+    let old = pin.rasterize().unwrap();
+    drop(frame(
+        t,
+        start + Duration::from_millis(250),
+        200. + (share - 200.) * 0.125,
+    ));
+    let at = start + Duration::from_millis(350);
+    let edit = style(80., 500.);
+    let begin = Instant::now();
+    let (_, calls) = c.measure(|| {
+        p.apply(&edit, 1.).unwrap().install_at(t, at);
+        drop(frame(t, at, 80.));
+    });
+    let bytes = (c.requested)();
+    let us = begin.elapsed().as_micros();
+    let visits = t.layers.trace.len();
+    assert!(
+        !t.layers
+            .trace
+            .iter()
+            .any(|(_, id, _)| *id >= 4 + owners && *id != n)
+    );
+    drop(frame(
+        t,
+        at + Duration::from_millis(250),
+        (80. + share) * 0.5,
+    ));
+    assert!(pin.rasterize().unwrap() == old);
+    eprintln!(
+        "separate loop replacement nodes={n} owners={owners} patch_through_checked_seal_us={us} calls={calls:?} requested={bytes} pass_visits={visits}"
+    );
 }
 fn assert_plain(n: u64, owners: u64, kind: &str, u: f64, s: &Scene, t: &Tree) {
     let mut d = Tree::default();
@@ -266,11 +408,21 @@ fn assert_plain(n: u64, owners: u64, kind: &str, u: f64, s: &Scene, t: &Tree) {
     d.refresh(1024., 1024., 1.).unwrap();
     for id in (1..=2)
         .chain(4..4 + owners)
-        .chain((kind == "independent").then_some(n))
+        .chain(matches!(kind, "independent" | "coupled").then_some(n))
     {
         let actual = t.layers.frames[t.elements.ids[&id]];
         let expected = d.layers.frames[d.elements.ids[&id]];
-        assert_eq!(actual, expected, "{kind} phase {u}");
+        if kind == "coupled" {
+            assert!(
+                (actual.x - expected.x).abs() < 0.002
+                    && (actual.width - expected.width).abs() < 0.002
+                    && actual.y == expected.y
+                    && actual.height == expected.height,
+                "{id}: {actual:?} != {expected:?} at {u}"
+            );
+        } else {
+            assert_eq!(actual, expected, "{kind} phase {u}");
+        }
     }
     assert!(
         s.rasterize().unwrap() == d.seal().unwrap().rasterize().unwrap(),

@@ -189,6 +189,10 @@ enum Split {
 }
 impl FillShares {
     #[cfg(test)]
+    pub(in crate::tree) fn count_endpoint_group() {
+        ENDPOINT_GROUPS.set(ENDPOINT_GROUPS.get() + 1);
+    }
+    #[cfg(test)]
     pub(in crate::tree) fn take_endpoint_groups() -> usize {
         ENDPOINT_GROUPS.replace(0)
     }
@@ -320,7 +324,7 @@ impl FillShares {
             return;
         }
         #[cfg(test)]
-        ENDPOINT_GROUPS.set(ENDPOINT_GROUPS.get() + 1);
+        Self::count_endpoint_group();
         if let Some(peer) = peer {
             let [Length::Px(from), to] = e.attrs.motion.pool_lengths(owner) else {
                 unreachable!("forward participant")

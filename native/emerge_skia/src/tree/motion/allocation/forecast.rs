@@ -100,6 +100,8 @@ impl Motion {
                 prior
             };
         }
+        #[cfg(test)]
+        shapes::FillShares::count_endpoint_group();
         // A sibling projects a frozen charge (Some) or the ordinary joint split
         // after release (None). A natural parent instead offers its old extent;
         // at native release it no longer offers a definite space at all.
