@@ -238,7 +238,100 @@ fn a_sparse_viewport_key_replacement_waits_for_its_own_display_and_cannot_move_b
         .apply(&set(2, 1, attrs(&[fill(), px(1, 40.)])), 1.)
         .err()
         .expect("only the display supplies a viewport key");
-    assert_eq!(err, "viewport length keys require the viewport root");
+    assert_eq!(
+        err,
+        "length keys need the viewport or a definite Column cross width"
+    );
     assert_eq!(s.hits.target_at(s.viewport, 19., 2.).unwrap().1, 3);
     assert!(s.hits.target_at(s.viewport, 21., 2.).is_none());
+}
+
+#[test]
+fn a_cross_offered_row_reads_the_columns_padded_width_not_the_viewport() {
+    use crate::tree::tests::attribute_table::{record, table};
+    let at = Instant::now();
+    let ms = |n| at + Duration::from_millis(n);
+    let host = |len| {
+        block(&[
+            len,
+            px(2, 12.),
+            [
+                vec![3, 1],
+                [0., 10., 0., 10.]
+                    .into_iter()
+                    .flat_map(f64::to_be_bytes)
+                    .collect(),
+            ]
+            .concat(),
+        ])
+    };
+    let run = |n, d| {
+        keyframes(
+            &[block(&[px(1, n)]), block(&[vec![1, 0]])],
+            d,
+            "linear",
+            &[0],
+        )
+    };
+    let raw = upload(&[
+        node(1, 3, host(px(1, 420.)), &[2]),
+        node(
+            2,
+            1,
+            block(&[px(1, 100.), px(2, 12.), run(100., 2000.)]),
+            &[3, 4],
+        ),
+        node(
+            3,
+            4,
+            block(&[
+                vec![1, 0],
+                vec![2, 0],
+                vec![40, 1],
+                color([255, 0, 0]),
+                run(40., 1000.),
+            ]),
+            &[],
+        ),
+        node(
+            4,
+            4,
+            block(&[vec![1, 0], vec![2, 0], vec![40, 1], color([0, 0, 255])]),
+            &[],
+        ),
+    ]);
+    let mut t = Tree::for_session(0);
+    let mut p = Publisher::new(0);
+    p.apply(&raw, 1.).unwrap().install_at(&mut t, at);
+    let check = |t: &mut Tree, n, room, a| {
+        t.sample_motion(ms(n));
+        t.refresh(800., 12., 1.).unwrap();
+        let s = t.seal().unwrap();
+        let f = |i| t.layers.frames[t.elements.ids[&i]];
+        assert_eq!((f(2).width, f(3).width, f(4).x), (room, a, 10. + a));
+        let x = 10. + a + 2.;
+        let (_, id, local, _) = s.hits.target_at(s.viewport, x, 3.).unwrap();
+        assert_eq!((id, local), (4, 2.));
+        let pix = s.rasterize().unwrap();
+        let i = (3 * 800 + x as usize) * 4;
+        assert_eq!(&pix[i..i + 4], &[0, 0, 255, 255]);
+        s
+    };
+    check(&mut t, 0, 100., 40.);
+    t.motion_endpoints().observe(at);
+    let pin = check(&mut t, 500, 175., 63.75);
+    p.apply(
+        &table(1, 1, &[(3, host(px(1, 620.)))], &[record(1, 0, 3, &[2])]),
+        1.,
+    )
+    .unwrap()
+    .install_at(&mut t, ms(500));
+    check(&mut t, 500, 225., 76.25);
+    assert!(p.apply(&set(1, 3, host(vec![1, 1])), 1.).is_err());
+    check(&mut t, 1000, 350., 175.);
+    t.motion_endpoints().observe(ms(1000));
+    check(&mut t, 2000, 600., 300.);
+    t.motion_endpoints().observe(ms(2000));
+    assert!(!t.motion_active());
+    assert_eq!(pin.hits.target_at(pin.viewport, 76., 3.).unwrap().1, 4);
 }

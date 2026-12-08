@@ -693,8 +693,8 @@ fn exit_translations_nif() -> bool {
 }
 #[rustler::nif]
 fn animation_extensions_nif() -> u64 {
-    // Bit 36: a finite adjacent-segment turn and its pixel-to-fill sibling.
-    (1u64 << 37) - 1
+    // Bit 37: sample a Row width against an independent Column cross offer.
+    (1u64 << 38) - 1
 }
 #[rustler::nif]
 fn enter_translations_nif() -> bool {

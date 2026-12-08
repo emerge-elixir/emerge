@@ -138,7 +138,7 @@ defmodule EmergeSkia.Compatibility do
           do: :wide_metrics,
           else: site
         ),
-        host
+        {host, incoming}
       )
 
     {hidden?, warnings} =
@@ -341,7 +341,7 @@ defmodule EmergeSkia.Compatibility do
       (ext &&& 134_217_728) != 0 and a[axis] == :fill and (incoming &&& axis_bit(axis)) != 0 and
         offer_host?(e)
 
-    moving? = moving_main?(e, ext, host)
+    moving? = moving_main?(e, ext, {host, incoming})
 
     bounded_moving? = moving? and Enum.count_until(kids, &is_nil(&1.attrs[:animate]), 2) < 2
 
@@ -430,14 +430,16 @@ defmodule EmergeSkia.Compatibility do
 
   defp allocation_site(_, _, _), do: nil
 
-  defp moving_main?(%{type: k, attrs: %{animate: spec} = a} = e, ext, host)
+  defp moving_main?(%{type: k, attrs: %{animate: spec} = a} = e, ext, {host, incoming})
        when k in [:row, :column] and (ext &&& 268_435_456) != 0 do
     axis = if k == :row, do: :width, else: :height
 
     rows = Emerge.Engine.AttrValidation.normalize_animation!(spec).keyframes
 
     viewport? =
-      host == :root and (ext &&& 1_073_741_824) != 0 and length(rows) <= 32 and
+      ((host == :root and (ext &&& 1_073_741_824) != 0) or
+         (k == :row and host == :column and (incoming &&& 1) != 0 and (ext &&& 1 <<< 37) != 0)) and
+        length(rows) <= 32 and
         Enum.any?(rows, &(&1[axis] == :fill)) and e.nearby == [] and
         Enum.all?(e.children, &viewport_cell?/1)
 
@@ -642,7 +644,7 @@ defmodule EmergeSkia.Compatibility do
            legacy_spacing?: legacy_spacing?
          },
          site,
-         host
+         {host, incoming}
        ) do
     {kept, mask} =
       Enum.reduce(attrs, {attrs, 0}, fn
@@ -735,7 +737,8 @@ defmodule EmergeSkia.Compatibility do
           spec = Emerge.Engine.AttrValidation.normalize_animation!(val)
 
           # The parent checked the whole pool, including each regular owner.
-          if site in [:keyframe_row, :keyframe_column] or moving_main?(element, extensions, host) or
+          if site in [:keyframe_row, :keyframe_column] or
+               moving_main?(element, extensions, {host, incoming}) or
                regular?(kind, attrs, spec, scope) or
                scaled_regular?(element, spec, extensions, host) or
                extended_regular?(kind, attrs, spec, extensions),

@@ -117,8 +117,11 @@ impl Inputs {
         }
         let mut next = self.font(a, scale);
         let viewport = a.motion_effect.viewport_axis();
-        if viewport.is_some() && self.height_site != HeightSite::Root {
-            return Err("viewport length keys require the viewport root".into());
+        if viewport.is_some()
+            && self.height_site != HeightSite::Root
+            && !(viewport == Some(0) && self.offers & 16 != 0)
+        {
+            return Err("length keys need the viewport or a definite Column cross width".into());
         }
         if a.motion_effect
             .keyframe_axis()
@@ -144,7 +147,9 @@ impl Inputs {
         // offer on its participants. Only the unary/cross path passes one on.
         next.offers = match shape {
             Shape::Row => ((definite & 1) << 2) | if plain { definite & 2 } else { 0 },
-            Shape::Column => ((definite & 2) << 2) | if plain { definite & 1 } else { 0 },
+            // Keep a site bit as well as the independent width bit; an El can
+            // pass a unary offer but is not a distributing Column.
+            Shape::Column => ((definite & 2) << 2) | if plain { (definite & 1) * 17 } else { 0 },
             Shape::El if plain => definite,
             _ => 0,
         };

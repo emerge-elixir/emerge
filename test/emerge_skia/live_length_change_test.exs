@@ -67,6 +67,34 @@ defmodule EmergeSkia.LiveLengthChangeTest do
       end)
     end
 
+    test "#{policy} samples a Row against its Column’s inner width before splitting fill" do
+      parent = Animation.animate([[width(px(40))], [width(fill())]], 900, :linear)
+      child = Animation.animate([[width(px(8))], [width(fill())]], 450, :linear)
+
+      tree =
+        column([width(px(84)), height(fill()), padding_xy(2, 0)], [
+          row([width(fill()), height(fill()), parent], [
+            el([width(fill()), height(fill()), Background.color(:red), child], none()),
+            el([width(fill()), height(fill()), Background.color(:blue)], none())
+          ])
+        ])
+
+      Headless.mount({120, 10}, fn -> tree end, [], unsupported_features: unquote(policy))
+
+      edges = fn p ->
+        for ink <- [<<255, 0, 0, 255>>, <<0, 0, 255, 255>>],
+            do: Enum.count(0..119, &(binary_part(p, 4 * &1, 4) == ink))
+      end
+
+      Headless.pixels_matching(fn p ->
+        case edges.(p) do
+          [a, b] -> a in 30..37 and abs(a - b) <= 1
+        end
+      end)
+
+      Headless.pixels_matching(fn p -> edges.(p) == [40, 40] end)
+    end
+
     for axis <- [:width, :height] do
       test "#{policy} resolves a viewport #{axis} fill key before the child changes segment" do
         {wrap, dim, cross, view, stride} = orientation(unquote(axis))

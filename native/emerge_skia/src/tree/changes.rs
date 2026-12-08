@@ -507,6 +507,11 @@ impl Layers {
         let next = &e.attrs[k];
         let depth = e.depth(k);
         let shape = e.slots[k].shape;
+        // A replaced offer-relative width can have the same normalized Fill
+        // and incoming offer but a different first sample. Flow owns that width.
+        if [old.motion_effect, next.motion_effect].contains(&MotionEffect::ViewportWidth) {
+            self.enqueue(Pass::Flow, k, e);
+        }
         // Replacing a regular length table can leave the normalized Fill
         // declaration and effect unchanged. Its new track still needs a first
         // allocation, even when the pulse has exactly the previous timestamp.

@@ -1,4 +1,4 @@
-//! Retained equivalents of main's `shared_animation` paint, pixel and length
+//! Retained equivalents of main's `shared_animation` paint, pixel and length-pool
 //! fixtures. One case per process. Measures actor work, not presentation rate.
 use super::*;
 use crate::tree::tests::{
@@ -9,9 +9,14 @@ use std::time::{Duration, Instant};
 
 fn fixture(n: u64, owners: u64, kind: &str, plain: Option<f64>) -> Bytes {
     let attr = |l, h| block(&[l, h]);
-    let moving = kind == "moving";
+    let moving = matches!(kind, "moving" | "mixed");
+    let mixed = kind == "mixed";
     let room = if moving {
-        600. + 200. * ((plain.unwrap_or(0.) / 2.) % 1.)
+        if mixed {
+            600. + 424. * plain.unwrap_or(0.).fract()
+        } else {
+            600. + 200. * ((plain.unwrap_or(0.) / 2.) % 1.)
+        }
     } else {
         1024.
     };
@@ -23,8 +28,11 @@ fn fixture(n: u64, owners: u64, kind: &str, plain: Option<f64>) -> Bytes {
                 vec![1, 0],
                 px(2, 4.),
                 keyframes(
-                    &[block(&[px(1, 600.)]), block(&[px(1, 800.)])],
-                    2000.,
+                    &[
+                        block(&[px(1, 600.)]),
+                        block(&[if mixed { vec![1, 0] } else { px(1, 800.) }]),
+                    ],
+                    if mixed { 1000. } else { 2000. },
                     "linear",
                     &[1],
                 ),
@@ -97,7 +105,7 @@ fn run(c: Counter) {
     assert!(nodes > owners + 4 && owners > 0 && nodes <= 65000);
     assert!(matches!(
         kind.as_str(),
-        "paint" | "pixel" | "length" | "moving"
+        "paint" | "pixel" | "length" | "moving" | "mixed"
     ));
     let wire = fixture(nodes, owners, &kind, None);
     let store = storage::Storage::default();
@@ -115,7 +123,7 @@ fn run(c: Counter) {
     });
     let cold_us = begin.elapsed().as_micros();
     let cold_bytes = (c.requested)();
-    let expected_groups = usize::from(matches!(kind.as_str(), "length" | "moving"));
+    let expected_groups = usize::from(matches!(kind.as_str(), "length" | "moving" | "mixed"));
     assert_eq!(shapes::FillShares::take_endpoint_groups(), expected_groups);
     let mut times = [0u128; 119];
     let mut touches = 0;
@@ -168,7 +176,7 @@ fn run(c: Counter) {
     let release_bytes = (c.requested)();
     assert_plain(nodes, owners, &kind, 1., &end, &t);
     let more_groups = shapes::FillShares::take_endpoint_groups();
-    let moving = kind == "moving";
+    let moving = matches!(kind.as_str(), "moving" | "mixed");
     assert_eq!(t.motion_active(), moving);
     if moving {
         for u in [1.5, 2., 2.25] {

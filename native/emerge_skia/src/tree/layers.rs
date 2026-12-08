@@ -899,7 +899,7 @@ impl Layers {
         let mut edges = if swap { [h, w] } else { [w, h] };
         // A live symbolic root reads the viewport, not its previous box. Its
         // children read the resulting ordinary edge; scene.viewport stays real.
-        if let Some(axis) = e.attrs[root].motion_effect.viewport_axis()
+        if let Some(axis @ 1) = e.attrs[root].motion_effect.viewport_axis()
             && e.attrs.version.is_some()
         {
             edges[axis] = e
@@ -1567,7 +1567,14 @@ impl Layers {
     fn width_for(&self, e: &Elements, k: Key, edge: Constraint, height: Option<f32>) -> Width {
         let b = e.attrs[k].sizing;
         let scale = self.context[k].inputs.scale;
-        let outer = if let Constraint::Imposed(w) = edge {
+        let outer = if e.attrs[k].motion_effect.viewport_axis() == Some(0)
+            && e.attrs.version.is_some()
+            && let Constraint::Available(w) = edge
+        {
+            // A Column offers its actual inner cross width, not the viewport or
+            // the last placed width of this Row. Sample before allocating its children.
+            e.attrs.motion.viewport_extent(k, w, scale)
+        } else if let Constraint::Imposed(w) = edge {
             w
         } else if matches!(b.width, Length::Px(_)) {
             // A pixel width needs no incoming offer, including before its Row's split.

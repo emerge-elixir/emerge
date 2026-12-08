@@ -19,6 +19,7 @@ defmodule WaylandPools do
              "enter-change",
              "fill-enter-change",
              "fill-enter",
+             "cross-row",
              "viewport-row",
              "viewport-column"
            ] do
@@ -33,7 +34,7 @@ defmodule WaylandPools do
       {:ok, %{rendering_api: %{selected: ^api}}} = EmergeSkia.renderer_info(r)
 
       cond do
-        mode in ["viewport-row", "viewport-column"] ->
+        mode in ["cross-row", "viewport-row", "viewport-column"] ->
           viewport(r, api, mode)
 
         mode == "fill-enter" ->
@@ -169,9 +170,11 @@ defmodule WaylandPools do
 
   defp viewport(r, api, mode) do
     {wrap, dim, cross, extent, crop, header} =
-      if mode == "viewport-row",
+      if mode != "viewport-column",
         do: {&row/2, &width/1, &height/1, 1280, "0,6 1280x1", "P6\n1280 1\n255\n"},
         else: {&column/2, &height/1, &width/1, 720, "6,0 1x720", "P6\n1 720\n255\n"}
+
+    extent = if mode == "cross-row", do: 600, else: extent
 
     scene = fn active ->
       parent =
@@ -184,10 +187,13 @@ defmodule WaylandPools do
           do: [Animation.animate([[dim.(px(40))], [dim.(fill())]], 1000, :linear)],
           else: []
 
-      wrap.([dim.(px(240)), cross.(px(12)) | parent], [
-        el([dim.(px(40)), cross.(fill()), Background.color(:red) | child], none()),
-        el([dim.(fill()), cross.(fill()), Background.color(:blue)], none())
-      ])
+      band =
+        wrap.([dim.(px(240)), cross.(px(12)) | parent], [
+          el([dim.(px(40)), cross.(fill()), Background.color(:red) | child], none()),
+          el([dim.(fill()), cross.(fill()), Background.color(:blue)], none())
+        ])
+
+      if mode == "cross-row", do: column([width(px(extent)), height(px(12))], [band]), else: band
     end
 
     capture = fn ->
