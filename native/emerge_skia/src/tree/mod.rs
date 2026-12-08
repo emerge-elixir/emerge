@@ -368,8 +368,8 @@ enum MotionEffect {
 const RESTART_FILL: u32 = 2;
 const PIXEL_TO_FILL: u32 = 3;
 const FILL_TURN: u32 = 4;
-// A loop stays solo on a distributing axis, but may read an independent
-// cross offer directly. Only these literal→plain-fill rows use that path.
+// A two-key loop may read a definite cross offer or forecast beside a finite
+// pixel-to-fill sibling. No other symbolic loop can share a distributing axis.
 const LOOP_FORWARD: u32 = 5;
 const FILL_TO_PIXEL: u32 = 6;
 impl Attrs {

@@ -1,0 +1,421 @@
+use super::{adjacent::Band, *};
+fn owner(axis: u8, from: f64, ms: f64, curve: &str, loops: bool) -> Bytes {
+    block(&[
+        vec![axis, 0],
+        px(3 - axis, 12.),
+        color(if loops { [0, 0, 255] } else { [255, 0, 0] }),
+        vec![40, 1],
+        keyframes(
+            &[block(&[px(axis, from)]), block(&[vec![axis, 0]])],
+            ms,
+            curve,
+            &[u8::from(loops)],
+        ),
+    ])
+}
+fn doc(b: &Band, period: f64) -> Bytes {
+    let axis = b.axis;
+    upload(&[
+        node(
+            1,
+            if axis == 1 { 1 } else { 3 },
+            block(&[px(axis, 600.), px(3 - axis, 12.)]),
+            &b.order,
+        ),
+        node(2, 4, owner(axis, 40., 1000., "linear", false), &[]),
+        node(3, 4, owner(axis, 40., period, "linear", true), &[]),
+    ])
+}
+fn start(b: &Band, period: f64, at: Instant) -> (Publisher, Tree) {
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    p.apply(&doc(b, period), b.scale)
+        .unwrap()
+        .install_at(&mut t, at);
+    b.check(&mut t, at, [40., 40.]);
+    t.motion_endpoints().observe(at);
+    (p, t)
+}
+#[test]
+fn a_foreign_fill_loop_forecasts_both_old_charges_once_per_opportunity() {
+    let at = Instant::now();
+    for axis in [1, 2] {
+        for (order, scale) in [([2, 3], 0.5), ([3, 2], 2.)] {
+            let band = Band { axis, order, scale };
+            for hz in [30, 60, 120] {
+                let (_, mut t) = start(&band, 2000., at);
+                let (mut goal, mut source, mut loop_goal, mut anchor) = (560., 40., 560., 0.);
+                for step in 1..=hz / 2 {
+                    let us = step * 1000000 / hz;
+                    let a = us as f64 / 1e6;
+                    let b = a / 2.;
+                    let forecast = 40. + (goal - 40.) * a;
+                    let width = source + (loop_goal - source) * (b - anchor) / (1. - anchor);
+                    goal = 600. - width;
+                    source = width;
+                    anchor = b;
+                    loop_goal = 600. - forecast;
+                    band.check(
+                        &mut t,
+                        at + Duration::from_micros(us),
+                        [(40. + (goal - 40.) * a) as f32, width as f32],
+                    );
+                }
+            }
+        }
+    }
+}
+#[test]
+fn missed_fill_wraps_do_not_replay_forecasts_or_delay_ordinary_release() {
+    let at = Instant::now();
+    for axis in [1, 2] {
+        for (order, scale) in [([2, 3], 1.), ([3, 2], 2.)] {
+            let band = Band { axis, order, scale };
+            for (period, trace) in [
+                (
+                    700.,
+                    vec![
+                        (450, 123.571434, 374.2857),
+                        (750, 179.28572, 67.19388),
+                        (980, 389.44, 192.28572),
+                        (1200, 471.5293, 128.47072),
+                        (1500, 522.8571, 77.14286),
+                        (1600, 485.7143, 114.28572),
+                        (2200, 522.8571, 77.14286),
+                    ],
+                ),
+                (
+                    300.,
+                    vec![
+                        (400, 248., 144.),
+                        (1000, 560., 40.),
+                        (2000, 386.66666, 213.33334),
+                        (2100, 560., 40.),
+                    ],
+                ),
+                (
+                    2000.,
+                    vec![
+                        (450, 221.35, 157.),
+                        (470, 228.38509, 159.18065),
+                        (470, 228.38509, 159.18065),
+                        (1900, 242.26965, 357.73035),
+                        (2000, 560., 40.),
+                        (2600, 482., 118.),
+                    ],
+                ),
+            ] {
+                let (_, mut t) = start(&band, period, at);
+                let pin = t.seal().unwrap();
+                let saved = pin.rasterize().unwrap();
+                for (n, a, b) in trace {
+                    let now = at + Duration::from_millis(n);
+                    band.check(&mut t, now, [a, b]);
+                    t.motion_endpoints().observe(now);
+                    assert!(t.motion_active());
+                }
+                assert!(pin.rasterize().unwrap() == saved);
+            }
+        }
+    }
+}
+
+pub(in crate::tree::tests) fn heap_wire() -> Bytes {
+    doc(
+        &Band {
+            axis: 1,
+            order: [2, 3],
+            scale: 1.,
+        },
+        700.,
+    )
+}
+#[test]
+fn a_sparse_edit_reanchors_only_changed_intervals() {
+    use crate::tree::tests::attribute_table::{record, table};
+    let epoch = Instant::now();
+    let at = |n| epoch + Duration::from_millis(n);
+    let band = Band {
+        axis: 1,
+        order: [3, 2],
+        scale: 1.,
+    };
+    for (edit, trace) in [
+        (
+            1,
+            [
+                [342.25, 189.70967],
+                [440.88885, 211.1529],
+                [554.6237, 226.909],
+                [573.0131, 226.98688],
+                [573.0287, 226.9713],
+                [529.7715, 270.2285],
+                [760., 40.],
+            ],
+        ),
+        (
+            2,
+            [
+                [342.25, 80.],
+                [399.13, 115.55],
+                [451.8151, 138.6575],
+                [462.2115, 137.7885],
+                [461.5163, 138.4837],
+                [454., 146.],
+                [410., 190.],
+            ],
+        ),
+        (
+            3,
+            [
+                [342.25, 220.],
+                [357.35, 220.],
+                [376.98, 220.],
+                [380., 220.],
+                [380., 220.],
+                [380., 220.],
+                [380., 220.],
+            ],
+        ),
+        (
+            4,
+            [
+                [80., 189.70967],
+                [140.77342, 216.1329],
+                [207.41281, 243.01566],
+                [217.14702, 245.70596],
+                [302.4203, 272.86633],
+                [327.0664, 272.9336],
+                [560., 40.],
+            ],
+        ),
+        (
+            6,
+            [
+                [220., 189.70967],
+                [220., 204.93289],
+                [220., 224.72308],
+                [220., 227.76773],
+                [220., 258.2142],
+                [220., 288.66064],
+                [220., 40.],
+            ],
+        ),
+    ] {
+        let (mut p, mut t) = start(&band, 2000., epoch);
+        let old = band.check(&mut t, at(450), [221.34999, 157.]);
+        let pin = old.rasterize().unwrap();
+        let id = if edit == 1 {
+            1
+        } else if edit == 4 || edit == 6 {
+            2
+        } else {
+            3
+        };
+        let attrs = match edit {
+            1 => block(&[px(1, 800.), px(2, 12.)]),
+            2 | 4 => owner(1, 80., 500., "linear", edit == 2),
+            _ => block(&[
+                px(1, 220.),
+                px(2, 12.),
+                color(if id == 2 { [255, 0, 0] } else { [0, 0, 255] }),
+                vec![40, 1],
+            ]),
+        };
+        let patch = if edit == 1 {
+            set(1, 1, attrs)
+        } else {
+            table(id, id, &[(4, attrs)], &[record(id, 0, 4, &[])])
+        };
+        p.apply(&patch, 1.).unwrap().install_at(&mut t, at(750));
+        for (n, expected) in [750, 850, 980, 1000, 1200, 1400, 2000]
+            .into_iter()
+            .zip(trace)
+        {
+            band.check(&mut t, at(n), expected);
+            t.motion_endpoints().observe(at(n));
+            assert_eq!(t.motion_active(), edit != 3 || n < 1000);
+        }
+        assert!(old.rasterize().unwrap() == pin);
+    }
+}
+#[test]
+fn cubic_forecasts_read_the_real_padded_offer_and_gap() {
+    let at = Instant::now();
+    for axis in [1, 2] {
+        let dim = |x, y| if axis == 1 { (x, y) } else { (y, x) };
+        let (w, h) = dim(600., 30.);
+        let tree = upload(&[
+            node(
+                1,
+                if axis == 1 { 1 } else { 3 },
+                block(&[
+                    px(axis, 600.),
+                    px(3 - axis, 30.),
+                    [vec![3, 0], 5f64.to_be_bytes().to_vec()].concat(),
+                    number(4, 17.),
+                ]),
+                &[2, 3],
+            ),
+            node(2, 4, owner(axis, 40., 1000., "ease_in_out", false), &[]),
+            node(3, 4, owner(axis, 40., 700., "ease_out", true), &[]),
+        ]);
+        let mut t = Tree::for_session(0);
+        Publisher::new(0)
+            .apply(&tree, 1.)
+            .unwrap()
+            .install_at(&mut t, at);
+        present_initial(&mut t, at, w, h, 1.);
+        for (n, a, b) in [
+            (450, 48.185966, 510.54193),
+            (750, 61.05444, 134.07953),
+            (980, 162.94249, 410.0053),
+            (1000, 213.34259, 359.6574),
+            (1200, 169.28818, 403.71182),
+            (1900, 292.24927, 280.75073),
+            (2100, 533., 40.),
+            (2400, 332.49417, 240.50583),
+        ] {
+            let now = at + Duration::from_millis(n);
+            t.sample_motion(now);
+            t.refresh(w, h, 1.).unwrap();
+            let s = t.seal().unwrap();
+            t.motion_endpoints().observe(now);
+            let widths = [2, 3].map(|id| {
+                let f = t.layers.frames[t.elements.ids[&id]];
+                dim(f.width, f.height).0
+            });
+            assert!(
+                (widths[0] - a).abs() < 0.002 && (widths[1] - b).abs() < 0.002,
+                "{n}: {widths:?}"
+            );
+            let hit = |v| {
+                let (x, y) = dim(v, 6.);
+                s.hits.target_at(s.viewport, x, y)
+            };
+            assert!(hit(5. + a + 8.).is_none());
+            let (_, id, u, v) = hit(5. + a + 17. + 1.).unwrap();
+            assert!(id == 3 && ((if axis == 1 { u } else { v }) - 1.).abs() < 0.002);
+        }
+    }
+}
+#[test]
+fn a_ready_replacement_and_a_ready_release_do_not_start_the_next_clock_or_goal() {
+    let epoch = Instant::now();
+    let at = |n| epoch + Duration::from_millis(n);
+    let band = Band {
+        axis: 1,
+        order: [2, 3],
+        scale: 1.,
+    };
+    let (mut p, mut t) = start(&band, 2000., epoch);
+    band.check(&mut t, at(450), [221.35, 157.]);
+    p.apply(&set(3, 4, owner(1, 80., 500., "linear", true)), 1.)
+        .unwrap()
+        .install_at(&mut t, at(750));
+    for (n, expected, install) in [
+        (750, [342.25, 80.], false),
+        (850, [413.35, 80.], true),
+        (980, [480.26932, 107.729], true),
+        (1000, [493.00122, 106.99878], false),
+        (1200, [492.58395, 107.41605], true),
+        (1400, [498., 102.], true),
+    ] {
+        band.check(&mut t, at(n), expected);
+        if install {
+            t.motion_endpoints().observe(at(n));
+        };
+        assert!(t.motion_active());
+    }
+}
+
+#[test]
+fn a_second_symbolic_loop_cannot_replace_the_accepted_finite_clock() {
+    let at = Instant::now();
+    let band = Band {
+        axis: 2,
+        order: [3, 2],
+        scale: 2.,
+    };
+    let (mut p, mut t) = start(&band, 2000., at);
+    let before = band.check(&mut t, at + Duration::from_millis(450), [221.35, 157.]);
+    let pin = before.rasterize().unwrap();
+    let error = p
+        .apply(&set(2, 4, owner(2, 80., 700., "ease_out", true)), 2.)
+        .err()
+        .unwrap();
+    assert!(
+        error.contains("regular fill height requires passive allocation peers"),
+        "{error}"
+    );
+    band.check(
+        &mut t,
+        at + Duration::from_millis(750),
+        [317.71777, 189.70967],
+    );
+    assert!(before.rasterize().unwrap() == pin);
+}
+
+#[test]
+fn mixed_deadlines_release_the_finite_leaf_against_the_frozen_loop_charge() {
+    // The sibling (not the upward/content-parent) branch of main's
+    // coupled_mixed_deadlines_use_frozen_loop_presentations_and_native_release.
+    let at = Instant::now();
+    for (curve, charges) in [
+        ("linear", [320., 326., 200., 212., 332.]),
+        ("ease_in", [240., 253.00357, 200., 200.02968, 239.50293]),
+        ("ease_out", [293.33334, 280.235, 200., 221.69832, 338.27206]),
+        ("ease_in_out", [296., 318.76398, 200., 200.16743, 412.81305]),
+    ] {
+        for axis in [1, 2] {
+            for scale in [0.5, 1., 2.] {
+                let band = Band {
+                    axis,
+                    order: [2, 3],
+                    scale,
+                };
+                for (n, charge) in [1000, 1100, 2000, 2100, 2_001_100].into_iter().zip(charges) {
+                    let long = n >= 2000;
+                    let wire = upload(&[
+                        node(
+                            1,
+                            if axis == 1 { 1 } else { 3 },
+                            block(&[px(axis, 600.), px(3 - axis, 12.)]),
+                            &band.order,
+                        ),
+                        node(
+                            2,
+                            4,
+                            owner(axis, 40., if long { 2000. } else { 1000. }, curve, false),
+                            &[],
+                        ),
+                        node(3, 4, owner(axis, 200., 2000., curve, true), &[]),
+                    ]);
+                    let mut t = Tree::for_session(0);
+                    Publisher::new(0)
+                        .apply(&wire, scale)
+                        .unwrap()
+                        .install_at(&mut t, at);
+                    band.check(&mut t, at, [40., 200.]);
+                    t.motion_endpoints().observe(at);
+                    for ms in [Some(500), long.then_some(1750)].into_iter().flatten() {
+                        let now = at + Duration::from_millis(ms);
+                        if !long && curve == "linear" {
+                            band.check(&mut t, now, [175., 290.]);
+                        } else {
+                            t.sample_motion(now);
+                            let (w, h) = if axis == 1 { (800., 12.) } else { (12., 800.) };
+                            t.refresh(w * scale, h * scale, scale).unwrap();
+                            drop(t.seal().unwrap());
+                        }
+                        t.motion_endpoints().observe(now);
+                    }
+                    let now = at + Duration::from_millis(n);
+                    band.check(&mut t, now, [600. - charge, charge]);
+                    t.motion_endpoints().observe(now);
+                    assert!(t.motion_active());
+                }
+            }
+        }
+    }
+}

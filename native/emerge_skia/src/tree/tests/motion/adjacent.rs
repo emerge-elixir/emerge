@@ -29,10 +29,10 @@ pub(in crate::tree::tests) fn doc(axis: u8, order: [u64; 2], ms: f64, curve: &st
         node(3, 4, owner(axis, false, ms, curve, &[0]), &[]),
     ])
 }
-struct Band {
-    axis: u8,
-    order: [u64; 2],
-    scale: f32,
+pub(super) struct Band {
+    pub(super) axis: u8,
+    pub(super) order: [u64; 2],
+    pub(super) scale: f32,
 }
 impl Band {
     fn xy(&self, main: f32, cross: f32) -> (f32, f32) {
@@ -42,7 +42,7 @@ impl Band {
             (cross, main)
         }
     }
-    fn check(&self, t: &mut Tree, at: Instant, expected: [f32; 2]) -> paint::Scene {
+    pub(super) fn check(&self, t: &mut Tree, at: Instant, expected: [f32; 2]) -> paint::Scene {
         t.sample_motion(at);
         let (w, h) = self.xy(800. * self.scale, 12. * self.scale);
         t.refresh(w, h, self.scale).unwrap();

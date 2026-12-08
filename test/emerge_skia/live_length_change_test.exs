@@ -258,6 +258,21 @@ defmodule EmergeSkia.LiveLengthChangeTest do
         )
       end
 
+      test "#{policy} forecasts a looping #{axis} fill and releases only its finite sibling" do
+        finite_pair(
+          unquote(axis),
+          unquote(policy),
+          [{px(8), fill()}, {px(8), fill()}],
+          [
+            {25..38, 15..24},
+            {48..55, 24..32},
+            {40..46, 34..40},
+            {67..72, 8..13}
+          ],
+          :loop
+        )
+      end
+
       test "#{policy} swaps fill and pixel #{axis} allocation roles" do
         finite_pair(unquote(axis), unquote(policy), [{fill(3), px(8)}, {px(8), fill()}], [
           {32..50, 18..29},

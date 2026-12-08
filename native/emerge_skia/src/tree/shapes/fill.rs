@@ -183,6 +183,45 @@ impl FillShares {
         else {
             return;
         };
+        if e.slots[k].stats.children.feedback(axis) {
+            let [first, second] = *kids else {
+                unreachable!("validated finite/loop pair")
+            };
+            let keys = if e.attrs[first].shape_at[2] == LOOP_FORWARD {
+                [second, first]
+            } else {
+                [first, second]
+            };
+            let starts = keys.map(|c| {
+                let [Length::Px(v), Length::Fill] = e.attrs.motion.pool_lengths(c) else {
+                    unreachable!("validated pixel-to-fill keys")
+                };
+                scale::pixels(v, e.layout_scale(c))
+            });
+            let gap = scale::pixels(e.attrs[k].main_spacing(axis).charge(), scale);
+            // The partner either supplies a frozen charge or has released to
+            // plain fill. In the latter case use the ordinary two-slot split.
+            let unit = Slot {
+                length: Length::Fill,
+                content: 0.,
+                minimum: 0.,
+                scale,
+                raw: &[],
+            };
+            let goal = |fixed: Option<f32>| {
+                fixed.map_or_else(
+                    || {
+                        Self::group(Some(inner), gap, &keys, |_| unit)
+                            .unwrap()
+                            .offer(unit)
+                            .unwrap()
+                    },
+                    |v| Self::remaining(inner, v, gap),
+                )
+            };
+            e.attrs.motion.forecast_pair(keys, basis, starts, gap, goal);
+            return;
+        }
         let peer = if e.slots[k].stats.children.literal_pair(axis) {
             let [a, b] = *kids else {
                 unreachable!("validated literal/forward pair")

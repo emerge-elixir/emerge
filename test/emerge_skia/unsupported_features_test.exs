@@ -674,6 +674,39 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     end
   end
 
+  test "an extra slot keeps the finite fill and listeners, not the foreign fill loop" do
+    children =
+      for repeat <- [:once, :loop],
+          do:
+            el(
+              [
+                key(repeat),
+                width(fill()),
+                height(fill()),
+                Event.on_click(repeat),
+                Animation.animate([[width(px(8))], [width(fill())]], 900, :linear, repeat)
+              ],
+              none()
+            )
+
+    extra = el([key(:extra), width(px(4))], none())
+
+    for kids <- [children ++ [extra], Enum.reverse(children ++ [extra])] do
+      tree = row([width(px(60)), height(fill())], kids)
+
+      assert_raise RuntimeError, ~r/regular fill width requires passive allocation peers/, fn ->
+        EmergeSkia.upload_tree(start(config(:reject)), tree)
+      end
+
+      {_, projected} = EmergeSkia.upload_tree(start(config(:warn_and_skip)), tree)
+
+      for {old, new} <- Enum.zip(kids, projected.children) do
+        expected = if old.key == :loop, do: Map.delete(old.attrs, :animate), else: old.attrs
+        assert Map.delete(expected, :__attrs_hash) == Map.delete(new.attrs, :__attrs_hash)
+      end
+    end
+  end
+
   test "an unsupported fill entrance leaves its plain width, listener and a legal sibling run" do
     enter = Animation.animate_enter([[width(px(20))], [width(fill())]], 400, :linear)
     owner = el([width(px(50)), height(fill()), enter, Event.on_click(:owner)], none())

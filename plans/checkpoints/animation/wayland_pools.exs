@@ -24,6 +24,7 @@ defmodule WaylandPools do
              "paint-peer",
              "literal-peer",
              "literal-loop",
+             "fill-loop",
              "pixel-goals",
              "withdraw",
              "reoffer",
@@ -134,13 +135,16 @@ defmodule WaylandPools do
           e = await(&(&1 == terminal), cap)
           IO.inspect({api, m, h, e}, label: mode)
 
-        mode == "literal-loop" ->
+        mode in ["literal-loop", "fill-loop"] ->
+          feedback = mode == "fill-loop"
+
           tree =
             row(
               [width(px(600)), height(px(20))],
               for {to, ink, period, repeat} <- [
                     {fill(), :red, 1000, :once},
-                    {px(140), :blue, 800, :loop}
+                    {if(feedback, do: fill(), else: px(140)), :blue,
+                     if(feedback, do: 2000, else: 800), :loop}
                   ] do
                 el(
                   [
@@ -156,11 +160,17 @@ defmodule WaylandPools do
 
           EmergeSkia.upload_tree(r, tree)
           cap = fn -> strip_colors(600) end
-          m = await(fn {a, b} -> a in 170..285 and b in 71..107 end, cap)
+
+          m =
+            if feedback,
+              do: await(fn {a, b} -> a in 170..295 and b in 105..195 and a + b < 550 end, cap),
+              else: await(fn {a, b} -> a in 170..285 and b in 71..107 end, cap)
+
           # Require blue at the last pixel. At a fractional red/blue boundary
           # one pixel belongs to neither exact-color count.
           filled = fn -> strip_colors(600, :blue_edge) end
-          h = await(fn {a, b} -> (a + b) in 599..600 and b in 100..130 end, filled)
+          held = if feedback, do: 215..290, else: 100..130
+          h = await(fn {a, b} -> (a + b) in 599..600 and b in held end, filled)
           e = await(fn {a, b} -> (a + b) in 599..600 and b in 40..65 end, filled)
           IO.inspect({api, m, h, e}, label: mode)
 

@@ -320,7 +320,10 @@ defmodule EmergeSkia.Compatibility do
   # Omitting a conflicting pair-only policy may leave its forward peer in
   # an ordinary two-key pool. Keep that peer; never shorten the rejected table.
   defp projected_site({:without_special, axis, regular}, %{attrs: %{animate: spec}}) do
-    case Emerge.Engine.AttrValidation.normalize_animation!(spec).keyframes do
+    spec = Emerge.Engine.AttrValidation.normalize_animation!(spec)
+
+    case spec.keyframes do
+      [%{^axis => {:px, _}}, %{^axis => :fill}] when spec.repeat == :loop -> nil
       [%{^axis => {:px, _}}, %{^axis => :fill}, %{^axis => {:px, _}}] -> nil
       [%{^axis => start}, %{^axis => {:px, _}}] -> if fill_length?(start), do: nil, else: regular
       _ -> regular
@@ -387,9 +390,11 @@ defmodule EmergeSkia.Compatibility do
                   do: {:cont, :joint},
                   else: {:halt, nil}
 
-              special when special in [:turn, :return] ->
+              special when special in [:turn, :return, :feedback] ->
                 partners =
-                  forward_in_pair?(kids, axis) or
+                  (forward_in_pair?(kids, axis) and
+                     (special != :feedback or
+                        ((ext &&& 1 <<< 48) != 0 and Enum.all?(kids, &allocation_leaf?/1)))) or
                     (special == :return and two_returns?(kids, axis))
 
                 cond do
@@ -632,6 +637,9 @@ defmodule EmergeSkia.Compatibility do
               (ext &&& 1 <<< 46) != 0 and spec.repeat in [:once, 1] and fill_length?(start) and
                   match?({:px, _}, goal) ->
                 :return
+
+              match?({:px, _}, start) and goal == :fill and spec.repeat == :loop ->
+                :feedback
 
               not joint_start? or not fill_length?(goal) ->
                 :solo

@@ -33,6 +33,14 @@ impl Dependencies {
     pub fn literal_pair(self, axis: usize) -> bool {
         self.edge & (2 << axis) != 0
     }
+    // Only the two qualified direct edges can exempt a loop from SOLO.
+    const LOOP_LEAF: u8 = 32;
+    const FORWARD_LEAF: u8 = 64;
+    pub fn feedback(self, axis: usize) -> bool {
+        self.multiple(axis)
+            && self.edge & (Self::LOOP_LEAF | Self::FORWARD_LEAF)
+                == (Self::LOOP_LEAF | Self::FORWARD_LEAF)
+    }
     const PACKED_SHARE: u8 = 1; // Column share read while deriving content width
     const PASSIVE: u8 = 2;
     const MANY_PASSIVE: u8 = 4;
@@ -247,7 +255,9 @@ impl Subtree {
             }
         }
         let height_pool = kids.regular_height() && shape != Shape::Row;
-        if height_pool && (kids.changes_height() || kids.competing(1)) {
+        if height_pool
+            && (kids.changes_height() || kids.competing(1) && !(fixed_pair && kids.feedback(1)))
+        {
             return Err("regular fill height requires passive allocation peers".into());
         }
         if (kids.changes_height() || height_pool)
@@ -264,7 +274,9 @@ impl Subtree {
         // Cross-width loops in a Column do not share a split or a deadline.
         // Each candidate is checked at its incoming site in batch + domains.
         let width_pool = kids.regular_width() && shape != Shape::Column;
-        if width_pool && (kids.changes_fill() || kids.competing(0)) {
+        if width_pool
+            && (kids.changes_fill() || kids.competing(0) && !(fixed_pair && kids.feedback(0)))
+        {
             return Err("regular fill width requires passive allocation peers".into());
         }
         if (kids.changes_fill() || width_pool)
@@ -450,6 +462,15 @@ impl Subtree {
             width_sensitive_slot: !b.height.independent_fill() && width_sensitive_fit,
             edge: u8::from(late_turn && b.width.weight().is_none() && !fit_after_share)
                 | literal
+                | if leaf && a.motion_effect.keyframe_axis().is_some() {
+                    match a.shape_at[2] {
+                        LOOP_FORWARD => Dependencies::LOOP_LEAF,
+                        PIXEL_TO_FILL => Dependencies::FORWARD_LEAF,
+                        _ => 0,
+                    }
+                } else {
+                    0
+                }
                 | if a.motion_effect.keyframe_axis().is_some() && a.shape_at[2] == FILL_TO_PIXEL {
                     Dependencies::PIXEL_GOAL
                 } else {

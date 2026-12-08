@@ -687,7 +687,8 @@ impl Tree {
                             .parent
                             .is_some_and(|p| e.slots[p].stats.children.restart_pool(axis))
                     });
-            if t.current == v && !release && !wrap && !t.holding_at(previous) {
+            let forecast = t.begin_forecast(at);
+            if t.current == v && !forecast && !release && !wrap && !t.holding_at(previous) {
                 t.terminal = done;
                 continue;
             }

@@ -5,6 +5,7 @@ pub(super) mod accordion;
 pub(super) mod adjacent;
 mod enter;
 mod exit;
+pub(super) mod feedback;
 mod labels;
 pub(super) mod literal_peer;
 pub(super) mod materials;

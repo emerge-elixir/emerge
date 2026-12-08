@@ -701,7 +701,8 @@ fn animation_extensions_nif() -> u64 {
     // Bit 45: finite literal pixel goal beside one finite pixel-to-fill track.
     // Bit 46: fixed pairs with a fill source and one or two literal goals.
     // Bit 47: a literal pixel loop beside one finite pixel-to-fill track.
-    (1u64 << 48) - 1
+    // Bit 48: finite and looping pixel-to-fill leaves in the same fixed pair.
+    (1u64 << 49) - 1
 }
 #[rustler::nif]
 fn enter_translations_nif() -> bool {

@@ -9,6 +9,9 @@ enum Peers {
     JointOnce,
     Continuing,
     LiteralLoop { cycle: u64, gap: u32 },
+    Feedback { cycle: u64, gap: u32 }, // finite owner, borrowing a symbolic loop
+    LoopForecast { cycle: u64, native: bool },
+    ReleasedLoop(u64), // keep the anchor only to the end of this interval
 }
 #[derive(Clone, Copy)]
 pub(super) struct Allocation {
@@ -78,6 +81,29 @@ impl Track {
         });
     }
 
+    fn forecast_cycle(&self) -> Option<u64> {
+        match self.allocation?.peers {
+            Peers::LoopForecast { cycle, .. } | Peers::ReleasedLoop(cycle) => Some(cycle),
+            _ => None,
+        }
+    }
+    // A second pulse at the same timestamp may refine the *next* goal without
+    // moving either box. A second layout pass within that pulse must not.
+    pub(super) fn begin_forecast(&mut self, at: Instant) -> bool {
+        match self.allocation.map(|a| a.peers) {
+            Some(Peers::LoopForecast { .. }) => {
+                self.allocation.as_mut().unwrap().dirty = true;
+                true
+            }
+            Some(Peers::ReleasedLoop(cycle))
+                if self.property.spec().unwrap().loop_cycle(self.elapsed(at)) != Some(cycle) =>
+            {
+                self.allocation = None;
+                true
+            }
+            _ => false,
+        }
+    }
     fn hold_elapsed(&self, a: Allocation, at: Instant) -> f64 {
         self.peer_clock.as_ref().map_or_else(
             || self.elapsed(at).as_secs_f64(),
@@ -190,6 +216,91 @@ impl Motion {
         t.cache_interval(basis, [from, ends[1]], anchor, 0., peers);
         t.peer_clock = Some(run.clone());
     }
+    // Keys are [finite, looping], regardless of child order. The allocating
+    // site supplies the fill goal beside a fixed charge (Some) or fill (None).
+    pub(in crate::tree) fn forecast_pair(
+        &mut self,
+        keys: [Key; 2],
+        basis: Basis,
+        starts: [f32; 2],
+        gap: f32,
+        goal: impl Fn(Option<f32>) -> f32,
+    ) {
+        let [Some(a), Some(b)] = self.tracks.get_disjoint_mut([&keys[0], &keys[1]]) else {
+            unreachable!("validated finite/loop pair")
+        };
+        let now = self.sampled_at.unwrap_or(a.start.max(b.start));
+        let [x, y] = [&*a, &*b].map(|t| t.current.value().unwrap());
+        let [sa, sb] = [&*a, &*b].map(|t| t.property.spec().unwrap());
+        let cycle = sb.loop_cycle(b.elapsed(now)).unwrap();
+        let peers = Peers::Feedback {
+            cycle,
+            gap: gap.to_bits(),
+        };
+        let loop_run = b.end.as_ref().unwrap();
+        let same = a
+            .allocation
+            .is_some_and(|p| p.peers == peers && p.basis.1 == basis.1 && p.basis.2 == basis.2)
+            && a.peer_clock
+                .as_ref()
+                .is_some_and(|p| Arc::ptr_eq(p, loop_run));
+        let released = a.end.as_ref().is_some_and(|p| p.get().is_some());
+        let loop_stamp = Peers::LoopForecast {
+            cycle,
+            native: released,
+        };
+        if same
+            && b.allocation
+                .is_some_and(|p| !p.dirty && p.peers == loop_stamp && p.basis == basis)
+        {
+            return;
+        }
+        let scale = f32::from_bits(basis.2);
+        // Both goals read the old intervals. Feeding A's newly solved charge
+        // to B here makes the result depend on sibling order.
+        let old_a = a.allocation.map(|p| (p.at_scale(scale), p.anchor));
+        let predicted_a = old_a.map_or(starts[0], |(ends, anchor)| {
+            sa.pool_sample_since(x, ends, anchor)
+        });
+        let old_b = b
+            .allocation
+            .filter(|_| b.forecast_cycle().is_none_or(|old| old == cycle));
+        let b_goal = if released
+            && same
+            && let Some(p) = old_b.filter(|p| p.peers == loop_stamp)
+        {
+            p.ends[1]
+        } else {
+            goal((!released).then_some(predicted_a))
+        };
+        let previous = old_b.map(|p| (p.at_scale(scale), p.anchor));
+        let predicted_b = previous.map(|(ends, anchor)| sb.pool_sample_since(y, ends, anchor));
+        let (b_ends, b_anchor) = match previous {
+            Some((ends, anchor)) if ends[1] == b_goal => (ends, anchor),
+            _ => (
+                [predicted_b.unwrap_or(starts[1]), b_goal],
+                if previous.is_some() { y } else { 0. },
+            ),
+        };
+        let (a_from, a_anchor) = if same {
+            let (ends, anchor) = old_a.unwrap();
+            (ends[0], anchor)
+        } else if old_a.is_some() {
+            (predicted_a, x)
+        } else {
+            (starts[0], 0.)
+        };
+        // Before release a new cycle has only its literal source to project.
+        // At release the other slot must instead take the actual residual.
+        let b_charge = if a.terminal {
+            sb.pool_sample_since(y, b_ends, b_anchor)
+        } else {
+            predicted_b.unwrap_or(starts[1])
+        };
+        a.cache_interval(basis, [a_from, goal(Some(b_charge))], a_anchor, 0., peers);
+        a.peer_clock = Some(loop_run.clone());
+        b.cache_interval(basis, b_ends, b_anchor, 0., loop_stamp);
+    }
     pub(in crate::tree) fn once_pair(&self, k: Key) -> bool {
         self.tracks
             .get(&k)
@@ -245,7 +356,12 @@ impl Motion {
             Property::Regular(s)
                 if !t.terminal
                     && t.allocation.is_some_and(|a| {
-                        matches!(a.peers, Peers::Continuing | Peers::LiteralLoop { .. })
+                        matches!(
+                            a.peers,
+                            Peers::Continuing | Peers::LiteralLoop { .. } | Peers::Feedback { .. }
+                        ) || t
+                            .forecast_cycle()
+                            .is_some_and(|cycle| self.loop_cycle(k) == Some(cycle))
                             || !joint && a.peers == Peers::JointOnce
                     }) =>
             {
@@ -265,7 +381,12 @@ impl Motion {
             } else {
                 ([s.pool_sample_since(pos, prev, old.anchor), ends[1]], pos)
             };
-            (ends, anchor, Peers::Continuing)
+            (
+                ends,
+                anchor,
+                t.forecast_cycle()
+                    .map_or(Peers::Continuing, Peers::ReleasedLoop),
+            )
         } else {
             (
                 ends,
