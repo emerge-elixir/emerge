@@ -8,7 +8,16 @@ defmodule WaylandPools do
   use Emerge.UI
 
   def run(api, mode)
-      when mode in [nil, "offer", "moving", "joint", "repeat", "viewport-row", "viewport-column"] do
+      when mode in [
+             nil,
+             "offer",
+             "moving",
+             "joint",
+             "repeat",
+             "fill-repeat",
+             "viewport-row",
+             "viewport-column"
+           ] do
     {:ok, r} =
       EmergeSkia.start(%Emerge.Config{
         output: %Emerge.Config.Window{backend: :wayland, size: {1280, 720}},
@@ -22,6 +31,16 @@ defmodule WaylandPools do
       cond do
         mode in ["viewport-row", "viewport-column"] ->
           viewport(r, api, mode)
+
+        mode == "fill-repeat" ->
+          {state, _} = EmergeSkia.upload_tree(r, joint(false, :fill_repeat))
+          await(&(&1 == {560, 40}))
+          EmergeSkia.patch_tree(r, state, joint(true, :fill_repeat))
+          low = await(fn {a, b} -> a in 450..480 and b in 65..78 end)
+          wrap = await(fn {a, b} -> a in 512..522 and b in 77..83 end)
+          held = await(fn {a, b} -> a == 450 and b in 115..143 end)
+          await(&(&1 == {450, 150}))
+          IO.inspect({api, low, wrap, held, {450, 150}}, label: "repeated fill start")
 
         mode == "repeat" ->
           {state, _} = EmergeSkia.upload_tree(r, joint(false, :repeat))
@@ -131,6 +150,8 @@ defmodule WaylandPools do
           for {key, i} <- Enum.with_index(order) do
             {from, to, ms, repeat} =
               case {mode, key} do
+                {:fill_repeat, :a} -> {fill(1), fill(3), 1000, 2}
+                {:fill_repeat, :b} -> {px(40), fill(), 3000, :once}
                 {:repeat, :a} -> {px(40), fill(), 1000, 2}
                 {:repeat, :b} -> {px(40), fill(), 3000, :once}
                 {:once, :a} -> {fill(1), fill(3), 1200, :once}

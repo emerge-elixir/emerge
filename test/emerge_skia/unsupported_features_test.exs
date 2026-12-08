@@ -298,6 +298,29 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     refute Map.has_key?(attrs, :animate)
   end
 
+  test "a joint fill restart is bounded without dropping the unrelated parent motion or listener" do
+    reset = Animation.animate([[width(fill())], [width(fill(3))]], 500, :linear, 2)
+    slow = Animation.animate([[width(px(5))], [width(fill())]], 1200, :linear)
+    moving = Animation.animate([[width(px(40))], [width(px(60))]], 800, :linear)
+    first = el([width(px(10)), height(fill()), Event.on_click(:first), reset], none())
+    second = el([width(px(5)), height(fill()), slow], none())
+    peer = el([width(fill()), height(fill())], none())
+
+    for {extra, peers} <- [{[], 7}, {[moving], 0}] do
+      tree =
+        row([width(px(60)), height(px(10)) | extra], [first, second | List.duplicate(peer, peers)])
+
+      assert_raise RuntimeError,
+                   ~r/repeating fill starts require a stationary pool with at most eight direct children/,
+                   fn -> EmergeSkia.upload_tree(start(config(:reject)), tree) end
+
+      {_, kept} = EmergeSkia.upload_tree(start(config(:warn_and_skip)), tree)
+      assert kept.attrs[:animate] == tree.attrs[:animate]
+      assert %{attrs: %{width: {:px, 10}, on_click: _} = plain} = hd(kept.children)
+      refute Map.has_key?(plain, :animate)
+    end
+  end
+
   test "a symbolic main-axis table needs the viewport itself, not just another definite offer" do
     strict = start(config(:reject))
 

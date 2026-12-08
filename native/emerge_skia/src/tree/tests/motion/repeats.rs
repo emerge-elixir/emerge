@@ -1,4 +1,5 @@
 use super::*;
+mod fill;
 
 // Reference: finite_repeat_resets_source_at_cycle_boundary_without_releasing_the_group.
 // A resets its own literal source, not the joint allocation or B's clock.
@@ -75,10 +76,8 @@ fn a_finite_repeat_resets_one_pixel_charge_while_the_other_child_continues() {
             groups();
             let pin = frame(&mut t, 0, 40., 40.);
             assert_eq!(groups(), 1);
-            // A fill source at a later wrap depends on the other child at that
-            // boundary. Do not silently repeat its original joint source.
-            let weight = |w: f64| [vec![axis, 3], w.to_be_bytes().to_vec()].concat();
-            let invalid = child([255, 0, 0], weight(1.), weight(3.), 1000., &repeat(2));
+            // An unbounded loop is not a finite participant. Refusal is atomic.
+            let invalid = child([255, 0, 0], fill(), fill(), 1000., &[1]);
             let error = p.apply(&set(2, 4, invalid), scale).err().unwrap();
             assert!(
                 error.contains("requires passive allocation peers"),

@@ -346,9 +346,22 @@ defmodule EmergeSkia.Compatibility do
             is_nil(c[:animate_exit]) and no_overrides?(c) and c[:scrollbar_x] != true and
               c[:scrollbar_y] != true ->
             case pool_keys(e, axis, ext, literal?) do
-              :joint -> {:cont, :joint}
-              :solo when mode == :passive -> {:cont, regular}
-              _ -> {:halt, nil}
+              :restart ->
+                # Only this joint scope needs bounded source projections.
+                cond do
+                  not moving? and Enum.count_until(kids, 9) <= 8 -> {:cont, :joint}
+                  mode == :passive -> {:cont, regular}
+                  true -> {:halt, nil}
+                end
+
+              :joint ->
+                {:cont, :joint}
+
+              :solo when mode == :passive ->
+                {:cont, regular}
+
+              _ ->
+                {:halt, nil}
             end
 
           true ->
@@ -466,12 +479,14 @@ defmodule EmergeSkia.Compatibility do
           joint_start? =
             match?({:px, _}, start) or ((ext &&& 536_870_912) != 0 and fill_length?(start))
 
-          finite? =
-            spec.repeat in [:once, 1] or
-              ((ext &&& 2_147_483_648) != 0 and is_integer(spec.repeat) and
-                 match?({:px, _}, start))
-
-          if joint_start? and finite? and fill_length?(goal), do: :joint, else: :solo
+          cond do
+            not joint_start? or not fill_length?(goal) -> :solo
+            spec.repeat in [:once, 1] -> :joint
+            not is_integer(spec.repeat) -> :solo
+            match?({:px, _}, start) -> if (ext &&& 2_147_483_648) != 0, do: :joint, else: :solo
+            (ext &&& 4_294_967_296) != 0 -> :restart
+            true -> :solo
+          end
 
         _ ->
           :solo

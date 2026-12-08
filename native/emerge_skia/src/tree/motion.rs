@@ -8,6 +8,7 @@ use std::{
 };
 use wire::regular::Spec;
 
+pub(super) mod allocation;
 pub(super) mod exit;
 pub(super) mod size;
 type Point = Arc<OnceLock<Instant>>;
@@ -88,7 +89,8 @@ impl Sample {
     }
 }
 struct Track {
-    allocation: Option<((u64, u32, u32), [f32; 2])>,
+    allocation: Option<allocation::Allocation>,
+    cycle: u32,
     source: Arc<declaration::Block>,
     pose: Attrs,
     property: Property,
@@ -171,20 +173,26 @@ impl Track {
             );
         }
     }
-    fn value(&self, at: Instant) -> (Sample, bool) {
-        let elapsed = self.first.as_ref().map_or_else(
+    fn elapsed(&self, at: Instant) -> Duration {
+        self.first.as_ref().map_or_else(
             || at.saturating_duration_since(self.start),
             |p| {
                 p.get()
                     .map_or(Duration::ZERO, |s| at.saturating_duration_since(*s))
             },
-        );
+        )
+    }
+    fn value(&self, at: Instant) -> (Sample, bool, u32) {
+        let elapsed = self.elapsed(at);
         match self.property {
             Property::ChangeGroup(_) => unreachable!("axes sampled together"),
-            Property::ChangeSize(ref w) => w.sample(at),
+            Property::ChangeSize(ref w) => {
+                let (v, done) = w.sample(at);
+                (v, done, 0)
+            }
             Property::Exit(spec, _) | Property::Enter(spec, _) | Property::Regular(spec) => {
-                let (pos, done) = spec.position(elapsed);
-                (Sample::Value(pos), done)
+                let (pos, done, cycle) = spec.position(elapsed);
+                (Sample::Value(pos), done, cycle)
             }
             #[cfg(test)]
             _ => {
@@ -211,7 +219,7 @@ impl Track {
                         unreachable!()
                     }
                 };
-                (sample, u == 1.)
+                (sample, u == 1., 0)
             }
         }
     }
@@ -346,6 +354,7 @@ impl Motion {
             k,
             Track {
                 allocation: None,
+                cycle: 0,
                 source: source.clone(),
                 pose,
                 property: Property::Exit(spec, from),
@@ -462,6 +471,7 @@ impl Motion {
             k,
             Track {
                 allocation: None,
+                cycle: 0,
                 source: source.clone(),
                 pose,
                 property,
@@ -529,9 +539,19 @@ impl Tree {
                 }
                 continue;
             }
-            let (v, done) = t.value(at);
+            let (v, done, cycle) = t.value(at);
             let release = done && !t.terminal && matches!(t.property, Property::Enter(..));
-            if t.current == v && !release {
+            let wrap = std::mem::replace(&mut t.cycle, cycle) != cycle
+                && t.source
+                    .attrs
+                    .motion_effect
+                    .keyframe_axis()
+                    .is_some_and(|axis| {
+                        e.slots[k]
+                            .parent
+                            .is_some_and(|p| e.slots[p].stats.children.restart_pool(axis))
+                    });
+            if t.current == v && !release && !wrap {
                 t.terminal = done;
                 continue;
             }
@@ -552,6 +572,18 @@ impl Tree {
                 } else {
                     k
                 };
+                if wrap && let Some(axis) = e.attrs[k].motion_effect.keyframe_axis() {
+                    // Invalidate the group's usual first-owner stamp, keeping its old
+                    // charges available until all new interval inputs have been read.
+                    if let Some(first) = e
+                        .children(owner)
+                        .iter()
+                        .copied()
+                        .find(|&c| e.attrs[c].motion_effect.keyframe_axis() == Some(axis))
+                    {
+                        e.attrs.motion.invalidate_pool(first);
+                    }
+                }
                 e.touch(k);
                 self.layers.enqueue(pass, owner, e);
                 changed = true;
@@ -643,6 +675,7 @@ impl Tree {
             key,
             Track {
                 allocation: None,
+                cycle: 0,
                 source: b.clone(),
                 pose: b.attrs.clone(),
                 property,

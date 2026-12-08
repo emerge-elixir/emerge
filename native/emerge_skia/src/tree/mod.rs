@@ -361,6 +361,9 @@ enum MotionEffect {
     ViewportWidth,
     ViewportHeight,
 }
+// Eligibility stored with the immutable single-axis length table.
+const RESTART_FILL: u32 = 2;
+const RESET_POOL_LIMIT: usize = 8;
 impl MotionEffect {
     fn viewport_axis(self) -> Option<usize> {
         match self {

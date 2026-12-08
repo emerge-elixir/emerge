@@ -191,6 +191,43 @@ defmodule EmergeSkia.LiveLengthChangeTest do
         end)
       end
 
+      test "#{policy} repeats a fill #{axis} source against the continuing sibling" do
+        {wrap, dim, cross, _, _} = orientation(unquote(axis))
+        {view, stride} = if unquote(axis) == :width, do: {{600, 10}, 4}, else: {{10, 600}, 40}
+
+        kids =
+          for {from, to, ms, count, ink} <- [
+                {fill(), fill(3), 900, 2, :red},
+                {px(40), fill(), 2700, :once, :blue}
+              ] do
+            run = Animation.animate([[dim.(from)], [dim.(to)]], ms, :linear, count)
+            el([dim.(to), cross.(fill()), run, Background.color(ink)], none())
+          end
+
+        Headless.mount(view, fn -> wrap.([dim.(px(600)), cross.(fill())], kids) end, [],
+          unsupported_features: unquote(policy)
+        )
+
+        edges = fn p ->
+          for ink <- [<<255, 0, 0, 255>>, <<0, 0, 255, 255>>],
+              do: Enum.count(0..599, fn n -> binary_part(p, n * stride, 4) == ink end)
+        end
+
+        Headless.pixels_matching(fn p ->
+          [a, b] = edges.(p)
+          a in 451..485 and b in 63..78
+        end)
+
+        # On the second interval A is back above 510, but not back at 560.
+        # B and the unallocated tail distinguish it from a repeat of cycle one.
+        Headless.pixels_matching(fn p ->
+          [a, b] = edges.(p)
+          a in 510..522 and b in 77..84 and a + b < 599
+        end)
+
+        Headless.pixels_matching(fn p -> edges.(p) == [450, 150] end, 3000)
+      end
+
       test "#{policy} resets a finite #{axis} run without restarting its peer" do
         {wrap, dim, cross, view, stride} = orientation(unquote(axis))
 

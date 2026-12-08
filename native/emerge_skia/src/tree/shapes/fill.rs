@@ -3,6 +3,7 @@
 //! containing the shared unit, then divide its residual among the free rays.
 //! No second child order, intermediate layout or per-child scratch.
 use super::*;
+mod restarts;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -181,6 +182,10 @@ impl FillShares {
         }
         #[cfg(test)]
         ENDPOINT_GROUPS.set(ENDPOINT_GROUPS.get() + 1);
+        if e.slots[k].stats.children.restart_pool(axis) {
+            Self::restart_intervals(e, k, inner, axis, basis);
+            return;
+        }
         if e.slots[k].stats.children.multiple(axis) {
             Self::joint_regular(e, k, inner, axis, basis);
             return;

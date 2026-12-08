@@ -27,6 +27,10 @@ impl Dependencies {
     const MANY_PASSIVE: u8 = 4;
     const NONEMPTY: u8 = 8;
     const COMPLEX_CELL: u8 = 16;
+    const RESTART: u8 = 32;
+    pub fn restart_pool(self, axis: usize) -> bool {
+        self.multiple(axis) && self.pool & Self::RESTART != 0
+    }
     fn packed_share(self) -> bool {
         self.pool & Self::PACKED_SHARE != 0
     }
@@ -139,6 +143,11 @@ impl Subtree {
             && kids.pool & Dependencies::MANY_PASSIVE != 0
         {
             return Err("moving regular length pool supports at most one passive peer".into());
+        }
+        if (kids.restart_pool(0) || kids.restart_pool(1))
+            && (self.direct > RESET_POOL_LIMIT || a.animation.sampled())
+        {
+            return Err("repeating fill starts require a stationary pool with at most eight direct children".into());
         }
         let b = a.sizing;
         if kids.regular_height() && (kids.changes_height() || kids.competing(1)) {
@@ -308,7 +317,10 @@ impl Subtree {
             fit_after_share,
             reflows_height: local_reflows
                 || (mixes && (!matches!(b.width, Length::Px(_)) || b.height.weight().is_some())),
-            pool: (u8::from(!empty_leaf) * Dependencies::NONEMPTY)
+            pool: (u8::from(
+                a.motion_effect.keyframe_axis().is_some() && a.shape_at[2] == RESTART_FILL,
+            ) * Dependencies::RESTART)
+                | (u8::from(!empty_leaf) * Dependencies::NONEMPTY)
                 | (u8::from(!simple_cell) * Dependencies::COMPLEX_CELL)
                 | (u8::from(packed_share) * Dependencies::PACKED_SHARE)
                 | (u8::from(a.motion_effect.keyframe_axis().is_none()) * Dependencies::PASSIVE),

@@ -507,7 +507,7 @@ fn decode_funded(
                             regular::Spec::validate_pool(data, shape).map_err(|_| e)?;
                         a.motion_effect = effect;
                         a.shape_at[3] = mask;
-                        a.shape_at[2] = u32::from(joint);
+                        a.shape_at[2] = joint;
                     }
                     Err(e) if !live && shape == Shape::El => {
                         still_regular = Some(regular::StillLengths::read(data).map_err(|_| e)?)

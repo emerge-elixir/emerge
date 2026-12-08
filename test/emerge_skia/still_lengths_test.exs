@@ -67,12 +67,12 @@ defmodule EmergeSkia.StillLengthsTest do
   test "two regular siblings export their joint source allocation, not either goal" do
     opts = [otp_app: :emerge, width: 80, height: 10]
 
-    tree = fn active? ->
+    tree = fn active?, repeat ->
       children =
         for {from, to, ms, color} <- [{fill(1), fill(3), 400, :red}, {px(8), fill(), 1000, :blue}] do
           policy =
             if active?,
-              do: [Animation.animate([[width(from)], [width(to)]], ms, :linear)],
+              do: [Animation.animate([[width(from)], [width(to)]], ms, :linear, repeat)],
               else: []
 
           el(
@@ -88,13 +88,15 @@ defmodule EmergeSkia.StillLengthsTest do
       row([width(px(80)), height(px(10))], children)
     end
 
-    {run, plain} = {tree.(true), tree.(false)}
-    pixels = TreeRenderer.render_to_pixels(run, opts, 5000)
-    assert binary_part(pixels, 71 * 4, 8) == <<255, 0, 0, 255, 0, 0, 255, 255>>
-    assert pixels == TreeRenderer.render_to_pixels(plain, opts, 5000)
+    for repeat <- [:once, 3] do
+      {run, plain} = {tree.(true, repeat), tree.(false, repeat)}
+      pixels = TreeRenderer.render_to_pixels(run, opts, 5000)
+      assert binary_part(pixels, 71 * 4, 8) == <<255, 0, 0, 255, 0, 0, 255, 255>>
+      assert pixels == TreeRenderer.render_to_pixels(plain, opts, 5000)
 
-    assert TreeRenderer.render_to_png(run, opts, 5000) ==
-             TreeRenderer.render_to_png(plain, opts, 5000)
+      assert TreeRenderer.render_to_png(run, opts, 5000) ==
+               TreeRenderer.render_to_png(plain, opts, 5000)
+    end
   end
 
   test "one-shot finite sibling cycles export their pixel starts, not their fill goals" do

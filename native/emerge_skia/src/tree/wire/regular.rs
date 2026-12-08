@@ -329,7 +329,7 @@ impl Spec {
     fn pool_offset(mask: u32, i: usize) -> usize {
         8 * (i + (mask & ((1u32 << i) - 1)).count_ones() as usize)
     }
-    pub fn validate_pool(data: &[u8], shape: Shape) -> Result<(MotionEffect, u32, bool)> {
+    pub fn validate_pool(data: &[u8], shape: Shape) -> Result<(MotionEffect, u32, u32)> {
         let mut r = Reader(data);
         let n = r.count()?;
         if !(2..=32).contains(&n) {
@@ -392,9 +392,11 @@ impl Spec {
                 MotionEffect::ColumnKeyframes(natural)
             },
             mask,
-            // A literal source stays fixed at every wrap. A repeating fill
-            // source would need the other owners' charges at that boundary.
-            joint && cycles.is_some_and(|n| n == 1 || pixel_start),
+            match cycles {
+                Some(n) if joint && n > 1 && !pixel_start => RESTART_FILL,
+                Some(_) if joint => 1,
+                _ => 0,
+            },
         ))
     }
 
@@ -535,11 +537,38 @@ impl Spec {
             Reader(&data[3..]).animation_length(true).unwrap()
         })
     }
-    pub fn pool_sample(self, pos: f64, ends: [f32; 2]) -> f32 {
+    pub fn pool_sample_since(self, pos: f64, ends: [f32; 2], anchor: f64) -> f32 {
         let [a, b] = ends.map(f64::from);
-        (a + (b - a) * self.segment(pos).1) as f32
+        let u = if anchor == 0. {
+            self.segment(pos).1
+        } else if pos >= 1. {
+            1.
+        } else if pos <= anchor {
+            0.
+        } else {
+            let t = pos.max(anchor);
+            let p = anchor;
+            let linear = (t - p) / (1. - p);
+            // Factored remaining eased interval; no cancellation near completion.
+            match self.curve {
+                Curve::Linear => linear,
+                Curve::In => linear * (t * t + t * p + p * p) / (1. + p + p * p),
+                Curve::Out => 1. - ((1. - t) / (1. - p)).powi(3),
+                Curve::InOut if p >= 0.5 => 1. - ((1. - t) / (1. - p)).powi(3),
+                Curve::InOut if t >= 0.5 => 1. - 4. * (1. - t).powi(3) / (1. - 4. * p.powi(3)),
+                Curve::InOut => 4. * (t - p) * (t * t + t * p + p * p) / (1. - 4. * p.powi(3)),
+            }
+            .clamp(0., 1.)
+        };
+        (a + (b - a) * u) as f32
     }
-    pub fn position(self, elapsed: Duration) -> (f64, bool) {
+    pub fn cycle_offset(self, cycle: u32) -> Duration {
+        Duration::from_secs_f64(self.ms * f64::from(cycle) / 1000.)
+    }
+    pub fn eased(self, pos: f64) -> f64 {
+        self.segment(pos).1
+    }
+    pub fn position(self, elapsed: Duration) -> (f64, bool, u32) {
         let elapsed = elapsed.as_secs_f64() * 1000.;
         let done = self
             .cycles
@@ -549,7 +578,11 @@ impl Spec {
         } else {
             (elapsed % self.ms) / self.ms
         };
-        (phase * f64::from(self.frames - 1), done)
+        let cycle = match self.cycles {
+            Some(n) if n > 1 => ((elapsed / self.ms) as u32).min(n - 1),
+            _ => 0,
+        };
+        (phase * f64::from(self.frames - 1), done, cycle)
     }
     fn fields(self, raw: &[u8], i: usize) -> impl Iterator<Item = (u8, f64)> + '_ {
         let row = self.bytes.start as usize + 2 + i * self.stride;

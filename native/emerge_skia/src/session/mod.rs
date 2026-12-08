@@ -691,9 +691,9 @@ fn exit_translations_nif() -> bool {
     true
 }
 #[rustler::nif]
-fn animation_extensions_nif() -> u32 {
-    // Bits 0..=31: through finite literal-source repeats in a joint pool.
-    u32::MAX
+fn animation_extensions_nif() -> u64 {
+    // Bit 32: restarting a fill source against the other current intervals.
+    (1u64 << 33) - 1
 }
 #[rustler::nif]
 fn enter_translations_nif() -> bool {

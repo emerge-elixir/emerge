@@ -505,7 +505,14 @@ impl Layers {
         let next = &e.attrs[k];
         let depth = e.depth(k);
         let shape = e.slots[k].shape;
-        if old.motion_effect != next.motion_effect {
+        // Replacing a regular length table can leave the normalized Fill
+        // declaration and effect unchanged. Its new track still needs a first
+        // allocation, even when the pulse has exactly the previous timestamp.
+        if old.motion_effect != next.motion_effect
+            || next.motion_effect.keyframe_axis().is_some()
+                && e.attrs.version.is_some()
+                && e.attrs.motion.allocation(k).is_none()
+        {
             for pass in [old.motion_effect, next.motion_effect]
                 .into_iter()
                 .filter_map(MotionEffect::content_pass)

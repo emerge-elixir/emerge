@@ -206,3 +206,61 @@ fn assert_plain(n: u64, owners: u64, kind: &str, u: f64, s: &Scene, t: &Tree) {
         "{kind} phase {u}"
     );
 }
+
+#[test]
+fn a_full_fill_restart_pool_has_no_warm_heap_calls_even_on_staggered_wraps() {
+    heap_test(|counter| {
+        let at = Instant::now();
+        let weight = |v: f64| [vec![1, 3], v.to_be_bytes().to_vec()].concat();
+        let nodes = std::iter::once(node(
+            1,
+            1,
+            block(&[px(1, 600.), px(2, 8.)]),
+            &[2, 3, 4, 5, 6, 7, 8, 9],
+        ))
+        .chain((2..9).map(|id| {
+            let repeat = keyframes(
+                &[block(&[weight(1.)]), block(&[weight(id as f64)])],
+                100. + id as f64,
+                "ease_in_out",
+                &[2, 0, 0, 0, 20],
+            );
+            node(
+                id,
+                4,
+                block(&[vec![1, 0], px(2, 8.), repeat, color([128, 0, 0])]),
+                &[],
+            )
+        }))
+        .chain([node(
+            9,
+            4,
+            block(&[
+                [vec![1, 4, 0, 2], 40f64.to_be_bytes().to_vec()].concat(),
+                px(2, 8.),
+            ]),
+            &[],
+        )])
+        .collect::<Vec<_>>();
+        let mut t = Tree::for_session(0);
+        Publisher::new(0)
+            .apply(&upload(&nodes), 1.)
+            .unwrap()
+            .install_at(&mut t, at);
+        let frame = |t: &mut Tree, ms| {
+            let now = at + Duration::from_millis(ms);
+            t.sample_motion(now);
+            t.refresh(600., 8., 1.).unwrap();
+            drop(t.seal().unwrap());
+            t.motion_endpoints().observe(now);
+        };
+        frame(&mut t, 0);
+        frame(&mut t, 15);
+        frame(&mut t, 30);
+        shapes::FillShares::take_endpoint_groups();
+        for ms in [50, 120, 125, 240, 620] {
+            counter.zero("warm fill starts through seal", || frame(&mut t, ms));
+        }
+        assert_eq!(shapes::FillShares::take_endpoint_groups(), 3);
+    });
+}

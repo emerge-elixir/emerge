@@ -101,6 +101,7 @@ impl Motion {
                 k,
                 Track {
                     allocation: None,
+                    cycle: 0,
                     source: source.clone(),
                     pose,
                     property: Property::ChangeGroup(g),
@@ -168,53 +169,6 @@ impl Motion {
             from,
         )
     }
-    pub(in crate::tree) fn pool_lengths(&self, k: Key) -> [Length; 2] {
-        let t = &self.tracks[&k];
-        t.property.spec().unwrap().pool_lengths(
-            &t.source.raw,
-            t.source.attrs.shape_at[3],
-            t.current.value().unwrap(),
-        )
-    }
-    // The root has no allocating parent: plain fill receives exactly its viewport edge.
-    pub(in crate::tree) fn viewport_extent(&self, k: Key, offer: f32, scale: f32) -> f32 {
-        let t = &self.tracks[&k];
-        let spec = t.property.spec().unwrap();
-        let pos = t.current.value().unwrap();
-        let ends = spec
-            .pool_lengths(&t.source.raw, t.source.attrs.shape_at[3], pos)
-            .map(|l| match l {
-                Length::Px(px) => scale::pixels(px, scale),
-                Length::Fill => offer,
-                _ => unreachable!("validated viewport key"),
-            });
-        spec.pool_sample(pos, ends)
-    }
-    pub(in crate::tree) fn allocation(&self, k: Key) -> Option<(u64, u32, u32)> {
-        self.tracks.get(&k)?.allocation.map(|v| v.0)
-    }
-    pub(in crate::tree) fn clear_allocation(&mut self, k: Key) {
-        if let Some(t) = self.tracks.get_mut(&k) {
-            t.allocation = None;
-        }
-    }
-    pub(in crate::tree) fn set_allocation(
-        &mut self,
-        k: Key,
-        basis: (u64, u32, u32),
-        ends: [f32; 2],
-    ) {
-        self.tracks.get_mut(&k).unwrap().allocation = Some((basis, ends));
-    }
-    pub(in crate::tree) fn allocation_charge(&self, k: Key, scale: f32) -> Option<f32> {
-        let t = self.tracks.get(&k)?;
-        let pos = t.current.value()?;
-        Some(if t.source.attrs.motion_effect.keyframe_axis().is_some() {
-            t.property.spec()?.pool_sample(pos, t.allocation?.1)
-        } else {
-            scale::pixels(pos, scale)
-        })
-    }
     pub(in crate::tree) fn measured_size(
         &mut self,
         k: Key,
@@ -248,6 +202,7 @@ impl Motion {
             k,
             Track {
                 allocation: None,
+                cycle: 0,
                 source: source.clone(),
                 pose,
                 property: Property::ChangeSize(run),
