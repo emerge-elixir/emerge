@@ -344,7 +344,9 @@ defmodule EmergeSkia.Compatibility do
 
     moving? = moving_main?(e, ext, {host, incoming})
 
-    bounded_moving? = moving? and Enum.count_until(kids, &is_nil(&1.attrs[:animate]), 2) < 2
+    bounded_moving? =
+      moving? and
+        Enum.count_until(kids, &(is_nil(&1.attrs[:animate]) or paint_peer?(&1, ext)), 2) < 2
 
     if (((fixed? or offered?) and is_nil(a[:animate])) or bounded_moving?) and
          (kind == :row or
@@ -363,7 +365,7 @@ defmodule EmergeSkia.Compatibility do
           kind == :column and not independent_column_child?(child) ->
             {:halt, nil}
 
-          is_nil(c[:animate]) and is_nil(c[:animate_change]) and
+          (is_nil(c[:animate]) or paint_peer?(child, ext)) and is_nil(c[:animate_change]) and
               (literal? or ((ext &&& 8_388_608) != 0 and independent_bound?(c[axis]))) ->
             {:cont, mode}
 
@@ -430,6 +432,23 @@ defmodule EmergeSkia.Compatibility do
   end
 
   defp allocation_site(_, _, _), do: nil
+
+  defp paint_peer?(
+         %{type: :el, nearby: [], children: children, attrs: %{animate: spec} = attrs},
+         ext
+       )
+       when (ext &&& 1 <<< 44) != 0 do
+    Enum.all?(children, fn c ->
+      c.type == :none and c.children == [] and c.nearby == [] and
+        Map.drop(c.attrs, [:__attrs_hash]) == %{}
+    end) and no_overrides?(attrs) and is_nil(attrs[:animate_enter]) and
+      is_nil(attrs[:animate_exit]) and attrs[:scrollbar_x] != true and attrs[:scrollbar_y] != true and
+      Enum.all?(Emerge.Engine.AttrValidation.normalize_animation!(spec).keyframes, fn row ->
+        Map.keys(row) -- [:move_x, :move_y, :rotate, :scale, :alpha] == []
+      end)
+  end
+
+  defp paint_peer?(_, _), do: false
 
   defp moving_main?(%{type: k, attrs: %{animate: spec} = a} = e, ext, {host, incoming})
        when k in [:row, :column] and (ext &&& 268_435_456) != 0 do

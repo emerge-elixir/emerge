@@ -342,6 +342,7 @@ enum MotionEffect {
     #[default]
     None,
     Alpha,
+    PaintOnly(bool), // scalar paint transforms; bool prices the opacity group
     Material,
     FontMaterial,
     Enter,

@@ -312,6 +312,13 @@ impl Subtree {
                 || (kids.projects_offer()
                     && slot_reads_width
                     && (shape.allots_width() || !matches!(b.width, Length::Px(_)))));
+        let paint_only = matches!(a.motion_effect, MotionEffect::PaintOnly(_))
+            && !self.mounted_enter
+            && self.mounts == 0
+            && kids.pool & Dependencies::NONEMPTY == 0
+            && !a.animation.has_exit()
+            && !a.states.any()
+            && !a.scroll.port();
         let dynamic_peer = |axis: usize, length: Length, allow: bool| {
             self.enter_axes() & (1 << axis) != 0
                 || shape != Shape::El
@@ -322,7 +329,7 @@ impl Subtree {
                 )
                 || a.rotation != Rotation::default()
                 || a.layout_scale.is_some()
-                || a.animation.sampled() && !allow
+                || a.animation.sampled() && !allow && !paint_only
         };
         let width_peer = dynamic_peer(
             0,

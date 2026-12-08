@@ -159,6 +159,40 @@ defmodule EmergeSkia.LiveLengthChangeTest do
         matches.(20..26, 50..60)
       end
 
+      test "#{policy} does not wait for a paint-only #{axis} peer before holding the finite fill" do
+        {wrap, dim, cross, view, stride} = orientation(unquote(axis))
+        finite = Animation.animate([[dim.(px(8))], [dim.(fill())]], 600, :linear)
+
+        paint =
+          Animation.animate(
+            [[Transform.alpha(1.0)], [Transform.alpha(0.25)]],
+            400,
+            :linear,
+            :loop
+          )
+
+        tree =
+          wrap.([dim.(px(80)), cross.(fill())], [
+            el([dim.(fill()), cross.(fill()), Background.color(:red), finite], none()),
+            el([dim.(fill()), cross.(fill()), Background.color(:blue), paint], none())
+          ])
+
+        Headless.mount(view, fn -> tree end, [], unsupported_features: unquote(policy))
+
+        matches = fn rr, aa ->
+          Headless.pixels_matching(fn p ->
+            edge =
+              Enum.count(0..79, fn i -> binary_part(p, stride * i, 4) == <<255, 0, 0, 255>> end)
+
+            edge in rr and :binary.at(p, 70 * stride + 3) in aa
+          end)
+        end
+
+        matches.(15..30, 70..230)
+        matches.(40..40, 66..130)
+        matches.(40..40, 205..255)
+      end
+
       test "#{policy} resolves a viewport #{axis} fill key before the child changes segment" do
         {wrap, dim, cross, view, stride} = orientation(unquote(axis))
 

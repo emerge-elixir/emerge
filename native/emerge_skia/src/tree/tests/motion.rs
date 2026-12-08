@@ -7,6 +7,7 @@ mod enter;
 mod exit;
 mod labels;
 pub(super) mod materials;
+mod paint_peer;
 mod pixels;
 mod repeats;
 mod reveal;

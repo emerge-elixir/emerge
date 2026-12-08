@@ -89,7 +89,10 @@ impl Attrs {
     }
     pub fn priced_group(&self) -> bool {
         matches!(self.motion_effect, MotionEffect::ChangeGroup(m) if m & super::motion::fields::Field::Alpha.bit()!=0)
-            || self.motion_effect == MotionEffect::Alpha
+            || matches!(
+                self.motion_effect,
+                MotionEffect::Alpha | MotionEffect::PaintOnly(true)
+            )
             || self.opacity.is_some()
             || self.states.group
     }

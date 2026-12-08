@@ -983,7 +983,9 @@ fn decode_funded(
         }
         paint_angle |= reach.has(33);
         paint_scale |= reach.has(34);
-        if !enter && reach.has(35) {
+        if !enter && reach.only(&[31, 32, 33, 34, 35]) {
+            a.motion_effect = MotionEffect::PaintOnly(reach.has(35));
+        } else if !enter && reach.has(35) {
             a.motion_effect = MotionEffect::Alpha;
         }
         largest_px[0] = a

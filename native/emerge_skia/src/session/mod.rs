@@ -697,7 +697,8 @@ fn animation_extensions_nif() -> u64 {
     // Bit 41: up to eight separately interpolated mixed shadow colors.
     // Bit 42: invariant file backdrop, optionally beside paint X/Y/alpha.
     // Bit 43: bounded variable-width solid paint rows.
-    (1u64 << 44) - 1
+    // Bit 44: independent paint-only peers in ordinary length pools.
+    (1u64 << 45) - 1
 }
 #[rustler::nif]
 fn enter_translations_nif() -> bool {

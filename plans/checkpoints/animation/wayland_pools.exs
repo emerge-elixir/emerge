@@ -21,6 +21,7 @@ defmodule WaylandPools do
              "fill-enter",
              "cross-row",
              "independent",
+             "paint-peer",
              "viewport-row",
              "viewport-column"
            ] do
@@ -37,6 +38,38 @@ defmodule WaylandPools do
       cond do
         mode in ["cross-row", "viewport-row", "viewport-column"] ->
           viewport(r, api, mode)
+
+        mode == "paint-peer" ->
+          finite = Animation.animate([[width(px(40))], [width(fill())]], 1200, :linear)
+
+          paint =
+            Animation.animate(
+              [[Transform.alpha(1.0)], [Transform.alpha(0.25)]],
+              800,
+              :linear,
+              :loop
+            )
+
+          tree =
+            row([width(px(600)), height(px(20)), Background.color(:black)], [
+              el([width(fill()), height(fill()), Background.color(:red), finite], none()),
+              el([width(fill()), height(fill()), Background.color(:blue), paint], none())
+            ])
+
+          EmergeSkia.upload_tree(r, tree)
+
+          cap = fn ->
+            {"P6\n600 1\n255\n" <> rgb, 0} =
+              System.cmd("grim", ["-g", "0,5 600x1", "-t", "ppm", "-"])
+
+            {Enum.count(for(<<v::24 <- rgb>>, do: v), &(&1 == 0xFF0000)),
+             :binary.at(rgb, 3 * 590 + 2)}
+          end
+
+          mid = await(fn {red, blue} -> red in 120..240 and blue in 65..230 end, cap)
+          a = await(fn {red, blue} -> red == 300 and blue in 65..115 end, cap)
+          b = await(fn {red, blue} -> red == 300 and blue in 210..255 end, cap)
+          IO.inspect({api, mid, a, b}, label: "paint peer (red extent, blue channel)")
 
         mode == "independent" ->
           independent(r, api)
