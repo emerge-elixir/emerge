@@ -693,8 +693,8 @@ fn exit_translations_nif() -> bool {
 }
 #[rustler::nif]
 fn animation_extensions_nif() -> u64 {
-    // Bit 38: independent pixel-to-fill panels on ordinary linear cross axes.
-    (1u64 << 39) - 1
+    // Bit 39: up to 32 regular gradient rows with mixed solid stop encodings.
+    (1u64 << 40) - 1
 }
 #[rustler::nif]
 fn enter_translations_nif() -> bool {

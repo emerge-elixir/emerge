@@ -86,6 +86,7 @@ pub(super) struct Reach {
     symbolic: bool,
     pub(super) max_px: [f64; 2],
     pub(super) shadow_extent: f64,
+    pub(super) max_material: usize,
 }
 impl Reach {
     pub fn has(&self, tag: u8) -> bool {
@@ -122,18 +123,27 @@ fn rows(r: &mut Reader, mode: Mode) -> Result<Reach> {
     let mut stride = None;
     for i in 0..frames {
         let row = r.block()?;
+        let material = Material::of(row);
+        let small_gradient = frames <= 32 && material.is_some_and(|k| k != Material::Shadows);
         if mode == Mode::Run
+            && !small_gradient
             && i + 1 < frames
             && stride.replace(row.len()).is_some_and(|s| s != row.len())
         {
             return Err("inconsistent animation row stride".into());
         }
-        if let Some(kind) = Material::of(row) {
+        if let Some(kind) = material {
             if mode != Mode::Run {
                 return Err("unsupported exit keyframe field".into());
             }
-            let (n, format, extent) = kind.check(&row[3..])?;
-            let signature = (kind, n, format);
+            let (n, format, extent) = kind.check(&row[3..], small_gradient)?;
+            if small_gradient {
+                reach.max_material = reach
+                    .max_material
+                    .max(kind.payload(&row[3..]).len())
+                    .max(13 + n * (if format == 0 { 4 } else { 5 }));
+            }
+            let signature = (kind, n, if small_gradient { 2 } else { format });
             if reach.fields != 0 || schema.replace(signature).is_some_and(|s| s != signature) {
                 return Err("inconsistent material keyframes".into());
             }
@@ -523,8 +533,20 @@ impl Spec {
         } else {
             let row = r.block()?;
             let stride = 4 + row.len();
-            r.take((last - 1) * stride)?;
-            (Material::of(row), stride)
+            let kind = Material::of(row);
+            let stride = if frames <= 32 && kind.is_some_and(|k| k != Material::Shadows) {
+                // Bounded variable rows carry their own byte lengths. The long
+                // Showcase table still jumps straight to either endpoint.
+                let mut same = true;
+                for _ in 1..last {
+                    same &= 4 + r.block()?.len() == stride;
+                }
+                if same { stride } else { 0 }
+            } else {
+                r.take((last - 1) * stride)?;
+                stride
+            };
+            (kind, stride)
         };
         r.block()?;
         let (ms, curve, cycles) = timing(&mut r, false)?;
@@ -679,9 +701,13 @@ impl Spec {
     }
     fn payload(self, raw: &[u8], i: usize) -> &[u8] {
         let row = self.bytes.start as usize + 2 + i * self.stride;
-        self.material
-            .unwrap()
-            .payload(&Reader(&raw[row..]).block().unwrap()[3..])
+        let mut r = Reader(&raw[row..]);
+        if self.stride == 0 {
+            for _ in 0..i {
+                r.block().unwrap();
+            }
+        }
+        self.material.unwrap().payload(&r.block().unwrap()[3..])
     }
     pub(super) fn material_span(self, raw: &[u8]) -> decoration::Bytes {
         decoration::Bytes::of(raw, self.payload(raw, 0))

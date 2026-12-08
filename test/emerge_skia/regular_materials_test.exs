@@ -7,6 +7,12 @@ defmodule EmergeSkia.RegularMaterialsTest do
     Border.shadow(offset: {n, 3}, size: 2, blur: 4, color: color_rgb(40, 100, 200))
   end
 
+  defp sample(:mixed_svg, n) do
+    if n == 0,
+      do: Svg.color(gradient([:black, color_rgba(20, 40, 60, 0), :red], -90)),
+      else: Svg.color(gradient([:white, color_rgba(40, 80, 120, 0.8), :blue], 450))
+  end
+
   defp sample(:svg, n) do
     Svg.color(gradient([color_rgb(20 + 6 * n, 30, 200), color_rgb(100, 180, 90)], 6 * n))
   end
@@ -16,7 +22,7 @@ defmodule EmergeSkia.RegularMaterialsTest do
 
     child =
       case kind do
-        :svg -> svg(attrs, "test_assets/gradient_mask.svg")
+        k when k in [:svg, :mixed_svg] -> svg(attrs, "test_assets/gradient_mask.svg")
         :shadow -> el([Background.color(:black) | attrs], none())
       end
 
@@ -31,7 +37,7 @@ defmodule EmergeSkia.RegularMaterialsTest do
         5000
       )
 
-  for kind <- [:shadow, :svg], policy <- [:reject, :warn_and_skip] do
+  for kind <- [:shadow, :svg, :mixed_svg], policy <- [:reject, :warn_and_skip] do
     test "#{policy} installs intermediate #{kind} pixels, then the ordinary final material" do
       kind = unquote(kind)
       first = sample(kind, 0)

@@ -358,11 +358,9 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
 
   test "unqualified material tables are rejected or skipped without changing the base ink" do
     rgb = color_rgb(40, 100, 200)
-    rgba = color_rgba(40, 100, 200, 1)
     source = "test_assets/gradient_mask.svg"
 
     for {first, last} <- [
-          {gradient([rgb, rgb]), gradient([rgba, rgba])},
           {gradient(List.duplicate(rgb, 257)), gradient(List.duplicate(rgb, 257), 90)},
           {rgb, gradient([rgb, rgb])}
         ] do

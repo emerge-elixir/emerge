@@ -861,6 +861,11 @@ fn decode_funded(
         if let Some(kind) = spec.material {
             a.motion_effect = MotionEffect::Material;
             let span = spec.material_span(raw);
+            a.shape_at[2] = if live {
+                reach.max_material.saturating_sub(span.len as usize) as u32
+            } else {
+                0
+            };
             match kind {
                 regular::Material::Svg => {
                     a.svg_color = None;

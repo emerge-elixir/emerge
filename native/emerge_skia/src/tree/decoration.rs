@@ -66,7 +66,15 @@ impl Attrs {
         ]
         .into_iter()
         .map(|s| s.len as usize)
-        .sum()
+        .sum::<usize>()
+            + if matches!(
+                self.motion_effect,
+                MotionEffect::Material | MotionEffect::FontMaterial
+            ) {
+                self.shape_at[2] as usize
+            } else {
+                0
+            }
     }
     pub fn priced_material(&self) -> bool {
         self.material()

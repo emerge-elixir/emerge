@@ -764,3 +764,63 @@ fn interaction_owns_only_selected_ink_and_reveals_the_current_regular_phase() {
         );
     }
 }
+
+#[test]
+fn mixed_stop_encodings_keep_all_channels_angles_and_pinned_materials() {
+    let at = Instant::now();
+    let named = |s: &str| [vec![2, 0, s.len() as u8], s.as_bytes().to_vec()].concat();
+    let bg = |stops: [Bytes; 3], angle: f64| {
+        [
+            vec![12, 0, 3, 0, 0, 0, 3],
+            stops.concat(),
+            angle.to_be_bytes().to_vec(),
+        ]
+        .concat()
+    };
+    let a = bg([named("black"), vec![1, 20, 40, 60, 0], named("red")], -90.);
+    let b = bg(
+        [named("white"), vec![1, 40, 80, 120, 200], named("blue")],
+        450.,
+    );
+    let mid = bg(
+        [
+            vec![1, 128, 128, 128, 255],
+            vec![1, 30, 60, 90, 100],
+            vec![1, 128, 0, 128, 255],
+        ],
+        180.,
+    );
+    let doc = |f| {
+        upload(&[node(
+            1,
+            4,
+            block(&[f, px(1, 80.), px(2, 40.), vec![40, 1]]),
+            &[],
+        )])
+    };
+    let mut t = Tree::for_session(0);
+    let mut p = Publisher::new(0);
+    p.apply(
+        &doc(spec(&[a.clone(), b.clone(), a.clone()], 200., &[0])),
+        1.,
+    )
+    .unwrap()
+    .install_at(&mut t, at);
+    present_initial(&mut t, at, 80., 40., 1.);
+    let pins = [(0, &a), (50, &mid), (100, &b), (150, &mid), (200, &a)].map(|(n, f)| {
+        let s = frame(&mut t, at + Duration::from_millis(n), 80., 40.);
+        let mut d = Tree::default();
+        d.upload(&doc(f.clone())).unwrap();
+        (s, frame(&mut d, at, 80., 40.).rasterize().unwrap())
+    });
+    assert!(pins[0].1 != pins[1].1 && pins[2].1 != pins[1].1);
+    for (s, want) in pins {
+        assert!(s.rasterize().unwrap() == want);
+        assert_eq!(s.hits.target_at(s.viewport, 12., 6.).unwrap().1, 1);
+    }
+    let invalid = bg([named("black"), vec![3, 0, 0, 0, 0], named("red")], 90.);
+    assert!(
+        p.apply(&set(1, 4, block(&[spec(&[a, invalid], 100., &[0])])), 1.)
+            .is_err()
+    );
+}

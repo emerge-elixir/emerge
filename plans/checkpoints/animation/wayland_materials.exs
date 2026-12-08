@@ -1,0 +1,68 @@
+# Compositor crops, not presentation timings. Fullscreen at (0,0), scale 1.
+defmodule WaylandMaterials do
+  use Emerge.UI
+
+  def run(api) do
+    {:ok, r} =
+      EmergeSkia.start(%Emerge.Config{
+        output: %Emerge.Config.Window{backend: :wayland, size: {1280, 720}},
+        renderer: [api: api, target_fps: 60],
+        assets: [otp_app: :emerge]
+      })
+
+    try do
+      {:ok, %{rendering_api: %{selected: ^api}}} = EmergeSkia.renderer_info(r)
+      a = Background.color(gradient([:black, color_rgba(20, 40, 60, 0), :red], -90))
+      b = Background.color(gradient([:white, color_rgba(40, 80, 120, 0.8), :blue], 450))
+
+      tree = fn field ->
+        el(
+          [width(px(120)), height(px(30)), Background.color(:white)],
+          el([width(fill()), height(fill()), field], none())
+        )
+      end
+
+      {s, _} = EmergeSkia.upload_tree(r, tree.(a))
+      # Wait for the first upload rather than treating an all-black crop as the start.
+      first =
+        await(fn p ->
+          p != :binary.copy(<<0, 0, 0>>, 3600) and
+            length(Enum.uniq(for <<v::24 <- p>>, do: v)) > 8
+        end)
+
+      {s, _} = EmergeSkia.patch_tree(r, s, tree.(b))
+      last = await(&(&1 != first))
+      {s, _} = EmergeSkia.patch_tree(r, s, tree.(a))
+      await(&(&1 == first))
+      EmergeSkia.patch_tree(r, s, tree.(Animation.animate([[a], [b]], 800, :linear)))
+      await(&(&1 != first and &1 != last))
+      await(&(&1 == last))
+      IO.inspect({api, :intermediate, :ordinary_terminal})
+    after
+      EmergeSkia.stop(r)
+    end
+  end
+
+  defp await(pred) do
+    until = System.monotonic_time(:millisecond) + 8000
+
+    Enum.reduce_while(
+      Stream.repeatedly(fn -> System.cmd("grim", ["-g", "0,0 120x30", "-t", "ppm", "-"]) end),
+      nil,
+      fn {"P6\n120 30\n255\n" <> rgb, 0}, _ ->
+        cond do
+          pred.(rgb) -> {:halt, rgb}
+          System.monotonic_time(:millisecond) >= until -> raise "missing crop"
+          true -> {:cont, nil}
+        end
+      end
+    )
+  end
+end
+
+WaylandMaterials.run(
+  Map.fetch!(
+    %{"raster" => :raster, "opengl" => :opengl, "vulkan" => :vulkan},
+    List.first(System.argv())
+  )
+)

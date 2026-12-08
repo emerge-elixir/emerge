@@ -26,6 +26,7 @@ defmodule EmergeSkia.Compatibility do
     :on_mouse_move
   ]
   @spacing [:font_letter_spacing, :font_word_spacing]
+  @gradient_names ~w(black white red blue green cyan magenta yellow orange purple pink gray grey navy teal)a
   @max_change_width 1 <<< 64
   @adjacent_lengths_bit 1 <<< 36
   @fill_enter_bit 1 <<< 34
@@ -1022,6 +1023,18 @@ defmodule EmergeSkia.Compatibility do
       (extensions &&& 4) == 0 or not size_styles?(attrs, extensions) ->
         false
 
+      (extensions &&& 1 <<< 39) != 0 and
+        fields in [[:background], [:font_color], [:border_color], [:svg_color]] and
+        length(spec.keyframes) <= 32 and
+          Enum.all?(
+            spec.keyframes,
+            &inline_gradient?(&1[hd(fields)])
+          ) ->
+        no_overrides?(attrs) and
+          if fields == [:svg_color],
+            do: kind == :image and attrs[:svg_expected] == true,
+            else: kind == :el
+
       kind == :el and (extensions &&& 1024) != 0 and
         fields in [[:background], [:font_color], [:border_color]] and
           match?({:color_gradient, _, _}, first[hd(fields)]) ->
@@ -1107,6 +1120,13 @@ defmodule EmergeSkia.Compatibility do
 
   # The native sampler addresses equal-size rows directly. Do not retain a
   # partial track when the wire format or stop count changes between rows.
+  defp inline_gradient?({:color_gradient, stops, _}) when length(stops) in 2..256,
+    do: Enum.all?(stops, &inline_solid?/1)
+
+  defp inline_gradient?(_), do: false
+  defp inline_solid?({tag, _}) when tag in [:color_rgba, :color_rgb], do: true
+  defp inline_solid?(name), do: name in @gradient_names
+
   defp uniform_colors?(rows, key) do
     [first | _] = rows
 

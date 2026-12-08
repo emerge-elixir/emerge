@@ -84,7 +84,7 @@ impl Materials {
             e.visit_material(k, span, |part| self.bytes.extend_from_slice(part));
             Bytes {
                 start,
-                len: span.len,
+                len: self.bytes.len() as u32 - start,
             }
         });
         let idx = self.styles.len() as u32;

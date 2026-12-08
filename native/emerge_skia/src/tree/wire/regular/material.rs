@@ -26,7 +26,7 @@ impl Kind {
     }
     // Uniform RGB or RGBA across the table makes both the field and the row
     // stride exact. No offset table or stop list per occurrence.
-    pub(super) fn check(self, data: &[u8]) -> Result<(usize, u8, f64)> {
+    pub(super) fn check(self, data: &[u8], mixed: bool) -> Result<(usize, u8, f64)> {
         let mut r = Reader(self.payload(data));
         let n = match self {
             Self::Shadows => usize::from(r.byte()?),
@@ -51,6 +51,15 @@ impl Kind {
                 for v in [r.signed()?, r.signed()?, r.number()?, r.signed()?] {
                     max = max.max(v.abs());
                 }
+            }
+            if mixed {
+                let tag = r.0.first().copied().ok_or("missing gradient stop")?;
+                if tag == 2 && Reader(&r.0[1..]).string()? == "transparent" {
+                    return Err("unsupported named animation stop".into());
+                }
+                r.color()?;
+                format = Some(format.unwrap_or(0).max(tag));
+                continue;
             }
             let tag = r.byte()?;
             if tag > 1 || format.replace(tag).is_some_and(|s| s != tag) {
@@ -108,19 +117,15 @@ impl Blend<'_> {
                     emit(&scalar(&mut a, &mut b).to_be_bytes());
                 }
             }
-            let tag = a.byte().unwrap();
-            b.byte().unwrap();
-            let channels = 3 + usize::from(tag);
-            let mut color = [tag; 5];
-            for (v, (&x, &y)) in color[1..].iter_mut().zip(
-                a.take(channels)
-                    .unwrap()
-                    .iter()
-                    .zip(b.take(channels).unwrap()),
-            ) {
-                *v = (f64::from(x) + (f64::from(y) - f64::from(x)) * u).round() as u8;
+            let rgb = a.0[0] == 0 && b.0[0] == 0;
+            let x = a.color().unwrap().to_be_bytes();
+            let y = b.color().unwrap().to_be_bytes();
+            let mut color = [u8::from(!rgb); 5];
+            for i in 0..4 {
+                color[i + 1] =
+                    (f64::from(x[i]) + (f64::from(y[i]) - f64::from(x[i])) * u).round() as u8;
             }
-            emit(&color[..1 + channels]);
+            emit(&color[..if rgb { 4 } else { 5 }]);
             if kind == Kind::Shadows {
                 emit(a.take(1).unwrap());
                 b.byte().unwrap();
