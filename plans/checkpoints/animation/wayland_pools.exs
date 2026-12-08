@@ -24,6 +24,7 @@ defmodule WaylandPools do
              "paint-peer",
              "literal-peer",
              "pixel-goals",
+             "withdraw",
              "viewport-row",
              "viewport-column"
            ] do
@@ -40,6 +41,41 @@ defmodule WaylandPools do
       cond do
         mode in ["cross-row", "viewport-row", "viewport-column"] ->
           viewport(r, api, mode)
+
+        mode == "withdraw" ->
+          scene = fn held ->
+            row(
+              [width(px(600)), height(px(20))],
+              for {goal, base, ms, ink} <- [
+                    {fill(3), if(held, do: fill(3), else: px(50)), if(held, do: 1000), :red},
+                    {fill(), fill(), 2000, :green},
+                    {fill(), fill(), nil, :blue}
+                  ] do
+                run =
+                  if ms,
+                    do: [Animation.animate([[width(px(40))], [width(goal)]], ms, :linear)],
+                    else: []
+
+                el([width(base), height(fill()), Background.color(ink) | run], none())
+              end
+            )
+          end
+
+          {s, _} = EmergeSkia.upload_tree(r, scene.(true))
+
+          cap = fn ->
+            {"P6\n600 1\n255\n" <> rgb, 0} =
+              System.cmd("grim", ["-g", "0,5 600x1", "-t", "ppm", "-"])
+
+            values = for <<v::24 <- rgb>>, do: v
+            {Enum.count(values, &(&1 == 0xFF0000)), Enum.count(values, &(&1 == 0x0000FF))}
+          end
+
+          m = await(fn {a, b} -> a == 360 and b in 150..161 end, cap)
+          EmergeSkia.patch_tree(r, s, scene.(false))
+          h = await(fn {a, b} -> a == 50 and b in 430..470 end, cap)
+          e = await(&(&1 == {50, 275}), cap)
+          IO.inspect({api, m, h, e}, label: mode)
 
         mode in ["literal-peer", "pixel-goals"] ->
           {rows, mid, held, terminal} =

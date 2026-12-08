@@ -327,7 +327,7 @@ impl FillShares {
                     .unwrap()
             };
             let end = goal.offer(Slot::new(e, c, to, 0.)).unwrap();
-            e.attrs.motion.set_allocation(c, basis, [start, end]);
+            e.attrs.motion.set_joint_allocation(c, basis, [start, end]);
         }
     }
     pub(in crate::tree) fn prepare_change(e: &mut Elements, k: Key, inner: f32, axis: usize) {

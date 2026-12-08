@@ -3,11 +3,17 @@
 use super::*;
 
 pub(in crate::tree) type Basis = (u64, u32, u32);
+#[derive(Clone, Copy, PartialEq)]
+enum Peers {
+    Independent,
+    JointOnce,
+    Continuing,
+}
 #[derive(Clone, Copy)]
 pub(super) struct Allocation {
     basis: Basis,
     dirty: bool,
-    paired: bool,
+    peers: Peers,
     segment: u8,
     hold_end: f64, // nonzero: linear hold, in seconds since this owner started
     ends: [f32; 2],
@@ -146,29 +152,50 @@ impl Motion {
         }
     }
     pub(in crate::tree) fn set_allocation(&mut self, k: Key, basis: Basis, ends: [f32; 2]) {
+        self.allocate(k, basis, ends, false);
+    }
+    pub(in crate::tree) fn set_joint_allocation(&mut self, k: Key, basis: Basis, ends: [f32; 2]) {
+        self.allocate(k, basis, ends, true);
+    }
+    fn allocate(&mut self, k: Key, basis: Basis, ends: [f32; 2], joint: bool) {
         let t = self.tracks.get(&k).unwrap();
         let preserve = match &t.property {
             Property::Enter(s, ..) => Some(*s),
-            Property::Regular(s) if !t.terminal && t.allocation.is_some_and(|a| a.paired) => {
+            Property::Regular(s)
+                if !t.terminal
+                    && t.allocation.is_some_and(|a| {
+                        a.peers == Peers::Continuing || !joint && a.peers == Peers::JointOnce
+                    }) =>
+            {
                 Some(*s)
             }
             _ => None,
         };
-        if let Some(s) = preserve
+        let (ends, anchor, peers) = if let Some(s) = preserve
             && let Some(old) = t.allocation
         {
-            // Keep the admitted phase when a paired peer is withdrawn or an entrance is reoffered.
+            // Withdrawal changes the destination, not the clock. Keep this anchor
+            // on later publications even if they don't change either endpoint.
             let prev = old.at_scale(f32::from_bits(basis.2));
             let pos = t.current.value().unwrap();
-            if prev[1] != ends[1] {
-                let current = s.pool_sample_since(pos, prev, old.anchor);
-                self.anchor_allocation(k, basis, [current, ends[1]], pos);
+            let (ends, anchor) = if prev[1] == ends[1] {
+                (prev, old.anchor)
             } else {
-                self.anchor_allocation(k, basis, prev, old.anchor);
-            }
-            return;
-        }
-        self.anchor_allocation(k, basis, ends, 0.);
+                ([s.pool_sample_since(pos, prev, old.anchor), ends[1]], pos)
+            };
+            (ends, anchor, Peers::Continuing)
+        } else {
+            (
+                ends,
+                0.,
+                if joint && t.property.spec().is_some_and(Spec::once) {
+                    Peers::JointOnce
+                } else {
+                    Peers::Independent
+                },
+            )
+        };
+        self.cache_interval(k, basis, ends, anchor, 0., peers);
     }
     pub(in crate::tree) fn anchor_allocation(
         &mut self,
@@ -177,15 +204,23 @@ impl Motion {
         ends: [f32; 2],
         anchor: f64,
     ) {
-        self.cache_interval(k, basis, ends, anchor, 0.);
+        self.cache_interval(k, basis, ends, anchor, 0., Peers::Independent);
     }
-    fn cache_interval(&mut self, k: Key, basis: Basis, ends: [f32; 2], anchor: f64, hold_end: f64) {
+    fn cache_interval(
+        &mut self,
+        k: Key,
+        basis: Basis,
+        ends: [f32; 2],
+        anchor: f64,
+        hold_end: f64,
+        peers: Peers,
+    ) {
         let t = self.tracks.get_mut(&k).unwrap();
         t.hold_clock = None;
         t.allocation = Some(Allocation {
             basis,
             dirty: false,
-            paired: false,
+            peers,
             segment: t.pool_key().map_or(0, |(s, _)| {
                 s.segment_index(t.current.value().unwrap()) as u8
             }),
@@ -293,10 +328,20 @@ impl Motion {
                 self.active.push(k);
             }
         }
-        self.cache_interval(k, basis, [from, end], anchor, hold_end);
+        self.cache_interval(
+            k,
+            basis,
+            [from, end],
+            anchor,
+            hold_end,
+            if paired {
+                Peers::Continuing
+            } else {
+                Peers::Independent
+            },
+        );
         let t = self.tracks.get_mut(&k).unwrap();
         t.hold_clock = clock;
-        t.allocation.as_mut().unwrap().paired = paired;
     }
     pub(in crate::tree) fn allocation_charge(&self, k: Key, scale: f32) -> Option<f32> {
         let t = self.tracks.get(&k)?;

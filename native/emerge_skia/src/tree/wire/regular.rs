@@ -782,6 +782,9 @@ impl Spec {
     pub fn segment_phase(self, pos: f64) -> f64 {
         pos - self.segment_index(pos) as f64
     }
+    pub fn once(self) -> bool {
+        self.cycles == Some(1)
+    }
     pub fn remaining_seconds(self, pos: f64) -> f64 {
         self.ms / 1000. * (1. - pos / f64::from(self.frames - 1))
     }

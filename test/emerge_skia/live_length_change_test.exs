@@ -159,6 +159,43 @@ defmodule EmergeSkia.LiveLengthChangeTest do
         matches.(20..26, 50..60)
       end
 
+      test "#{policy} withdrawing a held #{axis} gives space back to the passive fill" do
+        {wrap, dim, cross, view, stride} = orientation(unquote(axis))
+
+        scene = fn held ->
+          for {base, goal, ms, ink} <- [
+                {if(held, do: fill(3), else: px(6)), fill(3), if(held, do: 550), :red},
+                {fill(), fill(), 1100, :green},
+                {fill(), fill(), nil, :blue}
+              ] do
+            run =
+              if ms, do: [Animation.animate([[dim.(px(8))], [dim.(goal)]], ms, :linear)], else: []
+
+            el([dim.(base), cross.(fill()), Background.color(ink) | run], none())
+          end
+          |> then(&wrap.([dim.(px(80)), cross.(fill())], &1))
+        end
+
+        {pid, _} =
+          Headless.mount(view, fn -> scene.(true) end, [], unsupported_features: unquote(policy))
+
+        check = fn red, blue ->
+          Headless.pixels_matching(fn p ->
+            edge = fn ink ->
+              Enum.count(0..79, fn i -> binary_part(p, stride * i, 4) == ink end)
+            end
+
+            edge.(<<255, 0, 0, 255>>) == red and edge.(<<0, 0, 255, 255>>) in blue
+          end)
+        end
+
+        check.(48, 18..21)
+        send(pid, {:scene, fn -> scene.(false) end})
+        check.(6, 58..63)
+        check.(6, 44..52)
+        check.(6, 37..37)
+      end
+
       test "#{policy} reserves the finite #{axis} peer's last pixel key" do
         finite_pair(unquote(axis), unquote(policy), [{px(8), fill()}, {px(8), px(20)}], [
           {27..40, 10..12},
