@@ -31,10 +31,17 @@ defmodule WaylandMaterials do
           {a, b}
         end
 
-      tree = fn field ->
+      {a, b} =
+        if mode == "file",
+          do:
+            {[Background.tiled("test_assets/alpha_grid.png"), Transform.alpha(0.2)],
+             [Transform.alpha(1.0), Background.tiled("test_assets/alpha_grid.png")]},
+          else: {[a], [b]}
+
+      tree = fn fields ->
         el(
           [width(px(120)), height(px(30)), Background.color(:white)],
-          el([width(fill()), height(fill()), field], none())
+          el([width(fill()), height(fill()) | fields], none())
         )
       end
 
@@ -42,16 +49,18 @@ defmodule WaylandMaterials do
       # Wait for the first upload rather than treating an all-black crop as the start.
       first =
         await(fn p ->
-          if mode == "lift",
-            do: p == :binary.copy(<<0, 128, 128>>, 3600),
-            else: length(Enum.uniq(for <<v::24 <- p>>, do: v)) > 8
+          case mode do
+            "lift" -> p == :binary.copy(<<0, 128, 128>>, 3600)
+            "file" -> cyan?(p, 204)
+            _ -> length(Enum.uniq(for <<v::24 <- p>>, do: v)) > 8
+          end
         end)
 
       {s, _} = EmergeSkia.patch_tree(r, s, tree.(b))
-      last = await(&(&1 != first))
+      last = await(fn p -> if mode == "file", do: cyan?(p, 0), else: p != first end)
       {s, _} = EmergeSkia.patch_tree(r, s, tree.(a))
       await(&(&1 == first))
-      EmergeSkia.patch_tree(r, s, tree.(Animation.animate([[a], [b]], 800, :linear)))
+      EmergeSkia.patch_tree(r, s, tree.([Animation.animate([a, b], 800, :linear)]))
       await(&(&1 != first and &1 != last))
       await(&(&1 == last))
       IO.inspect({api, :intermediate, :ordinary_terminal})
@@ -59,6 +68,13 @@ defmodule WaylandMaterials do
       EmergeSkia.stop(r)
     end
   end
+
+  # Wait for the loaded file, not the asset placeholder or the preceding window.
+  defp cyan?(pixels, red),
+    do:
+      Enum.count(for(<<r, g, b <- pixels>>, do: {r, g, b}), fn {r, g, b} ->
+        abs(r - red) <= 1 and g >= 254 and b >= 254
+      end) > 100
 
   defp await(pred) do
     until = System.monotonic_time(:millisecond) + 8000

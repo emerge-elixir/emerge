@@ -828,6 +828,23 @@ fn decode_funded(
         if main_pixels {
             a.motion_effect = MotionEffect::MainPixels;
         }
+        if let Some((image, fit)) = reach.backdrop {
+            if shape != Shape::El
+                || !reach.only(&[12, 31, 32, 35])
+                || a.animation.has_exit()
+                || states.any()
+            {
+                return Err("image keyframes require an ordinary El paint policy".into());
+            }
+            a.image_src = image;
+            a.image_fit = fit;
+            a.background = None;
+            a.decor.background_gradient = Default::default();
+            // Identical file and fit alone have no sample-dependent output.
+            if reach.only(&[12]) {
+                a.animation = Default::default();
+            }
+        }
         let owner_ok = match spec.material {
             None if main_pixels => true,
             Some(regular::Material::Svg) => shape == Shape::Image && a.svg_expected,

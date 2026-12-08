@@ -966,3 +966,73 @@ fn each_shadow_lifts_its_own_stops_and_keeps_its_inset_until_the_endpoint() {
             .is_err()
     );
 }
+
+#[test]
+fn a_constant_file_backdrop_uses_ordinary_artwork_while_alpha_changes() {
+    use super::super::images::{GRID, WIDE, load, loader, path};
+    let at = Instant::now();
+    let image = |name, fit| [vec![12, 2], path(name)[1..].to_vec(), vec![fit]].concat();
+    let img = image(GRID, 2);
+    let policy = |first: Bytes, last: Bytes| {
+        keyframes(
+            &[
+                block(&[first, number(35, 0.2)]),
+                block(&[number(35, 1.), last]),
+            ],
+            100.,
+            "linear",
+            &[0],
+        )
+    };
+    let doc = |attrs: Bytes| upload(&[node(1, 4, attrs, &[])]);
+    let attrs = |fields: &[Bytes]| {
+        block(&[vec![px(1, 80.), px(2, 32.), vec![40, 1]], fields.to_vec()].concat())
+    };
+    let mut t = Tree::for_session(0);
+    let mut p = Publisher::new(0);
+    let mut l = loader();
+    let anim = policy(img.clone(), img.clone());
+    p.apply(&doc(attrs(&[anim.clone(), color([25, 80, 40])])), 1.)
+        .unwrap()
+        .install_at(&mut t, at);
+    load(&mut t, &mut l);
+    present_initial(&mut t, at, 80., 32., 1.);
+    let pins = [(0, 0.2), (50, 0.6), (100, 1.)].map(|(ms, a)| {
+        let s = frame(&mut t, at + Duration::from_millis(ms), 80., 32.);
+        let mut plain = Tree::default();
+        plain
+            .upload(&doc(attrs(&[img.clone(), number(35, a)])))
+            .unwrap();
+        load(&mut plain, &mut l);
+        (s, frame(&mut plain, at, 80., 32.).rasterize().unwrap())
+    });
+    assert!(pins[0].1 != pins[1].1 && pins[2].1 != pins[1].1);
+    let mut still = Tree::default();
+    still
+        .upload(&doc(attrs(&[color([25, 80, 40]), anim])))
+        .unwrap();
+    load(&mut still, &mut l);
+    assert!(frame(&mut still, at, 80., 32.).rasterize().unwrap() == pins[0].1);
+    for wrong in [image(WIDE, 2), image(GRID, 0), color([1, 2, 3])] {
+        let bad = set(1, 4, attrs(&[policy(img.clone(), wrong)]));
+        assert!(p.apply(&bad, 1.).is_err() && still.patch(&bad).is_err());
+    }
+    p.apply(&set(1, 4, attrs(&[color([25, 80, 40])])), 1.)
+        .unwrap()
+        .install_at(&mut t, at);
+    assert!(!t.motion_active());
+    let removed = frame(&mut t, at, 80., 32.).rasterize().unwrap();
+    p.apply(
+        &set(1, 4, attrs(&[spec(&[img.clone(), img], 100., &[1])])),
+        1.,
+    )
+    .unwrap()
+    .install_at(&mut t, at);
+    load(&mut t, &mut l);
+    assert!(!t.motion_active(), "identical artwork alone needs no pulse");
+    assert!(frame(&mut t, at, 80., 32.).rasterize().unwrap() == pins[2].1);
+    for (s, want) in pins {
+        assert!(s.rasterize().unwrap() == want && want != removed);
+        assert_eq!(s.hits.target_at(s.viewport, 12., 6.).unwrap().1, 1);
+    }
+}

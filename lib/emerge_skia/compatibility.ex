@@ -1023,6 +1023,12 @@ defmodule EmergeSkia.Compatibility do
       (extensions &&& 4) == 0 or not size_styles?(attrs, extensions) ->
         false
 
+      (extensions &&& 1 <<< 42) != 0 and kind == :el and
+        match?({:image, _, _}, first[:background]) and
+          fields -- [:background, :move_x, :move_y, :alpha] == [] ->
+        no_overrides?(attrs) and is_nil(attrs[:animate_exit]) and
+          Enum.all?(spec.keyframes, &(&1.background == first.background))
+
       (extensions &&& 1 <<< 41) != 0 and kind == :el and fields == [:box_shadow] and
         length(spec.keyframes) <= 32 and length(first.box_shadow) <= 8 ->
         no_overrides?(attrs) and

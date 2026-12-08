@@ -695,7 +695,8 @@ fn exit_translations_nif() -> bool {
 fn animation_extensions_nif() -> u64 {
     // Bit 40: lift solid colors across regular gradient rows.
     // Bit 41: up to eight separately interpolated mixed shadow colors.
-    (1u64 << 42) - 1
+    // Bit 42: invariant file backdrop, optionally beside paint X/Y/alpha.
+    (1u64 << 43) - 1
 }
 #[rustler::nif]
 fn enter_translations_nif() -> bool {

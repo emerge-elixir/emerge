@@ -48,6 +48,38 @@ defmodule EmergeSkia.RegularMaterialsTest do
         5000
       )
 
+  for policy <- [:reject, :warn_and_skip] do
+    test "#{policy} binds a constant tiled file while animating its host alpha" do
+      bg = Background.tiled("test_assets/alpha_grid.png")
+      first = [bg, Transform.alpha(0.2)]
+      last = [Transform.alpha(1.0), bg]
+
+      doc = fn fields ->
+        el(
+          [width(px(80)), height(px(40)), Background.color(:white)],
+          el([width(fill()), height(fill()) | fields], none())
+        )
+      end
+
+      a = doc.(first)
+      b = doc.(last)
+      animated = doc.([Background.color(:red), Animation.animate([first, last], 350, :linear)])
+      {start, finish} = {pixels(a), pixels(b)}
+      assert start != finish
+      assert pixels(animated) == start
+      opts = [otp_app: :emerge, width: 80, height: 40]
+
+      assert EmergeSkia.TreeRenderer.render_to_png(animated, opts, 5000) ==
+               EmergeSkia.TreeRenderer.render_to_png(a, opts, 5000)
+
+      {pid, _} = Headless.mount({80, 40}, fn -> a end, [], unsupported_features: unquote(policy))
+      Headless.pixels_matching(&(&1 == start))
+      send(pid, {:scene, fn -> animated end})
+      Headless.pixels_matching(&(&1 != start and &1 != finish))
+      Headless.pixels_matching(&(&1 == finish))
+    end
+  end
+
   for kind <- [:gradient_shadows, :shadow, :svg, :mixed_svg, :lifted_svg],
       policy <- [:reject, :warn_and_skip] do
     test "#{policy} installs intermediate #{kind} pixels, then the ordinary final material" do

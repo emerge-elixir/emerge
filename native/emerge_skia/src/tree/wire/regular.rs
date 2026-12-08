@@ -75,6 +75,7 @@ impl Curve {
 #[derive(Default)]
 pub(super) struct Reach {
     fields: u32,
+    pub(super) backdrop: Option<(decoration::Bytes, ImageFit)>,
     pub max_border: f64,
     pub max_radius: f64,
     pub scale_range: Option<[f64; 2]>,
@@ -111,7 +112,7 @@ enum Mode {
     Exit,
     StillLengths,
 }
-fn rows(r: &mut Reader, mode: Mode) -> Result<Reach> {
+fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
     let exit = mode == Mode::Exit;
     let mut reach = Reach::default();
     let mut schema = None;
@@ -207,8 +208,24 @@ fn rows(r: &mut Reader, mode: Mode) -> Result<Reach> {
             }
             fields |= bit;
             match tag {
+                12 if k.0.first() == Some(&2) => {
+                    k.byte()?;
+                    let src = k.artwork(raw, false)?;
+                    let fit = k.image_fit(true)?;
+                    if i == 0 {
+                        reach.backdrop = Some((src, fit));
+                    } else if !reach
+                        .backdrop
+                        .is_some_and(|(first, f)| f == fit && first.get(raw) == src.get(raw))
+                    {
+                        return Err(
+                            "animated image background needs identical source and fit".into()
+                        );
+                    }
+                    continue;
+                }
                 12 | 15 | 17 => {
-                    if tag == 12 && k.byte()? != 0 {
+                    if tag == 12 && (reach.backdrop.is_some() || k.byte()? != 0) {
                         return Err("expected a solid animated background".into());
                     }
                     k.color()?;
@@ -308,7 +325,7 @@ fn check_duration(ms: f64, cycles: Option<u32>) -> Result<()> {
 }
 pub(super) fn validate_exit(data: &[u8]) -> Result<Option<u8>> {
     let mut r = Reader(data);
-    let reach = rows(&mut r, Mode::Exit)?;
+    let reach = rows(&mut r, Mode::Exit, data)?;
     let (ms, _, cycles) = timing(&mut r, true)?;
     check_duration(ms, cycles)?;
     let axes = u8::from(reach.has(1)) | (u8::from(reach.has(2)) << 1);
@@ -326,7 +343,7 @@ pub(super) struct StillLengths {
 impl StillLengths {
     pub fn read(data: &[u8]) -> Result<Self> {
         let mut r = Reader(data);
-        let reach = rows(&mut r, Mode::StillLengths)?;
+        let reach = rows(&mut r, Mode::StillLengths, data)?;
         let (ms, _, cycles) = timing(&mut r, false)?;
         check_duration(ms, cycles)?;
         let mut r = Reader(data);
@@ -451,7 +468,7 @@ impl Spec {
 
     pub(super) fn decode(raw: &[u8], data: &[u8]) -> Result<(Self, Reach)> {
         let mut r = Reader(data);
-        let reach = rows(&mut r, Mode::Run)?;
+        let reach = rows(&mut r, Mode::Run, raw)?;
         let spec = Self::read(raw, data)?;
         check_duration(spec.ms, spec.cycles)?;
         Ok((spec, reach))
@@ -461,6 +478,7 @@ impl Spec {
             .into_iter()
             .fold(0, |mask, tag| mask | (1 << index(tag).unwrap()));
         self.material.is_none()
+            && reach.backdrop.is_none()
             && reach.fields != 0
             && reach.fields & !allowed == 0
             && reach.max_offset <= ENTER_OFFSET_LIMIT
@@ -469,6 +487,7 @@ impl Spec {
         let axes = u8::from(r.has(1)) | u8::from(r.has(2)) << 1;
         (axes != 0
             && self.material.is_none()
+            && r.backdrop.is_none()
             && r.only(&[1, 2, 12, 17, 31, 32, ALPHA])
             && r.max_px.iter().all(|v| *v <= ENTER_OFFSET_LIMIT)
             && r.max_offset <= ENTER_OFFSET_LIMIT)
@@ -680,6 +699,11 @@ impl Spec {
         let row = self.bytes.start as usize + 2 + i * self.stride;
         let mut data = &Reader(&raw[row..]).block().unwrap()[2..];
         std::iter::from_fn(move || {
+            // File source and fit were proven identical and bound at admission.
+            // Only its constant-length header is read on a paint pulse.
+            if let [12, 2, _, hi, lo, ..] = data {
+                data = &data[6 + usize::from(u16::from_be_bytes([*hi, *lo]))..];
+            }
             let (&tag, rest) = data.split_first()?;
             let skip = usize::from(matches!(tag, 1 | 2)); // validated pixel discriminator
             let ink = matches!(tag, 12 | 15 | 17);
