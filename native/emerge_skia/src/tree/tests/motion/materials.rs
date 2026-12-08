@@ -824,3 +824,86 @@ fn mixed_stop_encodings_keep_all_channels_angles_and_pinned_materials() {
             .is_err()
     );
 }
+
+#[test]
+fn a_solid_lifts_to_every_gradient_stop_without_losing_the_gradient_angle() {
+    let at = Instant::now();
+    let solid = vec![0, 0, 0, 0];
+    let g = |s: &[[u8; 4]]| gradient(s, 90.)[1..].to_vec();
+    let end = g(&[[255, 0, 0, 255], [0, 255, 0, 128], [0, 0, 255, 0]]);
+    let mid = g(&[[128, 0, 0, 255], [0, 128, 0, 192], [0, 0, 128, 128]]);
+    for tag in [12, 15, 17] {
+        let field = |rgb: &Bytes| {
+            [
+                vec![tag],
+                if tag == 12 { vec![0] } else { vec![] },
+                rgb.clone(),
+            ]
+            .concat()
+        };
+        let doc = |f: Bytes| {
+            upload(&[
+                node(
+                    1,
+                    4,
+                    block(&[
+                        px(1, 96.),
+                        px(2, 32.),
+                        [vec![14, 0], 4f64.to_be_bytes().to_vec()].concat(),
+                        f,
+                    ]),
+                    &[2],
+                ),
+                node(2, 5, text("Lifted"), &[]),
+            ])
+        };
+        for reverse in [false, true] {
+            let (first, last) = if reverse {
+                (&end, &solid)
+            } else {
+                (&solid, &end)
+            };
+            let motion = spec(&[field(first), field(last), field(first)], 200., &[0]);
+            let mut t = Tree::for_session(0);
+            let mut p = Publisher::new(0);
+            p.apply(&doc(motion.clone()), 1.)
+                .unwrap()
+                .install_at(&mut t, at);
+            present_initial(&mut t, at, 96., 32., 1.);
+            let mut still = Tree::default();
+            still.upload(&doc(motion)).unwrap();
+            let still = frame(&mut still, at, 96., 32.).rasterize().unwrap();
+            let pins = [
+                (0, first),
+                (50, &mid),
+                (100, last),
+                (150, &mid),
+                (200, first),
+            ]
+            .map(|(n, f)| {
+                let s = frame(&mut t, at + Duration::from_millis(n), 96., 32.);
+                let mut plain = Tree::default();
+                plain.upload(&doc(field(f))).unwrap();
+                (s, frame(&mut plain, at, 96., 32.).rasterize().unwrap())
+            });
+            assert!(still == pins[0].1 && pins[2].1 != still);
+            for (s, expected) in pins {
+                assert!(
+                    s.rasterize().unwrap() == expected,
+                    "tag {tag} reverse {reverse}"
+                );
+            }
+            assert!(
+                p.apply(
+                    &doc(spec(
+                        &[field(&end), field(&solid), field(&g(&[[0; 4]; 2]))],
+                        200.,
+                        &[0]
+                    )),
+                    1.
+                )
+                .is_err()
+            );
+        }
+    }
+}

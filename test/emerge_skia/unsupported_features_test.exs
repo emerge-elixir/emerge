@@ -362,7 +362,7 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
 
     for {first, last} <- [
           {gradient(List.duplicate(rgb, 257)), gradient(List.duplicate(rgb, 257), 90)},
-          {rgb, gradient([rgb, rgb])}
+          {rgb, gradient(List.duplicate(rgb, 257))}
         ] do
       strict = start(config(:reject))
       permissive = start(config(:warn_and_skip))

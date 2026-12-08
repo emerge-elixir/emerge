@@ -21,6 +21,32 @@ impl Kind {
             _ => None,
         }
     }
+    // Recognize a solid first row only when a later row requires a gradient.
+    // Ordinary solid paint (including multi-field tracks) keeps its scalar path.
+    pub(super) fn table(mut r: Reader, frames: usize) -> Result<Option<Self>> {
+        let first = r.block()?;
+        if let Some(k) = Self::of(first) {
+            return Ok(Some(k));
+        }
+        if frames <= 32
+            && let Some(kind) = Self::field(first)
+        {
+            for _ in 1..frames {
+                if Self::of(r.block()?) == Some(kind) {
+                    return Ok(Some(kind));
+                }
+            }
+        }
+        Ok(None)
+    }
+    pub(super) fn field(row: &[u8]) -> Option<Self> {
+        match row {
+            [0, 1, 12, 0, ..] => Some(Self::Background),
+            [0, 1, 15, ..] => Some(Self::Border),
+            [0, 1, 17, ..] => Some(Self::Font),
+            _ => Self::of(row),
+        }
+    }
     pub(super) fn payload(self, field: &[u8]) -> &[u8] {
         &field[usize::from(self == Self::Background)..]
     }
@@ -28,6 +54,13 @@ impl Kind {
     // stride exact. No offset table or stop list per occurrence.
     pub(super) fn check(self, data: &[u8], mixed: bool) -> Result<(usize, u8, f64)> {
         let mut r = Reader(self.payload(data));
+        if mixed && r.0.first() != Some(&3) {
+            let tag = stop(&mut r)?;
+            if !r.0.is_empty() {
+                return Err("trailing animated material bytes".into());
+            }
+            return Ok((0, tag, 0.));
+        }
         let n = match self {
             Self::Shadows => usize::from(r.byte()?),
             _ => {
@@ -53,11 +86,7 @@ impl Kind {
                 }
             }
             if mixed {
-                let tag = r.0.first().copied().ok_or("missing gradient stop")?;
-                if tag == 2 && Reader(&r.0[1..]).string()? == "transparent" {
-                    return Err("unsupported named animation stop".into());
-                }
-                r.color()?;
+                let tag = stop(&mut r)?;
                 format = Some(format.unwrap_or(0).max(tag));
                 continue;
             }
@@ -80,6 +109,87 @@ impl Kind {
     }
 }
 
+fn stop(r: &mut Reader) -> Result<u8> {
+    let tag = r.0.first().copied().ok_or("missing animation color")?;
+    if tag == 2 && Reader(&r.0[1..]).string()? == "transparent" {
+        return Err("unsupported named animation stop".into());
+    }
+    r.color()?;
+    Ok(tag)
+}
+
+// A solid cursor supplies the same color for every stop of its counterpart.
+// A gradient leaves the enclosing reader at its angle after its last stop.
+struct Ink {
+    count: usize,
+    solid: Option<(u32, bool)>,
+}
+impl Ink {
+    fn read(r: &mut Reader) -> Self {
+        if r.0[0] == 3 {
+            r.byte().unwrap();
+            Self {
+                count: r.long().unwrap(),
+                solid: None,
+            }
+        } else {
+            let rgb = r.0[0] == 0;
+            Self {
+                count: 0,
+                solid: Some((r.color().unwrap(), rgb)),
+            }
+        }
+    }
+    fn next(&self, r: &mut Reader) -> (u32, bool) {
+        self.solid.unwrap_or_else(|| {
+            let rgb = r.0[0] == 0;
+            (r.color().unwrap(), rgb)
+        })
+    }
+    fn angle(&self, r: &mut Reader) -> Option<f64> {
+        self.solid.is_none().then(|| r.signed().unwrap())
+    }
+}
+fn lerp(x: f64, y: f64, u: f64) -> f64 {
+    if x == y {
+        x
+    } else if (y - x).is_finite() {
+        x + (y - x) * u
+    } else {
+        x * (1. - u) + y * u
+    }
+}
+fn emit_ink(a: &mut Reader, b: &mut Reader, u: f64, gradient: bool, emit: &mut impl FnMut(&[u8])) {
+    let (left, right) = (Ink::read(a), Ink::read(b));
+    let n = left
+        .count
+        .max(right.count)
+        .max(if gradient { 2 } else { 0 });
+    if n != 0 {
+        emit(&[3]);
+        emit(&(n as u32).to_be_bytes());
+    }
+    for _ in 0..n.max(1) {
+        let (x, rx) = left.next(a);
+        let (y, ry) = right.next(b);
+        let (x, y) = (x.to_be_bytes(), y.to_be_bytes());
+        let rgb = rx && ry;
+        let mut c = [u8::from(!rgb); 5];
+        for i in 0..4 {
+            c[i + 1] = lerp(f64::from(x[i]), f64::from(y[i]), u).round() as u8;
+        }
+        emit(&c[..if rgb { 4 } else { 5 }]);
+    }
+    if n != 0 {
+        let angle = match (left.angle(a), right.angle(b)) {
+            (Some(x), Some(y)) => lerp(x, y, u),
+            (Some(v), _) | (_, Some(v)) => v,
+            _ => 0.,
+        };
+        emit(&angle.to_be_bytes());
+    }
+}
+
 pub(in crate::tree) struct Blend<'a> {
     pub(super) kind: Kind,
     pub(super) from: &'a [u8],
@@ -89,50 +199,33 @@ pub(in crate::tree) struct Blend<'a> {
 impl Blend<'_> {
     pub(in crate::tree) fn visit(self, mut emit: impl FnMut(&[u8])) {
         let Self { kind, from, to, u } = self;
-        if u == 1. {
-            return emit(to);
-        }
-        if u == 0. || from == to {
-            return emit(from);
-        }
-        let mut a = Reader(from);
-        let mut b = Reader(to);
-        let head = if kind != Kind::Shadows { 5 } else { 1 };
-        emit(a.take(head).unwrap());
-        b.take(head).unwrap();
-        let scalar = |a: &mut Reader, b: &mut Reader| {
-            let (x, y) = (a.signed().unwrap(), b.signed().unwrap());
-            if x == y {
-                x
-            } else if (y - x).is_finite() {
-                x + (y - x) * u
-            } else {
-                x * (1. - u) + y * u
-            }
+        let gradient = kind != Kind::Shadows;
+        let endpoint = if u == 1. {
+            Some(to)
+        } else if u == 0. || from == to {
+            Some(from)
+        } else {
+            None
         };
-        let tail = usize::from(kind != Kind::Shadows) * 8;
-        while a.0.len() > tail {
-            if kind == Kind::Shadows {
-                for _ in 0..4 {
-                    emit(&scalar(&mut a, &mut b).to_be_bytes());
-                }
-            }
-            let rgb = a.0[0] == 0 && b.0[0] == 0;
-            let x = a.color().unwrap().to_be_bytes();
-            let y = b.color().unwrap().to_be_bytes();
-            let mut color = [u8::from(!rgb); 5];
-            for i in 0..4 {
-                color[i + 1] =
-                    (f64::from(x[i]) + (f64::from(y[i]) - f64::from(x[i])) * u).round() as u8;
-            }
-            emit(&color[..if rgb { 4 } else { 5 }]);
-            if kind == Kind::Shadows {
-                emit(a.take(1).unwrap());
-                b.byte().unwrap();
-            }
+        if let Some(bytes) = endpoint
+            && (!gradient || bytes[0] == 3)
+        {
+            return emit(bytes);
         }
-        if kind != Kind::Shadows {
-            emit(&scalar(&mut a, &mut b).to_be_bytes());
+        let (mut a, mut b) = (Reader(from), Reader(to));
+        if gradient {
+            return emit_ink(&mut a, &mut b, u, true, &mut emit);
+        }
+        let count = a.byte().unwrap();
+        b.byte().unwrap();
+        emit(&[count]);
+        for _ in 0..count {
+            for _ in 0..4 {
+                emit(&lerp(a.signed().unwrap(), b.signed().unwrap(), u).to_be_bytes());
+            }
+            emit_ink(&mut a, &mut b, u, false, &mut emit);
+            emit(a.take(1).unwrap());
+            b.byte().unwrap();
         }
     }
 }

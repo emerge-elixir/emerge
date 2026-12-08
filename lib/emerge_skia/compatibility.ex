@@ -1026,10 +1026,7 @@ defmodule EmergeSkia.Compatibility do
       (extensions &&& 1 <<< 39) != 0 and
         fields in [[:background], [:font_color], [:border_color], [:svg_color]] and
         length(spec.keyframes) <= 32 and
-          Enum.all?(
-            spec.keyframes,
-            &inline_gradient?(&1[hd(fields)])
-          ) ->
+          gradient_table?(spec.keyframes, hd(fields), extensions) ->
         no_overrides?(attrs) and
           if fields == [:svg_color],
             do: kind == :image and attrs[:svg_expected] == true,
@@ -1120,6 +1117,16 @@ defmodule EmergeSkia.Compatibility do
 
   # The native sampler addresses equal-size rows directly. Do not retain a
   # partial track when the wire format or stop count changes between rows.
+  defp gradient_table?(rows, key, ext) do
+    lifted =
+      (ext &&& 1 <<< 40) != 0 and
+        (key == :svg_color or Enum.any?(rows, &match?({:color_gradient, _, _}, &1[key])))
+
+    Enum.all?(rows, fn row ->
+      inline_gradient?(row[key]) or (lifted and inline_solid?(row[key]))
+    end)
+  end
+
   defp inline_gradient?({:color_gradient, stops, _}) when length(stops) in 2..256,
     do: Enum.all?(stops, &inline_solid?/1)
 

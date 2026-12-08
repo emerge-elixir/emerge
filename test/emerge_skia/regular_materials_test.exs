@@ -7,6 +7,9 @@ defmodule EmergeSkia.RegularMaterialsTest do
     Border.shadow(offset: {n, 3}, size: 2, blur: 4, color: color_rgb(40, 100, 200))
   end
 
+  defp sample(:lifted_svg, 0), do: Svg.color(color_rgba(27, 45, 98, 0.6))
+  defp sample(:lifted_svg, n), do: sample(:mixed_svg, n)
+
   defp sample(:mixed_svg, n) do
     if n == 0,
       do: Svg.color(gradient([:black, color_rgba(20, 40, 60, 0), :red], -90)),
@@ -22,7 +25,7 @@ defmodule EmergeSkia.RegularMaterialsTest do
 
     child =
       case kind do
-        k when k in [:svg, :mixed_svg] -> svg(attrs, "test_assets/gradient_mask.svg")
+        k when k in [:svg, :mixed_svg, :lifted_svg] -> svg(attrs, "test_assets/gradient_mask.svg")
         :shadow -> el([Background.color(:black) | attrs], none())
       end
 
@@ -37,7 +40,7 @@ defmodule EmergeSkia.RegularMaterialsTest do
         5000
       )
 
-  for kind <- [:shadow, :svg, :mixed_svg], policy <- [:reject, :warn_and_skip] do
+  for kind <- [:shadow, :svg, :mixed_svg, :lifted_svg], policy <- [:reject, :warn_and_skip] do
     test "#{policy} installs intermediate #{kind} pixels, then the ordinary final material" do
       kind = unquote(kind)
       first = sample(kind, 0)
@@ -47,6 +50,10 @@ defmodule EmergeSkia.RegularMaterialsTest do
       b = pixels(scene(kind, last))
       assert a != b
       assert pixels(motion) == a
+      opts = [otp_app: :emerge, width: 80, height: 40]
+
+      assert EmergeSkia.TreeRenderer.render_to_png(motion, opts, 5000) ==
+               EmergeSkia.TreeRenderer.render_to_png(scene(kind, first), opts, 5000)
 
       {pid, _} =
         Headless.mount({80, 40}, fn -> scene(kind, first) end, [],

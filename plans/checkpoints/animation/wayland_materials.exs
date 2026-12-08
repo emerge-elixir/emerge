@@ -2,7 +2,7 @@
 defmodule WaylandMaterials do
   use Emerge.UI
 
-  def run(api) do
+  def run(api, mode) do
     {:ok, r} =
       EmergeSkia.start(%Emerge.Config{
         output: %Emerge.Config.Window{backend: :wayland, size: {1280, 720}},
@@ -13,6 +13,7 @@ defmodule WaylandMaterials do
     try do
       {:ok, %{rendering_api: %{selected: ^api}}} = EmergeSkia.renderer_info(r)
       a = Background.color(gradient([:black, color_rgba(20, 40, 60, 0), :red], -90))
+      a = if mode == "lift", do: Background.color(:teal), else: a
       b = Background.color(gradient([:white, color_rgba(40, 80, 120, 0.8), :blue], 450))
 
       tree = fn field ->
@@ -26,8 +27,9 @@ defmodule WaylandMaterials do
       # Wait for the first upload rather than treating an all-black crop as the start.
       first =
         await(fn p ->
-          p != :binary.copy(<<0, 0, 0>>, 3600) and
-            length(Enum.uniq(for <<v::24 <- p>>, do: v)) > 8
+          if mode == "lift",
+            do: p == :binary.copy(<<0, 128, 128>>, 3600),
+            else: length(Enum.uniq(for <<v::24 <- p>>, do: v)) > 8
         end)
 
       {s, _} = EmergeSkia.patch_tree(r, s, tree.(b))
@@ -64,5 +66,6 @@ WaylandMaterials.run(
   Map.fetch!(
     %{"raster" => :raster, "opengl" => :opengl, "vulkan" => :vulkan},
     List.first(System.argv())
-  )
+  ),
+  Enum.at(System.argv(), 1)
 )

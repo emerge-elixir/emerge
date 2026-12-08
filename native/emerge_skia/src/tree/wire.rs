@@ -866,22 +866,35 @@ fn decode_funded(
             } else {
                 0
             };
+            // Detached output has no track/writer: install the first *ordinary*
+            // ink, not a solid byte range masquerading as a gradient.
+            let first = span.get(raw);
+            let solid = if !live && kind != regular::Material::Shadows && first[0] != 3 {
+                Some(Reader(first).color()?)
+            } else {
+                None
+            };
+            let span = if solid.is_some() {
+                decoration::Bytes::default()
+            } else {
+                span
+            };
             match kind {
                 regular::Material::Svg => {
-                    a.svg_color = None;
+                    a.svg_color = solid;
                     a.svg_gradient = span;
                 }
                 regular::Material::Background => {
-                    a.background = None;
+                    a.background = solid;
                     a.image_src = Default::default();
                     a.decor.background_gradient = span;
                 }
                 regular::Material::Border => {
-                    a.decor.border_color = None;
+                    a.decor.border_color = solid;
                     a.decor.border_gradient = span;
                 }
                 regular::Material::Font => {
-                    a.color = None;
+                    a.color = solid;
                     a.font_gradient = span;
                     a.motion_effect = MotionEffect::FontMaterial;
                 }

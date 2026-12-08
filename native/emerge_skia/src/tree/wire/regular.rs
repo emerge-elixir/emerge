@@ -121,9 +121,22 @@ fn rows(r: &mut Reader, mode: Mode) -> Result<Reach> {
         return Err("animation needs at least two keyframes".into());
     }
     let mut stride = None;
+    let table = if mode == Mode::Run {
+        Material::table(Reader(r.0), frames)?
+    } else {
+        None
+    };
+    let (mut stops, mut widest) = (0, 0);
     for i in 0..frames {
         let row = r.block()?;
-        let material = Material::of(row);
+        let material = if let Some(kind) = table {
+            if Material::field(row) != Some(kind) {
+                return Err("inconsistent material keyframes".into());
+            }
+            Some(kind)
+        } else {
+            Material::of(row)
+        };
         let small_gradient = frames <= 32 && material.is_some_and(|k| k != Material::Shadows);
         if mode == Mode::Run
             && !small_gradient
@@ -138,12 +151,21 @@ fn rows(r: &mut Reader, mode: Mode) -> Result<Reach> {
             }
             let (n, format, extent) = kind.check(&row[3..], small_gradient)?;
             if small_gradient {
+                if n > 0 && stops > 0 && stops != n {
+                    return Err("inconsistent material keyframes".into());
+                }
+                stops = stops.max(n);
+                widest = widest.max(if format == 0 { 4 } else { 5 });
                 reach.max_material = reach
                     .max_material
                     .max(kind.payload(&row[3..]).len())
-                    .max(13 + n * (if format == 0 { 4 } else { 5 }));
+                    .max(13 + stops.max(2) * widest);
             }
-            let signature = (kind, n, if small_gradient { 2 } else { format });
+            let signature = if small_gradient {
+                (kind, 0, 2)
+            } else {
+                (kind, n, format)
+            };
             if reach.fields != 0 || schema.replace(signature).is_some_and(|s| s != signature) {
                 return Err("inconsistent material keyframes".into());
             }
@@ -531,9 +553,9 @@ impl Spec {
             r.take(Self::pool_offset(mask, last))?;
             (None, 0)
         } else {
+            let kind = Material::table(Reader(r.0), usize::from(frames))?;
             let row = r.block()?;
             let stride = 4 + row.len();
-            let kind = Material::of(row);
             let stride = if frames <= 32 && kind.is_some_and(|k| k != Material::Shadows) {
                 // Bounded variable rows carry their own byte lengths. The long
                 // Showcase table still jumps straight to either endpoint.
