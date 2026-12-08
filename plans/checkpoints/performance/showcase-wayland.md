@@ -92,3 +92,5 @@ TAB_ROUNDS=1 TAB_DIGEST=1 run_seat   # independent complete compositor RGB hashe
 ```
 
 For the detailed native profile, use a **second** disposable Emerge dependency at `a88509f`, apply `patch -p1 < "$support/showcase-native-stages.diff"` from its Emerge root, rebuild that demo's release NIF (`EMERGE_SKIA_BUILD=true MIX_ENV=test mix deps.compile emerge --force`), and run with `TAB_PROFILE=1`. Keep stock untouched. `SC writer` is the accepted edit; `SC draw/handoff/callback` identify its frame. Count `SC strike/domains/provision` only between the matching `target` and `SC writer` lines. Do not mix in the initial mount, the detached Layout locator, or a return click. The measured stock/probe NIF SHA-256s begin `6f4ce4bc2ffa1e75` / `d0d831ff528881ff` respectively.
+
+Follow-up on the **unchanged** declaration: [metric batching vs parallel full strikes, including the repeat and memory gates](large-tree-metrics.md).

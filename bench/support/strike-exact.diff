@@ -1,0 +1,450 @@
+--- a/native/emerge_skia/src/tree/text.rs
++++ b/native/emerge_skia/src/tree/text.rs
+@@ -7,6 +7,8 @@
+ };
+ use skia_safe::{FontHinting, Point, font::Edging};
+ mod catalog;
++mod glyph_set;
++pub(in crate::tree) use glyph_set::GlyphSet;
+ mod face;
+ pub(crate) use catalog::{Catalog, MAX_FILE, MAX_VARIANTS};
+ pub(crate) use face::BUNDLED_FONTS;
+@@ -69,7 +71,7 @@
+ }
+ mod strikes;
+ pub(in crate::tree) use strikes::{FontDemand, StyleFonts};
+-pub(super) use strikes::{StrikeDelta, StrikeKey, Strikes};
++pub(super) use strikes::{GlyphReads, StrikeDelta, StrikeKey, Strikes};
+ pub(super) struct Strike {
+     pub(super) pens: std::sync::Arc<Advances>,
+     #[cfg_attr(
+@@ -95,18 +97,27 @@
+     size: f32,
+     scale: f32,
+     widths: Vec<f32>,
++    pages: GlyphSet,
+ }
+ impl Advances {
+     fn glyph(&self, cmap: &skrifa::charmap::Charmap<'_>, ch: char) -> u16 {
+-        cmap.map(ch)
++        let id = cmap
++            .map(ch)
+             .map(|g| g.to_u32())
+             .filter(|&id| (id as usize) < self.widths.len())
+-            .unwrap_or(0) as u16
++            .unwrap_or(0) as u16;
++        assert!(self.pages.has(id), "glyph not admitted");
++        id
+     }
+     pub(super) fn advances<'a>(
+         &'a self,
+         text: &'a str,
+     ) -> impl Iterator<Item = (Break, f32)> + Clone + 'a {
++        assert_eq!(
++            self.pages,
++            GlyphSet::FULL,
++            "editor prediction needs the whole face"
++        );
+         let cmap = self.source.cmap();
+         text.chars().map(move |ch| {
+             (
+@@ -127,6 +138,7 @@
+         face: Face,
+         size: f32,
+         catalog: &Catalog,
++        pages: GlyphSet,
+         reserve_bytes: impl FnOnce(usize) -> Result<usize, String>,
+     ) -> Result<Self, String> {
+         // Same path canonicalization as SkStrikeSpec::MakeCanonicalized. Sum raw
+@@ -162,15 +174,30 @@
+         super::pool::reserve(&mut ids, count)?;
+         super::pool::reserve(&mut widths, count)?;
+         super::pool::reserve(&mut bounds, count)?;
+-        ids.extend((0..count).map(|i| i as u16));
++        let pages = if count > GlyphSet::LIMIT || source.custom() {
++            GlyphSet::FULL
++        } else {
++            pages
++        };
++        ids.extend((0..count).map(|id| id as u16).filter(|&id| pages.has(id)));
+         widths.resize(count, 0.);
+         bounds.resize(count, skia_safe::Rect::default());
+-        font.get_widths_bounds(&ids, Some(&mut widths), Some(&mut bounds), None);
++        let n = ids.len();
++        font.get_widths_bounds(&ids, Some(&mut widths[..n]), Some(&mut bounds[..n]), None);
++        // IDs are strictly increasing. Scatter backwards without allocating a
++        // second pair of metric arrays or overwriting an unread source slot.
++        if n != count {
++            for (i, &id) in ids.iter().enumerate().rev() {
++                widths[id as usize] = widths[i];
++                bounds[id as usize] = bounds[i];
++            }
++        }
+         let (_, m) = font.metrics();
+         // Wrapped words start at their own baseline, not the full run's pen.
+         // Bound their bearings against any line box without rescanning glyphs
+         // during composition, scrolling or a same-size text replacement.
+-        let inline_overhang = bounds.iter().zip(&widths).fold(0f32, |pad, (r, advance)| {
++        let inline_overhang = ids.iter().fold(0f32, |pad, &id| {
++            let (r, advance) = (bounds[id as usize], widths[id as usize]);
+             pad.max(-r.left)
+                 .max(r.right - advance)
+                 .max(m.ascent - r.top)
+@@ -206,6 +233,7 @@
+                 size,
+                 scale,
+                 widths,
++                pages,
+             }),
+             paths: paths.into(),
+             _table_credit: table_credit,
+--- /dev/null
++++ b/native/emerge_skia/src/tree/text/glyph_set.rs
+@@ -0,0 +1,27 @@
++//! Finite diagnostic proof for immutable bundled text. Other readers request
++//! the full table. This mask is indexed by the *resolved* font's glyph IDs.
++#[derive(Clone, Copy, PartialEq, Eq, Debug)]
++pub(in crate::tree) struct GlyphSet([u64; 64]);
++impl GlyphSet {
++    pub const FULL: Self = Self([u64::MAX; 64]);
++    pub const EMPTY: Self = Self([0; 64]);
++    pub const LIMIT: usize = 4096;
++    pub fn insert(&mut self, id: u32) {
++        if let Some(word) = self.0.get_mut(id as usize / 64) {
++            *word |= 1 << (id % 64);
++        } else {
++            *self = Self::FULL;
++        }
++    }
++    pub fn has(&self, id: u16) -> bool {
++        self.0
++            .get(id as usize / 64)
++            .map_or_else(|| *self == Self::FULL, |word| word & (1 << (id % 64)) != 0)
++    }
++    pub fn includes(&self, needed: &Self) -> bool {
++        self.0.iter().zip(&needed.0).all(|(a, b)| b & !a == 0)
++    }
++    pub fn union(&self, other: &Self) -> Self {
++        Self(std::array::from_fn(|i| self.0[i] | other.0[i]))
++    }
++}
+--- a/native/emerge_skia/src/tree/text/strikes.rs
++++ b/native/emerge_skia/src/tree/text/strikes.rs
+@@ -15,6 +15,43 @@
+         Self(face, size.to_bits())
+     }
+ }
++#[derive(Default)]
++pub(in crate::tree) struct GlyphReads(pub(in crate::tree) HashMap<StrikeKey, GlyphSet>);
++impl GlyphReads {
++    // Missing characters resolve to glyph zero. Inline text also measures an
++    // implicit plain separator. An editor can later receive any character.
++    pub(in crate::tree) fn request(
++        &mut self,
++        strikes: &Strikes,
++        key: StrikeKey,
++        text: Option<&str>,
++    ) {
++        let previous = strikes
++            .entries
++            .get(&key)
++            .map_or(&GlyphSet::EMPTY, |(s, _)| &s.pages);
++        if *previous == GlyphSet::FULL || self.0.get(&key) == Some(&GlyphSet::FULL) {
++            return;
++        }
++        let mask = text.map_or(GlyphSet::FULL, |s| {
++            let source = strikes.catalog.resolve(key.0);
++            if source.custom() {
++                return GlyphSet::FULL;
++            }
++            let cmap = source.cmap();
++            let mut mask = GlyphSet::EMPTY;
++            mask.insert(0);
++            for c in std::iter::once(' ').chain(s.chars()) {
++                mask.insert(cmap.map(c).map_or(0, |id| id.to_u32()));
++            }
++            mask
++        });
++        if !previous.includes(&mask) {
++            let entry = self.0.entry(key).or_insert(*previous);
++            *entry = entry.union(&mask);
++        }
++    }
++}
+ impl From<Inputs> for StrikeKey {
+     fn from(i: Inputs) -> Self {
+         Self::new(i.face, i.font_size())
+@@ -73,7 +110,24 @@
+         added: &mut Vec<StrikeKey>,
+         limit: usize,
+     ) -> Result<(), String> {
+-        if deltas.is_empty() {
++        self.prepare_using(deltas, added, limit, None)
++    }
++    pub(in crate::tree) fn prepare_reads(
++        &mut self,
++        deltas: &[StrikeDelta],
++        added: &mut Vec<StrikeKey>,
++        reads: Option<&GlyphReads>,
++    ) -> Result<(), String> {
++        self.prepare_using(deltas, added, TABLE_BYTES, reads)
++    }
++    fn prepare_using(
++        &mut self,
++        deltas: &[StrikeDelta],
++        added: &mut Vec<StrikeKey>,
++        limit: usize,
++        reads: Option<&GlyphReads>,
++    ) -> Result<(), String> {
++        if deltas.is_empty() && reads.is_none_or(|r| r.0.is_empty()) {
+             return Ok(());
+         }
+         pool::reserve(&mut self.warm, WARM)?;
+@@ -81,31 +135,63 @@
+         let result = deltas
+             .iter()
+             .filter_map(|&(_, new)| new)
+-            .try_for_each(|key| {
+-                if !self.entries.contains_key(&key) {
++            .map(|k| {
++                (
++                    k,
++                    reads.map_or(GlyphSet::FULL, |r| {
++                        r.0.get(&k).copied().unwrap_or(GlyphSet::EMPTY)
++                    }),
++                )
++            })
++            // Changed text need not change its strike key/reference count.
++            .chain(
++                reads
++                    .into_iter()
++                    .flat_map(|r| r.0.iter().map(|(&k, &mask)| (k, mask))),
++            )
++            .try_for_each(|(key, pages)| {
++                if self
++                    .entries
++                    .get(&key)
++                    .is_none_or(|(s, _)| !s.pages.includes(&pages))
++                {
++                    // A miss extends a privately prepared table. A pinned scene keeps
++                    // its original exact values; arbitrary input requests a full table.
++                    let pages = if pages == GlyphSet::EMPTY {
++                        GlyphSet::FULL
++                    } else {
++                        pages
++                    };
+                     self.entries.try_reserve(1).map_err(pool::capacity_error)?;
+                     let catalog = self.catalog.clone();
+-                    let strike = Strike::new(key.0, f32::from_bits(key.1), &catalog, |required| {
+-                        // Under pressure only: evict truly optional history, not a
+-                        // warm key promised to another reader in this same batch.
+-                        while self.bytes + required > limit {
+-                            let i = self
+-                                .warm
+-                                .iter()
+-                                .position(|k| !deltas.iter().any(|&(_, new)| new == Some(*k)))
+-                                .ok_or("font strike workspace capacity exceeded")?;
+-                            let victim = self.warm.remove(i);
+-                            self.forget(victim);
+-                        }
+-                        Ok(catalog.quota().map_or(usize::MAX, |q| {
+-                            q.single_limit()
+-                                .saturating_sub(self.image_credit + self.media_credit())
+-                        }))
+-                    })?;
++                    let strike =
++                        Strike::new(key.0, f32::from_bits(key.1), &catalog, pages, |required| {
++                            // Under pressure only: evict truly optional history, not a
++                            // warm key promised to another reader in this same batch.
++                            while self.bytes + required > limit {
++                                let i = self
++                                    .warm
++                                    .iter()
++                                    .position(|k| !deltas.iter().any(|&(_, new)| new == Some(*k)))
++                                    .ok_or("font strike workspace capacity exceeded")?;
++                                let victim = self.warm.remove(i);
++                                self.forget(victim);
++                            }
++                            Ok(catalog.quota().map_or(usize::MAX, |q| {
++                                q.single_limit()
++                                    .saturating_sub(self.image_credit + self.media_credit())
++                            }))
++                        })?;
+                     self.table_credit += strike.credit();
+                     self.bytes += Self::bytes(&strike);
+-                    self.entries.insert(key, (std::sync::Arc::new(strike), 0));
+-                    added.push(key);
++                    if let Some((prior, _refs)) = self.entries.get_mut(&key) {
++                        self.table_credit -= prior.credit();
++                        self.bytes -= Self::bytes(prior);
++                        *prior = std::sync::Arc::new(strike);
++                    } else {
++                        self.entries.insert(key, (std::sync::Arc::new(strike), 0));
++                        added.push(key);
++                    }
+                 }
+                 Ok(())
+             });
+--- a/native/emerge_skia/src/tree/text/strikes/overrides.rs
++++ b/native/emerge_skia/src/tree/text/strikes/overrides.rs
+@@ -84,12 +84,20 @@
+         self.fonts.clone()
+     }
+     pub fn with_fonts(&self, fonts: FontDemand, base: &[StrikeDelta]) -> Result<Self, String> {
++        self.with_font_reads(fonts, base, None)
++    }
++    pub fn with_font_reads(
++        &self,
++        fonts: FontDemand,
++        base: &[StrikeDelta],
++        reads: Option<&GlyphReads>,
++    ) -> Result<Self, String> {
+         let mut next = self.clone();
+         let mut added = Vec::new();
+         if next.bytes > STYLED_TABLE_BYTES {
+             return Err("font strike workspace capacity exceeded".into());
+         }
+-        next.prepare_within(base, &mut added, STYLED_TABLE_BYTES)?;
++        next.prepare_using(base, &mut added, STYLED_TABLE_BYTES, reads)?;
+         next.commit(base);
+         let live = next.entries.iter().filter_map(|(k, (_, refs))| {
+             (*refs > usize::from(next.alternate.contains(k))).then_some(*k)
+--- a/native/emerge_skia/src/tree/wire/batch/domains.rs
++++ b/native/emerge_skia/src/tree/wire/batch/domains.rs
+@@ -28,6 +28,7 @@
+ }
+ #[derive(Default)]
+ pub(super) struct Domains {
++    reads: text::GlyphReads,
+     fonts: Option<text::FontDemand>,
+     committed: bool,
+     stack: Vec<Site>,
+@@ -58,6 +59,7 @@
+     pub(super) fn clear(&mut self) {
+         self.committed = false;
+         self.fonts = None;
++        self.reads.0.clear();
+         self.stack.clear();
+         self.changed.clear();
+         self.deltas.clear();
+@@ -87,6 +89,7 @@
+         display: f32,
+         declarations: usize,
+         fresh_fonts: bool,
++        rows: Option<&stream::Rows>,
+     ) -> Result<()> {
+         let base = Inputs::display(display);
+         if let Some(root) = self.root {
+@@ -95,7 +98,7 @@
+                 .and_then(|s| s.attrs.map(|i| &self.definitions[i].attrs))
+                 .unwrap_or_else(|| e.attrs.authored(e.ids[&root]));
+             let nested = declarations > usize::from(attrs.layout_scale.is_some());
+-            self.walk_domains(e, root, base, nested, strikes, fresh_fonts)?;
++            self.walk_domains(e, root, base, nested, strikes, fresh_fonts, rows)?;
+             for j in 0..self.post.len() {
+                 let edit = &self.entries[self.post[j]];
+                 if edit.inputs.is_none() {
+@@ -104,7 +107,7 @@
+                             .and_then(|s| s.inputs)
+                             .unwrap_or_else(|| e.slots[e.ids[&id]].admitted)
+                     });
+-                    self.walk_domains(e, edit.id, parent, nested, strikes, fresh_fonts)?;
++                    self.walk_domains(e, edit.id, parent, nested, strikes, fresh_fonts, rows)?;
+                 }
+             }
+         }
+@@ -128,17 +131,23 @@
+                 self.domains.font_change(strikes, old, Default::default())?;
+             }
+         }
++        let reads = rows.map(|_| &self.domains.reads);
+         if let Some(fonts) = self.domains.fonts.take().or_else(|| {
+             (strikes.styled() && !self.domains.deltas.is_empty()).then(|| strikes.font_demand())
+         }) {
+-            *strikes = std::sync::Arc::new(strikes.with_fonts(fonts, &self.domains.deltas)?);
++            *strikes =
++                std::sync::Arc::new(strikes.with_font_reads(fonts, &self.domains.deltas, reads)?);
+             self.domains.committed = true;
+             return Ok(());
+         }
+-        if self.domains.deltas.is_empty() {
++        if self.domains.deltas.is_empty() && self.domains.reads.0.is_empty() {
+             return Ok(());
+         }
+-        std::sync::Arc::make_mut(strikes).prepare(&self.domains.deltas, &mut self.domains.added)
++        std::sync::Arc::make_mut(strikes).prepare_reads(
++            &self.domains.deltas,
++            &mut self.domains.added,
++            reads,
++        )
+     }
+     fn walk_domains(
+         &mut self,
+@@ -148,6 +157,7 @@
+         nested: bool,
+         strikes: &text::Strikes,
+         fresh_fonts: bool,
++        rows: Option<&stream::Rows>,
+     ) -> Result<()> {
+         self.domains.stack.push(Site::Wire(root, inherited));
+         while let Some(site) = self.domains.stack.pop() {
+@@ -179,6 +189,21 @@
+             {
+                 return Err("captured enter translation exceeds device range".into());
+             }
++            if let Some(rows) = rows
++                && shape.uses_glyphs()
++                && (old_inputs != Some(next) || fresh_fonts || s.is_some_and(|s| s.attrs.is_some()))
++            {
++                let value = (shape == Shape::Text).then(|| {
++                    s.and_then(|s| s.attrs).map_or_else(
++                        || e.text(old.unwrap()),
++                        |i| {
++                            std::str::from_utf8(a.text.get(rows.raw(&self.definitions[i].range)))
++                                .expect("validated UTF-8")
++                        },
++                    )
++                });
++                self.domains.reads.request(strikes, next.into(), value);
++            }
+             let order = s.and_then(|s| s.order);
+             if let Some(i) = i {
+                 self.entries[i].inputs = Some(next);
+--- a/native/emerge_skia/src/tree/wire/patch.rs
++++ b/native/emerge_skia/src/tree/wire/patch.rs
+@@ -93,7 +93,14 @@
+                     .ensure(l.bounds.context_peak(), l.owners, self.budget)?;
+             }
+             let scales = l.scale_declarations;
+-            b.prepare_domains(&self.elements, &mut l.text.strikes, display, scales, false)?;
++            b.prepare_domains(
++                &self.elements,
++                &mut l.text.strikes,
++                display,
++                scales,
++                false,
++                None,
++            )?;
+             b.publish_domains(&mut self.elements, l);
+             l.prepared_scale = display;
+             Ok(())
+@@ -490,6 +497,7 @@
+             scale,
+             d.scales,
+             false,
++            None,
+         )?;
+         Ok(d)
+     }
+--- a/native/emerge_skia/src/tree/wire/publisher.rs
++++ b/native/emerge_skia/src/tree/wire/publisher.rs
+@@ -763,7 +763,8 @@
+             self.strikes.clone()
+         };
+         text::Strikes::with_images(&mut strikes, media.extent);
+-        b.prepare_domains(e, &mut strikes, scale, t.scales, font_notice)?;
++        let reads = (!font_notice).then_some(&rows);
++        b.prepare_domains(e, &mut strikes, scale, t.scales, font_notice, reads)?;
+         b.commit_strikes(&mut strikes);
+         if media.extent + strikes.media_credit() > self.storage.media.single_limit() {
+             return Err(storage::LIMIT.into());

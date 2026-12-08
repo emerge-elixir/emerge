@@ -64,8 +64,7 @@ fn check(c: Counter) {
     let before = front.rasterize().unwrap();
     let before_tail = tail.rasterize().unwrap();
 
-    let mut apply = |t: &mut Tree, turn: usize| {
-        let edit = &edits[turn % 2];
+    let mut apply = |t: &mut Tree, turn: usize, edit: &[u8]| {
         let (mut draft, prep) = c.measure(|| {
             let mut stream = Stream::bounded(edit.len(), &storage).unwrap();
             for (i, part) in edit.chunks(wire::stream::CHUNK).enumerate() {
@@ -94,7 +93,10 @@ fn check(c: Counter) {
         let (edited, update) = c.measure(|| frame(t));
         // First edit also needs directory pages; later turns recycle them.
         let (max_calls, max_requested) = if turn == 0 { (28, 8192) } else { (8, 5120) };
-        assert!(prep[0] <= max_calls && prep[1] == 0 && requested <= max_requested);
+        assert!(
+            prep[0] <= max_calls && prep[1] == 0 && requested <= max_requested,
+            "turn {turn}: prepare {prep:?}, {requested} bytes (limits {max_calls} calls, {max_requested} bytes)"
+        );
         assert_eq!(commit, [0; 3]);
         assert_eq!(install, [0; 3]);
         assert_eq!(update, [0; 3]);
@@ -106,7 +108,7 @@ fn check(c: Counter) {
         );
         edited
     };
-    let edited = apply(&mut t, 0);
+    let edited = apply(&mut t, 0, &edits[0]);
     for (i, label) in [(0, "first"), (2, "third"), (rows - 1, "final")] {
         let row = t.elements.children(t.root.unwrap())[i];
         assert_eq!(t.elements.text(t.elements.children(row)[1]), label);
@@ -147,10 +149,22 @@ fn check(c: Counter) {
     assert!(back.rasterize().unwrap() == pixels);
     drop((back, edited));
     for turn in 1..5 {
-        let next = apply(&mut t, turn);
+        let next = apply(&mut t, turn, &edits[turn % 2]);
         let expected = if turn % 2 == 0 { &pixels } else { &before };
         assert!(next.rasterize().unwrap().as_slice() == expected);
     }
+    // Same byte extent, an actual new glyph, both original readers pinned.
+    let mut unicode = edits[0].clone();
+    let at = unicode.windows(5).position(|w| w == b"first").unwrap();
+    unicode[at..at + 5].copy_from_slice("λrst".as_bytes());
+    text::take_queries();
+    let next = apply(&mut t, 5, &unicode);
+    assert_eq!(
+        text::take_queries(),
+        (0, 0),
+        "window edits must not enter the cold scaler"
+    );
+    assert_ne!(next.rasterize().unwrap(), pixels);
     assert!(front.rasterize().unwrap() == before);
     assert!(tail.rasterize().unwrap() == before_tail);
 }

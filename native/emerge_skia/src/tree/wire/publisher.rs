@@ -504,6 +504,7 @@ pub(crate) struct Publisher {
 /// Work supplied by the provisioner. Only the NIF writes the draft directory.
 /// Its base stays pinned so removing an entry cannot reclaim a subtree here.
 pub(crate) struct Draft {
+    metrics: text::Pending,
     exit_ends: Vec<Arc<std::sync::OnceLock<std::time::Instant>>>,
     held: departing::Holds,
     evicted: Option<Arc<[Key]>>,
@@ -550,6 +551,7 @@ impl Draft {
     pub fn publish(&mut self) -> Publication {
         debug_assert_eq!(self.cursor, self.removed.len() + self.writes.len());
         let mut p = self.publication.take().expect("single commit");
+        self.metrics.publish(&self.strikes);
         p.version = self.version.clone();
         p.version.projected = p.projection.take();
         p
@@ -763,15 +765,25 @@ impl Publisher {
             self.strikes.clone()
         };
         text::Strikes::with_images(&mut strikes, media.extent);
-        b.prepare_domains(e, &mut strikes, scale, t.scales, font_notice)?;
+        let frame = tree.framed_candidate().then(|| b.framed_children(e));
+        // Window admission promises fitting row substitutions with arbitrary
+        // future glyphs, including rows that have never been visible. A cold
+        // scaler query can allocate even for one id: keep these readers dense.
+        let row_program =
+            tree.prices_draw_window() || frame.is_some_and(|kids| tree.framed_rows(kids).is_some());
+        let metrics = b.prepare_domains(
+            e,
+            &mut strikes,
+            scale,
+            t.scales,
+            font_notice,
+            (!row_program && !font_notice).then_some(&rows),
+        )?;
         b.commit_strikes(&mut strikes);
         if media.extent + strikes.media_credit() > self.storage.media.single_limit() {
             return Err(storage::LIMIT.into());
         }
-        let framed = tree
-            .framed_candidate()
-            .then(|| b.framed_children(e))
-            .and_then(|kids| tree.framed_port(kids, strikes.line_heights(), scale));
+        let framed = frame.and_then(|kids| tree.framed_port(kids, strikes.line_heights(), scale));
         // SlotMap 1.1 consumes its free list before appending. The largest
         // ever occupied length (including cancelled inserts) bounds every
         // possible old index. Do not copy its allocator doubling into each
@@ -1218,6 +1230,7 @@ impl Publisher {
         }
         let pages = std::mem::take(&mut self.pages);
         Ok(Draft {
+            metrics,
             exit_ends,
             held: departing.holds,
             evicted: departing.evicted,

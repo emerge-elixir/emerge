@@ -61,10 +61,11 @@ pub(super) struct Batch {
     domains: Domains,
 }
 impl Batch {
+    pub(super) const LIVE_ENTRY_BYTES: usize = size_of::<Edit>() + 512 + size_of::<text::Read>();
     pub fn reserve(&mut self, n: usize) -> Result<()> {
         // Entries plus stacks, domains and allocator indexes. Detached trees
         // have their own synchronous capacity proof.
-        if self.live && n > (256usize << 20) / (size_of::<Edit>() + 512) {
+        if self.live && n > (256usize << 20) / Self::LIVE_ENTRY_BYTES {
             return Err("live edit proof exceeds storage limit".into());
         }
         if n > self.heads.len() {
@@ -83,6 +84,9 @@ impl Batch {
         pool::reserve(&mut self.victims, n)?;
         pool::reserve(&mut self.undo, n)?;
         self.domains.reserve(n)?;
+        if self.live {
+            self.domains.reserve_readers(n)?;
+        }
         self.orders.keys.ensure(n, n, Budget(0))
     }
     pub(super) fn reset(&mut self) {

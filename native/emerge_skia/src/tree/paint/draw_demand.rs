@@ -99,7 +99,7 @@ impl Subtree {
             compiler: [4, self.draw.max_glyphs as usize],
         })
     }
-    pub(in crate::tree::paint) fn prices_draw_window(self) -> bool {
+    pub(in crate::tree) fn prices_draw_window(self) -> bool {
         // A policy switch only. The proof uses the heaviest reachable rows,
         // not these bytes or a first-frame utilization ratio.
         self.draw.kind == COLUMN

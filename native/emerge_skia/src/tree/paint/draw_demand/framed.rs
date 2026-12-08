@@ -68,12 +68,9 @@ impl Subtree {
     pub(in crate::tree) fn framed_candidate(self) -> bool {
         self.draw.flow.kind == FRAME && self.direct == 2 && self.mounts == 0
     }
-    pub(in crate::tree) fn framed_port(
-        self,
-        [head, mut port]: [Subtree; 2],
-        heights: [f32; 2],
-        scale: f32,
-    ) -> Option<Subtree> {
+    // The decision to fund a row-edit window is structural. Its actual
+    // pitch (and therefore the number of backed rows) still uses font metrics.
+    pub(in crate::tree) fn framed_rows(self, [head, mut port]: [Subtree; 2]) -> Option<Subtree> {
         if !self.framed_candidate()
             || head.draw.flow.kind != LINE
             || head.count >= HEADER_NODES
@@ -84,6 +81,17 @@ impl Subtree {
         {
             return None;
         }
+        port.draw.kind = COLUMN;
+        port.set_pitch_bounds(1, 0);
+        port.prices_draw_window().then_some(port)
+    }
+    pub(in crate::tree) fn framed_port(
+        self,
+        kids: [Subtree; 2],
+        heights: [f32; 2],
+        scale: f32,
+    ) -> Option<Subtree> {
+        let mut port = self.framed_rows(kids)?;
         // Row = max(child natural heights) + vertical insets. At most three
         // padding pairs (row/El/text), each <=32 authored units, no wrapping,
         // aspect ratios, transforms or height expressions. Use a generous
@@ -92,14 +100,9 @@ impl Subtree {
         let margin = 16. * f64::from(f32::EPSILON);
         let floor = (lo * (1. - margin)).floor();
         let ceiling = ((hi + 6. * MAX_INSET) * (1. + margin)).ceil();
-        port.draw.kind = COLUMN;
         if floor >= 1. && floor <= ceiling && ceiling <= f64::from(u16::MAX) {
             port.set_pitch_bounds(floor as u16, ceiling as u16);
-        } else {
-            // No representable positive pitch proof. Keep the same recording
-            // policy but price and consider the entire order before publishing.
-            port.set_pitch_bounds(1, 0);
         }
-        port.prices_draw_window().then_some(port)
+        Some(port)
     }
 }

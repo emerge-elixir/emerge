@@ -1,0 +1,77 @@
+--- a/native/emerge_skia/src/tree/text/strikes.rs
++++ b/native/emerge_skia/src/tree/text/strikes.rs
+@@ -67,6 +67,66 @@
+     ) -> Result<(), String> {
+         self.prepare_within(deltas, added, TABLE_BYTES)
+     }
++    // Experiment only: unchanged full Skia tables. Avoid pressure/eviction and
++    // custom grants; budget even all transient ID buffers at the same time.
++    fn parallel_new(
++        &mut self,
++        deltas: &[StrikeDelta],
++        added: &mut Vec<StrikeKey>,
++        limit: usize,
++    ) -> Result<(), String> {
++        let mut keys = arrayvec::ArrayVec::<StrikeKey, 32>::new();
++        for k in deltas.iter().filter_map(|&(_, new)| new) {
++            if !self.entries.contains_key(&k) && !keys.contains(&k) && keys.try_push(k).is_err() {
++                return Ok(());
++            }
++        }
++        let per = Face::max_bundled_glyphs()
++            * (size_of::<f32>() + size_of::<skia_safe::Rect>() + size_of::<u16>())
++            + 512;
++        let total = per * keys.len();
++        if keys.len() < 2
++            || self.bytes + total > limit
++            || keys.iter().any(|k| self.catalog.resolve(k.0).custom())
++            || self
++                .catalog
++                .quota()
++                .is_some_and(|q| self.image_credit + self.media_credit() + total > q.single_limit())
++        {
++            return Ok(());
++        }
++        let catalog = &self.catalog;
++        let tables = std::thread::scope(|s| {
++            let tasks = keys
++                .chunks(keys.len().div_ceil(4))
++                .map(|chunk| {
++                    s.spawn(move || {
++                        chunk
++                            .iter()
++                            .map(|&k| {
++                                Strike::new(k.0, f32::from_bits(k.1), catalog, |_| Ok(usize::MAX))
++                                    .map(|t| (k, t))
++                            })
++                            .collect::<Result<Vec<_>, _>>()
++                    })
++                })
++                .collect::<Vec<_>>();
++            tasks
++                .into_iter()
++                .map(|t| t.join().expect("metric worker"))
++                .collect::<Result<Vec<_>, _>>()
++        })?;
++        self.entries
++            .try_reserve(keys.len())
++            .map_err(pool::capacity_error)?;
++        for (k, t) in tables.into_iter().flatten() {
++            self.bytes += Self::bytes(&t);
++            self.table_credit += t.credit();
++            self.entries.insert(k, (std::sync::Arc::new(t), 0));
++            added.push(k);
++        }
++        Ok(())
++    }
+     fn prepare_within(
+         &mut self,
+         deltas: &[StrikeDelta],
+@@ -78,6 +138,7 @@
+         }
+         pool::reserve(&mut self.warm, WARM)?;
+         added.clear();
++        self.parallel_new(deltas, added, limit)?;
+         let result = deltas
+             .iter()
+             .filter_map(|&(_, new)| new)

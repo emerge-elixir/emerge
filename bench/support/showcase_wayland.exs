@@ -25,6 +25,7 @@ defmodule ShowcaseWayland do
           diagnostics: [stats: true, logs: []]
       }
 
+      mount_start = now()
       {:ok, viewport} = EmergeDemo.start_link(config: config)
 
       try do
@@ -38,6 +39,14 @@ defmodule ShowcaseWayland do
          }} = EmergeSkia.renderer_info(renderer)
 
         {:ok, %{enabled: true, version: 25}} = EmergeSkia.stats(renderer)
+
+        if System.get_env("TAB_MOUNT") == "1" do
+          # Attribute startup separately, before the detached layout used to
+          # locate the buttons can warm Skia's process-wide font cache.
+          mount = wait_edit(renderer, now(), now() + @timeout_us)
+          IO.puts("seat mount_us=#{mount.hi - mount_start}")
+        end
+
         tabs = ShowcaseTabs.tab_buttons(renderer, state, @size)
         initial = wait_edit(renderer, now(), now() + @timeout_us)
 

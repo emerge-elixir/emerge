@@ -50,7 +50,7 @@ impl Default for FontDemand {
     }
 }
 const MAX_KEYS: usize = 1024;
-const STYLED_TABLE_BYTES: usize = TABLE_BYTES - (1 << 20);
+pub(super) const STYLED_TABLE_BYTES: usize = TABLE_BYTES - (1 << 20);
 impl FontDemand {
     pub fn update(&mut self, f: StyleFonts, add: bool) -> Result<(), String> {
         for (i, n) in self.faces.iter_mut().enumerate() {
@@ -84,16 +84,42 @@ impl Strikes {
         self.fonts.clone()
     }
     pub fn with_fonts(&self, fonts: FontDemand, base: &[StrikeDelta]) -> Result<Self, String> {
+        let mut deltas = base.to_vec();
+        let alt = self.plan_styles(&fonts, &mut deltas)?;
         let mut next = self.clone();
-        let mut added = Vec::new();
-        if next.bytes > STYLED_TABLE_BYTES {
+        next.prepare_within(&deltas, &mut Vec::new(), STYLED_TABLE_BYTES)?;
+        next.commit(&deltas);
+        next.set_styles(fonts, alt);
+        Ok(next)
+    }
+    pub(in crate::tree) fn set_styles(&mut self, fonts: FontDemand, alternate: HashSet<StrikeKey>) {
+        self.fonts = fonts;
+        self.alternate = alternate;
+    }
+    // Derive the reachable keys *before* asking Skia for anything. A key
+    // shared by a label and a dormant visual override gets one dense build.
+    pub(in crate::tree) fn plan_styles(
+        &self,
+        fonts: &FontDemand,
+        deltas: &mut Vec<StrikeDelta>,
+    ) -> Result<HashSet<StrikeKey>, String> {
+        if self.bytes > STYLED_TABLE_BYTES {
             return Err("font strike workspace capacity exceeded".into());
         }
-        next.prepare_within(base, &mut added, STYLED_TABLE_BYTES)?;
-        next.commit(base);
-        let live = next.entries.iter().filter_map(|(k, (_, refs))| {
-            (*refs > usize::from(next.alternate.contains(k))).then_some(*k)
-        });
+        let mut counts: HashMap<_, _> = self
+            .entries
+            .iter()
+            .map(|(&k, (_, refs))| (k, refs - usize::from(self.alternate.contains(&k))))
+            .collect();
+        for (old, new) in deltas.iter() {
+            if let Some(k) = old {
+                *counts.get_mut(k).expect("accepted font reader") -= 1;
+            }
+            if let Some(k) = new {
+                *counts.entry(*k).or_default() += 1;
+            }
+        }
+        let live = counts.iter().filter_map(|(&k, &n)| (n != 0).then_some(k));
         let override_bits = fonts
             .faces
             .iter()
@@ -125,16 +151,13 @@ impl Strikes {
                 }
             }
         }
-        let delta = needed
-            .difference(&next.alternate)
-            .map(|&k| (None, Some(k)))
-            .chain(next.alternate.difference(&needed).map(|&k| (Some(k), None)))
-            .collect::<Vec<_>>();
-        next.prepare_within(&delta, &mut added, STYLED_TABLE_BYTES)?;
-        next.commit(&delta);
-        next.alternate = needed;
-        next.fonts = fonts;
-        Ok(next)
+        deltas.extend(
+            needed
+                .difference(&self.alternate)
+                .map(|&k| (None, Some(k)))
+                .chain(self.alternate.difference(&needed).map(|&k| (Some(k), None))),
+        );
+        Ok(needed)
     }
 }
 
