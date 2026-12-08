@@ -121,6 +121,48 @@ impl Track {
         })
     }
     // Enter reads the immutable mount table, even after its declaration is gone.
+    fn passive_parent(&mut self, spec: Spec, pos: f64, natural: f32, scale: f32) -> f32 {
+        let lengths = spec.pool_lengths(&self.source.raw, self.source.attrs.shape_at[3], pos);
+        let [from, to] = lengths.map(|l| match l {
+            Length::Px(v) => scale::pixels(v, scale),
+            Length::Content => natural,
+            _ => unreachable!("validated natural parent"),
+        });
+        if let Property::NaturalStart(_, first) = &self.property {
+            let from = first.get().map_or(from, |v| scale::pixels(*v, scale));
+            let ends = [from, to];
+            self.cache_interval((0, 0, scale.to_bits()), ends, 0., 0., Peers::Independent);
+            return spec.pool_sample_since(pos, ends, 0.);
+        }
+        if pos >= 1. {
+            return to;
+        }
+        // A natural source is frozen when the run is shown. A changed
+        // destination reanchors from the old trajectory, not its new goal.
+        let basis = (0, 0, scale.to_bits());
+        let (ends, anchor) = match self.allocation {
+            Some(a)
+                if self
+                    .first
+                    .as_ref()
+                    .is_none_or(|first| first.get().is_some()) =>
+            {
+                let old = a.at_scale(scale);
+                if old[1] == to {
+                    (old, a.anchor)
+                } else {
+                    ([spec.pool_sample_since(pos, old, a.anchor), to], pos)
+                }
+            }
+            _ => ([from, to], 0.),
+        };
+        self.cache_interval(basis, ends, anchor, 0., Peers::Independent);
+        spec.pool_sample_since(pos, ends, anchor)
+    }
+    pub(super) fn initial_extent(&self) -> f64 {
+        let a = self.allocation.expect("measured natural source");
+        f64::from(a.ends[0]) / f64::from(f32::from_bits(a.basis.2))
+    }
     fn pool_key(&self) -> Option<(Spec, &declaration::Block)> {
         match &self.property {
             Property::Enter(s, b, _) if b.attrs.has_fill_enter() => Some((*s, b)),
@@ -149,13 +191,20 @@ impl Motion {
     pub(in crate::tree) fn natural_parent(
         &mut self,
         k: Key,
-        child: Key,
+        loop_child: Option<Key>,
         natural: f32,
         scale: f32,
     ) -> f32 {
         let t = &self.tracks[&k];
         let spec = t.property.spec().unwrap();
         let pos = t.current.value().unwrap();
+        let Some(child) = loop_child else {
+            return self
+                .tracks
+                .get_mut(&k)
+                .unwrap()
+                .passive_parent(spec, pos, natural, scale);
+        };
         if pos >= 1. {
             return natural;
         }
@@ -174,6 +223,17 @@ impl Motion {
         );
         let a = self.tracks[&k].allocation.unwrap();
         spec.pool_sample_since(pos, a.ends, a.anchor)
+    }
+    // The definite endpoint distributes the real available space. The natural
+    // endpoint leaves each child its own demand, even at the same outer size.
+    pub(in crate::tree) fn distribution(&self, k: Key) -> f32 {
+        let t = &self.tracks[&k];
+        let u = t.property.spec().unwrap().eased(t.current.value().unwrap());
+        (if t.source.attrs.shape_at[3] == 2 {
+            u
+        } else {
+            1. - u
+        }) as f32
     }
     // The root has no allocating parent: plain fill receives exactly its viewport edge.
     pub(in crate::tree) fn viewport_extent(&self, k: Key, offer: f32, scale: f32) -> f32 {

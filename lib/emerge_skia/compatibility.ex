@@ -490,7 +490,7 @@ defmodule EmergeSkia.Compatibility do
   defp paint_peer?(_, _), do: false
 
   defp natural_parent?(
-         %{type: kind, attrs: a, children: [child], nearby: []},
+         %{type: kind, attrs: a, children: kids, nearby: []},
          %{keyframes: [first, last], repeat: repeat},
          ext,
          :root
@@ -499,26 +499,50 @@ defmodule EmergeSkia.Compatibility do
     axis = if kind == :row, do: :width, else: :height
     literal? = fn row -> map_size(row) == 1 and match?({:px, v} when v <= 65_536, row[axis]) end
 
-    plain? = fn a ->
-      no_overrides?(a) and
-        Enum.all?(
-          [:animate_enter, :animate_exit, :animate_change, :layout_rotate, :layout_scale],
-          &is_nil(a[&1])
-        ) and a[:scrollbar_x] != true and a[:scrollbar_y] != true
-    end
+    to_content? = literal?.(first) and last == %{axis => :content}
+    from_content? = first == %{axis => :content} and literal?.(last)
 
-    plain?.(a) and Enum.all?([a[:padding], a[:border_width]], &zero_insets?/1) and
-      literal?.(first) and map_size(last) == 1 and last[axis] == :content and
-      viewport_cell?(child) and plain?.(child.attrs) and
-      case child.attrs[:animate] &&
-             Emerge.Engine.AttrValidation.normalize_animation!(child.attrs.animate) do
-        %{repeat: :loop, keyframes: [from, to]} -> literal?.(from) and literal?.(to)
-        _ -> false
+    natural_geometry?(a) and zero_insets?(a[:padding]) and zero_insets?(a[:border_width]) and
+      case kids do
+        [child] ->
+          to_content? and viewport_cell?(child) and natural_geometry?(child.attrs) and
+            case child.attrs[:animate] &&
+                   Emerge.Engine.AttrValidation.normalize_animation!(child.attrs.animate) do
+              %{repeat: :loop, keyframes: [from, to]} -> literal?.(from) and literal?.(to)
+              _ -> false
+            end
+
+        [left, right] when (ext &&& 1 <<< 53) != 0 ->
+          (to_content? or from_content?) and a[:space_evenly] != true and
+            zero_insets?(a[:spacing]) and zero_insets?(a[:spacing_xy]) and
+            Enum.all?([left, right], &natural_fill_cell?(&1, axis))
+
+        _ ->
+          false
       end
   end
 
   defp natural_parent?(_, _, _, _), do: false
 
+  defp natural_geometry?(a) do
+    no_overrides?(a) and
+      Enum.all?(
+        [:animate_enter, :animate_exit, :animate_change, :layout_rotate, :layout_scale],
+        &is_nil(a[&1])
+      ) and a[:scrollbar_x] != true and a[:scrollbar_y] != true
+  end
+
+  defp natural_fill_cell?(%{type: :el, attrs: a, nearby: [], children: [leaf]}, axis) do
+    a[axis] == :fill and a[:align_x] in [nil, :left] and a[:align_y] in [nil, :top] and
+      is_nil(a[:animate]) and natural_geometry?(a) and
+      zero_insets?(a[:padding]) and zero_insets?(a[:border_width]) and
+      viewport_cell?(leaf) and natural_geometry?(leaf.attrs) and is_nil(leaf.attrs[:animate]) and
+      Enum.all?([:width, :height], &match?({:px, v} when v <= 65_536, leaf.attrs[&1]))
+  end
+
+  defp natural_fill_cell?(_, _), do: false
+
+  defp zero_insets?({x, y}), do: x == 0 and y == 0
   defp zero_insets?({t, r, b, l}), do: t == 0 and r == 0 and b == 0 and l == 0
   defp zero_insets?(value), do: is_nil(value) or value == 0
 

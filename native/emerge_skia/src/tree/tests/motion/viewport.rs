@@ -588,4 +588,5 @@ fn detached_content_parent_remeasures_row_zero_after_a_sparse_child_edit() {
     assert!(current.rasterize().unwrap() == pixels);
 }
 
+pub(in crate::tree::tests) mod distribution;
 pub(in crate::tree::tests) mod natural;

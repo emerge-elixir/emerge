@@ -436,7 +436,7 @@ impl Spec {
             if shape != Shape::El
                 && !(matches!((shape, axis), (Shape::Row, 1) | (Shape::Column, 2))
                     && (l == Length::Fill
-                        || n == 2 && i == 1 && pixel_start && l == Length::Content
+                        || n == 2 && l == Length::Content
                         || matches!(l,Length::Px(v) if v<=ENTER_OFFSET_LIMIT)))
             {
                 return Err("viewport keys require bounded main-axis pixels or fill".into());
@@ -470,7 +470,7 @@ impl Spec {
         let (ms, _, cycles) = timing(&mut r, false)?;
         check_duration(ms, cycles)?;
         if shape != Shape::El && natural {
-            if cycles != Some(1) {
+            if cycles != Some(1) || !matches!(mask, 1 | 2) {
                 return Err("content parent requires a once-only interval".into());
             }
             return Ok((MotionEffect::NaturalParent(axis - 1), mask, 0));

@@ -608,7 +608,7 @@ impl Layers {
     pub(super) fn begin_measure_inputs(&mut self, e: &Elements, root: Option<Key>) {
         self.constrained.begin(root.is_some_and(|k| {
             let s = e.slots[k].stats;
-            s.own.constrained_measure || s.mounted_constraints
+            s.own.constrained_measure() || s.mounted_constraints
         }));
     }
     pub fn mount(&mut self, k: Key, e: &Elements) {
@@ -1407,7 +1407,7 @@ impl Layers {
         }
         let mut m = self.intrinsic_box(e, k, b, c.scale);
         if e.attrs[k].motion_effect == MotionEffect::NaturalParent(0) {
-            let child = e.children(k)[0];
+            let child = (e.children(k).len() == 1).then(|| e.children(k)[0]);
             m.w = e.attrs.motion.natural_parent(k, child, m.w, c.scale);
             m.min_w = m.w;
         }
@@ -1697,7 +1697,7 @@ impl Layers {
         }
         let mut next = known.unwrap_or_else(|| self.box_fit(e, k, width, Basis::Offered));
         if e.attrs[k].motion_effect == MotionEffect::NaturalParent(1) {
-            let child = e.children(k)[0];
+            let child = (e.children(k).len() == 1).then(|| e.children(k)[0]);
             let h =
                 e.attrs
                     .motion

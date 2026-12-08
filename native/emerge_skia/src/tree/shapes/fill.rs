@@ -91,6 +91,14 @@ impl<'e> Mounted<'e, Children> {
     }
 }
 
+pub(super) fn blend_charge(blend: Option<f32>, natural: f32, allotted: f32) -> f32 {
+    match blend {
+        Some(0.) => natural,
+        Some(u) if u != 1. => natural + (allotted - natural) * u,
+        _ => allotted,
+    }
+}
+
 impl FlowCx<'_> {
     /// The caller has already chosen group membership and the child measurements.
     pub(super) fn assign_group<'e>(
@@ -99,6 +107,7 @@ impl FlowCx<'_> {
         available: Option<f32>,
         charge: f32,
         break_before: bool,
+        blend: Option<f32>,
         slot: impl Fn(&Self, Key) -> Slot<'e>,
     ) {
         let split = FillShares::group(available, charge, children, |c| slot(self, c));
@@ -107,7 +116,11 @@ impl FlowCx<'_> {
             let width = split
                 .and_then(|shares| shares.offer(s))
                 .unwrap_or(s.content);
-            self.assign_width(c, width, i == 0 && break_before);
+            self.assign_width(
+                c,
+                blend_charge(blend, s.content, width),
+                i == 0 && break_before,
+            );
         }
     }
 }

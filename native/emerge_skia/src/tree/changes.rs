@@ -297,7 +297,7 @@ impl Layers {
                     || old.width_sensitive_fit != new_layout.width_sensitive_fit
                     || old.width_sensitive_slot != new_layout.width_sensitive_slot
             }) && let Some(p) = e.layout_parent(k)
-                && e.slots[p].stats.own.constrained_measure
+                && e.slots[p].stats.own.constrained_measure()
             {
                 self.enqueue(Pass::Measure, p, e);
                 if e.slots[p].shape == Shape::WrappedColumn {

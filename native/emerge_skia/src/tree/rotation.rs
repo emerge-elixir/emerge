@@ -19,9 +19,18 @@ pub(super) struct Dependencies {
     pub width_sensitive_slot: bool,
     pub width_sensitive_fit: bool,
     edge: u8, // late nonfill and ordinary finite literal width/height peers
-    pub constrained_measure: bool,
+    cell: u8, // constraint path, fixed inner leaf and non-natural-fill edges
 }
 impl Dependencies {
+    pub fn constrained_measure(self) -> bool {
+        self.cell & 1 != 0
+    }
+    fn fixed_leaf(self) -> bool {
+        self.cell & 2 != 0
+    }
+    fn passive_fills(self, axis: u8) -> bool {
+        self.cell & (4 << axis) == 0
+    }
     pub fn late_nonfill(self) -> bool {
         self.edge & 1 != 0
     }
@@ -129,7 +138,7 @@ impl Dependencies {
                 } else {
                     0
                 },
-            constrained_measure: self.constrained_measure || child.constrained_measure,
+            cell: self.cell | child.cell,
         }
     }
 }
@@ -187,12 +196,17 @@ impl Subtree {
             };
         let kids = self.children;
         if let MotionEffect::NaturalParent(axis) = a.motion_effect
-            && (self.direct != 1
-                || self.mounts != 0
-                || !kids.literal_pair(usize::from(axis))
-                || kids.edge & Dependencies::LOOP_LEAF == 0)
+            && (self.mounts != 0
+                || !(self.direct == 1
+                    && a.shape_at[3] == 1
+                    && kids.literal_pair(usize::from(axis))
+                    && kids.edge & Dependencies::LOOP_LEAF != 0
+                    || self.direct == 2
+                        && !a.space_evenly
+                        && a.sizing.spacing == [0.; 2]
+                        && kids.passive_fills(axis)))
         {
-            return Err("content parent requires one ordinary looping pixel leaf".into());
+            return Err("content parent requires one ordinary looping pixel leaf or two independent fill cells".into());
         }
         if kids.edge & Dependencies::OPACITY_SHARE != 0 && self.direct > RESET_POOL_LIMIT {
             return Err("disjoint fill change supports at most eight allocation peers".into());
@@ -341,7 +355,7 @@ impl Subtree {
         {
             return Err("WrappedColumn packed width is needed before its height is assigned; a Column share depends on that same width".into());
         }
-        let constrained_measure = kids.constrained_measure
+        let constrained_measure = kids.constrained_measure()
             || (shape.allots_width() && kids.late_nonfill())
             || pack
             || (kids.height_reader && (shape == Shape::Column || shape.passes_cross_height()));
@@ -432,6 +446,24 @@ impl Subtree {
             shape == Shape::Empty && self.count == 1 && plain_geometry && !a.animation.sampled();
         let simple_cell =
             shape == Shape::El && plain_geometry && kids.pool & Dependencies::NONEMPTY == 0;
+        let plain = plain_geometry
+            && shape == Shape::El
+            && !a.animation.sampled()
+            && !self.mounted_enter
+            && !a.animation.has_exit()
+            && !a.states.any()
+            && self.mounts == 0;
+        let fixed_box = [b.width, b.height]
+            .iter()
+            .all(|l| matches!(l,Length::Px(v) if *v<=wire::ENTER_OFFSET_LIMIT));
+        let passive = plain
+            && a.align
+                .iter()
+                .all(|v| v.is_none_or(|x| x == Alignment::Start))
+            && self.direct == 1
+            && kids.fixed_leaf()
+            && b.padding == [0.; 4]
+            && a.decor.border == [0.; 4];
         self.own = Dependencies {
             row_widths: (u8::from(fill_enter) * (Dependencies::REGULAR | Dependencies::SOLO))
                 | solo(0)
@@ -493,7 +525,10 @@ impl Subtree {
                 } else {
                     0
                 },
-            constrained_measure,
+            cell: u8::from(constrained_measure)
+                | (u8::from(leaf && plain && fixed_box) << 1)
+                | (u8::from(!passive || b.width != Length::Fill) << 2)
+                | (u8::from(!passive || b.height != Length::Fill) << 3),
             height_reader: kids.height_reader || shape.projects_height(a) || packed_share,
         };
         self.reads_anchor_height = self.own.height_reader && share;

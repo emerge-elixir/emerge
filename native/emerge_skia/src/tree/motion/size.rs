@@ -115,27 +115,26 @@ impl Track {
     }
     fn receipts(&self, k: Key, placed: &ExitFrame) -> arrayvec::ArrayVec<Receipt, 7> {
         match &self.property {
-            Property::Enter(_, _, Some(run)) if self.at_fill_endpoint() => {
-                std::iter::once(Receipt(
-                    run.clone(),
-                    placed.width(k).expect("placed fill owner"),
-                    Boundary::Fill,
-                ))
-                .collect()
+            Property::NaturalStart(_, first) if first.get().is_none() => {
+                std::iter::once(Receipt::Content(first.clone(), self.initial_extent())).collect()
             }
+            Property::Enter(_, _, Some(run)) if self.at_fill_endpoint() => std::iter::once(
+                Receipt::Fill(run.clone(), placed.width(k).expect("placed fill owner")),
+            )
+            .collect(),
             Property::ChangeGroup(g) => g
                 .receipts()
-                .map(|(r, v, d)| Receipt(r, v, Boundary::Size(d)))
+                .map(|(r, v, d)| Receipt::Size(r, v, d))
                 .collect(),
             Property::OpacitySize(..) => self
                 .opacity_size()
-                .map(|(r, v, d)| Receipt(r.clone(), v, Boundary::Size(d)))
+                .map(|(r, v, d)| Receipt::Size(r.clone(), v, d))
                 .into_iter()
                 .collect(),
-            Property::ChangeSize(r) => std::iter::once(Receipt(
+            Property::ChangeSize(r) => std::iter::once(Receipt::Size(
                 r.clone(),
                 self.current.value().unwrap(),
-                Boundary::Size(self.terminal),
+                self.terminal,
             ))
             .collect(),
             _ => Default::default(),
@@ -343,11 +342,10 @@ impl Motion {
         let slots = &mut self.sizes.slots;
         let Some(index) = slots.iter().position(|r| Arc::strong_count(r) == 1) else {
             let last = &slots[self.sizes.latest];
-            return (last.iter().all(|s| {
-                receipts
-                    .next()
-                    .is_some_and(|r| Arc::ptr_eq(&r.0, &s.0) && r.1 == s.1 && r.2 == s.2)
-            }) && receipts.next().is_none())
+            return (last
+                .iter()
+                .all(|s| receipts.next().is_some_and(|r| r.same(s)))
+                && receipts.next().is_none())
             .then(|| Frame(Some(last.clone())));
         };
         self.sizes.latest = index;
@@ -358,31 +356,46 @@ impl Motion {
         Some(Frame(Some(slot.clone())))
     }
 }
-#[derive(Clone, Copy, PartialEq)]
-enum Boundary {
-    Size(bool),
-    Fill,
+enum Receipt {
+    Size(Arc<Run>, f64, bool),
+    Fill(Arc<Run>, f64),
+    Content(Arc<OnceLock<f64>>, f64),
 }
-struct Receipt(Arc<Run>, f64, Boundary);
+impl Receipt {
+    fn same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Size(a, v, d), Self::Size(b, w, e)) => Arc::ptr_eq(a, b) && v == w && d == e,
+            (Self::Fill(a, v), Self::Fill(b, w)) => Arc::ptr_eq(a, b) && v == w,
+            (Self::Content(a, v), Self::Content(b, w)) => Arc::ptr_eq(a, b) && v == w,
+            _ => false,
+        }
+    }
+}
 #[derive(Clone, Default)]
 pub(crate) struct Frame(Option<Arc<Vec<Receipt>>>);
 impl Frame {
     pub(crate) fn observe(&self, at: Instant) {
         if let Some(batch) = &self.0 {
-            for Receipt(r, size, done) in batch.iter() {
-                if *done == Boundary::Fill {
-                    // Latch the same first terminal scene as the entrance endpoint,
-                    // even if another ready reoffer installs before the actor resumes.
-                    r.first.get_or_init(|| {
+            for receipt in batch.iter() {
+                match receipt {
+                    Receipt::Content(first, value) => {
+                        first.get_or_init(|| *value);
+                    }
+                    Receipt::Fill(r, size) => {
+                        // Latch the same first terminal scene as the entrance endpoint,
+                        // even if another ready reoffer installs before the actor resumes.
+                        r.first.get_or_init(|| {
+                            r.shown.store(size.to_bits(), Ordering::Release);
+                            (at, *size)
+                        });
+                    }
+                    Receipt::Size(r, size, done) => {
                         r.shown.store(size.to_bits(), Ordering::Release);
-                        (at, *size)
-                    });
-                    continue;
-                }
-                r.shown.store(size.to_bits(), Ordering::Release);
-                r.first.get_or_init(|| (at, r.from));
-                if *done == Boundary::Size(true) {
-                    r.done.store(true, Ordering::Release);
+                        r.first.get_or_init(|| (at, r.from));
+                        if *done {
+                            r.done.store(true, Ordering::Release);
+                        }
+                    }
                 }
             }
         }

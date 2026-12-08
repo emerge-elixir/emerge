@@ -26,6 +26,7 @@ impl Endpoints {
 }
 pub(super) enum Property {
     Regular(Spec),
+    NaturalStart(Spec, Arc<OnceLock<f64>>), // first display-installed logical content extent
     OpacitySize(Spec, Arc<size::Run>, f64, bool), // regular clock + size receipt
     Enter(Spec, Arc<declaration::Block>, Option<Arc<size::Run>>),
     Exit(Spec, exit::Pose),
@@ -119,7 +120,9 @@ impl Property {
     }
     fn spec(&self) -> Option<Spec> {
         match self {
-            Self::Regular(spec) | Self::OpacitySize(spec, ..) => Some(*spec),
+            Self::Regular(spec) | Self::NaturalStart(spec, _) | Self::OpacitySize(spec, ..) => {
+                Some(*spec)
+            }
             Self::Exit(..) | Self::Enter(..) | Self::ChangeSize(_) | Self::ChangeGroup(_) => None,
             #[cfg(test)]
             _ => None,
@@ -264,6 +267,7 @@ impl Track {
             Property::Exit(spec, _)
             | Property::Enter(spec, ..)
             | Property::Regular(spec)
+            | Property::NaturalStart(spec, _)
             | Property::OpacitySize(spec, ..) => {
                 let (pos, done, cycle) = spec.position(elapsed);
                 (Sample::Value(pos), done, cycle)
@@ -287,6 +291,7 @@ impl Track {
                     }
                     Property::Exit(..)
                     | Property::Regular(_)
+                    | Property::NaturalStart(..)
                     | Property::OpacitySize(..)
                     | Property::ChangeGroup(_)
                     | Property::ChangeSize(_)
@@ -576,14 +581,20 @@ impl Motion {
                     t.slot = Some(self.active.len());
                     self.active.push(k);
                 }
-                t.property = Property::regular(spec, size, &mut t.pose);
+                if let Property::NaturalStart(s, _) = &mut t.property {
+                    *s = spec;
+                } else {
+                    t.property = Property::regular(spec, size, &mut t.pose);
+                }
                 t.source = source.clone();
                 return;
             }
             self.remove(k);
         }
         let mut pose = source.attrs.clone();
-        let property = if mounted_enter {
+        let property = if source.attrs.starts_at_natural() {
+            Property::NaturalStart(spec, Default::default())
+        } else if mounted_enter {
             spec.apply_enter(source, 0., &mut pose);
             let mut pending = None;
             size::Run::defer_width(
@@ -776,6 +787,15 @@ impl Tree {
                 }
                 e.touch(k);
                 self.layers.enqueue(pass, owner, e);
+                if let MotionEffect::NaturalParent(axis) = e.attrs[k].motion_effect
+                    && e.children(k).len() == 2
+                {
+                    self.layers.enqueue(
+                        [layers::Pass::Flow, layers::Pass::Place][usize::from(axis)],
+                        k,
+                        e,
+                    );
+                }
                 changed = true;
                 continue;
             }

@@ -2979,6 +2979,8 @@ fn pinned_finite_pairs_sample_in_flow_without_warm_heap_traffic() {
             super::motion::literal_peer::foreign::loop_wire(),
             super::motion::viewport::natural::doc(1, 400.),
             super::motion::viewport::natural::doc(2, 400.),
+            super::motion::viewport::distribution::doc(1, false, "ease_in_out"),
+            super::motion::viewport::distribution::doc(2, true, "ease_out"),
             super::motion::feedback::heap_wire(),
             super::motion::pixel_goal::heap_wire(),
         ] {
@@ -2994,6 +2996,7 @@ fn pinned_finite_pairs_sample_in_flow_without_warm_heap_traffic() {
                 t.seal().unwrap()
             };
             let pin = pulse(&mut t, 0);
+            pin.size_frame.observe(at);
             t.motion_endpoints().observe(at);
             drop(pulse(&mut t, 10));
             drop(pulse(&mut t, 20));

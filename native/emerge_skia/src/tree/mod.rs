@@ -378,6 +378,9 @@ const FILL_TURN: u32 = 4;
 const LOOP_FORWARD: u32 = 5;
 const FILL_TO_PIXEL: u32 = 6;
 impl Attrs {
+    fn starts_at_natural(&self) -> bool {
+        matches!(self.motion_effect, MotionEffect::NaturalParent(_)) && self.shape_at[3] == 2
+    }
     fn shared_opacity_axis(&self) -> Option<usize> {
         let MotionEffect::OpacitySize(i) = self.motion_effect else {
             return None;
@@ -693,7 +696,7 @@ impl Subtree {
             s.count += c.count;
             s.height = s.height.max(1 + c.height);
             s.mounted_constraints |=
-                c.mounted_constraints || (slot.is_some() && c.own.constrained_measure);
+                c.mounted_constraints || (slot.is_some() && c.own.constrained_measure());
             s.mounts += c.mounts + usize::from(slot.is_some());
             s.escapes += c.escapes + usize::from(slot.is_some_and(Slot::escapes));
             s.child_group_runs += c.group_runs;

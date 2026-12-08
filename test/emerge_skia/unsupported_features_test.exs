@@ -41,6 +41,42 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     video([key(:video), Nearby.in_front(overlay)], :feed)
   end
 
+  test "a symbolic inner size skips the whole parent distribution policy, not the cell or its listener" do
+    cell = fn inner ->
+      el(
+        [width(fill()), height(px(10)), Event.on_click(:cell)],
+        el([width(inner), height(px(10))], none())
+      )
+    end
+
+    tree =
+      row(
+        [
+          width(px(80)),
+          height(px(10)),
+          Animation.animate([[width(content())], [width(px(60))]], 500, :linear)
+        ],
+        [cell.(px(15)), cell.(fill())]
+      )
+
+    strict = start(config(:reject))
+    permissive = start(config(:warn_and_skip))
+
+    assert_raise RuntimeError, ~r/two independent fill cells/, fn ->
+      EmergeSkia.upload_tree(strict, tree)
+    end
+
+    assert capture_log(fn ->
+             {_, projected} = EmergeSkia.upload_tree(permissive, tree)
+             refute Map.has_key?(projected.attrs, :animate)
+             assert projected.attrs.width == {:px, 80}
+             assert [a, b] = projected.children
+
+             assert a.attrs.width == :fill and b.attrs.on_click == {self(), :cell} and
+                      hd(b.children).attrs.width == :fill
+           end) =~ "Animation.animate"
+  end
+
   test "a finite literal child cannot masquerade as the independent loop of a content parent" do
     parent = Animation.animate([[width(px(40))], [width(content())]], 300, :linear)
     child = Animation.animate([[width(px(10))], [width(px(30))]], 600, :linear)

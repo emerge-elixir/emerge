@@ -95,6 +95,11 @@ impl Cursor {
 }
 
 impl<const M: usize, const W: bool, const T: u8> Linear<M, W, T> {
+    fn distribution(node: &Mounted<'_, Children>) -> Option<f32> {
+        (node.attrs().motion_effect == MotionEffect::NaturalParent(M as u8)
+            && node.data().len() == 2)
+            .then(|| node.elements.attrs.motion.distribution(node.key))
+    }
     // Map between (x,y) and (main,cross), in either direction.
     fn axes(pair: [f32; 2]) -> [f32; 2] {
         [pair[M], pair[1 - M]]
@@ -268,13 +273,14 @@ impl<const M: usize, const W: bool, const T: u8> LayoutBehaviour for Linear<M, W
             return;
         }
         let attrs = node.attrs();
-        let available = (W || attrs.sizing.width.definite()).then_some(cx.inner);
+        let blend = Self::distribution(&node);
+        let available = (W || attrs.sizing.width.definite() || blend.is_some()).then_some(cx.inner);
         let break_gap = scale::pixels(attrs.sizing.spacing[M], cx.scale);
         let charge = scale::pixels(attrs.main_spacing(M).charge(), cx.scale);
         let mut groups = Groups(node.data());
         let mut after_first = false;
         while let Some(line) = groups.measured(W, cx.inner, break_gap, |c| cx.line_measure(c)) {
-            cx.assign_group(line, available, charge, after_first, |cx, c| {
+            cx.assign_group(line, available, charge, after_first, blend, |cx, c| {
                 let slot = node.width_slot(cx, c);
                 if W {
                     slot.with_basis(cx.line_measure(c))
@@ -356,6 +362,7 @@ impl<const M: usize, const W: bool, const T: u8> LayoutBehaviour for Linear<M, W
         let area = cx.padded_area(style);
         let gap = style.spacing.map(|v| scale::pixels(v, cx.scale));
         let [main_room, cross_room] = Self::axes([area.width, area.height]);
+        let blend = Self::distribution(&node);
         let sampled = |c| {
             if M == Y
                 && matches!(
@@ -401,7 +408,7 @@ impl<const M: usize, const W: bool, const T: u8> LayoutBehaviour for Linear<M, W
             let split = if M == Y {
                 cx.declared_shares(node.key).or_else(|| {
                     FillShares::group(
-                        (W || style.height.definite()).then_some(area.height),
+                        (W || style.height.definite() || blend.is_some()).then_some(area.height),
                         scale::pixels(spacing.charge(), cx.scale),
                         line,
                         |c| slot(c, cx),
@@ -417,6 +424,8 @@ impl<const M: usize, const W: bool, const T: u8> LayoutBehaviour for Linear<M, W
                     let allotted = sampled(c)
                         .or_else(|| split.and_then(|s| s.offer(slot(c, cx))))
                         .or_else(|| height.weight().map(|_| cx.local_height(c)));
+                    let allotted =
+                        allotted.map(|v| fill::blend_charge(blend, cx.local_height(c), v));
                     let edge = allotted.map_or(Constraint::Natural, Constraint::Assigned);
                     (allotted.unwrap_or(fit.h), edge)
                 } else if let Some(h) = cx.intrinsic_turn_height(c) {

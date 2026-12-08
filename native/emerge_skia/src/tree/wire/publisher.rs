@@ -55,7 +55,7 @@ impl Totals {
             &mut self.changes,
             match a.motion_effect {
                 MotionEffect::ChangeGroup(m) => m.count_ones() as usize,
-                _ => usize::from(a.changes_size()),
+                _ => usize::from(a.changes_size() || a.starts_at_natural()),
             },
         );
         count(

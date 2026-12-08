@@ -32,6 +32,7 @@ defmodule WaylandPools do
              "opacity-size",
              "opacity-share",
              "natural-loop",
+             "distribution",
              "viewport-row",
              "viewport-column"
            ] do
@@ -48,6 +49,42 @@ defmodule WaylandPools do
       cond do
         mode in ["cross-row", "viewport-row", "viewport-column"] ->
           viewport(r, api, mode)
+
+        mode == "distribution" ->
+          cell = fn color ->
+            el(
+              [width(fill()), height(px(10)), Background.color(color)],
+              el([width(px(20)), height(px(10))], none())
+            )
+          end
+
+          EmergeSkia.upload_tree(
+            r,
+            row(
+              [
+                width(px(10)),
+                height(px(10)),
+                Background.color(:green),
+                Animation.animate([[width(content())], [width(px(600))]], 1600, :linear)
+              ],
+              [cell.(:red), cell.(:blue)]
+            )
+          )
+
+          capture = fn ->
+            {"P6\n600 1\n255\n" <> rgb, 0} =
+              System.cmd("grim", ["-g", "0,5 600x1", "-t", "ppm", "-"])
+
+            pixels = for <<v::24 <- rgb>>, do: v
+
+            {Enum.count(pixels, &(&1 == 0xFF0000)), Enum.count(pixels, &(&1 == 0xFF)),
+             Enum.count(pixels, &(&1 in [0x8000, 0xFF00]))}
+          end
+
+          initial = await(fn {a, b, g} -> a in 20..24 and b in 20..24 and g < 45 end, capture)
+          mid = await(fn {a, b, g} -> a in 80..105 and abs(a - b) < 2 and g > 120 end, capture)
+          last = await(&(&1 == {300, 300, 0}), capture)
+          IO.inspect({api, initial, mid, last}, label: mode)
 
         mode == "natural-loop" ->
           tree =

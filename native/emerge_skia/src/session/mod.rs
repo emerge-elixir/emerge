@@ -706,7 +706,8 @@ fn animation_extensions_nif() -> u64 {
     // Bit 50: regular opacity and a change to one literal dimension.
     // Bit 51: an ordinary fill allocation can supply the disjoint size target.
     // Bit 52: px to natural main extent of one independent looping pixel child.
-    (1u64 << 53) - 1
+    // Bit 53: a natural linear endpoint blends the distribution of two ordinary fills.
+    (1u64 << 54) - 1
 }
 #[rustler::nif]
 fn enter_translations_nif() -> bool {
