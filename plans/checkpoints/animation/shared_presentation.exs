@@ -12,7 +12,7 @@ defmodule SharedPresentation do
     }
   end
 
-  defp tree(n, looping?, kind) do
+  defp tree(n, looping?, kind, owners) do
     owner = fn first, ms, repeat ->
       Animation.animate([[width(px(first))], [width(fill())]], ms, :linear, repeat)
     end
@@ -31,7 +31,8 @@ defmodule SharedPresentation do
             do: cell([width(px(4)), owner.(40, 2000, :loop)]),
             else: cell([width(px(4))], :red)
 
-        row([width(fill()), height(px(4)) | parent], [leaf])
+        tail = if looping?, do: leaf, else: cell([width(px(4))])
+        row([width(fill()), height(px(4)) | parent], [leaf | List.duplicate(tail, owners - 1)])
       else
         row([width(fill()), height(px(4))], [
           cell([width(px(4)), owner.(40, 1000, :once)]),
@@ -45,7 +46,7 @@ defmodule SharedPresentation do
       row,
       column(
         [width(fill()), height(content())],
-        List.duplicate(passive, n - if(kind == :coupled, do: 5, else: 4))
+        List.duplicate(passive, n - 3 - owners - if(kind == :coupled, do: 1, else: 0))
       )
     ])
   end
@@ -88,9 +89,9 @@ defmodule SharedPresentation do
     end
   end
 
-  def run(mode, n, kind)
+  def run(mode, n, kind, owners)
       when kind in [:coupled, :upward] and mode in [:headless, :raster, :opengl, :vulkan] and
-             n >= 6 do
+             n >= owners + 5 and (owners == 1 or (owners == 32 and kind == :upward)) do
     {w, output, api} =
       if mode == :headless,
         do: {1024, %Emerge.Config.Headless{target: self(), size: {1024, 1024}}, :raster},
@@ -105,15 +106,17 @@ defmodule SharedPresentation do
 
     try do
       {:ok, %{rendering_api: %{selected: ^api}}} = EmergeSkia.renderer_info(r)
-      doc = tree(n, true, kind)
+      doc = tree(n, true, kind, owners)
       at = System.monotonic_time(:microsecond)
       {state, _} = EmergeSkia.upload_tree(r, doc)
       until = System.monotonic_time(:millisecond) + 4000
 
       {x, r1, r2, r3, settled} =
-        if kind == :coupled,
-          do: {w - 4, 240..310, div(w, 2)..div(4 * w, 5), (w - 2)..w, w - 4},
-          else: {0, 40..65, 105..130, 40..62, 0}
+        cond do
+          kind == :coupled -> {w - 4, 240..310, div(w, 2)..div(4 * w, 5), (w - 2)..w, w - 4}
+          owners == 32 -> {0, 590..610, 700..760, 610..650, 124}
+          true -> {0, 40..65, 105..130, 40..62, 0}
+        end
 
       strip = {mode, w, x}
       first = wait(strip, r1, until)
@@ -122,13 +125,14 @@ defmodule SharedPresentation do
       release = wait(strip, r3, until)
       # Color the withdrawn leaf red in this output-only control so a queued
       # near-terminal frame cannot be mistaken for installation of the patch.
-      EmergeSkia.patch_tree(r, state, tree(n, false, kind))
+      EmergeSkia.patch_tree(r, state, tree(n, false, kind, owners))
       final = wait(strip, settled..settled, System.monotonic_time(:millisecond) + 4000, true)
 
       IO.inspect(%{
         workload: kind,
         output: mode,
         mounts: n,
+        owners: owners,
         width: w,
         ink_counts: [first, mid, release, final],
         submit_to_first_observation_us: first_us
@@ -141,10 +145,11 @@ end
 
 [api, n | type] = System.argv()
 
-kind =
+{kind, owners} =
   case type do
-    [] -> :coupled
-    ["upward"] -> :upward
+    [] -> {:coupled, 1}
+    ["upward"] -> {:upward, 1}
+    ["upward", "32"] -> {:upward, 32}
   end
 
-SharedPresentation.run(String.to_existing_atom(api), String.to_integer(n), kind)
+SharedPresentation.run(String.to_existing_atom(api), String.to_integer(n), kind, owners)

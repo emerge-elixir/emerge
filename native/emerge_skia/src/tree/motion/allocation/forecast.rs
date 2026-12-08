@@ -28,6 +28,49 @@ impl Track {
         scale::pixels(v, scale)
     }
 }
+// Both the old presentation and allocation must be sampled before changing a goal.
+struct LoopStep {
+    visible: [f32; 2],
+    debits: [f32; 2],
+    shown: f32,
+    reserved: f32,
+    anchor: f64,
+    phase: f64,
+    continuing: bool,
+}
+impl LoopStep {
+    fn new(t: &Track, old: Option<Allocation>, scale: f32) -> Self {
+        let s = t.property.spec().unwrap();
+        let phase = t.current.value().unwrap();
+        let (visible, debits, anchor) = old.map_or_else(
+            || {
+                let z = t.first_pixel(s, scale);
+                ([z; 2], [z; 2], 0.)
+            },
+            |p| (p.at_scale(scale), p.debits(scale), p.anchor),
+        );
+        Self {
+            visible,
+            debits,
+            anchor,
+            phase,
+            shown: s.pool_sample_since(phase, visible, anchor),
+            reserved: s.pool_sample_since(phase, debits, anchor),
+            continuing: old.is_some(),
+        }
+    }
+    fn aim(self, shown: f32, reserved: f32) -> ([f32; 2], [f32; 2], f64) {
+        if self.continuing && self.visible[1] == shown && self.debits[1] == reserved {
+            (self.visible, self.debits, self.anchor)
+        } else {
+            (
+                [self.shown, shown],
+                [self.reserved, reserved],
+                if self.continuing { self.phase } else { 0. },
+            )
+        }
+    }
+}
 impl Motion {
     pub(in crate::tree) fn reserved(&self, k: Key, visible: f32, scale: f32) -> f32 {
         let t = &self.tracks[&k];
@@ -43,132 +86,160 @@ impl Motion {
             a.anchor,
         )
     }
-    pub(in crate::tree) fn forecast_pair(
+    /// One finite trajectory and the independently clocked loops at its real
+    /// allocation. Siblings borrow the finite charge; a natural parent offers
+    /// its own prior extent. Compute all reservations before mutating any track.
+    pub(in crate::tree) fn forecast(
         &mut self,
-        keys: [Key; 2],
+        finite: Key,
+        loops: &[Key],
         basis: Basis,
         site: Site,
-        goal: impl Fn(Option<f32>) -> f32,
+        goal: impl Fn(Option<f32>, f32) -> f32,
     ) -> f32 {
-        let [Some(a), Some(b)] = self.tracks.get_disjoint_mut([&keys[0], &keys[1]]) else {
-            unreachable!("validated finite/loop pair")
-        };
+        let a = &self.tracks[&finite];
+        let b = &self.tracks[&loops[0]];
         let now = self.sampled_at.unwrap_or(a.start.max(b.start));
         let scale = f32::from_bits(basis.2);
-        let [x, y] = [&*a, &*b].map(|t| t.current.value().unwrap());
-        let [sa, sb] = [&*a, &*b].map(|t| t.property.spec().unwrap());
-        let cycle = sb.loop_cycle(b.elapsed(now)).unwrap();
-        let run = b.end.as_ref().unwrap();
-        let gap = match site {
-            Site::Siblings(g) => g,
-            Site::Natural => 0.,
+        let sa = a.property.spec().unwrap();
+        let x = a.current.value().unwrap();
+        let terminal = a.terminal;
+        let parent_end = a.end.clone().unwrap();
+        let released = parent_end.get().is_some();
+        let first = b.end.clone().unwrap();
+        let old_loop = |t: &Track| {
+            let s = t.property.spec().unwrap();
+            let cycle = s.loop_cycle(t.elapsed(now)).unwrap();
+            (
+                cycle,
+                t.allocation
+                    .filter(|_| t.forecast_cycle().is_none_or(|old| old == cycle)),
+            )
         };
+        let natural = matches!(site, Site::Natural);
         let stamp = Peers::Feedback {
-            cycle,
-            gap: gap.to_bits(),
+            cycle: old_loop(b).0,
+            gap: match site {
+                Site::Siblings(g) => g.to_bits(),
+                Site::Natural => 0,
+            },
         };
         let same = a.allocation.is_some_and(|p| {
             p.peers == stamp
-                && (!matches!(site, Site::Natural) || p.basis.0 == basis.0)
+                && (!natural || p.basis.0 == basis.0)
                 && p.basis.1 == basis.1
                 && p.basis.2 == basis.2
-        }) && a.peer_clock.as_ref().is_some_and(|p| Arc::ptr_eq(p, run));
-        let released = a.end.as_ref().is_some_and(|p| p.get().is_some());
-        let loop_stamp = Peers::LoopForecast {
-            cycle,
-            native: released,
-        };
-        let old_a = a.allocation.map(|p| (p.at_scale(scale), p.anchor));
-        let prior = old_a.map_or_else(
+        }) && a
+            .peer_clock
+            .as_ref()
+            .is_some_and(|c| Arc::ptr_eq(c, &first));
+        let prior = a.allocation.map_or_else(
             || a.first_pixel(sa, scale),
-            |(ends, u)| sa.pool_sample_since(x, ends, u),
+            |p| sa.pool_sample_since(x, p.at_scale(scale), p.anchor),
         );
-        let old_b = b
-            .allocation
-            .filter(|_| b.forecast_cycle().is_none_or(|old| old == cycle));
-        if same
-            && let Some(p) = old_b.filter(|p| {
-                !p.dirty
-                    && p.basis == basis
-                    && match site {
-                        Site::Siblings(_) => p.peers == loop_stamp,
-                        Site::Natural => matches!(p.peers, Peers::Upward { .. }),
-                    }
-            })
-        {
-            return if released && matches!(site, Site::Natural) {
-                sb.pool_sample_since(y, p.ends, p.anchor)
-            } else {
-                prior
-            };
+        let (reserved, shown, same, clean) = loops.iter().fold(
+            (0f64, 0f32, same, true),
+            |(sum, visible, same, clean), id| {
+                let t = &self.tracks[id];
+                let (cycle, old) = old_loop(t);
+                let step = LoopStep::new(t, old, scale);
+                (
+                    sum + f64::from(step.reserved),
+                    visible + step.shown,
+                    same && (loops.len() == 1
+                        || old.is_some()
+                            && t.peer_clock
+                                .as_ref()
+                                .is_some_and(|p| Arc::ptr_eq(p, &parent_end))),
+                    clean
+                        && old.is_some_and(|p| {
+                            !p.dirty
+                                && p.basis == basis
+                                && match site {
+                                    Site::Natural => matches!(p.peers, Peers::Upward { .. }),
+                                    Site::Siblings(_) => {
+                                        p.peers
+                                            == Peers::LoopForecast {
+                                                cycle,
+                                                native: released,
+                                            }
+                                    }
+                                }
+                        }),
+                )
+            },
+        );
+        if same && clean {
+            return if natural && released { shown } else { prior };
         }
         #[cfg(test)]
         shapes::FillShares::count_endpoint_group();
-        // A sibling projects a frozen charge (Some) or the ordinary joint split
-        // after release (None). A natural parent instead offers its old extent;
-        // at native release it no longer offers a definite space at all.
-        let nominal = match site {
-            Site::Natural if a.terminal => 0.,
-            Site::Siblings(_)
-                if released && same && old_b.is_some_and(|p| p.peers == loop_stamp) =>
-            {
-                old_b.unwrap().ends[1]
-            }
-            _ => goal((!released).then_some(prior)),
-        };
-        let target = match site {
-            Site::Natural => nominal * (1. - sa.eased(x) as f32),
-            Site::Siblings(_) => nominal,
-        };
-        let (old, anchor, charges) = old_b.map_or_else(
-            || {
-                let z = b.first_pixel(sb, scale);
-                ([z; 2], 0., [z; 2])
-            },
-            |p| (p.at_scale(scale), p.anchor, p.debits(scale)),
-        );
-        let frozen = sb.pool_sample_since(y, old, anchor);
-        let (ends, debits, u) = if old_b.is_some() && old[1] == target && charges[1] == nominal {
-            (old, charges, anchor)
-        } else {
-            (
-                [frozen, target],
-                [sb.pool_sample_since(y, charges, anchor), nominal],
-                if old_b.is_some() { y } else { 0. },
-            )
-        };
-        // A missed loop boundary does not get replayed. A finite owner first
-        // seeing it can borrow only the new source, except at native release.
-        let child = if a.terminal {
-            sb.pool_sample_since(y, ends, u)
-        } else {
-            frozen
-        };
-        let dest = match site {
-            Site::Natural => child,
-            Site::Siblings(_) => goal(Some(child)),
-        };
         let (from, v) = if same {
-            let (ends, v) = old_a.unwrap();
-            (ends[0], v)
+            let p = a.allocation.unwrap();
+            (p.ends[0], p.anchor)
         } else {
-            (prior, if old_a.is_some() { x } else { 0. })
+            (prior, if a.allocation.is_some() { x } else { 0. })
         };
+        let visible = loops
+            .iter()
+            .map(|id| {
+                let b = self.tracks.get_mut(id).unwrap();
+                let s = b.property.spec().unwrap();
+                let (cycle, old) = old_loop(b);
+                let step = LoopStep::new(b, old, scale);
+                let loop_stamp = Peers::LoopForecast {
+                    cycle,
+                    native: released,
+                };
+                let nominal = match site {
+                    Site::Natural if terminal => 0.,
+                    Site::Siblings(_)
+                        if released && same && old.is_some_and(|p| p.peers == loop_stamp) =>
+                    {
+                        old.unwrap().ends[1]
+                    }
+                    _ => goal(
+                        (!released).then_some(prior),
+                        (reserved - f64::from(step.reserved)) as f32,
+                    ),
+                };
+                let target = if natural {
+                    nominal * (1. - sa.eased(x) as f32)
+                } else {
+                    nominal
+                };
+                let y = step.phase;
+                let frozen = step.shown;
+                let (ends, debits, u) = step.aim(target, nominal);
+                b.cache_interval(
+                    basis,
+                    ends,
+                    u,
+                    0.,
+                    if natural {
+                        Peers::Upward { cycle, debits }
+                    } else {
+                        loop_stamp
+                    },
+                );
+                if natural {
+                    b.peer_clock = Some(parent_end.clone());
+                }
+                if terminal {
+                    s.pool_sample_since(y, ends, u)
+                } else {
+                    frozen
+                }
+            })
+            .sum();
+        let dest = if natural {
+            visible
+        } else {
+            goal(Some(visible), 0.)
+        };
+        let a = self.tracks.get_mut(&finite).unwrap();
         a.cache_interval(basis, [from, dest], v, 0., stamp);
-        a.peer_clock = Some(run.clone());
-        b.cache_interval(
-            basis,
-            ends,
-            u,
-            0.,
-            match site {
-                Site::Natural => Peers::Upward { cycle, debits },
-                Site::Siblings(_) => loop_stamp,
-            },
-        );
-        if matches!(site, Site::Natural) {
-            b.peer_clock = a.end.clone();
-        }
+        a.peer_clock = Some(first);
         sa.pool_sample_since(x, [from, dest], v)
     }
 }

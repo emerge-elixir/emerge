@@ -710,7 +710,7 @@ fn animation_extensions_nif() -> u64 {
     // Bit 54: finite root content endpoint above a looping fill and passive fill.
     // Bit 55: the finite/looping sibling pair can use an independently offered fill pool.
     // Bit 56: a unary natural main extent reads its fill loop at a real cross offer.
-    (1u64 << 57) - 1
+    (1u64 << 58) - 1
 }
 #[rustler::nif]
 fn enter_translations_nif() -> bool {

@@ -369,9 +369,7 @@ fn run(c: Counter) {
         assert_eq!(t.layers.frames[t.elements.ids[&2]].width, 1024.);
         assert_eq!(t.layers.frames[t.elements.ids[&4]].width, 4.);
         assert!(!t.motion_active());
-        if owners == 1 {
-            measure_natural_retarget(&c, &mut p, &mut t, nodes, when);
-        }
+        measure_natural_retarget(&c, &mut p, &mut t, nodes, owners, when);
     }
     times.sort_unstable();
     eprintln!(
@@ -399,45 +397,68 @@ fn measure_natural_retarget(
     p: &mut Publisher,
     t: &mut Tree,
     nodes: u64,
+    owners: u64,
     epoch: Instant,
 ) {
     let at = |ms| epoch + Duration::from_secs(1) + Duration::from_millis(ms);
+    let ids = (4..4 + owners).collect::<Vec<_>>();
+    let records = std::iter::once(record(2, 0, 1, &ids))
+        .chain(ids.iter().map(|&id| record(id, 1, 4, &[])))
+        .collect::<Vec<_>>();
     p.apply(
         &table(
             2,
             2,
             &[(1, natural_row()), (4, looping_leaf(40., 2000.))],
-            &[record(2, 0, 1, &[4]), record(4, 1, 4, &[])],
+            &records,
         ),
         1.,
     )
     .unwrap()
     .install_at(t, at(0));
-    let show = |t: &mut Tree, ts, expected: [f32; 2]| {
+    let changed = if owners == 1 { 4 } else { 5 };
+    let trace = if owners == 1 {
+        [
+            [600., 40., 40.],
+            [390., 180., 180.],
+            [348., 80., 80.],
+            [199., 109.6, 109.6],
+            [60.084995; 3],
+        ]
+    } else {
+        [
+            [600., 40., 40.],
+            [780., 30., 30.],
+            [816., 28.333334, 80.],
+            [781.93, 23.27381, 40.],
+            [755.2812, 23.339766, 31.748394],
+        ]
+    };
+    let show = |t: &mut Tree, ts, expected: [f32; 3]| {
         t.sample_motion(at(ts));
         t.refresh(1024., 1024., 1.).unwrap();
         let s = t.seal().unwrap();
         t.motion_endpoints().observe(at(ts));
-        for (id, w) in [2, 4].into_iter().zip(expected) {
+        for (id, w) in [2, 4, changed].into_iter().zip(expected) {
             assert!((t.layers.frames[t.elements.ids[&id]].width - w).abs() < 0.002);
         }
         s
     };
-    let pin = show(t, 0, [600., 40.]);
+    let pin = show(t, 0, trace[0]);
     let old = pin.rasterize().unwrap();
-    drop(show(t, 500, [390., 180.]));
-    let edit = set(4, 4, looping_leaf(80., 500.));
+    drop(show(t, 500, trace[1]));
+    let edit = set(changed, 4, looping_leaf(80., 500.));
     let begin = Instant::now();
     let (_, calls) = c.measure(|| {
         p.apply(&edit, 1.).unwrap().install_at(t, at(600));
-        drop(show(t, 600, [348., 80.]));
+        drop(show(t, 600, trace[2]));
     });
     let bytes = (c.requested)();
     let us = begin.elapsed().as_micros();
     let visits = t.layers.trace.len();
-    assert!(!t.layers.trace.iter().any(|(_, id, _)| *id >= 5));
-    drop(show(t, 850, [199., 109.6]));
-    drop(show(t, 1000, [60.084995; 2]));
+    assert!(!t.layers.trace.iter().any(|(_, id, _)| *id >= 4 + owners));
+    drop(show(t, 850, trace[3]));
+    drop(show(t, 1000, trace[4]));
     assert!(pin.rasterize().unwrap() == old);
     eprintln!(
         "separate natural/loop retarget nodes={nodes} patch_through_checked_seal_us={us} calls={calls:?} requested={bytes} pass_visits={visits}"

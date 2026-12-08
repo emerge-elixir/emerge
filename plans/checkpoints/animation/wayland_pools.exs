@@ -36,6 +36,7 @@ defmodule WaylandPools do
              "unary-loop",
              "distribution",
              "upward-loop",
+             "competing-loops",
              "viewport-row",
              "viewport-column"
            ] do
@@ -53,7 +54,7 @@ defmodule WaylandPools do
         mode in ["cross-row", "viewport-row", "viewport-column"] ->
           viewport(r, api, mode)
 
-        mode in ["distribution", "upward-loop"] ->
+        mode in ["distribution", "upward-loop", "competing-loops"] ->
           cell = fn color ->
             el(
               [width(fill()), height(px(10)), Background.color(color)],
@@ -62,36 +63,74 @@ defmodule WaylandPools do
           end
 
           tree =
-            if mode == "distribution" do
-              row(
-                [
-                  width(px(10)),
-                  height(px(10)),
-                  Background.color(:green),
-                  Animation.animate([[width(content())], [width(px(600))]], 1600, :linear)
-                ],
-                [cell.(:red), cell.(:blue)]
-              )
-            else
-              row(
-                [
-                  width(px(10)),
-                  height(px(10)),
-                  Background.color(:green),
-                  Animation.animate([[width(px(200))], [width(content())]], 1600, :linear)
-                ],
-                [
-                  el(
+            cond do
+              mode == "distribution" ->
+                row(
+                  [
+                    width(px(10)),
+                    height(px(10)),
+                    Background.color(:green),
+                    Animation.animate([[width(content())], [width(px(600))]], 1600, :linear)
+                  ],
+                  [cell.(:red), cell.(:blue)]
+                )
+
+              mode == "competing-loops" ->
+                children =
+                  for {ink, start, ms} <- [{:red, 40, 3200}, {:blue, 120, 1280}],
+                      do:
+                        el(
+                          [
+                            width(px(4)),
+                            height(px(10)),
+                            Background.color(ink),
+                            Animation.animate(
+                              [[width(px(start))], [width(fill())]],
+                              ms,
+                              :linear,
+                              :loop
+                            )
+                          ],
+                          none()
+                        )
+
+                column([width(px(600)), height(px(10))], [
+                  row(
                     [
+                      width(fill()),
                       height(px(10)),
-                      Background.color(:red),
-                      Animation.animate([[width(px(40))], [width(fill())]], 3200, :linear, :loop)
+                      Background.color(:green),
+                      Animation.animate([[width(px(600))], [width(content())]], 1600, :linear)
                     ],
-                    none()
-                  ),
-                  el([width(fill()), height(px(10)), Background.color(:blue)], none())
-                ]
-              )
+                    children
+                  )
+                ])
+
+              true ->
+                row(
+                  [
+                    width(px(10)),
+                    height(px(10)),
+                    Background.color(:green),
+                    Animation.animate([[width(px(200))], [width(content())]], 1600, :linear)
+                  ],
+                  [
+                    el(
+                      [
+                        height(px(10)),
+                        Background.color(:red),
+                        Animation.animate(
+                          [[width(px(40))], [width(fill())]],
+                          3200,
+                          :linear,
+                          :loop
+                        )
+                      ],
+                      none()
+                    ),
+                    el([width(fill()), height(px(10)), Background.color(:blue)], none())
+                  ]
+                )
             end
 
           EmergeSkia.upload_tree(r, tree)
@@ -106,17 +145,32 @@ defmodule WaylandPools do
              Enum.count(pixels, &(&1 in [0x8000, 0xFF00]))}
           end
 
-          if mode == "upward-loop" do
-            start = await(fn {a, b, _} -> a in 39..43 and b > 142 end, capture)
-            mid = await(fn {a, b, g} -> a >= 45 and b > 15 and g > 20 end, capture)
-            release = await(fn {a, b, g} -> a in 30..45 and b == 0 and g == 0 end, capture)
-            later = await(fn {a, b, g} -> a < 24 and b == 0 and g == 0 end, capture)
-            IO.inspect({api, start, mid, release, later}, label: mode)
-          else
-            initial = await(fn {a, b, g} -> a in 20..24 and b in 20..24 and g < 45 end, capture)
-            mid = await(fn {a, b, g} -> a in 80..105 and abs(a - b) < 2 and g > 120 end, capture)
-            last = await(&(&1 == {300, 300, 0}), capture)
-            IO.inspect({api, initial, mid, last}, label: mode)
+          cond do
+            mode == "competing-loops" ->
+              start =
+                await(fn {a, b, g} -> a in 39..55 and b in 119..151 and g > 360 end, capture)
+
+              mid = await(fn {a, b, g} -> a > 70 and b > 180 and g > 40 end, capture)
+              released = await(fn {a, b, g} -> a > 30 and b > 40 and g == 0 end, capture)
+              before_wrap = await(fn {_, b, g} -> b < 20 and g == 0 end, capture)
+              later = await(fn {_, b, g} -> b > 95 and g == 0 end, capture)
+              IO.inspect({api, start, mid, released, before_wrap, later}, label: mode)
+
+            mode == "upward-loop" ->
+              start = await(fn {a, b, _} -> a in 39..43 and b > 142 end, capture)
+              mid = await(fn {a, b, g} -> a >= 45 and b > 15 and g > 20 end, capture)
+              release = await(fn {a, b, g} -> a in 30..45 and b == 0 and g == 0 end, capture)
+              later = await(fn {a, b, g} -> a < 24 and b == 0 and g == 0 end, capture)
+              IO.inspect({api, start, mid, release, later}, label: mode)
+
+            true ->
+              initial = await(fn {a, b, g} -> a in 20..24 and b in 20..24 and g < 45 end, capture)
+
+              mid =
+                await(fn {a, b, g} -> a in 80..105 and abs(a - b) < 2 and g > 120 end, capture)
+
+              last = await(&(&1 == {300, 300, 0}), capture)
+              IO.inspect({api, initial, mid, last}, label: mode)
           end
 
         mode in ["natural-loop", "unary-loop"] ->

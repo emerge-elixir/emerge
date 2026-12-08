@@ -208,6 +208,18 @@ impl FillShares {
         let kids = e.children(k);
         if let Some(&child) = kids.iter().find(|&&c| e.attrs[c].loop_axis() == Some(axis)) {
             let n = kids.len();
+            let basis = (e.attrs.motion.sizing_revision, 0, scale.to_bits());
+            if e.slots[k].stats.loop_children(axis) {
+                let mut keys = [k; 32];
+                keys[..n].copy_from_slice(kids);
+                return e.attrs.motion.forecast(
+                    k,
+                    &keys[..n],
+                    basis,
+                    motion::allocation::Site::Natural,
+                    |offer, others| Self::remaining(offer.unwrap_or(0.), others, 0.),
+                );
+            }
             let slots = [kids[0], *kids.last().unwrap()];
             let unit = Slot {
                 shown: None,
@@ -217,11 +229,12 @@ impl FillShares {
                 scale,
                 raw: &[],
             };
-            return e.attrs.motion.forecast_pair(
-                [k, child],
-                (e.attrs.motion.sizing_revision, 0, scale.to_bits()),
+            return e.attrs.motion.forecast(
+                k,
+                &[child],
+                basis,
                 motion::allocation::Site::Natural,
-                |offer| {
+                |offer, _| {
                     Self::group(offer, 0., &slots[..n], |_| unit)
                         .and_then(|s| s.offer(unit))
                         .unwrap_or(0.)
@@ -272,7 +285,7 @@ impl FillShares {
                 scale,
                 raw: &[],
             };
-            let goal = |fixed: Option<f32>| {
+            let goal = |fixed: Option<f32>, _: f32| {
                 fixed.map_or_else(
                     || {
                         Self::group(Some(inner), gap, &keys, |_| unit)
@@ -283,8 +296,9 @@ impl FillShares {
                     |v| Self::remaining(inner, v, gap),
                 )
             };
-            e.attrs.motion.forecast_pair(
-                keys,
+            e.attrs.motion.forecast(
+                keys[0],
+                &keys[1..],
                 basis,
                 motion::allocation::Site::Siblings(gap),
                 goal,

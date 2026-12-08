@@ -161,6 +161,47 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
            end) =~ "Animation.animate"
   end
 
+  test "a thirty-third competing upward clock does not partially install the group" do
+    parent = Animation.animate([[width(px(600))], [width(content())]], 300, :linear)
+    loop = Animation.animate([[width(px(40))], [width(fill())]], 600, :linear, :loop)
+    leaf = el([width(px(4)), height(px(10)), loop, Event.on_click(:leaf)], none())
+
+    legal =
+      el(
+        [
+          width(px(10)),
+          height(px(10)),
+          Animation.animate([[Transform.alpha(1.0)], [Transform.alpha(0.5)]], 500, :linear)
+        ],
+        none()
+      )
+
+    doc =
+      column([width(px(600)), height(px(20))], [
+        row([width(fill()), height(px(10)), parent], List.duplicate(leaf, 33)),
+        legal
+      ])
+
+    strict = start(config(:reject))
+    permissive = start(config(:warn_and_skip))
+    assert_raise RuntimeError, ~r/content parent/, fn -> EmergeSkia.upload_tree(strict, doc) end
+
+    assert capture_log(fn ->
+             {_, projected} = EmergeSkia.upload_tree(permissive, doc)
+             [pool, sibling] = projected.children
+             assert pool.attrs.width == :fill
+             refute Map.has_key?(pool.attrs, :animate)
+             assert length(pool.children) == 33
+
+             assert Enum.all?(pool.children, fn c ->
+                      c.attrs.width == {:px, 4} and c.attrs.on_click == {self(), :leaf} and
+                        not Map.has_key?(c.attrs, :animate)
+                    end)
+
+             assert sibling.attrs.animate == legal.attrs.animate
+           end) =~ "Animation.animate"
+  end
+
   test "an oversized disjoint fill pool keeps the alpha, plain share, listener and a legal sibling change" do
     ink = Animation.animate([[Transform.alpha(1.0)], [Transform.alpha(0.5)]], 500, :linear)
 

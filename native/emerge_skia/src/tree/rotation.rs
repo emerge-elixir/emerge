@@ -160,6 +160,12 @@ impl Subtree {
             && self.children.cell & 16 == 0
             && matches!(self.children.roles(axis), 1 | 4)
     }
+    pub fn loop_children(&self, axis: usize) -> bool {
+        (2..=32).contains(&self.direct)
+            && self.mounts == 0
+            && self.children.cell & 16 == 0
+            && self.children.roles(axis) == 1
+    }
     pub fn with_layout(mut self, shape: Shape, a: &Attrs) -> Result<Self, String> {
         let fill_enter = self.fill_enter() || a.has_fill_enter();
         if fill_enter
@@ -212,13 +218,14 @@ impl Subtree {
                 0
             };
         let kids = self.children;
-        let upward = matches!(a.motion_effect,MotionEffect::NaturalParent(i) if a.shape_at[3]==1 && (kids.upward(i as usize) || self.unary_natural(i as usize) && kids.roles(i as usize)==1));
+        let upward = matches!(a.motion_effect,MotionEffect::NaturalParent(i) if a.shape_at[3]==1 && (kids.upward(i as usize) || self.loop_children(i as usize) || self.unary_natural(i as usize) && kids.roles(i as usize)==1));
         if let MotionEffect::NaturalParent(axis) = a.motion_effect
             && (self.mounts != 0
                 || !(a.shape_at[3] == 1
                     && !a.space_evenly
                     && a.sizing.spacing == [0.; 2]
-                    && self.unary_natural(usize::from(axis))
+                    && (self.unary_natural(usize::from(axis))
+                        || self.loop_children(usize::from(axis)))
                     || self.direct == 1
                         && a.shape_at[3] == 1
                         && kids.literal_pair(usize::from(axis))
@@ -230,7 +237,7 @@ impl Subtree {
                             || upward
                             || a.shape_at[3] == 1 && kids.roles(axis as usize) == 6)))
         {
-            return Err("content parent requires one ordinary looping pixel leaf or two independent fill cells".into());
+            return Err("content parent requires one ordinary looping pixel leaf, two independent fill cells or a qualified direct loop pool".into());
         }
         if kids.edge & Dependencies::OPACITY_SHARE != 0 && self.direct > RESET_POOL_LIMIT {
             return Err("disjoint fill change supports at most eight allocation peers".into());
@@ -321,7 +328,8 @@ impl Subtree {
         }
         let height_pool = kids.regular_height() && shape != Shape::Row;
         if height_pool
-            && (kids.changes_height() || kids.competing(1) && !(forecast_pair && kids.feedback(1)))
+            && (kids.changes_height()
+                || kids.competing(1) && !upward && !(forecast_pair && kids.feedback(1)))
         {
             return Err("regular fill height requires passive allocation peers".into());
         }
@@ -341,7 +349,8 @@ impl Subtree {
         // Each candidate is checked at its incoming site in batch + domains.
         let width_pool = kids.regular_width() && shape != Shape::Column;
         if width_pool
-            && (kids.changes_fill() || kids.competing(0) && !(forecast_pair && kids.feedback(0)))
+            && (kids.changes_fill()
+                || kids.competing(0) && !upward && !(forecast_pair && kids.feedback(0)))
         {
             return Err("regular fill width requires passive allocation peers".into());
         }

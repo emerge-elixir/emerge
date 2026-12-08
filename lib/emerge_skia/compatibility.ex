@@ -507,37 +507,44 @@ defmodule EmergeSkia.Compatibility do
     from_content? = first == %{axis => :content} and literal?.(last)
 
     natural_geometry?(a) and zero_insets?(a[:padding]) and zero_insets?(a[:border_width]) and
-      case kids do
-        [child] ->
-          to_content? and
-            ((host == :root and viewport_cell?(child) and natural_geometry?(child.attrs) and
-                case child.attrs[:animate] &&
-                       Emerge.Engine.AttrValidation.normalize_animation!(child.attrs.animate) do
-                  %{repeat: :loop, keyframes: [from, to]} -> literal?.(from) and literal?.(to)
-                  _ -> false
-                end) or
-               ((ext &&& 1 <<< 56) != 0 and unary_site?(host, incoming, axis, a) and
-                  not is_nil(child.attrs[axis]) and upward_role(child, axis) in [:loop, :pixel] and
-                  no_gaps?(a)))
+      ((to_content? and many_upward?(kids, axis, ext) and natural_site?(host, incoming, axis, a) and
+          no_gaps?(a)) or
+         case kids do
+           [child] ->
+             to_content? and
+               ((host == :root and viewport_cell?(child) and natural_geometry?(child.attrs) and
+                   case child.attrs[:animate] &&
+                          Emerge.Engine.AttrValidation.normalize_animation!(child.attrs.animate) do
+                     %{repeat: :loop, keyframes: [from, to]} -> literal?.(from) and literal?.(to)
+                     _ -> false
+                   end) or
+                  ((ext &&& 1 <<< 56) != 0 and natural_site?(host, incoming, axis, a) and
+                     not is_nil(child.attrs[axis]) and upward_role(child, axis) in [:loop, :pixel] and
+                     no_gaps?(a)))
 
-        [left, right] when host == :root and (ext &&& 1 <<< 53) != 0 ->
-          (to_content? or from_content?) and a[:space_evenly] != true and
-            zero_insets?(a[:spacing]) and zero_insets?(a[:spacing_xy]) and
-            (Enum.all?([left, right], &natural_fill_cell?(&1, axis)) or
-               (to_content? and (ext &&& 1 <<< 54) != 0 and
-                  upward_roles(left, right, axis) in [[:fill, :loop], [:fill, :pixel]]))
+           [left, right] when host == :root and (ext &&& 1 <<< 53) != 0 ->
+             (to_content? or from_content?) and a[:space_evenly] != true and
+               zero_insets?(a[:spacing]) and zero_insets?(a[:spacing_xy]) and
+               (Enum.all?([left, right], &natural_fill_cell?(&1, axis)) or
+                  (to_content? and (ext &&& 1 <<< 54) != 0 and
+                     upward_roles(left, right, axis) in [[:fill, :loop], [:fill, :pixel]]))
 
-        _ ->
-          false
-      end
+           _ ->
+             false
+         end)
   end
 
   defp natural_parent?(_, _, _, _), do: false
 
+  defp many_upward?(kids, axis, ext),
+    do:
+      (ext &&& 1 <<< 57) != 0 and Enum.count_until(kids, 33) in 2..32 and
+        Enum.all?(kids, fn c -> not is_nil(c.attrs[axis]) and upward_role(c, axis) == :loop end)
+
   defp no_gaps?(a),
     do: a[:space_evenly] != true and zero_insets?(a[:spacing]) and zero_insets?(a[:spacing_xy])
 
-  defp unary_site?(host, incoming, axis, a),
+  defp natural_site?(host, incoming, axis, a),
     do:
       host == :root or
         ((incoming &&& axis_bit(axis)) != 0 and
@@ -546,35 +553,31 @@ defmodule EmergeSkia.Compatibility do
 
   # Derive the offer after projection: withdrawing the parent can leave an
   # ordinary fixed pair. Its loop retains the rest of its current interval.
-  defp upward_site(%{type: kind, attrs: %{animate: spec}, children: [child]} = e, ext, site)
-       when (ext &&& 1 <<< 56) != 0 and kind in [:row, :column] do
-    axis = if kind == :row, do: :width, else: :height
-
-    if child.attrs[:animate] && upward_role(child, axis) == :loop &&
-         natural_parent?(e, Emerge.Engine.AttrValidation.normalize_animation!(spec), ext, site),
-       do: if(kind == :row, do: :keyframe_row, else: :keyframe_column)
-  end
-
-  defp upward_site(
-         %{type: kind, attrs: a, children: [left, right]} = e,
-         ext,
-         {host, _} = incoming
-       )
+  defp upward_site(%{type: kind, attrs: a, children: kids} = e, ext, incoming)
        when (ext &&& 1 <<< 54) != 0 and kind in [:row, :column] do
     axis = if kind == :row, do: :width, else: :height
     site = if kind == :row, do: :keyframe_row, else: :keyframe_column
 
-    if upward_roles(left, right, axis) == [:fill, :loop] and
-         ((host == :root and not is_nil(a[:animate]) and
-             natural_parent?(
-               e,
-               Emerge.Engine.AttrValidation.normalize_animation!(a.animate),
-               ext,
-               incoming
-             )) or
-            (natural_geometry?(a) and is_nil(a[:animate]) and offer_host?(e) and
-               match?({:px, v} when v <= @max_change_width, a[axis]))),
-       do: site
+    case a[:animate] do
+      nil ->
+        with [left, right] <- kids,
+             true <-
+               natural_geometry?(a) and offer_host?(e) and
+                 match?({:px, v} when v <= @max_change_width, a[axis]),
+             [:fill, :loop] <- upward_roles(left, right, axis),
+             do: site,
+             else: (_ -> nil)
+
+      spec ->
+        if natural_parent?(
+             e,
+             Emerge.Engine.AttrValidation.normalize_animation!(spec),
+             ext,
+             incoming
+           ) and
+             Enum.any?(kids, &(upward_role(&1, axis) == :loop)),
+           do: site
+    end
   end
 
   defp upward_site(_, _, _), do: nil

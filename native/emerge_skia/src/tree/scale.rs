@@ -131,10 +131,10 @@ impl Inputs {
         if let MotionEffect::NaturalParent(i) = a.motion_effect
             && self.height_site != HeightSite::Root
             && !(a.shape_at[3] == 1
-                && subtree.unary_natural(usize::from(i))
+                && (subtree.unary_natural(usize::from(i)) || subtree.loop_children(usize::from(i)))
                 && cross(usize::from(i)))
         {
-            return Err("content parent keyframes need a linear viewport root or an independently offered unary loop".into());
+            return Err("content parent keyframes need a linear viewport root or independently cross-offered ordinary loop leaves".into());
         }
         if viewport.is_some()
             && self.height_site != HeightSite::Root
