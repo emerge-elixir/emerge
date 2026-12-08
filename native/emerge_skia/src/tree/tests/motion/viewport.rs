@@ -518,3 +518,72 @@ fn a_viewport_resize_at_the_deadline_releases_to_the_new_ordinary_split() {
         }
     }
 }
+
+#[test]
+fn detached_content_parent_remeasures_row_zero_after_a_sparse_child_edit() {
+    use super::super::attribute_table::{record, table};
+    let rows = |a, b, ms| keyframes(&[block(&[a]), block(&[b])], ms, "linear", &[0]);
+    let parent = |last, ms| block(&[px(1, 60.), px(2, 8.), rows(vec![1, 1], last, ms)]);
+    let child = |first| {
+        block(&[
+            vec![1, 0],
+            px(2, 8.),
+            color([255, 0, 0]),
+            vec![40, 1],
+            rows(px(1, first), vec![1, 0], 2000.),
+        ])
+    };
+    let doc = table(
+        0,
+        1,
+        &[(1, parent(px(1, 50.), 1000.)), (4, child(8.))],
+        &[record(1, 0, 1, &[2]), record(2, 1, 4, &[])],
+    );
+    let mut t = Tree::default();
+    t.upload_scaled(&doc, 2.).unwrap();
+    assert!(Publisher::new(0).apply(&doc, 2.).is_err());
+    let frame = |t: &mut Tree, device_width| {
+        t.refresh(160., 16., 2.).unwrap();
+        let scene = t.seal().unwrap();
+        assert_eq!(t.layers.frames[t.elements.ids[&1]].width, device_width);
+        assert_eq!(
+            scene
+                .hits
+                .target_at(scene.viewport, device_width - 1., 2.)
+                .unwrap()
+                .1,
+            2
+        );
+        assert!(
+            scene
+                .hits
+                .target_at(scene.viewport, device_width + 1., 2.)
+                .is_none()
+        );
+        scene
+    };
+    let first = frame(&mut t, 16.);
+    let patch = |kind, id, fields, kids: &[u64]| {
+        table(id, id, &[(kind, fields)], &[record(id, 0, kind, kids)])
+    };
+    t.patch(&patch(4, 2, child(20.), &[])).unwrap();
+    assert_eq!(
+        &first.rasterize().unwrap()[15 * 4..17 * 4],
+        &[255, 0, 0, 255, 0, 0, 0, 0]
+    );
+    drop(first);
+    let current = frame(&mut t, 40.);
+    let pixels = current.rasterize().unwrap();
+    assert_eq!(&pixels[39 * 4..41 * 4], &[255, 0, 0, 255, 0, 0, 0, 0]);
+    let prior = t.encode();
+    for (last, ms) in [
+        (px(1, f64::NAN), 1000.),
+        (px(1, 65_537.), 1000.),
+        (px(2, 50.), 1000.),
+        (px(1, 50.), 0.),
+    ] {
+        assert!(t.patch(&patch(1, 1, parent(last, ms), &[2])).is_err());
+        assert_eq!(t.encode(), prior);
+    }
+    assert!(current.rasterize().unwrap() == pixels);
+}

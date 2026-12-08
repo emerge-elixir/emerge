@@ -349,13 +349,22 @@ pub(super) struct StillLengths {
     max: [f64; 2],
 }
 impl StillLengths {
-    pub fn read(data: &[u8]) -> Result<Self> {
+    pub fn read(data: &[u8], owner: Shape) -> Result<Self> {
         let mut r = Reader(data);
         let reach = rows(&mut r, Mode::StillLengths, data, false)?;
         let (ms, _, cycles) = timing(&mut r, false)?;
         check_duration(ms, cycles)?;
         let mut r = Reader(data);
-        r.count()?;
+        let count = r.count()?;
+        if matches!(owner, Shape::Row | Shape::Column) {
+            let axis = usize::from(owner == Shape::Column);
+            if count > 32
+                || !reach.only(&[1 + axis as u8])
+                || reach.max_px[axis] > ENTER_OFFSET_LIMIT
+            {
+                return Err("linear length keys require bounded main-axis rows".into());
+            }
+        }
         let mut k = Reader(r.block()?);
         let mut first = [None; 2];
         for _ in 0..k.count()? {

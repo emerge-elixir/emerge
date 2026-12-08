@@ -516,18 +516,16 @@ fn decode_funded(
                 let data = r.block()?;
                 match regular::Spec::decode(raw, data, !live) {
                     Ok(s) => regular = Some(s),
-                    Err(e)
-                        if live && shape == Shape::El
-                            || matches!(shape, Shape::Row | Shape::Column) =>
-                    {
+                    Err(e) if live && matches!(shape, Shape::El | Shape::Row | Shape::Column) => {
                         let (effect, mask, joint) =
                             regular::Spec::validate_pool(data, shape).map_err(|_| e)?;
                         a.motion_effect = effect;
                         a.shape_at[3] = mask;
                         a.shape_at[2] = joint;
                     }
-                    Err(e) if !live && shape == Shape::El => {
-                        still_regular = Some(regular::StillLengths::read(data).map_err(|_| e)?)
+                    Err(e) if !live && matches!(shape, Shape::El | Shape::Row | Shape::Column) => {
+                        still_regular =
+                            Some(regular::StillLengths::read(data, shape).map_err(|_| e)?);
                     }
                     Err(e) => return Err(e),
                 }
@@ -554,7 +552,8 @@ fn decode_funded(
                         if declared_change.is_some() && !still_fill {
                             return Err(e);
                         }
-                        still_enter = Some(regular::StillLengths::read(data).map_err(|_| e)?);
+                        still_enter =
+                            Some(regular::StillLengths::read(data, shape).map_err(|_| e)?);
                         continue;
                     }
                     Err(e) => return Err(e),
@@ -685,21 +684,13 @@ fn decode_funded(
             return Err("viewport length keys require a plain linear root".into());
         }
         largest_px[axis] = largest_px[axis].max(ENTER_OFFSET_LIMIT);
-        // Live layout interpolates the incoming root edge; detached layout uses only row zero.
-        let l = if live {
-            Length::Fill
-        } else {
-            regular::Spec::from_attrs(&a, raw).pool_lengths(raw, a.shape_at[3], 0.)[0]
-        };
-        a.declared_axes[axis] = if l == Length::Fill {
-            DeclaredAxis::Fill
-        } else {
-            DeclaredAxis::Pixel
-        };
+        // Live layout interpolates the incoming edge. StillLengths instead
+        // installs the ordinary first declaration before detached layout.
+        a.declared_axes[axis] = DeclaredAxis::Fill;
         if axis == 0 {
-            (a.sizing.width, a.line_floor) = (l, None);
+            (a.sizing.width, a.line_floor) = (Length::Fill, None);
         } else {
-            (a.sizing.height, a.height_floor) = (l, None);
+            (a.sizing.height, a.height_floor) = (Length::Fill, None);
         }
     }
     if shape == Shape::Slider {
@@ -1059,7 +1050,11 @@ fn decode_funded(
     }
     for (still, draw) in [(still_enter, false), (still_regular, true)] {
         if let Some(still) = still {
-            if layout_angle || states.any() {
+            if layout_angle
+                || states.any()
+                || matches!(shape, Shape::Row | Shape::Column)
+                    && (a.scroll.port() || a.layout_scale.is_some())
+            {
                 return Err("unsupported one-shot symbolic length composition".into());
             }
             still.prepare(&mut a, &mut largest_px, draw);
