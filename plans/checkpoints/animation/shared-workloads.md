@@ -30,3 +30,16 @@ Reference: `shared_animation ... independent` and `lengths/tests/continuation.rs
 `tests/motion/viewport.rs::independent_cross_axis_loops_do_not_restart_a_finite_child` checks the reference's finite 40/95/200 extents, continuing allocations through both 2s and 3s wraps, sparse withdrawal on only one mount, sorted and reversed order, pixels, local hits and a pinned scene at 0.5/1/2×. Both public headless modes test the finite child retaining its half while only one of the loops wraps. In Cage `wayland_pools.exs <api> independent` samples red/blue/green together: approximately (246,246,275) before wrap and (121,121,352) after it on raster/GL/Vulkan.
 
 `MOTION_CASE=independent` adds the reference's unrelated 300→fill/3s leaf beside the 600→fill/2s Row, not inside it. All four 256/5000 × 1/32 release runs: 1 cold group preparation, 120 through finite release, zero passive branch leaf visits and zero warm allocator traffic. At 5000/32: 34 touched, 171 max pass visits, p50/p95 sample→seal+ack 132/140µs. Terminal requested 752 bytes. Compare ordinary frames including the unrelated leaf; removing the remaining loops produces the static share and stops the clock. Coupled and upward feedback are different fixtures.
+
+### Coupled and upward reference fixtures
+
+Ran the actual `1807828:native/emerge_skia/benches/shared_animation.rs` in release mode (`cargo bench --features bench-diagnostics --bench shared_animation -- N OWNERS CASE`). For each case, 256 and 5000 mounts × 1 and 32 owners. The only capture additions read `tree.get(&NodeId(i)).unwrap().layout.frame.unwrap().width` at `frame == 60` and immediately after release. These captures are **after** all preceding `frame * 1_000_000 / 120` opportunities, not a jump from zero to .5s. Do not compare the wall times of an instrumented reference binary with uninstrumented retained timings.
+
+| Fixture | Owner count | At .5s: (Row, first owner, last node) | At 1s: (Row, first owner, last node) |
+| --- | ---: | --- | --- |
+| coupled | 1 | (1024, 356.7502, 350.49957) | (1024, 615.7522, 408.24783) |
+| coupled | 32 | (1024, 33.65625, 150) | (1024, 28.385416, 115.6667) |
+| upward | 1 | (358.74072, 117.48143, 4) | (97.98852, 97.98852, 4) |
+| upward | 32 | (780, 30, 4) | (642.24133, 20.070038, 4) |
+
+Widths agreed across the two passive-branch sizes. In `coupled` the last node moves out of the passive Column and becomes a 200→fill/2s loop after the finite Row owners. In `upward` the last node **stays passive**. The Row itself runs 600→content once above one or 32 40→fill/2s loops; there is no passive fill inside that Row. In all eight reference runs the foreign loop survived 1s, and removing the remaining policies at 1.000001s settled the tree with no active animation. These are publication and geometry controls, not renderer timings, display measurements or retained passes.
