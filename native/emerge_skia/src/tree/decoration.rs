@@ -91,7 +91,7 @@ impl Attrs {
         matches!(self.motion_effect, MotionEffect::ChangeGroup(m) if m & super::motion::fields::Field::Alpha.bit()!=0)
             || matches!(
                 self.motion_effect,
-                MotionEffect::Alpha | MotionEffect::PaintOnly(true)
+                MotionEffect::Alpha | MotionEffect::PaintOnly(true) | MotionEffect::OpacitySize(_)
             )
             || self.opacity.is_some()
             || self.states.group

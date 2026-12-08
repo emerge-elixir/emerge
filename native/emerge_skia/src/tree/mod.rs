@@ -352,6 +352,7 @@ enum MotionEffect {
     FillEnter,
     ChangeWidth,
     ChangeGroup(u8),
+    OpacitySize(u8), // regular opacity alongside an independently changing literal axis
     ChangeHeight,
     ShareWidth,
     ShareHeight,

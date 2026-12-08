@@ -29,6 +29,7 @@ defmodule WaylandPools do
              "withdraw",
              "reoffer",
              "slider-rail",
+             "opacity-size",
              "viewport-row",
              "viewport-column"
            ] do
@@ -45,6 +46,46 @@ defmodule WaylandPools do
       cond do
         mode in ["cross-row", "viewport-row", "viewport-column"] ->
           viewport(r, api, mode)
+
+        mode == "opacity-size" ->
+          tree = fn goal ->
+            el(
+              [width(px(600)), height(px(10)), Background.color(:black)],
+              row([width(fill()), height(fill())], [
+                el(
+                  [
+                    height(fill()),
+                    Background.color(:red),
+                    Animation.change([width(px(goal))], 900, :linear),
+                    Animation.animate(
+                      [[Transform.alpha(0.25)], [Transform.alpha(0.75)]],
+                      700,
+                      :linear,
+                      :loop
+                    )
+                  ],
+                  none()
+                ),
+                el([width(fill()), height(fill()), Background.color(:blue)], none())
+              ])
+            )
+          end
+
+          cap = fn ->
+            {"P6\n600 1\n255\n" <> rgb, 0} =
+              System.cmd("grim", ["-g", "0,5 600x1", "-t", "ppm", "-"])
+
+            <<r, 0, 0, _::binary>> = rgb
+            {r, for(<<0, 0, 255 <- rgb>>, do: 1) |> length()}
+          end
+
+          {s, _} = EmergeSkia.upload_tree(r, tree.(40))
+          await(fn {r, b} -> r in 64..191 and b == 560 end, cap)
+          EmergeSkia.patch_tree(r, s, tree.(300))
+          mid = await(fn {r, b} -> r in 64..191 and b in 330..500 end, cap)
+          {last, _} = a = await(fn {r, b} -> r in 64..191 and b == 300 end, cap)
+          b = await(fn {r, b} -> abs(r - last) > 12 and b == 300 end, cap)
+          IO.inspect({api, mid, a, b}, label: mode)
 
         mode == "slider-rail" ->
           tree = fn width ->

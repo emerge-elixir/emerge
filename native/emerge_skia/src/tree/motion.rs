@@ -10,6 +10,7 @@ use wire::regular::Spec;
 
 pub(super) mod allocation;
 pub(super) mod exit;
+mod opacity_size;
 pub(super) mod size;
 type Point = Arc<OnceLock<Instant>>;
 #[derive(Clone, Default)]
@@ -25,6 +26,7 @@ impl Endpoints {
 }
 pub(super) enum Property {
     Regular(Spec),
+    OpacitySize(Spec, Arc<size::Run>, bool), // regular clock + size receipt
     Enter(Spec, Arc<declaration::Block>, Option<Arc<size::Run>>),
     Exit(Spec, exit::Pose),
     ChangeSize(Arc<size::Run>),
@@ -113,7 +115,7 @@ impl Property {
     }
     fn spec(&self) -> Option<Spec> {
         match self {
-            Self::Regular(spec) => Some(*spec),
+            Self::Regular(spec) | Self::OpacitySize(spec, ..) => Some(*spec),
             Self::Exit(..) | Self::Enter(..) | Self::ChangeSize(_) | Self::ChangeGroup(_) => None,
             #[cfg(test)]
             _ => None,
@@ -130,6 +132,10 @@ impl Track {
                 .as_ref()
                 .is_some_and(|r| !Arc::ptr_eq(&r.block, &self.source))
         {
+            return;
+        }
+        if let Some((_, value, _)) = self.opacity_size() {
+            change.prior = changes::Prior::OpacitySize(self.pose.opacity, value);
             return;
         }
         if let Property::ChangeGroup(g) = &mut self.property {
@@ -251,7 +257,10 @@ impl Track {
                 let (v, done) = w.sample(at);
                 (v, done, 0)
             }
-            Property::Exit(spec, _) | Property::Enter(spec, ..) | Property::Regular(spec) => {
+            Property::Exit(spec, _)
+            | Property::Enter(spec, ..)
+            | Property::Regular(spec)
+            | Property::OpacitySize(spec, ..) => {
                 let (pos, done, cycle) = spec.position(elapsed);
                 (Sample::Value(pos), done, cycle)
             }
@@ -274,6 +283,7 @@ impl Track {
                     }
                     Property::Exit(..)
                     | Property::Regular(_)
+                    | Property::OpacitySize(..)
                     | Property::ChangeGroup(_)
                     | Property::ChangeSize(_)
                     | Property::Enter(..) => {
@@ -517,7 +527,10 @@ impl Motion {
             self.withdraw(k, change);
             return;
         }
-        if source.attrs.changes() && !mounted_enter {
+        if source.attrs.changes()
+            && !matches!(source.attrs.motion_effect, MotionEffect::OpacitySize(_))
+            && !mounted_enter
+        {
             if !self.tracks.contains_key(&k)
                 && let Some(Length::Px(from)) = *released_width
             {
@@ -528,15 +541,20 @@ impl Motion {
             }
             return;
         }
+        if self
+            .tracks
+            .get(&k)
+            .is_some_and(|t| Arc::ptr_eq(&t.source, source))
+        {
+            return;
+        }
+        let size = self.paired_dimension(k, source);
         let spec = if mounted_enter {
             Spec::from_enter(&source.attrs, &source.raw)
         } else {
             Spec::from_attrs(&source.attrs, &source.raw)
         };
         if let Some(t) = self.tracks.get_mut(&k) {
-            if Arc::ptr_eq(&t.source, source) {
-                return;
-            }
             t.remember(change);
             if t.property.spec().is_some_and(|old| {
                 if t.source.attrs.motion_effect.length_table()
@@ -550,7 +568,11 @@ impl Motion {
             }) {
                 t.pose.clone_from(&source.attrs);
                 t.current.apply(&mut t.pose, &source.raw, Some(spec));
-                t.property = Property::Regular(spec);
+                if size.is_some() && t.slot.is_none() {
+                    t.slot = Some(self.active.len());
+                    self.active.push(k);
+                }
+                t.property = Property::regular(spec, size, &mut t.pose);
                 t.source = source.clone();
                 return;
             }
@@ -575,7 +597,7 @@ impl Motion {
             {
                 spec.apply(&source.raw, 0., &mut pose);
             }
-            Property::Regular(spec)
+            Property::regular(spec, size, &mut pose)
         };
         self.insert(
             k,
@@ -621,7 +643,7 @@ impl Tree {
             } else {
                 false
             };
-            if retired
+            if retired && t.opacity_size().is_none_or(|(run, _, _)| run.finished())
                 || t.property.size().is_some_and(|w| w.finished())
                 || matches!(&t.property,Property::ChangeGroup(r) if r.finished())
             {
@@ -667,6 +689,13 @@ impl Tree {
                 continue;
             }
             let (v, done, cycle) = t.value(at);
+            if matches!(t.property, Property::OpacitySize(..)) {
+                if t.sample_opacity_size(at, v, done, &mut e.slots[k].change) {
+                    e.touch(k);
+                    changed = true;
+                }
+                continue;
+            }
             if t.fill_entrance() {
                 if t.sample_fill_entrance(v, done, &mut e.slots[k].change) {
                     let parent = e.layout_parent(k).expect("ordinary entrance");

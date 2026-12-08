@@ -350,10 +350,22 @@ impl Batch {
                 {
                     return Err("content height policy must be present from mount".into());
                 }
-                let width_share =
-                    |v| matches!(v, MotionEffect::ChangeWidth | MotionEffect::ShareWidth);
-                let height_share =
-                    |v| matches!(v, MotionEffect::ChangeHeight | MotionEffect::ShareHeight);
+                let width_share = |v| {
+                    matches!(
+                        v,
+                        MotionEffect::ChangeWidth
+                            | MotionEffect::ShareWidth
+                            | MotionEffect::OpacitySize(0)
+                    )
+                };
+                let height_share = |v| {
+                    matches!(
+                        v,
+                        MotionEffect::ChangeHeight
+                            | MotionEffect::ShareHeight
+                            | MotionEffect::OpacitySize(1)
+                    )
+                };
                 if before.changes_size()
                     && before.motion_effect != next.motion_effect
                     && !(width_share(before.motion_effect) && width_share(next.motion_effect))
@@ -367,6 +379,8 @@ impl Batch {
                         || e.slots[k].stats.fill_enter())
                         && next.allows_deferred_width())
                     && (before.animation.sampled()
+                        && !(matches!(next.motion_effect, MotionEffect::OpacitySize(_))
+                            && matches!(before.motion_effect, MotionEffect::PaintOnly(_)))
                         || if height {
                             before.sizing.height != next.sizing.height
                         } else {

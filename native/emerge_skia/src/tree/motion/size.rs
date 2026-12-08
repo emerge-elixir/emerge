@@ -102,6 +102,11 @@ impl Track {
     fn axis_run(&self, i: usize) -> Option<(&Arc<Run>, f64)> {
         match &self.property {
             Property::ChangeGroup(g) => g.get(fields::Field::ALL[i]),
+            Property::OpacitySize(..)
+                if self.source.attrs.motion_effect == MotionEffect::OpacitySize(i as u8) =>
+            {
+                self.opacity_size().map(|(r, v, _)| (r, v))
+            }
             Property::ChangeSize(r) if axis(&self.source.attrs) == i => {
                 Some((r, self.current.value().unwrap()))
             }
@@ -121,6 +126,11 @@ impl Track {
             Property::ChangeGroup(g) => g
                 .receipts()
                 .map(|(r, v, d)| Receipt(r, v, Boundary::Size(d)))
+                .collect(),
+            Property::OpacitySize(..) => self
+                .opacity_size()
+                .map(|(r, v, d)| Receipt(r.clone(), v, Boundary::Size(d)))
+                .into_iter()
                 .collect(),
             Property::ChangeSize(r) => std::iter::once(Receipt(
                 r.clone(),
@@ -199,13 +209,16 @@ impl Motion {
         };
         self.start_size(k, source, to, at);
     }
-    fn timing(source: &declaration::Block) -> [Option<wire::AxisTiming>; 7] {
-        let data = wire::Reader(&source.raw[source.attrs.animation.offset()..])
-            .block()
-            .unwrap();
+    pub(super) fn timing(source: &declaration::Block) -> [Option<wire::AxisTiming>; 7] {
+        let offset = if matches!(source.attrs.motion_effect, MotionEffect::OpacitySize(_)) {
+            source.attrs.shape_at[1] as usize
+        } else {
+            source.attrs.animation.offset()
+        };
+        let data = wire::Reader(&source.raw[offset..]).block().unwrap();
         wire::change_timing(data).unwrap()
     }
-    fn run(
+    pub(super) fn run(
         &self,
         k: Key,
         i: usize,

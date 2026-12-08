@@ -353,6 +353,7 @@ impl Attrs {
         matches!(
             self.motion_effect,
             MotionEffect::ChangeWidth
+                | MotionEffect::OpacitySize(_)
                 | MotionEffect::ChangeHeight
                 | MotionEffect::ShareWidth
                 | MotionEffect::ShareHeight
@@ -598,11 +599,11 @@ fn decode_funded(
     }
     // A one-shot has no change clock. Validate the authored dimension as
     // usual, but reserve the row cursor for the disjoint regular paint spec.
-    let still_disjoint = declared_change.is_some() && a.animation.sampled();
+    let disjoint = declared_change.is_some() && a.animation.sampled();
     if let Some((at, effect)) = declared_change {
-        if still_disjoint {
+        if disjoint {
             let axis = usize::from(effect == MotionEffect::ChangeHeight);
-            if live
+            if live && (!pixel_axes[axis] || a.layout_scale.is_some() || a.scroll.tracked())
                 || !matches!(
                     effect,
                     MotionEffect::ChangeWidth | MotionEffect::ChangeHeight
@@ -610,6 +611,7 @@ fn decode_funded(
                 || !(pixel_axes[axis] || literal_fill[axis])
                 || !regular.as_ref().is_some_and(|(_, r)| r.only(&[35]))
                 || entrance.is_some()
+                || fill_enter_at.is_some()
                 || still_enter.is_some()
                 || still_font_enter.is_some()
                 || a.animation.has_exit()
@@ -800,7 +802,7 @@ fn decode_funded(
             largest_px[axis] = CHANGE_WIDTH_LIMIT;
         }
     }
-    if still_disjoint {
+    if disjoint {
         a.motion_effect = MotionEffect::None;
     }
     // Only classify a size successor as handoff-capable when sampling it cannot
@@ -907,7 +909,11 @@ fn decode_funded(
             _ => shape == Shape::El,
         };
         let enter = a.motion_effect == MotionEffect::Enter || a.width_change_enter();
-        if !enter && (spec.supports_enter(&reach) || pixel_successor) && shape == Shape::El {
+        if !enter
+            && !disjoint
+            && (spec.supports_enter(&reach) || pixel_successor)
+            && shape == Shape::El
+        {
             a.animation.0 |= AnimationDecl::FOLLOW;
         }
         if !owner_ok
@@ -1047,6 +1053,11 @@ fn decode_funded(
                 a.layout_scale = Some(1.);
             }
         }
+    }
+    if live && disjoint {
+        let (at, change) = declared_change.unwrap();
+        a.shape_at[1] = at as u32;
+        a.motion_effect = MotionEffect::OpacitySize(u8::from(change == MotionEffect::ChangeHeight));
     }
     for (still, draw) in [(still_enter, false), (still_regular, true)] {
         if let Some(still) = still {

@@ -814,7 +814,8 @@ defmodule EmergeSkia.Compatibility do
 
           qualified? =
             kind == :el and (supported_axis? or supported_fields?) and
-              not Map.has_key?(attrs, :animate) and not Map.has_key?(attrs, :layout_rotate) and
+              (is_nil(attrs[:animate]) or disjoint_opacity?(attrs, fields, extensions)) and
+              not Map.has_key?(attrs, :layout_rotate) and
               attrs[:scrollbar_x] != true and attrs[:scrollbar_y] != true
 
           if qualified?,
@@ -899,6 +900,32 @@ defmodule EmergeSkia.Compatibility do
   end
 
   defp rail_width?(_, _, _, _), do: true
+
+  defp disjoint_opacity?(attrs, fields, ext)
+       when (ext &&& 1 <<< 50) != 0 and map_size(fields) == 1 do
+    [axis] = Map.keys(fields)
+
+    axis in [:width, :height] and match?({:px, v} when v <= @max_change_width, attrs[axis]) and
+      no_overrides?(attrs) and
+      Enum.all?(
+        [
+          :animate_enter,
+          :animate_exit,
+          :layout_scale,
+          :scroll_position_x,
+          :scroll_position_y,
+          :scroll_x,
+          :scroll_y
+        ],
+        &is_nil(attrs[&1])
+      ) and
+      match?(
+        %{keyframes: [row | _]} when map_size(row) == 1 and is_map_key(row, :alpha),
+        Emerge.Engine.AttrValidation.normalize_animation!(attrs.animate)
+      )
+  end
+
+  defp disjoint_opacity?(_, _, _), do: false
 
   defp exit_axes(%{keyframes: [first | _] = rows} = spec, attrs, ext) do
     axes = Enum.filter([:width, :height], &Map.has_key?(first, &1))

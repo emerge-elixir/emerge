@@ -2856,14 +2856,24 @@ fn presenting_several_warm_width_changes_through_seal_needs_no_heap() {
     use super::motion::sidebar::policy;
     use std::time::{Duration, Instant};
     heap_test(|c| {
-        for label in [false, true] {
+        for (label, opacity) in [(false, false), (true, false), (false, true)] {
             let attrs = |w| {
-                block(&[
+                let mut fields = vec![
                     if label { vec![1, 1] } else { px(1, w) },
                     px(2, 20.),
                     color([255, 0, 0]),
                     policy("width", 100., "linear"),
-                ])
+                ];
+                if opacity {
+                    fields.push(super::motion::scalar_spec(
+                        35,
+                        &[1., 0.],
+                        100.,
+                        "linear",
+                        &[1],
+                    ));
+                }
+                block(&fields)
             };
             let start = Instant::now();
             let doc = |w| {
@@ -2897,6 +2907,7 @@ fn presenting_several_warm_width_changes_through_seal_needs_no_heap() {
                 s
             };
             let pin = pulse(&mut t, 0);
+            t.motion_endpoints().observe(start);
             p.apply(&at(doc(80.), 1), 1.)
                 .unwrap()
                 .install_at(&mut t, start);

@@ -703,7 +703,8 @@ fn animation_extensions_nif() -> u64 {
     // Bit 47: a literal pixel loop beside one finite pixel-to-fill track.
     // Bit 48: finite and looping pixel-to-fill leaves in the same fixed pair.
     // Bit 49: a slider-imposed rail width takes precedence over regular pixel keys.
-    (1u64 << 50) - 1
+    // Bit 50: regular opacity and a change to one literal dimension.
+    (1u64 << 51) - 1
 }
 #[rustler::nif]
 fn enter_translations_nif() -> bool {

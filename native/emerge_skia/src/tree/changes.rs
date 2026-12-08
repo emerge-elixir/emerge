@@ -12,6 +12,7 @@ pub(super) enum Prior {
     Local(declaration::LocalKey),
     Sample(motion::Sample, std::sync::Arc<declaration::Block>),
     Fields(std::sync::Arc<motion::fields::Snapshot>),
+    OpacitySize(Option<u8>, f64),
 }
 impl Prior {
     pub fn local(&self) -> Option<declaration::LocalKey> {
@@ -407,13 +408,23 @@ impl Layers {
                     self.enqueue(p, k, e);
                 }
             }
-            if let Prior::Fields(values) = &change.prior {
+            if matches!(change.prior, Prior::Fields(_) | Prior::OpacitySize(..)) {
                 let base =
                     change.before.as_ref().map(|r| &r.block).unwrap_or_else(|| {
                         &e.attrs.version.as_ref().unwrap().get(k).unwrap().block
                     });
                 let mut old = base.styled(change.style_before).clone();
-                values.apply(&mut old);
+                match &change.prior {
+                    Prior::Fields(values) => values.apply(&mut old),
+                    Prior::OpacitySize(opacity, size) => {
+                        let MotionEffect::OpacitySize(i) = base.attrs.motion_effect else {
+                            unreachable!()
+                        };
+                        old.opacity = *opacity;
+                        motion::fields::Field::ALL[i as usize].write(*size, &mut old);
+                    }
+                    _ => unreachable!(),
+                }
                 self.invalidate_attrs(e, k, &old, &base.raw);
             }
             if let Prior::Sample(old, source) = &change.prior {
