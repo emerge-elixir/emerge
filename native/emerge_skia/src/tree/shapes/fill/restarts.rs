@@ -21,7 +21,7 @@ impl FillShares {
             .filter(|&c| e.attrs[c].motion_effect.keyframe_axis() == Some(axis))
             .map(|c| (c, e.attrs.motion.interval(c, scale)))
             .collect();
-        let goal = Self::joint_split(e, k, inner, axis, 1).unwrap();
+        let goal = Self::joint_split(e, k, inner, axis, Split::Goal).unwrap();
         let gap = scale::pixels(e.attrs[k].main_spacing(axis).charge(), scale);
         let slot = |c, when| {
             let length = match frozen.iter().find(|(key, _)| *key == c) {

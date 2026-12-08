@@ -25,6 +25,7 @@ defmodule WaylandPools do
              "literal-peer",
              "pixel-goals",
              "withdraw",
+             "reoffer",
              "viewport-row",
              "viewport-column"
            ] do
@@ -41,6 +42,32 @@ defmodule WaylandPools do
       cond do
         mode in ["cross-row", "viewport-row", "viewport-column"] ->
           viewport(r, api, mode)
+
+        mode == "reoffer" ->
+          scene = fn extent ->
+            kids =
+              for {ink, ms} <- [{:red, 1000}, {:blue, 2000}],
+                  do:
+                    el(
+                      [
+                        width(fill()),
+                        height(fill()),
+                        Background.color(ink),
+                        Animation.animate([[width(px(40))], [width(fill())]], ms, :linear)
+                      ],
+                      none()
+                    )
+
+            row([width(px(extent)), height(px(20))], kids)
+          end
+
+          {s, _} = EmergeSkia.upload_tree(r, scene.(600))
+          cap = fn -> strip_colors(800) end
+          m = await(fn {a, b} -> a == 300 and b in 170..185 end, cap)
+          EmergeSkia.patch_tree(r, s, scene.(800))
+          h = await(fn {a, b} -> a in 320..360 and b in 200..335 end, cap)
+          e = await(&(&1 == {400, 400}), cap)
+          IO.inspect({api, m, h, e}, label: mode)
 
         mode == "withdraw" ->
           scene = fn held ->
@@ -63,13 +90,7 @@ defmodule WaylandPools do
 
           {s, _} = EmergeSkia.upload_tree(r, scene.(true))
 
-          cap = fn ->
-            {"P6\n600 1\n255\n" <> rgb, 0} =
-              System.cmd("grim", ["-g", "0,5 600x1", "-t", "ppm", "-"])
-
-            values = for <<v::24 <- rgb>>, do: v
-            {Enum.count(values, &(&1 == 0xFF0000)), Enum.count(values, &(&1 == 0x0000FF))}
-          end
+          cap = fn -> strip_colors(600) end
 
           m = await(fn {a, b} -> a == 360 and b in 150..161 end, cap)
           EmergeSkia.patch_tree(r, s, scene.(false))
@@ -105,13 +126,7 @@ defmodule WaylandPools do
 
           EmergeSkia.upload_tree(r, tree)
 
-          cap = fn ->
-            {"P6\n600 1\n255\n" <> rgb, 0} =
-              System.cmd("grim", ["-g", "0,5 600x1", "-t", "ppm", "-"])
-
-            values = for <<v::24 <- rgb>>, do: v
-            {Enum.count(values, &(&1 == 0xFF0000)), Enum.count(values, &(&1 == 0x0000FF))}
-          end
+          cap = fn -> strip_colors(600) end
 
           m = await(fn {a, b} -> a in elem(mid, 0) and b in elem(mid, 1) end, cap)
           h = await(fn {a, b} -> a == elem(held, 0) and b in elem(held, 1) end, cap)
@@ -503,6 +518,15 @@ defmodule WaylandPools do
         true -> {:cont, nil}
       end
     end)
+  end
+
+  defp strip_colors(width) do
+    {ppm, 0} = System.cmd("grim", ["-g", "0,5 #{width}x1", "-t", "ppm", "-"])
+    prefix = "P6\n#{width} 1\n255\n"
+    n = byte_size(prefix)
+    <<^prefix::binary-size(^n), rgb::binary>> = ppm
+    values = for <<v::24 <- rgb>>, do: v
+    {Enum.count(values, &(&1 == 0xFF0000)), Enum.count(values, &(&1 == 0x0000FF))}
   end
 
   defp capture do

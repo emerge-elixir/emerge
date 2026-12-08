@@ -115,6 +115,12 @@ impl Motion {
             .filter(|a| !a.dirty)
             .map(|v| v.basis)
     }
+    pub(in crate::tree) fn once_pair(&self, k: Key) -> bool {
+        self.tracks
+            .get(&k)
+            .and_then(Track::pool_key)
+            .is_some_and(|(s, _)| s.once_pair())
+    }
     pub(in crate::tree) fn needs_source(&self, k: Key) -> bool {
         self.tracks[&k].allocation.is_none()
     }
@@ -235,8 +241,9 @@ impl Motion {
         k: Key,
         peer: Key,
         basis: Basis,
-        literal_start: f32,
+        initial: f32,
         end: f32,
+        paired: bool,
     ) {
         let t = &self.tracks[&k];
         let spec = t.property.spec().unwrap();
@@ -245,15 +252,6 @@ impl Motion {
         let now = self.sampled_at.unwrap_or(t.start);
         let elapsed = t.elapsed(now).as_secs_f64();
         let peer_track = &self.tracks[&peer];
-        let literal = matches!(
-            peer_track.source.attrs.motion_effect,
-            MotionEffect::LiteralPair(_)
-        );
-        let paired = literal
-            || [t, peer_track].into_iter().any(|t| {
-                t.source.attrs.motion_effect.keyframe_axis().is_some()
-                    && t.source.attrs.shape_at[2] == FILL_TO_PIXEL
-            });
         let pending = || {
             peer_track
                 .first
@@ -263,7 +261,7 @@ impl Motion {
         };
         let mut clock = None;
         let (from, anchor, hold_end) = match t.allocation {
-            None => (literal_start, 0., 0.),
+            None => (initial, 0., 0.),
             Some(old) => {
                 let ends = old.at_scale(f32::from_bits(basis.2));
                 if usize::from(old.segment) != spec.segment_index(pos) {

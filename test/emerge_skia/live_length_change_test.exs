@@ -159,6 +159,46 @@ defmodule EmergeSkia.LiveLengthChangeTest do
         matches.(20..26, 50..60)
       end
 
+      test "#{policy} a fixed #{axis} reoffer moves an early finisher until its peer's deadline" do
+        {wrap, dim, cross, _, stride} = orientation(unquote(axis))
+        view = if unquote(axis) == :width, do: {120, 10}, else: {10, 120}
+
+        scene = fn extent ->
+          kids =
+            for {ink, ms} <- [{:red, 550}, {:blue, 1100}],
+                do:
+                  el(
+                    [
+                      dim.(fill()),
+                      cross.(fill()),
+                      Background.color(ink),
+                      Animation.animate([[dim.(px(8))], [dim.(fill())]], ms, :linear)
+                    ],
+                    none()
+                  )
+
+          wrap.([dim.(px(extent)), cross.(fill())], kids)
+        end
+
+        {pid, _} =
+          Headless.mount(view, fn -> scene.(80) end, [], unsupported_features: unquote(policy))
+
+        check = fn rr, bb ->
+          Headless.pixels_matching(fn p ->
+            edge = fn ink ->
+              Enum.count(0..119, fn i -> binary_part(p, stride * i, 4) == ink end)
+            end
+
+            edge.(<<255, 0, 0, 255>>) in rr and edge.(<<0, 0, 255, 255>>) in bb
+          end)
+        end
+
+        check.(40..40, 24..27)
+        send(pid, {:scene, fn -> scene.(120) end})
+        check.(42..49, 27..46)
+        check.(60..60, 60..60)
+      end
+
       test "#{policy} withdrawing a held #{axis} gives space back to the passive fill" do
         {wrap, dim, cross, view, stride} = orientation(unquote(axis))
 

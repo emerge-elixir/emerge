@@ -154,6 +154,12 @@ pub(in crate::tree) enum FillShares {
     // sqrt(unit) at a boundary of a flat or exhausted interval.
     Boundary(f64),
 }
+#[derive(Clone, Copy, PartialEq)]
+enum Split {
+    Start,
+    Current,
+    Goal,
+}
 impl FillShares {
     #[cfg(test)]
     pub(in crate::tree) fn take_endpoint_groups() -> usize {
@@ -190,7 +196,7 @@ impl FillShares {
             let [Length::Px(from), to] = e.attrs.motion.pool_lengths(owner) else {
                 unreachable!("forward participant")
             };
-            let goal = Self::joint_split(e, k, inner, axis, 1)
+            let goal = Self::joint_split(e, k, inner, axis, Split::Goal)
                 .unwrap()
                 .offer(Slot::new(e, owner, to, 0.))
                 .unwrap();
@@ -200,23 +206,34 @@ impl FillShares {
                 basis,
                 scale::pixels(from, e.layout_scale(owner)),
                 goal,
+                true,
             );
             return;
         }
-        let returning = e.slots[k].stats.children.returning_pair(axis);
-        if returning || e.slots[k].stats.children.adjacent_pool(axis) {
+        let adjacent = e.slots[k].stats.children.adjacent_pool(axis);
+        // A reoffer from a stationary parent is not a fresh run. Do not
+        // apply this hold to every tick of a continuously moving parent.
+        let continuations = kids.len() == 2
+            && e.slots[k].stats.children.multiple(axis)
+            && !e.attrs[k].animation.sampled()
+            && matches!(
+                [e.attrs[k].sizing.width, e.attrs[k].sizing.height][axis],
+                Length::Px(_)
+            )
+            && kids.iter().all(|&c| e.attrs.motion.once_pair(c));
+        if continuations || adjacent {
             let [a, b] = *kids else {
                 unreachable!("validated finite pair")
             };
-            let goal = Self::joint_split(e, k, inner, axis, 1);
+            let goal = Self::joint_split(e, k, inner, axis, Split::Goal);
             // Freeze both current charges before installing either interval. New
             // owners split the residual; two new owners share the initial solve.
-            let source = (returning
+            let source = (continuations
                 && [a, b].into_iter().any(|c| {
                     e.attrs.motion.needs_source(c)
                         && e.attrs.motion.pool_lengths(c)[0].weight().is_some()
                 }))
-            .then(|| Self::joint_split(e, k, inner, axis, 0))
+            .then(|| Self::joint_split(e, k, inner, axis, Split::Current))
             .flatten();
             for (c, peer) in [(a, b), (b, a)] {
                 let [from, to] = e.attrs.motion.pool_lengths(c);
@@ -230,7 +247,7 @@ impl FillShares {
                 // On an adjacent segment the track supplies its preceding goal, not
                 // a fresh split at the other owner's current width.
                 let start =
-                    if returning && from.weight().is_some() && e.attrs.motion.needs_source(c) {
+                    if continuations && from.weight().is_some() && e.attrs.motion.needs_source(c) {
                         source
                             .expect("new fill source")
                             .offer(Slot::new(e, c, from, 0.))
@@ -238,7 +255,9 @@ impl FillShares {
                     } else {
                         px(from)
                     };
-                e.attrs.motion.continue_segment(c, peer, basis, start, end);
+                e.attrs
+                    .motion
+                    .continue_segment(c, peer, basis, start, end, continuations);
             }
             return;
         }
@@ -286,9 +305,10 @@ impl FillShares {
     // Each end substitutes the same key index for every participating sibling.
     // Literal starts need no split. Compute the source split lazily, once, if
     // any owner starts at fill; passive peers retain their ordinary lengths.
-    fn joint_split(e: &Elements, k: Key, inner: f32, axis: usize, key: usize) -> Option<Self> {
+    fn joint_split(e: &Elements, k: Key, inner: f32, axis: usize, split: Split) -> Option<Self> {
+        let key = usize::from(split == Split::Goal);
         let gap = scale::pixels(e.attrs[k].main_spacing(axis).charge(), e.layout_scale(k));
-        let freeze = key == 0 && e.slots[k].stats.children.returning_pair(axis);
+        let freeze = split == Split::Current;
         Self::group(Some(inner), gap, e.children(k), |c| {
             if freeze && let Some(v) = e.attrs.motion.allocation_charge(c, e.layout_scale(c)) {
                 return Slot::new(e, c, Length::Px(0.), v);
@@ -310,7 +330,7 @@ impl FillShares {
         })
     }
     fn joint_regular(e: &mut Elements, k: Key, inner: f32, axis: usize, basis: (u64, u32, u32)) {
-        let goal = Self::joint_split(e, k, inner, axis, 1).unwrap();
+        let goal = Self::joint_split(e, k, inner, axis, Split::Goal).unwrap();
         let mut source = None;
         for i in 0..e.children(k).len() {
             let c = e.children(k)[i];
@@ -322,7 +342,9 @@ impl FillShares {
                 scale::pixels(px, e.layout_scale(c))
             } else {
                 source
-                    .get_or_insert_with(|| Self::joint_split(e, k, inner, axis, 0).unwrap())
+                    .get_or_insert_with(|| {
+                        Self::joint_split(e, k, inner, axis, Split::Start).unwrap()
+                    })
                     .offer(Slot::new(e, c, from, 0.))
                     .unwrap()
             };

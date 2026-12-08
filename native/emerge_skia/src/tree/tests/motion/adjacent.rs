@@ -348,3 +348,146 @@ fn replacing_the_turn_does_not_restart_or_short_cut_an_admitted_sibling_hold() {
         assert_eq!(t.motion_active(), ms < 2000);
     }
 }
+
+fn two_keys(axis: u8, from: Bytes, to: Bytes, ms: f64, ink: [u8; 3]) -> Bytes {
+    block(&[
+        to.clone(),
+        px(3 - axis, 12.),
+        color(ink),
+        vec![40, 1],
+        keyframes(&[block(&[from]), block(&[to])], ms, "linear", &[0]),
+    ])
+}
+#[test]
+fn a_fixed_pair_reoffer_changes_goals_not_the_already_sampled_charges() {
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    for axis in [1, 2] {
+        let kind = if axis == 1 { 1 } else { 3 };
+        for (order, scale) in [([2, 3], 0.5), ([3, 2], 2.)] {
+            for weighted in [false, true] {
+                for late in [false, true] {
+                    let band = Band { axis, order, scale };
+                    let mut t = Tree::for_session(0);
+                    let mut p = Publisher::new(0);
+                    let weight = |v: f64| [vec![axis, 3], v.to_be_bytes().to_vec()].concat();
+                    let a0 = if weighted { weight(1.) } else { px(axis, 40.) };
+                    let a1 = if weighted { weight(3.) } else { vec![axis, 0] };
+                    let a = two_keys(axis, a0, a1, 1000., [255, 0, 0]);
+                    p.apply(
+                        &upload(&[
+                            node(1, kind, parent(axis, 600.), &order),
+                            node(2, 4, a, &[]),
+                            node(3, 4, owner(axis, false, 2000., "linear", &[0]), &[]),
+                        ]),
+                        scale,
+                    )
+                    .unwrap()
+                    .install_at(&mut t, start);
+                    let [from, goal, next, other] = if weighted {
+                        [560., 450., 600., 200.]
+                    } else {
+                        [40., 300., 400., 400.]
+                    };
+                    let g = if weighted { 150. } else { 300. };
+                    let edit = if late { 1250 } else { 500 };
+                    let phase = |ms: u64, end: u64| (ms as f32 / end as f32).min(1.);
+                    let old = |ms| {
+                        [
+                            from + (goal - from) * phase(ms, 1000),
+                            40. + (g - 40.) * phase(ms, 2000),
+                        ]
+                    };
+                    let pin = band.check(&mut t, start, old(0));
+                    let before = pin.rasterize().unwrap();
+                    t.motion_endpoints().observe(start);
+                    for ms in [250, 500, 750, 1000, 1250]
+                        .into_iter()
+                        .filter(|n| *n <= edit)
+                    {
+                        band.check(&mut t, at(ms), old(ms));
+                        t.motion_endpoints().observe(at(ms));
+                        t.motion_active();
+                    }
+                    p.apply(&set(1, kind, parent(axis, 800.)), scale)
+                        .unwrap()
+                        .install_at(&mut t, at(edit));
+                    let [a, b] = old(edit);
+                    let finish = if late { 2000 } else { 1000 };
+                    for ms in [edit, 750, 1000, 1500, 1750, 2000]
+                        .into_iter()
+                        .filter(|n| *n >= edit)
+                    {
+                        band.check(
+                            &mut t,
+                            at(ms),
+                            [
+                                a + (next - a) * phase(ms - edit, finish - edit),
+                                b + (other - b) * phase(ms - edit, 2000 - edit),
+                            ],
+                        );
+                        t.motion_endpoints().observe(at(ms));
+                    }
+                    assert!(!t.motion_active());
+                    assert!(pin.rasterize().unwrap() == before);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn replacing_a_joint_peer_anchors_a_new_hold_only_when_the_peer_is_displayed() {
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let axis = 1;
+    let order = [2, 3];
+    let band = Band {
+        axis,
+        order,
+        scale: 1.,
+    };
+    let mut t = Tree::for_session(0);
+    let mut p = Publisher::new(0);
+    let init = upload(&[
+        node(1, 1, parent(axis, 600.), &order),
+        node(
+            2,
+            4,
+            two_keys(axis, px(axis, 40.), vec![axis, 0], 1000., [255, 0, 0]),
+            &[],
+        ),
+        node(3, 4, owner(axis, false, 2000., "linear", &[0]), &[]),
+    ]);
+    p.apply(&init, 1.).unwrap().install_at(&mut t, start);
+    band.check(&mut t, start, [40., 40.]);
+    t.motion_endpoints().observe(start);
+    band.check(&mut t, at(1000), [300., 170.]);
+    t.motion_endpoints().observe(at(1000));
+    assert!(t.motion_active());
+    let pin = band.check(&mut t, at(1250), [300., 202.5]);
+    let saved = pin.rasterize().unwrap();
+    let next = two_keys(
+        axis,
+        vec![axis, 0],
+        [vec![axis, 3], 3f64.to_be_bytes().to_vec()].concat(),
+        500.,
+        [0, 0, 255],
+    );
+    p.apply(&set(3, 4, next), 1.)
+        .unwrap()
+        .install_at(&mut t, at(1250));
+    band.check(&mut t, at(1250), [300., 300.]);
+    band.check(&mut t, at(1500), [300., 300.]);
+    t.motion_endpoints().observe(at(1500));
+    for (ms, sizes) in [
+        (1625, [262.5, 337.5]),
+        (1750, [225., 375.]),
+        (2000, [150., 450.]),
+    ] {
+        band.check(&mut t, at(ms), sizes);
+        t.motion_endpoints().observe(at(ms));
+    }
+    assert!(!t.motion_active());
+    assert!(pin.rasterize().unwrap() == saved);
+}
