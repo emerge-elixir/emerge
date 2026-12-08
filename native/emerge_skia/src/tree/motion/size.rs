@@ -167,7 +167,7 @@ impl Motion {
                 k,
                 Track {
                     allocation: None,
-                    hold_clock: None,
+                    peer_clock: None,
                     cycle: 0,
                     source: source.clone(),
                     pose,
@@ -281,7 +281,7 @@ impl Motion {
             k,
             Track {
                 allocation: None,
-                hold_clock: None,
+                peer_clock: None,
                 cycle: 0,
                 source: source.clone(),
                 pose,

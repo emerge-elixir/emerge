@@ -342,7 +342,7 @@ enum MotionEffect {
     #[default]
     None,
     Alpha,
-    LiteralPair(u8), // scalar pixel track; can contribute its fixed goal to a finite peer
+    LiteralPair(u8), // two pixel keys: finite goal or current looping charge in a fixed pair
     PaintOnly(bool), // scalar paint transforms; bool prices the opacity group
     Material,
     FontMaterial,

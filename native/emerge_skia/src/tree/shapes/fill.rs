@@ -183,16 +183,37 @@ impl FillShares {
         else {
             return;
         };
+        let peer = if e.slots[k].stats.children.literal_pair(axis) {
+            let [a, b] = *kids else {
+                unreachable!("validated literal/forward pair")
+            };
+            Some(if a == owner { b } else { a })
+        } else {
+            None
+        };
+        if let Some(peer) = peer
+            && let Some(cycle) = e.attrs.motion.loop_cycle(peer)
+        {
+            let [Length::Px(from), Length::Fill] = e.attrs.motion.pool_lengths(owner) else {
+                unreachable!("validated forward peer")
+            };
+            // Exactly one fixed pixel charge, one gap and one plain fill.
+            let gap = scale::pixels(e.attrs[k].main_spacing(axis).charge(), scale);
+            let ends = [
+                scale::pixels(from, e.layout_scale(owner)),
+                Self::remaining(inner, natural(peer), gap),
+            ];
+            e.attrs
+                .motion
+                .follow_literal(owner, peer, basis, (cycle, gap.to_bits()), ends);
+            return;
+        }
         if e.attrs.motion.allocation(owner) == Some(basis) {
             return;
         }
         #[cfg(test)]
         ENDPOINT_GROUPS.set(ENDPOINT_GROUPS.get() + 1);
-        if e.slots[k].stats.children.literal_pair(axis) {
-            let [a, b] = *kids else {
-                unreachable!("validated literal/forward pair")
-            };
-            let peer = if a == owner { b } else { a };
+        if let Some(peer) = peer {
             let [Length::Px(from), to] = e.attrs.motion.pool_lengths(owner) else {
                 unreachable!("forward participant")
             };
@@ -387,6 +408,9 @@ impl FillShares {
             }
         }
     }
+    fn remaining(inner: f32, fixed: f32, gaps: f32) -> f32 {
+        (inner - fixed - gaps).max(0.)
+    }
     pub(super) fn group<'a>(
         available: Option<f32>,
         gap: f32,
@@ -415,7 +439,7 @@ impl FillShares {
             return None;
         }
         let gaps = gap * children.len().saturating_sub(1) as f32;
-        let room = (inner - fixed - gaps).max(0.);
+        let room = Self::remaining(inner, fixed, gaps);
         // Preserve ordinary f32 sum/divide/multiply rounding when no bound binds.
         let unit = room / total;
         let initial = if device_weights

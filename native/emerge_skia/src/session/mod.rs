@@ -700,7 +700,8 @@ fn animation_extensions_nif() -> u64 {
     // Bit 44: independent paint-only peers in ordinary length pools.
     // Bit 45: finite literal pixel goal beside one finite pixel-to-fill track.
     // Bit 46: fixed pairs with a fill source and one or two literal goals.
-    (1u64 << 47) - 1
+    // Bit 47: a literal pixel loop beside one finite pixel-to-fill track.
+    (1u64 << 48) - 1
 }
 #[rustler::nif]
 fn enter_translations_nif() -> bool {

@@ -8,6 +8,7 @@ enum Peers {
     Independent,
     JointOnce,
     Continuing,
+    LiteralLoop { cycle: u64, gap: u32 },
 }
 #[derive(Clone, Copy)]
 pub(super) struct Allocation {
@@ -54,8 +55,31 @@ impl Interval {
 }
 
 impl Track {
+    fn cache_interval(
+        &mut self,
+        basis: Basis,
+        ends: [f32; 2],
+        anchor: f64,
+        hold_end: f64,
+        peers: Peers,
+    ) {
+        self.peer_clock = None;
+        self.allocation = Some(Allocation {
+            basis,
+            dirty: false,
+            peers,
+            segment: self.pool_key().map_or(0, |(s, _)| {
+                s.segment_index(self.current.value().unwrap()) as u8
+            }),
+            hold_end,
+            ends,
+            cycle: self.cycle,
+            anchor,
+        });
+    }
+
     fn hold_elapsed(&self, a: Allocation, at: Instant) -> f64 {
-        self.hold_clock.as_ref().map_or_else(
+        self.peer_clock.as_ref().map_or_else(
             || self.elapsed(at).as_secs_f64(),
             |point| {
                 a.anchor
@@ -115,6 +139,57 @@ impl Motion {
             .filter(|a| !a.dirty)
             .map(|v| v.basis)
     }
+    pub(in crate::tree) fn loop_cycle(&self, k: Key) -> Option<u64> {
+        let t = &self.tracks[&k];
+        t.property
+            .spec()?
+            .loop_cycle(t.elapsed(self.sampled_at.unwrap_or(t.start)))
+    }
+    // Freeze the old trajectory once on the first observed opportunity in a
+    // different peer interval. Inside an interval only the destination moves.
+    pub(in crate::tree) fn follow_literal(
+        &mut self,
+        k: Key,
+        peer: Key,
+        basis: Basis,
+        interval: (u64, u32),
+        ends: [f32; 2],
+    ) {
+        let [Some(t), Some(p)] = self.tracks.get_disjoint_mut([&k, &peer]) else {
+            unreachable!("validated literal/forward pair")
+        };
+        let (cycle, gap) = interval;
+        let peers = Peers::LiteralLoop { cycle, gap };
+        // Identity, not a second deadline: a looping track never retires its end receipt.
+        let run = p.end.as_ref().expect("regular peer receipt");
+        let (from, anchor) = match &mut t.allocation {
+            Some(a)
+                if a.peers == peers
+                    && a.basis.1 == basis.1
+                    && a.basis.2 == basis.2
+                    && t.peer_clock.as_ref().is_some_and(|p| Arc::ptr_eq(p, run)) =>
+            {
+                a.basis = basis;
+                a.dirty = false;
+                a.ends[1] = ends[1];
+                return;
+            }
+            Some(a) => {
+                let pos = t.current.value().unwrap();
+                let old = a.at_scale(f32::from_bits(basis.2));
+                (
+                    t.property
+                        .spec()
+                        .unwrap()
+                        .pool_sample_since(pos, old, a.anchor),
+                    pos,
+                )
+            }
+            None => (ends[0], 0.),
+        };
+        t.cache_interval(basis, [from, ends[1]], anchor, 0., peers);
+        t.peer_clock = Some(run.clone());
+    }
     pub(in crate::tree) fn once_pair(&self, k: Key) -> bool {
         self.tracks
             .get(&k)
@@ -170,7 +245,8 @@ impl Motion {
             Property::Regular(s)
                 if !t.terminal
                     && t.allocation.is_some_and(|a| {
-                        a.peers == Peers::Continuing || !joint && a.peers == Peers::JointOnce
+                        matches!(a.peers, Peers::Continuing | Peers::LiteralLoop { .. })
+                            || !joint && a.peers == Peers::JointOnce
                     }) =>
             {
                 Some(*s)
@@ -201,7 +277,10 @@ impl Motion {
                 },
             )
         };
-        self.cache_interval(k, basis, ends, anchor, 0., peers);
+        self.tracks
+            .get_mut(&k)
+            .unwrap()
+            .cache_interval(basis, ends, anchor, 0., peers);
     }
     pub(in crate::tree) fn anchor_allocation(
         &mut self,
@@ -210,31 +289,13 @@ impl Motion {
         ends: [f32; 2],
         anchor: f64,
     ) {
-        self.cache_interval(k, basis, ends, anchor, 0., Peers::Independent);
-    }
-    fn cache_interval(
-        &mut self,
-        k: Key,
-        basis: Basis,
-        ends: [f32; 2],
-        anchor: f64,
-        hold_end: f64,
-        peers: Peers,
-    ) {
-        let t = self.tracks.get_mut(&k).unwrap();
-        t.hold_clock = None;
-        t.allocation = Some(Allocation {
+        self.tracks.get_mut(&k).unwrap().cache_interval(
             basis,
-            dirty: false,
-            peers,
-            segment: t.pool_key().map_or(0, |(s, _)| {
-                s.segment_index(t.current.value().unwrap()) as u8
-            }),
-            hold_end,
             ends,
-            cycle: t.cycle,
             anchor,
-        });
+            0.,
+            Peers::Independent,
+        );
     }
     pub(in crate::tree) fn continue_segment(
         &mut self,
@@ -267,7 +328,7 @@ impl Motion {
                 if usize::from(old.segment) != spec.segment_index(pos) {
                     (ends[1], 0., 0.)
                 } else if ends[1] == end {
-                    clock = match &t.hold_clock {
+                    clock = match &t.peer_clock {
                         Some(p) if p.get().is_none() => pending(),
                         p => p.clone(),
                     };
@@ -284,7 +345,7 @@ impl Motion {
                         // remaining deadline. Replacing the peer cannot restart that hold.
                         let p = &self.tracks[&peer];
                         if old.hold_end > previous {
-                            if t.hold_clock.as_ref().is_some_and(|p| p.get().is_none()) {
+                            if t.peer_clock.as_ref().is_some_and(|p| p.get().is_none()) {
                                 clock = pending();
                             }
                             elapsed + (old.hold_end - previous)
@@ -326,8 +387,8 @@ impl Motion {
                 self.active.push(k);
             }
         }
-        self.cache_interval(
-            k,
+        let t = self.tracks.get_mut(&k).unwrap();
+        t.cache_interval(
             basis,
             [from, end],
             anchor,
@@ -338,8 +399,7 @@ impl Motion {
                 Peers::Independent
             },
         );
-        let t = self.tracks.get_mut(&k).unwrap();
-        t.hold_clock = clock;
+        t.peer_clock = clock;
     }
     pub(in crate::tree) fn allocation_charge(&self, k: Key, scale: f32) -> Option<f32> {
         let t = self.tracks.get(&k)?;

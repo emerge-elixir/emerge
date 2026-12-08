@@ -602,12 +602,13 @@ defmodule EmergeSkia.Compatibility do
         end)
 
     pixels =
-      (ext &&& 1 <<< 45) != 0 and literal? and spec.repeat in [:once, 1] and length(rows) == 2 and
+      ((spec.repeat in [:once, 1] and (ext &&& 1 <<< 45) != 0) or
+         (spec.repeat == :loop and (ext &&& 1 <<< 47) != 0)) and literal? and length(rows) == 2 and
         allocation_leaf?(e) and
         Enum.all?(
           rows,
           &match?(
-            %{^axis => {:px, v}} = row when map_size(row) == 1 and v <= @max_change_width,
+            %{^axis => {:px, v}} = row when map_size(row) == 1 and v <= 65_536,
             &1
           )
         )

@@ -492,7 +492,7 @@ impl Spec {
         Ok((spec, reach))
     }
     pub(super) fn literal_pair(self, r: &Reach) -> Option<u8> {
-        (self.frames == 2 && self.cycles == Some(1))
+        (self.frames == 2 && (self.cycles == Some(1) || self.cycles.is_none()))
             .then(|| {
                 (0..2u8).find(|&axis| {
                     r.only(&[axis + 1]) && r.max_px[usize::from(axis)] <= ENTER_OFFSET_LIMIT
@@ -701,6 +701,11 @@ impl Spec {
             .clamp(0., 1.)
         };
         (a + (b - a) * u) as f32
+    }
+    pub fn loop_cycle(self, elapsed: Duration) -> Option<u64> {
+        self.cycles
+            .is_none()
+            .then(|| (elapsed.as_secs_f64() * 1000. / self.ms) as u64)
     }
     pub fn cycle_offset(self, cycle: u32) -> Duration {
         Duration::from_secs_f64(self.ms * f64::from(cycle) / 1000.)

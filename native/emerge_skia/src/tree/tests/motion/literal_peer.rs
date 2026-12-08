@@ -176,3 +176,5 @@ fn withdrawing_a_literal_peer_preserves_the_unfinished_fill_interval() {
         assert_eq!(widths(&mut t, ms), [w, 240.]);
     }
 }
+
+pub(in crate::tree::tests) mod foreign;

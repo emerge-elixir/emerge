@@ -2954,6 +2954,7 @@ fn pinned_finite_pairs_sample_in_flow_without_warm_heap_traffic() {
         for wire in [
             super::motion::adjacent::doc(1, [3, 2], 2000., "linear"),
             super::motion::literal_peer::heap_wire(),
+            super::motion::literal_peer::foreign::loop_wire(),
             super::motion::pixel_goal::heap_wire(),
         ] {
             let at = Instant::now();

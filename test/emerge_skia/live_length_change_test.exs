@@ -244,6 +244,20 @@ defmodule EmergeSkia.LiveLengthChangeTest do
         ])
       end
 
+      test "#{policy} releases #{axis} into the changing residual beside a pixel loop" do
+        finite_pair(
+          unquote(axis),
+          unquote(policy),
+          [{px(8), fill()}, {px(8), px(20)}],
+          [
+            {27..41, 9..13},
+            {61..64, 16..19},
+            {69..72, 8..11}
+          ],
+          :loop
+        )
+      end
+
       test "#{policy} swaps fill and pixel #{axis} allocation roles" do
         finite_pair(unquote(axis), unquote(policy), [{fill(3), px(8)}, {px(8), fill()}], [
           {32..50, 18..29},
@@ -679,7 +693,7 @@ defmodule EmergeSkia.LiveLengthChangeTest do
     end
   end
 
-  defp finite_pair(axis, policy, keys, checks) do
+  defp finite_pair(axis, policy, keys, checks, blue_repeat \\ :once) do
     {wrap, dim, cross, view, stride} = orientation(axis)
 
     tree = fn active ->
@@ -687,7 +701,14 @@ defmodule EmergeSkia.LiveLengthChangeTest do
         for {{first, last}, {ink, duration}} <- Enum.zip(keys, [{:red, 550}, {:blue, 1100}]) do
           run =
             if active,
-              do: [Animation.animate([[dim.(first)], [dim.(last)]], duration, :linear)],
+              do: [
+                Animation.animate(
+                  [[dim.(first)], [dim.(last)]],
+                  duration,
+                  :linear,
+                  if(ink == :blue, do: blue_repeat, else: :once)
+                )
+              ],
               else: []
 
           el(

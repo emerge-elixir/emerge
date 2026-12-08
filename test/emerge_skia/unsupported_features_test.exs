@@ -595,35 +595,42 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     end
   end
 
-  test "a third slot keeps the standalone literal track but not its unqualified fill peer" do
-    children =
-      for {goal, key} <- [{fill(), :fill}, {px(24), :literal}] do
-        el(
-          [
-            key(key),
-            width(goal),
-            height(fill()),
-            Animation.animate([[width(px(8))], [width(goal)]], 900, :linear),
-            Event.on_click(key)
-          ],
-          none()
-        )
-      end
+  for repeat <- [:once, :loop] do
+    test "a third slot keeps the standalone #{repeat} literal track but not its unqualified fill peer" do
+      children =
+        for {goal, key} <- [{fill(), :fill}, {px(24), :literal}] do
+          el(
+            [
+              key(key),
+              width(goal),
+              height(fill()),
+              Animation.animate(
+                [[width(px(8))], [width(goal)]],
+                900,
+                :linear,
+                if(key == :literal, do: unquote(repeat), else: :once)
+              ),
+              Event.on_click(key)
+            ],
+            none()
+          )
+        end
 
-    extra = el([key(:extra), width(px(4))], none())
+      extra = el([key(:extra), width(px(4))], none())
 
-    for kids <- [children ++ [extra], Enum.reverse([extra | children])] do
-      tree = row([width(px(60)), height(fill())], kids)
+      for kids <- [children ++ [extra], Enum.reverse([extra | children])] do
+        tree = row([width(px(60)), height(fill())], kids)
 
-      assert_raise RuntimeError, ~r/finite literal peer/, fn ->
-        EmergeSkia.upload_tree(start(config(:reject)), tree)
-      end
+        assert_raise RuntimeError, ~r/finite literal peer/, fn ->
+          EmergeSkia.upload_tree(start(config(:reject)), tree)
+        end
 
-      {_, projected} = EmergeSkia.upload_tree(start(config(:warn_and_skip)), tree)
+        {_, projected} = EmergeSkia.upload_tree(start(config(:warn_and_skip)), tree)
 
-      for {old, new} <- Enum.zip(kids, projected.children) do
-        want = if old.key == :fill, do: Map.delete(old.attrs, :animate), else: old.attrs
-        assert Map.delete(new.attrs, :__attrs_hash) == Map.delete(want, :__attrs_hash)
+        for {old, new} <- Enum.zip(kids, projected.children) do
+          want = if old.key == :fill, do: Map.delete(old.attrs, :animate), else: old.attrs
+          assert Map.delete(new.attrs, :__attrs_hash) == Map.delete(want, :__attrs_hash)
+        end
       end
     end
   end

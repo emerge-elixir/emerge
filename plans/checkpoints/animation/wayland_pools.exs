@@ -23,6 +23,7 @@ defmodule WaylandPools do
              "independent",
              "paint-peer",
              "literal-peer",
+             "literal-loop",
              "pixel-goals",
              "withdraw",
              "reoffer",
@@ -131,6 +132,36 @@ defmodule WaylandPools do
           m = await(fn {a, b} -> a in elem(mid, 0) and b in elem(mid, 1) end, cap)
           h = await(fn {a, b} -> a == elem(held, 0) and b in elem(held, 1) end, cap)
           e = await(&(&1 == terminal), cap)
+          IO.inspect({api, m, h, e}, label: mode)
+
+        mode == "literal-loop" ->
+          tree =
+            row(
+              [width(px(600)), height(px(20))],
+              for {to, ink, period, repeat} <- [
+                    {fill(), :red, 1000, :once},
+                    {px(140), :blue, 800, :loop}
+                  ] do
+                el(
+                  [
+                    width(to),
+                    height(fill()),
+                    Background.color(ink),
+                    Animation.animate([[width(px(40))], [width(to)]], period, :linear, repeat)
+                  ],
+                  none()
+                )
+              end
+            )
+
+          EmergeSkia.upload_tree(r, tree)
+          cap = fn -> strip_colors(600) end
+          m = await(fn {a, b} -> a in 170..285 and b in 71..107 end, cap)
+          # Require blue at the last pixel. At a fractional red/blue boundary
+          # one pixel belongs to neither exact-color count.
+          filled = fn -> strip_colors(600, :blue_edge) end
+          h = await(fn {a, b} -> (a + b) in 599..600 and b in 100..130 end, filled)
+          e = await(fn {a, b} -> (a + b) in 599..600 and b in 40..65 end, filled)
           IO.inspect({api, m, h, e}, label: mode)
 
         mode == "paint-peer" ->
@@ -520,13 +551,16 @@ defmodule WaylandPools do
     end)
   end
 
-  defp strip_colors(width) do
+  defp strip_colors(width, edge \\ :any) do
     {ppm, 0} = System.cmd("grim", ["-g", "0,5 #{width}x1", "-t", "ppm", "-"])
     prefix = "P6\n#{width} 1\n255\n"
     n = byte_size(prefix)
     <<^prefix::binary-size(^n), rgb::binary>> = ppm
     values = for <<v::24 <- rgb>>, do: v
-    {Enum.count(values, &(&1 == 0xFF0000)), Enum.count(values, &(&1 == 0x0000FF))}
+
+    if edge == :any or List.last(values) == 0x0000FF,
+      do: {Enum.count(values, &(&1 == 0xFF0000)), Enum.count(values, &(&1 == 0x0000FF))},
+      else: {0, 0}
   end
 
   defp capture do
