@@ -2,13 +2,13 @@
 
 Investigation at Emerge `a88509f` (`refactor/retained-layers`) with `emerge_demo` `8f999cd`. This is the **Layout / Text / Interaction / Animation** Showcase, not the [60k-node Notes/Departures workload](checkpoints/performance/bulk-reconciliation.md). No runtime change is included.
 
-**Recommendation:** give the snippet formatter a styled text leaf. In a disposable demo this cut warm Layout → Interaction from **89 to 62 ms click → verified frame**. If the declaration must stay identical, start with the two exact attribute-map fast paths in proposal 2. Don't change the global bulk threshold based on a producer microbenchmark alone.
+**Primary workload: [full Layout → Interaction click on Wayland/OpenGL](checkpoints/performance/showcase-wayland.md).** Stock: **883 ms first visit, 95 ms repeat**. On the first visit, native writer preparation dominates (395 ms building glyph metrics; 267 ms provisioning a workspace). For repeats, the best tested change was giving the snippet formatter a styled text leaf: **95 → 72 ms** on hardware OpenGL. If the declaration must stay identical, start with the two exact attribute-map fast paths in proposal 2, not a global bulk threshold change. See the Wayland checkpoint for the correlated Elixir/Rust profile, pixels and trial limits.
 
-## What the edit costs
+## Earlier producer and headless survey
 
 A Solve `:set_page` changes `Showcase.Pages.current`. `EmergeDemo.render/1` builds the shell, tab bar, and **only the active page**. In the demo's `lib/emerge_demo/showcase/view.ex`, `active_page/2` gives the scrollport `key(current)`. The viewport [projects the declaration, then produces a routed binary edit](../lib/emerge/runtime/viewport.ex) *before* starting the native writer task. This path does **not** build a public assigned tree or diff two serialized trees.
 
-Warm times in ms for those four producer stages, measured on complete, freshly rendered declarations; native submission excluded:
+The following survey visited **Text before Interaction**. Its warm and first-visit numbers are controls, not the direct first click from the initially mounted Layout. Warm times in ms for the four producer stages, measured on complete, freshly rendered declarations; native submission excluded:
 
 | From → to | Demo render | Compatibility projection | `Reconcile.update/6` | `Patch.encode/2` | Total¹ | IDs kept / new | Patch bytes |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -57,7 +57,7 @@ If richer attrs dominate a target application, try a bounded, per-edit cache of 
 
 On Layout → Interaction, of ~2.35M heap words attributed during reconcile, `Labels.bind/3` accounted for ~321k, `Labels.recount/3` ~279k and `rebuild/7` ~277k. These are **allocations within the traced set**, not elapsed times. The policy currently does incremental writes for `max(512, old_node_count div 8)` fresh issuances before the next issuance can activate bulk mode. On Layout → Text that is almost half the incoming page. Those intermediate maps are expensive even though `Bulk.finish/3` will count the settled snapshot.
 
-**Policy sensitivity trial:** change only `threshold_size/1` to `max(64, div(map_size(old.nodes), 64))`, retaining the surviving-prefix check and ordinary matching. Layout → Text scoped words **719k → 569k**, reconcile **8.0 → 6.5 ms** (−19% paired, all six pairs faster). On Layout → Interaction the *total* producer change was only −0.5% paired; on the subsequent equal Interaction rebuild it was +10%. In live clicks the early policy did **not** establish a win (Layout → Text paired +0.5%, range −26% to +81%). **Don't lower the constant globally.** Next test an early trigger only where a fresh unmatched ancestor and a sustained run of new IDs occur with few surviving claims; keep the incremental path for a surviving prefix. Use this solely to choose index construction, never to skip key claims, global moves or deferred scroll-target settlement.
+**Policy sensitivity trial:** change only `threshold_size/1` to `max(64, div(map_size(old.nodes), 64))`, retaining the surviving-prefix check and ordinary matching. Layout → Text scoped words **719k → 569k**, reconcile **8.0 → 6.5 ms** (−19% paired, all six pairs faster). On Layout → Interaction the *total* producer change was only −0.5% paired; on the subsequent equal Interaction rebuild it was +10%. In headless survey clicks the early policy did **not** establish a win (Layout → Text paired +0.5%, range −26% to +81%). **Don't lower the constant globally.** Next test an early trigger only where a fresh unmatched ancestor and a sustained run of new IDs occur with few surviving claims; keep the incremental path for a surviving prefix. Use this solely to choose index construction, never to skip key claims, global moves or deferred scroll-target settlement.
 
 **Next core experiment if the wire and tree shape must stay fixed:** build the bulk node/token lists as each `Fold` settles instead of reading every node again in `Bulk.collect/3` (4,403 visits, ~124k attributed words on Interaction entry). Count *stable returns too*. On late activation account once for already settled prefix subtrees; if coverage cannot be proven, fall back to today's full settled-root collect. Never count an unresolved forward reference or both an old and moved occurrence. Keep numeric token sorting and exact descriptors initially; compare peak temporary memory and complete `Index` values before adopting it. This targets a redundant pass, not the unavoidable new-node work.
 
@@ -77,7 +77,7 @@ For **Animation** in particular, `@svg_highlight` contains 541 predeclared keyfr
 
 ## Reproduction
 
-Use a disposable sibling pair: the demo's `mix.exs` resolves `:emerge` via **`../emerge`**, not by branch name. Point that path at this worktree (or at the candidate in a second pair); also supply the demo's path deps (`../goatmire2026/makeup_emerge`, formatter source at `36b549f`, and `../membrane_video_transcode`). Don't rebuild a running demo's dependencies. Here the demo sources were exported at `8f999cd`, only its Solve apps were started, and its local startup edits were not used. OTP 29 / Elixir 1.20.2, local release NIF reporting EMRG 11 (SHA-256 `6f4ce4bc2ffa1e75974112f29e46c77a1e341b08da53213e90a8c84d099ef090`), Linux Ryzen AI 9 HX 370, `taskset -c 4-7`, `+S 4:4`, exclusive performance lock for timing. No video pipeline, GPU, manual GC or preconstructed page trees.
+Use a disposable sibling pair: the demo's `mix.exs` resolves `:emerge` via **`../emerge`**, not by branch name. Point that path at this worktree (or at the candidate in a second pair); also supply the demo's path deps (`../goatmire2026/makeup_emerge`, formatter source at `36b549f`, and `../membrane_video_transcode`). Don't rebuild a running demo's dependencies. Here the demo sources were exported at `8f999cd`, only its Solve apps were started, and its local startup edits were not used. OTP 29 / Elixir 1.20.2, local release NIF reporting EMRG 11 (SHA-256 `6f4ce4bc2ffa1e75974112f29e46c77a1e341b08da53213e90a8c84d099ef090`), Linux Ryzen AI 9 HX 370, `taskset -c 4-7`, `+S 4:4`, exclusive performance lock for timing. No video pipeline, manual GC or preconstructed page trees. The survey used CPU raster; the [focused Wayland run](checkpoints/performance/showcase-wayland.md#reproduction) requires hardware OpenGL.
 
 ```sh
 cd emerge_demo
@@ -86,11 +86,13 @@ mix deps.get && mix deps.compile emerge --force && mix compile
 probe=../emerge/bench/showcase_tabs.exs
 run() { ../emerge/scripts/performance-lock.sh exclusive taskset -c 4-7 \
   mix run --no-compile --no-start "$probe"; }
-run                                          # stock producer stages, one VM
-TAB_ROUNDS=1 TAB_SHAPE=1 TAB_PROFILE=1 run    # allocation and shape, NOT timing data
-TAB_FRAMES=1 run                             # real click → verified active-tab raster
-TAB_FRAMES=1 TAB_PROFILE=1 run               # same, also time four calls in the viewport
-TAB_ROUNDS=1 TAB_FRAMES=1 TAB_DIGEST=1 run    # hash whole verified frames, outside the clock
+run                                           # real Layout → Interaction click → verified active raster
+TAB_PROFILE=1 run                             # same, time the four calls on the viewport PID
+TAB_ROUNDS=1 TAB_DIGEST=1 run                 # hash mount, entry, reset frames outside the clock
+TAB_FRAMES=0 run                              # isolated producer stages on fresh declarations
+TAB_FRAMES=0 TAB_ROUNDS=1 TAB_SHAPE=1 TAB_PROFILE=1 run  # allocation + shape, NOT timing data
+TAB_WORKLOAD=survey run                       # reproduce the older multi-tab raster workload
+TAB_WORKLOAD=survey TAB_FRAMES=0 run          # older multi-tab producer workload
 ```
 
 For proposal 1, use a second disposable demo at the same revision: `patch -p1 < ../emerge/bench/support/showcase-inline-spans.diff && MIX_ENV=test mix compile --force`. Use the same Emerge dependency for both. Compare the `pixels` lines separately from the six alternating uninstrumented timing pairs.

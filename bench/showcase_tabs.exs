@@ -1,34 +1,75 @@
 # Run in the compiled sibling emerge_demo, not in Emerge. See plans/showcase-tab-diff.md.
-# The default clocks do not submit patches; TAB_FRAMES=1 uses a separate real viewport.
+# Default: time real Layout → Interaction clicks. The verified return to Layout is only a reset.
+# TAB_BACKEND=wayland measures hardware OpenGL on a private seat; default is headless raster.
+# TAB_FRAMES=0 isolates producer stages; TAB_WORKLOAD=survey restores the older headless control.
 Mix.ensure_application!(:tools)
+Code.require_file("support/showcase_wayland.exs", __DIR__)
 
 defmodule ShowcaseTabs do
   alias Emerge.Engine.{EventRegistry, Patch, Reconcile}
   alias Emerge.Engine.Reconcile.Index
   alias EmergeDemo.{AppSelector, Showcase, Todo}
 
-  @cycle [:text, :layout, :interaction, :interaction, :layout, :animation, :layout]
-
   def run do
     for app <- [Todo.App, Showcase.App, AppSelector.App], do: {:ok, _} = app.start_link([])
     select(AppSelector.App, :screens, :set_screen, :showcase)
     {:ok, state, config} = EmergeDemo.mount([])
 
-    config = %{
-      config
-      | renderer: %{config.renderer | api: :raster, unsupported_features: :warn_and_skip},
-        output: %Emerge.Config.Headless{target: self(), size: {800, 600}}
-    }
-
     rounds = System.get_env("TAB_ROUNDS", "5") |> String.to_integer()
     true = rounds > 0
 
-    if System.get_env("TAB_FRAMES") == "1",
-      do: frames(state, config, rounds),
-      else: stages(state, config, rounds)
+    mode = if System.get_env("TAB_FRAMES", "1") == "1", do: :frames, else: :stages
+    switches = switches(mode, rounds, System.get_env("TAB_WORKLOAD", "interaction"))
+
+    case {System.get_env("TAB_BACKEND", "headless"), mode} do
+      {"wayland", :frames} ->
+        ShowcaseWayland.run(state, config, switches)
+
+      {"headless", _} ->
+        config = %{
+          config
+          | renderer: %{config.renderer | api: :raster, unsupported_features: :warn_and_skip},
+            output: %Emerge.Config.Headless{target: self(), size: {800, 600}}
+        }
+
+        if mode == :frames,
+          do: frames(state, config, switches),
+          else: stages(state, config, switches)
+
+      _ ->
+        raise ArgumentError, "use TAB_BACKEND=wayland for live clicks, headless for frames/stages"
+    end
   end
 
-  defp stages(state, config, rounds) do
+  defp switches(mode, rounds, workload) do
+    pages =
+      case {workload, mode} do
+        {"interaction", _} ->
+          [:interaction, :layout]
+
+        {"survey", :frames} ->
+          [:text, :layout, :interaction, :layout]
+
+        {"survey", :stages} ->
+          [:text, :layout, :interaction, :interaction, :layout, :animation, :layout]
+
+        _ ->
+          raise ArgumentError, "TAB_WORKLOAD must be interaction or survey"
+      end
+
+    # Every cycle starts and ends on Layout. Install and verify nil-marked
+    # resets normally, but don't include them in the samples.
+    edges = Enum.zip([:layout | pages], pages)
+
+    for round <- 1..rounds, {from, page} <- edges do
+      {from, page, if(workload == "survey" or page == :interaction, do: round)}
+    end
+  end
+
+  defp time(nil, fun), do: {nil, fun.()}
+  defp time(_sample, fun), do: :timer.tc(fun)
+
+  defp stages(state, config, switches) do
     {:ok, renderer} = EmergeSkia.start(config)
 
     try do
@@ -39,13 +80,11 @@ defmodule ShowcaseTabs do
         "producer source=#{Reconcile.__info__(:compile)[:source]} OTP=#{System.otp_release()} Elixir=#{System.version()}"
       )
 
-      start = step(:empty, :layout, nil, state, renderer, 0)
+      start = step(:empty, :layout, nil, state, renderer, nil)
 
-      Enum.reduce(1..rounds, {:layout, start}, fn round, previous ->
-        Enum.reduce(@cycle, previous, fn page, {from, root} ->
-          if from != page, do: select(Showcase.App, :pages, :set_page, page)
-          {page, step(from, page, root, state, renderer, round)}
-        end)
+      Enum.reduce(switches, start, fn {from, page, sample}, root ->
+        if from != page, do: select(Showcase.App, :pages, :set_page, page)
+        step(from, page, root, state, renderer, sample)
       end)
     after
       EmergeSkia.stop(renderer)
@@ -69,8 +108,8 @@ defmodule ShowcaseTabs do
   defp step(from, page, old, state, renderer, round) do
     idx = if old, do: old.index, else: %Index{}
     routes = %EventRegistry.Changes{registry: idx.routes}
-    {build, tree} = :timer.tc(fn -> EmergeDemo.render(state) end)
-    {project, projected} = :timer.tc(fn -> EmergeSkia.Compatibility.project(renderer, tree) end)
+    {build, tree} = time(round, fn -> EmergeDemo.render(state) end)
+    {project, projected} = time(round, fn -> EmergeSkia.Compatibility.project(renderer, tree) end)
 
     update = fn -> Reconcile.update(old, projected, idx.next_id, routes, :binary, idx) end
 
@@ -78,10 +117,10 @@ defmodule ShowcaseTabs do
       if System.get_env("TAB_PROFILE") == "1" and round == 1 do
         profile(from, page, update)
       else
-        :timer.tc(update)
+        time(round, update)
       end
 
-    {encode, wire} = :timer.tc(fn -> Patch.encode(ops, idx.media) end)
+    {encode, wire} = time(round, fn -> Patch.encode(ops, idx.media) end)
     true = Map.has_key?(root.index.keys, page)
 
     if from == page do
@@ -91,11 +130,14 @@ defmodule ShowcaseTabs do
       <<"EMRG", 11, _::binary>> = wire
     end
 
-    IO.puts(
-      "tab round=#{round} from=#{from} to=#{page} build_us=#{build} project_us=#{project} reconcile_us=#{reconcile} encode_us=#{encode} nodes=#{map_size(root.index.nodes)} bytes=#{byte_size(wire)} route_edits=#{map_size(changes.edits)}"
-    )
+    if round do
+      IO.puts(
+        "tab round=#{round} from=#{from} to=#{page} build_us=#{build} project_us=#{project} reconcile_us=#{reconcile} encode_us=#{encode} nodes=#{map_size(root.index.nodes)} bytes=#{byte_size(wire)} route_edits=#{map_size(changes.edits)}"
+      )
 
-    if System.get_env("TAB_SHAPE") == "1", do: shape(from, page, idx, root.index, wire)
+      if System.get_env("TAB_SHAPE") == "1", do: shape(from, page, idx, root.index, wire)
+    end
+
     root
   end
 
@@ -141,57 +183,60 @@ defmodule ShowcaseTabs do
     )
   end
 
-  defp frames(state, config, rounds) do
+  defp frames(state, config, switches) do
     {:ok, viewport} = EmergeDemo.start_link(config: config)
 
     try do
       renderer = Emerge.renderer(viewport)
-      tabs = tab_buttons(renderer, state)
+      tabs = tab_buttons(renderer, state, {800, 600})
       digest(:layout, await_active(tabs.layout))
 
-      for round <- 1..rounds, reduce: :layout do
-        previous ->
-          Enum.reduce([:text, :layout, :interaction, :layout], previous, fn page, from ->
-            {{x, y}, _} = button = Map.fetch!(tabs, page)
+      Enum.each(switches, fn {from, page, round} ->
+        {{x, y}, _} = button = Map.fetch!(tabs, page)
 
-            click = fn ->
-              :timer.tc(fn ->
-                for edge <- [:press, :release] do
-                  :ok =
-                    EmergeSkia.send_input(renderer, {:pointer_button, {:left, edge, [], {x, y}}})
-                end
-
-                await_active(button)
-              end)
+        click = fn ->
+          time(round, fn ->
+            for edge <- [:press, :release] do
+              :ok = EmergeSkia.send_input(renderer, {:pointer_button, {:left, edge, [], {x, y}}})
             end
 
-            {{us, pixels}, extra} =
-              if System.get_env("TAB_PROFILE") == "1" do
-                calls = [
-                  {EmergeDemo, :render, 1},
-                  {EmergeSkia.Compatibility, :project, 2},
-                  {Reconcile, :update, 6},
-                  {Patch, :encode, 2}
-                ]
-
-                {result, total, lines} = trace(:call_time, calls, viewport, click)
-                true = length(lines) == 4 and Enum.all?(lines, &(elem(&1, 2) == 1))
-                {result, " producer_us=#{total}"}
-              else
-                {click.(), ""}
-              end
-
-            digest(page, pixels)
-            IO.puts("frame round=#{round} from=#{from} to=#{page} click_us=#{us}#{extra}")
-            page
+            await_active(button)
           end)
-      end
+        end
+
+        {{us, pixels}, extra} =
+          if round && System.get_env("TAB_PROFILE") == "1",
+            do: profile_click(viewport, click),
+            else: {click.(), ""}
+
+        digest(page, pixels)
+
+        if round,
+          do: IO.puts("frame round=#{round} from=#{from} to=#{page} click_us=#{us}#{extra}")
+      end)
     after
       GenServer.stop(viewport)
     end
   end
 
-  defp digest(page, pixels) do
+  def profile_click(viewport, click) do
+    calls = [
+      {EmergeDemo, :render, 1},
+      {EmergeSkia.Compatibility, :project, 2},
+      {Reconcile, :update, 6},
+      {Patch, :encode, 2}
+    ]
+
+    {result, total, lines} = trace(:call_time, calls, viewport, click)
+    # Exactly one call per stage on the actual viewport process, in this click.
+    %{render: build, project: project, update: reconcile, encode: encode} =
+      Map.new(lines, fn {_mod, {name, _arity}, 1, us, _, _} -> {name, us} end)
+
+    {result,
+     " producer_us=#{total} build_us=#{build} project_us=#{project} reconcile_us=#{reconcile} encode_us=#{encode}"}
+  end
+
+  def digest(page, pixels) do
     if System.get_env("TAB_DIGEST") == "1" do
       sha = Base.encode16(:crypto.hash(:sha256, pixels), case: :lower)
       IO.puts("pixels tab=#{page} sha256=#{sha}")
@@ -200,7 +245,7 @@ defmodule ShowcaseTabs do
 
   # Locate the actual routed tab buttons once, outside measurement, using the same
   # initial declaration and size. Sample the flat active fill, not a glyph or hover color.
-  defp tab_buttons(renderer, state) do
+  def tab_buttons(renderer, state, {width, height}) do
     tree = EmergeSkia.Compatibility.project(renderer, EmergeDemo.render(state))
 
     {wire, initial} =
@@ -208,18 +253,18 @@ defmodule ShowcaseTabs do
 
     native = EmergeSkia.Native.tree_new()
     {:ok, _} = EmergeSkia.Native.tree_upload(native, wire)
-    {:ok, boxes} = EmergeSkia.Native.tree_layout(native, 800.0, 600.0, 1.0)
+    {:ok, boxes} = EmergeSkia.Native.tree_layout(native, width * 1.0, height * 1.0, 1.0)
 
     for {id, x, y, w, h} <- boxes,
         %{press: {_pid, {:solve_event, :set_page, page}}} <- [initial.event_registry[id]],
         into: %{} do
       cy = round(y + h / 2)
-      {page, {{round(x + w / 2), cy}, 4 * (cy * 800 + round(x + 6))}}
+      {page, {{round(x + w / 2), cy}, {round(x + 6), cy}}}
     end
   end
 
-  defp await_active({_, offset}),
-    do: await_active(offset, System.monotonic_time(:millisecond) + 5_000)
+  defp await_active({_, {x, y}}),
+    do: await_active(4 * (y * 800 + x), System.monotonic_time(:millisecond) + 5_000)
 
   defp await_active(offset, deadline) do
     remaining = deadline - System.monotonic_time(:millisecond)
