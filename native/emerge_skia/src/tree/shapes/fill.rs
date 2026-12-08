@@ -182,6 +182,26 @@ impl FillShares {
         }
         #[cfg(test)]
         ENDPOINT_GROUPS.set(ENDPOINT_GROUPS.get() + 1);
+        if e.slots[k].stats.children.literal_pair(axis) {
+            let [a, b] = *kids else {
+                unreachable!("validated literal/forward pair")
+            };
+            let peer = if a == owner { b } else { a };
+            let [Length::Px(from), to] = e.attrs.motion.pool_lengths(owner) else {
+                unreachable!("forward participant")
+            };
+            let goal = Self::joint_split(e, k, inner, axis, 1)
+                .offer(Slot::new(e, owner, to, 0.))
+                .unwrap();
+            e.attrs.motion.continue_segment(
+                owner,
+                peer,
+                basis,
+                scale::pixels(from, e.layout_scale(owner)),
+                goal,
+            );
+            return;
+        }
         if e.slots[k].stats.children.adjacent_pool(axis) {
             let [a, b] = *kids else {
                 unreachable!("validated adjacent pair")
@@ -254,6 +274,8 @@ impl FillShares {
             let a = &e.attrs[c];
             let l = if a.motion_effect.keyframe_axis() == Some(axis) {
                 e.attrs.motion.pool_lengths(c)[key]
+            } else if a.motion_effect == MotionEffect::LiteralPair(axis as u8) {
+                e.attrs.motion.literal_keys(c)[key]
             } else {
                 [a.sizing.width, a.sizing.height][axis]
             };

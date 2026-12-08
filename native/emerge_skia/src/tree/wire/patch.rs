@@ -582,7 +582,7 @@ impl Tree {
             m.slot = s.slot;
             let old = m.stats.own;
             let readers_changed = old.height_reader != s.stats.own.height_reader
-                || old.late_nonfill != s.stats.own.late_nonfill;
+                || old.late_nonfill() != s.stats.own.late_nonfill();
             if readers_changed {
                 m.change.layout_before.get_or_insert(old);
             }

@@ -159,6 +159,53 @@ defmodule EmergeSkia.LiveLengthChangeTest do
         matches.(20..26, 50..60)
       end
 
+      test "#{policy} reserves the finite #{axis} peer's last pixel key" do
+        {wrap, dim, cross, view, stride} = orientation(unquote(axis))
+
+        tree = fn active ->
+          for {last, ink, duration} <- [{fill(), :red, 550}, {px(20), :blue, 1100}] do
+            run =
+              if active,
+                do: [Animation.animate([[dim.(px(8))], [dim.(last)]], duration, :linear)],
+                else: []
+
+            el(
+              [
+                dim.(if(active, do: last, else: px(8))),
+                cross.(fill()),
+                Background.color(ink) | run
+              ],
+              none()
+            )
+          end
+          |> then(&wrap.([dim.(px(80)), cross.(fill())], &1))
+        end
+
+        opts = [otp_app: :emerge, width: elem(view, 0), height: elem(view, 1)]
+
+        for render <- [
+              &EmergeSkia.TreeRenderer.render_to_pixels/3,
+              &EmergeSkia.TreeRenderer.render_to_png/3
+            ],
+            do: assert(render.(tree.(true), opts, 5000) == render.(tree.(false), opts, 5000))
+
+        Headless.mount(view, fn -> tree.(true) end, [], unsupported_features: unquote(policy))
+
+        matches = fn rr, bb ->
+          Headless.pixels_matching(fn p ->
+            edge = fn ink ->
+              Enum.count(0..79, fn i -> binary_part(p, stride * i, 4) == ink end)
+            end
+
+            edge.(<<255, 0, 0, 255>>) in rr and edge.(<<0, 0, 255, 255>>) in bb
+          end)
+        end
+
+        matches.(27..40, 10..12)
+        matches.(60..60, 14..17)
+        matches.(60..60, 20..20)
+      end
+
       test "#{policy} does not wait for a paint-only #{axis} peer before holding the finite fill" do
         {wrap, dim, cross, view, stride} = orientation(unquote(axis))
         finite = Animation.animate([[dim.(px(8))], [dim.(fill())]], 600, :linear)

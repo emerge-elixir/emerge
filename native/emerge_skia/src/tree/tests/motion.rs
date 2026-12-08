@@ -6,6 +6,7 @@ pub(super) mod adjacent;
 mod enter;
 mod exit;
 mod labels;
+pub(super) mod literal_peer;
 pub(super) mod materials;
 mod paint_peer;
 mod pixels;

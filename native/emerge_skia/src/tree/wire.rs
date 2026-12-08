@@ -983,7 +983,12 @@ fn decode_funded(
         }
         paint_angle |= reach.has(33);
         paint_scale |= reach.has(34);
-        if !enter && reach.only(&[31, 32, 33, 34, 35]) {
+        if !enter
+            && shape == Shape::El
+            && let Some(axis) = spec.literal_pair(&reach)
+        {
+            a.motion_effect = MotionEffect::LiteralPair(axis);
+        } else if !enter && reach.only(&[31, 32, 33, 34, 35]) {
             a.motion_effect = MotionEffect::PaintOnly(reach.has(35));
         } else if !enter && reach.has(35) {
             a.motion_effect = MotionEffect::Alpha;

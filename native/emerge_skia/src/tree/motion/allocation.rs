@@ -7,6 +7,7 @@ pub(in crate::tree) type Basis = (u64, u32, u32);
 pub(super) struct Allocation {
     basis: Basis,
     dirty: bool,
+    literal_peer: bool,
     segment: u8,
     hold_end: f64, // nonzero: linear hold, in seconds since this owner started
     ends: [f32; 2],
@@ -47,9 +48,20 @@ impl Interval {
 }
 
 impl Track {
+    fn hold_elapsed(&self, a: Allocation, at: Instant) -> f64 {
+        self.hold_clock.as_ref().map_or_else(
+            || self.elapsed(at).as_secs_f64(),
+            |point| {
+                a.anchor
+                    + point.get().map_or(0., |start| {
+                        at.saturating_duration_since(*start).as_secs_f64()
+                    })
+            },
+        )
+    }
     pub(super) fn holding_at(&self, at: Option<Instant>) -> bool {
         self.allocation.is_some_and(|a| {
-            a.hold_end > 0. && self.elapsed(at.unwrap_or(self.start)).as_secs_f64() < a.hold_end
+            a.hold_end > 0. && self.hold_elapsed(a, at.unwrap_or(self.start)) < a.hold_end
         })
     }
     // Enter reads the immutable mount table, even after its declaration is gone.
@@ -68,6 +80,13 @@ impl Motion {
         let t = &self.tracks[&k];
         let (s, b) = t.pool_key().unwrap();
         s.pool_lengths(&b.raw, b.attrs.shape_at[3], t.current.value().unwrap())
+    }
+    pub(in crate::tree) fn literal_keys(&self, k: Key) -> [Length; 2] {
+        let t = &self.tracks[&k];
+        t.property
+            .spec()
+            .unwrap()
+            .pool_lengths(&t.source.raw, 3, 0.)
     }
     // The root has no allocating parent: plain fill receives exactly its viewport edge.
     pub(in crate::tree) fn viewport_extent(&self, k: Key, offer: f32, scale: f32) -> f32 {
@@ -125,10 +144,17 @@ impl Motion {
     }
     pub(in crate::tree) fn set_allocation(&mut self, k: Key, basis: Basis, ends: [f32; 2]) {
         let t = self.tracks.get(&k).unwrap();
-        if let Property::Enter(s, _, _) = &t.property
+        let preserve = match &t.property {
+            Property::Enter(s, ..) => Some(*s),
+            Property::Regular(s) if !t.terminal && t.allocation.is_some_and(|a| a.literal_peer) => {
+                Some(*s)
+            }
+            _ => None,
+        };
+        if let Some(s) = preserve
             && let Some(old) = t.allocation
         {
-            // A reoffer keeps the old curve value at this phase, not its original source.
+            // Withdrawing a literal peer, like reoffering an entrance, keeps the old curve value at this phase, not its original source.
             let prev = old.at_scale(f32::from_bits(basis.2));
             let pos = t.current.value().unwrap();
             if prev[1] != ends[1] {
@@ -152,9 +178,11 @@ impl Motion {
     }
     fn cache_interval(&mut self, k: Key, basis: Basis, ends: [f32; 2], anchor: f64, hold_end: f64) {
         let t = self.tracks.get_mut(&k).unwrap();
+        t.hold_clock = None;
         t.allocation = Some(Allocation {
             basis,
             dirty: false,
+            literal_peer: false,
             segment: t.pool_key().map_or(0, |(s, _)| {
                 s.segment_index(t.current.value().unwrap()) as u8
             }),
@@ -176,7 +204,21 @@ impl Motion {
         let spec = t.property.spec().unwrap();
         let pos = t.current.value().unwrap();
         let phase = spec.segment_phase(pos);
-        let elapsed = t.elapsed(self.sampled_at.unwrap_or(t.start)).as_secs_f64();
+        let now = self.sampled_at.unwrap_or(t.start);
+        let elapsed = t.elapsed(now).as_secs_f64();
+        let peer_track = &self.tracks[&peer];
+        let literal = matches!(
+            peer_track.source.attrs.motion_effect,
+            MotionEffect::LiteralPair(_)
+        );
+        let pending = || {
+            peer_track
+                .first
+                .as_ref()
+                .filter(|p| p.get().is_none())
+                .cloned()
+        };
+        let mut clock = None;
         let (from, anchor, hold_end) = match t.allocation {
             None => (literal_start, 0., 0.),
             Some(old) => {
@@ -184,10 +226,15 @@ impl Motion {
                 if usize::from(old.segment) != spec.segment_index(pos) {
                     (ends[1], 0., 0.)
                 } else if ends[1] == end {
+                    clock = match &t.hold_clock {
+                        Some(p) if p.get().is_none() => pending(),
+                        p => p.clone(),
+                    };
                     (ends[0], old.anchor, old.hold_end)
                 } else {
+                    let previous = t.hold_elapsed(old, now);
                     let current = if old.hold_end > 0. {
-                        hold_charge(ends, old.anchor, old.hold_end, elapsed)
+                        hold_charge(ends, old.anchor, old.hold_end, previous)
                     } else {
                         spec.pool_sample_since(pos, ends, old.anchor)
                     };
@@ -195,9 +242,17 @@ impl Motion {
                         // A changed target may move an early finisher until the group's
                         // remaining deadline. Replacing the peer cannot restart that hold.
                         let p = &self.tracks[&peer];
-                        if old.hold_end > elapsed {
-                            old.hold_end
+                        if old.hold_end > previous {
+                            if t.hold_clock.as_ref().is_some_and(|p| p.get().is_none()) {
+                                clock = pending();
+                            }
+                            elapsed + (old.hold_end - previous)
                         } else if !p.terminal {
+                            // An unshown replacement has no deadline yet. Its first
+                            // installed scene anchors this newly admitted hold.
+                            if literal {
+                                clock = pending();
+                            }
                             elapsed
                                 + p.property
                                     .spec()
@@ -231,6 +286,9 @@ impl Motion {
             }
         }
         self.cache_interval(k, basis, [from, end], anchor, hold_end);
+        let t = self.tracks.get_mut(&k).unwrap();
+        t.hold_clock = clock;
+        t.allocation.as_mut().unwrap().literal_peer = literal;
     }
     pub(in crate::tree) fn allocation_charge(&self, k: Key, scale: f32) -> Option<f32> {
         let t = self.tracks.get(&k)?;
@@ -242,7 +300,7 @@ impl Motion {
                     a.ends,
                     a.anchor,
                     a.hold_end,
-                    t.elapsed(self.sampled_at.unwrap_or(t.start)).as_secs_f64(),
+                    t.hold_elapsed(a, self.sampled_at.unwrap_or(t.start)),
                 )
             } else {
                 spec.pool_sample_since(pos, a.ends, a.anchor)

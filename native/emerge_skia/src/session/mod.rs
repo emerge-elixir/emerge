@@ -698,7 +698,8 @@ fn animation_extensions_nif() -> u64 {
     // Bit 42: invariant file backdrop, optionally beside paint X/Y/alpha.
     // Bit 43: bounded variable-width solid paint rows.
     // Bit 44: independent paint-only peers in ordinary length pools.
-    (1u64 << 45) - 1
+    // Bit 45: finite literal pixel goal beside one finite pixel-to-fill track.
+    (1u64 << 46) - 1
 }
 #[rustler::nif]
 fn enter_translations_nif() -> bool {

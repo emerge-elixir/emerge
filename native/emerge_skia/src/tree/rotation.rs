@@ -18,10 +18,16 @@ pub(super) struct Dependencies {
     pool: u8,
     pub width_sensitive_slot: bool,
     pub width_sensitive_fit: bool,
-    pub late_nonfill: bool,
+    edge: u8, // late nonfill and ordinary finite literal width/height peers
     pub constrained_measure: bool,
 }
 impl Dependencies {
+    pub fn late_nonfill(self) -> bool {
+        self.edge & 1 != 0
+    }
+    pub fn literal_pair(self, axis: usize) -> bool {
+        self.edge & (2 << axis) != 0
+    }
     const PACKED_SHARE: u8 = 1; // Column share read while deriving content width
     const PASSIVE: u8 = 2;
     const MANY_PASSIVE: u8 = 4;
@@ -102,7 +108,7 @@ impl Dependencies {
                 | (u8::from(self.pool & child.pool & Self::PASSIVE != 0) * Self::MANY_PASSIVE),
             width_sensitive_slot: self.width_sensitive_slot || child.width_sensitive_slot,
             width_sensitive_fit: self.width_sensitive_fit || child.width_sensitive_fit,
-            late_nonfill: self.late_nonfill || child.late_nonfill,
+            edge: self.edge | child.edge,
             constrained_measure: self.constrained_measure || child.constrained_measure,
         }
     }
@@ -179,16 +185,15 @@ impl Subtree {
             return Err("repeating fill starts require a stationary pool with at most eight direct children".into());
         }
         let b = a.sizing;
-        if (kids.adjacent_pool(0) || kids.adjacent_pool(1))
-            && (self.direct != 2
-                || kids.column & Dependencies::FORWARD == 0
-                || !matches!([b.width,b.height][usize::from(shape==Shape::Column)],Length::Px(v) if v<=wire::CHANGE_WIDTH_LIMIT)
-                || a.animation.sampled()
-                || a.states.any()
-                || a.scroll.port()
-                || a.rotation != Rotation::default()
-                || a.layout_scale.is_some())
-        {
+        let fixed_pair = self.direct == 2
+            && kids.column & Dependencies::FORWARD != 0
+            && matches!([b.width,b.height][usize::from(shape==Shape::Column)],Length::Px(v) if v<=wire::CHANGE_WIDTH_LIMIT)
+            && !a.animation.sampled()
+            && !a.states.any()
+            && !a.scroll.port()
+            && a.rotation == Rotation::default()
+            && a.layout_scale.is_none();
+        if (kids.adjacent_pool(0) || kids.adjacent_pool(1)) && !fixed_pair {
             return Err("adjacent length keys require a fixed linear pair with one once-only pixel-to-fill peer".into());
         }
         if kids.pool & Dependencies::FILL_ENTER != 0
@@ -205,6 +210,22 @@ impl Subtree {
                 "fill entrance requires a stationary pixel Row with at most eight participants"
                     .into(),
             );
+        }
+        for (axis, pool, change) in [
+            (
+                0,
+                kids.regular_width() && shape == Shape::Row,
+                kids.changes_fill(),
+            ),
+            (
+                1,
+                kids.regular_height() && shape == Shape::Column,
+                kids.changes_height(),
+            ),
+        ] {
+            if kids.literal_pair(axis) && (change || pool) && (change || !fixed_pair) {
+                return Err("finite literal peer requires a stationary pixel pool and one pixel-to-fill sibling".into());
+            }
         }
         let height_pool = kids.regular_height() && shape != Shape::Row;
         if height_pool && (kids.changes_height() || kids.competing(1)) {
@@ -278,7 +299,7 @@ impl Subtree {
             return Err("WrappedColumn packed width is needed before its height is assigned; a Column share depends on that same width".into());
         }
         let constrained_measure = kids.constrained_measure
-            || (shape.allots_width() && kids.late_nonfill)
+            || (shape.allots_width() && kids.late_nonfill())
             || pack
             || (kids.height_reader && (shape == Shape::Column || shape.passes_cross_height()));
         // Needing a width to measure a height is not the same as needing
@@ -312,13 +333,17 @@ impl Subtree {
                 || (kids.projects_offer()
                     && slot_reads_width
                     && (shape.allots_width() || !matches!(b.width, Length::Px(_)))));
-        let paint_only = matches!(a.motion_effect, MotionEffect::PaintOnly(_))
-            && !self.mounted_enter
+        let leaf = !self.mounted_enter
             && self.mounts == 0
             && kids.pool & Dependencies::NONEMPTY == 0
             && !a.animation.has_exit()
             && !a.states.any()
             && !a.scroll.port();
+        let paint_only = leaf && matches!(a.motion_effect, MotionEffect::PaintOnly(_));
+        let literal = match a.motion_effect {
+            MotionEffect::LiteralPair(axis) if leaf => 2u8 << axis,
+            _ => 0,
+        };
         let dynamic_peer = |axis: usize, length: Length, allow: bool| {
             self.enter_axes() & (1 << axis) != 0
                 || shape != Shape::El
@@ -329,7 +354,7 @@ impl Subtree {
                 )
                 || a.rotation != Rotation::default()
                 || a.layout_scale.is_some()
-                || a.animation.sampled() && !allow && !paint_only
+                || a.animation.sampled() && !allow && !paint_only && literal & (2 << axis) == 0
         };
         let width_peer = dynamic_peer(
             0,
@@ -404,7 +429,7 @@ impl Subtree {
                 | (u8::from(a.motion_effect.keyframe_axis().is_none()) * Dependencies::PASSIVE),
             width_sensitive_fit,
             width_sensitive_slot: !b.height.independent_fill() && width_sensitive_fit,
-            late_nonfill: late_turn && b.width.weight().is_none() && !fit_after_share,
+            edge: u8::from(late_turn && b.width.weight().is_none() && !fit_after_share) | literal,
             constrained_measure,
             height_reader: kids.height_reader || shape.projects_height(a) || packed_share,
         };
@@ -430,7 +455,7 @@ impl Elements {
     }
     pub(super) fn measures_at_width(&self, p: Key, k: Key) -> bool {
         let m = &self.slots[p];
-        (m.shape.allots_width() && self.slots[k].stats.own.late_nonfill)
+        (m.shape.allots_width() && self.slots[k].stats.own.late_nonfill())
             || (m.shape == Shape::WrappedColumn
                 && (m.shape.measures_packed_width(self.attrs[p].sizing.width)
                     || m.stats.children.height_reader)
@@ -444,7 +469,7 @@ impl Elements {
     }
     pub(super) fn is_row_charge(&self, k: Key) -> bool {
         let m = &self.slots[k];
-        m.stats.own.late_nonfill && self.parent_shape(k).is_some_and(Shape::allots_width)
+        m.stats.own.late_nonfill() && self.parent_shape(k).is_some_and(Shape::allots_width)
     }
 }
 

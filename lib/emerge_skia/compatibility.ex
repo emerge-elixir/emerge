@@ -380,6 +380,11 @@ defmodule EmergeSkia.Compatibility do
             joint = if mode in [:turn_only, :without_turn], do: :without_turn, else: :joint
 
             case pool_keys(child, axis, ext, literal?) do
+              :pixels ->
+                if fixed? and offer_host?(e) and no_overrides?(a) and forward_in_pair?(kids, axis),
+                  do: {:cont, :joint},
+                  else: {:halt, nil}
+
               :turn ->
                 cond do
                   fixed? and no_overrides?(a) and offer_host?(e) and
@@ -433,16 +438,18 @@ defmodule EmergeSkia.Compatibility do
 
   defp allocation_site(_, _, _), do: nil
 
-  defp paint_peer?(
-         %{type: :el, nearby: [], children: children, attrs: %{animate: spec} = attrs},
-         ext
-       )
-       when (ext &&& 1 <<< 44) != 0 do
+  defp allocation_leaf?(%{type: :el, nearby: [], children: children, attrs: attrs}) do
     Enum.all?(children, fn c ->
       c.type == :none and c.children == [] and c.nearby == [] and
         Map.drop(c.attrs, [:__attrs_hash]) == %{}
     end) and no_overrides?(attrs) and is_nil(attrs[:animate_enter]) and
-      is_nil(attrs[:animate_exit]) and attrs[:scrollbar_x] != true and attrs[:scrollbar_y] != true and
+      is_nil(attrs[:animate_exit]) and attrs[:scrollbar_x] != true and attrs[:scrollbar_y] != true
+  end
+
+  defp allocation_leaf?(_), do: false
+
+  defp paint_peer?(%{attrs: %{animate: spec}} = e, ext) when (ext &&& 1 <<< 44) != 0 do
+    allocation_leaf?(e) and
       Enum.all?(Emerge.Engine.AttrValidation.normalize_animation!(spec).keyframes, fn row ->
         Map.keys(row) -- [:move_x, :move_y, :rotate, :scale, :alpha] == []
       end)
@@ -553,7 +560,7 @@ defmodule EmergeSkia.Compatibility do
 
   defp forward_in_pair?(_, _), do: false
 
-  defp pool_keys(%{attrs: %{animate: spec} = attrs, children: kids}, axis, ext, literal?) do
+  defp pool_keys(%{attrs: %{animate: spec} = attrs, children: kids} = e, axis, ext, literal?) do
     spec = Emerge.Engine.AttrValidation.normalize_animation!(spec)
     rows = spec.keyframes
 
@@ -572,29 +579,47 @@ defmodule EmergeSkia.Compatibility do
                match?({:px, v} when v <= @max_change_width, row[axis]))
         end)
 
-    if valid? do
-      case rows do
-        [%{^axis => {:px, _}}, %{^axis => :fill}, %{^axis => {:px, _}}]
-        when (ext &&& @adjacent_lengths_bit) != 0 and spec.repeat in [:once, 1] ->
-          :turn
+    pixels =
+      (ext &&& 1 <<< 45) != 0 and literal? and spec.repeat in [:once, 1] and length(rows) == 2 and
+        allocation_leaf?(e) and
+        Enum.all?(
+          rows,
+          &match?(
+            %{^axis => {:px, v}} = row when map_size(row) == 1 and v <= @max_change_width,
+            &1
+          )
+        )
 
-        [%{^axis => start}, %{^axis => goal}]
-        when (ext &&& 67_108_864) != 0 ->
-          joint_start? =
-            match?({:px, _}, start) or ((ext &&& 536_870_912) != 0 and fill_length?(start))
+    cond do
+      pixels ->
+        :pixels
 
-          cond do
-            not joint_start? or not fill_length?(goal) -> :solo
-            spec.repeat in [:once, 1] -> :joint
-            not is_integer(spec.repeat) -> :solo
-            match?({:px, _}, start) -> if (ext &&& 2_147_483_648) != 0, do: :joint, else: :solo
-            (ext &&& 4_294_967_296) != 0 -> :restart
-            true -> :solo
-          end
+      valid? ->
+        case rows do
+          [%{^axis => {:px, _}}, %{^axis => :fill}, %{^axis => {:px, _}}]
+          when (ext &&& @adjacent_lengths_bit) != 0 and spec.repeat in [:once, 1] ->
+            :turn
 
-        _ ->
-          :solo
-      end
+          [%{^axis => start}, %{^axis => goal}]
+          when (ext &&& 67_108_864) != 0 ->
+            joint_start? =
+              match?({:px, _}, start) or ((ext &&& 536_870_912) != 0 and fill_length?(start))
+
+            cond do
+              not joint_start? or not fill_length?(goal) -> :solo
+              spec.repeat in [:once, 1] -> :joint
+              not is_integer(spec.repeat) -> :solo
+              match?({:px, _}, start) -> if (ext &&& 2_147_483_648) != 0, do: :joint, else: :solo
+              (ext &&& 4_294_967_296) != 0 -> :restart
+              true -> :solo
+            end
+
+          _ ->
+            :solo
+        end
+
+      true ->
+        nil
     end
   end
 

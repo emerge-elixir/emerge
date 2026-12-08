@@ -484,6 +484,15 @@ impl Spec {
         check_duration(spec.ms, spec.cycles)?;
         Ok((spec, reach))
     }
+    pub(super) fn literal_pair(self, r: &Reach) -> Option<u8> {
+        (self.frames == 2 && self.cycles == Some(1))
+            .then(|| {
+                (0..2u8).find(|&axis| {
+                    r.only(&[axis + 1]) && r.max_px[usize::from(axis)] <= ENTER_OFFSET_LIMIT
+                })
+            })
+            .flatten()
+    }
     pub(super) fn supports_enter(self, reach: &Reach) -> bool {
         let allowed = [12, 17, 31, 32, ALPHA]
             .into_iter()

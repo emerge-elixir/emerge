@@ -90,6 +90,7 @@ impl Sample {
 }
 struct Track {
     allocation: Option<allocation::Allocation>,
+    hold_clock: Option<Point>,
     cycle: u32,
     source: Arc<declaration::Block>,
     pose: Attrs,
@@ -416,6 +417,7 @@ impl Motion {
             k,
             Track {
                 allocation: None,
+                hold_clock: None,
                 cycle: 0,
                 source: source.clone(),
                 pose,
@@ -579,6 +581,7 @@ impl Motion {
             k,
             Track {
                 allocation: None,
+                hold_clock: None,
                 cycle: 0,
                 source: source.clone(),
                 pose,
@@ -822,6 +825,7 @@ impl Tree {
             key,
             Track {
                 allocation: None,
+                hold_clock: None,
                 cycle: 0,
                 source: b.clone(),
                 pose: b.attrs.clone(),

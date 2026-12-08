@@ -22,6 +22,7 @@ defmodule WaylandPools do
              "cross-row",
              "independent",
              "paint-peer",
+             "literal-peer",
              "viewport-row",
              "viewport-column"
            ] do
@@ -38,6 +39,38 @@ defmodule WaylandPools do
       cond do
         mode in ["cross-row", "viewport-row", "viewport-column"] ->
           viewport(r, api, mode)
+
+        mode == "literal-peer" ->
+          tree =
+            row(
+              [width(px(600)), height(px(20))],
+              for {target, ms, ink} <- [{fill(), 1000, :red}, {px(140), 2000, :blue}] do
+                el(
+                  [
+                    width(target),
+                    height(fill()),
+                    Background.color(ink),
+                    Animation.animate([[width(px(40))], [width(target)]], ms, :linear)
+                  ],
+                  none()
+                )
+              end
+            )
+
+          EmergeSkia.upload_tree(r, tree)
+
+          cap = fn ->
+            {"P6\n600 1\n255\n" <> rgb, 0} =
+              System.cmd("grim", ["-g", "0,5 600x1", "-t", "ppm", "-"])
+
+            values = for <<v::24 <- rgb>>, do: v
+            {Enum.count(values, &(&1 == 0xFF0000)), Enum.count(values, &(&1 == 0x0000FF))}
+          end
+
+          m = await(fn {a, b} -> a in 200..280 and b in 58..75 end, cap)
+          h = await(fn {a, b} -> a == 460 and b in 90..110 end, cap)
+          e = await(&(&1 == {460, 140}), cap)
+          IO.inspect({api, m, h, e}, label: "finite literal peer")
 
         mode == "paint-peer" ->
           finite = Animation.animate([[width(px(40))], [width(fill())]], 1200, :linear)

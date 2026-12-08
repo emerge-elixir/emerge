@@ -1388,7 +1388,7 @@ impl Layers {
         if old_cross != cross {
             self.refresh_child_offers(e, k);
         }
-        if e.slots[k].stats.children.late_nonfill && shape.allots_width() {
+        if e.slots[k].stats.children.late_nonfill() && shape.allots_width() {
             for &c in e.children(k) {
                 if e.is_row_charge(c) {
                     let old = self.constrained.fits.get(c).map(|f| f.size.w);

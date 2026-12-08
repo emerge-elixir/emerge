@@ -281,7 +281,7 @@ impl Layers {
                 .layout_before
                 .or_else(|| shared.map(|(r, _)| r.stats.own));
             let new_layout = e.slots[k].stats.own;
-            if old_layout.is_some_and(|old| old.late_nonfill != new_layout.late_nonfill)
+            if old_layout.is_some_and(|old| old.late_nonfill() != new_layout.late_nonfill())
                 && let Some(p) = e.layout_parent(k)
                 && e.slots[p].shape.allots_width()
             {

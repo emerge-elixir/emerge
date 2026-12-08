@@ -2951,27 +2951,29 @@ fn a_warm_height_reveal_reuses_the_wrapped_lines_and_scene_banks() {
 fn a_pinned_adjacent_pair_reanchors_in_flow_without_warm_heap_traffic() {
     use std::time::{Duration, Instant};
     heap_test(|counter| {
-        let at = Instant::now();
-        let mut t = Tree::for_session(0);
-        Publisher::new(0)
-            .apply(
-                &super::motion::adjacent::doc(1, [3, 2], 2000., "linear"),
-                1.,
-            )
-            .unwrap()
-            .install_at(&mut t, at);
-        let pulse = |t: &mut Tree, ms| {
-            t.sample_motion(at + Duration::from_millis(ms));
-            t.refresh(600., 12., 1.).unwrap();
-            t.seal().unwrap()
-        };
-        let pin = pulse(&mut t, 0);
-        t.motion_endpoints().observe(at);
-        drop(pulse(&mut t, 10));
-        drop(pulse(&mut t, 20));
-        for ms in [250, 500, 999, 1000, 1500, 1900] {
-            drop(counter.zero("adjacent pair sample through seal", || pulse(&mut t, ms)));
+        for wire in [
+            super::motion::adjacent::doc(1, [3, 2], 2000., "linear"),
+            super::motion::literal_peer::heap_wire(),
+        ] {
+            let at = Instant::now();
+            let mut t = Tree::for_session(0);
+            Publisher::new(0)
+                .apply(&wire, 1.)
+                .unwrap()
+                .install_at(&mut t, at);
+            let pulse = |t: &mut Tree, ms| {
+                t.sample_motion(at + Duration::from_millis(ms));
+                t.refresh(600., 12., 1.).unwrap();
+                t.seal().unwrap()
+            };
+            let pin = pulse(&mut t, 0);
+            t.motion_endpoints().observe(at);
+            drop(pulse(&mut t, 10));
+            drop(pulse(&mut t, 20));
+            for ms in [250, 500, 999, 1000, 1500, 1900] {
+                drop(counter.zero("finite pair sample through seal", || pulse(&mut t, ms)));
+            }
+            drop(pin);
         }
-        drop(pin);
     });
 }
