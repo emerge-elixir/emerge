@@ -432,3 +432,89 @@ fn independent_cross_axis_loops_do_not_restart_a_finite_child() {
         }
     }
 }
+
+#[test]
+fn a_viewport_resize_at_the_deadline_releases_to_the_new_ordinary_split() {
+    let start = Instant::now();
+    let terminal = start + Duration::from_secs(1);
+    for axis in [1, 2] {
+        let dim = |w, h| if axis == 1 { (w, h) } else { (h, w) };
+        let weight = |n: f64| [vec![axis, 3], n.to_be_bytes().to_vec()].concat();
+        let doc = |run: bool| {
+            let goal = weight(3.);
+            let red = block(
+                &[
+                    goal.clone(),
+                    vec![3 - axis, 0],
+                    color([255, 0, 0]),
+                    vec![40, 1],
+                ]
+                .into_iter()
+                .chain(run.then(|| {
+                    keyframes(
+                        &[block(&[weight(1.)]), block(&[goal])],
+                        1000.,
+                        "linear",
+                        &[0],
+                    )
+                }))
+                .collect::<Vec<_>>(),
+            );
+            upload(&[
+                node(
+                    1,
+                    if axis == 1 { 1 } else { 3 },
+                    block(&[vec![1, 0], vec![2, 0]]),
+                    &[2, 3],
+                ),
+                node(2, 4, red, &[]),
+                node(
+                    3,
+                    4,
+                    block(&[vec![1, 0], vec![2, 0], color([0, 0, 255]), vec![40, 1]]),
+                    &[],
+                ),
+            ])
+        };
+        for scale in [0.5, 1., 2.] {
+            let mut t = Tree::for_session(0);
+            Publisher::new(0)
+                .apply(&doc(true), 1.)
+                .unwrap()
+                .install_at(&mut t, start);
+            present_initial(&mut t, start, 600., 600., 1.);
+            t.sample_motion(terminal - Duration::from_micros(1));
+            t.refresh(600., 600., 1.).unwrap();
+            let pin = t.seal().unwrap();
+            let saved = pin.rasterize().unwrap();
+            let (x, y) = dim(500., 2.);
+            assert_eq!(pin.hits.target_at(pin.viewport, x, y).unwrap().1, 3);
+            t.sample_motion(terminal);
+            t.refresh(800., 800., scale).unwrap();
+            let ready = t.seal().unwrap();
+            let mut d = Tree::default();
+            d.upload_scaled(&doc(false), scale).unwrap();
+            d.refresh(800., 800., scale).unwrap();
+            assert!(ready.rasterize().unwrap() == d.seal().unwrap().rasterize().unwrap());
+            let lengths = [2, 3].map(|id| {
+                let f = t.layers.frames[t.elements.ids[&id]];
+                dim(f.width, f.height).0
+            });
+            assert_eq!(lengths, [600., 200.]);
+            for (pos, id, local) in [(599.5, 2, 599.5), (600.5, 3, 0.5)] {
+                let (x, y) = dim(pos, 2.);
+                let (_, hit, u, v) = ready.hits.target_at(ready.viewport, x, y).unwrap();
+                assert_eq!(hit, id);
+                assert_eq!(if axis == 1 { u } else { v }, f64::from(local / scale));
+            }
+            assert!(t.motion_active(), "terminal scene is only ready");
+            drop(ready);
+            t.refresh(800., 800., scale).unwrap();
+            let installed = t.seal().unwrap();
+            assert!(installed.rasterize().is_ok());
+            t.motion_endpoints().observe(terminal);
+            assert!(!t.motion_active());
+            assert!(pin.rasterize().unwrap() == saved);
+        }
+    }
+}
