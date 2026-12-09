@@ -207,13 +207,11 @@ fn copresented(owners: u64, phase: f64) -> [f64; 2] {
 }
 
 fn upward_widths(owners: u64, phase: f64) -> [f64; 2] {
-    match (owners, phase) {
-        (1, 0.5) => [358.74072, 117.48143],
-        (1, 1.) => [97.98852; 2],
-        (32, 0.5) => [780., 30.],
-        (32, 1.) => [642.24133, 20.070038],
-        _ => panic!("no upward reference capture for {owners} at {phase}"),
-    }
+    let room = 600. + (40. * owners as f64 - 600.) * phase.min(1.);
+    [
+        room,
+        40. + (room / owners as f64 - 40.) * (phase / 2.).fract(),
+    ]
 }
 
 #[test]
@@ -477,22 +475,25 @@ fn measure_active_retarget(
             [1024., 31.364063, 40.],
             [1024., 30.649693, 43.20984],
         ]
-    } else if owners == 1 {
-        [
-            [600., 40., 40.],
-            [390., 180., 180.],
-            [348., 80., 80.],
-            [199., 109.6, 109.6],
-            [60.084995; 3],
-        ]
     } else {
-        [
-            [600., 40., 40.],
-            [780., 30., 30.],
-            [816., 28.333334, 80.],
-            [781.93, 23.27381, 40.],
-            [755.2812, 23.339766, 31.748394],
-        ]
+        let n = owners as f64;
+        [0., 0.5, 0.6, 0.85, 1.].map(|s| {
+            let mut room = upward_widths(owners, s)[0];
+            if s >= 0.6 {
+                room += 40. * (s - 0.6) / 0.4;
+            }
+            let unchanged = 40. + (room / n - 40.) * s / 2.;
+            let changed = if s >= 0.6 {
+                80. + (room / n - 80.) * (s - 0.6) / 0.5
+            } else {
+                unchanged
+            };
+            [
+                room as f32,
+                if owners == 1 { changed } else { unchanged } as f32,
+                changed as f32,
+            ]
+        })
     };
     let show = |t: &mut Tree, ts, expected: [f32; 3]| {
         t.sample_motion(at(ts));

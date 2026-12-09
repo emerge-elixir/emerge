@@ -2,7 +2,6 @@
 //! declaration or participating cycle changes. No passive slot owns a clock.
 use super::*;
 mod forecast;
-pub(in crate::tree) use forecast::Site;
 
 pub(in crate::tree) type Basis = (u64, u32, u32);
 #[derive(Clone, Copy, PartialEq)]
@@ -13,8 +12,6 @@ enum Peers {
     LiteralLoop { cycle: u64, gap: u32 },
     Feedback { cycle: u64, gap: u32 }, // finite owner, borrowing a symbolic loop
     LoopForecast { cycle: u64, native: bool },
-    Upward { cycle: u64, debits: [f32; 2] }, // a partial parent fill can reserve more than it shows
-    ReleasedUpward { cycle: u64, debits: [f32; 2] },
     ReleasedLoop(u64), // keep the anchor only to the end of this interval
 }
 #[derive(Clone, Copy)]
@@ -98,10 +95,7 @@ impl Track {
 
     fn forecast_cycle(&self) -> Option<u64> {
         match self.allocation?.peers {
-            Peers::LoopForecast { cycle, .. }
-            | Peers::Upward { cycle, .. }
-            | Peers::ReleasedUpward { cycle, .. }
-            | Peers::ReleasedLoop(cycle) => Some(cycle),
+            Peers::LoopForecast { cycle, .. } | Peers::ReleasedLoop(cycle) => Some(cycle),
             _ => None,
         }
     }
@@ -109,18 +103,11 @@ impl Track {
     // moving either box. A second layout pass within that pulse must not.
     pub(super) fn begin_forecast(&mut self, at: Instant) -> bool {
         match self.allocation.map(|a| a.peers) {
-            Some(Peers::Upward { cycle, .. })
-                if self.peer_clock.as_ref().is_some_and(|p| p.get().is_some())
-                    && self.property.spec().unwrap().loop_cycle(self.elapsed(at))
-                        == Some(cycle) =>
-            {
-                false
-            }
-            Some(Peers::LoopForecast { .. } | Peers::Upward { .. }) => {
+            Some(Peers::LoopForecast { .. }) => {
                 self.allocation.as_mut().unwrap().dirty = true;
                 true
             }
-            Some(Peers::ReleasedLoop(cycle) | Peers::ReleasedUpward { cycle, .. })
+            Some(Peers::ReleasedLoop(cycle))
                 if self.property.spec().unwrap().loop_cycle(self.elapsed(at)) != Some(cycle) =>
             {
                 self.allocation = None;
@@ -145,7 +132,6 @@ impl Track {
             a.hold_end > 0. && self.hold_elapsed(a, at.unwrap_or(self.start)) < a.hold_end
         })
     }
-    // Enter reads the immutable mount table, even after its declaration is gone.
     fn passive_parent(&mut self, spec: Spec, pos: f64, natural: f32, scale: f32) -> f32 {
         let lengths = spec.pool_lengths(&self.source.raw, self.source.attrs.shape_at[3], pos);
         let [from, to] = lengths.map(|l| match l {
@@ -188,6 +174,20 @@ impl Track {
         let a = self.allocation.expect("measured natural source");
         f64::from(a.ends[0]) / f64::from(f32::from_bits(a.basis.2))
     }
+    fn first_pixel(&self, scale: f32) -> f32 {
+        let attrs = &self.source.attrs;
+        let mask = if attrs.motion_effect.literal_axis().is_some() {
+            3
+        } else {
+            attrs.shape_at[3]
+        };
+        let spec = self.property.spec().unwrap();
+        let Length::Px(px) = spec.pool_lengths(&self.source.raw, mask, 0.)[0] else {
+            unreachable!("qualified pixel start")
+        };
+        scale::pixels(px, scale)
+    }
+    // Enter reads the immutable mount table, even after its declaration is gone.
     fn pool_key(&self) -> Option<(Spec, &declaration::Block)> {
         match &self.property {
             Property::Enter(s, b, _) if b.attrs.has_fill_enter() => Some((*s, b)),
@@ -211,43 +211,17 @@ impl Motion {
             .unwrap()
             .pool_lengths(&t.source.raw, 3, 0.)
     }
-    // The looping child has an independent pixel declaration. Its ordinary
-    // measurement is already final at this pass, with no read of our offer.
-    pub(in crate::tree) fn natural_parent(
-        &mut self,
-        k: Key,
-        loop_child: Option<Key>,
-        natural: f32,
-        scale: f32,
-    ) -> f32 {
-        let t = &self.tracks[&k];
-        let spec = t.property.spec().unwrap();
-        let pos = t.current.value().unwrap();
-        let Some(child) = loop_child else {
-            return self
-                .tracks
-                .get_mut(&k)
-                .unwrap()
-                .passive_parent(spec, pos, natural, scale);
-        };
-        if pos >= 1. {
-            return natural;
-        }
-        let [Length::Px(from), Length::Content] =
-            spec.pool_lengths(&t.source.raw, t.source.attrs.shape_at[3], pos)
-        else {
-            unreachable!("validated content segment")
-        };
-        let cycle = self.loop_cycle(child).expect("validated looping child");
-        self.follow_literal(
-            k,
-            child,
-            (0, 0, scale.to_bits()),
-            (cycle, 0),
-            [scale::pixels(from, scale), natural],
-        );
-        let a = self.tracks[&k].allocation.unwrap();
-        spec.pool_sample_since(pos, a.ends, a.anchor)
+    pub(in crate::tree) fn first_pixel(&self, k: Key, scale: f32) -> f32 {
+        self.tracks[&k].first_pixel(scale)
+    }
+    pub(in crate::tree) fn natural_parent(&mut self, k: Key, natural: f32, scale: f32) -> f32 {
+        let t = self.tracks.get_mut(&k).unwrap();
+        t.passive_parent(
+            t.property.spec().unwrap(),
+            t.current.value().unwrap(),
+            natural,
+            scale,
+        )
     }
     // The definite endpoint distributes the real available space. The natural
     // endpoint leaves each child its own demand, even at the same outer size.
@@ -431,27 +405,14 @@ impl Motion {
             // on later publications even if they don't change either endpoint.
             let prev = old.at_scale(f32::from_bits(basis.2));
             let pos = t.current.value().unwrap();
-            let debit = old.debits(f32::from_bits(basis.2));
-            // A new ordinary split can match the visible goal without matching its debit.
-            let unchanged = prev[1] == ends[1] && debit[1] == ends[1];
-            let (ends, anchor) = if unchanged {
+            let (ends, anchor) = if prev[1] == ends[1] {
                 (prev, old.anchor)
             } else {
                 ([s.pool_sample_since(pos, prev, old.anchor), ends[1]], pos)
             };
-            let peers = match old.peers {
-                Peers::Upward { cycle, .. } | Peers::ReleasedUpward { cycle, .. } => {
-                    let debits = if unchanged {
-                        debit
-                    } else {
-                        [s.pool_sample_since(pos, debit, old.anchor), ends[1]]
-                    };
-                    Peers::ReleasedUpward { cycle, debits }
-                }
-                _ => t
-                    .forecast_cycle()
-                    .map_or(Peers::Continuing, Peers::ReleasedLoop),
-            };
+            let peers = t
+                .forecast_cycle()
+                .map_or(Peers::Continuing, Peers::ReleasedLoop);
             (ends, anchor, peers)
         } else {
             (

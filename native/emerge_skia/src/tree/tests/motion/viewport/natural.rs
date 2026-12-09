@@ -36,7 +36,7 @@ pub(in crate::tree::tests) fn doc(axis: u8, d: f64) -> Bytes {
 }
 
 #[test]
-fn a_content_parent_samples_its_looping_pixel_child_before_the_parent_charge() {
+fn a_content_parent_uses_the_childs_first_pixel_key_not_its_loop_phase() {
     use super::super::attribute_table::{record, table};
     let start = Instant::now();
     let at = |ms| start + Duration::from_millis(ms);
@@ -108,12 +108,12 @@ fn a_content_parent_samples_its_looping_pixel_child_before_the_parent_charge() {
                 .install_at(&mut t, at(0));
             for (ms, outer, inner) in [
                 (0, 200., 40.),
-                (250, 172.5, 90.),
-                (390, 168.02, 118.),
-                (400, 167.2, 40.),
-                (500, 149.33333, 60.),
-                (950, 68.933334, 70.),
-                (1000, 80., 80.),
+                (250, 160., 90.),
+                (390, 137.6, 118.),
+                (400, 136., 40.),
+                (500, 120., 60.),
+                (950, 48., 70.),
+                (1000, 40., 80.),
             ] {
                 drop(check(&mut t, ms, outer, inner));
                 t.motion_endpoints().observe(at(ms));
@@ -126,12 +126,12 @@ fn a_content_parent_samples_its_looping_pixel_child_before_the_parent_charge() {
                 let pin = check(&mut t, 100, 200., 40.);
                 let old = pin.rasterize().unwrap();
                 t.motion_endpoints().observe(at(100));
-                drop(check(&mut t, 350, 162.5, 50.));
-                drop(check(&mut t, 600, 130., 60.));
+                drop(check(&mut t, 350, 160., 50.));
+                drop(check(&mut t, 600, 120., 60.));
                 if edit == 0 {
-                    drop(check(&mut t, 1100, 80., 80.));
+                    drop(check(&mut t, 1100, 40., 80.));
                     t.motion_endpoints().observe(at(1100));
-                    drop(check(&mut t, 1600, 100., 100.));
+                    drop(check(&mut t, 1600, 40., 100.));
                     drop(check(&mut t, 2100, 40., 40.));
                 } else {
                     let (id, k, b, kids) = if edit == 1 {
@@ -142,9 +142,9 @@ fn a_content_parent_samples_its_looping_pixel_child_before_the_parent_charge() {
                     let update = table(id, id, &[(k, b)], &[record(id, 0, k, kids)]);
                     p.apply(&update, scale).unwrap().install_at(&mut t, at(700));
                     let pairs = if edit == 1 {
-                        [(120., 64.), (112.5, 70.), (104., 80.)]
+                        [(120., 64.), (108., 70.), (88., 80.)]
                     } else {
-                        [(116., 100.), (114.5, 112.), (132., 132.)]
+                        [(104., 100.), (102.5, 112.), (100., 132.)]
                     };
                     for (ms, (a, b)) in [700, 850, 1100].into_iter().zip(pairs) {
                         drop(check(&mut t, ms, a, b));

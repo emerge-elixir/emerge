@@ -62,6 +62,32 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
         )
       end
 
+      def render(%{kind: :natural_offer}) do
+        row([width(px(10)), height(px(48))], [
+          column(
+            [
+              width(px(10)),
+              height(fill()),
+              Background.color(:blue),
+              Animation.animate([[height(px(40))], [height(content())]], 800, :linear)
+            ],
+            [
+              Input.button(
+                [
+                  width(px(10)),
+                  height(px(4)),
+                  Background.color(:red),
+                  focus_on_mount(),
+                  Event.on_focus(:focused),
+                  Animation.animate([[height(px(8))], [height(fill())]], 1600, :linear, :loop)
+                ],
+                none()
+              )
+            ]
+          )
+        ])
+      end
+
       def render(%{kind: :accordion, field: {phase, _}}), do: accordion(phase == :open, true)
 
       def render(%{kind: :paint_motion, field: {phase, _}}) do
@@ -400,6 +426,21 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
         wait_strip(p, &(&1 == goal))
       end
 
+      stop(p)
+    end
+
+    test "the committed child fills from its current parent offer, not the viewport" do
+      {p, _, _} = start("strip", :natural_offer)
+
+      wait_strip(
+        p,
+        &(&1 == String.duplicate("R", 8) <> String.duplicate("B", 32) <> String.duplicate(".", 8))
+      )
+
+      # Around halfway the parent spans 24px; the child is a quarter of the
+      # way from 8 to 24 (12px). Require both in the same committed buffer.
+      wait_strip(p, &Regex.match?(~r/^R{11,12}\.?B{9,14}\.+$/, &1))
+      wait_strip(p, &(&1 == String.duplicate("R", 8) <> String.duplicate(".", 40)))
       stop(p)
     end
 

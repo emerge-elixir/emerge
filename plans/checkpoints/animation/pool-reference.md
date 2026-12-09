@@ -1,5 +1,7 @@
 # Allocation reference dispositions (partial inventory)
 
+The nested natural-parent traces for bits 52, 54, 56 and 57 below describe the **prior** renderer. For current behavior see the [parent-owned sizing contract](../../animation.md#sizing-contract). The sibling allocation cases are unchanged.
+
 Compared to `1807828`, Rust paths below `native/emerge_skia/src/tree`. Reran the pinned binary for all 6 `layout::tests::animation_groups`, all 16 `layout::tests::dimension_samples` (outside `animation` name filter), and the two named `continuation` cases below: **24 passed on the reference**. A passing reference is not a retained port. Retained native allocation tests named below are in `tests/motion/sidebar.rs`.
 
 ## `layout/tests/animation_groups.rs`

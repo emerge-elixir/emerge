@@ -6,7 +6,6 @@ pub(super) struct Group<'a> {
     pub now: Instant,
     pub basis: Basis,
     pub stamp: Peers,
-    pub natural: bool,
     pub foreign: &'a Point,
     pub loop_valid: bool,
 }
@@ -24,14 +23,13 @@ impl Group<'_> {
         let s = t.property.spec().unwrap();
         let scale = f32::from_bits(self.basis.2);
         t.allocation.map_or_else(
-            || t.first_pixel(s, scale),
+            || t.first_pixel(scale),
             |a| a.presentation(t, s, t.current.value().unwrap(), scale, self.now),
         )
     }
     pub fn same(&self, t: &Track) -> bool {
         t.allocation.is_some_and(|p| {
             p.peers == self.stamp
-                && (!self.natural || p.basis.0 == self.basis.0)
                 && p.basis.1 == self.basis.1
                 && p.basis.2 == self.basis.2
                 && if p.hold_end > 0. {
@@ -68,14 +66,7 @@ impl Group<'_> {
         }
         group
     }
-    pub fn resolve(
-        &self,
-        t: &mut Track,
-        dest: f32,
-        stays: bool,
-        pending: Option<&Remaining>,
-    ) -> f32 {
-        let s = t.property.spec().unwrap();
+    pub fn resolve(&self, t: &mut Track, dest: f32, stays: bool, pending: Option<&Remaining>) {
         let pos = t.current.value().unwrap();
         let now = self.now;
         let elapsed = t.elapsed(now).as_secs_f64();
@@ -137,9 +128,5 @@ impl Group<'_> {
         };
         t.cache_interval(self.basis, ends, anchor, hold, self.stamp);
         t.peer_clock = clock;
-
-        t.allocation
-            .unwrap()
-            .presentation(t, s, pos, f32::from_bits(self.basis.2), now)
     }
 }

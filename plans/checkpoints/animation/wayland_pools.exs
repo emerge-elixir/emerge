@@ -198,17 +198,17 @@ defmodule WaylandPools do
               start =
                 await(fn {a, b, g} -> a in 39..55 and b in 119..151 and g > 360 end, capture)
 
-              mid = await(fn {a, b, g} -> a > 70 and b > 180 and g > 40 end, capture)
-              released = await(fn {a, b, g} -> a > 30 and b > 40 and g == 0 end, capture)
-              before_wrap = await(fn {_, b, g} -> b < 20 and g == 0 end, capture)
-              later = await(fn {_, b, g} -> b > 95 and g == 0 end, capture)
+              mid = await(fn {a, b, g} -> a > 65 and b > 145 and g > 60 end, capture)
+              released = await(fn {a, b, g} -> a > 55 and b > 85 and g == 0 end, capture)
+              before_wrap = await(fn {_, b, g} -> b < 94 and g > 2 end, capture)
+              later = await(fn {a, b, g} -> (a + b) in 158..160 and g == 0 end, capture)
               IO.inspect({api, start, mid, released, before_wrap, later}, label: mode)
 
             mode == "upward-loop" ->
               start = await(fn {a, b, _} -> a in 39..43 and b > 142 end, capture)
-              mid = await(fn {a, b, g} -> a >= 45 and b > 15 and g > 20 end, capture)
-              release = await(fn {a, b, g} -> a in 30..45 and b == 0 and g == 0 end, capture)
-              later = await(fn {a, b, g} -> a < 24 and b == 0 and g == 0 end, capture)
+              mid = await(fn {a, b, g} -> a >= 43 and b in 65..110 and g == 0 end, capture)
+              release = await(fn {a, b, g} -> a in 29..31 and b in 8..11 and g == 0 end, capture)
+              later = await(fn {a, b, g} -> a in 20..24 and b in 15..20 and g == 0 end, capture)
               IO.inspect({api, start, mid, release, later}, label: mode)
 
             true ->
@@ -256,13 +256,10 @@ defmodule WaylandPools do
           initial = await(fn {r, b} -> r in 40..49 and b > 110 end, capture)
           mid = await(fn {r, b} -> r in 53..72 and b in 20..95 end, capture)
 
-          released =
-            await(fn {r, b} -> r in if(unary, do: 15..30, else: 90..120) and b == 0 end, capture)
-
-          wrap =
-            await(fn {r, b} -> r in if(unary, do: 35..40, else: 40..60) and b == 0 end, capture)
-
-          IO.inspect({api, initial, mid, released, wrap}, label: mode)
+          # Both runs finish the parent at the child's first pixel key. A
+          # continuing child cannot expand the clip on its next wrap.
+          last = await(fn {r, b} -> r == 40 and b == 0 end, capture)
+          IO.inspect({api, initial, mid, last}, label: mode)
 
         mode in ["opacity-size", "opacity-share"] ->
           tree = fn goal ->

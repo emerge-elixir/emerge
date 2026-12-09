@@ -1,5 +1,3 @@
-//! A natural endpoint consumes visible extents, while a loop's next fill
-//! endpoint reserves against the *other* loops' old charges.
 use super::*;
 fn looper(axis: u8, start: f64, ms: f64, rgb: [u8; 3]) -> Bytes {
     block(&[
@@ -18,7 +16,7 @@ fn looper(axis: u8, start: f64, ms: f64, rgb: [u8; 3]) -> Bytes {
 // Pinned main driver: 40→fill/2s beside 120→fill/800ms. The second
 // child wraps between opportunities, or is replaced at .6 by 80→fill/500ms.
 #[test]
-fn competing_upward_loops_reserve_from_one_frozen_set() {
+fn independent_loops_share_the_current_parent_offer() {
     let epoch = Instant::now();
     let at = |ms| epoch + Duration::from_secs(2) + Duration::from_millis(ms);
     for axis in [1, 2] {
@@ -45,12 +43,20 @@ fn competing_upward_loops_reserve_from_one_frozen_set() {
                     let (w, h) = xy(600. * scale, 10. * scale);
                     t.refresh(w, h, scale).unwrap();
                     drop(t.seal().unwrap());
-                    let trace = if replace { REPLACED } else { UNCHANGED };
                     let mut pinned = None;
-                    for (ms, [room, w1, w2]) in [0, 250, 500, 600, 750, 850, 1000, 1250, 1500, 2000]
-                        .into_iter()
-                        .zip(trace)
-                    {
+                    for ms in [0, 250, 500, 600, 750, 850, 1000, 1250, 1500, 2000] {
+                        let changed = replace && ms >= 600;
+                        let room = if changed {
+                            336. - 216. * ((ms - 600) as f32 / 400.).min(1.)
+                        } else {
+                            600. - 440. * (ms as f32 / 1000.).min(1.)
+                        };
+                        let w1 = 40. + (room / 2. - 40.) * (ms % 2000) as f32 / 2000.;
+                        let w2 = if changed {
+                            80. + (room / 2. - 80.) * ((ms - 600) % 500) as f32 / 500.
+                        } else {
+                            120. + (room / 2. - 120.) * (ms % 800) as f32 / 800.
+                        };
                         if ms == 600 && replace {
                             p.apply(&set(3, 4, looper(axis, 80., 500., blue)), scale)
                                 .unwrap()
@@ -104,27 +110,3 @@ fn competing_upward_loops_reserve_from_one_frozen_set() {
         }
     }
 }
-const UNCHANGED: [[f32; 3]; 10] = [
-    [600., 40.0, 120.0],
-    [538.125, 95.0, 257.5],
-    [490.72647, 106.33929, 275.11365],
-    [448.88116, 104.458336, 243.67696],
-    [349.05597, 99.0522, 166.35574],
-    [315.59677, 92.40888, 114.381714],
-    [181.70932, 84.18244, 97.52687],
-    [120.02751, 63.136833, 56.890675],
-    [58.3457, 42.09122, 16.254478],
-    [100., 40.0, 60.0],
-];
-const REPLACED: [[f32; 3]; 10] = [
-    [600., 40.0, 120.0],
-    [538.125, 95.0, 257.5],
-    [490.72647, 106.33929, 275.11365],
-    [468.87177, 104.458336, 80.0],
-    [371.08496, 109.932304, 98.17461],
-    [295.00583, 105.15332, 85.532974],
-    [142.1283, 93.96059, 48.16771],
-    [126.47044, 70.47044, 56.0],
-    [62.980293, 46.980293, 16.0],
-    [56., 40.0, 16.0],
-];

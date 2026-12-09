@@ -5,7 +5,7 @@ defmodule EmergeSkia.LiveContentParentTest do
   alias EmergeSkia.TreeRenderer
 
   for policy <- [:reject, :warn_and_skip], axis <- [:width, :height] do
-    test "#{policy} releases the parent #{axis} to a child that continues looping" do
+    test "#{policy} keeps the parent #{axis} endpoint independent of the child loop" do
       {host, dim, cross, w, h, stride} =
         if unquote(axis) == :width,
           do: {&row/2, &width/1, &height/1, 240, 10, 4},
@@ -51,8 +51,7 @@ defmodule EmergeSkia.LiveContentParentTest do
         pixel.(p, 52) == red and pixel.(p, 95) == blue and pixel.(p, 155) == empty
       end)
 
-      Headless.pixels_matching(fn p -> pixel.(p, 95) == red and pixel.(p, 123) == empty end)
-      Headless.pixels_matching(fn p -> pixel.(p, 39) == red and pixel.(p, 64) == empty end)
+      Headless.pixels_matching(fn p -> pixel.(p, 39) == red and pixel.(p, 40) == empty end)
       for phase <- [:press, :release], do: Headless.button(r, phase, 2.0, 2.0)
       assert_receive {:child, %{x: 2.0, y: 2.0}}
     end

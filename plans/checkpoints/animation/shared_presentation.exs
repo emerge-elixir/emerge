@@ -123,8 +123,8 @@ defmodule SharedPresentation do
         cond do
           kind == :coupled and owners == 32 -> {w - 4, (w - 5)..w, 15..65, 75..205, w - 4}
           kind == :coupled -> {w - 4, 240..310, div(w, 2)..div(4 * w, 5), (w - 2)..w, w - 4}
-          owners == 32 -> {0, 590..610, 700..760, 610..650, 124}
-          true -> {0, 40..65, 105..130, 40..62, 0}
+          owners == 32 -> {0, 590..610, 820..960, (w - 30)..w, 124}
+          true -> {0, 40..65, 105..115, 39..40, 0}
         end
 
       strip = {mode, w, x}

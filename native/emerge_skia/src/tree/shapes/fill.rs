@@ -12,7 +12,6 @@ thread_local! {static ENDPOINT_GROUPS:std::cell::Cell<usize>=const{std::cell::Ce
 #[derive(Clone, Copy)]
 pub(super) struct Slot<'a> {
     length: Length,
-    shown: Option<f32>,
     content: f32,
     minimum: f32, // additional outer constraint supplied by the group, in device pixels
     scale: f32,
@@ -22,7 +21,6 @@ impl<'a> Slot<'a> {
     pub(super) fn new(e: &'a Elements, k: Key, length: Length, content: f32) -> Self {
         Self {
             length,
-            shown: None,
             content,
             minimum: 0.,
             scale: e.layout_scale(k),
@@ -82,18 +80,7 @@ impl<'e> Mounted<'e, Children> {
             .motion
             .allocation_charge(c, self.elements.layout_scale(c))
         {
-            let debit = if self.elements.attrs[c].loop_axis() == Some(0) {
-                self.elements
-                    .attrs
-                    .motion
-                    .reserved(c, v, self.elements.layout_scale(c))
-            } else {
-                v
-            };
-            return Slot {
-                shown: Some(v),
-                ..Slot::new(self.elements, c, Length::Px(0.), debit)
-            };
+            return Slot::new(self.elements, c, Length::Px(0.), v);
         }
         Slot::new(
             self.elements,
@@ -131,8 +118,7 @@ impl FlowCx<'_> {
                 .unwrap_or(s.content);
             self.assign_width(
                 c,
-                s.shown
-                    .unwrap_or_else(|| blend_charge(blend, s.content, width)),
+                blend_charge(blend, s.content, width),
                 i == 0 && break_before,
             );
         }
@@ -196,8 +182,6 @@ impl FillShares {
     pub(in crate::tree) fn take_endpoint_groups() -> usize {
         ENDPOINT_GROUPS.replace(0)
     }
-    // Resolve endpoint charges together, not against the other children's
-    // current samples. Only direct participants of this Row or Column share the pool.
     pub(in crate::tree) fn natural_extent(
         e: &mut Elements,
         k: Key,
@@ -205,49 +189,27 @@ impl FillShares {
         natural: f32,
         scale: f32,
     ) -> f32 {
-        let kids = e.children(k);
-        if let Some(&child) = kids.iter().find(|&&c| e.attrs[c].loop_axis() == Some(axis)) {
-            let n = kids.len();
-            let basis = (e.attrs.motion.sizing_revision, 0, scale.to_bits());
-            if e.slots[k].stats.loop_children(axis) {
-                let mut keys = [k; 32];
-                keys[..n].copy_from_slice(kids);
-                return e.attrs.motion.forecast(
-                    &[k],
-                    &keys[..n],
-                    basis,
-                    motion::allocation::Site::Natural,
-                    |offer, others| Self::remaining(offer.unwrap_or(0.), others, 0.),
-                    |visible| visible,
-                );
-            }
-            let slots = [kids[0], *kids.last().unwrap()];
-            let unit = Slot {
-                shown: None,
-                length: Length::Fill,
-                content: 0.,
-                minimum: 0.,
-                scale,
-                raw: &[],
-            };
-            return e.attrs.motion.forecast(
-                &[k],
-                &[child],
-                basis,
-                motion::allocation::Site::Natural,
-                |offer, _| {
-                    Self::group(offer, 0., &slots[..n], |_| unit)
-                        .and_then(|s| s.offer(unit))
-                        .unwrap_or(0.)
-                },
-                |visible| visible,
-            );
-        }
-        let child = (kids.len() == 1
-            && matches!(e.attrs[kids[0]].motion_effect, MotionEffect::LiteralLoop(_)))
-        .then(|| kids[0]);
-        e.attrs.motion.natural_parent(k, child, natural, scale)
+        // Supported animated children here are ordinary leaves. Their first
+        // key is a stable intrinsic contribution; their sampled fill is not.
+        let target = if e.slots[k].stats.children.has_loop_leaf() {
+            e.children(k)
+                .iter()
+                .map(|&c| {
+                    let a = &e.attrs[c];
+                    let scale = e.layout_scale(c);
+                    if a.loop_axis() == Some(axis) || a.motion_effect.literal_axis() == Some(axis) {
+                        e.attrs.motion.first_pixel(c, scale)
+                    } else {
+                        [a.sizing.width, a.sizing.height][axis].resolve(0., || scale)
+                    }
+                })
+                .sum()
+        } else {
+            natural
+        };
+        e.attrs.motion.natural_parent(k, target, scale)
     }
+    // Only direct participants of this Row or Column share the pool.
     pub(in crate::tree) fn prepare_regular(
         e: &mut Elements,
         k: Key,
@@ -258,9 +220,6 @@ impl FillShares {
         let scale = e.layout_scale(k);
         let basis = (e.topology, inner.to_bits(), scale.to_bits());
         let kids = e.children(k);
-        if matches!(e.attrs[k].motion_effect, MotionEffect::NaturalParent(_)) {
-            return;
-        } // prepared bottom-up with the parent's natural extent
         let Some(&owner) = kids
             .iter()
             .find(|&&c| e.attrs[c].motion_effect.keyframe_axis() == Some(axis))
@@ -281,7 +240,6 @@ impl FillShares {
             let finite = &keys[..n - 1];
             let gap = scale::pixels(e.attrs[k].main_spacing(axis).charge(), scale);
             let unit = Slot {
-                shown: None,
                 length: Length::Fill,
                 content: 0.,
                 minimum: 0.,
@@ -303,10 +261,10 @@ impl FillShares {
             };
             e.attrs.motion.forecast(
                 finite,
-                &keys[n - 1..n],
+                keys[n - 1],
                 basis,
-                motion::allocation::Site::Siblings(gap),
-                |debit, _| {
+                gap,
+                |debit| {
                     debit.map_or_else(
                         || split(None),
                         |v| Self::remaining(inner, v, gap * (n - 1) as f32),

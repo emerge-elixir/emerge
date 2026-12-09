@@ -307,8 +307,6 @@ impl Track {
 #[derive(Default)]
 pub(super) struct Motion {
     pub(super) sizes: size::Bank,
-    // Published sizing/placement inputs, not paint patches or sampled poses.
-    pub(in crate::tree) sizing_revision: u64,
     sampled_at: Option<Instant>, // layout reads the same opportunity as the owners
     tracks: HashMap<Key, Track>,
     active: Vec<Key>,
@@ -789,15 +787,6 @@ impl Tree {
                 }
                 e.touch(k);
                 self.layers.enqueue(pass, owner, e);
-                if owner != k
-                    && matches!(e.attrs[owner].motion_effect, MotionEffect::NaturalParent(_))
-                {
-                    self.layers.enqueue(
-                        e.attrs[owner].motion_effect.content_pass().unwrap(),
-                        owner,
-                        e,
-                    );
-                }
                 if let MotionEffect::NaturalParent(axis) = e.attrs[k].motion_effect
                     && e.children(k).len() == 2
                 {

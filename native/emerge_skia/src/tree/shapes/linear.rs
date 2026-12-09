@@ -97,8 +97,12 @@ impl Cursor {
 impl<const M: usize, const W: bool, const T: u8> Linear<M, W, T> {
     fn distribution(node: &Mounted<'_, Children>) -> Option<f32> {
         (node.attrs().motion_effect == MotionEffect::NaturalParent(M as u8)
-            && node.data().len() == 2)
-            .then(|| node.elements.attrs.motion.distribution(node.key))
+            && node.data().len() == 2
+            && node.elements.slots[node.key]
+                .stats
+                .children
+                .passive_fills(M as u8))
+        .then(|| node.elements.attrs.motion.distribution(node.key))
     }
     // Map between (x,y) and (main,cross), in either direction.
     fn axes(pair: [f32; 2]) -> [f32; 2] {
@@ -274,7 +278,10 @@ impl<const M: usize, const W: bool, const T: u8> LayoutBehaviour for Linear<M, W
         }
         let attrs = node.attrs();
         let blend = Self::distribution(&node);
-        let available = (W || attrs.sizing.width.definite() || blend.is_some()).then_some(cx.inner);
+        let available = (W
+            || attrs.sizing.width.definite()
+            || attrs.motion_effect == MotionEffect::NaturalParent(M as u8))
+        .then_some(cx.inner);
         let break_gap = scale::pixels(attrs.sizing.spacing[M], cx.scale);
         let charge = scale::pixels(attrs.main_spacing(M).charge(), cx.scale);
         let mut groups = Groups(node.data());
@@ -377,11 +384,6 @@ impl<const M: usize, const W: bool, const T: u8> LayoutBehaviour for Linear<M, W
         };
         let slot = |c, cx: &PlaceCx<'_>| {
             if let Some(px) = sampled(c) {
-                let px = if e.attrs[c].loop_axis() == Some(1) {
-                    e.attrs.motion.reserved(c, px, e.layout_scale(c))
-                } else {
-                    px
-                };
                 return fill::Slot::new(e, c, Length::Px(0.), px);
             }
             let fit = cx.child(c);
@@ -413,7 +415,9 @@ impl<const M: usize, const W: bool, const T: u8> LayoutBehaviour for Linear<M, W
             let split = if M == Y {
                 cx.declared_shares(node.key).or_else(|| {
                     FillShares::group(
-                        (W || style.height.definite() || blend.is_some()).then_some(area.height),
+                        (W || style.height.definite()
+                            || node.attrs().motion_effect == MotionEffect::NaturalParent(M as u8))
+                        .then_some(area.height),
                         scale::pixels(spacing.charge(), cx.scale),
                         line,
                         |c| slot(c, cx),

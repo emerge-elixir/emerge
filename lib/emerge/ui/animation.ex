@@ -144,6 +144,16 @@ defmodule Emerge.UI.Animation do
   its allocation until their group can release together. Loops are not finite
   waiters. Text, images, scroll clipping and hit regions follow the real layout.
 
+  A child takes the space its parent allocates **now**, not the space that
+  was available when its animation started. In supported nested `px → content()`
+  runs, a direct looping size leaf contributes its first pixel key to the
+  parent’s content target. Later samples or wraps do not retarget the parent.
+  For example, a Row going from 200px to content around a `40px → fill()`
+  loop finishes at 40px. With the Row halfway (120px) and the child a quarter
+  through its own interval, the child spans 60px. Replacing the declaration
+  can change that target. An ordinary, unanimated content parent still
+  measures its children normally.
+
   If native frame preparation fails, the last published layout and hit regions
   remain available. Repeated animation-only retries back off to a maximum 250ms
   delay; external updates and explicit retries are not throttled.

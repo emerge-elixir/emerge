@@ -192,7 +192,6 @@ impl Layers {
             self.invalidation_passes += 1;
         }
         let mut check_policies = false;
-        let mut new_sizing = false;
         while let Some(k) = e.touched.pop() {
             out.prepare_material(e, k);
             let depth = e.depth(k);
@@ -203,7 +202,6 @@ impl Layers {
                 .old_parent
                 .is_some_and(|(p, s)| p != m.parent || s.is_some() != m.slot.is_some());
             check_policies |= moved || change.reattached;
-            new_sizing |= moved || change.membership;
             let role = m.slot;
             let slot_change = change
                 .old_parent
@@ -280,7 +278,6 @@ impl Layers {
                 .before
                 .as_ref()
                 .zip(e.attrs.version.as_ref().and_then(|v| v.get(k)));
-            new_sizing |= shared.is_some_and(|(r, s)| r.block.attrs.sizing != s.block.attrs.sizing);
             let old_layout = change
                 .layout_before
                 .or_else(|| shared.map(|(r, _)| r.stats.own));
@@ -515,9 +512,6 @@ impl Layers {
                 e.orders.release(span);
             }
         }
-        if new_sizing {
-            e.attrs.motion.sizing_revision += 1;
-        }
         if check_policies {
             self.invalidate_scroll_policies(e);
         }
@@ -526,8 +520,8 @@ impl Layers {
         let next = &e.attrs[k];
         let depth = e.depth(k);
         let shape = e.slots[k].shape;
-        // A replacement loop can start at the old width/height. Observe its
-        // run identity at this opportunity even when no new measure propagates.
+        // A new first key can change a natural endpoint even when the
+        // normalized declaration and measured leaf size stay the same.
         if (matches!(next.motion_effect, MotionEffect::LiteralLoop(_))
             || next.loop_axis().is_some())
             && !std::ptr::eq(old_raw, e.raw(k))

@@ -37,7 +37,7 @@ impl Dependencies {
     pub(super) fn upward(self, i: usize) -> bool {
         self.roles(i) == 3
     }
-    fn passive_fills(self, axis: u8) -> bool {
+    pub(super) fn passive_fills(self, axis: u8) -> bool {
         self.cell & (4 << axis) == 0
     }
     pub fn late_nonfill(self) -> bool {
@@ -53,6 +53,9 @@ impl Dependencies {
     }
     // Marks the direct edges that can participate in a feedback pool.
     const LOOP_LEAF: u8 = 32;
+    pub(super) fn has_loop_leaf(self) -> bool {
+        self.edge & Self::LOOP_LEAF != 0
+    }
     const FORWARD_LEAF: u8 = 64;
     const OPACITY_SHARE: u8 = 128;
     const MULTIPLE_LOOPS: u8 = 32; // cell: more than one direct loop edge
@@ -238,7 +241,7 @@ impl Subtree {
                     || self.direct == 1
                         && a.shape_at[3] == 1
                         && kids.literal_pair(usize::from(axis))
-                        && kids.edge & Dependencies::LOOP_LEAF != 0
+                        && kids.has_loop_leaf()
                     || self.direct == 2
                         && !a.space_evenly
                         && a.sizing.spacing == [0.; 2]

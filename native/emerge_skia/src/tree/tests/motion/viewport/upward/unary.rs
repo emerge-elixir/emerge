@@ -18,7 +18,7 @@ fn cell(axis: u8, from: f64, run: bool, rgb: [u8; 3]) -> Bytes {
     )
 }
 #[test]
-fn a_cross_offered_unary_parent_consumes_its_only_childs_presentation() {
+fn a_cross_offered_unary_parent_gives_its_child_the_current_offer() {
     let start = Instant::now();
     let at = |ms| start + Duration::from_millis(ms);
     for axis in [1, 2] {
@@ -97,82 +97,35 @@ fn a_cross_offered_unary_parent_consumes_its_only_childs_presentation() {
                 };
                 let pin = check(&mut t, 0, 200., 40.);
                 let old = pin.rasterize().unwrap();
-                drop(check(&mut t, 250, 165., 60.));
-                drop(check(&mut t, 500, 134.2857, 68.57143));
-                let (id, k, b, trace) = match edit {
-                    1 | 5 | 6 | 7 => (
-                        if edit == 6 { 11 } else { 10 },
-                        if edit == 6 { 4 } else { outer },
-                        match edit {
-                            1 => host(170.),
-                            5 => block(&[px(axis, 240.), px(3 - axis, 11.)]),
-                            6 => block(&[px(axis, 4.), px(3 - axis, 1.)]),
-                            _ => host(240.),
-                        },
-                        [
-                            [121.14285, 68.33333],
-                            [100.54068, 66.203735],
-                            [84.76246, 62.934223],
-                            [56.42379; 2],
-                            [42.31784; 2],
-                            [28.211893; 2],
-                            [40.; 2],
-                        ],
-                    ),
-                    2 => (
-                        2,
-                        4,
-                        cell(axis, 80., false, [255, 0, 0]),
-                        [
-                            [121.14285, 80.],
-                            [105.71428, 80.],
-                            [95.42857, 80.],
-                            [80.; 2],
-                            [80.; 2],
-                            [80.; 2],
-                            [80.; 2],
-                        ],
-                    ),
-                    4 | 8 => (
+                drop(check(&mut t, 250, 160., 55.));
+                drop(check(&mut t, 500, 120., 60.));
+                let (id, k, b) = match edit {
+                    2 => (2, 4, cell(axis, 80., false, [255, 0, 0])),
+                    3 => (1, kind, cell(axis, 170., false, [0, 255, 0])),
+                    1 => (10, outer, host(170.)),
+                    5 => (10, outer, block(&[px(axis, 240.), px(3 - axis, 11.)])),
+                    6 => (11, 4, block(&[px(axis, 4.), px(3 - axis, 1.)])),
+                    4 => (
                         10,
                         outer,
-                        if edit == 8 {
-                            host(240.)
-                        } else {
-                            block(&[px(axis, 240.), px(3 - axis, 10.), number(35, 1.)])
-                        },
-                        [
-                            [121., 68.33333],
-                            [99.6528, 66.203735],
-                            [83.49257, 62.932438],
-                            [56.41181; 2],
-                            [42.30886; 2],
-                            [28.205906; 2],
-                            [40.; 2],
-                        ],
+                        block(&[px(axis, 240.), px(3 - axis, 10.), number(35, 1.)]),
                     ),
-                    _ => (
-                        1,
-                        kind,
-                        cell(axis, 170., false, [0, 255, 0]),
-                        [
-                            [170., 68.33333],
-                            [170., 79.22619],
-                            [170., 86.48809],
-                            [170., 97.38095],
-                            [170., 115.535706],
-                            [170., 133.69048],
-                            [170., 40.],
-                        ],
-                    ),
+                    _ => (10, outer, host(240.)),
                 };
                 p.apply(&set(id, k, b), scale)
                     .unwrap()
                     .install_at(&mut t, at(600));
-                for (ts, [room, child]) in [600, 750, 850, 1000, 1250, 1500, 2000]
-                    .into_iter()
-                    .zip(trace)
-                {
+                for ts in [600, 750, 850, 1000, 1250, 1500, 2000] {
+                    let room = match edit {
+                        2 => 104. - 24. * ((ts - 600) as f32 / 400.).min(1.),
+                        3 => 170.,
+                        _ => 200. - 160. * (ts as f32 / 1000.).min(1.),
+                    };
+                    let child = if edit == 2 {
+                        80.
+                    } else {
+                        40. + (room - 40.) * (ts % 2000) as f32 / 2000.
+                    };
                     drop(check(&mut t, ts, room, child));
                 }
                 assert!(pin.rasterize().unwrap() == old);
@@ -185,7 +138,7 @@ fn a_cross_offered_unary_parent_consumes_its_only_childs_presentation() {
                         )
                         .is_err()
                     );
-                    drop(check(&mut t, 2500, 30., 30.));
+                    drop(check(&mut t, 2500, 40., 40.));
                 }
             }
         }

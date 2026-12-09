@@ -5,7 +5,7 @@ defmodule EmergeSkia.LiveUpwardTest do
   alias EmergeSkia.TreeRenderer
 
   for policy <- [:reject, :warn_and_skip], axis <- [:width, :height] do
-    test "#{policy} releases the parent #{axis} to a looping fill, not to the last viewport offer" do
+    test "#{policy} shares the sampled parent #{axis}, not the viewport or a previous child frame" do
       {host, dim, cross, w, h, stride} =
         if unquote(axis) == :width,
           do: {&row/2, &width/1, &height/1, 240, 10, 4},
@@ -44,12 +44,15 @@ defmodule EmergeSkia.LiveUpwardTest do
       Headless.pixels_matching(fn p -> pixel.(p, 39) == red and pixel.(p, 180) == blue end)
 
       Headless.pixels_matching(fn p ->
-        pixel.(p, 44) == red and pixel.(p, 63) == blue and
-          match?(<<0, g, 0, 255>> when g > 0, pixel.(p, 99)) and pixel.(p, 160) == empty
+        pixel.(p, 42) == red and pixel.(p, 63) == blue and
+          pixel.(p, 99) == blue and pixel.(p, 160) == empty
       end)
 
-      Headless.pixels_matching(fn p -> pixel.(p, 8) == red and pixel.(p, 23) == empty end)
-      Headless.pixels_matching(fn p -> pixel.(p, 38) == red and pixel.(p, 43) == empty end)
+      Headless.pixels_matching(fn p ->
+        pixel.(p, 20) == red and pixel.(p, 37) == blue and pixel.(p, 40) == empty
+      end)
+
+      Headless.pixels_matching(fn p -> pixel.(p, 38) == red and pixel.(p, 40) == empty end)
       for ph <- [:press, :release], do: Headless.button(r, ph, 2.0, 2.0)
       assert_receive {:loop, %{x: 2.0, y: 2.0}}
 
@@ -109,7 +112,7 @@ defmodule EmergeSkia.LiveUpwardTest do
         pixel.(p, 53) == red and green.(p, 110) and pixel.(p, 170) == empty
       end)
 
-      Headless.pixels_matching(fn p -> pixel.(p, 8) == red and pixel.(p, 30) == empty end)
+      Headless.pixels_matching(fn p -> pixel.(p, 39) == red and pixel.(p, 40) == empty end)
       send(pid, {:scene, fn -> scene.(fill(), parent, [], 80) end})
       Headless.pixels_matching(fn p -> pixel.(p, 79) == red and pixel.(p, 80) == empty end)
       for ph <- [:press, :release], do: Headless.button(r, ph, 2.0, 2.0)
@@ -166,13 +169,17 @@ defmodule EmergeSkia.LiveUpwardTest do
       end)
 
       Headless.pixels_matching(fn p ->
-        pixel.(p, 70) == red and pixel.(p, 140) == blue and pixel.(p, 400) != empty and
+        pixel.(p, 55) == red and pixel.(p, 112) == blue and pixel.(p, 350) != empty and
           pixel.(p, 580) == empty
       end)
 
       send(pid, {:scene, fn -> scene.(true, 80, :yellow) end})
-      Headless.pixels_matching(fn p -> pixel.(p, 65) == red and pixel.(p, 150) == yellow end)
-      Headless.pixels_matching(fn p -> pixel.(p, 160) == empty and pixel.(p, 10) == red end)
+      Headless.pixels_matching(fn p -> pixel.(p, 51) == red and pixel.(p, 116) == yellow end)
+
+      Headless.pixels_matching(fn p ->
+        pixel.(p, 120) == empty and pixel.(p, 119) == yellow and pixel.(p, 10) == red
+      end)
+
       send(pid, {:scene, fn -> scene.(false, 8, :yellow) end})
 
       Headless.pixels_matching(fn p ->
