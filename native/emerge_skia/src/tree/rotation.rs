@@ -183,7 +183,7 @@ impl Subtree {
         if fill_enter
             && (self.mounts != 0
                 || self.children.pool & Dependencies::NONEMPTY != 0
-                || a.animation.has_exit()
+                || a.exit_axes() != 0
                 || a.animation.sampled() && !a.has_fill_enter() && !a.allows_deferred_width()
                 || a.states.any()
                 || a.scroll.port()
@@ -462,7 +462,7 @@ impl Subtree {
         let leaf = !self.mounted_enter
             && self.mounts == 0
             && kids.pool & Dependencies::NONEMPTY == 0
-            && !a.animation.has_exit()
+            && a.exit_axes() == 0
             && !a.states.any()
             && !a.scroll.port();
         let paint_only = leaf && matches!(a.motion_effect, MotionEffect::PaintOnly(_));
@@ -519,7 +519,7 @@ impl Subtree {
             && shape == Shape::El
             && !a.animation.sampled()
             && !self.mounted_enter
-            && !a.animation.has_exit()
+            && a.exit_axes() == 0
             && !a.states.any()
             && self.mounts == 0;
         let fixed_box = [b.width, b.height]

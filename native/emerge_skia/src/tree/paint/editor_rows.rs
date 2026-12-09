@@ -92,7 +92,7 @@ pub(super) fn paint(
 ) {
     let run = l.runs[k];
     let m = run.metrics;
-    let field = e.editors.get(&k);
+    let field = e.field_look(k);
     let src = l.text.lines(run);
     let inner = editor_line::inner(e, k, ctx);
     let Some(clip) = inner.intersection(ctx.clip) else {
@@ -100,9 +100,9 @@ pub(super) fn paint(
     };
     let selection = field.filter(|_| rules & CARET != 0).map(|v| v.selection);
     let bits = rules & 3;
-    let offset = field.map_or(0., |v| v.reveal.get());
+    let offset = field.map_or(0., |v| v.reveal);
     let visit = |f: &mut dyn FnMut(multiline::Row, f32, f32)| {
-        src.each(field, run.revision, inner.width, |i, r| {
+        src.each(e.editors.get(&k), run.revision, inner.width, |i, r| {
             let y = inner.y + (i as f32 * src.height - offset);
             let x = inner.x + ctx.text_align.offset(inner.width, r.width);
             f(r, x, y)

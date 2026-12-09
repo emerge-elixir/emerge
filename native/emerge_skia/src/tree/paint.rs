@@ -513,6 +513,7 @@ pub(super) fn compose(l: &mut Layers, e: &Elements, k: Key, requested: Outputs) 
         }
         let basis = Some(line.basis(*ctx, run.revision, field));
         l.editor_lines_changed |= field.geometry.replace(basis) != basis;
+        l.exits.visual_changed(k);
     }
     let parts = &mut l.parts;
     let row_mode = parts.compact();
@@ -1382,6 +1383,10 @@ impl Output {
                 plane: parent,
                 ..
             } = scope;
+            // Never replay even a cached hit program from a ghost.
+            if side == 1 && e.slots[k].private() {
+                continue;
+            }
             let (rounded_parent, mut branch) = match visit {
                 Visit::Leaf { bleed } => {
                     self.leaf(e, k, layers, scope, bleed);
@@ -1991,7 +1996,7 @@ impl Output {
                 let clip = line.inner.intersection(ctx.clip).unwrap_or_default();
                 glyphs.clip = Some(clip);
                 if glyphs.rules & CARET != 0
-                    && let Some(selection) = e.editors.get(&k).map(|v| v.selection)
+                    && let Some(selection) = e.field_look(k).map(|v| v.selection)
                     && selection.anchor != selection.cursor
                 {
                     let x = line.edge(selection.anchor);
@@ -2036,7 +2041,7 @@ impl Output {
             if glyphs.rules & CARET != 0
                 && ctx.rules & 1 == 0
                 && let Some(line) = &line
-                && let Some(mark) = e.editors[&k].marked
+                && let Some(mark) = e.field_look(k).unwrap().marked
             {
                 let span = mark.range();
                 let x = line.edge(span.start);
@@ -2051,13 +2056,13 @@ impl Output {
                 );
             }
             if glyphs.rules & CARET != 0
-                && !e.editors[&k].marked.is_some_and(|m| m.hidden)
+                && !e.field_look(k).unwrap().marked.is_some_and(|m| m.hidden)
                 && let Some(line) = &line
             {
                 let m = run.metrics;
                 let w = line.caret_width;
                 let rect = Rect {
-                    x: line.edge(e.editors[&k].selection.cursor),
+                    x: line.edge(e.field_look(k).unwrap().selection.cursor),
                     y: glyphs.pos[1] - m.ascent,
                     width: w,
                     height: m.height,
@@ -2554,10 +2559,13 @@ impl Tree {
         } else {
             None
         };
-        let exit_frame =
-            self.layers
-                .exits
-                .frame(&self.elements, &self.layers.frames, self.workspace.clone())?;
+        let exit_frame = self.layers.exits.frame(
+            &self.elements,
+            &self.layers.frames,
+            &self.layers.local_frames,
+            &self.layers.scroll,
+            self.workspace.clone(),
+        )?;
         let size_frame = self.elements.attrs.motion.size_frame(&exit_frame)?;
         o.install();
         let scene = Scene {

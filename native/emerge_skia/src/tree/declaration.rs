@@ -49,6 +49,7 @@ impl Order {
 pub(super) struct Record {
     // Displayed decorative variant on a private record, never an input selection.
     pub frozen_style: u8,
+    pub frozen: Option<Arc<motion::exit::Frozen>>,
     pub _grant: storage::Grant,
     pub id: u64,
     pub autofocus_mount: u64,
@@ -65,7 +66,9 @@ impl Record {
     // The writer accounts for shared blocks once per root.
     // A shared inline source is counted by digest in the separate media account.
     fn extent(&self) -> usize {
-        self._grant.bytes() + self.children._grant.bytes()
+        self._grant.bytes()
+            + self.children._grant.bytes()
+            + self.frozen.as_ref().map_or(0, |f| f.grant.bytes())
     }
 }
 // Fixed fanout bounds the amount copied at every directory level. A shallow
@@ -86,6 +89,11 @@ pub(super) struct Records {
     pub extent: usize,
 }
 pub(super) struct DepartingBranch {
+    pub policy: Arc<Block>,
+    // If an already-private child was displayed inside this cut, its first
+    // branch still owns those allocator slots. Pin it, never retire them twice.
+    pub _loans: Box<[Arc<DepartingBranch>]>,
+    pub owned: Option<Box<[Key]>>,
     pub ordinal: usize,
     pub cut: (u64, u16),
     pub from: motion::exit::Pose,
@@ -95,7 +103,15 @@ pub(super) struct DepartingBranch {
 }
 impl DepartingBranch {
     pub fn keys(&self) -> impl Iterator<Item = Key> + '_ {
-        self.members.iter().map(|(k, _)| *k)
+        self.owned
+            .iter()
+            .flat_map(|keys| keys.iter().copied())
+            .chain(
+                self.members
+                    .iter()
+                    .filter(|_| self.owned.is_none())
+                    .map(|(k, _)| *k),
+            )
     }
     pub fn root(&self) -> Key {
         self.members[0].0
@@ -111,6 +127,12 @@ pub(super) struct Projected {
     pub _grant: storage::Grant,
 }
 impl Projected {
+    pub fn branch(&self, k: Key) -> Option<&Arc<DepartingBranch>> {
+        self.branches
+            .binary_search_by_key(&k, |b| b.root())
+            .ok()
+            .map(|i| &self.branches[i])
+    }
     // Conservative single-version limit. The record grants themselves stay
     // with their original Arcs; a shared block may be counted twice here.
     pub fn resident_extent(&self) -> usize {

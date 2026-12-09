@@ -24,7 +24,7 @@ pub(super) struct Line<'a> {
 }
 impl<'a> Line<'a> {
     pub fn new(e: &Elements, l: &'a Layers, k: Key, ctx: PaintContext) -> Option<Self> {
-        let field = e.editors.get(&k);
+        let field = e.field_look(k);
         let run = l.runs.get(k)?;
         let m = run.metrics;
         let glyphs = l.text.glyphs.get(&run.span);
@@ -39,7 +39,7 @@ impl<'a> Line<'a> {
         let caret = field
             .and_then(|v| glyphs.get(v.selection.cursor))
             .map_or(end, |g| g.pos.x);
-        let focused = e.editor_focus == Some(Attachment(k, e.slots[k].attachment));
+        let focused = field.is_some_and(|v| v.focused);
         let origin = if e.slots[k].shape == Shape::Multiline {
             0. // Multiline alignment is per visual row, never per unwrapped run.
         } else if focused && m.spacing.may_reverse() && (caret < 0. || caret > end) {
@@ -49,7 +49,7 @@ impl<'a> Line<'a> {
         } else if focused && m.width + caret_width > inner.width {
             let pen = m.left + caret;
             let offset = field
-                .map_or(0., |v| v.reveal.get())
+                .map_or(0., |v| v.reveal)
                 .min(pen)
                 .max(pen + caret_width - inner.width)
                 .clamp(

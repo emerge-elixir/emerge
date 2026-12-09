@@ -100,14 +100,10 @@ defmodule Emerge.UI.Animation do
   keeps rendering the element until the exit animation finishes.
 
   `animate_exit/4` must use `:once` and is not allowed on the viewport root.
-  A departing row no longer takes input, but keeps its layout slot until its
-  last exit frame is displayed. A row can slide or fade out with its buttons
-  and labels: they keep their last displayed styling, but can no longer be
-  clicked or focused. The limit is eight direct children and sixteen elements
-  including the row. Its descendants can be `el`, rows, paragraphs of text,
-  text or empty leaves, without their own animations. Editors, scrollports,
-  Nearby content, images and interaction styles that change the font face or
-  size are not supported inside a departing row.
+  A departing subtree is a visual ghost: its last displayed controls, labels,
+  and Nearby content can fade or move together, but none take input. The
+  ghost keeps its place in layout or overlay order until its last exit frame
+  is displayed. A retained child moved elsewhere remains live at its new site.
 
       el(
         [

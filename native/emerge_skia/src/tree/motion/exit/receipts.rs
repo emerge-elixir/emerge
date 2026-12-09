@@ -79,8 +79,12 @@ impl<V: PartialEq> Receipts<V> {
     pub(super) fn tracks(&self, k: Key) -> bool {
         self.owners.contains_key(&k)
     }
-    pub(super) fn is_empty(&self) -> bool {
-        self.owners.is_empty()
+    pub(super) fn clear(&mut self) {
+        self.owners.clear();
+        self.invalidate()
+    }
+    pub(super) fn register(&mut self, k: Key) {
+        self.owners.insert(k, 0);
     }
     pub fn changed(&mut self, k: Key) {
         if let Some(mask) = self.owners.get_mut(&k) {

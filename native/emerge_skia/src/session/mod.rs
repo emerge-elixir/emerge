@@ -716,7 +716,8 @@ fn animation_extensions_nif() -> u64 {
     // Bit 60: Row paint entrance and flat text-row paint dismissal.
     // Bit 61: bounded nested Row dismissal with displayed descendant styles.
     // Bit 62: fixed scale-and-turn label cards in wrapped rows.
-    (1u64 << 63) - 1
+    // Bit 63: subtree paint exits, independent of widget shape.
+    u64::MAX
 }
 #[rustler::nif]
 fn enter_translations_nif() -> bool {

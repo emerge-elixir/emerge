@@ -333,7 +333,7 @@ pub(super) fn change_timing(data: &[u8]) -> Result<[Option<AxisTiming>; 7]> {
 impl Attrs {
     pub(super) fn allows_deferred_width(&self) -> bool {
         self.motion_effect == MotionEffect::ChangeWidth
-            && !self.animation.has_exit()
+            && self.exit_axes() == 0
             && self.layout_scale.is_none()
     }
     pub(super) fn has_fill_enter(&self) -> bool {
@@ -503,16 +503,16 @@ fn decode_funded(
                 declared_change = Some((offset, effect));
             }
             67 => {
-                if !matches!(shape, Shape::El | Shape::Row) || a.animation.has_exit() {
-                    return Err("expected one exit declaration on an El or Row".into());
+                if a.animation.has_exit() {
+                    return Err("expected one exit declaration".into());
                 }
                 let offset = (raw.len() - r.0.len()) as u32;
                 let axes = regular::validate_exit(r.block()?)?;
-                if shape == Shape::Row && axes != Some(0) {
-                    return Err("Row exit requires bounded translation or alpha".into());
+                if shape != Shape::El && axes.is_some_and(|axes| axes != 0) {
+                    return Err("size-changing exit requires an El".into());
                 }
                 if let Some(axes) = axes {
-                    a.shape_at[0] = offset | (u32::from(axes) << 30);
+                    a.exit_at = offset | (u32::from(axes) << 30);
                 }
                 a.animation.declare_exit();
             }
@@ -602,7 +602,7 @@ fn decode_funded(
         return Err("trailing attribute bytes".into());
     }
     if shape == Shape::Row
-        && (entrance.is_some() || a.animation.has_exit())
+        && entrance.is_some()
         && (a.animation.sampled() || declared_change.is_some())
     {
         return Err("Row lifecycle paint cannot share regular or change policies".into());
@@ -624,7 +624,7 @@ fn decode_funded(
                 || fill_enter_at.is_some()
                 || still_enter.is_some()
                 || still_font_enter.is_some()
-                || a.animation.has_exit()
+                || a.exit_axes() != 0
                 || states.any()
             {
                 return Err("unsupported composition of regular and change policies".into());
@@ -654,7 +654,7 @@ fn decode_funded(
         }
         a.shape_at[3] = 1;
         if !(pixel_axes[0] || a.sizing.width == Length::Fill)
-            || a.animation.has_exit()
+            || a.exit_axes() != 0
             || states.any()
             || layout_angle
             || a.layout_scale.is_some()
@@ -671,7 +671,7 @@ fn decode_funded(
             a.declared_axes[axis] = DeclaredAxis::SampledAuto;
         }
         if entrance.is_some()
-            || a.animation.has_exit()
+            || a.exit_axes() != 0
             || states.any()
             || layout_angle
             || a.layout_scale.is_some()
@@ -911,7 +911,7 @@ fn decode_funded(
         if let Some((image, fit)) = reach.backdrop {
             if shape != Shape::El
                 || !reach.only(&[12, 31, 32, 35])
-                || a.animation.has_exit()
+                || a.exit_axes() != 0
                 || states.any()
             {
                 return Err("image keyframes require an ordinary El paint policy".into());
@@ -922,7 +922,11 @@ fn decode_funded(
             a.decor.background_gradient = Default::default();
             // Identical file and fit alone have no sample-dependent output.
             if reach.only(&[12]) {
+                let exit = a.animation.has_exit();
                 a.animation = Default::default();
+                if exit {
+                    a.animation.declare_exit();
+                }
             }
         }
         let owner_ok = match spec.material {
@@ -1085,7 +1089,7 @@ fn decode_funded(
             && a.layout_scale.is_none()
             && !a.scroll.port()
             && !states.any()
-            && !a.animation.has_exit()
+            && a.exit_axes() == 0
         {
             a.declared_axes[0] = DeclaredAxis::SampledAuto;
         }
@@ -1093,7 +1097,7 @@ fn decode_funded(
             spec.apply(raw, 0., &mut a);
             if reach.has(78) {
                 if standalone_regular
-                    && !a.animation.has_exit()
+                    && a.exit_axes() == 0
                     && !states.any()
                     && pixel_axes == [true, true]
                     && reach.has(79)

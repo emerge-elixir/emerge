@@ -15,6 +15,38 @@ pub(super) struct Range {
     max: f64,
     step: f64,
 }
+impl super::Elements {
+    // Semantic rail/filled/thumb slots are the public order, not ordinals in
+    // the merged paint order. A ghost retains its displayed role. A claimed
+    // thumb need not be present in a departing slider.
+    pub(super) fn slider_slot(&self, k: super::Key, role: usize) -> Option<super::Key> {
+        if self.slots[k].private() {
+            return self
+                .children(k)
+                .iter()
+                .copied()
+                .find(|&c| self.ghost_look(c).and_then(|s| s.slider_role) == Some(role));
+        }
+        self.attrs
+            .version
+            .as_ref()
+            .and_then(|v| v.public(k))
+            .map_or_else(
+                || self.children(k).get(role),
+                |r| r.children.edges().children().get(role),
+            )
+            .copied()
+    }
+    pub(super) fn slider_role(&self, k: super::Key, c: super::Key) -> usize {
+        self.ghost_look(c)
+            .and_then(|s| s.slider_role)
+            .unwrap_or_else(|| {
+                (0..3)
+                    .find(|&i| self.slider_slot(k, i) == Some(c))
+                    .expect("declared slider slot")
+            })
+    }
+}
 impl Attrs {
     pub(super) fn slider_params(&self, raw: &[u8]) -> Result<(Range, f64), &'static str> {
         if self.shape_at.contains(&0) {

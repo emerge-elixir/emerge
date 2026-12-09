@@ -7,6 +7,10 @@ This file provides guidance to AI agents when working with code in this reposito
 When making plans, asking question or presenting anything be brief.
 Don't use coding harness planning mode all planning is done inside of plans/ folder.
 
+## Renderer invariants
+
+- Exit turns a displayed subtree into a render-only ghost. Never add a per-widget exit whitelist to fix a demo; see D29 in `guides/internals/retained-decisions.md`. Test the visible departure and the absence of input throughout the subtree.
+
 ## Build & Development Commands
 
 ```bash

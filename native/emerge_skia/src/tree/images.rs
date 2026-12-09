@@ -46,6 +46,24 @@ impl Images {
         }
         Ok(())
     }
+    pub fn freeze(&mut self, k: Key, source: &Source) -> Option<Source> {
+        if self
+            .slots
+            .get(k)
+            .is_some_and(|b| b.generation == 0 && &b.source == source)
+        {
+            return None;
+        }
+        let old = self.remove(k);
+        self.slots.insert(
+            k,
+            Binding {
+                source: source.clone(),
+                ..Binding::default()
+            },
+        );
+        old
+    }
     pub fn request(&mut self, k: Key) {
         self.generation += 1;
         let b = self.slots.entry(k).unwrap().or_default();

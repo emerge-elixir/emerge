@@ -20,7 +20,7 @@ mod selection;
 pub(super) use commands::Shelf;
 pub(crate) use commands::{Command, Motion};
 pub(crate) use selection::Pick;
-use selection::Selection;
+pub(super) use selection::Selection;
 const ENDPOINT_CHARGE: usize = 3 * (LIMIT + 1) + composition::MAX_CONTEXT + 4096 + 1024;
 pub(super) const RESIDENT: usize = ENDPOINT_CHARGE + receipts::CHARGE;
 type Link = Option<(Attachment, Arc<Endpoint>)>;

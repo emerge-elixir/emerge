@@ -9,10 +9,19 @@ impl ShapeMeta for Slider {
 
 impl Mounted<'_, Children> {
     fn slider_fraction(&self) -> f32 {
-        self.elements.sliders.get(&self.key).map_or_else(|| {
-            let (range, value) = self.attrs().slider_params(self.elements.raw(self.key)).expect("validated slider");
-            range.fraction(value)
-        }, |m| m.fraction)
+        if let Some(v) = self.elements.ghost_look(self.key).and_then(|v| v.fraction) {
+            return v;
+        }
+        self.elements.sliders.get(&self.key).map_or_else(
+            || {
+                let (range, value) = self
+                    .attrs()
+                    .slider_params(self.elements.raw(self.key))
+                    .expect("validated slider");
+                range.fraction(value)
+            },
+            |m| m.fraction,
+        )
     }
 }
 impl LayoutBehaviour for Slider {
@@ -34,31 +43,38 @@ impl LayoutBehaviour for Slider {
             })
     }
     fn offer_widths(node: Mounted<'_, Children>, cx: &mut FlowCx<'_>) {
-        let &[track, filled, thumb] = node.children() else {
-            unreachable!("validated slider slots")
-        };
-        let thumb_width = cx.offer_thumb(thumb);
+        let thumb = node.elements.slider_slot(node.key, 2);
+        let thumb_width = thumb.map_or(0., |c| cx.offer_thumb(c));
         let travel = (cx.inner - thumb_width).max(0.);
-        cx.impose_width(track, travel);
-        cx.impose_width(filled, travel * node.slider_fraction());
+        for &c in node.children() {
+            match node.elements.slider_role(node.key, c) {
+                0 => cx.impose_width(c, travel),
+                1 => cx.impose_width(c, travel * node.slider_fraction()),
+                _ if Some(c) != thumb => {
+                    cx.offer_thumb(c);
+                }
+                _ => (),
+            }
+        }
     }
     fn reflow(node: Mounted<'_, Children>, cx: &mut ReflowCx<'_>) -> Heights {
         line_height(node.children(), cx)
     }
     fn place_children(node: Mounted<'_, Children>, cx: &mut PlaceCx<'_>) {
-        let &[track, filled, thumb] = node.children() else {
-            unreachable!("validated slider slots")
-        };
         let area = cx.padded_area(node.attrs().sizing);
         let height = Constraint::Available(area.height);
-        let thumb_width = cx.occupied_at(thumb, height).w;
+        let thumb_width = node
+            .elements
+            .slider_slot(node.key, 2)
+            .map_or(0., |c| cx.occupied_at(c, height).w);
         let start = area.x + thumb_width * 0.5;
         let offset = (area.width - thumb_width).max(0.) * node.slider_fraction();
-        for (c, x) in [
-            (track, start),
-            (filled, start),
-            (thumb, area.x + offset),
-        ] {
+        for &c in node.children() {
+            let x = if node.elements.slider_role(node.key, c) == 2 {
+                area.x + offset
+            } else {
+                start
+            };
             cx.place(
                 c,
                 [

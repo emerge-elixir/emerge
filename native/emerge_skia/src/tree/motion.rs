@@ -130,8 +130,15 @@ impl Property {
     }
 }
 impl Track {
+    fn content_pass(&self) -> Option<layers::Pass> {
+        if matches!(self.property, Property::Exit(..)) {
+            None
+        } else {
+            self.source.attrs.motion_effect.content_pass()
+        }
+    }
     fn remember(&mut self, change: &mut changes::Change) {
-        if self.source.attrs.motion_effect.content_pass().is_some()
+        if self.content_pass().is_some()
             || change.cold
             || !change.prior.empty()
             || change
@@ -364,7 +371,7 @@ impl Motion {
         } else {
             self.tracks
                 .get(&k)
-                .filter(|t| t.source.attrs.motion_effect.content_pass().is_none())
+                .filter(|t| t.content_pass().is_none())
                 .map(|t| &t.pose)
         }
     }
@@ -418,12 +425,13 @@ impl Motion {
     }
     pub fn inherit(&mut self, old: &mut Self, v: &declaration::Records) {
         self.sampled_at = old.sampled_at;
-        for (k, t) in old.tracks.drain().filter(|(k, _)| {
-            v.get(*k).is_some_and(|r| {
-                r.stats.mounted_enter
-                    || r.block.attrs.animation.sampled()
-                    || r.block.attrs.animation.has_exit()
-            })
+        for (k, t) in old.tracks.drain().filter(|(k, t)| {
+            (v.public(*k).is_some() || matches!(t.property, Property::Exit(..)))
+                && v.get(*k).is_some_and(|r| {
+                    r.stats.mounted_enter
+                        || r.block.attrs.animation.sampled()
+                        || r.block.attrs.animation.has_exit()
+                })
         }) {
             let running = t.slot.is_some();
             self.insert(k, t, running);
@@ -432,7 +440,7 @@ impl Motion {
     pub fn bind_exit(
         &mut self,
         k: Key,
-        source: &Arc<declaration::Block>,
+        source: (&Arc<declaration::Block>, &Attrs),
         from: exit::Pose,
         done: &Point,
         change: &mut changes::Change,
@@ -446,8 +454,9 @@ impl Motion {
             return;
         }
         self.withdraw(k, change);
+        let (source, visual) = source;
         let spec = Spec::from_exit(&source.attrs, &source.raw);
-        let mut pose = source.attrs.clone();
+        let mut pose = visual.clone();
         from.apply(&mut pose);
         self.insert(
             k,
@@ -761,7 +770,7 @@ impl Tree {
                 t.terminal = done;
                 continue;
             }
-            if let Some(pass) = t.source.attrs.motion_effect.content_pass() {
+            if let Some(pass) = t.content_pass() {
                 let mut adjacent = false;
                 if let Some(axis) = t.source.attrs.motion_effect.keyframe_axis()
                     && let Some(s) = t.property.spec()

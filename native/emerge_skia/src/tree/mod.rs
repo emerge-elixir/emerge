@@ -509,10 +509,11 @@ struct Attrs {
     height_floor: Option<Bounds<f64>>,
     align: [Option<Alignment>; 2],
     space_evenly: bool,
-    // Shape-specific metadata. On an El, slot zero packs the exit offset and
-    // two literal exit axis bits; a change
+    // Shape-specific metadata. A change
     // group uses slots 1..4 for raw paint angle, zoom and alpha targets.
     shape_at: [u32; 4],
+    exit_at: u32, // independent of shape-specific operands (including slider slots)
+
     // Admission also checks operands masked by a tighter bound. This is not a layout input.
     largest_length_px: f64,
     family: Option<Family>,
@@ -573,7 +574,7 @@ impl Attrs {
         self.image_src.len != 0
     }
     fn exit_axes(&self) -> u8 {
-        (self.shape_at[0] >> 30) as u8
+        (self.exit_at >> 30) as u8
     }
     fn reveals_size(&self) -> bool {
         self.motion_effect == MotionEffect::FrozenReveal || self.changes_size()
@@ -596,21 +597,8 @@ impl Attrs {
                         && matches!(l,Length::Px(v) if v<=wire::ENTER_OFFSET_LIMIT)
             })
     }
-    fn exit_captures_change(&self) -> bool {
-        use motion::fields::Field;
-        let captured = Field::X.bit()
-            | Field::Y.bit()
-            | Field::Alpha.bit()
-            | Field::Width.bit()
-            | Field::Height.bit();
-        match self.motion_effect {
-            MotionEffect::ChangeGroup(mask) => mask & !captured == 0,
-            MotionEffect::ChangeWidth | MotionEffect::ChangeHeight => true,
-            _ => false,
-        }
-    }
     fn exit_offset(&self) -> usize {
-        (self.shape_at[0] & 0x3fff_ffff) as usize
+        (self.exit_at & 0x3fff_ffff) as usize
     }
     fn posed(&self) -> bool {
         self.pose != Pose::default()
@@ -692,23 +680,25 @@ impl Default for Subtree {
 }
 impl Subtree {
     fn over(owned: impl Iterator<Item = (Option<Slot>, Self)>) -> Self {
-        owned.fold(Self::default(), |mut s, (slot, c)| {
-            s.hit.child(slot, c.hit);
-            s.draw.child(c);
-            s.count += c.count;
-            s.height = s.height.max(1 + c.height);
-            s.mounted_constraints |=
-                c.mounted_constraints || (slot.is_some() && c.own.constrained_measure());
-            s.mounts += c.mounts + usize::from(slot.is_some());
-            s.escapes += c.escapes + usize::from(slot.is_some_and(Slot::escapes));
-            s.child_group_runs += c.group_runs;
-            s.stops.add_child(c.stops);
-            if slot.is_none() {
-                s.direct += 1;
-                s.children = s.children.union(c.own);
-            }
-            s
-        })
+        owned.fold(Self::default(), |s, (slot, c)| s.including(slot, c))
+    }
+    fn including(mut self, slot: Option<Slot>, c: Self) -> Self {
+        let s = &mut self;
+        s.hit.child(slot, c.hit);
+        s.draw.child(c);
+        s.count += c.count;
+        s.height = s.height.max(1 + c.height);
+        s.mounted_constraints |=
+            c.mounted_constraints || (slot.is_some() && c.own.constrained_measure());
+        s.mounts += c.mounts + usize::from(slot.is_some());
+        s.escapes += c.escapes + usize::from(slot.is_some_and(Slot::escapes));
+        s.child_group_runs += c.group_runs;
+        s.stops.add_child(c.stops);
+        if slot.is_none() {
+            s.direct += 1;
+            s.children = s.children.union(c.own);
+        }
+        self
     }
 }
 #[derive(Debug)]

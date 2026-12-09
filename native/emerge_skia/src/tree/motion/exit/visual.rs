@@ -1,0 +1,207 @@
+//! A receipt contains display values, never editor/slider endpoints, focus routes,
+//! image tickets, or a reference to the mutable scroll or animation controller.
+use super::*;
+use crate::raster_assets::Source;
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(in crate::tree) struct Field {
+    pub selection: editor::Selection,
+    pub marked: Option<editor::Marked>,
+    pub reveal: f32,
+    pub focused: bool,
+}
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(in crate::tree) struct Look {
+    pub field: Option<Field>,
+    pub fraction: Option<f32>,
+    pub slider_role: Option<usize>,
+    pub image: Option<Source>,
+    pub port: Option<scroll::View>,
+}
+#[derive(Debug)]
+pub(in crate::tree) struct Frozen {
+    pub look: Look,
+    pub grant: storage::Grant,
+}
+impl Elements {
+    pub fn ghost_look(&self, k: Key) -> Option<&Look> {
+        self.slots[k]
+            .private()
+            .then(|| {
+                self.attrs
+                    .version
+                    .as_ref()?
+                    .get(k)?
+                    .frozen
+                    .as_deref()
+                    .map(|f| &f.look)
+            })
+            .flatten()
+    }
+    pub fn field_look(&self, k: Key) -> Option<Field> {
+        self.ghost_look(k).and_then(|v| v.field).or_else(|| {
+            self.editors.get(&k).map(|v| Field {
+                selection: v.selection,
+                marked: v.marked,
+                reveal: v.reveal.get(),
+                focused: self.editor_focus == Some(Attachment(k, self.slots[k].attachment)),
+            })
+        })
+    }
+}
+impl Look {
+    fn at(k: Key, e: &Elements, s: &scroll::Ports) -> Self {
+        if let Some(look) = e.ghost_look(k) {
+            return look.clone();
+        }
+        Self {
+            field: e.field_look(k),
+            slider_role: None,
+            fraction: e.sliders.get(&k).map(|v| v.fraction),
+            image: e.images.bound(k).then(|| e.images.source(k).clone()),
+            port: e.attrs[k].scroll.tracked().then(|| s.view(k)),
+        }
+    }
+}
+#[derive(Clone)]
+pub(in crate::tree) struct Visual {
+    pub look: Look,
+    pub value: Option<Arc<str>>,
+    resolved: Option<(usize, f64)>,
+    pose: Option<Attrs>,
+    material: Option<(Spec, f64)>,
+}
+impl PartialEq for Visual {
+    fn eq(&self, b: &Self) -> bool {
+        self.pose.is_none()
+            && b.pose.is_none()
+            && self.look == b.look
+            && self.value == b.value
+            && self.resolved == b.resolved
+    }
+}
+impl Visual {
+    // These tracks put their sample in ordinary allocation/reflow, not in
+    // effective attrs. Freeze the installed local pixels before retiring them.
+    fn extent(k: Key, e: &Elements, frames: &SecondaryMap<Key, Rect>) -> Option<(usize, f64)> {
+        let a = &e.attrs[k];
+        let axis = a.shared_opacity_axis().or_else(|| {
+            if a.has_fill_enter() {
+                Some(0)
+            } else {
+                a.motion_effect
+                    .content_pass()
+                    .map(|p| usize::from(matches!(p, layers::Pass::Reflow | layers::Pass::Place)))
+            }
+        })?;
+        let f = frames.get(k)?;
+        Some((
+            axis,
+            f64::from([f.width, f.height][axis]) / f64::from(e.layout_scale(k)),
+        ))
+    }
+    pub fn needed(a: &Attrs, shape: Shape, stats: &Subtree) -> bool {
+        stats.mounted_enter
+            || a.animation.sampled()
+            || a.possible_art()
+            || a.scroll.tracked()
+            || shape.editor()
+            || shape == Shape::Slider
+    }
+    pub(super) fn at(
+        k: Key,
+        e: &Elements,
+        s: &scroll::Ports,
+        frames: &SecondaryMap<Key, Rect>,
+    ) -> Self {
+        Self {
+            look: Look::at(k, e, s),
+            value: e.editors.get(&k).map(|v| Arc::from(v.value.as_str())),
+            pose: e.attrs.motion.get(k).cloned(),
+            resolved: Self::extent(k, e, frames),
+            material: e.attrs.motion.tracks.get(&k).and_then(|t| {
+                Some((
+                    t.property.spec().filter(|s| s.material.is_some())?,
+                    t.current.value()?,
+                ))
+            }),
+        }
+    }
+    // Convert changing inputs into ordinary immutable paint/layout operands once,
+    // at admission. A ghost can then replay without ticking its former clocks.
+    pub fn freeze(
+        &self,
+        r: &declaration::Record,
+        mask: u8,
+        q: &mut storage::Allowance,
+    ) -> Result<Arc<declaration::Block>, String> {
+        let b = &r.block;
+        if self.pose.is_none() && self.value.is_none() && self.resolved.is_none() {
+            return Ok(b.clone());
+        }
+        let mut a = self.pose.clone().unwrap_or_else(|| b.styled(mask).clone());
+        let value = self.value.as_deref().map(str::as_bytes);
+        let bound = b.raw.len()
+            + value.map_or(0, <[u8]>::len)
+            + if self.material.is_some() {
+                a.material_bytes()
+            } else {
+                0
+            };
+        let grant = q.reserve(size_of::<declaration::Block>() + bound + 96)?;
+        let mut raw = declaration::Raw::with_capacity(bound);
+        raw.extend_from_slice(&b.raw);
+        if let Some((spec, pos)) = self.material {
+            let dest = match spec.material.unwrap() {
+                wire::regular::Material::Background => &mut a.decor.background_gradient,
+                wire::regular::Material::Border => &mut a.decor.border_gradient,
+                wire::regular::Material::Font => &mut a.font_gradient,
+                wire::regular::Material::Svg => &mut a.svg_gradient,
+                wire::regular::Material::Shadows => &mut a.decor.shadows,
+            };
+            if dest.len != 0 {
+                let start = raw.len();
+                spec.blend(&b.raw, pos)
+                    .unwrap()
+                    .visit(|bytes| raw.extend_from_slice(bytes));
+                *dest = decoration::Bytes {
+                    start: start as u32,
+                    len: (raw.len() - start) as u32,
+                };
+            }
+        }
+        if let Some(v) = value {
+            a.text = decoration::Bytes {
+                start: raw.len() as u32,
+                len: v.len() as u32,
+            };
+            raw.extend_from_slice(v);
+        }
+        if let Some((axis, px)) = self.resolved {
+            if axis == 0 {
+                a.sizing.width = Length::Px(px);
+                a.line_floor = None;
+            } else {
+                a.sizing.height = Length::Px(px);
+                a.height_floor = None;
+            }
+        }
+        a.states = Default::default();
+        a.animation = Default::default();
+        if b.attrs.animation.has_exit() {
+            a.animation.declare_exit();
+        }
+        a.motion_effect = if a.reveals_size() {
+            MotionEffect::FrozenReveal
+        } else {
+            MotionEffect::None
+        };
+        Ok(Arc::new(declaration::Block {
+            attrs: a,
+            raw,
+            owners: Default::default(),
+            media: b.media.clone(),
+            bindings: None,
+            _grant: grant,
+        }))
+    }
+}

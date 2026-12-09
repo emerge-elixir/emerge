@@ -18,7 +18,8 @@ struct Totals {
     styled: usize,
     animations: usize,
     exits: usize,
-    exit_rows: usize,
+    exit_members: usize,
+    dynamic: usize,
     changes: usize,
     field_sets: usize,
     multiline: usize,
@@ -44,8 +45,16 @@ impl Totals {
         let count = |n: &mut usize, v: usize| if add { *n += v } else { *n -= v };
         count(&mut self.nodes, 1);
         count(
-            &mut self.exit_rows,
-            usize::from(shape == Shape::Row && a.animation.has_exit()),
+            &mut self.dynamic,
+            usize::from(motion::exit::Visual::needed(a, shape, stats)),
+        );
+        count(
+            &mut self.exit_members,
+            if a.animation.has_exit() {
+                stats.count
+            } else {
+                0
+            },
         );
         count(
             &mut self.exits,
@@ -105,8 +114,8 @@ impl Totals {
 // A workspace is sent only on growth. Its arrays are provisioned against the
 // declaration, not borrowed from a computing tree. In steady state a turn
 // carries no computed stores. Two glyph generations can overlap in measure.
-const DIMENSIONS: usize = 32;
-#[derive(Default, Clone, Copy)]
+const DIMENSIONS: usize = 33;
+#[derive(Clone, Copy)]
 struct Capacity {
     // Already reserved by the writer for old and staged generational keys.
     // Unlike the payload dimensions below this extent includes headroom (and
@@ -120,6 +129,17 @@ struct Capacity {
     // None retains whole-order recordings. Switching policies replaces the
     // workspace: an older scene can still own the previous grant and pages.
     window: Option<paint::DrawDemand>,
+}
+impl Default for Capacity {
+    fn default() -> Self {
+        Self {
+            key_slots: 0,
+            dimensions: [0; DIMENSIONS],
+            fixed_window: false,
+            framed: false,
+            window: None,
+        }
+    }
 }
 impl Capacity {
     fn for_tree(
@@ -188,7 +208,8 @@ impl Capacity {
                 t.changes,
                 t.exits,
                 t.field_sets,
-                t.exit_rows,
+                t.exit_members.min(t.nodes),
+                t.dynamic.min(t.exit_members),
             ],
             window,
         })
@@ -254,7 +275,8 @@ impl Capacity {
             changes,
             exits,
             field_sets,
-            exit_rows,
+            exit_members,
+            dynamic,
         ] = self.dimensions;
         let editors = single + multi;
         let hits = paint::HitDemand {
@@ -304,7 +326,8 @@ impl Capacity {
             0,    // presentation receipts priced below
             0,    // sparse multi-field change sets priced below
             0,    // installed exit sources priced below
-            0,    // displayed row descendant receipts
+            0,    // displayed subtree receipts
+            0,    // dynamic visual receipts
         ];
         let legacy = std::iter::once(keys)
             .chain(self.dimensions)
@@ -413,7 +436,7 @@ impl Capacity {
                         + interaction::styles::credit(styled)
                         + motion::Motion::credit(animations)
                         + motion::size::Bank::credit(changes, field_sets)
-                        + motion::exit::Bank::credit(exits, exit_rows)
+                        + motion::exit::Bank::credit(exits, exit_members, dynamic, editors)
                         + paint::hover_credit(hover, SESSION_READERS)
                         + paint::slider_credit(sliders, SESSION_READERS)
                         + paint::bound_stop_credit(bound, SESSION_READERS),
@@ -434,7 +457,7 @@ impl Capacity {
         t.workspace = Some(Arc::new(std::sync::Mutex::new(grant)));
         base_room.reserve(&mut t)?;
         t.elements.attrs.motion.reserve(animations)?;
-        t.layers.exits.reserve(exits, exit_rows)?;
+        t.layers.exits.reserve(exits, exit_members, dynamic)?;
         t.elements.attrs.motion.sizes = motion::size::Bank::provision(changes)?;
         t.elements
             .editors
@@ -1091,6 +1114,7 @@ impl Publisher {
             let r = Record {
                 _grant: backing.split(RECORD),
                 frozen_style: 0,
+                frozen: None,
                 id: s.id,
                 autofocus_mount: old.map_or_else(
                     || {
@@ -1119,6 +1143,7 @@ impl Publisher {
             let r = Record {
                 _grant: backing.split(RECORD),
                 frozen_style: 0,
+                frozen: None,
                 id,
                 shape: old.shape,
                 autofocus_mount: old.autofocus_mount,
@@ -1439,14 +1464,17 @@ impl Publication {
                 t.elements
                     .sliders
                     .drain()
-                    .filter(|(k, _)| self.version.get(*k).is_some()),
+                    .filter(|(k, _)| self.version.public(*k).is_some()),
             );
-            workspace.elements.editor_focus = t.elements.editor_focus;
+            workspace.elements.editor_focus = t
+                .elements
+                .editor_focus
+                .filter(|a| self.version.public(a.0).is_some());
             workspace.elements.editors.extend(
                 t.elements
                     .editors
                     .drain()
-                    .filter(|(k, _)| self.version.get(*k).is_some())
+                    .filter(|(k, _)| self.version.public(*k).is_some())
                     .map(|(k, mut v)| {
                         if let Some(c) = &mut v.wrap {
                             c.get_mut().basis = None;
@@ -1470,6 +1498,7 @@ impl Publication {
             if self.version.get(k).is_some() {
                 if e.slots.contains_key(k) {
                     e.privatize(k);
+                    e.attrs.motion.withdraw(k, &mut e.slots[k].change);
                 }
             } else if e.slots.contains_key(k) {
                 t.layers.exits.bind(k, false, false);
@@ -1479,6 +1508,22 @@ impl Publication {
             }
         }
         if let Some(p) = &previous.projected {
+            for b in &p.branches {
+                let k = b.root();
+                if self
+                    .version
+                    .projected
+                    .as_ref()
+                    .is_some_and(|p| p.branch(k).is_none() && p.records.contains_key(&k))
+                {
+                    if e.slots.contains_key(k) {
+                        e.privatize(k);
+                        e.attrs.motion.withdraw(k, &mut e.slots[k].change);
+                    } else {
+                        e.attrs.motion.remove(k);
+                    }
+                }
+            }
             for k in p
                 .records
                 .keys()
@@ -1537,9 +1582,9 @@ impl Publication {
             t.layers.exits.bind(
                 k,
                 !private && (r.block.attrs.animation.has_exit() || r.stats.fill_enter()),
-                !private && r.shape == Shape::Row && r.block.attrs.animation.has_exit(),
+                !private && r.block.attrs.animation.has_exit(),
             );
-            t.layers.exits.changed_branch(k, &self.version);
+            t.layers.exits.changed_branch(k, &old, &self.version);
             if !e.slots.contains_key(k) {
                 let id = if private { 0 } else { r.id };
                 e.slots.cache(k, Mount::new(id, r.shape, r.index));
@@ -1603,7 +1648,13 @@ impl Publication {
             } else {
                 c.art == ArtChange::Request
             };
-            if request || rebuild && r.block.attrs.has_art() && !e.images.bound(k) {
+            if private {
+                if let Some(source) = r.frozen.as_ref().and_then(|f| f.look.image.as_ref())
+                    && let Some(old) = e.images.freeze(k, source)
+                {
+                    e.slots[k].change.image.get_or_insert(old);
+                }
+            } else if request || rebuild && r.block.attrs.has_art() && !e.images.bound(k) {
                 e.images.request(k);
             }
             e.touch(k);
@@ -1637,9 +1688,14 @@ impl Publication {
                 let k = b.root();
                 let prior = e.attrs[k].clone();
                 let r = self.version.get(k).unwrap();
-                e.attrs
-                    .motion
-                    .bind_exit(k, &r.block, b.from, &b.done, &mut e.slots[k].change, at);
+                e.attrs.motion.bind_exit(
+                    k,
+                    (&b.policy, r.block.styled(r.frozen_style)),
+                    b.from,
+                    &b.done,
+                    &mut e.slots[k].change,
+                    at,
+                );
                 if prior.offset != e.attrs[k].offset
                     || prior.opacity != e.attrs[k].opacity
                     || prior.sizing != e.attrs[k].sizing

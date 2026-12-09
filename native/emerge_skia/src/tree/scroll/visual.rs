@@ -142,6 +142,11 @@ impl Tree {
         while i < self.layers.scroll.active.len() {
             let k = self.layers.scroll.active[i];
             let s = self.layers.scroll.states.get_mut(&k).unwrap();
+            if self.elements.slots[k].private() {
+                s.visual.listed = false;
+                self.layers.scroll.active.swap_remove(i);
+                continue;
+            }
             let old = s.view;
             if let Some(at) = s.visual.sample(&mut s.view, now, period) {
                 i += 1;

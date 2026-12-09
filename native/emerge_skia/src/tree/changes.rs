@@ -113,6 +113,11 @@ impl Elements {
                 self.attrs.version.as_ref().and_then(|v| v.get(k)).cloned();
         }
         self.attrs.motion.freeze(k);
+        self.sliders.remove(&k);
+        self.editors.remove(&k);
+        if self.editor_focus.is_some_and(|a| a.0 == k) {
+            self.editor_focus = None;
+        }
         self.slots[k].change.unpublished = true;
         self.touch(k);
     }
@@ -202,6 +207,7 @@ impl Layers {
         }
         let mut check_policies = false;
         while let Some(k) = e.touched.pop() {
+            self.exits.visual_changed(k);
             out.prepare_material(e, k);
             let depth = e.depth(k);
             let m = &mut e.slots[k];
@@ -230,6 +236,18 @@ impl Layers {
                 self.invalidate_composition(k, depth, Outputs::Draw);
             }
             if change.unpublished {
+                let frozen = e.ghost_look(k);
+                if frozen.is_some_and(|v| v.fraction.is_some()) {
+                    self.enqueue(Pass::Flow, k, e);
+                    self.enqueue(Pass::Place, k, e);
+                }
+                if frozen.is_some_and(|v| v.field.is_some()) {
+                    self.text_changed(k, e);
+                }
+                if frozen.is_some_and(|v| v.port.is_some()) {
+                    self.enqueue(Pass::Place, k, e);
+                }
+                self.invalidate_composition(k, depth, Outputs::Draw);
                 self.navigation_changed |=
                     e.slots[k].stats.affects_navigation(self.has_hover_styles);
                 self.invalidate_composition(k, depth, Outputs::Hit);
@@ -447,7 +465,12 @@ impl Layers {
                 }
                 // The mount spec can outlive a rebind or withdrawal. Sample its fields
                 // over the ordinary declaration that actually produced the old frame.
-                let (base, spec) = if change.enter_before {
+                let (base, spec) = if change.exit_before {
+                    (
+                        &e.attrs.version.as_ref().unwrap().get(k).unwrap().block,
+                        None,
+                    )
+                } else if change.enter_before {
                     (
                         change.before.as_ref().map(|r| &r.block).unwrap_or_else(|| {
                             &e.attrs.version.as_ref().unwrap().get(k).unwrap().block
@@ -457,7 +480,18 @@ impl Layers {
                 } else {
                     (source, None)
                 };
-                let mut prior = base.styled(change.style_before).clone();
+                let style = if change.exit_before {
+                    e.attrs
+                        .version
+                        .as_ref()
+                        .unwrap()
+                        .get(k)
+                        .unwrap()
+                        .frozen_style
+                } else {
+                    change.style_before
+                };
+                let mut prior = base.styled(style).clone();
                 if matches!(change.prior, Prior::CardTurn(..)) {
                     prior.motion_effect = MotionEffect::CardTurn;
                 }

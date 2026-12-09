@@ -116,22 +116,15 @@ fn a_departing_flat_row_keeps_its_labels_and_releases_the_next_rows_slot_on_disp
 }
 
 #[test]
-fn a_sparse_edit_cannot_turn_a_parkable_row_into_an_unfunded_branch() {
+fn a_sparse_editor_replacement_leaves_its_displayed_value_but_no_input_endpoint() {
     let at = Instant::now();
     let mut p = Publisher::new(0);
     let mut t = Tree::for_session(0);
     p.apply(&list(surface(&[fade()])), 1.)
         .unwrap()
         .install_at(&mut t, at);
-    let shown = draw(&mut t, at);
-    // Replace one direct leaf without resending the row, or add a ninth
-    // plain leaf. Both failures precede name withdrawal and clock creation.
-    let ids = (10..19).collect::<Vec<_>>();
-    let nine = std::iter::once(edges(2, 1, &ids))
-        .chain(ids.iter().map(|&id| node(id, 5, text("nine"), &[])))
-        .collect::<Vec<_>>();
-    for invalid in [
-        patch(
+    p.apply(
+        &patch(
             3,
             8,
             &[
@@ -139,21 +132,20 @@ fn a_sparse_edit_cannot_turn_a_parkable_row_into_an_unfunded_branch() {
                 node(9, 10, text("editor"), &[]),
             ],
         ),
-        patch(2, 2, &nine),
-    ] {
-        assert!(
-            p.apply(&invalid, 1.)
-                .err()
-                .unwrap()
-                .contains("unsupported live exit")
-        );
-    }
-    let next = draw(&mut t, at);
-    assert!(shown.rasterize().unwrap() == next.rasterize().unwrap());
-    assert_eq!(next.hits.target_at(next.viewport, 78., 8.).unwrap().1, 2);
-    let edit = set(4, 5, text("updated"));
-    p.apply(&edit, 1.).unwrap().install_at(&mut t, at);
-    assert!(draw(&mut t, at).rasterize().unwrap() != shown.rasterize().unwrap());
+        1.,
+    )
+    .unwrap()
+    .install_at(&mut t, at);
+    let k = t.elements.ids[&9];
+    let shown = draw(&mut t, at);
+    assert!(t.elements.editors.contains_key(&k));
+    p.apply_with_frame(&patch(2, 0, &[]), 1., None, shown.exit_frame.clone())
+        .unwrap()
+        .install_at(&mut t, at);
+    let gone = draw(&mut t, at);
+    assert!(gone.rasterize().unwrap() == shown.rasterize().unwrap());
+    assert!(!t.elements.editors.contains_key(&k));
+    assert!(gone.hits.target_at(gone.viewport, 78., 8.).is_none());
 }
 
 #[test]
@@ -240,9 +232,8 @@ fn a_cut_uses_the_installed_button_style_and_label_not_a_newer_unshown_frame() {
 }
 
 #[test]
-fn a_sparse_edit_below_the_row_must_still_fit_its_display_receipt() {
-    // Row + inner Row + fourteen leaves exactly fill the receipt. The edited
-    // parent is not the exit owner, and none of its old labels are resent.
+fn a_wide_sparse_edit_is_not_a_ghost_membership_limit() {
+    // Cross the former sixteen-member ceiling with a sparse order edit.
     let mut t = Tree::for_session(0);
     let mut p = Publisher::new(0);
     let at = Instant::now();
@@ -256,19 +247,19 @@ fn a_sparse_edit_below_the_row_must_still_fit_its_display_receipt() {
     .chain(ids.iter().map(|&id| node(id, 5, text("x"), &[])))
     .collect::<Vec<_>>();
     p.apply(&upload(&doc), 1.).unwrap().install_at(&mut t, at);
-    let shown = draw(&mut t, at);
+    let _before = draw(&mut t, at);
     let extra = (4..19).collect::<Vec<_>>();
-    assert!(
-        p.apply(
-            &patch(
-                3,
-                3,
-                &[edges(3, 1, &extra), node(18, 5, text("extra"), &[])]
-            ),
-            1.
-        )
-        .is_err()
-    );
+    p.apply(
+        &patch(
+            3,
+            3,
+            &[edges(3, 1, &extra), node(18, 5, text("extra"), &[])],
+        ),
+        1.,
+    )
+    .unwrap()
+    .install_at(&mut t, at);
+    let shown = draw(&mut t, at);
     p.apply_with_frame(&patch(2, 0, &[]), 1., None, shown.exit_frame.clone())
         .unwrap()
         .install_at(&mut t, at);
@@ -321,4 +312,165 @@ fn a_claimed_inner_button_is_not_painted_or_retired_with_the_removed_row() {
         scene.hits.target_at(scene.viewport, 30., 28.).unwrap().0,
         target
     );
+}
+
+#[test]
+fn a_nearby_column_freezes_ordinary_and_nearby_ink_from_the_same_install() {
+    use crate::tree::tests::nearby::mounted;
+    let at = Instant::now();
+    let ms = |m| at + Duration::from_millis(m);
+    let layer = |rgb| block(&[px(1, 80.), px(2, 20.), color(rgb), vec![40, 1]]);
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    p.apply(
+        &upload(&[
+            mounted(node(1, 4, layer([0, 0, 255]), &[]), &[(6, 2)]),
+            node(2, 3, block(&[px(1, 80.), px(2, 20.), fade()]), &[3]),
+            mounted(node(3, 4, layer([255, 0, 0]), &[]), &[(6, 4)]),
+            node(
+                4,
+                4,
+                block(&[
+                    px(1, 20.),
+                    px(2, 10.),
+                    color([0, 255, 0]),
+                    vec![40, 1],
+                    scalar_spec(35, &[1., 0.], 100., "linear", &[0]),
+                ]),
+                &[],
+            ),
+        ]),
+        1.,
+    )
+    .unwrap()
+    .install_at(&mut t, at);
+    present_initial(&mut t, at, 96., 48., 1.);
+    let shown = draw(&mut t, ms(25));
+    let before = shown.rasterize().unwrap();
+    let key = shown.hits.target_at(shown.viewport, 2., 2.).unwrap();
+    assert_eq!(key.1, 4);
+    let discarded = draw(&mut t, ms(90));
+    assert!(discarded.rasterize().unwrap() != before);
+    p.apply_with_frame(&patch(2, 0, &[]), 1., None, shown.exit_frame.clone())
+        .unwrap()
+        .install_at(&mut t, ms(91));
+    let gone = draw(&mut t, ms(91));
+    assert!(gone.rasterize().unwrap() == before);
+    assert!(gone.hits.captured(key.0, 2., 2.).is_none());
+    assert_eq!(gone.hits.target_at(gone.viewport, 2., 2.).unwrap().1, 1);
+    t.motion_endpoints().observe(ms(91));
+    let half = draw(&mut t, ms(181));
+    let pixels = half.rasterize().unwrap();
+    assert!(
+        pixels[1] > 20 && pixels[1] < before[1] && pixels[2] > 20,
+        "{:?}",
+        &pixels[..4]
+    );
+    assert_eq!(&pixels[4 * 30..4 * 30 + 4], &[128, 0, 127, 255]);
+    assert_eq!(half.hits.target_at(half.viewport, 2., 2.).unwrap().1, 1);
+}
+
+#[test]
+fn a_departing_thumb_does_not_change_its_replacements_semantic_slot() {
+    let at = Instant::now();
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    let thumb = |id, ink, fields: Vec<Bytes>| {
+        node(
+            id,
+            4,
+            block(
+                &[
+                    vec![px(1, 20.), px(2, 20.), color(ink), vec![40, 1]],
+                    fields,
+                ]
+                .concat(),
+            ),
+            &[],
+        )
+    };
+    p.apply(
+        &upload(&[
+            node(
+                1,
+                13,
+                crate::tree::tests::slider::attrs(0., 100., 25., 1.),
+                &[2, 3, 4],
+            ),
+            node(2, 4, block(&[]), &[]),
+            node(3, 4, block(&[]), &[]),
+            thumb(4, [255, 0, 0], vec![fade()]),
+        ]),
+        1.,
+    )
+    .unwrap()
+    .install_at(&mut t, at);
+    let shown = draw(&mut t, at);
+    let old = t.elements.ids[&4];
+    let f = t.layers.frames[old];
+    p.apply_with_frame(
+        &patch(4, 5, &[thumb(5, [0, 255, 0], vec![])]),
+        1.,
+        None,
+        shown.exit_frame.clone(),
+    )
+    .unwrap()
+    .install_at(&mut t, at);
+    let both = draw(&mut t, at);
+    assert_eq!(t.layers.frames[old], f);
+    assert_eq!(t.layers.frames[t.elements.ids[&5]], f);
+    assert_eq!(
+        both.hits
+            .target_at(both.viewport, f.x + 4., f.y + 4.)
+            .unwrap()
+            .1,
+        5
+    );
+}
+
+#[test]
+fn a_parent_cut_keeps_an_already_departing_child_at_its_installed_alpha() {
+    let at = Instant::now();
+    let ms = |m| at + Duration::from_millis(m);
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    let box_attrs = |rgb| block(&[px(1, 80.), px(2, 20.), color(rgb), fade()]);
+    p.apply(
+        &upload(&[
+            node(1, 3, block(&[]), &[2]),
+            node(2, 3, box_attrs([255, 0, 0]), &[3]),
+            node(3, 4, box_attrs([0, 255, 0]), &[]),
+        ]),
+        1.,
+    )
+    .unwrap()
+    .install_at(&mut t, at);
+    let a = draw(&mut t, at);
+    let inner = t.elements.ids[&3];
+    p.apply_with_frame(&patch(3, 0, &[]), 1., None, a.exit_frame.clone())
+        .unwrap()
+        .install_at(&mut t, at);
+    let _ = draw(&mut t, at);
+    t.motion_endpoints().observe(at);
+    let b = draw(&mut t, ms(90));
+    let ink = b.rasterize().unwrap();
+    assert!(ink[0] > 100 && ink[1] > 100);
+    drop(draw(&mut t, ms(160)));
+    p.apply_with_frame(&patch(2, 0, &[]), 1., None, b.exit_frame.clone())
+        .unwrap()
+        .install_at(&mut t, ms(161));
+    let c = draw(&mut t, ms(161));
+    assert_eq!(&c.rasterize().unwrap()[..4], &ink[..4]);
+    assert!(t.elements.slots[inner].private());
+    assert!(t.elements.attrs.motion.get(inner).is_none());
+    t.motion_endpoints().observe(ms(161));
+    drop(draw(&mut t, ms(390)));
+    t.motion_endpoints().observe(ms(390));
+    let mut d = p.cleanup(1., None).unwrap();
+    while !d.apply_slice() {}
+    d.check_extent().unwrap();
+    let next = d.publish();
+    p.release(d, true);
+    next.install_at(&mut t, ms(391));
+    assert!(!t.elements.slots.contains_key(inner));
 }

@@ -12,7 +12,7 @@ pub(crate) struct ImeBatch {
     // Scalar offsets within preedit, None hides the caret.
     pub cursor: Option<(u32, u32)>,
 }
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(in crate::tree) struct Marked {
     start: usize,
     removed: usize,

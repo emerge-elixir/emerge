@@ -228,23 +228,22 @@ paint X/Y translation and/or alpha on a Row as well as an El, with the same
 nonempty field set in every keyframe. The Row cannot combine these lifecycle
 fields with a regular or change policy.
 
-Tag `67` declares a once-only exit on a non-root El or (bit 60) Row. El exit
-keyframes can declare paint X/Y, alpha and/or width/height (pixel, content,
-fill or weighted fill); Row exit keyframes are bounded paint X/Y and/or alpha
-only. Detached export validates but does not apply the exit. Live removal
-has narrower site and composition requirements: a block El with at most one
-plain Text/Empty leaf, or a Row under an El, Row or Column. Bit 60 admits
-up to eight plain Text/Empty children of a departing Row. Bit 61 keeps the
-eight-child limit but admits up to sixteen elements including the Row, with
-ordinary El, Row, Paragraph (direct Text only), Text and Empty descendants.
-Descendants may use decorative states, but not state-dependent font faces or
-sizes, images, scrollports, layout scale, Nearby or another animation. No
-new wire tag: bit 61 negotiates the live site, not a different keyframe
-encoding. Qualified live El exits can use bounded pixel axes, not symbolic
-lengths. In the removal scene the owner and its departing descendants give up
-public order and input but keep their private layout slot until the terminal
-frame is installed. A dormant exit does not suppress a supported regular
-first frame.
+Tag `67` declares a once-only exit on a non-root subtree. Bit 63 admits paint
+translation and/or alpha without filtering the owner, descendants or child count.
+Removal captures the installed visual records, including ordinary and Nearby
+edges. They keep their layout or overlay positions but contribute no input.
+Only installation of the terminal exit frame permits reclamation. Size-changing
+live exits still require an El and independently bounded pixel operands, not
+symbolic lengths. Detached export validates but does not apply the exit; a
+dormant exit does not suppress a supported regular first frame.
+
+Older live readers admitted a plain El card under an El, Row or Column. Bit 60
+also admitted Rows with up to eight direct Text/Empty leaves. Bit 61 retained
+the eight-child limit but allowed up to sixteen elements including the Row,
+with ordinary El, Row, Paragraph (direct Text only), Text and Empty descendants
+and decorative states. It excluded state-dependent font faces/sizes, images,
+scrollports, layout scale, Nearby and descendant animations. These limits are
+for compatibility projection only. Neither bit 61 nor bit 63 adds a wire tag.
 
 The retained reader uses the existing scroll tags. Axis enables are `7` (Y) and `8` (X). Legacy pixel offsets `38`/`39` retain their encoding; an explicit position on the same axis takes precedence in either field order:
 

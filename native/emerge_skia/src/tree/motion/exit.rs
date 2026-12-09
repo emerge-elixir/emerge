@@ -3,7 +3,9 @@
 //! writable bank catches up only the occurrences changed since it was sealed.
 use super::*;
 mod receipts;
+mod visual;
 use receipts::{Receipts, Table};
+pub(in crate::tree) use visual::{Frozen, Look, Visual};
 
 #[derive(Clone, Copy, PartialEq)]
 pub(in crate::tree) struct Pose {
@@ -68,6 +70,9 @@ impl Pose {
             0
         };
         let axes = self.held | a.exit_axes() | a.change_pixel_axes() | enter | regular;
+        if a.exit_axes() == 0 && !a.bounded_pixel_axes(axes) {
+            return Ok(Self { held: 0, ..self });
+        }
         if !a.bounded_pixel_axes(axes) {
             return Err("departing size requires bounded literal axes".into());
         }
@@ -109,37 +114,27 @@ impl Pose {
         f64::from(self.opacity.unwrap_or(255)) / 255.
     }
 }
-// Only Row exits have descendant receipts. Ordinary pulses update the owner's
-// pose without walking its children. Each pinned reader owns immutable records
-// and style masks, not a document root, input path or second layout tree.
-pub(in crate::tree) const ROW_MEMBERS: usize = 16;
+// Pin only records in exit subtrees. Nested exits share member receipts; the
+// installed reader never pins the rest of the accepted document or an input map.
 #[derive(Clone)]
 pub(in crate::tree) struct Member {
-    pub key: Key,
     pub record: Arc<declaration::Record>,
+    pub loan: Option<std::sync::Weak<declaration::DepartingBranch>>,
+    pub private: bool,
     pub mask: u8,
 }
 impl PartialEq for Member {
     fn eq(&self, other: &Self) -> bool {
-        self.key == other.key && self.mask == other.mask && Arc::ptr_eq(&self.record, &other.record)
-    }
-}
-type Members = arrayvec::ArrayVec<Member, ROW_MEMBERS>;
-fn collect(k: Key, e: &Elements, out: &mut Members) {
-    let r = e.attrs.version.as_ref().unwrap().public(k).unwrap();
-    out.push(Member {
-        key: k,
-        record: r.clone(),
-        mask: e.attrs.active.get(&k).copied().unwrap_or(0),
-    });
-    for &child in r.children.edges().children() {
-        collect(child, e, out);
+        self.private == other.private
+            && self.mask == other.mask
+            && Arc::ptr_eq(&self.record, &other.record)
     }
 }
 #[derive(Default, Clone)]
 pub(crate) struct Frame {
     poses: Table<Pose>,
-    rows: Table<Members>,
+    members: Table<Member>,
+    visuals: Table<Visual>,
     // Also pins the scene workspace when admission takes just the installed
     // receipts and the display drops the scene on another thread.
     _workspace: Option<Arc<std::sync::Mutex<storage::Grant>>>,
@@ -151,57 +146,142 @@ impl Frame {
     pub(in crate::tree) fn get(&self, k: Key) -> Option<Pose> {
         self.poses.get(k).copied()
     }
-    pub(in crate::tree) fn members(&self, k: Key) -> Option<&[Member]> {
-        self.rows.get(k).map(|m| m.as_slice())
+    pub(in crate::tree) fn visual(&self, k: Key) -> Option<&Visual> {
+        self.visuals.get(k)
+    }
+    pub(in crate::tree) fn member(&self, k: Key) -> Option<&Member> {
+        self.members.get(k)
     }
 }
 #[derive(Default)]
 pub(in crate::tree) struct Bank {
     poses: Receipts<Pose>,
-    rows: Receipts<Members>,
+    members: Receipts<Member>,
+    visuals: Receipts<Visual>,
+    roots: std::collections::HashSet<Key>,
+    rebuild: bool,
 }
 impl Bank {
-    pub fn credit(exits: usize, rows: usize) -> u128 {
-        Receipts::<Pose>::credit(exits) + Receipts::<Members>::credit(rows)
+    pub fn credit(exits: usize, rows: usize, resources: usize, editors: usize) -> u128 {
+        Receipts::<Visual>::credit(resources)
+            + (SESSION_READERS + 1) as u128
+                * editors.min(resources) as u128
+                * base_price::allocation::<true>((editor::LIMIT + 32) as u128)
+            + Receipts::<Pose>::credit(exits)
+            + Receipts::<Member>::credit(rows)
+            + base_price::hash::<true, Key, ()>(2 * exits as u128)
     }
-    pub fn reserve(&mut self, exits: usize, rows: usize) -> Result<(), String> {
+    pub fn reserve(&mut self, exits: usize, rows: usize, resources: usize) -> Result<(), String> {
+        self.visuals.reserve(resources)?;
         self.poses.reserve(exits)?;
-        self.rows.reserve(rows)
+        self.roots
+            .try_reserve(2 * exits)
+            .map_err(pool::capacity_error)?;
+        self.members.reserve(rows)
+    }
+    pub fn visual_changed(&mut self, k: Key) {
+        self.visuals.changed(k)
     }
     pub fn changed(&mut self, k: Key) {
+        self.visuals.changed(k);
         self.poses.changed(k)
     }
     pub fn invalidate(&mut self) {
         self.poses.invalidate()
     }
-    pub fn bind(&mut self, k: Key, enabled: bool, row: bool) {
+    pub fn bind(&mut self, k: Key, enabled: bool, subtree: bool) {
         self.poses.bind(k, enabled);
-        self.rows.bind(k, row)
+        self.rebuild |= if subtree {
+            self.roots.insert(k)
+        } else {
+            self.roots.remove(&k)
+        };
     }
-    pub fn changed_branch(&mut self, k: Key, v: &declaration::Records) {
-        if !self.rows.is_empty() {
-            for k in std::iter::successors(Some(k), |&k| v.get(k).and_then(|r| r.parent))
-                .take(ROW_MEMBERS)
-            {
-                if self.rows.tracks(k) {
-                    self.rows.changed(k);
-                    break;
-                }
-            }
+    pub fn changed_branch(&mut self, k: Key, old: &declaration::Records, v: &declaration::Records) {
+        if self.rebuild || self.roots.is_empty() {
+            return;
         }
+        if self.members.tracks(k)
+            && old.get(k).zip(v.get(k)).is_some_and(|(a, b)| {
+                a.parent == b.parent
+                    && Arc::ptr_eq(&a.children, &b.children)
+                    && Visual::needed(&a.block.attrs, a.shape, &a.stats)
+                        == Visual::needed(&b.block.attrs, b.shape, &b.stats)
+            })
+        {
+            self.restyle(k);
+            return;
+        }
+        if self.members.tracks(k)
+            || std::iter::successors(Some(k), |&p| v.get(p).and_then(|r| r.parent))
+                .any(|p| self.roots.contains(&p))
+        {
+            self.rebuild = true;
+        }
+    }
+    pub fn restyle(&mut self, k: Key) {
+        self.visuals.changed(k);
+        self.members.changed(k)
     }
     pub fn frame(
         &mut self,
         e: &Elements,
         frames: &SecondaryMap<Key, Rect>,
+        local: &SecondaryMap<Key, Rect>,
+        ports: &scroll::Ports,
         workspace: Option<Arc<std::sync::Mutex<storage::Grant>>>,
     ) -> Option<Frame> {
+        if std::mem::take(&mut self.rebuild) {
+            self.members.clear();
+            self.visuals.clear();
+            fn visit(
+                k: Key,
+                v: &declaration::Records,
+                roots: &std::collections::HashSet<Key>,
+                out: &mut Receipts<Member>,
+                dynamic: &mut Receipts<Visual>,
+            ) {
+                if let Some(r) = v.get(k) {
+                    out.register(k);
+                    if Visual::needed(&r.block.attrs, r.shape, &r.stats)
+                        || v.projected.as_ref().and_then(|p| p.branch(k)).is_some()
+                    {
+                        dynamic.register(k);
+                    }
+                    for &c in &r.children.keys {
+                        if !roots.contains(&c) {
+                            visit(c, v, roots, out, dynamic);
+                        }
+                    }
+                }
+            }
+            if let Some(v) = &e.attrs.version {
+                for &k in &self.roots {
+                    visit(k, v, &self.roots, &mut self.members, &mut self.visuals);
+                }
+            }
+        }
+
         Some(Frame {
+            visuals: self.visuals.frame(|k| Visual::at(k, e, ports, local))?,
             poses: self.poses.frame(|k| Pose::at(k, e, frames))?,
-            rows: self.rows.frame(|k| {
-                let mut out = Members::new();
-                collect(k, e, &mut out);
-                out
+            members: self.members.frame(|k| {
+                let v = e.attrs.version.as_ref().unwrap();
+                let r = v.get(k).unwrap();
+                let private = e.slots[k].private();
+                Member {
+                    record: r.clone(),
+                    private,
+                    loan: if private {
+                        v.projected
+                            .as_ref()
+                            .and_then(|p| p.branch(k))
+                            .map(Arc::downgrade)
+                    } else {
+                        None
+                    },
+                    mask: r.frozen_style | e.attrs.active.get(&k).copied().unwrap_or(0),
+                }
             })?,
             _workspace: workspace,
         })

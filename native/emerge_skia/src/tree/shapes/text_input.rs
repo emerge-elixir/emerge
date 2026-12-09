@@ -41,11 +41,7 @@ impl PaintBehaviour<Value> for TextInput {
         text_leaf::Text::attrs_changed(a, b)
     }
     fn paint(node: Mounted<'_, Value>, ctx: &PaintContext, run: Option<&Run>) -> OwnPaint {
-        let caret = node.elements.editor_focus
-            == Some(Attachment(
-                node.key,
-                node.elements.slots[node.key].attachment,
-            ));
+        let caret = node.elements.field_look(node.key).is_some_and(|v|v.focused);
         text_leaf::glyph_paint(node, ctx, run, caret)
     }
 }

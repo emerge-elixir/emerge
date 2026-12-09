@@ -248,6 +248,11 @@ impl Ports {
             return View::default();
         }
         let state = self.states.entry(k).or_default();
+        if let Some(v) = e.ghost_look(k).and_then(|v| v.port) {
+            state.spec = spec;
+            state.view = View { emit: false, ..v };
+            return state.view;
+        }
         let old_policy = state.view.policy;
         let was_enabled = state.spec.enabled;
         if std::mem::take(&mut state.read_policy) || state.view.scale == 0. {
@@ -417,6 +422,7 @@ impl Tree {
         changed
     }
     fn scroll_pixels_changed(&mut self, k: Key) {
+        self.layers.exits.visual_changed(k);
         if self.output.fits.has_drafts() {
             self.output.cancel_fits(&mut self.elements);
         }

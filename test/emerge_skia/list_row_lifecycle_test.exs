@@ -1,7 +1,6 @@
 defmodule EmergeSkia.ListRowLifecycleTest do
   use ExUnit.Case, async: false
   use Emerge.UI
-  import ExUnit.CaptureLog
   alias Emerge.TestSupport.Headless
   alias EmergeSkia.TreeRenderer
 
@@ -141,43 +140,32 @@ defmodule EmergeSkia.ListRowLifecycleTest do
     end
   end
 
-  test "a nested editor keeps the Row entrance, not an exit" do
-    child =
-      Input.button(
-        [width(fill()), height(fill()), Event.on_click(:title)],
-        Input.text([], "Edit")
-      )
+  for policy <- [:reject, :warn_and_skip] do
+    test "#{policy} keeps a nested editor's ink but not its click route during dismissal" do
+      child =
+        Input.button(
+          [width(fill()), height(fill()), Event.on_click(:title)],
+          Input.text([], "Edit")
+        )
 
-    tree = list([child], [entrance(), dismissal()])
+      tree = list([child], [dismissal()])
 
-    start = fn policy ->
-      {:ok, r} =
-        EmergeSkia.start(%Emerge.Config{
-          output: %Emerge.Config.Headless{target: self(), size: {96, 48}},
-          renderer: [api: :raster, unsupported_features: policy],
-          assets: [otp_app: :emerge]
-        })
+      {pid, r} =
+        Headless.mount({96, 48}, fn -> tree end, [:pointer_button],
+          unsupported_features: unquote(policy)
+        )
 
-      on_exit(fn -> EmergeSkia.stop(r) end)
-      r
+      Headless.pixels_matching(fn p -> pixel(p, 74, 18) == <<255, 0, 0, 255>> end)
+      send(pid, {:scene, fn -> list(nil) end})
+
+      Headless.pixels_matching(fn p ->
+        match?(<<a, 0, 0, a>> when a in 80..220, pixel(p, 74, 18))
+      end)
+
+      for edge <- [:press, :release], do: Headless.button(r, edge, 74, 18)
+      assert_receive {:raw, {:pointer_button, {:left, :release, [], _}}}
+      refute_received {:application, {:title, _}}
+      Headless.pixels_matching(fn p -> pixel(p, 2, 2) == <<0, 0, 255, 255>> end)
     end
-
-    assert_raise RuntimeError, ~r/unsupported live exit/, fn ->
-      EmergeSkia.upload_tree(start.(:reject), tree)
-    end
-
-    r = start.(:warn_and_skip)
-
-    assert capture_log(fn ->
-             {_, result} = EmergeSkia.upload_tree(r, tree)
-             [item, _] = result.children
-             assert item.attrs.animate_enter == hd(tree.children).attrs.animate_enter
-             refute Map.has_key?(item.attrs, :animate_exit)
-             assert hd(item.children).attrs.on_click == {self(), :title}
-           end) =~ "animate_exit"
-
-    Headless.pixels_matching(fn p ->
-      match?(<<a, 0, 0, a>> when a in 20..210, pixel(p, 74, 2))
-    end)
   end
 end

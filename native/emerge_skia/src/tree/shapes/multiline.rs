@@ -23,11 +23,7 @@ impl PaintBehaviour<Value> for Multiline {
     }
     fn paint(node: Mounted<'_, Value>, ctx: &PaintContext, run: Option<&Run>) -> OwnPaint {
         let mut own = OwnPaint::background(node.attrs(), ctx);
-        let focused = node.elements.editor_focus
-            == Some(Attachment(
-                node.key,
-                node.elements.slots[node.key].attachment,
-            ));
+        let focused = node.elements.field_look(node.key).is_some_and(|v|v.focused);
         if let Some(run) = run.filter(|_| focused || ctx.color & 255 != 0) {
             // Single-line ink bounds cannot cull lower wrapped rows.
             own.text = Some(paint::GlyphPaint {

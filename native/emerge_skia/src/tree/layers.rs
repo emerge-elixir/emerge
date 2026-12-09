@@ -247,7 +247,7 @@ pub(super) struct Layers {
     constrained: constrained::Constrained,
     context: SecondaryMap<Key, LayoutContext>,
     measures: Measurements,
-    local_frames: SecondaryMap<Key, Rect>,
+    pub(super) local_frames: SecondaryMap<Key, Rect>,
     pub(super) scroll: scroll::Ports,
     pub(super) has_hover_styles: bool,
     pub(super) navigation_changed: bool,
@@ -1815,7 +1815,7 @@ impl Layers {
         }
     }
     pub(super) fn slider_track(&self, e: &Elements, k: Key, scale: f32) -> [f64; 2] {
-        let track = self.local_frames[e.children(k)[0]];
+        let track = self.local_frames[e.slider_slot(k, 0).expect("public slider track")];
         [track.x - self.local_frames[k].x, track.width].map(|v| f64::from(v) / f64::from(scale))
     }
     fn place(&mut self, e: &mut Elements, k: Key, origin: [f32; 2]) {
@@ -1884,14 +1884,16 @@ impl Layers {
         let old = self.local_frames.insert(k, local);
         if !e.sliders.is_empty()
             && old.is_none_or(|f| f.x != local.x || f.width != local.width)
-            && e.layout_parent(k)
-                .is_some_and(|p| e.slots[p].shape == Shape::Slider && e.children(p)[0] == k)
+            && e.layout_parent(k).is_some_and(|p| {
+                e.slots[p].shape == Shape::Slider && e.slider_slot(p, 0) == Some(k)
+            })
         {
             self.navigation_changed = true;
         }
         let origin_changed = old.is_none_or(|f| [f.x, f.y] != [local.x, local.y]);
         let Rect { width, height, .. } = local;
         if old != Some(local) {
+            self.exits.visual_changed(k);
             let dw = old.is_none_or(|f| f.width != width);
             let dh = old.is_none_or(|f| f.height != height);
             for (slot, c) in e.nearby(k) {
@@ -1976,6 +1978,7 @@ impl Layers {
             self.focus_ports_changed = true;
         }
         if view != previous {
+            self.exits.visual_changed(k);
             if self.scroll.recorded(k).is_some() {
                 self.enqueue(Project, k, e);
             }

@@ -87,7 +87,12 @@ impl Departure {
             let ordinal = usize::from(s.old_ordinal).saturating_sub(*removed);
             *removed += 1;
             s.ghost
-                .then(|| frame.get(k).map(|from| (k, ordinal, s.old_ordinal, from)))
+                .then(|| {
+                    frame
+                        .member(k)
+                        .and_then(|_| frame.get(k))
+                        .map(|from| (k, ordinal, s.old_ordinal, from))
+                })
                 .flatten()
         });
         let records = e.attrs.version.as_ref().unwrap();
@@ -95,16 +100,8 @@ impl Departure {
         let mut members = 0;
         let branches = roots
             .map(|(root, ordinal, sequence, from)| {
-                // El exits are flat. Row receipts also preserve nested order,
-                // declarations and the displayed state of passive controls.
-                // A leaf claimed by a new parent is not part of this visual.
-                let children = e.children(root);
-                let departing = children
-                    .iter()
-                    .copied()
-                    .filter(|k| b.get(e.slots[*k].id).is_some_and(|s| s.ghost));
-                let displayed = frame.members(root);
-                let n = displayed.map_or_else(|| 1 + departing.clone().count(), <[_]>::len);
+                let shown = frame.member(root).expect("installed exit record");
+                let n = shown.record.stats.count;
                 // Includes the consumer handle, writer link and the writer's
                 // private slot, which is not part of the public occurrence count.
                 let grant = q.reserve(
@@ -115,29 +112,33 @@ impl Departure {
                 )?;
                 let r = records.get(root).unwrap();
                 let from = from.for_cut(&r.block, r.stats.enter_axes())?;
-                let entries: Box<[(Key, Arc<Record>)]> = if let Some(displayed) = displayed {
-                    let mut capture = Capture {
-                        batch: b,
-                        e,
-                        entries: Vec::with_capacity(n),
-                        quota: q,
-                    };
-                    capture.branch(&mut displayed.iter(), true, Some(r))?;
-                    capture.entries.into_boxed_slice()
-                } else {
-                    let captured = if n == 1 + children.len() {
-                        r.clone()
-                    } else {
-                        let order = make_order(departing.clone().map(|k| (None, k)), n - 1, 0, q)?;
-                        let stats = summarize(r, &order, |c| records.get(c).unwrap().stats)?;
-                        revise(r, order, stats, r.inputs, r.frozen_style, q)?
-                    };
-                    std::iter::once((root, captured))
-                        .chain(departing.map(|k| (k, records.get(k).unwrap().clone())))
-                        .collect()
+                let mut capture = Capture {
+                    batch: b,
+                    e,
+                    frame: &frame,
+                    entries: Vec::with_capacity(n),
+                    loans: Vec::new(),
+                    quota: q,
                 };
+                let role = e.slots[root]
+                    .parent
+                    .filter(|&p| e.slots[p].shape == Shape::Slider && e.slots[root].slot.is_none())
+                    .map(|_| usize::from(sequence));
+                capture.branch(root, role)?;
+                let loans = capture.loans.into_boxed_slice();
+                let entries = capture.entries.into_boxed_slice();
+                let owned = (!loans.is_empty()).then(|| {
+                    entries
+                        .iter()
+                        .map(|&(k, _)| k)
+                        .filter(|k| !e.slots[*k].private())
+                        .collect()
+                });
                 members += entries.len();
                 let branch = Arc::new(Branch {
+                    policy: r.block.clone(),
+                    _loans: loans,
+                    owned,
                     ordinal,
                     cut: (e.topology, sequence),
                     from,
@@ -169,69 +170,107 @@ impl Departure {
 // generation or a child claimed on a different edge cannot be resurrected.
 struct Capture<'a> {
     batch: &'a Batch,
+    frame: &'a ExitFrame,
     e: &'a Elements,
     entries: Vec<(Key, Arc<Record>)>,
+    loans: Vec<Arc<Branch>>,
     quota: &'a mut storage::Allowance,
 }
 impl Capture<'_> {
-    fn branch(
-        &mut self,
-        rows: &mut std::slice::Iter<motion::exit::Member>,
-        attached: bool,
-        root: Option<&Arc<Record>>,
-    ) -> Result<Option<(Key, Subtree)>> {
-        let member = rows.next().expect("displayed preorder");
-        let k = member.key;
-        let shown = &member.record;
-        let keep = attached
-            && self.e.slots.get(k).is_some_and(|m| {
-                m.id == shown.id
-                    && (root.is_some() || m.parent == shown.parent)
-                    && self.batch.get(m.id).is_some_and(|s| s.ghost)
-            });
+    fn kept(&self, k: Key, parent: Key) -> bool {
+        self.frame.member(k).is_some_and(|v| {
+            self.e.slots.get(k).is_some_and(|m| {
+                ((v.private && m.private())
+                    || (m.id == v.record.id && self.batch.get(m.id).is_some_and(|s| s.ghost)))
+                    && m.parent == Some(parent)
+                    && m.slot == v.record.slot
+            })
+        })
+    }
+    fn branch(&mut self, k: Key, slider_role: Option<usize>) -> Result<Subtree> {
+        let m = self.frame.member(k).unwrap();
+        if let Some(loan) = &m.loan {
+            self.loans
+                .push(loan.upgrade().expect("resident private branch"));
+        }
+        let r = &m.record;
         let i = self.entries.len();
-        let r = root.unwrap_or(shown);
-        if keep {
-            self.entries.push((k, r.clone()));
-        }
-        let children = shown
-            .children
-            .edges()
-            .children()
-            .iter()
-            .map(|_| self.branch(rows, keep, None))
-            .filter_map(Result::transpose)
-            .collect::<Result<arrayvec::ArrayVec<_, { motion::exit::ROW_MEMBERS }>>>()?;
-        if !keep {
-            return Ok(None);
-        }
-        let same = r
-            .children
-            .edges()
-            .keys
-            .iter()
-            .copied()
-            .eq(children.iter().map(|&(k, _)| k));
-        let order = if same {
+        self.entries.push((k, r.clone()));
+        let edges = r.children.edges();
+        let stats = edges
+            .owned()
+            .filter_map(|(slot, c)| self.kept(c, k).then_some((slot, c)))
+            .count();
+        let order = if stats == edges.keys.len() {
             r.children.clone()
         } else {
-            make_order(
-                children.iter().map(|&(k, _)| (None, k)),
-                children.len(),
-                0,
-                self.quota,
-            )?
+            let near = edges.nearby().filter(|&(_, c)| self.kept(c, k)).count();
+            // Borrow only membership inputs, not the quota, while streaming old order.
+            let grant = self.quota.reserve(
+                size_of::<Order>() + 160 + stats * size_of::<Key>() + near * size_of::<Slot>(),
+            )?;
+            let keys = edges
+                .keys
+                .iter()
+                .copied()
+                .filter(|&c| self.kept(c, k))
+                .collect();
+            let tags = edges
+                .nearby()
+                .filter_map(|(slot, c)| self.kept(c, k).then_some(slot))
+                .collect();
+            Arc::new(Order {
+                keys,
+                tags,
+                _grant: grant,
+            })
         };
-        let stats = Subtree {
-            mounted_enter: r.stats.mounted_enter,
-            enter_geometry: r.stats.enter_geometry,
-            ..Subtree::over(children.iter().map(|(_, stats)| (None, *stats)))
+        let stats = order
+            .edges()
+            .owned()
+            .try_fold(Subtree::default(), |s, (slot, c)| {
+                let role = (r.shape == Shape::Slider && slot.is_none()).then(|| {
+                    self.frame
+                        .member(c)
+                        .and_then(|m| m.record.frozen.as_ref()?.look.slider_role)
+                        .unwrap_or_else(|| {
+                            edges
+                                .children()
+                                .iter()
+                                .take_while(|&&key| key != c)
+                                .filter(|&&key| self.frame.member(key).is_some_and(|m| !m.private))
+                                .count()
+                        })
+                });
+                self.branch(c, role).map(|child| s.including(slot, child))
+            })?;
+        let visual = self.frame.visual(k);
+        let block = if let Some(v) = visual {
+            v.freeze(r, m.mask, self.quota)?
+        } else {
+            r.block.clone()
+        };
+        let stats = stats.with_layout(r.shape, &block.attrs)?;
+        if slider_role.is_some()
+            || visual.is_some()
+            || !Arc::ptr_eq(&order, &r.children)
+            || stats != r.stats
+            || m.mask != 0
+        {
+            let mut next = revise(r, order, stats, r.inputs, m.mask, self.quota)?;
+            let copy = Arc::get_mut(&mut next).unwrap();
+            copy.block = block;
+            let mut look = visual.map(|v| v.look.clone()).unwrap_or_default();
+            look.slider_role = slider_role;
+            if look != motion::exit::Look::default() {
+                copy.frozen = Some(Arc::new(motion::exit::Frozen {
+                    look,
+                    grant: self.quota.reserve(size_of::<motion::exit::Frozen>() + 64)?,
+                }));
+            }
+            self.entries[i].1 = next;
         }
-        .with_layout(r.shape, &r.block.attrs)?;
-        if !same || stats != r.stats || member.mask != 0 {
-            self.entries[i].1 = revise(r, order, stats, r.inputs, member.mask, self.quota)?;
-        }
-        Ok(Some((k, stats)))
+        Ok(stats)
     }
 }
 
@@ -262,6 +301,7 @@ pub(super) fn project<'a>(
             .filter(|b| b.done.get().is_none() && public(b.host()).is_some())
             .cloned(),
     );
+    t.dynamic += branches.len(); // running exits inside another owner also need installed pose receipts
     let nodes = branches.iter().map(|b| b.members.len()).sum::<usize>();
     if nodes == 0 {
         return Ok(None);
@@ -297,6 +337,8 @@ pub(super) fn project<'a>(
     let mut hosts = HashMap::<Key, Vec<&Branch>>::with_capacity(branches.len());
     let mut ancestors = Vec::with_capacity(paths);
     let mut deltas = Vec::with_capacity(nodes);
+    let mut fonts = strikes.font_demand();
+    let mut style_fonts = false;
     for b in &branches {
         let host = b.host();
         hosts.entry(host).or_default().push(b);
@@ -311,33 +353,26 @@ pub(super) fn project<'a>(
         }
         for (k, r) in &b.members {
             let a = &r.block.attrs;
-            // Broader owners need their own resource-domain proof. Never use
-            // admission headroom as an implicit grant for a departing editor,
-            // port, media source or a font-changing state override.
-            if !matches!(
-                r.shape,
-                Shape::El | Shape::Text | Shape::Empty | Shape::Row | Shape::Paragraph
-            ) || a.states.fonts.any()
-                || a.possible_art()
-                || a.scroll.tracked()
-                || a.layout_scale.is_some()
-                || a.changes_size() && (*k != b.root() || !a.exit_captures_change())
-            {
-                return Err("unsupported visual exit subtree".into());
-            }
             t.count(r.shape, a, r.block.raw.len(), &r.stats, true);
-            if r.shape == Shape::Text
-                && r.parent
-                    .and_then(|k| map.get(&k))
-                    .is_some_and(|p| p.shape == Shape::Paragraph)
-            {
-                t.words += usize::from(a.words.max(1));
-            }
+
             for n in a.declared_font_sizes() {
                 t.sizes.add(n)?;
             }
             let parent = r.parent.unwrap();
             let parent = map.get(&parent).or_else(|| public(parent)).unwrap();
+            if r.shape == Shape::Text
+                && r.slot.is_none()
+                && ((parent.shape == Shape::Paragraph && a.float_side().is_none())
+                    || (parent.shape == Shape::El
+                        && parent.slot.is_none()
+                        && parent.block.attrs.float_side().is_none()
+                        && parent
+                            .parent
+                            .and_then(|k| map.get(&k).or_else(|| public(k)))
+                            .is_some_and(|p| p.shape == Shape::Paragraph)))
+            {
+                t.words += usize::from(a.words.max(1));
+            }
             let inputs = parent.inputs.ordinary(r.slot.is_none()).child(
                 a,
                 r.shape,
@@ -346,6 +381,10 @@ pub(super) fn project<'a>(
             )?;
             if *k == b.root() && !scale::pixels(ENTER_OFFSET_LIMIT, inputs.scale).is_finite() {
                 return Err("exit translation exceeds device range".into());
+            }
+            if a.states.fonts.any() {
+                fonts.update(a.states.fonts.at(inputs.scale), true)?;
+                style_fonts = true;
             }
             if r.shape.uses_glyphs() {
                 deltas.push((None, Some(inputs.into())));
@@ -412,14 +451,15 @@ pub(super) fn project<'a>(
         }
     }
     if !deltas.is_empty() {
-        if strikes.styled() {
-            *strikes = Arc::new(strikes.with_fonts(strikes.font_demand(), &deltas)?);
+        if style_fonts || strikes.styled() {
+            *strikes = Arc::new(strikes.with_fonts(fonts, &deltas)?);
         } else {
             let s = Arc::make_mut(strikes);
             s.prepare(&deltas, &mut Vec::new())?;
             s.commit(&deltas);
         }
     }
+    branches.sort_unstable_by_key(|b| b.root());
     Ok(Some(Arc::new(declaration::Projected {
         _handles: handle_grant,
         branches,
@@ -470,6 +510,7 @@ fn revise(
     Ok(Arc::new(Record {
         _grant: q.reserve(size_of::<Record>() + 32)?,
         frozen_style,
+        frozen: r.frozen.clone(),
         id: r.id,
         shape: r.shape,
         index: r.index,

@@ -29,6 +29,7 @@ defmodule EmergeSkia.Compatibility do
   @gradient_names ~w(black white red blue green cyan magenta yellow orange purple pink gray grey navy teal)a
   @max_change_width 1 <<< 64
   @row_lifecycle_bit 1 <<< 60
+  @subtree_exit_bit 1 <<< 63
   @scale_card_bit 1 <<< 62
   @wrap_line 4
   @nested_row_exit_bit 1 <<< 61
@@ -1141,6 +1142,12 @@ defmodule EmergeSkia.Compatibility do
         nil
     end
   end
+
+  # A ghost is a visual ownership boundary. Only older renderers need a shape test.
+  defp exit_card?(_, _, extensions, []) when (extensions &&& @subtree_exit_bit) != 0, do: true
+
+  defp exit_card?(%{type: :el}, _, extensions, _) when (extensions &&& @subtree_exit_bit) != 0,
+    do: true
 
   defp exit_card?(%{type: kind, attrs: a, children: kids, nearby: []}, host, extensions, axes)
        when kind in [:el, :row] and host in [:row, :column, :el] do

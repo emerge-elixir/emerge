@@ -478,3 +478,20 @@ Wheel, pan and scrollbar chrome use one installed hit stream with content-ancest
 A clipped row can contain the next Tab stop, but cannot take a click outside the port. Seal focusable attachments in declaration order with unscrolled bounds and links to enclosing ports. Read settled layout; do not reopen hidden rows in the hit collector. Reserve this bank during edit admission and share it on position-only frames. Port range and controller replacement receipts can change without copying the stop order. Reveal from the inner port outward, using pending absolute positions so a second key need not wait for layout.
 
 One installed dispatcher owns the primary gesture. Wayland delivers seat contacts and keys; binary headless feeds the same dispatcher. Keep raw contacts independent of tap/drag/swipe/pan arbitration. Releasing a mouse or touch content pan may post finite momentum, but only one unacknowledged sample; an installation delay is not a queue of input ticks. [Input contract and verification](../../plans/other-scroll-inputs.md).
+
+### D29. Exit is a visual ownership boundary, not a list of supported widgets
+
+Removing an exit owner makes its displayed subtree a **ghost**. Keep drawing it
+in its former ordinary or Nearby order until the terminal frame is installed.
+No part of a ghost produces hits, tab stops, key bindings, editor endpoints,
+scroll targets or callbacks. A moved occurrence belongs to its new public site.
+A name reused during the exit is a new attachment.
+
+Implement paint exits once at that boundary. Do **not** make a widget kind,
+child count, editor, nested control, or particular demo tree a condition for a
+fade or translation. Price the actual overlap before accepting the edit. If a
+resource has live state, retain the installed *visual value*, not its input
+controller or the newest unshown value. Distinguish restrictions on the
+animation operands (for example changing a layout dimension) from restrictions
+on what can be displayed. Legacy NIF projection describes older binaries only.
+Test new examples as witnesses to this rule, not as new permissions.
