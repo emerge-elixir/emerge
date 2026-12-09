@@ -344,6 +344,8 @@ enum MotionEffect {
     #[default]
     None,
     Alpha,
+    ScaleTurn, // fixed size, regular layout scale + turn; leaf keeps the original scale path
+    CardTurn,  // effective pose of a qualified fixed card with passive labels
     LiteralPair(u8), // finite goal on a pixel axis
     LiteralLoop(u8), // current pixel charge; never extends a finite deadline
     PaintOnly(bool), // scalar paint transforms; bool prices the opacity group

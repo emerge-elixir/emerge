@@ -164,7 +164,11 @@ impl Track {
         };
         change.enter_before = matches!(self.property, Property::Enter(..));
         change.exit_before = matches!(self.property, Property::Exit(..));
-        change.prior = changes::Prior::Sample(self.current, source.clone());
+        change.prior = if self.pose.motion_effect == MotionEffect::CardTurn {
+            changes::Prior::CardTurn(self.current, source.clone())
+        } else {
+            changes::Prior::Sample(self.current, source.clone())
+        };
     }
     // The entrance release frame already contains frame zero of the successor.
     // Only its installation may start that regular clock.
@@ -316,6 +320,19 @@ impl Motion {
         self.tracks.get(&k).is_some_and(
             |t| matches!(t.property, Property::Regular(s) if s.sizes_axis(&t.source.raw,axis)),
         )
+    }
+    pub fn select_scale_site(&mut self, k: Key, stats: &Subtree, change: &mut changes::Change) {
+        let t = self.tracks.get_mut(&k).expect("regular scale track");
+        let active = t.source.attrs.card_basis(stats).is_some();
+        if active != (t.pose.motion_effect == MotionEffect::CardTurn) {
+            t.remember(change);
+            t.pose.clone_from(&t.source.attrs);
+            if active {
+                t.pose.motion_effect = MotionEffect::CardTurn;
+            }
+            t.current
+                .apply(&mut t.pose, &t.source.raw, t.property.spec());
+        }
     }
     pub fn has_tracks(&self) -> bool {
         !self.tracks.is_empty()

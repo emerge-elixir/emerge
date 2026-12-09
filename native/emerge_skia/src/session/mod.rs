@@ -715,7 +715,8 @@ fn animation_extensions_nif() -> u64 {
     // Bit 59: a viewport fill/fill El can host a content-height accordion.
     // Bit 60: Row paint entrance and flat text-row paint dismissal.
     // Bit 61: bounded nested Row dismissal with displayed descendant styles.
-    (1u64 << 62) - 1
+    // Bit 62: fixed scale-and-turn label cards in wrapped rows.
+    (1u64 << 63) - 1
 }
 #[rustler::nif]
 fn enter_translations_nif() -> bool {

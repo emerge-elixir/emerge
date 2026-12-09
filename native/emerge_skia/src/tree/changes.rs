@@ -11,6 +11,7 @@ pub(super) enum Prior {
     None,
     Local(declaration::LocalKey),
     Sample(motion::Sample, std::sync::Arc<declaration::Block>),
+    CardTurn(motion::Sample, std::sync::Arc<declaration::Block>),
     Fields(std::sync::Arc<motion::fields::Snapshot>),
     OpacitySize(Option<u8>, f64),
 }
@@ -437,7 +438,7 @@ impl Layers {
                 }
                 self.invalidate_attrs(e, k, &old, &base.raw);
             }
-            if let Prior::Sample(old, source) = &change.prior {
+            if let Prior::Sample(old, source) | Prior::CardTurn(old, source) = &change.prior {
                 if source.attrs.motion_effect == MotionEffect::FontMaterial
                     || e.attrs[k].motion_effect == MotionEffect::FontMaterial
                 {
@@ -457,6 +458,9 @@ impl Layers {
                     (source, None)
                 };
                 let mut prior = base.styled(change.style_before).clone();
+                if matches!(change.prior, Prior::CardTurn(..)) {
+                    prior.motion_effect = MotionEffect::CardTurn;
+                }
                 if change.enter_before && source.attrs.has_fill_enter() {
                     spec.unwrap().apply_enter(source, 0., &mut prior);
                 } else if change.exit_before {

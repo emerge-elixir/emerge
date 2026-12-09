@@ -29,6 +29,8 @@ defmodule EmergeSkia.Compatibility do
   @gradient_names ~w(black white red blue green cyan magenta yellow orange purple pink gray grey navy teal)a
   @max_change_width 1 <<< 64
   @row_lifecycle_bit 1 <<< 60
+  @scale_card_bit 1 <<< 62
+  @wrap_line 4
   @nested_row_exit_bit 1 <<< 61
   @adjacent_lengths_bit 1 <<< 36
   @fill_enter_bit 1 <<< 34
@@ -727,6 +729,8 @@ defmodule EmergeSkia.Compatibility do
     end
   end
 
+  # A Nearby of the same host does not participate in its wrap line.
+  defp child_offers(%{type: :wrapped_row}, _, _), do: @wrap_line
   defp child_offers(_, _, _), do: 0
 
   defp independent_column_child?(%{type: kind, attrs: a, children: kids}) do
@@ -1043,7 +1047,7 @@ defmodule EmergeSkia.Compatibility do
                   natural_parent?(element, spec, extensions, {host, incoming}) or
                   moving_main?(element, extensions, {host, incoming}) or
                   regular?(kind, attrs, spec, scope) or
-                  scaled_regular?(element, spec, extensions, host) or
+                  scaled_regular?(element, spec, extensions, {host, incoming}) or
                   extended_regular?(kind, attrs, spec, extensions)),
              do: {kept, mask},
              else: {Map.delete(kept, :animate), mask ||| @bits.animate}
@@ -1340,7 +1344,7 @@ defmodule EmergeSkia.Compatibility do
          %{type: :el, nearby: [], children: children, attrs: attrs},
          %{keyframes: [first | _] = rows} = spec,
          extensions,
-         host
+         {host, incoming}
        ) do
     Map.has_key?(first, :layout_scale) and (extensions &&& 4096) != 0 and
       host not in [:text_column, :paragraph] and
@@ -1362,9 +1366,11 @@ defmodule EmergeSkia.Compatibility do
         ],
         &attrs[&1]
       ) and
-      Enum.all?(children, fn c ->
-        c.type == :none and c.nearby == [] and Map.drop(c.attrs, [:__attrs_hash]) == %{}
-      end) and
+      (Enum.all?(children, fn c ->
+         c.type == :none and c.nearby == [] and Map.drop(c.attrs, [:__attrs_hash]) == %{}
+       end) or
+         ((extensions &&& @scale_card_bit) != 0 and {host, incoming} == {:wrapped_row, @wrap_line} and
+            scale_card?(attrs, children, first, rows))) and
       Enum.all?(rows, &(&1.layout_scale >= 1 / 65536 and &1.layout_scale <= 65536)) and
       extended_regular?(
         :el,
@@ -1375,6 +1381,30 @@ defmodule EmergeSkia.Compatibility do
   end
 
   defp scaled_regular?(_, _, _, _), do: false
+
+  defp scale_card?(attrs, [%{type: :column, children: labels} = col], first, rows) do
+    match?({:px, _}, attrs[:width]) and match?({:px, _}, attrs[:height]) and
+      Enum.sort(Map.keys(first)) == [:layout_rotate, :layout_scale] and no_overrides?(attrs) and
+      Enum.all?([:animate_enter, :animate_exit, :animate_change], &is_nil(attrs[&1])) and
+      Enum.all?(rows, &(&1.layout_scale >= 0.25 and &1.layout_scale <= 4)) and label_box?(col) and
+      labels != [] and Enum.count_until(labels, 9) <= 8 and
+      Enum.all?(labels, fn
+        %{type: :el, children: [%{type: :text} = text]} = label ->
+          not is_nil(label.attrs[:font_size]) and label_box?(label) and label_box?(text)
+
+        _ ->
+          false
+      end)
+  end
+
+  defp scale_card?(_, _, _, _), do: false
+
+  defp label_box?(%{attrs: a, nearby: []}),
+    do:
+      exit_box?(a) and
+        Enum.all?([:animate, :animate_change, :animate_enter, :animate_exit], &is_nil(a[&1]))
+
+  defp label_box?(_), do: false
 
   # Size and transform tracks may compose color-only interaction styles.
   defp extended_regular?(kind, attrs, %{keyframes: [first | _]} = spec, extensions) do

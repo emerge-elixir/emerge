@@ -221,6 +221,40 @@ impl Batch {
         }
         Ok(())
     }
+    // A fixed card's interior has one independent, static font/layout domain.
+    // Keep ports, other clocks and Nearby out of the projected group.
+    fn card_labels(&self, e: &Elements, id: u64) -> bool {
+        let plain = |id, shape| {
+            let (kind, a) = self.declaration(e, id);
+            let stats = self
+                .get(id)
+                .map_or_else(|| e.slots[e.ids[&id]].stats, |s| s.stats);
+            kind == shape
+                && !stats.mounted_enter
+                && stats.mounts == 0
+                && !a.animation.sampled()
+                && !a.animation.has_exit()
+                && !a.scroll.tracked()
+                && !a.possible_art()
+                && a.layout_scale.is_none()
+                && !a.states.any()
+        };
+        let mut kids = self.layout_children(e, id);
+        let Some(col) = kids.next() else { return false };
+        if kids.next().is_some() || !plain(col, Shape::Column) {
+            return false;
+        }
+        let mut labels = self.layout_children(e, col).peekable();
+        labels.peek().is_some()
+            && labels.enumerate().all(|(i, id)| {
+                if i >= 8 || !plain(id, Shape::El) || self.declaration(e, id).1.font_size.is_none()
+                {
+                    return false;
+                }
+                let mut leaves = self.layout_children(e, id);
+                leaves.next().is_some_and(|t| plain(t, Shape::Text)) && leaves.next().is_none()
+            })
+    }
     fn check_content_site(&self, e: &Elements, id: u64) -> Result<()> {
         self.check_exit_site(e, id)?;
         let (_, owner) = self.declaration(e, id);
@@ -239,18 +273,25 @@ impl Batch {
             let stats = self
                 .get(id)
                 .map_or_else(|| e.slots[e.ids[&id]].stats, |s| s.stats);
+            let card = owner.card_basis(&stats).is_some()
+                && !stats.mounted_enter
+                && self
+                    .site_parent(e, id)
+                    .is_some_and(|p| self.declaration(e, p).0 == Shape::WrappedRow)
+                && self.card_labels(e, id);
             if stats.mounts != 0
                 || self.inline_text(e, id)
-                || !self.layout_children(e, id).all(|c| {
-                    self.declaration(e, c).0 == Shape::Empty
-                        && self.get(c).and_then(|s| s.attrs).map_or_else(
-                            || e.raw(e.ids[&c]).len() == 2,
-                            |i| self.definitions[i].bare,
-                        )
-                })
+                || !card
+                    && !self.layout_children(e, id).all(|c| {
+                        self.declaration(e, c).0 == Shape::Empty
+                            && self.get(c).and_then(|s| s.attrs).map_or_else(
+                                || e.raw(e.ids[&c]).len() == 2,
+                                |i| self.definitions[i].bare,
+                            )
+                    })
             {
                 return Err(
-                    "animated layout scale requires a drawable El without visual descendants"
+                    "animated layout scale requires a drawable leaf or a fixed scale-and-turn label card in a wrapped row"
                         .into(),
                 );
             }
@@ -370,6 +411,9 @@ impl Batch {
         {
             if e.slots[p].shape == Shape::Row && e.attrs.authored(p).animation.has_exit() {
                 self.check_exit_site(e, e.slots[p].id)?;
+            }
+            if e.attrs.authored(p).motion_effect == MotionEffect::ScaleTurn {
+                self.check_content_site(e, e.slots[p].id)?;
             }
         }
         if let Some(p) = outside.filter(|&p| e.slots[p].shape == Shape::El) {

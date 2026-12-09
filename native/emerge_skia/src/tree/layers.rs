@@ -108,7 +108,7 @@ impl Fit {
         }
     }
     fn width_at(fits: &SecondaryMap<Key, Self>, e: &Elements, k: Key, edge: Constraint) -> f32 {
-        if e.attrs[k].rotation.mixes_axes() {
+        if e.attrs[k].rotation.projects_box() {
             Self::local_at(fits, e, k, edge)
                 .turned(e.attrs[k].rotation)
                 .w
@@ -1496,7 +1496,7 @@ impl Layers {
                 self.enqueue(Place, p, e);
             }
         }
-        if rotation.mixes_axes() {
+        if rotation.projects_box() {
             if b.width.weight().is_some()
                 && old_local.is_none_or(|s| s.w != m.w || s.min_w != m.min_w)
                 && e.parent_shape(k).is_some_and(Shape::allots_width)
@@ -1875,7 +1875,7 @@ impl Layers {
                 }
             }
         };
-        if rotation.mixes_axes()
+        if rotation.projects_box()
             && (role.is_some() || !matches!(self.placement[k], Placement::Inline(_)))
         {
             local.x = coordinate(local.x + (slot.width - local.width) * 0.5);

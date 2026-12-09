@@ -956,6 +956,11 @@ impl Spec {
                     *gap = Some(value);
                 }
                 PAINT_TURN => a.pose.degrees = (value % 360.) as f32,
+                78 if a.motion_effect == MotionEffect::CardTurn => {
+                    let basis = f32::from_bits(a.shape_at[2]);
+                    a.layout_scale = Some(f64::from(basis));
+                    a.pose.zoom = value as f32 / basis;
+                }
                 78 => {
                     changed |= a.layout_scale != Some(value);
                     a.layout_scale = Some(value);
@@ -965,6 +970,11 @@ impl Spec {
                 ALPHA => a.opacity = decoration::opacity(value),
                 _ => unreachable!(),
             }
+        }
+        // Both keys have now been read. The wrapped line reserves the scaled
+        // AABB; paint and inverse picks transform the same first-key local box.
+        if a.motion_effect == MotionEffect::CardTurn {
+            a.rotation = a.rotation.scaled(a.pose.zoom);
         }
         // Layout consumes the sum, independent of wire order. Never derive
         // authored padding by subtracting a rounded previous border sample.

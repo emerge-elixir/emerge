@@ -214,6 +214,14 @@ endpoints accept pixels, content, fill and weighted fill in any pairing. `min` a
 keyframes and change policies. Other animated properties retain their existing
 shape-compatibility checks.
 
+Extension bit 62 admits a regular scale-and-rotate pair on a fixed pixel-size El
+in the ordinary children of a WrappedRow. It can contain one Column of up to
+eight El labels with explicit font sizes and one Text each. Scale keys must
+be in `[0.25, 4]`; no other clock, interaction style, art, scrollport or Nearby
+is admitted in the card. The first scale sets the local layout and font metrics;
+subsequent samples transform that local box, its ink and inverse picks together.
+The wrapped line reserves its current axis-aligned bounds. No new wire tag.
+
 Only a new live attachment captures tag `66`; later declarations cannot replay
 it. Detached layout/render ignores the clock. Extension bit 60 admits bounded
 paint X/Y translation and/or alpha on a Row as well as an El, with the same

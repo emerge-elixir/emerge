@@ -1571,6 +1571,9 @@ impl Publication {
                         }
                     },
                 );
+                if r.block.attrs.motion_effect == MotionEffect::ScaleTurn {
+                    e.attrs.motion.select_scale_site(k, &r.stats, &mut m.change);
+                }
             }
             if (m.parent, m.slot) != (r.parent, r.slot) {
                 m.change.old_parent.get_or_insert((m.parent, m.slot));

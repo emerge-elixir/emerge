@@ -460,7 +460,7 @@ impl<const M: usize, const W: bool, const T: u8> LayoutBehaviour for Linear<M, W
                         },
                     )
                 };
-                let [advance, cross] = if e.attrs[c].rotation.mixes_axes() {
+                let [advance, cross] = if e.attrs[c].rotation.projects_box() {
                     let occupied = cx.occupied_at(c, edge);
                     let w = if M == X
                         && (W || style.width.definite())

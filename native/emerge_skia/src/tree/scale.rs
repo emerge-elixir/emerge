@@ -35,6 +35,10 @@ pub(super) struct Inputs {
     offers: u8,
 }
 impl Attrs {
+    pub(super) fn card_basis(&self, subtree: &super::Subtree) -> Option<f32> {
+        (self.motion_effect == MotionEffect::ScaleTurn && subtree.height >= 2)
+            .then(|| f32::from_bits(self.shape_at[2]))
+    }
     pub(super) fn wide_label_metrics(&self) -> bool {
         self.animation.0 & super::AnimationDecl::WIDE_GAP != 0
             || self.states.wide_metrics
@@ -58,8 +62,8 @@ impl super::Elements {
         if !m.stats.own.samples_scale() || self.attrs.version.is_none() {
             return m.admitted.scale;
         }
-        // Only a drawable leaf owns this sample. Its parent is in the ordinary
-        // admitted domain; a live root's neutral admission is the display scale.
+        // A leaf samples its layout scale; a label card keeps its first-key
+        // domain and projects the relative zoom. Both have an ordinary parent.
         let parent = m.parent.map(|p| self.slots[p].admitted.scale);
         factor(
             parent.unwrap_or(m.admitted.scale),
@@ -116,7 +120,11 @@ impl Inputs {
         nested: bool,
         subtree: &super::Subtree,
     ) -> Result<Self, String> {
-        let local = a.layout_scale.unwrap_or(1.);
+        let local = a
+            .card_basis(subtree)
+            .map(f64::from)
+            .or(a.layout_scale)
+            .unwrap_or(1.);
         // Main's flat root path multiplies the wire f64 before narrowing. Its
         // nested path composes f32 factors and floors each edge at EPSILON.
         let scale = factor(self.scale, local, nested);

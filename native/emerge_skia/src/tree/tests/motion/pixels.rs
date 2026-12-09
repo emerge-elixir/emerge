@@ -579,3 +579,118 @@ fn an_unshown_scale_endpoint_is_checked_before_admission_or_display_rebase() {
     t.refresh(24., 12., 1.).unwrap();
     t.seal().unwrap();
 }
+
+#[test]
+fn a_wrapped_label_card_reserves_its_sampled_bounds_and_scales_its_displayed_labels() {
+    let at = Instant::now();
+    let pair = |s, d| block(&[number(78, s), number(79, d)]);
+    let track = keyframes(
+        &[pair(0.92, -10.), pair(1.18, 10.), pair(0.92, -10.)],
+        1600.,
+        "linear",
+        &[1],
+    );
+    let doc = |transform: Vec<Bytes>| {
+        upload(&[
+            node(1, 2, block(&[vec![1, 0], number(4, 24.)]), &[2, 3, 7]),
+            node(2, 4, block(&[px(1, 160.), px(2, 64.)]), &[]),
+            node(
+                3,
+                4,
+                block(
+                    &[
+                        vec![px(1, 160.), px(2, 64.), color([240, 32, 64])],
+                        transform,
+                    ]
+                    .concat(),
+                ),
+                &[4],
+            ),
+            node(4, 3, block(&[vec![1, 0], vec![6, 1]]), &[5]),
+            node(
+                5,
+                4,
+                block(&[
+                    px(1, 60.),
+                    px(2, 22.),
+                    number(16, 14.),
+                    color([0, 200, 0]),
+                    vec![40, 1],
+                ]),
+                &[6],
+            ),
+            node(6, 5, text("Animated"), &[]),
+            node(
+                7,
+                4,
+                block(&[px(1, 160.), px(2, 64.), color([0, 0, 255]), vec![40, 1]]),
+                &[],
+            ),
+        ])
+    };
+    for scale in [1., 2.] {
+        let mut t = Tree::for_session(0);
+        let mut p = Publisher::new(0);
+        p.apply(&doc(vec![track.clone()]), scale)
+            .unwrap()
+            .install_at(&mut t, at);
+        let (w, h) = (528. * scale, 250. * scale);
+        present_initial(&mut t, at, w, h, scale);
+        let first = t.seal().unwrap();
+        let ink = first.rasterize().unwrap();
+        let mut plain = Tree::default();
+        plain
+            .upload_scaled(&doc(vec![number(78, 0.92), number(79, -10.)]), scale)
+            .unwrap();
+        plain.refresh(w, h, scale).unwrap();
+        assert!(ink == plain.seal().unwrap().rasterize().unwrap());
+        for (ms, factor, angle) in [
+            (0, 0.92, -10.),
+            (400, 1.05, 0.),
+            (800, 1.18, 10.),
+            (1600, 0.92, -10.),
+        ] {
+            t.sample_motion(at + Duration::from_millis(ms));
+            t.refresh(w, h, scale).unwrap();
+            let s = t.seal().unwrap();
+            let rgba = s.rasterize().unwrap();
+            let d = f32::to_radians(angle);
+            let ww = factor * scale * (160. * d.cos().abs() + 64. * d.sin().abs());
+            let hh = factor * scale * (64. * d.cos().abs() + 160. * d.sin().abs());
+            let frame = |id| t.layers.frames[t.elements.ids[&id]];
+            let owner = frame(3);
+            assert!(
+                (owner.width - ww).abs() < 0.001 && (owner.height - hh).abs() < 0.001,
+                "{ms} {owner:?}"
+            );
+            let follower = frame(7);
+            let after = 208. * scale + ww;
+            if after + 160. * scale > w {
+                assert!(follower.y >= hh);
+                assert_eq!(follower.x, 0.);
+            } else {
+                assert!(
+                    (follower.x - after).abs() < 0.001,
+                    "{ms} {follower:?} vs {after}"
+                );
+            }
+            let px = (follower.x + 4. * scale) as usize;
+            let py = (follower.y + 4. * scale) as usize;
+            assert_eq!(&rgba[4 * (py * w as usize + px)..][..4], &[0, 0, 255, 255]);
+            let dx = (-80. + 3.) * factor * scale;
+            let dy = (-11. + 4.) * factor * scale;
+            let x = owner.x + ww / 2. + dx * d.cos() - dy * d.sin();
+            let y = owner.y + hh / 2. + dx * d.sin() + dy * d.cos();
+            let (_, id, lx, ly) = s
+                .hits
+                .target_at(s.viewport, x, y)
+                .expect("transformed button");
+            assert_eq!(id, 5);
+            assert!(
+                (lx - 3.).abs() < 0.001 && (ly - 4.).abs() < 0.001,
+                "{ms}: {lx} {ly}"
+            );
+        }
+        assert!(first.rasterize().unwrap() == ink);
+    }
+}

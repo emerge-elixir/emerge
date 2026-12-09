@@ -716,10 +716,19 @@ impl Rotation {
     pub fn swaps_axes(self) -> bool {
         self.cos == 0.
     }
+    pub fn scaled(self, k: f32) -> Self {
+        Self {
+            cos: self.cos * k,
+            sin: self.sin * k,
+        }
+    }
+    pub fn projects_box(self) -> bool {
+        self != Self::default()
+    }
     pub fn extent(self, w: f32, h: f32) -> (f32, f32) {
-        if !self.mixes_axes() {
+        if !self.projects_box() {
             (w, h)
-        } else if self.swaps_axes() {
+        } else if self.swaps_axes() && self.sin == 1. {
             (h, w)
         } else {
             (

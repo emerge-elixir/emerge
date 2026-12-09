@@ -1091,8 +1091,23 @@ fn decode_funded(
         }
         if !enter && !(live && a.animation.follows()) {
             spec.apply(raw, 0., &mut a);
-            if live && reach.has(78) {
-                a.layout_scale = Some(1.);
+            if reach.has(78) {
+                if standalone_regular
+                    && !a.animation.has_exit()
+                    && !states.any()
+                    && pixel_axes == [true, true]
+                    && reach.has(79)
+                    && reach.only(&[78, 79])
+                    && reach
+                        .scale_range
+                        .is_some_and(|[lo, hi]| lo >= 0.25 && hi <= 4.)
+                {
+                    a.motion_effect = MotionEffect::ScaleTurn;
+                    a.shape_at[2] = (a.layout_scale.expect("first scale key") as f32).to_bits();
+                }
+                if live {
+                    a.layout_scale = Some(1.);
+                }
             }
         }
     }
