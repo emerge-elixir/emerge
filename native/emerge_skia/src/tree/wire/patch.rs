@@ -409,7 +409,7 @@ impl Tree {
             self.elements.slots.capacity(),
             self.budget.capacity(tree.mounts),
         )?;
-        let sites = paint::Sites::new(d.live, d.scrolls, d.images, tree.escapes);
+        let sites = paint::Sites::for_tree(d.live, d.scrolls, d.images, tree);
         let hits = paint::HitDemand::new(
             tree,
             sites,

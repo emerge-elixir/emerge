@@ -791,3 +791,59 @@ fn a_removal_retains_only_the_vacated_edges_of_surviving_hosts() {
         assert_eq!(t.root, Some(t.elements.ids[&4]));
     }
 }
+
+#[test]
+fn exhaustive_glyph_banks_keep_their_grant_and_pixels_until_the_last_reader() {
+    let label = |c: char, n| text(&c.to_string().repeat(n));
+    let full = upload(&[
+        node(
+            1,
+            3,
+            block(&[px(1, 160.), px(2, 40.), vec![7, 1], vec![40, 1]]),
+            &[2],
+        ),
+        node(2, 5, label('A', 4096), &[]),
+    ]);
+    let next = set(2, 5, label('B', 4097));
+    let last = set(2, 5, label('C', 4098));
+    let install = |s| {
+        let mut w = Publisher::with_storage(0, s);
+        let mut t = Tree::for_session(0);
+        w.apply(&full, 1.).unwrap().install(&mut t);
+        (w, t)
+    };
+    let generous = storage::Storage::default();
+    let (mut w, mut t) = install(generous.clone());
+    for edit in [&next, &last] {
+        w.apply(edit, 1.).unwrap().install(&mut t);
+    }
+    let cap = generous.workspace.bytes().0;
+    let tight = storage::Storage::with_limits(1 << 24, 2 * cap, 1 << 24);
+    let (mut w, mut t) = install(tight.clone());
+    t.refresh(160., 40., 1.).unwrap();
+    let pin = t.seal().unwrap();
+    // Detached recording uses compact pages. Its pixels and routes are the oracle.
+    let mut oracle = Tree::default();
+    oracle.upload(&full).unwrap();
+    oracle.refresh(160., 40., 1.).unwrap();
+    let expected = oracle.seal().unwrap().rasterize().unwrap();
+    assert_eq!(pin.rasterize().unwrap(), expected);
+    w.apply(&next, 1.).unwrap().install(&mut t);
+    assert_eq!(w.apply(&last, 1.).err().as_deref(), Some(storage::BUSY));
+    assert!(!tight.available());
+    assert_eq!(pin.rasterize().unwrap(), expected);
+    assert_eq!(pin.hits.listener_at(pin.viewport, 3., 3.).unwrap().id, 1);
+    drop(pin);
+    assert!(tight.available());
+    w.apply(&last, 1.).unwrap().install(&mut t);
+    assert_eq!(tight.workspace.bytes().0, cap);
+    oracle.patch(&next).unwrap();
+    oracle.patch(&last).unwrap();
+    for t in [&mut t, &mut oracle] {
+        t.refresh(200., 50., 1.25).unwrap();
+    }
+    assert_eq!(
+        t.seal().unwrap().rasterize().unwrap(),
+        oracle.seal().unwrap().rasterize().unwrap()
+    );
+}

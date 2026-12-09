@@ -19,7 +19,7 @@ use pages::Buffer;
 use recording::Tables;
 #[cfg(test)]
 pub(super) use recording::member_credits;
-pub(super) use recording::{Local, Sites, Window, charge as recording_charge};
+pub(super) use recording::{DrawRoom, Local, Sites, Window, charge as recording_charge};
 mod clips;
 mod coverage;
 mod draw_demand;
@@ -1038,6 +1038,17 @@ impl Output {
     pub(in crate::tree) fn requires_full_draw(&self) -> bool {
         self.local.exhaustive_draw
     }
+    // Called only on the fresh, private tree paired with this workspace grant.
+    pub(in crate::tree) fn reserve_workspace_recordings(
+        &mut self,
+        sites: Sites,
+        hit: HitDemand,
+        room: DrawRoom,
+        exhaustive: bool,
+    ) -> Result<(), String> {
+        self.local.set_workspace_banks(room);
+        self.reserve_recording_demand(sites, hit, room.demand, exhaustive, Budget(0))
+    }
     pub(in crate::tree) fn reserve_recordings(
         &mut self,
         sites: Sites,
@@ -1045,23 +1056,35 @@ impl Output {
         window: Option<DrawDemand>,
         b: Budget,
     ) -> Result<(), String> {
+        let need =
+            window.unwrap_or_else(|| DrawDemand::full(sites, demand, self.draw.build.capacities()));
+        self.reserve_recording_demand(sites, demand, need, window.is_none(), b)
+    }
+    fn reserve_recording_demand(
+        &mut self,
+        sites: Sites,
+        demand: HitDemand,
+        need: DrawDemand,
+        exhaustive: bool,
+        b: Budget,
+    ) -> Result<(), String> {
         let d = self.draw.build.capacities();
         let readers = self.draw.readers();
         let h = self.hits.build.capacities();
         let c = &mut self.local;
-        debug_assert!(!c.exhaustive_draw || window.is_none());
-        let need = window.unwrap_or_else(|| DrawDemand::full(sites, demand, d));
+        debug_assert!(!c.exhaustive_draw || exhaustive);
         let drawing = c.funded_draw.grow(need, Budget(0));
         let demand = HitDemand {
             members: demand.members.max(c.funded_members),
             ..demand
         };
-        let total = recording_charge(sites, demand, drawing, d, h, readers, b)?;
+        let room = c.room(drawing);
+        let total = recording_charge(sites, demand, room, d, h, readers, b)?;
         c.reserve(sites, (demand, drawing), d, h, readers, b)?;
         c.funded_draw = drawing;
-        c.exhaustive_draw |= window.is_none();
+        c.exhaustive_draw |= exhaustive;
         c.fixed_charge = total
-            - drawing.credits(readers, b) as usize
+            - room.credits(readers, b) as usize
             - recording::member_credits(demand.members, readers, b) as usize;
         self.fits.reserve_versions(sites.images, readers + 2, b)?;
         self.index.versions.reserve(d[4], d[5], readers + 2, b)
@@ -2412,8 +2435,9 @@ impl Tree {
         }
         let readers = self.output.hits.readers();
         let b = self.budget;
-        let charge =
-            |m, d: DrawDemand| recording::member_credits(m, readers, b) + d.credits(readers, b);
+        let charge = |m, d: DrawDemand| {
+            recording::member_credits(m, readers, b) + c.room(d).credits(readers, b)
+        };
         let funded = c.funded_draw.grow(draw, Budget(0));
         let n = c.funded_members.max(members);
         let next = charge(n, funded);

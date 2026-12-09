@@ -4,8 +4,7 @@
 use super::{Budget, pool};
 use std::{
     fmt,
-    ops::{Deref, Index, IndexMut, Range},
-    sync::{Arc, Mutex, Weak},
+    ops::{Index, IndexMut, Range},
 };
 
 #[cfg(test)]
@@ -30,154 +29,20 @@ pub(super) mod meter {
         BYTES.set(bytes);
     }
 }
-type Free<T> = Mutex<Vec<Arc<T>>>;
-pub(super) struct Stock<T> {
-    free: Option<Arc<Free<T>>>,
-    capacity: usize,
-    #[cfg(test)]
-    high_water: std::sync::atomic::AtomicUsize,
+fn stock_count(n: u128, b: Budget) -> u128 {
+    n + (n * b.0 as u128).div_ceil(100)
 }
-impl<T> Default for Stock<T> {
-    fn default() -> Self {
-        Self {
-            free: Default::default(),
-            capacity: 0,
-            #[cfg(test)]
-            high_water: Default::default(),
-        }
-    }
-}
-impl<T> Stock<T> {
-    #[cfg(test)]
-    pub fn usage(&self) -> (usize, usize) {
-        let free = self.free.as_ref().map_or(0, |f| f.lock().unwrap().len());
-        (self.capacity - free, self.capacity)
-    }
-    #[cfg(test)]
-    pub fn high_water(&self) -> usize {
-        self.high_water.load(std::sync::atomic::Ordering::Relaxed)
-    }
-    pub fn charge(n: u128, extra: u128, b: Budget) -> u128 {
-        let n = n + (n * b.0 as u128).div_ceil(100);
-        n * (size_of::<T>() as u128 + extra + 6 * size_of::<usize>() as u128)
-    }
-    pub fn reserve(
-        &mut self,
-        n: usize,
-        mut make: impl FnMut() -> Result<T, String>,
-    ) -> Result<(), String> {
-        if n > self.capacity {
-            let mut bin = self
-                .free
-                .get_or_insert_with(Default::default)
-                .lock()
-                .unwrap();
-            pool::reserve(&mut bin, n)?;
-            while self.capacity < n {
-                bin.push(Arc::new(make()?));
-                self.capacity += 1;
-            }
-        }
-        Ok(())
-    }
-    pub fn issue(&self, write: impl FnOnce(&mut T)) -> Ref<T>
-    where
-        T: Recycle,
-    {
-        let free = self.free.as_ref().expect("admitted storage");
-        let mut a = {
-            let mut bin = free.lock().unwrap();
-            let a = bin.pop().expect("reserved immutable version");
-            #[cfg(test)]
-            self.high_water.fetch_max(
-                self.capacity - bin.len(),
-                std::sync::atomic::Ordering::Relaxed,
-            );
-            a
-        };
-        write(Arc::get_mut(&mut a).expect("unissued slot"));
-        Ref {
-            value: Some(a),
-            free: Arc::downgrade(free),
-        }
-    }
-}
-pub(super) trait Recycle {
-    fn recycle(&mut self);
-}
-impl<T> Recycle for Vec<T> {
-    fn recycle(&mut self) {
-        self.clear()
-    }
-}
-pub(super) struct Ref<T: Recycle> {
-    value: Option<Arc<T>>,
-    free: Weak<Free<T>>,
-}
-impl<T: Recycle> Clone for Ref<T> {
-    fn clone(&self) -> Self {
-        Self {
-            value: self.value.clone(),
-            free: self.free.clone(),
-        }
-    }
-}
-impl<T: Recycle + fmt::Debug> fmt::Debug for Ref<T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        (**self).fmt(f)
-    }
-}
-impl<T: Recycle + PartialEq> PartialEq for Ref<T> {
-    fn eq(&self, b: &Self) -> bool {
-        self.same(b) || **self == **b
-    }
-}
-impl<T: Recycle> Deref for Ref<T> {
-    type Target = T;
-    fn deref(&self) -> &T {
-        self.value.as_deref().unwrap()
-    }
-}
-impl<T: Recycle> Ref<T> {
-    pub fn same(&self, b: &Self) -> bool {
-        Arc::ptr_eq(self.value.as_ref().unwrap(), b.value.as_ref().unwrap())
-    }
-}
-impl<T: Recycle> Drop for Ref<T> {
-    fn drop(&mut self) {
-        let mut a = self.value.take().unwrap();
-        let Some(free) = self.free.upgrade() else {
-            return;
-        };
-        // Serialize decrements, not reads. A last reference cannot race a clone.
-        // Clear outgoing references *outside* the lock (possibly the same bank).
-        let bin = free.lock().unwrap();
-        if Arc::strong_count(&a) != 1 {
-            drop(a);
-            return;
-        }
-        drop(bin);
-        Arc::get_mut(&mut a).unwrap().recycle();
-        free.lock().unwrap().push(a);
-    }
-}
-
+mod arena;
+pub(super) use arena::{Arena, Chunk, Ref, Stock};
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
     fn simultaneous_final_readers_return_every_reserved_slot() {
         let mut stock = Stock::default();
-        stock
-            .reserve(4, || Ok(Vec::<usize>::with_capacity(1)))
-            .unwrap();
+        stock.reserve(4).unwrap();
         for _ in 0..32 {
-            let a = std::array::from_fn::<_, 4, _>(|i| {
-                stock.issue(|v| {
-                    assert!(v.is_empty());
-                    v.push(i);
-                })
-            });
+            let a = std::array::from_fn::<_, 4, _>(|i| stock.put(i));
             let b = a.clone();
             let start = std::sync::Barrier::new(2);
             let barrier = &start;
@@ -195,17 +60,12 @@ mod tests {
 #[derive(Clone)]
 enum Slice<T> {
     Empty,
-    Leaf(Ref<Vec<T>>),
+    Leaf(Chunk<T>),
     Fork(Ref<Fork<T>>),
 }
 struct Fork<T> {
     split: usize,
     sides: [Slice<T>; 2],
-}
-impl<T> Recycle for Fork<T> {
-    fn recycle(&mut self) {
-        self.sides = [Slice::Empty, Slice::Empty]
-    }
 }
 impl<T> Slice<T> {
     fn rfind<R>(&self, f: &mut impl FnMut(&T) -> Option<R>) -> Option<R> {
@@ -229,19 +89,111 @@ impl<T> Slice<T> {
         }
     }
 }
-pub(super) struct Pages<T, const N: usize> {
-    leaves: Stock<Vec<T>>,
+// The first leaf costs at least one item, each further leaf costs N more.
+// A binary tree with k leaves has k-1 forks. Price the exact same
+// slots we provision, including headroom, before narrowing to address space.
+#[derive(Clone, Copy)]
+struct PagePlan {
+    width: usize,
+    leaves: u128,
+    forks: u128,
+}
+impl PagePlan {
+    fn new(width: usize, records: u128, items: u128, versions: u128, b: Budget) -> Self {
+        let count = |n| stock_count(versions * n, b);
+        let r = records.min(items);
+        let n = width as u128;
+        // With k nonempty records the maximum leaf count is k + (items-k)/n,
+        // maximized at k=r. Fork count alone is maximized at k=1. These
+        // maxima need not occur in the same partition or pinned generation.
+        Self {
+            width,
+            leaves: count(if r == 0 { 0 } else { r + (items - r) / n }),
+            forks: count(if r == 0 { 0 } else { (items - 1) / n }),
+        }
+    }
+    fn charge<T>(self) -> u128 {
+        Arena::<T>::page_charge(self.leaves, self.width as u128, Budget(0))
+            + Stock::<Fork<T>>::charge(self.forks, Budget(0))
+    }
+}
+
+pub(super) trait Width: Copy + Default {
+    fn items(self) -> usize;
+}
+#[derive(Clone, Copy, Default)]
+pub(super) struct Fixed<const N: usize>;
+impl<const N: usize> Width for Fixed<N> {
+    fn items(self) -> usize {
+        N
+    }
+}
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub(super) enum GlyphWidth {
+    #[default]
+    Compact,
+    Wide,
+}
+impl Width for GlyphWidth {
+    fn items(self) -> usize {
+        match self {
+            Self::Compact => 32,
+            Self::Wide => 128,
+        }
+    }
+}
+impl GlyphWidth {
+    pub fn choose<T>(records: usize, items: usize, versions: usize) -> Self {
+        let plan = |w: Self| {
+            PagePlan::new(
+                w.items(),
+                records as u128,
+                items as u128,
+                versions as u128,
+                Budget(0),
+            )
+        };
+        let (small, big) = (plan(Self::Compact), plan(Self::Wide));
+        if big.forks < small.forks && big.charge::<T>() <= small.charge::<T>() {
+            Self::Wide
+        } else {
+            Self::Compact
+        }
+    }
+    pub fn charge<T>(self, records: u128, items: u128, versions: u128, b: Budget) -> u128 {
+        PagePlan::new(self.items(), records, items, versions, b).charge::<T>()
+    }
+}
+pub(super) type Pages<T, const N: usize> = Bank<T, Fixed<N>>;
+pub(super) type GlyphBank<T> = Bank<T, GlyphWidth>;
+pub(super) struct Bank<T, W> {
+    width: W,
+    leaves: Arena<T>,
     branches: Stock<Fork<T>>,
 }
-impl<T, const N: usize> Default for Pages<T, N> {
-    fn default() -> Self {
+impl<T, W> Bank<T, W> {
+    pub fn new(width: W) -> Self {
         Self {
-            leaves: Stock::default(),
+            width,
+            leaves: Arena::default(),
             branches: Stock::default(),
         }
     }
 }
-impl<T: Clone + 'static, const N: usize> Pages<T, N> {
+impl<T, W: Default> Default for Bank<T, W> {
+    fn default() -> Self {
+        Self::new(W::default())
+    }
+}
+impl<T, const N: usize> Pages<T, N> {
+    pub fn charge(records: u128, items: u128, versions: u128, b: Budget) -> u128 {
+        PagePlan::new(N, records, items, versions, b).charge::<T>()
+    }
+}
+impl<T: Clone + 'static, W: Width> Bank<T, W> {
+    pub fn width(&self) -> W {
+        self.width
+    }
     #[cfg(test)]
     pub fn usage(&self) -> [(usize, usize); 2] {
         [self.leaves.usage(), self.branches.usage()]
@@ -252,29 +204,13 @@ impl<T: Clone + 'static, const N: usize> Pages<T, N> {
     }
     #[cfg(any(test, feature = "bench-diagnostics"))]
     pub fn payload_floor(&self) -> usize {
-        // Every issued or idle leaf owns one Vec provisioned for >= N.
-        self.leaves.capacity * (size_of::<Vec<T>>() + N * size_of::<T>())
-            + self.branches.capacity * size_of::<Fork<T>>()
+        // Every issued or idle slot has inline payload space.
+        self.leaves.backing_floor() + self.branches.backing_floor()
     }
-    // Actual Vec backing in the free list. Deliberately omit issued leaves,
-    // tree nodes, Vec/Arc headers and allocator overhead for a lower bound.
+    // Only unissued payload space, excluding headers and internal forks.
     #[cfg(test)]
     pub fn free_leaf_payload_bytes(&self) -> usize {
-        self.leaves.free.as_ref().map_or(0, |bin| {
-            bin.lock()
-                .unwrap()
-                .iter()
-                .map(|v| v.capacity() * size_of::<T>())
-                .sum()
-        })
-    }
-    pub fn charge(records: u128, items: u128, versions: u128, b: Budget) -> u128 {
-        let full = items / N as u128;
-        Stock::<Vec<T>>::charge(
-            versions * (records.min(items) + full),
-            (N * size_of::<T>()) as u128,
-            b,
-        ) + Stock::<Fork<T>>::charge(versions * full, 0, b)
+        self.leaves.free_payload()
     }
     pub fn reserve(
         &mut self,
@@ -283,44 +219,41 @@ impl<T: Clone + 'static, const N: usize> Pages<T, N> {
         versions: usize,
         b: Budget,
     ) -> Result<(), String> {
-        // There is at most one partial leaf per nonempty recording. Every
-        // additional leaf consumed N items; a binary tree has leaves-1 forks.
-        let full = items / N;
-        self.leaves
-            .reserve(b.capacity(versions * (records.min(items) + full)), || {
-                let mut v = Vec::new();
-                pool::reserve(&mut v, N)?;
-                Ok(v)
-            })?;
-        self.branches.reserve(b.capacity(versions * full), || {
-            Ok(Fork {
-                split: 0,
-                sides: [Slice::Empty, Slice::Empty],
-            })
-        })
+        let plan = PagePlan::new(
+            self.width.items(),
+            records as u128,
+            items as u128,
+            versions as u128,
+            b,
+        );
+        let leaves = usize::try_from(plan.leaves).map_err(pool::capacity_error)?;
+        let forks = usize::try_from(plan.forks).map_err(pool::capacity_error)?;
+        self.leaves.reserve(leaves, plan.width)?;
+        self.branches.reserve(forks)
     }
-    fn build(&self, n: usize, fill: &mut impl FnMut(&mut Vec<T>, usize)) -> Slice<T> {
+    fn build(&self, n: usize, fill: &mut impl FnMut(&mut arena::Writer<'_, T>, usize)) -> Slice<T> {
         if n == 0 {
             return Slice::Empty;
         }
-        if n <= N {
-            return Slice::Leaf(self.leaves.issue(|b| {
+        let width = self.width.items();
+        if n <= width {
+            return Slice::Leaf(self.leaves.fill(|b| {
                 #[cfg(test)]
                 meter::write::<T>(n);
                 fill(b, n)
             }));
         }
-        let split = (n.div_ceil(N) / 2) * N;
-        Slice::Fork(self.branches.issue(|p| {
-            p.split = split;
-            p.sides = [self.build(split, fill), self.build(n - split, fill)];
+        let split = (n.div_ceil(width) / 2) * width;
+        Slice::Fork(self.branches.put(Fork {
+            split,
+            sides: [self.build(split, fill), self.build(n - split, fill)],
         }))
     }
     pub fn save(&self, mut v: &[T]) -> Frozen<T> {
         Frozen {
             len: v.len(),
             data: self.build(v.len(), &mut |b, n| {
-                b.extend_from_slice(&v[..n]);
+                b.extend(v[..n].iter().cloned());
                 v = &v[n..]
             }),
         }
@@ -442,4 +375,120 @@ impl<T: fmt::Debug> fmt::Debug for Buffer<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_list().entries(self.iter()).finish()
     }
+}
+
+#[cfg(test)]
+mod glyph_tests {
+    use super::*;
+
+    #[test]
+    fn partition_bounds_match_actual_pages_for_every_small_distribution() {
+        for items in 0..=17 {
+            for records in 1..=4 {
+                let mut bank = Pages::<u16, 4>::default();
+                bank.reserve(records, items, 1, Budget(0)).unwrap();
+                // Enumerate weak compositions, including empty records and
+                // both extremes: maximum fragments and one long record.
+                fn visit(bank: &Pages<u16, 4>, r: usize, i: usize) {
+                    if r == 0 {
+                        return;
+                    }
+                    for n in (if r == 1 { i } else { 0 })..=i {
+                        let _pin = bank.save_iter(n, (0..).take(n));
+                        visit(bank, r - 1, i - n);
+                    }
+                }
+                visit(&bank, records, items);
+                assert_eq!(bank.leaves.high_water(), bank.leaves.usage().1);
+                assert_eq!(bank.branches.high_water(), bank.branches.usage().1);
+            }
+        }
+    }
+
+    #[test]
+    fn width_never_increases_the_compact_byte_bound_or_chooses_wide_for_a_tie() {
+        fn check<T>(records: usize, items: usize, versions: usize) {
+            let w = GlyphWidth::choose::<T>(records, items, versions);
+            let cost = |w: GlyphWidth| {
+                w.charge::<T>(records as u128, items as u128, versions as u128, Budget(0))
+            };
+            assert!(cost(w) <= cost(GlyphWidth::Compact));
+            if w == GlyphWidth::Wide {
+                assert!(items / 128 < items / 32);
+            }
+        }
+        for r in [1, 2, 31, 64, 2048] {
+            for i in [0, 1, 31, 32, 127, 128, 129, r, 100 * r] {
+                check::<u16>(r, i, 7);
+                check::<skia_safe::Point>(r, i, 7);
+            }
+        }
+        assert_eq!(GlyphWidth::choose::<u16>(1, 0, 7), GlyphWidth::Compact);
+        assert_eq!(GlyphWidth::choose::<u16>(1, 4096, 7), GlyphWidth::Wide);
+    }
+
+    #[test]
+    fn fragmented_glyph_readers_keep_their_chunks_across_growth_and_bank_drop() {
+        for width in [GlyphWidth::Compact, GlyphWidth::Wide] {
+            let w = width.items();
+            let mut bank = GlyphBank::<u16>::new(width);
+            let lens = [0, 1, w - 1, w, w + 1, 3 * w + 1];
+            bank.reserve(lens.len(), lens.iter().sum(), 2, Budget(0))
+                .unwrap();
+            let save = |base| lens.map(|len| bank.save_iter(len, (base..).take(len)));
+            let pins = save(17);
+            let more = save(117);
+            bank.reserve(2 * lens.len(), 10 * w, 3, Budget(80)).unwrap();
+            drop(more);
+            drop(bank);
+            for (p, len) in pins.iter().zip(lens) {
+                assert_eq!(p.len(), len);
+                assert!((0..len).all(|i| *p.at(i) == 17 + i as u16));
+            }
+        }
+    }
+}
+
+#[cfg(all(test, target_os = "linux", target_env = "gnu"))]
+#[test]
+fn arena_growth_and_dense_first_exposure_heap_gate() {
+    crate::tree::tests::heap_test(|c| {
+        const N: usize = 8192;
+        let mut a = Arena::<u32>::default();
+        // Control and all 1M items have one fallible allocation. Fail it before
+        // first use: no partially installed bank or capacity is left behind.
+        (c.fail_next_reserve)();
+        assert!(a.reserve(N, 128).is_err());
+        assert_eq!(a.usage(), (0, 0));
+        assert_eq!(c.count(|| a.reserve(N, 128).unwrap()), [1, 0, 0]);
+        let mut pins = Vec::with_capacity(N);
+        c.zero(
+            "first exposure writes every item with a pinned reader per slot",
+            || {
+                pins.extend(
+                    (0..N).map(|i| a.fill(|w| w.extend((0..128).map(|j| (i * 128 + j) as u32)))),
+                );
+            },
+        );
+        (c.fail_next_reserve)();
+        assert!(a.reserve(2 * N, 128).is_err());
+        assert_eq!(a.usage(), (N, N));
+        assert_eq!(c.count(|| a.reserve(2 * N, 128).unwrap()), [1, 0, 0]);
+        c.zero("read pinned generations, recycle and reuse", || {
+            assert!(
+                pins.iter()
+                    .enumerate()
+                    .all(|(i, p)| p[127] as usize == 128 * i + 127)
+            );
+            pins.clear();
+            pins.extend((0..N).map(|_| a.fill(|w| w.push(99))));
+            pins.clear();
+        });
+        let pin = a.fill(|w| w.push(42));
+        let copy = c.zero("clone issued handle", || pin.clone());
+        c.zero("release writer before final reader", || drop(a));
+        c.zero("release shared handle", || drop(copy));
+        assert_eq!(pin[..], [42]);
+        assert_eq!(c.count(|| drop(pin)), [0, 0, 2]); // two runs, no separate control
+    });
 }

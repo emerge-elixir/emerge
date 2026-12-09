@@ -1,10 +1,10 @@
 //! Process isolation matters: Skia calls malloc outside Rust's GlobalAlloc.
 use super::*;
 use std::{ffi::CStr, hint::black_box, process::Command};
-struct Counter {
+pub(in crate::tree) struct Counter {
     start: extern "C" fn(),
     requested: extern "C" fn() -> u64,
-    fail_next_reserve: extern "C" fn(),
+    pub(in crate::tree) fail_next_reserve: extern "C" fn(),
     stop: extern "C" fn(*mut u64),
 }
 impl Counter {
@@ -39,10 +39,10 @@ impl Counter {
         (self.stop)(c.as_mut_ptr());
         (value, c)
     }
-    fn count(&self, f: impl FnOnce()) -> [u64; 3] {
+    pub(in crate::tree) fn count(&self, f: impl FnOnce()) -> [u64; 3] {
         self.measure(f).1
     }
-    fn zero<T>(&self, operation: &str, f: impl FnOnce() -> T) -> T {
+    pub(in crate::tree) fn zero<T>(&self, operation: &str, f: impl FnOnce() -> T) -> T {
         let (value, calls) = self.measure(f);
         assert_eq!(
             calls, [0; 3],
@@ -1508,7 +1508,7 @@ fn bounded_splits(c: &Counter) {
 mod row_content;
 mod shared_motion;
 
-fn heap_test(run: impl FnOnce(Counter)) {
+pub(in crate::tree) fn heap_test(run: impl FnOnce(Counter)) {
     if std::env::var_os("EMERGE_TREE_HEAP_CHILD").is_none() {
         let thread = std::thread::current();
         let name = thread.name().expect("libtest test name");

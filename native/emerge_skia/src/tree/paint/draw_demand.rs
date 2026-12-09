@@ -92,11 +92,18 @@ impl Subtree {
         let nodes = self.direct.min(rows.saturating_mul(depth)) + records + 2;
         Some(DrawDemand {
             records,
-            commands,
-            glyphs,
+            saved: Streams {
+                commands,
+                ids: glyphs,
+                positions: glyphs,
+            },
             nodes,
             intervals: [1, rows.div_ceil(2)],
-            compiler: [4, self.draw.max_glyphs as usize],
+            compiler: Streams {
+                commands: 4,
+                ids: self.draw.max_glyphs as usize,
+                positions: self.draw.max_glyphs as usize,
+            },
         })
     }
     pub(in crate::tree) fn prices_draw_window(self) -> bool {
@@ -114,36 +121,57 @@ impl Subtree {
     }
 }
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
+pub(in crate::tree) struct Streams {
+    pub commands: usize,
+    pub ids: usize,
+    // Selection and rule bands emit points without a corresponding glyph ID.
+    pub positions: usize,
+}
+impl Streams {
+    fn grow(self, need: Self, f: impl Fn(usize, usize) -> usize) -> Self {
+        Self {
+            commands: f(self.commands, need.commands),
+            ids: f(self.ids, need.ids),
+            positions: f(self.positions, need.positions),
+        }
+    }
+}
+#[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
 pub(in crate::tree) struct DrawDemand {
     pub records: usize,
-    pub commands: usize,
-    pub glyphs: usize,
+    pub saved: Streams,
     pub nodes: usize,
     pub intervals: [usize; 2], // programs, total run endpoints (pairs)
-    pub compiler: [usize; 2],  // commands and glyphs in one local shell
+    pub compiler: Streams,     // one local shell
 }
 impl DrawDemand {
     pub(in crate::tree) fn full(sites: Sites, hits: HitDemand, d: [usize; 8]) -> Self {
         let n = sites.owners;
         let sides = 1 + usize::from(hits.ordinals != 0);
+        let compiler = Streams {
+            commands: d[0],
+            ids: d[1],
+            positions: d[2],
+        };
         Self {
             records: n,
-            commands: d[0] + n,
-            glyphs: d[1].max(d[2]),
+            saved: Streams {
+                commands: d[0] + n,
+                ..compiler
+            },
             nodes: n + hits.ordinals + 2,
             intervals: [sides * sites.ports, sides * n],
-            compiler: [d[0], d[1].max(d[2])],
+            compiler,
         }
     }
     pub(in crate::tree) fn grow(self, need: Self, b: Budget) -> Self {
         let f = |a, n| if n > a { b.capacity(n) } else { a };
         Self {
             records: f(self.records, need.records),
-            commands: f(self.commands, need.commands),
-            glyphs: f(self.glyphs, need.glyphs),
+            saved: self.saved.grow(need.saved, f),
             nodes: f(self.nodes, need.nodes),
             intervals: std::array::from_fn(|i| f(self.intervals[i], need.intervals[i])),
-            compiler: std::array::from_fn(|i| f(self.compiler[i], need.compiler[i])),
+            compiler: self.compiler.grow(need.compiler, f),
         }
     }
 }

@@ -100,7 +100,7 @@ impl Totals {
 // A workspace is sent only on growth. Its arrays are provisioned against the
 // declaration, not borrowed from a computing tree. In steady state a turn
 // carries no computed stores. Two glyph generations can overlap in measure.
-const DIMENSIONS: usize = 30;
+const DIMENSIONS: usize = 31;
 #[derive(Default, Clone, Copy)]
 struct Capacity {
     // Already reserved by the writer for old and staged generational keys.
@@ -125,7 +125,7 @@ impl Capacity {
         height: Option<f32>,
         scale: f32,
     ) -> Result<Self> {
-        let sites = paint::Sites::new(t.nodes, t.scrolls, t.images, tree.escapes);
+        let sites = paint::Sites::for_tree(t.nodes, t.scrolls, t.images, tree);
         let port = framed.unwrap_or(tree);
         let mut hits = paint::HitDemand::new(port, sites, t.words, false, height, scale);
         if framed.is_some() {
@@ -172,6 +172,7 @@ impl Capacity {
                 hits.ordinals,
                 hits.members,
                 sites.instances,
+                sites.hit_instances,
                 t.editors - t.multiline,
                 t.bound,
                 t.multiline,
@@ -236,6 +237,7 @@ impl Capacity {
             ordinals,
             members,
             instances,
+            hit_instances,
             single,
             bound,
             multi,
@@ -284,6 +286,7 @@ impl Capacity {
             0,
             0,
             0,    // local scratch, frozen payload and ordinal nodes are charged below
+            0,    // hit-side binding owners are charged with recording
             2048, // editor map and installed navigation handles
             0,    // bound-stop vectors priced below on both funding paths
             2048, // multiline editor map and installed navigation handles
@@ -307,6 +310,7 @@ impl Capacity {
             owners,
             ports: scrolls,
             instances,
+            hit_instances,
             images,
             escapes,
         };
@@ -377,16 +381,9 @@ impl Capacity {
             complex_hits: ordinals != 0,
             flat: flat_room,
         };
-        let recording = paint::recording_charge(
-            sites,
-            hits,
-            self.window
-                .unwrap_or_else(|| paint::DrawDemand::full(sites, hits, draw)),
-            draw,
-            hit,
-            SESSION_READERS,
-            Budget(0),
-        )?;
+        let room = paint::DrawRoom::workspace(sites, hits, self.window, draw, SESSION_READERS);
+        let recording =
+            paint::recording_charge(sites, hits, room, draw, hit, SESSION_READERS, Budget(0))?;
         let charge = if typed {
             usize::try_from(
                 base_room
@@ -450,7 +447,7 @@ impl Capacity {
         t.output.reserve_bound_stops(bound)?;
         if scrolls != 0 {
             t.output
-                .reserve_recordings(sites, hits, self.window, Budget(0))?;
+                .reserve_workspace_recordings(sites, hits, room, self.window.is_none())?;
         }
         Ok(Box::new(t))
     }
@@ -1747,13 +1744,18 @@ mod hit_pricing {
         assert_eq!(
             (
                 draw.records,
-                draw.commands,
-                draw.glyphs,
+                draw.saved.commands,
+                draw.saved.ids,
+                draw.saved.positions,
                 draw.nodes,
-                draw.compiler,
+                (
+                    draw.compiler.commands,
+                    draw.compiler.ids,
+                    draw.compiler.positions
+                ),
                 draw.intervals
             ),
-            (24, 96, 120, 146, [4, 15], [1, 4])
+            (24, 96, 120, 120, 146, (4, 15, 15), [1, 4])
         );
         assert_eq!(
             (

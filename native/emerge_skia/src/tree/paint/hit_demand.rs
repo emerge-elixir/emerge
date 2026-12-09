@@ -125,6 +125,15 @@ impl Subtree {
             + size_of_val(&self.hit.mouse)
             + size_of_val(&self.hit.child_mouse)
     }
+    // A hit-side Owner binding is published only for nonzero counts. Its
+    // entire body is passive unless it contains a target, a port, a prose
+    // owner or an escaping edge. sites() includes all four; branches counts
+    // non-root ancestors with such descendants. Overlap is conservative.
+    pub(in crate::tree) fn hit_program_owners(self) -> usize {
+        let h = self.hit;
+        self.count
+            .min(h.sites() as usize + h.branches as usize + usize::from(h.descendants != 0))
+    }
     pub(super) fn has_row_targets(self) -> bool {
         self.hit.descendants != 0
     }

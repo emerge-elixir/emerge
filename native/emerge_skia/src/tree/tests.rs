@@ -1,5 +1,7 @@
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 mod allocations;
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+pub(in crate::tree) use allocations::heap_test;
 mod attribute_table;
 mod bounded;
 mod column;

@@ -2,7 +2,12 @@
 //! scrollports. The compressed bit trie has one leaf for a one-port scene.
 use super::*;
 use slotmap::Key as _;
-type Link = Option<Ref<Edge>>;
+// A tip is the program handle itself, not another Arc allocation around it.
+#[derive(Clone)]
+enum Link {
+    Tip(Program),
+    Branch(Ref<Fork>),
+}
 #[derive(Clone)]
 enum Program {
     Window(Ref<Window>),
@@ -16,37 +21,22 @@ impl Program {
         }
     }
 }
-#[derive(Default)]
-enum Edge {
-    #[default]
-    Empty,
-    Tip(Program),
-    Fork {
-        bit: u64,
-        sample: u64,
-        children: [Link; 2],
-    },
+struct Fork {
+    bit: u64,
+    sample: u64,
+    children: [Link; 2],
 }
-impl Recycle for Edge {
-    fn recycle(&mut self) {
-        *self = Self::Empty
-    }
-}
-impl Edge {
+impl Link {
     fn sample(&self) -> u64 {
         match self {
             Self::Tip(w) => w.key().data().as_ffi(),
-            Self::Fork { sample, .. } => *sample,
-            _ => unreachable!(),
+            Self::Branch(b) => b.sample,
         }
     }
 }
-fn put(stock: &Stock<Edge>, mut root: Link, w: Program) -> Link {
+fn put(stock: &Stock<Fork>, root: Option<Link>, w: Program) -> Link {
+    let Some(a) = root else { return Link::Tip(w) };
     let k = w.key().data().as_ffi();
-    let write = || stock.issue(|p| *p = Edge::Tip(w.clone()));
-    let Some(a) = root.take() else {
-        return Some(write());
-    };
     let sample = a.sample();
     let diff = k ^ sample;
     let top = if diff == 0 {
@@ -54,40 +44,33 @@ fn put(stock: &Stock<Edge>, mut root: Link, w: Program) -> Link {
     } else {
         1u64 << (63 - diff.leading_zeros())
     };
-    if let Edge::Fork { bit, children, .. } = &*a
-        && *bit >= top
+    let fork = |bit, children| {
+        Link::Branch(stock.put(Fork {
+            bit,
+            sample,
+            children,
+        }))
+    };
+    if let Link::Branch(b) = &a
+        && b.bit >= top
     {
-        let mut children = children.clone();
-        let i = usize::from(k & bit != 0);
-        children[i] = put(stock, children[i].take(), w);
-        return Some(stock.issue(|p| {
-            *p = Edge::Fork {
-                bit: *bit,
-                sample,
-                children,
-            }
-        }));
+        let [left, right] = b.children.clone();
+        let children = if k & b.bit == 0 {
+            [put(stock, Some(left), w), right]
+        } else {
+            [left, put(stock, Some(right), w)]
+        };
+        return fork(b.bit, children);
     }
-    let fresh = Some(write());
+    let fresh = Link::Tip(w);
     if top == 0 {
         return fresh;
     }
-    let children = if k & top != 0 {
-        [Some(a), fresh]
-    } else {
-        [fresh, Some(a)]
-    };
-    Some(stock.issue(|p| {
-        *p = Edge::Fork {
-            bit: top,
-            sample,
-            children,
-        }
-    }))
+    fork(top, if k & top != 0 { [a, fresh] } else { [fresh, a] })
 }
 #[derive(Default, Clone)]
 pub(in crate::tree::paint) struct Tables {
-    root: [Link; 2],
+    root: [Option<Link>; 2],
     pub counts: [usize; 3],
     pub markers: [usize; 2],
     edges: [usize; 2],
@@ -130,14 +113,11 @@ impl Tables {
     }
     fn program(&self, k: Key, side: usize) -> Option<&Program> {
         let bits = k.data().as_ffi();
-        let mut edge = self.root[side].as_deref()?;
+        let mut edge = self.root[side].as_ref()?;
         loop {
             match edge {
-                Edge::Tip(w) => return (w.key() == k).then_some(w),
-                Edge::Fork { bit, children, .. } => {
-                    edge = children[usize::from(bits & bit != 0)].as_deref()?
-                }
-                Edge::Empty => return None,
+                Link::Tip(w) => return (w.key() == k).then_some(w),
+                Link::Branch(b) => edge = &b.children[usize::from(bits & b.bit != 0)],
             }
         }
     }
@@ -156,7 +136,7 @@ impl Packed<0> for Tables {
 #[derive(Default)]
 pub(in crate::tree::paint) struct Bindings {
     bank: Option<Buffers<Tables, 0>>,
-    nodes: Stock<Edge>,
+    nodes: Stock<Fork>,
     windows: Stock<Window>,
     owners: Stock<Local>,
     pub current: Tables,
@@ -167,30 +147,40 @@ pub(in crate::tree::paint) struct Bindings {
     serial: u64,
 }
 impl Bindings {
-    pub fn charge(sites: Sites, readers: u128, b: Budget) -> u128 {
+    // One binary trie per side per version, with at most K distinct keys.
+    // Each branching node has two children, so at most K-1 forks. Keep the
+    // original generation/scratch overlap for previous, build and path copy.
+    fn slots(sites: Sites, readers: u128) -> [u128; 3] {
         let ports = sites.ports as u128;
-        let owners = sites.instances as u128;
-        Stock::<Edge>::charge((readers + 4) * 4 * (ports + owners), 0, b)
-            + Stock::<Window>::charge((readers + 4) * 2 * ports, 0, b)
-            + Stock::<Local>::charge((readers + 3) * 2 * owners, 0, b)
+        let owners = [sites.instances as u128, sites.hit_instances as u128];
+        let forks = owners
+            .map(|n| (ports + n).saturating_sub(1))
+            .iter()
+            .sum::<u128>();
+        [
+            (readers + 4) * forks,
+            (readers + 4) * 2 * ports,
+            (readers + 3) * owners.iter().sum::<u128>(),
+        ]
+    }
+    pub fn charge(sites: Sites, readers: u128, b: Budget) -> u128 {
+        let [forks, windows, owners] = Self::slots(sites, readers);
+        Stock::<Fork>::charge(forks, b)
+            + Stock::<Window>::charge(windows, b)
+            + Stock::<Local>::charge(owners, b)
     }
     pub fn reserve(&mut self, sites: Sites, readers: usize, b: Budget) -> Result<(), String> {
-        let ports = sites.ports;
-        let owners = sites.instances;
-        self.owners
-            .reserve(b.capacity((readers + 3) * 2 * owners), || {
-                Ok(Local::default())
-            })?;
+        let count = |n| {
+            usize::try_from(n)
+                .map(|n| b.capacity(n))
+                .map_err(pool::capacity_error)
+        };
+        let [forks, windows, owners] = Self::slots(sites, readers as u128);
+        self.owners.reserve(count(owners)?)?;
         self.bank.get_or_insert_with(|| Buffers::new(readers));
         self.current.session.get_or_insert_with(Default::default);
-        self.windows
-            .reserve(b.capacity((readers + 4) * 2 * ports), || {
-                Ok(Window::default())
-            })?;
-        self.nodes
-            .reserve(b.capacity((readers + 4) * 4 * (ports + owners)), || {
-                Ok(Edge::Empty)
-            })
+        self.windows.reserve(count(windows)?)?;
+        self.nodes.reserve(count(forks)?)
     }
     pub fn installed(&self) -> Option<&Arc<Tables>> {
         self.bank.as_ref().map(Buffers::current)
@@ -241,7 +231,11 @@ impl Bindings {
             }
         }
         self.current.edges[s] += 1;
-        self.current.root[s] = put(&self.nodes, self.current.root[s].take(), Program::Window(w));
+        self.current.root[s] = Some(put(
+            &self.nodes,
+            self.current.root[s].take(),
+            Program::Window(w),
+        ));
     }
     pub fn update(&mut self, w: &Window) {
         for s in 0..2 {
@@ -291,12 +285,12 @@ impl Bindings {
         let same = saved.is_some();
         self.matched &= same;
         self.matched_picture &= same;
-        let record = saved.unwrap_or_else(|| self.owners.issue(|a| *a = p.clone()));
-        self.current.root[s] = put(
+        let record = saved.unwrap_or_else(|| self.owners.put(p.clone()));
+        self.current.root[s] = Some(put(
             &self.nodes,
             self.current.root[s].take(),
             Program::Owner(record),
-        );
+        ));
         self.current.edges[s] += 1;
         self.current.markers[s] += 1;
         for (n, c) in self.current.counts.iter_mut().zip(p.counts()) {
@@ -331,5 +325,44 @@ impl Bindings {
             self.tick(if picture { 1 } else { s });
         }
         self.previous = Tables::EMPTY;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tips_need_no_stock_and_pinned_forks_keep_old_programs() {
+        let sites = Sites::new(0, 1, 0, 0);
+        let mut b = Bindings::default();
+        b.reserve(sites, 2, Budget(0)).unwrap();
+        let key = |n: u64| Key::from(slotmap::KeyData::from_ffi(n));
+        let keys = [1 << 32 | 3, 5 << 32 | 3, 1 << 32 | 99].map(key);
+        let add = |b: &mut Bindings, k, epoch| {
+            let w = Window {
+                key: Some(k),
+                revision: [epoch; 2],
+                ..Default::default()
+            };
+            b.include(&w, 0, false);
+        };
+        add(&mut b, keys[0], 1);
+        let one = b.current.clone();
+        assert_eq!(b.nodes.usage(), (0, 0));
+        b.reserve(Sites::new(0, 3, 0, 0), 2, Budget(0)).unwrap();
+        add(&mut b, keys[1], 2);
+        add(&mut b, keys[2], 3);
+        assert_eq!(b.nodes.usage(), (2, 24));
+        let three = b.current.clone();
+        add(&mut b, keys[1], 4);
+        let updated = b.current.clone();
+        drop(b);
+        assert!(one.get(keys[1], 0).is_none());
+        for (i, k) in keys.into_iter().enumerate() {
+            assert_eq!(three.get(k, 0).unwrap().revision[0], i as u64 + 1);
+            assert_eq!(updated.get(k, 0).unwrap().revision[0], [1, 4, 3][i]);
+            assert!(three.get(k, 1).is_none());
+        }
     }
 }
