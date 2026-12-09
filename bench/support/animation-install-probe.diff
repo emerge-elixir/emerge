@@ -1,0 +1,103 @@
+diff --git a/native/emerge_skia/src/session/mod.rs b/native/emerge_skia/src/session/mod.rs
+index 0477a3d..cd074d2 100644
+--- a/native/emerge_skia/src/session/mod.rs
++++ b/native/emerge_skia/src/session/mod.rs
+@@ -97,6 +97,9 @@ struct Installed {
+     pixels: Pixels,
+ }
+ struct Display {
++    // Disposable measurement, no production clocks or per-scene logging.
++    clock_previous: Option<(presentation::Id, Instant)>,
++    clock_callback: Option<(presentation::Id, Instant)>,
+     #[cfg(all(target_os = "linux", feature = "wayland"))]
+     toplevel: Option<wayland::Toplevel>,
+     installed: Option<Installed>,
+@@ -138,6 +141,28 @@ impl Display {
+         let old = lock(&owner.front)?.replace(installed.clone());
+         let previous = self.installed.replace(installed);
+         let new = &self.installed.as_ref().unwrap().bundle;
++        let installed_at = Instant::now();
++        let last = self.clock_previous.replace((id, installed_at));
++        let callback = self.clock_callback.take();
++        if let Some(tick) = new.sample.filter(|t| t.output_generation == id.generation) {
++            let previous_id = previous.as_ref().map(|p| p.bundle.id);
++            let gap =
++                last.filter(|(i, _)| i.generation == id.generation && Some(*i) == previous_id);
++            let cb =
++                callback.filter(|(i, _)| i.generation == id.generation && Some(*i) == previous_id);
++            eprintln!(
++                "ANIM_INSTALL,{},{},{},{},{},{},{}",
++                id.generation,
++                revision,
++                id.serial,
++                tick.opportunity_id,
++                installed_at.duration_since(tick.issued).as_micros(),
++                gap.map_or(-1, |(_, at)| installed_at.duration_since(at).as_micros()
++                    as i64),
++                cb.map_or(-1, |(_, at)| installed_at.duration_since(at).as_micros()
++                    as i64)
++            );
++        }
+         // Publish the placed fill width before its endpoint can wake a pending change.
+         new.scene.size_frame.observe(now);
+         if new.endpoints.observe(now) {
+@@ -504,6 +529,8 @@ fn start(
+         #[cfg(all(target_os = "linux", feature = "wayland"))]
+         toplevel: None,
+         installed: None,
++        clock_previous: None,
++        clock_callback: None,
+         input: Default::default(),
+         next_report: Display::next_report(opts.renderer_stats_log),
+         #[cfg(all(target_os = "linux", feature = "wayland"))]
+diff --git a/native/emerge_skia/src/session/timing.rs b/native/emerge_skia/src/session/timing.rs
+index e0c2eb9..eed0b41 100644
+--- a/native/emerge_skia/src/session/timing.rs
++++ b/native/emerge_skia/src/session/timing.rs
+@@ -7,6 +7,7 @@ pub(crate) struct Tick {
+     pub output_generation: u64,
+     pub opportunity_id: u64,
+     pub sample_at: Instant,
++    pub issued: Instant,
+ }
+ #[derive(Default)]
+ pub(super) struct Clock {
+@@ -133,6 +134,7 @@ impl Clock {
+                 output_generation: self.generation,
+                 opportunity_id: self.opportunity,
+                 sample_at: at,
++                issued: now,
+             });
+         }
+         let tick = self.pending.unwrap();
+@@ -140,7 +142,11 @@ impl Clock {
+         if now < wake {
+             return (None, Some(wake));
+         }
+-        self.sampled = self.pending.take();
++        let tick = Tick {
++            issued: Instant::now(),
++            ..self.pending.take().unwrap()
++        };
++        self.sampled = Some(tick);
+         self.retry_at = None;
+         (Some(tick), None)
+     }
+diff --git a/native/emerge_skia/src/session/wayland/mod.rs b/native/emerge_skia/src/session/wayland/mod.rs
+index cfe1311..08a2070 100644
+--- a/native/emerge_skia/src/session/wayland/mod.rs
++++ b/native/emerge_skia/src/session/wayland/mod.rs
+@@ -557,8 +557,12 @@ impl CompositorHandler for WindowApp {
+             {
+                 self.callback_armed = false;
+             }
+-            self.frame_pending = false;
+             let now = Instant::now();
++            if self.frame_pending {
++                self.display.clock_callback =
++                    self.display.installed.as_ref().map(|p| (p.bundle.id, now));
++            }
++            self.frame_pending = false;
+             super::stats::Callback::received(&mut self.display.callback, now, &self.owner.stats);
+             if let Ok(mut p) = self.owner.pipe.lock() {
+                 p.clock.feedback(now);

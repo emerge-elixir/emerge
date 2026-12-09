@@ -11,6 +11,7 @@ mod labels;
 pub(super) mod literal_peer;
 pub(super) mod materials;
 mod nested_demand;
+mod ordinary_endpoints;
 mod paint_peer;
 pub(super) mod pixel_goal;
 mod pixels;

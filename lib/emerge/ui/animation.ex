@@ -68,7 +68,9 @@ defmodule Emerge.UI.Animation do
   it is added later to an already retained node.
 
   The enter spec is captured at mount time, so changing it later does not
-  affect the currently running enter animation.
+  affect the currently running enter animation. A `row/2` can enter with paint
+  translation and/or alpha: its children move together, without changing
+  the space allocated to the row or its siblings.
 
   When an enter animation finishes, the element renders with its plain attrs
   again. To end on a different value, set it as a plain attr too.
@@ -98,6 +100,11 @@ defmodule Emerge.UI.Animation do
   keeps rendering the element until the exit animation finishes.
 
   `animate_exit/4` must use `:once` and is not allowed on the viewport root.
+  A departing row no longer takes input, but keeps its layout slot until its
+  last exit frame is displayed. Row exits support paint translation and/or
+  alpha on a plain row with up to eight direct text or empty leaves. A row
+  containing buttons, editors or nested layout can enter, but cannot use this
+  exit policy.
 
       el(
         [

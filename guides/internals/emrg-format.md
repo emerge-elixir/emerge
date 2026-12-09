@@ -214,13 +214,23 @@ endpoints accept pixels, content, fill and weighted fill in any pairing. `min` a
 keyframes and change policies. Other animated properties retain their existing
 shape-compatibility checks.
 
-Retained tag `66` accepts one run of paint X/Y translation and/or alpha on an
-El, with the same nonempty field set in every row. It does not replace the
-ordinary declaration with frame zero. Only a live new attachment captures the
-spec; later declarations cannot replay it. Detached layout/render ignores the
-clock. Detached tag `67` validates a once-only exit on a non-root El but never
-applies it to layout or paint. Rows can declare X/Y translation, alpha and/or
-width/height (pixel, content, fill or weighted fill). Live tag `67` accepts only bounded paint X/Y and alpha rows on a block El in an El, Row or Column, with an optional plain Text/Empty leaf. This narrower capability is independent of detached validation. A qualified card leaves its public order and input immediately in the removal scene but keeps its private layout slot until terminal installation. A dormant exit does not suppress a supported regular first frame.
+Only a new live attachment captures tag `66`; later declarations cannot replay
+it. Detached layout/render ignores the clock. Extension bit 60 admits bounded
+paint X/Y translation and/or alpha on a Row as well as an El, with the same
+nonempty field set in every keyframe. The Row cannot combine these lifecycle
+fields with a regular or change policy.
+
+Tag `67` declares a once-only exit on a non-root El or (bit 60) Row. El exit
+keyframes can declare paint X/Y, alpha and/or width/height (pixel, content,
+fill or weighted fill); Row exit keyframes are bounded paint X/Y and/or alpha
+only. Detached export validates but does not apply the exit. Live removal
+has narrower site and composition requirements: a block El with at most one
+plain Text/Empty leaf, or a Row with at most eight such direct leaves, under
+an El, Row or Column. Qualified live El exits can use bounded pixel axes,
+not symbolic lengths. In the removal scene the owner and leaves give up
+public order and input but keep their private layout slot until the terminal
+frame is installed. A dormant exit does not suppress a supported regular
+first frame.
 
 The retained reader uses the existing scroll tags. Axis enables are `7` (Y) and `8` (X). Legacy pixel offsets `38`/`39` retain their encoding; an explicit position on the same axis takes precedence in either field order:
 
