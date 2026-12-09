@@ -327,8 +327,8 @@ static int command(int fd, uint32_t flags, void *p) {
 }
 int main(int argc, char **argv) {
   assert(argc == 3);
-  slider_mode = !strcmp(argv[2], "slider");
-  strip_mode = !strcmp(argv[2], "strip");
+  slider_mode = !strcmp(argv[2], "slider") || !strcmp(argv[2], "pointer_strip");
+  strip_mode = !strcmp(argv[2], "strip") || !strcmp(argv[2], "pointer_strip");
   signal(SIGPIPE, SIG_IGN);
   setbuf(stdout, NULL);
   setbuf(stdin, NULL);

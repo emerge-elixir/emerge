@@ -133,6 +133,33 @@ impl Batch {
             _ => false,
         }
     }
+    // Walk only an admitted Row's bounded ordinary branch (including on a
+    // sparse descendant replacement). No editor, art, second clock or font
+    // variant may be kept alive as a private visual.
+    fn exit_member(&self, e: &Elements, id: u64, room: &mut usize) -> bool {
+        if *room == 0 {
+            return false;
+        }
+        *room -= 1;
+        let (kind, a) = self.declaration(e, id);
+        let edit = self.get(id);
+        let stats = edit.map_or_else(|| e.slots[e.ids[&id]].stats, |s| s.stats);
+        matches!(
+            kind,
+            Shape::El | Shape::Row | Shape::Text | Shape::Empty | Shape::Paragraph
+        ) && stats.mounts == 0
+            && !stats.mounted_enter
+            && !a.animation.sampled()
+            && !a.animation.has_exit()
+            && !a.possible_art()
+            && !a.states.fonts.any()
+            && a.layout_scale.is_none()
+            && !a.scroll.tracked()
+            && self.layout_children(e, id).all(|c| {
+                (kind != Shape::Paragraph || self.declaration(e, c).0 == Shape::Text)
+                    && self.exit_member(e, c, room)
+            })
+    }
     fn check_exit_site(&self, e: &Elements, id: u64) -> Result<()> {
         let (shape, a) = self.declaration(e, id);
         if !self.live || !a.animation.has_exit() {
@@ -157,9 +184,16 @@ impl Batch {
                 )
             });
         let axes = a.exit_axes();
-        if shape == Shape::Row && (stats.direct > 8 || stats.count != stats.direct + 1) {
+        let row = shape == Shape::Row;
+        let mut room = motion::exit::ROW_MEMBERS - 1;
+        if row
+            && (stats.direct > 8
+                || !self
+                    .layout_children(e, id)
+                    .all(|c| self.exit_member(e, c, &mut room)))
+        {
             return Err(
-                "unsupported live exit: Row requires at most eight direct text or empty leaves"
+                "unsupported live exit: Row requires at most eight children and sixteen ordinary passive visual members"
                     .into(),
             );
         }
@@ -174,13 +208,14 @@ impl Batch {
                 && !a.animation.follows()
                 && !a.exit_captures_change()
             || a.offset.iter().any(|x| x.abs() > ENTER_OFFSET_LIMIT)
-            || !self.layout_children(e, id).all(|c| {
-                let (kind, a) = self.declaration(e, c);
-                matches!(kind, Shape::Text | Shape::Empty) && plain(a) && !a.animation.sampled()
-            })
+            || !row
+                && !self.layout_children(e, id).all(|c| {
+                    let (kind, a) = self.declaration(e, c);
+                    matches!(kind, Shape::Text | Shape::Empty) && plain(a) && !a.animation.sampled()
+                })
         {
             return Err(
-                "unsupported live exit: expected a plain El card or a flat Row of text leaves"
+                "unsupported live exit: expected a plain El card or a bounded Row in an El, Row or Column"
                     .into(),
             );
         }
@@ -330,10 +365,12 @@ impl Batch {
         if let Some(p) = outside.filter(|&p| e.slots[p].shape == Shape::Slider) {
             self.check_slider_slots(e, e.slots[p].id)?;
         }
-        if let Some(p) = outside
-            .filter(|&p| e.slots[p].shape == Shape::Row && e.attrs.authored(p).animation.has_exit())
+        for p in
+            std::iter::successors(outside, |&k| e.layout_parent(k)).take(motion::exit::ROW_MEMBERS)
         {
-            self.check_exit_site(e, e.slots[p].id)?;
+            if e.slots[p].shape == Shape::Row && e.attrs.authored(p).animation.has_exit() {
+                self.check_exit_site(e, e.slots[p].id)?;
+            }
         }
         if let Some(p) = outside.filter(|&p| e.slots[p].shape == Shape::El) {
             self.check_content_site(e, e.slots[p].id)?;

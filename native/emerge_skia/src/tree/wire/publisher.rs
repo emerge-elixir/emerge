@@ -18,6 +18,7 @@ struct Totals {
     styled: usize,
     animations: usize,
     exits: usize,
+    exit_rows: usize,
     changes: usize,
     field_sets: usize,
     multiline: usize,
@@ -42,6 +43,10 @@ impl Totals {
     fn count(&mut self, shape: Shape, a: &Attrs, raw: usize, stats: &Subtree, add: bool) {
         let count = |n: &mut usize, v: usize| if add { *n += v } else { *n -= v };
         count(&mut self.nodes, 1);
+        count(
+            &mut self.exit_rows,
+            usize::from(shape == Shape::Row && a.animation.has_exit()),
+        );
         count(
             &mut self.exits,
             usize::from(a.animation.has_exit() || stats.fill_enter()),
@@ -100,7 +105,7 @@ impl Totals {
 // A workspace is sent only on growth. Its arrays are provisioned against the
 // declaration, not borrowed from a computing tree. In steady state a turn
 // carries no computed stores. Two glyph generations can overlap in measure.
-const DIMENSIONS: usize = 31;
+const DIMENSIONS: usize = 32;
 #[derive(Default, Clone, Copy)]
 struct Capacity {
     // Already reserved by the writer for old and staged generational keys.
@@ -183,6 +188,7 @@ impl Capacity {
                 t.changes,
                 t.exits,
                 t.field_sets,
+                t.exit_rows,
             ],
             window,
         })
@@ -248,6 +254,7 @@ impl Capacity {
             changes,
             exits,
             field_sets,
+            exit_rows,
         ] = self.dimensions;
         let editors = single + multi;
         let hits = paint::HitDemand {
@@ -297,6 +304,7 @@ impl Capacity {
             0,    // presentation receipts priced below
             0,    // sparse multi-field change sets priced below
             0,    // installed exit sources priced below
+            0,    // displayed row descendant receipts
         ];
         let legacy = std::iter::once(keys)
             .chain(self.dimensions)
@@ -405,7 +413,7 @@ impl Capacity {
                         + interaction::styles::credit(styled)
                         + motion::Motion::credit(animations)
                         + motion::size::Bank::credit(changes, field_sets)
-                        + motion::exit::Bank::credit(exits)
+                        + motion::exit::Bank::credit(exits, exit_rows)
                         + paint::hover_credit(hover, SESSION_READERS)
                         + paint::slider_credit(sliders, SESSION_READERS)
                         + paint::bound_stop_credit(bound, SESSION_READERS),
@@ -426,7 +434,7 @@ impl Capacity {
         t.workspace = Some(Arc::new(std::sync::Mutex::new(grant)));
         base_room.reserve(&mut t)?;
         t.elements.attrs.motion.reserve(animations)?;
-        t.layers.exits.reserve(exits)?;
+        t.layers.exits.reserve(exits, exit_rows)?;
         t.elements.attrs.motion.sizes = motion::size::Bank::provision(changes)?;
         t.elements
             .editors
@@ -1082,6 +1090,7 @@ impl Publisher {
             };
             let r = Record {
                 _grant: backing.split(RECORD),
+                frozen_style: 0,
                 id: s.id,
                 autofocus_mount: old.map_or_else(
                     || {
@@ -1109,6 +1118,7 @@ impl Publisher {
             let old = version.get(k).unwrap();
             let r = Record {
                 _grant: backing.split(RECORD),
+                frozen_style: 0,
                 id,
                 shape: old.shape,
                 autofocus_mount: old.autofocus_mount,
@@ -1462,7 +1472,7 @@ impl Publication {
                     e.privatize(k);
                 }
             } else if e.slots.contains_key(k) {
-                t.layers.exits.bind(k, false);
+                t.layers.exits.bind(k, false, false);
                 t.layers.evict(k);
                 t.output.forget_material(k);
                 e.evict(k);
@@ -1476,7 +1486,7 @@ impl Publication {
                 .filter(|k| self.version.get(*k).is_none())
             {
                 if e.slots.contains_key(k) {
-                    t.layers.exits.bind(k, false);
+                    t.layers.exits.bind(k, false, false);
                     t.layers.evict(k);
                     t.output.forget_material(k);
                     e.evict(k);
@@ -1527,7 +1537,9 @@ impl Publication {
             t.layers.exits.bind(
                 k,
                 !private && (r.block.attrs.animation.has_exit() || r.stats.fill_enter()),
+                !private && r.shape == Shape::Row && r.block.attrs.animation.has_exit(),
             );
+            t.layers.exits.changed_branch(k, &self.version);
             if !e.slots.contains_key(k) {
                 let id = if private { 0 } else { r.id };
                 e.slots.cache(k, Mount::new(id, r.shape, r.index));

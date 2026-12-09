@@ -47,6 +47,8 @@ impl Order {
 }
 #[derive(Debug)]
 pub(super) struct Record {
+    // Displayed decorative variant on a private record, never an input selection.
+    pub frozen_style: u8,
     pub _grant: storage::Grant,
     pub id: u64,
     pub autofocus_mount: u64,
@@ -351,9 +353,10 @@ impl Attributes {
         }
         match &self.version {
             Some(v) => {
-                let b = &v.get(k)?.block;
+                let r = v.get(k)?;
+                let b = &r.block;
                 Some(if b.attrs.states.any() {
-                    b.styled(self.active.get(&k).copied().unwrap_or(0))
+                    b.styled(r.frozen_style | self.active.get(&k).copied().unwrap_or(0))
                 } else {
                     &b.attrs
                 })

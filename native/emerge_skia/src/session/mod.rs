@@ -714,7 +714,8 @@ fn animation_extensions_nif() -> u64 {
     // Bit 58: a finite sibling group forecasts one foreign fill loop.
     // Bit 59: a viewport fill/fill El can host a content-height accordion.
     // Bit 60: Row paint entrance and flat text-row paint dismissal.
-    (1u64 << 61) - 1
+    // Bit 61: bounded nested Row dismissal with displayed descendant styles.
+    (1u64 << 62) - 1
 }
 #[rustler::nif]
 fn enter_translations_nif() -> bool {

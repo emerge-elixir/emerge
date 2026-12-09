@@ -225,9 +225,15 @@ keyframes can declare paint X/Y, alpha and/or width/height (pixel, content,
 fill or weighted fill); Row exit keyframes are bounded paint X/Y and/or alpha
 only. Detached export validates but does not apply the exit. Live removal
 has narrower site and composition requirements: a block El with at most one
-plain Text/Empty leaf, or a Row with at most eight such direct leaves, under
-an El, Row or Column. Qualified live El exits can use bounded pixel axes,
-not symbolic lengths. In the removal scene the owner and leaves give up
+plain Text/Empty leaf, or a Row under an El, Row or Column. Bit 60 admits
+up to eight plain Text/Empty children of a departing Row. Bit 61 keeps the
+eight-child limit but admits up to sixteen elements including the Row, with
+ordinary El, Row, Paragraph (direct Text only), Text and Empty descendants.
+Descendants may use decorative states, but not state-dependent font faces or
+sizes, images, scrollports, layout scale, Nearby or another animation. No
+new wire tag: bit 61 negotiates the live site, not a different keyframe
+encoding. Qualified live El exits can use bounded pixel axes, not symbolic
+lengths. In the removal scene the owner and its departing descendants give up
 public order and input but keep their private layout slot until the terminal
 frame is installed. A dormant exit does not suppress a supported regular
 first frame.

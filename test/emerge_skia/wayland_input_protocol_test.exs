@@ -62,21 +62,41 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
         )
       end
 
-      def render(%{kind: :list_row, field: {phase, _}}) do
+      def render(%{kind: kind, field: {phase, _}}) when kind in [:list_row, :nested_list_row] do
+        nested? = kind == :nested_list_row
+        h = if nested?, do: 30, else: 20
+
+        children =
+          if nested? do
+            [
+              Input.button(
+                [
+                  width(fill()),
+                  height(fill()),
+                  Interactive.mouse_over([Background.color(:red)]),
+                  Event.on_click(:removed)
+                ],
+                paragraph([], [text("")])
+              )
+            ]
+          else
+            [text(""), text("")]
+          end
+
         item =
           row(
             [
               key(:item),
               width(fill()),
-              height(px(20)),
-              Background.color(:red),
+              height(px(h)),
+              Background.color(if(nested?, do: color_rgba(0, 0, 0, 0), else: :red)),
               Animation.animate_exit(
-                [[Transform.move_y(0)], [Transform.move_y(-20)]],
+                [[Transform.move_y(0)], [Transform.move_y(-h)]],
                 400,
                 :linear
               )
             ],
-            [text(""), text("")]
+            children
           )
 
         next =
@@ -84,10 +104,11 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
             [
               key(:next),
               width(fill()),
-              height(px(20)),
+              height(px(h)),
               Background.color(:blue),
               focus_on_mount(),
-              Event.on_focus(:focused)
+              Event.on_focus(:focused),
+              Event.on_click(:next)
             ],
             none()
           )
@@ -471,6 +492,21 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
       send(v, {:field, {:removed, ""}})
       wait_strip(p, &Regex.match?(~r/^R{5,15}\.+B{20}\.{8}$/, &1))
       wait_strip(p, &Regex.match?(~r/^B{20}\.{28}$/, &1))
+      stop(p)
+    end
+
+    test "a removed hovered button keeps its displayed ink without keeping its wl_pointer route" do
+      {p, v, _} = start("pointer_strip", :nested_list_row)
+      reported(p, "POINTER")
+      cmd(p, "mouse_enter 4")
+      wait_strip(p, &Regex.match?(~r/^R{30}B{18}$/, &1))
+      send(v, {:field, {:removed, ""}})
+      wait_strip(p, &Regex.match?(~r/^R{9,20}\.+B{18}$/, &1))
+      wait_strip(p, &Regex.match?(~r/^B{30}\.{18}$/, &1))
+      cmd(p, "button 1")
+      cmd(p, "button 0")
+      assert_receive {:routed, {:next, %{x: 4.0, y: 24.0}}}, 2000
+      refute_received {:routed, {:removed, _}}
       stop(p)
     end
 

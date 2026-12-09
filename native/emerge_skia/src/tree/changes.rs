@@ -103,6 +103,14 @@ impl Elements {
     }
     pub fn privatize(&mut self, k: Key) {
         self.withdraw_name(k);
+        if let Some(mask) = self.attrs.active.remove(&k)
+            && !self.slots[k].change.cold
+            && self.slots[k].change.before.is_none()
+        {
+            self.slots[k].change.style_before = mask;
+            self.slots[k].change.before =
+                self.attrs.version.as_ref().and_then(|v| v.get(k)).cloned();
+        }
         self.attrs.motion.freeze(k);
         self.slots[k].change.unpublished = true;
         self.touch(k);
@@ -466,7 +474,8 @@ impl Layers {
             }
             if let Some((before, next)) = shared {
                 if !std::sync::Arc::ptr_eq(&before.block, &next.block)
-                    || change.style_before != e.attrs.active.get(&k).copied().unwrap_or(0)
+                    || (before.frozen_style | change.style_before)
+                        != (next.frozen_style | e.attrs.active.get(&k).copied().unwrap_or(0))
                 {
                     let (a, b) = (&before.block, &next.block);
                     self.navigation_changed |= a.bindings != b.bindings;
@@ -474,7 +483,7 @@ impl Layers {
                         a.attrs
                             .scroll_policy
                             .differs(&a.raw, b.attrs.scroll_policy, &b.raw);
-                    let prior = a.styled(change.style_before);
+                    let prior = a.styled(change.style_before | before.frozen_style);
                     if prior
                         .font_gradient
                         .differs(&a.raw, e.attrs[k].font_gradient, &b.raw)

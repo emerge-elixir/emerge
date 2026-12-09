@@ -2,6 +2,8 @@
 //! unchanged bank is constant time to seal. Between membership changes, each
 //! writable bank catches up only the occurrences changed since it was sealed.
 use super::*;
+mod receipts;
+use receipts::{Receipts, Table};
 
 #[derive(Clone, Copy, PartialEq)]
 pub(in crate::tree) struct Pose {
@@ -107,139 +109,101 @@ impl Pose {
         f64::from(self.opacity.unwrap_or(255)) / 255.
     }
 }
-type Row = (Key, Pose);
-#[derive(Clone, Default)]
-pub(crate) struct Frame(Option<Arc<Vec<Row>>>);
+// Only Row exits have descendant receipts. Ordinary pulses update the owner's
+// pose without walking its children. Each pinned reader owns immutable records
+// and style masks, not a document root, input path or second layout tree.
+pub(in crate::tree) const ROW_MEMBERS: usize = 16;
+#[derive(Clone)]
+pub(in crate::tree) struct Member {
+    pub key: Key,
+    pub record: Arc<declaration::Record>,
+    pub mask: u8,
+}
+impl PartialEq for Member {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key && self.mask == other.mask && Arc::ptr_eq(&self.record, &other.record)
+    }
+}
+type Members = arrayvec::ArrayVec<Member, ROW_MEMBERS>;
+fn collect(k: Key, e: &Elements, out: &mut Members) {
+    let r = e.attrs.version.as_ref().unwrap().public(k).unwrap();
+    out.push(Member {
+        key: k,
+        record: r.clone(),
+        mask: e.attrs.active.get(&k).copied().unwrap_or(0),
+    });
+    for &child in r.children.edges().children() {
+        collect(child, e, out);
+    }
+}
+#[derive(Default, Clone)]
+pub(crate) struct Frame {
+    poses: Table<Pose>,
+    rows: Table<Members>,
+    // Also pins the scene workspace when admission takes just the installed
+    // receipts and the display drops the scene on another thread.
+    _workspace: Option<Arc<std::sync::Mutex<storage::Grant>>>,
+}
 impl Frame {
     pub(crate) fn width(&self, k: Key) -> Option<f64> {
         self.get(k).map(|p| p.length(0))
     }
     pub(in crate::tree) fn get(&self, k: Key) -> Option<Pose> {
-        let rows = self.0.as_ref()?;
-        Some(rows[rows.binary_search_by_key(&k, |r| r.0).ok()?].1)
+        self.poses.get(k).copied()
     }
-}
-struct Slot {
-    rows: Arc<Vec<Row>>,
-    changed: Vec<Key>,
-    rebuild: bool,
+    pub(in crate::tree) fn members(&self, k: Key) -> Option<&[Member]> {
+        self.rows.get(k).map(|m| m.as_slice())
+    }
 }
 #[derive(Default)]
 pub(in crate::tree) struct Bank {
-    owners: HashMap<Key, u8>,
-    slots: Vec<Slot>,
-    latest: usize,
+    poses: Receipts<Pose>,
+    rows: Receipts<Members>,
 }
 impl Bank {
-    pub fn credit(n: usize) -> u128 {
-        if n == 0 {
-            return 0;
-        }
-        let s = SESSION_READERS as u128;
-        base_price::hash::<true, Key, u8>(2 * n as u128)
-            + base_price::array::<true, Slot>(s)
-            + s * (base_price::array::<true, Row>(n as u128)
-                + base_price::array::<true, Key>(n as u128)
-                + base_price::allocation::<true>(
-                    (size_of::<Vec<Row>>() + 2 * size_of::<usize>()) as u128,
-                ))
+    pub fn credit(exits: usize, rows: usize) -> u128 {
+        Receipts::<Pose>::credit(exits) + Receipts::<Members>::credit(rows)
     }
-    pub fn reserve(&mut self, n: usize) -> Result<(), String> {
-        const {
-            assert!(SESSION_READERS <= u8::BITS as usize);
-        }
-        if n != 0 {
-            self.owners
-                .try_reserve(2 * n)
-                .map_err(pool::capacity_error)?;
-            pool::reserve(&mut self.slots, SESSION_READERS)?;
-            for _ in 0..SESSION_READERS {
-                let mut rows = Vec::new();
-                let mut changed = Vec::new();
-                pool::reserve(&mut rows, n)?;
-                pool::reserve(&mut changed, n)?;
-                self.slots.push(Slot {
-                    rows: Arc::new(rows),
-                    changed,
-                    rebuild: true,
-                });
-            }
-        }
-        Ok(())
-    }
-    pub fn invalidate(&mut self) {
-        for s in &mut self.slots {
-            s.rebuild = true;
-        }
+    pub fn reserve(&mut self, exits: usize, rows: usize) -> Result<(), String> {
+        self.poses.reserve(exits)?;
+        self.rows.reserve(rows)
     }
     pub fn changed(&mut self, k: Key) {
-        if let Some(mask) = self.owners.get_mut(&k) {
-            for (i, slot) in self.slots.iter_mut().enumerate() {
-                if !slot.rebuild && *mask & (1 << i) == 0 {
-                    slot.changed.push(k);
-                    *mask |= 1 << i;
+        self.poses.changed(k)
+    }
+    pub fn invalidate(&mut self) {
+        self.poses.invalidate()
+    }
+    pub fn bind(&mut self, k: Key, enabled: bool, row: bool) {
+        self.poses.bind(k, enabled);
+        self.rows.bind(k, row)
+    }
+    pub fn changed_branch(&mut self, k: Key, v: &declaration::Records) {
+        if !self.rows.is_empty() {
+            for k in std::iter::successors(Some(k), |&k| v.get(k).and_then(|r| r.parent))
+                .take(ROW_MEMBERS)
+            {
+                if self.rows.tracks(k) {
+                    self.rows.changed(k);
+                    break;
                 }
             }
         }
     }
-    pub fn bind(&mut self, k: Key, enabled: bool) {
-        if enabled {
-            if let std::collections::hash_map::Entry::Vacant(entry) = self.owners.entry(k) {
-                entry.insert(0);
-                self.invalidate();
-            } else {
-                self.changed(k);
-            }
-        } else if self.owners.remove(&k).is_some() {
-            self.invalidate();
-        }
-    }
-    pub fn frame(&mut self, e: &Elements, frames: &SecondaryMap<Key, Rect>) -> Option<Frame> {
-        if self.owners.is_empty() {
-            return Some(Frame::default());
-        }
-        let last = &self.slots[self.latest];
-        if !last.rebuild && last.changed.is_empty() {
-            return Some(Frame(Some(last.rows.clone())));
-        }
-        let Some(i) = self
-            .slots
-            .iter()
-            .position(|v| Arc::strong_count(&v.rows) == 1)
-        else {
-            let same = if last.rebuild {
-                self.owners.len() == last.rows.len()
-                    && last
-                        .rows
-                        .iter()
-                        .all(|(k, p)| self.owners.contains_key(k) && Pose::at(*k, e, frames) == *p)
-            } else {
-                last.changed.iter().all(|&k| {
-                    let j = last.rows.binary_search_by_key(&k, |r| r.0).unwrap();
-                    last.rows[j].1 == Pose::at(k, e, frames)
-                })
-            };
-            return same.then(|| Frame(Some(last.rows.clone())));
-        };
-        let s = &mut self.slots[i];
-        let rows = Arc::get_mut(&mut s.rows).unwrap();
-        if s.rebuild {
-            rows.clear();
-            rows.extend(self.owners.iter_mut().map(|(&k, mask)| {
-                *mask &= !(1 << i);
-                (k, Pose::at(k, e, frames))
-            }));
-            rows.sort_unstable_by_key(|r| r.0);
-            s.changed.clear();
-            s.rebuild = false;
-        } else {
-            for k in s.changed.drain(..) {
-                let j = rows.binary_search_by_key(&k, |r| r.0).unwrap();
-                rows[j].1 = Pose::at(k, e, frames);
-                *self.owners.get_mut(&k).unwrap() &= !(1 << i);
-            }
-        }
-        self.latest = i;
-        Some(Frame(Some(s.rows.clone())))
+    pub fn frame(
+        &mut self,
+        e: &Elements,
+        frames: &SecondaryMap<Key, Rect>,
+        workspace: Option<Arc<std::sync::Mutex<storage::Grant>>>,
+    ) -> Option<Frame> {
+        Some(Frame {
+            poses: self.poses.frame(|k| Pose::at(k, e, frames))?,
+            rows: self.rows.frame(|k| {
+                let mut out = Members::new();
+                collect(k, e, &mut out);
+                out
+            })?,
+            _workspace: workspace,
+        })
     }
 }

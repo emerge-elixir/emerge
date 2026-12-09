@@ -2338,7 +2338,6 @@ pub(crate) struct Scene {
     pub mouse_mask: u32,
     #[cfg(all(feature = "wayland", target_os = "linux"))]
     pub ime_caret: Option<(Attachment, Rect)>,
-    _workspace: Option<Arc<std::sync::Mutex<storage::Grant>>>,
     pub viewport: Rect,
     pub drawing: Arc<Drawing>,
     pub hits: HitFrame,
@@ -2555,10 +2554,10 @@ impl Tree {
         } else {
             None
         };
-        let exit_frame = self
-            .layers
-            .exits
-            .frame(&self.elements, &self.layers.frames)?;
+        let exit_frame =
+            self.layers
+                .exits
+                .frame(&self.elements, &self.layers.frames, self.workspace.clone())?;
         let size_frame = self.elements.attrs.motion.size_frame(&exit_frame)?;
         o.install();
         let scene = Scene {
@@ -2578,7 +2577,6 @@ impl Tree {
             #[cfg(all(feature = "wayland", target_os = "linux"))]
             ime_caret: editor_line::candidate(&self.elements, &self.layers, navigation.as_ref()),
             navigation,
-            _workspace: self.workspace.clone(),
             viewport: self.layers.viewport,
             drawing: o.draw.current().clone(),
             hits: o.hit_frame(),

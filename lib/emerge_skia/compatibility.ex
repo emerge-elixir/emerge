@@ -29,6 +29,7 @@ defmodule EmergeSkia.Compatibility do
   @gradient_names ~w(black white red blue green cyan magenta yellow orange purple pink gray grey navy teal)a
   @max_change_width 1 <<< 64
   @row_lifecycle_bit 1 <<< 60
+  @nested_row_exit_bit 1 <<< 61
   @adjacent_lengths_bit 1 <<< 36
   @fill_enter_bit 1 <<< 34
   @fill_enter_change_bit 1 <<< 35
@@ -1161,14 +1162,43 @@ defmodule EmergeSkia.Compatibility do
               &(&1 in [:move_x, :move_y, :alpha] or &1 in axes or
                   (hold? and &1 in [:width, :height] and match?({:px, v} when v <= 65_536, a[&1])))
             ))) and
-      Enum.all?(kids, fn c ->
-        c.type in [:text, :none] and c.nearby == [] and exit_box?(c.attrs) and
-          is_nil(c.attrs[:animate_enter]) and is_nil(c.attrs[:animate]) and
-          is_nil(c.attrs[:animate_change])
-      end)
+      if kind == :row and (extensions &&& @nested_row_exit_bit) != 0 do
+        exit_members(kids, 15, :row) != :invalid
+      else
+        Enum.all?(kids, fn c ->
+          c.type in [:text, :none] and c.nearby == [] and exit_box?(c.attrs) and
+            is_nil(c.attrs[:animate_enter]) and is_nil(c.attrs[:animate]) and
+            is_nil(c.attrs[:animate_change])
+        end)
+      end
   end
 
   defp exit_card?(_, _, _, _), do: false
+
+  defp exit_members([], room, _parent), do: room
+
+  defp exit_members([c | rest], room, parent)
+       when room > 0 and c.type in [:text, :none, :el, :row, :paragraph] and
+              (parent != :paragraph or c.type == :text) do
+    a = c.attrs
+
+    with true <-
+           c.nearby == [] and exit_box?(Map.drop(a, @states)) and
+             Enum.all?([:animate, :animate_change, :animate_enter, :animate_exit], &is_nil(a[&1])) and
+             Enum.all?(@states, fn key ->
+               style = Map.get(a, key, %{})
+
+               exit_box?(style) and
+                 Enum.all?([:font, :font_weight, :font_style, :font_size], &is_nil(style[&1]))
+             end),
+         n when is_integer(n) <- exit_members(c.children, room - 1, c.type) do
+      exit_members(rest, n, parent)
+    else
+      _ -> :invalid
+    end
+  end
+
+  defp exit_members(_, _, _), do: :invalid
 
   defp exit_box?(a),
     do:

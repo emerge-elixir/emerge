@@ -91,10 +91,63 @@ defmodule EmergeSkia.ListRowLifecycleTest do
       for edge <- [:press, :release], do: Headless.button(r, edge, 2, 2)
       assert_receive {:application, {:next, %{x: 2.0, y: 2.0}}}
     end
+
+    test "#{policy} dismisses a hovered button with its displayed ink but without its route" do
+      child =
+        Input.button(
+          [
+            width(fill()),
+            height(fill()),
+            Background.color(:red),
+            Interactive.mouse_over([Background.color(color_rgb(0, 255, 0))]),
+            Event.on_click(:title)
+          ],
+          paragraph([width(fill())], [text("Edit")])
+        )
+
+      tree = list([child], [dismissal()])
+      opts = [width: 96, height: 48, otp_app: :emerge]
+
+      for render <- [&TreeRenderer.render_to_pixels/3, &TreeRenderer.render_to_png/3],
+          do: assert(render.(tree, opts, 5000) == render.(list([child]), opts, 5000))
+
+      {pid, r} =
+        Headless.mount({96, 48}, fn -> tree end, [:pointer_button],
+          unsupported_features: unquote(policy)
+        )
+
+      Headless.pixels_matching(fn p -> pixel(p, 74, 18) == <<255, 0, 0, 255>> end)
+      Headless.move(r, 74, 18)
+      Headless.pixels_matching(fn p -> pixel(p, 74, 18) == <<0, 255, 0, 255>> end)
+      send(pid, {:scene, fn -> list(nil) end})
+
+      Headless.pixels_matching(fn p ->
+        pixel(p, 2, 18) == <<0, 0, 0, 0>> and
+          match?(<<0, a, 0, a>> when a in 70..210, pixel(p, 74, 18)) and
+          pixel(p, 74, 23) == <<0, 0, 255, 255>>
+      end)
+
+      for edge <- [:press, :release], do: Headless.button(r, edge, 74, 18)
+      assert_receive {:raw, {:pointer_button, {:left, :release, [], _}}}
+      refute_received {:application, {:title, _}}
+      refute_received {:application, :item}
+
+      Headless.pixels_matching(fn p ->
+        pixel(p, 2, 2) == <<0, 0, 255, 255>> and pixel(p, 2, 23) == <<0, 0, 0, 0>>
+      end)
+
+      for edge <- [:press, :release], do: Headless.button(r, edge, 2, 2)
+      assert_receive {:application, {:next, %{x: 2.0, y: 2.0}}}
+    end
   end
 
-  test "nested interactive list controls keep the Row entrance, not an unsafe exit" do
-    child = Input.button([width(fill()), height(fill()), Event.on_click(:title)], text("Edit"))
+  test "a nested editor keeps the Row entrance, not an exit" do
+    child =
+      Input.button(
+        [width(fill()), height(fill()), Event.on_click(:title)],
+        Input.text([], "Edit")
+      )
+
     tree = list([child], [entrance(), dismissal()])
 
     start = fn policy ->

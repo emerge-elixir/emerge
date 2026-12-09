@@ -136,7 +136,7 @@ fn a_sparse_edit_cannot_turn_a_parkable_row_into_an_unfunded_branch() {
             8,
             &[
                 node(8, 4, block(&[]), &[9]),
-                node(9, 5, text("nested"), &[]),
+                node(9, 10, text("editor"), &[]),
             ],
         ),
         patch(2, 2, &nine),
@@ -154,4 +154,171 @@ fn a_sparse_edit_cannot_turn_a_parkable_row_into_an_unfunded_branch() {
     let edit = set(4, 5, text("updated"));
     p.apply(&edit, 1.).unwrap().install_at(&mut t, at);
     assert!(draw(&mut t, at).rasterize().unwrap() != shown.rasterize().unwrap());
+}
+
+#[test]
+fn a_cut_uses_the_installed_button_style_and_label_not_a_newer_unshown_frame() {
+    use crate::tree::interaction::styles;
+    let at = Instant::now();
+    let ms = |m| at + Duration::from_millis(m);
+    let title = |paint: Bytes| block(&[vec![1, 0], vec![2, 0], paint, vec![40, 1]]);
+    let doc = |row, button, label| {
+        upload(&[
+            node(1, 3, block(&[px(1, 96.), px(2, 48.)]), &[2, 5]),
+            node(2, 1, row, &[3]),
+            node(3, 4, button, &[4]),
+            node(4, 7, block(&[vec![1, 0]]), &[6]),
+            node(6, 5, text(label), &[]),
+            node(
+                5,
+                4,
+                block(&[px(1, 96.), px(2, 20.), color([0, 0, 255]), vec![40, 1]]),
+                &[],
+            ),
+        ])
+    };
+    let green = color([0, 255, 0]);
+    let paint = block(&[
+        vec![1, 0],
+        vec![2, 0],
+        color([255, 0, 0]),
+        state(46, std::slice::from_ref(&green)),
+        vec![40, 1],
+    ]);
+    let x = |x| number(31, x);
+    let alpha = |a| number(35, a);
+    let exit = exit(keyframes(
+        &[block(&[x(0.), alpha(1.)]), block(&[x(32.), alpha(0.)])],
+        200.,
+        "linear",
+        &[0],
+    ));
+    let plain = |dx, a| {
+        let mut control = Tree::default();
+        control
+            .upload(&doc(
+                surface(&[x(dx), alpha(a)]),
+                title(green.clone()),
+                "displayed",
+            ))
+            .unwrap();
+        draw(&mut control, at).rasterize().unwrap()
+    };
+    let mut t = Tree::for_session(0);
+    let mut p = Publisher::new(0);
+    p.apply(&doc(surface(&[exit]), paint, "displayed"), 1.)
+        .unwrap()
+        .install_at(&mut t, at);
+    let id = {
+        let s = draw(&mut t, at);
+        s.hits.target_at(s.viewport, 70., 8.).unwrap().0
+    };
+    let inbox = styles::Inbox::default();
+    let mut sel = styles::Selection::default();
+    sel.over.push(id);
+    inbox.post(&sel);
+    inbox.collect(&mut t, false);
+    let shown = draw(&mut t, at);
+    assert!(shown.rasterize().unwrap() == plain(0., 1.));
+    // Neither a newer ready label nor a ready pointer leave reached display.
+    inbox.post(&Default::default());
+    inbox.collect(&mut t, false);
+    p.apply(&set(6, 5, text("new")), 1.)
+        .unwrap()
+        .install_at(&mut t, ms(1));
+    assert!(draw(&mut t, ms(1)).rasterize().unwrap() != shown.rasterize().unwrap());
+    p.apply_with_frame(&patch(2, 0, &[]), 1., None, shown.exit_frame.clone())
+        .unwrap()
+        .install_at(&mut t, ms(2));
+    assert!(draw(&mut t, ms(2)).rasterize().unwrap() == plain(0., 1.));
+    t.motion_endpoints().observe(ms(2));
+    let half = draw(&mut t, ms(102));
+    assert!(half.rasterize().unwrap() == plain(16., 0.5));
+    assert!(half.hits.target_at(half.viewport, 70., 8.).is_none());
+    assert_eq!(half.hits.target_at(half.viewport, 2., 22.).unwrap().1, 5);
+    assert!(shown.rasterize().unwrap() == plain(0., 1.));
+}
+
+#[test]
+fn a_sparse_edit_below_the_row_must_still_fit_its_display_receipt() {
+    // Row + inner Row + fourteen leaves exactly fill the receipt. The edited
+    // parent is not the exit owner, and none of its old labels are resent.
+    let mut t = Tree::for_session(0);
+    let mut p = Publisher::new(0);
+    let at = Instant::now();
+    let ids = (4..18).collect::<Vec<_>>();
+    let doc = [
+        node(1, 3, block(&[px(1, 96.), px(2, 48.)]), &[2]),
+        node(2, 1, surface(&[fade()]), &[3]),
+        node(3, 1, block(&[]), &ids),
+    ]
+    .into_iter()
+    .chain(ids.iter().map(|&id| node(id, 5, text("x"), &[])))
+    .collect::<Vec<_>>();
+    p.apply(&upload(&doc), 1.).unwrap().install_at(&mut t, at);
+    let shown = draw(&mut t, at);
+    let extra = (4..19).collect::<Vec<_>>();
+    assert!(
+        p.apply(
+            &patch(
+                3,
+                3,
+                &[edges(3, 1, &extra), node(18, 5, text("extra"), &[])]
+            ),
+            1.
+        )
+        .is_err()
+    );
+    p.apply_with_frame(&patch(2, 0, &[]), 1., None, shown.exit_frame.clone())
+        .unwrap()
+        .install_at(&mut t, at);
+    let parked = draw(&mut t, at);
+    assert!(parked.rasterize().unwrap() == shown.rasterize().unwrap());
+    assert!(parked.hits.target_at(parked.viewport, 10., 8.).is_none());
+}
+
+#[test]
+fn a_claimed_inner_button_is_not_painted_or_retired_with_the_removed_row() {
+    let at = Instant::now();
+    let mut t = Tree::for_session(0);
+    let mut p = Publisher::new(0);
+    let button = block(&[px(1, 40.), px(2, 20.), color([0, 255, 0]), vec![40, 1]]);
+    let wire = upload(&[
+        node(1, 3, block(&[px(1, 96.), px(2, 48.)]), &[2, 5]),
+        node(2, 1, surface(&[fade()]), &[3]),
+        node(3, 4, block(&[]), &[4]),
+        node(4, 4, button, &[6]),
+        node(6, 5, text("move"), &[]),
+        node(
+            5,
+            4,
+            block(&[px(1, 96.), px(2, 20.), color([0, 0, 255])]),
+            &[],
+        ),
+    ]);
+    p.apply(&wire, 1.).unwrap().install_at(&mut t, at);
+    let shown = draw(&mut t, at);
+    let target = shown.hits.target_at(shown.viewport, 30., 8.).unwrap().0;
+    p.apply_with_frame(
+        &patch(1, 1, &[edges(1, 3, &[5]), edges(5, 4, &[4])]),
+        1.,
+        None,
+        shown.exit_frame.clone(),
+    )
+    .unwrap()
+    .install_at(&mut t, at);
+    let scene = draw(&mut t, at);
+    let rgba = scene.rasterize().unwrap();
+    let pixel = |y| &rgba[4 * (96 * y + 30)..4 * (96 * y + 31)];
+    assert_eq!(pixel(8usize), [255, 0, 0, 255]);
+    let before = shown.rasterize().unwrap();
+    assert_eq!(
+        pixel(28usize),
+        &before[4 * (96 * 8 + 30)..4 * (96 * 8 + 31)]
+    );
+    assert!(scene.hits.target_at(scene.viewport, 30., 8.).is_none());
+    assert_eq!(
+        scene.hits.target_at(scene.viewport, 30., 28.).unwrap().0,
+        target
+    );
 }
