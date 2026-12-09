@@ -628,10 +628,14 @@ impl Batch {
         b: Budget,
     ) -> Result<Option<Key>> {
         self.reset();
-        let target = if target_id == 0 && previous.is_none() {
-            None
-        } else {
-            Some(e.live(target_id).ok_or("unknown patch target")?)
+        let target = match (target_id, previous) {
+            (0, None) => None,
+            (0, Some(_)) => {
+                return Err(
+                    "renderer is not vacant; use patch_tree/3 with the accepted state".into(),
+                );
+            }
+            (id, _) => Some(e.live(id).ok_or("unknown patch target")?),
         };
         if n > self.entries.capacity() {
             self.reserve(b.capacity(n))?;

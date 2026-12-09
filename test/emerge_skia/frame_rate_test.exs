@@ -93,6 +93,35 @@ defmodule EmergeSkia.FrameRateTest do
     refute_receive {"rate_frame", _}, 80
   end
 
+  test "an occupied upload leaves the displayed frame and accepted state usable" do
+    {:ok, renderer} =
+      EmergeSkia.start(%Config{
+        output: %Config.Headless{target: self(), size: {2, 2}, frame_message: "rate_frame"},
+        renderer: [api: :raster],
+        assets: [otp_app: :emerge]
+      })
+
+    on_exit(fn -> EmergeSkia.stop(renderer) end)
+    {original, _} = EmergeSkia.upload_tree(renderer, panel({255, 0, 0}))
+    await_color(<<255, 0, 0, 255>>, 5_000)
+    assert {:ok, red} = EmergeSkia.render_to_pixels(renderer)
+
+    assert_raise RuntimeError, ~r/renderer is not vacant; use patch_tree\/3/, fn ->
+      EmergeSkia.upload_tree(renderer, panel({0, 0, 255}))
+    end
+
+    assert {:ok, ^red} = EmergeSkia.render_to_pixels(renderer)
+    {green, _} = EmergeSkia.patch_tree(renderer, original, panel({0, 255, 0}))
+    await_color(<<0, 255, 0, 255>>, 5_000)
+    {_, nil} = EmergeSkia.patch_tree(renderer, green, nil)
+    EmergeSkia.upload_tree(renderer, panel({0, 0, 255}))
+    await_color(<<0, 0, 255, 255>>, 5_000)
+
+    assert_raise RuntimeError, ~r/stale_base/, fn ->
+      EmergeSkia.patch_tree(renderer, original, panel({255, 0, 0}))
+    end
+  end
+
   test "equal config snapshots repair partial backend changes instead of skipping replay" do
     config =
       Normalize.config!(%Config{
