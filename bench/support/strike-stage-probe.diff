@@ -1,0 +1,173 @@
+--- a/native/emerge_skia/src/session/stats.rs
++++ b/native/emerge_skia/src/session/stats.rs
+@@ -284,6 +284,21 @@
+     pub(super) fn drawn(&self, bundle: &Bundle, d: DrawTimes, reused: bool) {
+         let Some(start) = d.began else { return };
+         let elapsed = start.elapsed();
++        if let Some((at, q)) = bundle.accepted.zip(bundle.queued) {
++            let us = |d: Option<Duration>| d.unwrap_or_default().as_micros();
++            eprintln!(
++                "SC draw rev={} serial={} accept_to_queue_us={} queue_us={} render_us={} draw_us={} flush_us={} gpu_flush_us={} submit_us={}",
++                bundle.revision,
++                bundle.id.serial,
++                (q - at).as_micros(),
++                (start - q).as_micros(),
++                elapsed.as_micros(),
++                us(d.draw),
++                us(d.flush),
++                us(d.gpu_flush),
++                us(d.submit)
++            );
++        }
+         self.stats.update(|w| {
+             w.counts.timings.record(Metric::Render, elapsed);
+             for (metric, span) in [
+@@ -309,6 +324,14 @@
+     }
+     pub(super) fn handed_off(&self, bundle: &Bundle, handoff: &Range<Instant>) {
+         let elapsed = handoff.end.duration_since(handoff.start);
++        if bundle.accepted.is_some() {
++            eprintln!(
++                "SC handoff rev={} serial={} blit_swap_us={}",
++                bundle.revision,
++                bundle.id.serial,
++                elapsed.as_micros()
++            );
++        }
+         self.stats.update(|w| {
+             w.counts.timings.record(Metric::Present, elapsed);
+             if let Some(t) = bundle.accepted {
+--- a/native/emerge_skia/src/session/stats/callback.rs
++++ b/native/emerge_skia/src/session/stats/callback.rs
+@@ -4,16 +4,27 @@
+ // One wl_surface.frame request. A reconfigure, rejected claim or an early
+ // callback must never supply another frame's latency sample. A device report
+ // can arrive after the callback, so join by serial, not report arrival time.
++thread_local! {
++    // One dispatch thread per window; the probe sends exactly one click at a time.
++    static LAST_PRESS: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
++}
+ pub(in crate::session) struct Callback {
+     id: Id,
++    press: Option<Instant>,
++    revision: u64,
+     accepted: Option<Instant>,
+     handoff: Option<Instant>,
+     feedback: Option<Instant>,
+ }
+ impl Callback {
++    pub(in crate::session) fn press() {
++        LAST_PRESS.set(Some(Instant::now()));
++    }
+     pub(in crate::session) fn arm(b: &Bundle) -> Option<Self> {
+         b.queued.map(|_| Self {
+             id: b.id,
++            press: LAST_PRESS.get(),
++            revision: b.revision,
+             accepted: b.accepted,
+             handoff: None,
+             feedback: None,
+@@ -44,6 +55,16 @@
+             return;
+         };
+         if let Some(wait) = done.checked_duration_since(handed) {
++            if let Some((press, accepted)) = c.press.zip(c.accepted) {
++                eprintln!(
++                    "SC callback rev={} serial={} press_to_callback_us={} press_to_accept_us={} handoff_to_callback_us={}",
++                    c.revision,
++                    c.id.serial,
++                    (done - press).as_micros(),
++                    (accepted - press).as_micros(),
++                    wait.as_micros()
++                );
++            }
+             stats.update(|w| {
+                 w.counts.timings.record(Metric::CallbackWait, wait);
+                 if let Some(start) = c.accepted {
+@@ -71,6 +92,8 @@
+         let pending = || {
+             Some(Callback {
+                 id,
++                press: None,
++                revision: 1,
+                 accepted: Some(start),
+                 handoff: None,
+                 feedback: None,
+--- a/native/emerge_skia/src/session/tree_actor.rs
++++ b/native/emerge_skia/src/session/tree_actor.rs
+@@ -240,6 +240,13 @@
+             env.run(|env| owner.admission.credit(env, owner.lifecycle.id));
+             if let Some(at) = edit.at {
+                 owner.stats.edit(at, edit.times);
++                eprintln!(
++                    "SC writer rev={} decode_us={} prepare_us={} apply_us={}",
++                    edit.revision,
++                    edit.times.decode.unwrap_or_default().as_micros(),
++                    edit.times.prepare.as_micros(),
++                    edit.times.apply.as_micros()
++                );
+                 accepted.get_or_insert(at);
+             }
+             owner.stats.measure(stats::Metric::Patch, || {
+--- a/native/emerge_skia/src/session/wayland/pointer.rs
++++ b/native/emerge_skia/src/session/wayland/pointer.rs
+@@ -354,6 +354,7 @@
+                     // Keep a protocol time base across consecutive presses as well
+                     // as within a pan. Batched dispatch is not a double click clock.
+                     let (action, at) = if matches!(e.kind, PointerEventKind::Press { .. }) {
++                        crate::session::stats::Callback::press();
+                         let clock = self.pointer_clock.map_or_else(
+                             || ContactClock::new(time),
+                             |old| ContactClock {
+--- a/native/emerge_skia/src/tree/text.rs
++++ b/native/emerge_skia/src/tree/text.rs
+@@ -183,7 +183,9 @@
+         widths.resize(count, 0.);
+         bounds.resize(count, skia_safe::Rect::default());
+         let n = ids.len();
++        let mt = std::time::Instant::now();
+         font.get_widths_bounds(&ids, Some(&mut widths[..n]), Some(&mut bounds[..n]), None);
++        eprintln!("SC metric total={count} asked={n} complete={} us={}", pages == GlyphSet::FULL, mt.elapsed().as_micros());
+         // IDs are strictly increasing. Scatter backwards without allocating a
+         // second pair of metric arrays or overwriting an unread source slot.
+         if n != count {
+--- a/native/emerge_skia/src/tree/wire/publisher.rs
++++ b/native/emerge_skia/src/tree/wire/publisher.rs
+@@ -764,8 +764,10 @@
+         };
+         text::Strikes::with_images(&mut strikes, media.extent);
+         let reads = (!font_notice).then_some(&rows);
++        let domain = std::time::Instant::now();
+         b.prepare_domains(e, &mut strikes, scale, t.scales, font_notice, reads)?;
+         b.commit_strikes(&mut strikes);
++        eprintln!("SC domains time_us={}",domain.elapsed().as_micros());
+         if media.extent + strikes.media_credit() > self.storage.media.single_limit() {
+             return Err(storage::LIMIT.into());
+         }
+@@ -799,7 +801,7 @@
+             Ok((
+                 growth,
+                 growth
+-                    .map(|c| c.provision(&self.storage.workspace))
++                    .map(|c| { let at = std::time::Instant::now(); let r = c.provision(&self.storage.workspace); eprintln!("SC provision time_us={}", at.elapsed().as_micros()); r })
+                     .transpose()?,
+             ))
+         };
+--- a/native/emerge_skia/src/tree/paint/pages.rs
++++ b/native/emerge_skia/src/tree/paint/pages.rs
+@@ -67,6 +67,7 @@
+         mut make: impl FnMut() -> Result<T, String>,
+     ) -> Result<(), String> {
+         if n > self.capacity {
++            let start = std::time::Instant::now(); let slots = n - self.capacity;
+             let mut bin = self
+                 .free
+                 .get_or_insert_with(Default::default)
+@@ -77,6 +78,7 @@
+                 bin.push(Arc::new(make()?));
+                 self.capacity += 1;
+             }
++            eprintln!("SC stock slots={slots} us={} ty={}",start.elapsed().as_micros(), std::any::type_name::<T>());
+         }
+         Ok(())
+     }

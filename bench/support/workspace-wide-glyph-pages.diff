@@ -1,0 +1,30 @@
+diff --git a/native/emerge_skia/src/tree/paint/recording/admission.rs b/native/emerge_skia/src/tree/paint/recording/admission.rs
+index 8dc28db..387ec5c 100644
+--- a/native/emerge_skia/src/tree/paint/recording/admission.rs
++++ b/native/emerge_skia/src/tree/paint/recording/admission.rs
+@@ -51,8 +51,8 @@ impl DrawDemand {
+         let n = self.records as u128;
+         let v = readers as u128 + 2;
+         Pages::<(Scope, Command), 4>::charge(n, self.commands as u128, v, b)
+-            + Pages::<u16, 32>::charge(n, self.glyphs as u128, v, b)
+-            + Pages::<Point, 32>::charge(n, self.points as u128, v, b)
++            + Pages::<u16, 128>::charge(n, self.glyphs as u128, v, b)
++            + Pages::<Point, 128>::charge(n, self.points as u128, v, b)
+             + Pages::<Range<usize>, 8>::charge(
+                 self.intervals[0] as u128,
+                 self.intervals[1] as u128,
+diff --git a/native/emerge_skia/src/tree/paint/recording.rs b/native/emerge_skia/src/tree/paint/recording.rs
+index c7fac9f..df71d8c 100644
+--- a/native/emerge_skia/src/tree/paint/recording.rs
++++ b/native/emerge_skia/src/tree/paint/recording.rs
+@@ -13,8 +13,8 @@ use selection::Selection;
+ #[derive(Default)]
+ struct Payloads {
+     op: Pages<(Scope, Command), 4>,
+-    id: Pages<u16, 32>,
+-    point: Pages<Point, 32>,
++    id: Pages<u16, 128>,
++    point: Pages<Point, 128>,
+     hit: Pages<Hit, 4>,
+     clip: Pages<(Rounded, Mask), 4>,
+     plane: Pages<Plane, 2>,

@@ -52,6 +52,7 @@ pub(super) struct Metrics {
     pub ascent: f32,
     pub left: f32,
     pub ink: Rect,
+    inline_overhang: f32,
 }
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Run {
@@ -67,9 +68,13 @@ struct SharedRun {
     metrics: Metrics,
     refs: usize,
 }
+mod sparse;
+#[cfg(test)]
+pub(in crate::tree) use sparse::take_queries;
+pub(in crate::tree) use sparse::{MAX_GLYPHS, Pending, SLOTS};
 mod strikes;
 pub(in crate::tree) use strikes::{FontDemand, StyleFonts};
-pub(super) use strikes::{StrikeDelta, StrikeKey, Strikes};
+pub(super) use strikes::{Read, ReadSource, StrikeDelta, StrikeKey, Strikes};
 pub(super) struct Strike {
     pub(super) pens: std::sync::Arc<Advances>,
     #[cfg_attr(
@@ -83,7 +88,8 @@ pub(super) struct Strike {
     paths: std::sync::Mutex<Vec<Option<skia_safe::Path>>>,
     _table_credit: Option<storage::Grant>,
     bounds: Vec<skia_safe::Rect>,
-    inline_overhang: f32,
+    sparse: Option<sparse::Sparse>,
+    dense_overhang: f32,
     ascent: f32,
     descent: f32,
 }
@@ -123,16 +129,10 @@ impl std::ops::Deref for Strike {
     }
 }
 impl Strike {
-    fn new(
-        face: Face,
-        size: f32,
-        catalog: &Catalog,
-        reserve_bytes: impl FnOnce(usize) -> Result<usize, String>,
-    ) -> Result<Self, String> {
+    fn metric_font(source: &catalog::Resolved, size: f32) -> (skia_safe::Font, f32) {
         // Same path canonicalization as SkStrikeSpec::MakeCanonicalized. Sum raw
         // advances before scaling bounds/width; positions scale each advance first.
         let path = size > 256.;
-        let source = catalog.resolve(face);
         let mut font = source.font(if path { 64. } else { size });
         let scale = if path { size / 64. } else { 1. };
         if path {
@@ -141,6 +141,18 @@ impl Strike {
             font.set_hinting(FontHinting::None);
             font.set_edging(Edging::AntiAlias);
         }
+        (font, scale)
+    }
+    fn new(
+        face: Face,
+        size: f32,
+        catalog: &Catalog,
+        wanted: Option<&[u16]>,
+        previous: Option<&sparse::Sparse>,
+        reserve_bytes: impl FnOnce(usize) -> Result<usize, String>,
+    ) -> Result<Self, String> {
+        let source = catalog.resolve(face);
+        let (font, scale) = Self::metric_font(&source, size);
         let count = font.typeface().count_glyphs();
         // Charge the temporary IDs as well as both resident metric tables.
         let tables = count * (size_of::<f32>() + size_of::<skia_safe::Rect>() + size_of::<u16>());
@@ -159,24 +171,32 @@ impl Strike {
             .as_mut()
             .map(|g| g.split(count * size_of::<f32>() + 128));
         let (mut ids, mut widths, mut bounds) = (Vec::new(), Vec::new(), Vec::new());
-        super::pool::reserve(&mut ids, count)?;
-        super::pool::reserve(&mut widths, count)?;
-        super::pool::reserve(&mut bounds, count)?;
-        ids.extend((0..count).map(|i| i as u16));
-        widths.resize(count, 0.);
-        bounds.resize(count, skia_safe::Rect::default());
-        font.get_widths_bounds(&ids, Some(&mut widths), Some(&mut bounds), None);
+        let sparse = if let Some(ids) =
+            wanted.filter(|_| !source.custom() && sparse::Sparse::fits_face(count))
+        {
+            let bank = sparse::Sparse::new(count)?;
+            if let Some(old) = previous {
+                bank.inherit(old);
+            }
+            bank.seed(&font, ids);
+            Some(bank)
+        } else {
+            super::pool::reserve(&mut ids, count)?;
+            super::pool::reserve(&mut widths, count)?;
+            super::pool::reserve(&mut bounds, count)?;
+            ids.extend((0..count).map(|i| i as u16));
+            widths.resize(count, 0.);
+            bounds.resize(count, skia_safe::Rect::default());
+            font.get_widths_bounds(&ids, Some(&mut widths), Some(&mut bounds), None);
+            None
+        };
         let (_, m) = font.metrics();
-        // Wrapped words start at their own baseline, not the full run's pen.
-        // Bound their bearings against any line box without rescanning glyphs
-        // during composition, scrolling or a same-size text replacement.
-        let inline_overhang = bounds.iter().zip(&widths).fold(0f32, |pad, (r, advance)| {
+        let dense_overhang = bounds.iter().zip(&widths).fold(0f32, |pad, (r, w)| {
             pad.max(-r.left)
-                .max(r.right - advance)
+                .max(r.right - w)
                 .max(m.ascent - r.top)
                 .max(r.bottom - m.descent)
         }) * scale;
-
         let mut paths = Vec::new();
         if catalog.outlines && source.custom() {
             let credit = table_credit.as_mut().expect("admitted font catalog");
@@ -210,10 +230,27 @@ impl Strike {
             paths: paths.into(),
             _table_credit: table_credit,
             bounds,
-            inline_overhang,
+            sparse,
+            dense_overhang,
             ascent: m.ascent * scale,
             descent: m.descent * scale,
         })
+    }
+    fn glyph_id(&self, cmap: &skrifa::charmap::Charmap<'_>, ch: char) -> u16 {
+        let count = self
+            .sparse
+            .as_ref()
+            .map_or(self.widths.len(), sparse::Sparse::count);
+        cmap.map(ch)
+            .map(|id| id.to_u32())
+            .filter(|&id| (id as usize) < count)
+            .unwrap_or(0) as u16
+    }
+    fn metric(&self, id: u16) -> (f32, skia_safe::Rect) {
+        self.sparse.as_ref().map_or_else(
+            || (self.widths[id as usize], self.bounds[id as usize]),
+            |s| s.get(id),
+        )
     }
     fn credit(&self) -> usize {
         self._table_credit.as_ref().map_or(0, storage::Grant::bytes)
@@ -244,12 +281,21 @@ impl Strike {
     ) -> Metrics {
         let mut ink = skia_safe::Rect::default();
         let mut width = 0.;
+        let mut overhang = self.dense_overhang;
         let mut pen = Pen::default();
         let cmap = self.source.cmap();
         for (i, (ch, g)) in text.chars().zip(data).enumerate() {
-            let id = self.glyph(&cmap, ch);
+            let id = self.glyph_id(&cmap, ch);
             let br = Break::of(ch);
-            let w = self.widths[id as usize];
+            let (w, mut rect) = self.metric(id);
+            // Bound any fragment, including a word that starts a wrapped line.
+            if self.sparse.is_some() {
+                overhang = overhang
+                    .max(-rect.left * self.scale)
+                    .max((rect.right - w) * self.scale)
+                    .max(self.ascent - rect.top * self.scale)
+                    .max(rect.bottom * self.scale - self.descent);
+            }
             let pos = if SPACED {
                 pen.step((br, w * self.scale), spacing)
             } else {
@@ -263,7 +309,6 @@ impl Strike {
                 line_break: br,
                 pos: Point::new(pos, 0.),
             };
-            let mut rect = self.bounds[id as usize];
             rect.offset((if SPACED { pos / self.scale } else { width }, 0.));
             if i == 0 {
                 ink = rect
@@ -283,6 +328,7 @@ impl Strike {
             face: self.face,
             size: self.size,
             spacing,
+            inline_overhang: overhang,
             width: if SPACED {
                 pen.end
             } else {
@@ -351,7 +397,7 @@ impl TextStore {
             let s = self
                 .strikes
                 .get(StrikeKey::new(run.metrics.face, run.metrics.size));
-            g.pos.x + s.widths[g.id as usize] * s.scale
+            g.pos.x + s.metric(g.id).0 * s.scale
         })
     }
     pub fn ensure(&mut self, peak: usize, blocks: usize, b: Budget) -> Result<(), String> {
@@ -440,12 +486,12 @@ impl TextStore {
             .get(StrikeKey::new(run.metrics.face, run.metrics.size))
     }
     pub fn inline_overhang(&self, run: Run) -> f32 {
-        self.strike(run).inline_overhang
+        run.metrics.inline_overhang
     }
     pub fn space_width(&self, run: Run) -> f32 {
         let s = self.strike(run);
-        let id = s.glyph(&s.source.cmap(), ' ') as usize;
-        s.widths[id] * s.scale
+        let id = s.glyph_id(&s.source.cmap(), ' ');
+        s.metric(id).0 * s.scale
     }
     pub fn lines(&self, run: Run) -> super::multiline::Source<'_> {
         let strike = self.strike(run);
@@ -467,10 +513,10 @@ impl TextStore {
             .iter()
             .filter(|g| !g.anchor)
         {
-            let mut rect = s.bounds[g.id as usize];
+            let (w, mut rect) = s.metric(g.id);
             rect.offset((pen, 0.));
             ink.join(rect);
-            pen += s.widths[g.id as usize];
+            pen += w;
         }
         (pen.max(ink.right) - ink.left.min(0.)) * s.scale
     }
@@ -485,7 +531,7 @@ impl TextStore {
             .filter(|g| !g.anchor)
             .scan(0., move |x, g| {
                 let pos = Point::new(*x, 0.);
-                *x += s.widths[g.id as usize] * s.scale;
+                *x += s.metric(g.id).0 * s.scale;
                 Some((g.id, pos))
             })
     }
@@ -519,3 +565,6 @@ impl TextStore {
             + pool::<FUNDED, Glyph>(peak, blocks)
     }
 }
+
+#[cfg(test)]
+mod metric_batches;

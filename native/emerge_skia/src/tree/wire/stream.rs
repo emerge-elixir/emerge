@@ -351,7 +351,7 @@ impl Rows {
         };
         let owners = if new_name { candidates().count() } else { 0 };
         let scratch = batch::Batch::display_bytes::<true>(n as u128)
-            + budget.capacity(owners) as u128 * (size_of::<batch::Edit>() + 512) as u128;
+            + budget.capacity(owners) as u128 * batch::Batch::LIVE_ENTRY_BYTES as u128;
         let mut grants = vec![
             self.document
                 .reserve(usize::try_from(scratch).map_err(|_| storage::LIMIT)?)?,

@@ -6,6 +6,8 @@ use std::collections::HashMap;
 
 mod overrides;
 pub(in crate::tree) use overrides::{FontDemand, StyleFonts};
+pub(in crate::tree) use readers::{Read, ReadSource};
+mod readers;
 const TABLE_BYTES: usize = 64 * 1024 * 1024;
 const WARM: usize = 8;
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -27,6 +29,7 @@ pub(in crate::tree) struct Strikes {
     entries: HashMap<StrikeKey, (std::sync::Arc<Strike>, usize)>,
     warm: Vec<StrikeKey>,
     bytes: usize,
+    partials: usize,
     table_credit: usize,
     image_credit: usize,
     fonts: FontDemand,
@@ -52,12 +55,21 @@ impl Strikes {
         self.line_heights
     }
     fn bytes(s: &Strike) -> usize {
-        s.widths.capacity() * size_of::<f32>() + s.bounds.capacity() * size_of::<skia_safe::Rect>()
+        // Price every bundled sparse bank at its dense extent, including the
+        // unused capacity for future content edits. Retain the old table limit.
+        s.sparse.as_ref().map_or_else(
+            || {
+                s.widths.capacity() * size_of::<f32>()
+                    + s.bounds.capacity() * size_of::<skia_safe::Rect>()
+            },
+            |s| s.count() * (size_of::<f32>() + size_of::<skia_safe::Rect>()),
+        )
     }
     fn forget(&mut self, key: StrikeKey) {
         let (strike, refs) = self.entries.remove(&key).expect("resident strike");
         debug_assert_eq!(refs, 0);
         self.bytes -= Self::bytes(&strike);
+        self.partials -= usize::from(strike.sparse.is_some());
         self.table_credit -= strike.credit();
     }
     pub(in crate::tree) fn prepare(
@@ -82,32 +94,10 @@ impl Strikes {
             .iter()
             .filter_map(|&(_, new)| new)
             .try_for_each(|key| {
-                if !self.entries.contains_key(&key) {
-                    self.entries.try_reserve(1).map_err(pool::capacity_error)?;
-                    let catalog = self.catalog.clone();
-                    let strike = Strike::new(key.0, f32::from_bits(key.1), &catalog, |required| {
-                        // Under pressure only: evict truly optional history, not a
-                        // warm key promised to another reader in this same batch.
-                        while self.bytes + required > limit {
-                            let i = self
-                                .warm
-                                .iter()
-                                .position(|k| !deltas.iter().any(|&(_, new)| new == Some(*k)))
-                                .ok_or("font strike workspace capacity exceeded")?;
-                            let victim = self.warm.remove(i);
-                            self.forget(victim);
-                        }
-                        Ok(catalog.quota().map_or(usize::MAX, |q| {
-                            q.single_limit()
-                                .saturating_sub(self.image_credit + self.media_credit())
-                        }))
-                    })?;
-                    self.table_credit += strike.credit();
-                    self.bytes += Self::bytes(&strike);
-                    self.entries.insert(key, (std::sync::Arc::new(strike), 0));
-                    added.push(key);
+                if !self.dense(key) {
+                    self.build(key, None, deltas, limit, added)?;
                 }
-                Ok(())
+                Ok::<_, String>(())
             });
         if result.is_err() {
             for key in added.drain(..) {
@@ -115,6 +105,116 @@ impl Strikes {
             }
         }
         result
+    }
+    /// Full readers include display rebases and open-ended row programs. A
+    /// transition can retain unchanged occurrences, so complete their active
+    /// keys as well. Leave an ordinary warmed dense edit on the in-place path.
+    pub(in crate::tree) fn prepare_full(
+        this: &mut std::sync::Arc<Self>,
+        styles: Option<FontDemand>,
+        deltas: &[StrikeDelta],
+        added: &mut Vec<StrikeKey>,
+    ) -> Result<bool, String> {
+        let partial = this.partials != 0
+            && this
+                .entries
+                .values()
+                .any(|(s, n)| *n != 0 && s.sparse.is_some());
+        if styles.is_none() && !partial {
+            if !deltas.is_empty() {
+                std::sync::Arc::make_mut(this).prepare(deltas, added)?;
+            }
+            return Ok(false);
+        }
+        let mut next = if let Some(fonts) = styles {
+            this.with_fonts(fonts, deltas)?
+        } else {
+            let mut s = (**this).clone();
+            s.prepare(deltas, added)?;
+            s.commit(deltas);
+            s
+        };
+        if partial {
+            let mut keys = smallvec::SmallVec::<[StrikeKey; 8]>::new();
+            keys.try_reserve_exact(next.partials)
+                .map_err(|_| "font strike workspace capacity exceeded")?;
+            keys.extend(
+                next.entries
+                    .iter()
+                    .filter_map(|(&k, (s, n))| (*n != 0 && s.sparse.is_some()).then_some(k)),
+            );
+            let limit = if next.styled() {
+                overrides::STYLED_TABLE_BYTES
+            } else {
+                TABLE_BYTES
+            };
+            for k in keys {
+                next.build(k, None, &[], limit, added)?;
+            }
+        }
+        *this = std::sync::Arc::new(next);
+        Ok(true)
+    }
+    pub(in crate::tree) fn reserve_history(&mut self) -> Result<(), String> {
+        pool::reserve(&mut self.warm, WARM)
+    }
+    pub(in crate::tree) fn dense(&self, key: StrikeKey) -> bool {
+        self.entries
+            .get(&key)
+            .is_some_and(|(s, _)| s.sparse.is_none())
+    }
+    fn build(
+        &mut self,
+        key: StrikeKey,
+        ids: Option<&[u16]>,
+        promised: &[StrikeDelta],
+        limit: usize,
+        added: &mut Vec<StrikeKey>,
+    ) -> Result<(), String> {
+        pool::reserve(&mut self.warm, WARM)?;
+        self.entries.try_reserve(1).map_err(pool::capacity_error)?;
+        let catalog = self.catalog.clone();
+        let replaced = self.entries.get(&key).map_or(0, |(s, _)| Self::bytes(s));
+        let prior = self.entries.get(&key).map(|(s, _)| s.clone());
+        let strike = Strike::new(
+            key.0,
+            f32::from_bits(key.1),
+            &catalog,
+            ids,
+            prior.as_ref().and_then(|s| s.sparse.as_ref()),
+            |required| {
+                // Single-generation extent; any old media grants remain owned by
+                // their pinned readers. A promised warm key isn't an eviction victim.
+                while self.bytes - replaced + required > limit {
+                    let i = self
+                        .warm
+                        .iter()
+                        .position(|k| {
+                            *k != key && !promised.iter().any(|&(_, new)| new == Some(*k))
+                        })
+                        .ok_or("font strike workspace capacity exceeded")?;
+                    let victim = self.warm.remove(i);
+                    self.forget(victim);
+                }
+                let prior_credit = self.entries.get(&key).map_or(0, |(s, _)| s.credit());
+                Ok(catalog.quota().map_or(usize::MAX, |q| {
+                    q.single_limit()
+                        .saturating_sub(self.image_credit + self.media_credit() - prior_credit)
+                }))
+            },
+        )?;
+        self.table_credit += strike.credit();
+        self.partials += usize::from(strike.sparse.is_some());
+        self.bytes = self.bytes - replaced + Self::bytes(&strike);
+        if let Some((old, _)) = self.entries.get_mut(&key) {
+            self.table_credit -= old.credit();
+            self.partials -= usize::from(old.sparse.is_some());
+            *old = std::sync::Arc::new(strike);
+        } else {
+            self.entries.insert(key, (std::sync::Arc::new(strike), 0));
+            added.push(key);
+        }
+        Ok(())
     }
     pub(in crate::tree) fn commit(&mut self, deltas: &[StrikeDelta]) {
         if deltas.is_empty() {

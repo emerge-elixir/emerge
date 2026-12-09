@@ -170,11 +170,6 @@ pub(in crate::tree) struct Local {
     child_bounds: skia_safe::Rect,
     pub(super) marker: bool,
 }
-impl Recycle for Local {
-    fn recycle(&mut self) {
-        *self = Self::default();
-    }
-}
 impl Local {
     pub(super) fn member(&self) -> Option<Member> {
         match self.body {
@@ -196,7 +191,7 @@ impl Local {
         self.body.counts(false)[2]
     }
     pub(super) fn same_program(&self, b: &Self) -> bool {
-        fn same<T: Recycle>(a: &Option<Ref<T>>, b: &Option<Ref<T>>) -> bool {
+        fn same<T>(a: &Option<Ref<T>>, b: &Option<Ref<T>>) -> bool {
             match (a, b) {
                 (Some(a), Some(b)) => a.same(b),
                 (None, None) => true,

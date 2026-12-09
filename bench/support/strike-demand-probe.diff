@@ -1,0 +1,85 @@
+--- a/native/emerge_skia/src/tree/storage.rs
++++ b/native/emerge_skia/src/tree/storage.rs
+@@ -85,7 +85,6 @@
+     fn pressured(&self) -> bool {
+         self.0.need.load(Acquire) != 0
+     }
+-    #[cfg(any(test, feature = "stage-probes"))]
+     pub fn bytes(&self) -> (usize, usize) {
+         (self.0.used.load(Acquire), self.0.peak.load(Acquire))
+     }
+--- a/native/emerge_skia/src/tree/text.rs
++++ b/native/emerge_skia/src/tree/text.rs
+@@ -187,7 +187,12 @@
+             ids.extend((0..count).map(|i| i as u16));
+             widths.resize(count, 0.);
+             bounds.resize(count, skia_safe::Rect::default());
++            let at = std::time::Instant::now();
+             font.get_widths_bounds(&ids, Some(&mut widths), Some(&mut bounds), None);
++            eprintln!(
++                "GLYPHS mode=dense asked={count} us={}",
++                at.elapsed().as_micros()
++            );
+             None
+         };
+         let (_, m) = font.metrics();
+--- a/native/emerge_skia/src/tree/text/sparse.rs
++++ b/native/emerge_skia/src/tree/text/sparse.rs
+@@ -90,7 +90,12 @@
+         let (calls, glyphs) = QUERIES.get();
+         QUERIES.set((calls + 1, glyphs + n));
+     }
++    let at = std::time::Instant::now();
+     f.get_widths_bounds(ids, Some(&mut widths[..n]), Some(&mut ink[..n]), None);
++    eprintln!(
++        "GLYPHS mode=finite asked={n} us={}",
++        at.elapsed().as_micros()
++    );
+     for (i, &id) in ids.iter().enumerate() {
+         put(id, (widths[i], ink[i]));
+     }
+--- a/native/emerge_skia/src/tree/wire/publisher.rs
++++ b/native/emerge_skia/src/tree/wire/publisher.rs
+@@ -771,6 +771,7 @@
+         // scaler query can allocate even for one id: keep these readers dense.
+         let row_program =
+             tree.prices_draw_window() || frame.is_some_and(|kids| tree.framed_rows(kids).is_some());
++        let domain_start = std::time::Instant::now();
+         let metrics = b.prepare_domains(
+             e,
+             &mut strikes,
+@@ -780,6 +781,7 @@
+             (!row_program && !font_notice).then_some(&rows),
+         )?;
+         b.commit_strikes(&mut strikes);
++        eprintln!("SC domains time_us={}", domain_start.elapsed().as_micros());
+         if media.extent + strikes.media_credit() > self.storage.media.single_limit() {
+             return Err(storage::LIMIT.into());
+         }
+@@ -810,7 +812,12 @@
+             Ok((
+                 growth,
+                 growth
+-                    .map(|c| c.provision(&self.storage.workspace))
++                    .map(|c| {
++                        let at = std::time::Instant::now();
++                        let v = c.provision(&self.storage.workspace);
++                        eprintln!("SC provision time_us={}", at.elapsed().as_micros());
++                        v
++                    })
+                     .transpose()?,
+             ))
+         };
+@@ -1295,6 +1302,12 @@
+         self.shelf = d.shelf;
+         self.batch.catalog = d.strikes.catalog.clone();
+         self.strikes = d.strikes;
++        eprintln!(
++            "CHARGE document={} workspace={} media={}",
++            self.storage.document.bytes().1,
++            self.storage.workspace.bytes().1,
++            self.storage.media.bytes().1
++        );
+         if let Some(g) = d.growth {
+             self.capacity = g;
+         }

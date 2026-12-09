@@ -115,3 +115,117 @@ fn unadmitted_strike_replacement_does_not_change_the_accepted_catalog_or_picks()
     assert_eq!(stops(&old, key), stops(&again, key));
     assert_eq!(old.rasterize().unwrap(), again.rasterize().unwrap());
 }
+
+#[test]
+fn new_unicode_in_a_retained_strike_matches_fresh_layout_with_the_old_reader_pinned() {
+    let mut writer = Publisher::new(80);
+    let mut live = Tree::for_session(0);
+    let paragraph = |value| {
+        upload(&[
+            node(1, 7, block(&[px(1, 54.), number(16, 17.5)]), &[2, 3]),
+            node(2, 5, text("j A"), &[]),
+            node(3, 5, text(value), &[]),
+        ])
+    };
+    let picture = |t: &mut Tree, scale| {
+        t.refresh(160., 120., scale).unwrap();
+        t.seal().unwrap()
+    };
+    writer
+        .apply(&paragraph("A"), 1.)
+        .unwrap()
+        .install(&mut live);
+    let old = picture(&mut live, 1.);
+    let old_pixels = old.rasterize().unwrap();
+    // Same occurrence, face and size; only the bytes of its text change.
+    let value = "\u{200b} λǺ Склад e\u{301} \u{10ffff}";
+    let edit = set(3, 5, text(value));
+    let mut stream = Stream::bounded(edit.len(), &storage::Storage::default()).unwrap();
+    stream.push(0, &edit).unwrap();
+    text::take_queries();
+    let abandoned = writer.prepare(stream.finish().unwrap(), 1.).unwrap();
+    let missing = text::take_queries();
+    assert!(missing.0 == 1 && missing.1 > 0);
+    writer.release(abandoned, false);
+    let ready = writer.apply(&edit, 1.).unwrap();
+    assert_eq!(
+        text::take_queries(),
+        missing,
+        "abandonment must not consume any overflow slots"
+    );
+    assert_eq!(old.rasterize().unwrap(), old_pixels);
+    ready.install(&mut live);
+    let mut fresh = Tree::default();
+    fresh.upload(&paragraph(value)).unwrap();
+    for scale in [1., 1.25, 1.] {
+        let pixels = picture(&mut live, scale).rasterize().unwrap();
+        assert_eq!(pixels, picture(&mut fresh, scale).rasterize().unwrap());
+        assert_ne!(pixels, old_pixels);
+        assert_eq!(
+            live.frames().collect::<std::collections::BTreeMap<_, _>>(),
+            fresh.frames().collect()
+        );
+        assert_eq!(old.rasterize().unwrap(), old_pixels);
+    }
+}
+
+#[test]
+fn entering_a_funded_row_window_completes_even_unchanged_strikes() {
+    let mut writer = Publisher::new(0);
+    let mut live = Tree::for_session(0);
+    writer
+        .apply(
+            &scrolling::hit_storage::document(256, true, false, true),
+            1.,
+        )
+        .unwrap()
+        .install(&mut live);
+    let key = text::StrikeKey::from(live.elements.slots[live.elements.ids[&3]].admitted);
+    assert!(!live.layers.text.strikes.dense(key));
+    // Only the root's scroll attribute changes. No label record, size, face
+    // or glyph changes; relying on reader or refcount deltas alone is wrong.
+    let port = block(&[px(1, 320.), px(2, 176.), vec![7, 1]]);
+    writer
+        .apply(&set(1, 3, port), 1.)
+        .unwrap()
+        .install(&mut live);
+    assert!(live.layers.text.strikes.dense(key));
+}
+
+#[test]
+fn a_refused_compact_fork_can_retry_without_mutating_the_pinned_generation() {
+    let cap = 2 << 20;
+    let storage = storage::Storage::with_limits(512 << 20, 1 << 30, 2 * cap);
+    let q = &storage.media;
+    let mut fonts = text::Catalog::default();
+    // Any registered catalog must charge even its bundled strikes.
+    fonts.register("local", 400, false, LOBSTER, q).unwrap();
+    let mut writer = Publisher::with_storage(0, storage.clone());
+    writer.set_fonts(fonts);
+    let mut t = Tree::for_session(0);
+    writer
+        .apply(&upload(&[node(1, 5, text("A"), &[])]), 1.)
+        .unwrap()
+        .install(&mut t);
+    let pin = t.layers.text.strikes.clone();
+    let first = frame(&mut t);
+    let pixels = first.rasterize().unwrap();
+    let one = q.reserve(cap).unwrap();
+    let two = q.reserve(2 * cap - q.bytes().0 - 1).unwrap();
+    let room = q.bytes().0;
+    let edit = set(1, 5, text("ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ"));
+    assert_eq!(
+        writer.apply(&edit, 1.).err().as_deref(),
+        Some(storage::BUSY)
+    );
+    assert_eq!(q.bytes().0, room);
+    assert_eq!(frame(&mut t).rasterize().unwrap(), pixels);
+    drop(two);
+    assert!(storage.available());
+    writer.apply(&edit, 1.).unwrap().install(&mut t);
+    assert!(!Arc::ptr_eq(&pin, &t.layers.text.strikes));
+    assert_ne!(frame(&mut t).rasterize().unwrap(), pixels);
+    assert_eq!(first.rasterize().unwrap(), pixels);
+    drop((one, pin, first, t, writer));
+    assert_eq!(q.bytes().0, 0);
+}

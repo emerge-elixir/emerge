@@ -93,7 +93,14 @@ impl Tree {
                     .ensure(l.bounds.context_peak(), l.owners, self.budget)?;
             }
             let scales = l.scale_declarations;
-            b.prepare_domains(&self.elements, &mut l.text.strikes, display, scales, false)?;
+            b.prepare_domains(
+                &self.elements,
+                &mut l.text.strikes,
+                display,
+                scales,
+                false,
+                None,
+            )?;
             b.publish_domains(&mut self.elements, l);
             l.prepared_scale = display;
             Ok(())
@@ -402,7 +409,7 @@ impl Tree {
             self.elements.slots.capacity(),
             self.budget.capacity(tree.mounts),
         )?;
-        let sites = paint::Sites::new(d.live, d.scrolls, d.images, tree.escapes);
+        let sites = paint::Sites::for_tree(d.live, d.scrolls, d.images, tree);
         let hits = paint::HitDemand::new(
             tree,
             sites,
@@ -490,6 +497,7 @@ impl Tree {
             scale,
             d.scales,
             false,
+            None,
         )?;
         Ok(d)
     }

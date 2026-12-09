@@ -1,0 +1,19 @@
+test,stock,split,wide
+"test SVG gradient alpha survives direct Gray8 and packed grayscale output (EmergeSkia.GradientTest)",failed,failed,failed
+"test a nested card breaks at its minimum, but caps its share at its preferred width (EmergeSkia.WrappedRowFillTest)",passed,passed,failed
+"test binary headless output and video submission use VideoInterop.Frame (EmergeSkia.DirectVideoFrameTest)",failed,failed,failed
+"test concurrent headless renderers isolate asset roots and worker shutdown (EmergeSkiaTest)",failed,failed,failed
+"test custom spaced text drag selects a scalar range (EmergeSkia.FontSpacingTest)",failed,passed,passed
+"test discovery failures are tagged and need no renderer or otp_app (EmergeSkia.DrmOutputsTest)",failed,failed,failed
+"test gesture atoms decode through the NIF and reach backend validation without hardware (EmergeSkia.DRMTouchWakeConfigTest)",failed,failed,failed
+"test headless BW1 packs rows independently and expands Gray8 screenshots (EmergeSkiaTest)",failed,failed,failed
+"test headless Gray2 packs canonical rows and expands Gray8 screenshots (EmergeSkiaTest)",failed,failed,failed
+"test height: a sparse root edit publishes pixels, target and callback on the same frame (EmergeSkia.ViewportConstraintsTest)",passed,failed,passed
+"test hidden borrowed frame ownership follows the compiled video storage support (EmergeSkia.DirectVideoFrameTest)",failed,failed,failed
+"test hidden targets consume and drop binary frames (EmergeSkia.DirectVideoFrameTest)",failed,failed,failed
+"test packed grayscale dithering changes gradients but not text-only output (EmergeSkiaTest)",failed,failed,failed
+"test smoke harness loads an archive without Rustler and checks packed frames and corruption (Emerge.RasterArtifactSmokeTest)",failed,failed,failed
+"test start/1 delegates Wayland Vulkan availability to the native feature matrix (EmergeSkiaTest)",failed,failed,failed
+"test start/1 rejects backends that were not compiled in (EmergeSkiaTest)",failed,failed,failed
+"test startup returns a shared completion flag and stop proves cleanup even after exit (EmergeSkia.HeadlessPrimeSessionTest)",failed,failed,failed
+"test tree_layout/4 reports gated stats from retained layout (EmergeSkia.TreeTest)",failed,failed,failed

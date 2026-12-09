@@ -27,11 +27,6 @@ pub(super) struct Bound {
     pub src: Rect,
 }
 pub(super) type Slot = pages::Ref<OnceLock<Bound>>;
-impl pages::Recycle for OnceLock<Bound> {
-    fn recycle(&mut self) {
-        self.take();
-    }
-}
 struct Draft {
     owner: Key,
     record: Record,
@@ -70,7 +65,7 @@ pub(in crate::tree) struct Fits {
 impl Fits {
     pub(super) fn recording_charge(n: u128, v: u128, b: Budget) -> u128 {
         readers::Readers::charge((n * (100 + b.0 as u128)).div_ceil(100))
-            + pages::Stock::<OnceLock<Bound>>::charge(n * v, 0, b)
+            + pages::Stock::<OnceLock<Bound>>::charge(n * v, b)
             + n * size_of::<Draft>() as u128 * (100 + b.0 as u128).div_ceil(100)
     }
     pub(super) fn reserve_versions(&mut self, n: usize, v: usize, b: Budget) -> Result<(), String> {
@@ -79,8 +74,7 @@ impl Fits {
             self.readers.reserve(cap)?;
             pool::reserve(&mut self.drafts, cap)?;
         }
-        self.slots
-            .reserve(b.capacity(n * v), || Ok(OnceLock::new()))
+        self.slots.reserve(b.capacity(n * v))
     }
     pub(in crate::tree) fn abandon(&mut self) -> impl Iterator<Item = Key> + '_ {
         self.submitted = 0;
@@ -94,7 +88,7 @@ impl Fits {
     }
     pub(super) fn sample(&mut self, k: Key, r: &Record, size: ISize, src: Rect) -> Option<Slot> {
         if self.recording.is_some() {
-            let slot = self.slots.issue(|_| ());
+            let slot = self.slots.put(OnceLock::new());
             self.drafts.push(Draft {
                 owner: k,
                 record: r.clone(),

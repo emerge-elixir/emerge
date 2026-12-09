@@ -545,16 +545,14 @@ fn draw_banks_price_the_heaviest_clipped_window_not_the_document() {
         assert_eq!(
             (
                 small.records,
-                small.commands,
-                small.glyphs,
+                small.saved,
                 small.compiler,
                 small.intervals,
                 headers
             ),
             (
                 large.records,
-                large.commands,
-                large.glyphs,
+                large.saved,
                 large.compiler,
                 large.intervals,
                 other_headers
@@ -992,6 +990,54 @@ fn five_resisted_poses_keep_qualified_pixels_and_hits_with_their_own_frame() {
         );
         if dy > 0. {
             assert!(s.hits.listener_at(s.viewport, 5., 5.).is_none());
+        }
+    }
+}
+
+#[test]
+fn mixed_ports_budget_only_possible_input_owners_and_recheck_listener_edits() {
+    let root = block(&[px(1, 200.), px(2, 100.), vec![7, 1]]);
+    let ids = (2..=33).collect::<Vec<_>>();
+    let listener = |click| block(&[px(1, 150.), px(2, 40.), vec![40, u8::from(click)]]);
+    let doc = upload(
+        &std::iter::once(node(1, 3, root.clone(), &ids))
+            .chain(ids.iter().map(|&id| {
+                node(
+                    id,
+                    3,
+                    if id == 33 {
+                        root.clone()
+                    } else {
+                        listener(false)
+                    },
+                    &[],
+                )
+            }))
+            .collect::<Vec<_>>(),
+    );
+    for live in [false, true] {
+        let (mut t, mut p) = setup(live);
+        apply(&mut t, &mut p, &doc);
+        let sites = |t: &Tree| {
+            let stats = t.elements.slots[t.root.unwrap()].stats;
+            paint::Sites::for_tree(stats.count, 2, 0, stats)
+        };
+        assert_eq!(sites(&t).instances, 33);
+        assert_eq!(sites(&t).hit_instances, 3); // two ports plus the root as ancestor
+        t.refresh(200., 100., 1.).unwrap();
+        let pinned = t.seal().unwrap();
+        assert!(pinned.hits.listener_at(pinned.viewport, 5., 5.).is_none());
+        let pixels = pinned.rasterize().unwrap();
+        // Detached raster has just one sealable generation.
+        let pinned = live.then_some(pinned);
+        apply(&mut t, &mut p, &set(2, 3, listener(true)));
+        assert_eq!(sites(&t).hit_instances, 4);
+        t.refresh(200., 100., 1.).unwrap();
+        let edited = t.seal().unwrap();
+        assert_eq!(at(&edited, 5., 5.), 2);
+        if let Some(pinned) = pinned {
+            assert!(pinned.hits.listener_at(pinned.viewport, 5., 5.).is_none());
+            assert_eq!(pinned.rasterize().unwrap(), pixels);
         }
     }
 }

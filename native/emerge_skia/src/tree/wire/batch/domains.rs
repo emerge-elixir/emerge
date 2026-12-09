@@ -26,10 +26,17 @@ impl Site {
         }
     }
 }
+#[derive(Clone, Copy)]
+struct FontContext<'a> {
+    strikes: &'a text::Strikes,
+    rows: Option<&'a stream::Rows>,
+    fresh_fonts: bool,
+}
 #[derive(Default)]
 pub(super) struct Domains {
     fonts: Option<text::FontDemand>,
     committed: bool,
+    readers: Vec<text::Read>,
     stack: Vec<Site>,
     changed: Vec<Site>,
     deltas: Vec<StrikeDelta>,
@@ -55,8 +62,12 @@ impl Domains {
         pool::reserve(&mut self.deltas, 2 * n)?;
         pool::reserve(&mut self.added, n)
     }
+    pub(super) fn reserve_readers(&mut self, n: usize) -> Result<()> {
+        pool::reserve(&mut self.readers, n)
+    }
     pub(super) fn clear(&mut self) {
         self.committed = false;
+        self.readers.clear();
         self.fonts = None;
         self.stack.clear();
         self.changed.clear();
@@ -87,7 +98,8 @@ impl Batch {
         display: f32,
         declarations: usize,
         fresh_fonts: bool,
-    ) -> Result<()> {
+        rows: Option<&stream::Rows>,
+    ) -> Result<text::Pending> {
         let base = Inputs::display(display);
         if let Some(root) = self.root {
             let attrs = self
@@ -95,7 +107,12 @@ impl Batch {
                 .and_then(|s| s.attrs.map(|i| &self.definitions[i].attrs))
                 .unwrap_or_else(|| e.attrs.authored(e.ids[&root]));
             let nested = declarations > usize::from(attrs.layout_scale.is_some());
-            self.walk_domains(e, root, base, nested, strikes, fresh_fonts)?;
+            let fonts = FontContext {
+                strikes,
+                rows,
+                fresh_fonts,
+            };
+            self.walk_domains(e, root, base, nested, fonts)?;
             for j in 0..self.post.len() {
                 let edit = &self.entries[self.post[j]];
                 if edit.inputs.is_none() {
@@ -104,7 +121,7 @@ impl Batch {
                             .and_then(|s| s.inputs)
                             .unwrap_or_else(|| e.slots[e.ids[&id]].admitted)
                     });
-                    self.walk_domains(e, edit.id, parent, nested, strikes, fresh_fonts)?;
+                    self.walk_domains(e, edit.id, parent, nested, fonts)?;
                 }
             }
         }
@@ -128,17 +145,64 @@ impl Batch {
                 self.domains.font_change(strikes, old, Default::default())?;
             }
         }
-        if let Some(fonts) = self.domains.fonts.take().or_else(|| {
-            (strikes.styled() && !self.domains.deltas.is_empty()).then(|| strikes.font_demand())
-        }) {
-            *strikes = std::sync::Arc::new(strikes.with_fonts(fonts, &self.domains.deltas)?);
-            self.domains.committed = true;
-            return Ok(());
+        let d = &mut self.domains;
+        let style_change = d
+            .fonts
+            .take()
+            .or_else(|| (strikes.styled() && !d.deltas.is_empty()).then(|| strikes.font_demand()));
+        let mut pending = text::Pending::default();
+        let Some(rows) = rows else {
+            d.committed =
+                text::Strikes::prepare_full(strikes, style_change, &d.deltas, &mut d.added)?;
+            return Ok(pending);
+        };
+        let styled = style_change.is_some() || strikes.styled();
+        let styles = if let Some(fonts) = style_change {
+            let base = d.deltas.len();
+            let keys = strikes.plan_styles(&fonts, &mut d.deltas)?;
+            d.readers
+                .try_reserve(d.deltas.len() - base)
+                .map_err(pool::capacity_error)?;
+            d.readers.extend(
+                d.deltas[base..]
+                    .iter()
+                    .filter_map(|&(_, k)| k)
+                    .map(|k| text::Read(k, text::ReadSource::Full)),
+            );
+            Some((fonts, keys))
+        } else {
+            None
+        };
+        // The publisher owns this candidate; the accepted version survives rejection.
+        text::Strikes::admit_readers(
+            strikes,
+            &mut d.readers,
+            |r| match r {
+                text::ReadSource::Full => None,
+                text::ReadSource::Retained(k) => Some(e.text(k)),
+                text::ReadSource::Wire(i) => {
+                    let a = &self.definitions[i];
+                    Some(
+                        std::str::from_utf8(a.attrs.text.get(rows.raw(&a.range)))
+                            .expect("validated UTF-8"),
+                    )
+                }
+            },
+            &d.deltas,
+            styled,
+            &mut d.added,
+            &mut pending,
+        )?;
+        if !d.deltas.is_empty() || styles.is_some() {
+            let s = std::sync::Arc::make_mut(strikes);
+            s.reserve_history()?;
+            s.commit(&d.deltas);
+            if let Some((fonts, keys)) = styles {
+                s.set_styles(fonts, keys);
+            }
         }
-        if self.domains.deltas.is_empty() {
-            return Ok(());
-        }
-        std::sync::Arc::make_mut(strikes).prepare(&self.domains.deltas, &mut self.domains.added)
+        d.committed = true;
+        Ok(pending)
     }
     fn walk_domains(
         &mut self,
@@ -146,9 +210,13 @@ impl Batch {
         root: u64,
         inherited: Inputs,
         nested: bool,
-        strikes: &text::Strikes,
-        fresh_fonts: bool,
+        fonts: FontContext<'_>,
     ) -> Result<()> {
+        let FontContext {
+            strikes,
+            fresh_fonts,
+            rows,
+        } = fonts;
         self.domains.stack.push(Site::Wire(root, inherited));
         while let Some(site) = self.domains.stack.pop() {
             let (i, old, parent) = match site {
@@ -183,6 +251,38 @@ impl Batch {
             ) && !scale::pixels(ENTER_OFFSET_LIMIT, next.scale).is_finite()
             {
                 return Err("captured enter translation exceeds device range".into());
+            }
+            if let Some(rows) = rows
+                && shape.uses_glyphs()
+            {
+                let key = StrikeKey::from(next);
+                let new_font = fresh_fonts || old_inputs.map(StrikeKey::from) != Some(key);
+                if (new_font || s.is_some_and(|s| s.attrs.is_some())) && !strikes.dense(key) {
+                    let source = if shape == Shape::Text {
+                        if let Some(i) = s.and_then(|s| s.attrs) {
+                            (new_font
+                                || old.is_none_or(|k| {
+                                    e.attrs[k].text.differs(
+                                        e.raw(k),
+                                        a.text,
+                                        rows.raw(&self.definitions[i].range),
+                                    )
+                                }))
+                            .then_some(text::ReadSource::Wire(i))
+                        } else {
+                            Some(text::ReadSource::Retained(old.expect("retained glyphs")))
+                        }
+                    } else {
+                        Some(text::ReadSource::Full)
+                    };
+                    if let Some(source) = source {
+                        self.domains
+                            .readers
+                            .try_reserve(1)
+                            .map_err(pool::capacity_error)?;
+                        self.domains.readers.push(text::Read(key, source));
+                    }
+                }
             }
             let order = s.and_then(|s| s.order);
             if let Some(i) = i {

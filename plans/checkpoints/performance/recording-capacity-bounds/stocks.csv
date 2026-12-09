@@ -1,0 +1,427 @@
+block,arm,round,type,added_slots,us
+1,stock,0,emerge_skia::tree::paint::recording::local::Local,99344,10994
+1,stock,0,emerge_skia::tree::paint::recording::Window,522,183
+1,stock,0,emerge_skia::tree::paint::recording::bindings::Edge,224568,10848
+1,stock,0,alloc::vec::Vec<emerge_skia::tree::paint::Hit>,73899,13349
+1,stock,0,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::Hit>,30436,1398
+1,stock,0,"alloc::vec::Vec<(emerge_skia::tree::paint::clips::Rounded, u32)>",116403,12988
+1,stock,0,"emerge_skia::tree::paint::pages::Fork<(emerge_skia::tree::paint::clips::Rounded, u32)>",29477,1350
+1,stock,0,alloc::vec::Vec<emerge_skia::tree::paint::pose::Plane>,1533,442
+1,stock,0,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::pose::Plane>,511,23
+1,stock,0,alloc::vec::Vec<emerge_skia::tree::paint::pages::Ref<emerge_skia::tree::paint::recording::materials::Swatch>>,54572,4400
+1,stock,0,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::pages::Ref<emerge_skia::tree::paint::recording::materials::Swatch>>,11109,662
+1,stock,0,emerge_skia::tree::paint::Hits<()>,43463,2644
+1,stock,0,alloc::vec::Vec<core::ops::range::Range<usize>>,11270,1289
+1,stock,0,emerge_skia::tree::paint::pages::Fork<core::ops::range::Range<usize>>,10864,484
+1,stock,0,"alloc::vec::Vec<(emerge_skia::tree::paint::pose::Scope, emerge_skia::tree::paint::Command)>",142807,34409
+1,stock,0,"emerge_skia::tree::paint::pages::Fork<(emerge_skia::tree::paint::pose::Scope, emerge_skia::tree::paint::Command)>",99344,4705
+1,stock,0,alloc::vec::Vec<u16>,47278,3996
+1,stock,0,emerge_skia::tree::paint::pages::Fork<u16>,3815,172
+1,stock,0,alloc::vec::Vec<skia_safe::core::point::Point>,47278,6928
+1,stock,0,emerge_skia::tree::paint::pages::Fork<skia_safe::core::point::Point>,3815,176
+1,stock,0,emerge_skia::tree::paint::Drawing,43463,6548
+1,stock,0,emerge_skia::tree::paint::recording::Node<emerge_skia::tree::paint::recording::local::Local>,99360,12367
+1,stock,0,emerge_skia::tree::paint::recording::materials::Swatch,973,95
+1,stock,0,alloc::vec::Vec<u8>,973,72
+1,stock,0,alloc::vec::Vec<u8>,973,67
+1,stock,0,alloc::vec::Vec<u8>,973,67
+1,stock,0,alloc::vec::Vec<u8>,973,65
+1,stock,0,alloc::vec::Vec<u8>,973,67
+1,stock,0,alloc::vec::Vec<u8>,574,41
+1,stock,0,alloc::vec::Vec<u8>,294,26
+1,stock,0,alloc::vec::Vec<u8>,147,14
+1,stock,0,alloc::vec::Vec<u8>,70,9
+1,stock,0,alloc::vec::Vec<u8>,35,6
+1,stock,0,alloc::vec::Vec<u8>,14,5
+1,stock,0,alloc::vec::Vec<u8>,7,6
+1,stock,1,emerge_skia::tree::paint::recording::local::Local,99344,10440
+1,stock,1,emerge_skia::tree::paint::recording::Window,522,175
+1,stock,1,emerge_skia::tree::paint::recording::bindings::Edge,224568,10485
+1,stock,1,alloc::vec::Vec<emerge_skia::tree::paint::Hit>,73899,12791
+1,stock,1,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::Hit>,30436,1474
+1,stock,1,"alloc::vec::Vec<(emerge_skia::tree::paint::clips::Rounded, u32)>",118055,12647
+1,stock,1,"emerge_skia::tree::paint::pages::Fork<(emerge_skia::tree::paint::clips::Rounded, u32)>",31129,1391
+1,stock,1,alloc::vec::Vec<emerge_skia::tree::paint::pose::Plane>,1533,232
+1,stock,1,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::pose::Plane>,511,23
+1,stock,1,alloc::vec::Vec<emerge_skia::tree::paint::pages::Ref<emerge_skia::tree::paint::recording::materials::Swatch>>,54985,4471
+1,stock,1,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::pages::Ref<emerge_skia::tree::paint::recording::materials::Swatch>>,11522,533
+1,stock,1,emerge_skia::tree::paint::Hits<()>,43463,2700
+1,stock,1,alloc::vec::Vec<core::ops::range::Range<usize>>,11270,1100
+1,stock,1,emerge_skia::tree::paint::pages::Fork<core::ops::range::Range<usize>>,10864,484
+1,stock,1,"alloc::vec::Vec<(emerge_skia::tree::paint::pose::Scope, emerge_skia::tree::paint::Command)>",142807,32401
+1,stock,1,"emerge_skia::tree::paint::pages::Fork<(emerge_skia::tree::paint::pose::Scope, emerge_skia::tree::paint::Command)>",99344,4451
+1,stock,1,alloc::vec::Vec<u16>,77518,10461
+1,stock,1,emerge_skia::tree::paint::pages::Fork<u16>,34055,1504
+1,stock,1,alloc::vec::Vec<skia_safe::core::point::Point>,120526,42372
+1,stock,1,emerge_skia::tree::paint::pages::Fork<skia_safe::core::point::Point>,77063,3406
+1,stock,1,emerge_skia::tree::paint::Drawing,43463,5577
+1,stock,1,emerge_skia::tree::paint::recording::Node<emerge_skia::tree::paint::recording::local::Local>,99360,10744
+1,stock,1,std::sync::once_lock::OnceLock<emerge_skia::tree::paint::fits::Bound>,105,4
+1,stock,1,emerge_skia::tree::paint::recording::materials::Swatch,2625,217
+1,stock,1,alloc::vec::Vec<u8>,2625,172
+1,stock,1,alloc::vec::Vec<u8>,2625,170
+1,stock,1,alloc::vec::Vec<u8>,2625,191
+1,stock,1,alloc::vec::Vec<u8>,1960,125
+1,stock,1,alloc::vec::Vec<u8>,1092,70
+1,stock,1,alloc::vec::Vec<u8>,574,39
+1,stock,1,alloc::vec::Vec<u8>,294,22
+1,stock,1,alloc::vec::Vec<u8>,147,15
+1,stock,1,alloc::vec::Vec<u8>,70,8
+1,stock,1,alloc::vec::Vec<u8>,35,6
+1,stock,1,alloc::vec::Vec<u8>,14,5
+1,stock,1,alloc::vec::Vec<u8>,7,4
+1,opt,0,emerge_skia::tree::paint::recording::local::Local,55216,9896
+1,opt,0,emerge_skia::tree::paint::recording::Window,522,287
+1,opt,0,emerge_skia::tree::paint::recording::bindings::Fork,62622,4445
+1,opt,0,alloc::vec::Vec<emerge_skia::tree::paint::Hit>,63028,16516
+1,opt,0,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::Hit>,30429,2091
+1,opt,0,"alloc::vec::Vec<(emerge_skia::tree::paint::clips::Rounded, u32)>",94675,12696
+1,opt,0,"emerge_skia::tree::paint::pages::Fork<(emerge_skia::tree::paint::clips::Rounded, u32)>",29477,1353
+1,opt,0,alloc::vec::Vec<emerge_skia::tree::paint::pose::Plane>,1022,155
+1,opt,0,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::pose::Plane>,504,25
+1,opt,0,alloc::vec::Vec<emerge_skia::tree::paint::pages::Ref<emerge_skia::tree::paint::recording::materials::Swatch>>,43701,3744
+1,opt,0,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::pages::Ref<emerge_skia::tree::paint::recording::materials::Swatch>>,11102,506
+1,opt,0,emerge_skia::tree::paint::Hits<()>,43463,3136
+1,opt,0,alloc::vec::Vec<core::ops::range::Range<usize>>,11221,1115
+1,opt,0,emerge_skia::tree::paint::pages::Fork<core::ops::range::Range<usize>>,10864,492
+1,opt,0,"alloc::vec::Vec<(emerge_skia::tree::paint::pose::Scope, emerge_skia::tree::paint::Command)>",131943,31833
+1,opt,0,"emerge_skia::tree::paint::pages::Fork<(emerge_skia::tree::paint::pose::Scope, emerge_skia::tree::paint::Command)>",99344,4948
+1,opt,0,alloc::vec::Vec<u16>,45920,3785
+1,opt,0,emerge_skia::tree::paint::pages::Fork<u16>,3815,177
+1,opt,0,alloc::vec::Vec<skia_safe::core::point::Point>,45920,6870
+1,opt,0,emerge_skia::tree::paint::pages::Fork<skia_safe::core::point::Point>,3815,231
+1,opt,0,emerge_skia::tree::paint::Drawing,43463,9059
+1,opt,0,emerge_skia::tree::paint::recording::Node<emerge_skia::tree::paint::recording::local::Local>,99360,17748
+1,opt,0,emerge_skia::tree::paint::recording::materials::Swatch,973,119
+1,opt,0,alloc::vec::Vec<u8>,973,89
+1,opt,0,alloc::vec::Vec<u8>,973,81
+1,opt,0,alloc::vec::Vec<u8>,973,85
+1,opt,0,alloc::vec::Vec<u8>,973,82
+1,opt,0,alloc::vec::Vec<u8>,973,80
+1,opt,0,alloc::vec::Vec<u8>,574,54
+1,opt,0,alloc::vec::Vec<u8>,294,33
+1,opt,0,alloc::vec::Vec<u8>,147,20
+1,opt,0,alloc::vec::Vec<u8>,70,12
+1,opt,0,alloc::vec::Vec<u8>,35,10
+1,opt,0,alloc::vec::Vec<u8>,14,8
+1,opt,0,alloc::vec::Vec<u8>,7,8
+1,opt,1,emerge_skia::tree::paint::recording::local::Local,60040,6797
+1,opt,1,emerge_skia::tree::paint::recording::Window,522,181
+1,opt,1,emerge_skia::tree::paint::recording::bindings::Fork,68049,3776
+1,opt,1,alloc::vec::Vec<emerge_skia::tree::paint::Hit>,63028,11321
+1,opt,1,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::Hit>,30429,1643
+1,opt,1,"alloc::vec::Vec<(emerge_skia::tree::paint::clips::Rounded, u32)>",96327,10642
+1,opt,1,"emerge_skia::tree::paint::pages::Fork<(emerge_skia::tree::paint::clips::Rounded, u32)>",31129,1656
+1,opt,1,alloc::vec::Vec<emerge_skia::tree::paint::pose::Plane>,1022,149
+1,opt,1,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::pose::Plane>,504,21
+1,opt,1,alloc::vec::Vec<emerge_skia::tree::paint::pages::Ref<emerge_skia::tree::paint::recording::materials::Swatch>>,44114,3684
+1,opt,1,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::pages::Ref<emerge_skia::tree::paint::recording::materials::Swatch>>,11515,534
+1,opt,1,emerge_skia::tree::paint::Hits<()>,43463,2979
+1,opt,1,alloc::vec::Vec<core::ops::range::Range<usize>>,11221,1161
+1,opt,1,emerge_skia::tree::paint::pages::Fork<core::ops::range::Range<usize>>,10864,746
+1,opt,1,"alloc::vec::Vec<(emerge_skia::tree::paint::pose::Scope, emerge_skia::tree::paint::Command)>",131943,31401
+1,opt,1,"emerge_skia::tree::paint::pages::Fork<(emerge_skia::tree::paint::pose::Scope, emerge_skia::tree::paint::Command)>",99344,4600
+1,opt,1,alloc::vec::Vec<u16>,77182,10877
+1,opt,1,emerge_skia::tree::paint::pages::Fork<u16>,34055,1661
+1,opt,1,alloc::vec::Vec<skia_safe::core::point::Point>,120190,44159
+1,opt,1,emerge_skia::tree::paint::pages::Fork<skia_safe::core::point::Point>,77063,3561
+1,opt,1,emerge_skia::tree::paint::Drawing,43463,5423
+1,opt,1,emerge_skia::tree::paint::recording::Node<emerge_skia::tree::paint::recording::local::Local>,99360,10848
+1,opt,1,std::sync::once_lock::OnceLock<emerge_skia::tree::paint::fits::Bound>,105,4
+1,opt,1,emerge_skia::tree::paint::recording::materials::Swatch,2625,221
+1,opt,1,alloc::vec::Vec<u8>,2625,176
+1,opt,1,alloc::vec::Vec<u8>,2625,170
+1,opt,1,alloc::vec::Vec<u8>,2625,172
+1,opt,1,alloc::vec::Vec<u8>,1960,127
+1,opt,1,alloc::vec::Vec<u8>,1092,72
+1,opt,1,alloc::vec::Vec<u8>,574,39
+1,opt,1,alloc::vec::Vec<u8>,294,25
+1,opt,1,alloc::vec::Vec<u8>,147,14
+1,opt,1,alloc::vec::Vec<u8>,70,8
+1,opt,1,alloc::vec::Vec<u8>,35,6
+1,opt,1,alloc::vec::Vec<u8>,14,5
+1,opt,1,alloc::vec::Vec<u8>,7,6
+2,stock,0,emerge_skia::tree::paint::recording::local::Local,99344,11308
+2,stock,0,emerge_skia::tree::paint::recording::Window,522,222
+2,stock,0,emerge_skia::tree::paint::recording::bindings::Edge,224568,11505
+2,stock,0,alloc::vec::Vec<emerge_skia::tree::paint::Hit>,73899,13505
+2,stock,0,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::Hit>,30436,1639
+2,stock,0,"alloc::vec::Vec<(emerge_skia::tree::paint::clips::Rounded, u32)>",116403,13275
+2,stock,0,"emerge_skia::tree::paint::pages::Fork<(emerge_skia::tree::paint::clips::Rounded, u32)>",29477,1348
+2,stock,0,alloc::vec::Vec<emerge_skia::tree::paint::pose::Plane>,1533,229
+2,stock,0,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::pose::Plane>,511,23
+2,stock,0,alloc::vec::Vec<emerge_skia::tree::paint::pages::Ref<emerge_skia::tree::paint::recording::materials::Swatch>>,54572,4769
+2,stock,0,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::pages::Ref<emerge_skia::tree::paint::recording::materials::Swatch>>,11109,511
+2,stock,0,emerge_skia::tree::paint::Hits<()>,43463,3020
+2,stock,0,alloc::vec::Vec<core::ops::range::Range<usize>>,11270,1143
+2,stock,0,emerge_skia::tree::paint::pages::Fork<core::ops::range::Range<usize>>,10864,514
+2,stock,0,"alloc::vec::Vec<(emerge_skia::tree::paint::pose::Scope, emerge_skia::tree::paint::Command)>",142807,52559
+2,stock,0,"emerge_skia::tree::paint::pages::Fork<(emerge_skia::tree::paint::pose::Scope, emerge_skia::tree::paint::Command)>",99344,6866
+2,stock,0,alloc::vec::Vec<u16>,47278,5819
+2,stock,0,emerge_skia::tree::paint::pages::Fork<u16>,3815,245
+2,stock,0,alloc::vec::Vec<skia_safe::core::point::Point>,47278,10318
+2,stock,0,emerge_skia::tree::paint::pages::Fork<skia_safe::core::point::Point>,3815,346
+2,stock,0,emerge_skia::tree::paint::Drawing,43463,8707
+2,stock,0,emerge_skia::tree::paint::recording::Node<emerge_skia::tree::paint::recording::local::Local>,99360,14714
+2,stock,0,emerge_skia::tree::paint::recording::materials::Swatch,973,88
+2,stock,0,alloc::vec::Vec<u8>,973,70
+2,stock,0,alloc::vec::Vec<u8>,973,65
+2,stock,0,alloc::vec::Vec<u8>,973,66
+2,stock,0,alloc::vec::Vec<u8>,973,64
+2,stock,0,alloc::vec::Vec<u8>,973,65
+2,stock,0,alloc::vec::Vec<u8>,574,43
+2,stock,0,alloc::vec::Vec<u8>,294,24
+2,stock,0,alloc::vec::Vec<u8>,147,14
+2,stock,0,alloc::vec::Vec<u8>,70,9
+2,stock,0,alloc::vec::Vec<u8>,35,7
+2,stock,0,alloc::vec::Vec<u8>,14,7
+2,stock,0,alloc::vec::Vec<u8>,7,5
+2,stock,1,emerge_skia::tree::paint::recording::local::Local,99344,11553
+2,stock,1,emerge_skia::tree::paint::recording::Window,522,293
+2,stock,1,emerge_skia::tree::paint::recording::bindings::Edge,224568,14978
+2,stock,1,alloc::vec::Vec<emerge_skia::tree::paint::Hit>,73899,19003
+2,stock,1,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::Hit>,30436,2172
+2,stock,1,"alloc::vec::Vec<(emerge_skia::tree::paint::clips::Rounded, u32)>",118055,15702
+2,stock,1,"emerge_skia::tree::paint::pages::Fork<(emerge_skia::tree::paint::clips::Rounded, u32)>",31129,1474
+2,stock,1,alloc::vec::Vec<emerge_skia::tree::paint::pose::Plane>,1533,252
+2,stock,1,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::pose::Plane>,511,24
+2,stock,1,alloc::vec::Vec<emerge_skia::tree::paint::pages::Ref<emerge_skia::tree::paint::recording::materials::Swatch>>,54985,4585
+2,stock,1,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::pages::Ref<emerge_skia::tree::paint::recording::materials::Swatch>>,11522,746
+2,stock,1,emerge_skia::tree::paint::Hits<()>,43463,2692
+2,stock,1,alloc::vec::Vec<core::ops::range::Range<usize>>,11270,1130
+2,stock,1,emerge_skia::tree::paint::pages::Fork<core::ops::range::Range<usize>>,10864,485
+2,stock,1,"alloc::vec::Vec<(emerge_skia::tree::paint::pose::Scope, emerge_skia::tree::paint::Command)>",142807,33292
+2,stock,1,"emerge_skia::tree::paint::pages::Fork<(emerge_skia::tree::paint::pose::Scope, emerge_skia::tree::paint::Command)>",99344,4552
+2,stock,1,alloc::vec::Vec<u16>,77518,10910
+2,stock,1,emerge_skia::tree::paint::pages::Fork<u16>,34055,1562
+2,stock,1,alloc::vec::Vec<skia_safe::core::point::Point>,120526,44347
+2,stock,1,emerge_skia::tree::paint::pages::Fork<skia_safe::core::point::Point>,77063,3451
+2,stock,1,emerge_skia::tree::paint::Drawing,43463,5825
+2,stock,1,emerge_skia::tree::paint::recording::Node<emerge_skia::tree::paint::recording::local::Local>,99360,10893
+2,stock,1,std::sync::once_lock::OnceLock<emerge_skia::tree::paint::fits::Bound>,105,4
+2,stock,1,emerge_skia::tree::paint::recording::materials::Swatch,2625,218
+2,stock,1,alloc::vec::Vec<u8>,2625,178
+2,stock,1,alloc::vec::Vec<u8>,2625,167
+2,stock,1,alloc::vec::Vec<u8>,2625,167
+2,stock,1,alloc::vec::Vec<u8>,1960,124
+2,stock,1,alloc::vec::Vec<u8>,1092,69
+2,stock,1,alloc::vec::Vec<u8>,574,39
+2,stock,1,alloc::vec::Vec<u8>,294,24
+2,stock,1,alloc::vec::Vec<u8>,147,14
+2,stock,1,alloc::vec::Vec<u8>,70,8
+2,stock,1,alloc::vec::Vec<u8>,35,6
+2,stock,1,alloc::vec::Vec<u8>,14,4
+2,stock,1,alloc::vec::Vec<u8>,7,4
+2,opt,0,emerge_skia::tree::paint::recording::local::Local,55216,6752
+2,opt,0,emerge_skia::tree::paint::recording::Window,522,175
+2,opt,0,emerge_skia::tree::paint::recording::bindings::Fork,62622,3288
+2,opt,0,alloc::vec::Vec<emerge_skia::tree::paint::Hit>,63028,11940
+2,opt,0,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::Hit>,30429,1407
+2,opt,0,"alloc::vec::Vec<(emerge_skia::tree::paint::clips::Rounded, u32)>",94675,10622
+2,opt,0,"emerge_skia::tree::paint::pages::Fork<(emerge_skia::tree::paint::clips::Rounded, u32)>",29477,1365
+2,opt,0,alloc::vec::Vec<emerge_skia::tree::paint::pose::Plane>,1022,153
+2,opt,0,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::pose::Plane>,504,25
+2,opt,0,alloc::vec::Vec<emerge_skia::tree::paint::pages::Ref<emerge_skia::tree::paint::recording::materials::Swatch>>,43701,3713
+2,opt,0,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::pages::Ref<emerge_skia::tree::paint::recording::materials::Swatch>>,11102,513
+2,opt,0,emerge_skia::tree::paint::Hits<()>,43463,2802
+2,opt,0,alloc::vec::Vec<core::ops::range::Range<usize>>,11221,1227
+2,opt,0,emerge_skia::tree::paint::pages::Fork<core::ops::range::Range<usize>>,10864,498
+2,opt,0,"alloc::vec::Vec<(emerge_skia::tree::paint::pose::Scope, emerge_skia::tree::paint::Command)>",131943,32958
+2,opt,0,"emerge_skia::tree::paint::pages::Fork<(emerge_skia::tree::paint::pose::Scope, emerge_skia::tree::paint::Command)>",99344,4850
+2,opt,0,alloc::vec::Vec<u16>,45920,4001
+2,opt,0,emerge_skia::tree::paint::pages::Fork<u16>,3815,182
+2,opt,0,alloc::vec::Vec<skia_safe::core::point::Point>,45920,6954
+2,opt,0,emerge_skia::tree::paint::pages::Fork<skia_safe::core::point::Point>,3815,178
+2,opt,0,emerge_skia::tree::paint::Drawing,43463,6142
+2,opt,0,emerge_skia::tree::paint::recording::Node<emerge_skia::tree::paint::recording::local::Local>,99360,12490
+2,opt,0,emerge_skia::tree::paint::recording::materials::Swatch,973,83
+2,opt,0,alloc::vec::Vec<u8>,973,73
+2,opt,0,alloc::vec::Vec<u8>,973,64
+2,opt,0,alloc::vec::Vec<u8>,973,65
+2,opt,0,alloc::vec::Vec<u8>,973,65
+2,opt,0,alloc::vec::Vec<u8>,973,63
+2,opt,0,alloc::vec::Vec<u8>,574,42
+2,opt,0,alloc::vec::Vec<u8>,294,24
+2,opt,0,alloc::vec::Vec<u8>,147,16
+2,opt,0,alloc::vec::Vec<u8>,70,9
+2,opt,0,alloc::vec::Vec<u8>,35,6
+2,opt,0,alloc::vec::Vec<u8>,14,4
+2,opt,0,alloc::vec::Vec<u8>,7,5
+2,opt,1,emerge_skia::tree::paint::recording::local::Local,60040,6621
+2,opt,1,emerge_skia::tree::paint::recording::Window,522,180
+2,opt,1,emerge_skia::tree::paint::recording::bindings::Fork,68049,3809
+2,opt,1,alloc::vec::Vec<emerge_skia::tree::paint::Hit>,63028,11864
+2,opt,1,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::Hit>,30429,1447
+2,opt,1,"alloc::vec::Vec<(emerge_skia::tree::paint::clips::Rounded, u32)>",96327,10755
+2,opt,1,"emerge_skia::tree::paint::pages::Fork<(emerge_skia::tree::paint::clips::Rounded, u32)>",31129,1580
+2,opt,1,alloc::vec::Vec<emerge_skia::tree::paint::pose::Plane>,1022,153
+2,opt,1,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::pose::Plane>,504,25
+2,opt,1,alloc::vec::Vec<emerge_skia::tree::paint::pages::Ref<emerge_skia::tree::paint::recording::materials::Swatch>>,44114,3599
+2,opt,1,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::pages::Ref<emerge_skia::tree::paint::recording::materials::Swatch>>,11515,635
+2,opt,1,emerge_skia::tree::paint::Hits<()>,43463,2716
+2,opt,1,alloc::vec::Vec<core::ops::range::Range<usize>>,11221,1302
+2,opt,1,emerge_skia::tree::paint::pages::Fork<core::ops::range::Range<usize>>,10864,495
+2,opt,1,"alloc::vec::Vec<(emerge_skia::tree::paint::pose::Scope, emerge_skia::tree::paint::Command)>",131943,31280
+2,opt,1,"emerge_skia::tree::paint::pages::Fork<(emerge_skia::tree::paint::pose::Scope, emerge_skia::tree::paint::Command)>",99344,4645
+2,opt,1,alloc::vec::Vec<u16>,77182,11093
+2,opt,1,emerge_skia::tree::paint::pages::Fork<u16>,34055,1551
+2,opt,1,alloc::vec::Vec<skia_safe::core::point::Point>,120190,45266
+2,opt,1,emerge_skia::tree::paint::pages::Fork<skia_safe::core::point::Point>,77063,3706
+2,opt,1,emerge_skia::tree::paint::Drawing,43463,5673
+2,opt,1,emerge_skia::tree::paint::recording::Node<emerge_skia::tree::paint::recording::local::Local>,99360,10914
+2,opt,1,std::sync::once_lock::OnceLock<emerge_skia::tree::paint::fits::Bound>,105,6
+2,opt,1,emerge_skia::tree::paint::recording::materials::Swatch,2625,227
+2,opt,1,alloc::vec::Vec<u8>,2625,180
+2,opt,1,alloc::vec::Vec<u8>,2625,172
+2,opt,1,alloc::vec::Vec<u8>,2625,167
+2,opt,1,alloc::vec::Vec<u8>,1960,134
+2,opt,1,alloc::vec::Vec<u8>,1092,71
+2,opt,1,alloc::vec::Vec<u8>,574,42
+2,opt,1,alloc::vec::Vec<u8>,294,22
+2,opt,1,alloc::vec::Vec<u8>,147,15
+2,opt,1,alloc::vec::Vec<u8>,70,8
+2,opt,1,alloc::vec::Vec<u8>,35,8
+2,opt,1,alloc::vec::Vec<u8>,14,5
+2,opt,1,alloc::vec::Vec<u8>,7,3
+3,stock,0,emerge_skia::tree::paint::recording::local::Local,99344,16298
+3,stock,0,emerge_skia::tree::paint::recording::Window,522,256
+3,stock,0,emerge_skia::tree::paint::recording::bindings::Edge,224568,15028
+3,stock,0,alloc::vec::Vec<emerge_skia::tree::paint::Hit>,73899,17197
+3,stock,0,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::Hit>,30436,1606
+3,stock,0,"alloc::vec::Vec<(emerge_skia::tree::paint::clips::Rounded, u32)>",116403,13408
+3,stock,0,"emerge_skia::tree::paint::pages::Fork<(emerge_skia::tree::paint::clips::Rounded, u32)>",29477,1432
+3,stock,0,alloc::vec::Vec<emerge_skia::tree::paint::pose::Plane>,1533,219
+3,stock,0,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::pose::Plane>,511,23
+3,stock,0,alloc::vec::Vec<emerge_skia::tree::paint::pages::Ref<emerge_skia::tree::paint::recording::materials::Swatch>>,54572,4832
+3,stock,0,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::pages::Ref<emerge_skia::tree::paint::recording::materials::Swatch>>,11109,496
+3,stock,0,emerge_skia::tree::paint::Hits<()>,43463,2818
+3,stock,0,alloc::vec::Vec<core::ops::range::Range<usize>>,11270,1112
+3,stock,0,emerge_skia::tree::paint::pages::Fork<core::ops::range::Range<usize>>,10864,504
+3,stock,0,"alloc::vec::Vec<(emerge_skia::tree::paint::pose::Scope, emerge_skia::tree::paint::Command)>",142807,35431
+3,stock,0,"emerge_skia::tree::paint::pages::Fork<(emerge_skia::tree::paint::pose::Scope, emerge_skia::tree::paint::Command)>",99344,4694
+3,stock,0,alloc::vec::Vec<u16>,47278,4232
+3,stock,0,emerge_skia::tree::paint::pages::Fork<u16>,3815,183
+3,stock,0,alloc::vec::Vec<skia_safe::core::point::Point>,47278,6771
+3,stock,0,emerge_skia::tree::paint::pages::Fork<skia_safe::core::point::Point>,3815,176
+3,stock,0,emerge_skia::tree::paint::Drawing,43463,5792
+3,stock,0,emerge_skia::tree::paint::recording::Node<emerge_skia::tree::paint::recording::local::Local>,99360,12516
+3,stock,0,emerge_skia::tree::paint::recording::materials::Swatch,973,87
+3,stock,0,alloc::vec::Vec<u8>,973,71
+3,stock,0,alloc::vec::Vec<u8>,973,66
+3,stock,0,alloc::vec::Vec<u8>,973,64
+3,stock,0,alloc::vec::Vec<u8>,973,63
+3,stock,0,alloc::vec::Vec<u8>,973,65
+3,stock,0,alloc::vec::Vec<u8>,574,40
+3,stock,0,alloc::vec::Vec<u8>,294,25
+3,stock,0,alloc::vec::Vec<u8>,147,14
+3,stock,0,alloc::vec::Vec<u8>,70,9
+3,stock,0,alloc::vec::Vec<u8>,35,7
+3,stock,0,alloc::vec::Vec<u8>,14,4
+3,stock,0,alloc::vec::Vec<u8>,7,6
+3,stock,1,emerge_skia::tree::paint::recording::local::Local,99344,11028
+3,stock,1,emerge_skia::tree::paint::recording::Window,522,181
+3,stock,1,emerge_skia::tree::paint::recording::bindings::Edge,224568,10968
+3,stock,1,alloc::vec::Vec<emerge_skia::tree::paint::Hit>,73899,13486
+3,stock,1,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::Hit>,30436,1597
+3,stock,1,"alloc::vec::Vec<(emerge_skia::tree::paint::clips::Rounded, u32)>",118055,12983
+3,stock,1,"emerge_skia::tree::paint::pages::Fork<(emerge_skia::tree::paint::clips::Rounded, u32)>",31129,1418
+3,stock,1,alloc::vec::Vec<emerge_skia::tree::paint::pose::Plane>,1533,219
+3,stock,1,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::pose::Plane>,511,23
+3,stock,1,alloc::vec::Vec<emerge_skia::tree::paint::pages::Ref<emerge_skia::tree::paint::recording::materials::Swatch>>,54985,4612
+3,stock,1,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::pages::Ref<emerge_skia::tree::paint::recording::materials::Swatch>>,11522,556
+3,stock,1,emerge_skia::tree::paint::Hits<()>,43463,2822
+3,stock,1,alloc::vec::Vec<core::ops::range::Range<usize>>,11270,1122
+3,stock,1,emerge_skia::tree::paint::pages::Fork<core::ops::range::Range<usize>>,10864,492
+3,stock,1,"alloc::vec::Vec<(emerge_skia::tree::paint::pose::Scope, emerge_skia::tree::paint::Command)>",142807,39482
+3,stock,1,"emerge_skia::tree::paint::pages::Fork<(emerge_skia::tree::paint::pose::Scope, emerge_skia::tree::paint::Command)>",99344,6227
+3,stock,1,alloc::vec::Vec<u16>,77518,16244
+3,stock,1,emerge_skia::tree::paint::pages::Fork<u16>,34055,1974
+3,stock,1,alloc::vec::Vec<skia_safe::core::point::Point>,120526,44823
+3,stock,1,emerge_skia::tree::paint::pages::Fork<skia_safe::core::point::Point>,77063,3470
+3,stock,1,emerge_skia::tree::paint::Drawing,43463,5465
+3,stock,1,emerge_skia::tree::paint::recording::Node<emerge_skia::tree::paint::recording::local::Local>,99360,10883
+3,stock,1,std::sync::once_lock::OnceLock<emerge_skia::tree::paint::fits::Bound>,105,4
+3,stock,1,emerge_skia::tree::paint::recording::materials::Swatch,2625,217
+3,stock,1,alloc::vec::Vec<u8>,2625,173
+3,stock,1,alloc::vec::Vec<u8>,2625,169
+3,stock,1,alloc::vec::Vec<u8>,2625,172
+3,stock,1,alloc::vec::Vec<u8>,1960,125
+3,stock,1,alloc::vec::Vec<u8>,1092,71
+3,stock,1,alloc::vec::Vec<u8>,574,38
+3,stock,1,alloc::vec::Vec<u8>,294,24
+3,stock,1,alloc::vec::Vec<u8>,147,13
+3,stock,1,alloc::vec::Vec<u8>,70,9
+3,stock,1,alloc::vec::Vec<u8>,35,6
+3,stock,1,alloc::vec::Vec<u8>,14,5
+3,stock,1,alloc::vec::Vec<u8>,7,3
+3,opt,0,emerge_skia::tree::paint::recording::local::Local,55216,6332
+3,opt,0,emerge_skia::tree::paint::recording::Window,522,209
+3,opt,0,emerge_skia::tree::paint::recording::bindings::Fork,62622,3451
+3,opt,0,alloc::vec::Vec<emerge_skia::tree::paint::Hit>,63028,11846
+3,opt,0,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::Hit>,30429,1633
+3,opt,0,"alloc::vec::Vec<(emerge_skia::tree::paint::clips::Rounded, u32)>",94675,10647
+3,opt,0,"emerge_skia::tree::paint::pages::Fork<(emerge_skia::tree::paint::clips::Rounded, u32)>",29477,1569
+3,opt,0,alloc::vec::Vec<emerge_skia::tree::paint::pose::Plane>,1022,149
+3,opt,0,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::pose::Plane>,504,25
+3,opt,0,alloc::vec::Vec<emerge_skia::tree::paint::pages::Ref<emerge_skia::tree::paint::recording::materials::Swatch>>,43701,3763
+3,opt,0,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::pages::Ref<emerge_skia::tree::paint::recording::materials::Swatch>>,11102,513
+3,opt,0,emerge_skia::tree::paint::Hits<()>,43463,2901
+3,opt,0,alloc::vec::Vec<core::ops::range::Range<usize>>,11221,1137
+3,opt,0,emerge_skia::tree::paint::pages::Fork<core::ops::range::Range<usize>>,10864,715
+3,opt,0,"alloc::vec::Vec<(emerge_skia::tree::paint::pose::Scope, emerge_skia::tree::paint::Command)>",131943,32916
+3,opt,0,"emerge_skia::tree::paint::pages::Fork<(emerge_skia::tree::paint::pose::Scope, emerge_skia::tree::paint::Command)>",99344,5739
+3,opt,0,alloc::vec::Vec<u16>,45920,4116
+3,opt,0,emerge_skia::tree::paint::pages::Fork<u16>,3815,181
+3,opt,0,alloc::vec::Vec<skia_safe::core::point::Point>,45920,7080
+3,opt,0,emerge_skia::tree::paint::pages::Fork<skia_safe::core::point::Point>,3815,185
+3,opt,0,emerge_skia::tree::paint::Drawing,43463,6337
+3,opt,0,emerge_skia::tree::paint::recording::Node<emerge_skia::tree::paint::recording::local::Local>,99360,12707
+3,opt,0,emerge_skia::tree::paint::recording::materials::Swatch,973,88
+3,opt,0,alloc::vec::Vec<u8>,973,74
+3,opt,0,alloc::vec::Vec<u8>,973,63
+3,opt,0,alloc::vec::Vec<u8>,973,66
+3,opt,0,alloc::vec::Vec<u8>,973,66
+3,opt,0,alloc::vec::Vec<u8>,973,66
+3,opt,0,alloc::vec::Vec<u8>,574,40
+3,opt,0,alloc::vec::Vec<u8>,294,25
+3,opt,0,alloc::vec::Vec<u8>,147,16
+3,opt,0,alloc::vec::Vec<u8>,70,10
+3,opt,0,alloc::vec::Vec<u8>,35,7
+3,opt,0,alloc::vec::Vec<u8>,14,5
+3,opt,0,alloc::vec::Vec<u8>,7,4
+3,opt,1,emerge_skia::tree::paint::recording::local::Local,60040,6697
+3,opt,1,emerge_skia::tree::paint::recording::Window,522,196
+3,opt,1,emerge_skia::tree::paint::recording::bindings::Fork,68049,4516
+3,opt,1,alloc::vec::Vec<emerge_skia::tree::paint::Hit>,63028,18432
+3,opt,1,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::Hit>,30429,1972
+3,opt,1,"alloc::vec::Vec<(emerge_skia::tree::paint::clips::Rounded, u32)>",96327,14965
+3,opt,1,"emerge_skia::tree::paint::pages::Fork<(emerge_skia::tree::paint::clips::Rounded, u32)>",31129,2156
+3,opt,1,alloc::vec::Vec<emerge_skia::tree::paint::pose::Plane>,1022,227
+3,opt,1,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::pose::Plane>,504,34
+3,opt,1,alloc::vec::Vec<emerge_skia::tree::paint::pages::Ref<emerge_skia::tree::paint::recording::materials::Swatch>>,44114,5500
+3,opt,1,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::pages::Ref<emerge_skia::tree::paint::recording::materials::Swatch>>,11515,971
+3,opt,1,emerge_skia::tree::paint::Hits<()>,43463,4016
+3,opt,1,alloc::vec::Vec<core::ops::range::Range<usize>>,11221,1157
+3,opt,1,emerge_skia::tree::paint::pages::Fork<core::ops::range::Range<usize>>,10864,493
+3,opt,1,"alloc::vec::Vec<(emerge_skia::tree::paint::pose::Scope, emerge_skia::tree::paint::Command)>",131943,32447
+3,opt,1,"emerge_skia::tree::paint::pages::Fork<(emerge_skia::tree::paint::pose::Scope, emerge_skia::tree::paint::Command)>",99344,4880
+3,opt,1,alloc::vec::Vec<u16>,77182,11080
+3,opt,1,emerge_skia::tree::paint::pages::Fork<u16>,34055,1548
+3,opt,1,alloc::vec::Vec<skia_safe::core::point::Point>,120190,44661
+3,opt,1,emerge_skia::tree::paint::pages::Fork<skia_safe::core::point::Point>,77063,3575
+3,opt,1,emerge_skia::tree::paint::Drawing,43463,5481
+3,opt,1,emerge_skia::tree::paint::recording::Node<emerge_skia::tree::paint::recording::local::Local>,99360,11145
+3,opt,1,std::sync::once_lock::OnceLock<emerge_skia::tree::paint::fits::Bound>,105,3
+3,opt,1,emerge_skia::tree::paint::recording::materials::Swatch,2625,225
+3,opt,1,alloc::vec::Vec<u8>,2625,174
+3,opt,1,alloc::vec::Vec<u8>,2625,169
+3,opt,1,alloc::vec::Vec<u8>,2625,218
+3,opt,1,alloc::vec::Vec<u8>,1960,129
+3,opt,1,alloc::vec::Vec<u8>,1092,70
+3,opt,1,alloc::vec::Vec<u8>,574,51
+3,opt,1,alloc::vec::Vec<u8>,294,24
+3,opt,1,alloc::vec::Vec<u8>,147,14
+3,opt,1,alloc::vec::Vec<u8>,70,10
+3,opt,1,alloc::vec::Vec<u8>,35,6
+3,opt,1,alloc::vec::Vec<u8>,14,5
+3,opt,1,alloc::vec::Vec<u8>,7,4

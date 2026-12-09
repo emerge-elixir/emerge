@@ -2,35 +2,25 @@
 //! uses exactly the same shape and inline emitters as the surrounding frame.
 //! A sealed program owns its resources; no layout slot is a rendering input.
 use super::*;
-use pages::{Pages, Recycle, Ref, Stock};
+use pages::{GlyphBank, GlyphWidth, Pages, Ref, Stock};
 mod admission;
 mod materials;
 mod selection;
-pub(in crate::tree) use admission::{Sites, charge, checked_charge};
+pub(in crate::tree) use admission::{DrawRoom, Sites, charge, checked_charge};
 pub(super) use materials::{Swatch, Swatches};
 use selection::Selection;
 
 #[derive(Default)]
 struct Payloads {
     op: Pages<(Scope, Command), 4>,
-    id: Pages<u16, 32>,
-    point: Pages<Point, 32>,
+    id: GlyphBank<u16>,
+    point: GlyphBank<Point>,
     hit: Pages<Hit, 4>,
     clip: Pages<(Rounded, Mask), 4>,
     plane: Pages<Plane, 2>,
     styles: Pages<Ref<Swatch>, 4>,
     drawings: Stock<Drawing>,
     targets: Stock<Hits<()>>,
-}
-impl Recycle for Drawing {
-    fn recycle(&mut self) {
-        *self = Self::default()
-    }
-}
-impl Recycle for Hits<()> {
-    fn recycle(&mut self) {
-        *self = Self::default()
-    }
 }
 impl Payloads {
     fn reserve(
@@ -47,8 +37,7 @@ impl Payloads {
         if d[4] != 0 {
             self.styles.reserve(n, n + d[4], v, b)?;
         }
-        self.targets
-            .reserve(b.capacity(n.min(h[0]) * v), || Ok(Hits::<()>::default()))
+        self.targets.reserve(b.capacity(n.min(h[0]) * v))
     }
     fn drawing(&self, d: &Drawing) -> Option<Ref<Drawing>> {
         (!d.commands.is_empty()).then(|| {
@@ -79,12 +68,6 @@ impl Payloads {
 struct Node<T: Clone> {
     children: [Option<Ref<Node<T>>>; 2],
     value: Option<T>,
-}
-impl<T: Clone> Recycle for Node<T> {
-    fn recycle(&mut self) {
-        self.value = None;
-        self.children = [None, None]
-    }
 }
 type Root<T> = Option<Ref<Node<T>>>;
 fn get<T: Clone>(mut node: Option<&Node<T>>, mut n: usize, mut i: usize) -> Option<&T> {
@@ -121,7 +104,7 @@ fn set<T: Clone + Default>(
     } else {
         set(stock, &mut a.children[1], n - m - 1, i - m - 1, value);
     }
-    *node = Some(stock.issue(|p| *p = a));
+    *node = Some(stock.put(a));
 }
 // Path-copy only the boundaries of a departing ordinal run. Whole hidden
 // branches lose their mutable-root reference in one step; old scenes still
@@ -147,8 +130,7 @@ fn prune<T: Clone>(
     }
     prune(stock, &mut a.children[0], lo, mid, gone);
     prune(stock, &mut a.children[1], mid + 1, hi, gone);
-    *node = (a.value.is_some() || a.children.iter().any(Option::is_some))
-        .then(|| stock.issue(|p| *p = a));
+    *node = (a.value.is_some() || a.children.iter().any(Option::is_some)).then(|| stock.put(a));
 }
 fn visit<T: Clone, R>(
     node: Option<&Node<T>>,
@@ -217,11 +199,6 @@ pub(in crate::tree) struct Window {
     revision: [u64; 2],
     stamp: Option<([u64; 2], u64, bool)>,
     stationary: Option<([u64; 2], Rect)>,
-}
-impl Recycle for Window {
-    fn recycle(&mut self) {
-        *self = Self::default();
-    }
 }
 impl Window {
     pub(in crate::tree) fn hosts(&self, k: Key) -> bool {
@@ -378,7 +355,7 @@ impl Output {
     }
 }
 // Separate from the listener gate. Sample only in the opt-in installed-wire
-// diagnostic: walking idle leaf buffers is not part of frame construction.
+// diagnostic: counting unused payload is not part of frame construction.
 #[cfg(test)]
 impl Output {
     pub(in crate::tree) fn retain_all_drawings(&mut self) {
@@ -459,6 +436,18 @@ impl Cache {
     }
 }
 impl Cache {
+    pub(super) fn set_workspace_banks(&mut self, room: DrawRoom) {
+        debug_assert_eq!(self.funded_draw, DrawDemand::default());
+        self.payloads.id = GlyphBank::new(room.ids);
+        self.payloads.point = GlyphBank::new(room.positions);
+    }
+    pub(super) fn room(&self, demand: DrawDemand) -> DrawRoom {
+        DrawRoom {
+            demand,
+            ids: self.payloads.id.width(),
+            positions: self.payloads.point.width(),
+        }
+    }
     pub fn reserve(
         &mut self,
         sites: Sites,
@@ -504,15 +493,14 @@ impl Cache {
         let p = &mut self.payloads;
         let [programs, runs] = drawing.intervals;
         self.intervals.reserve(programs, runs, v, b)?;
-        let [ops, glyphs] = drawing.compiler;
-        self.scratch.reserve([ops, glyphs, glyphs, 0, 0, 0, 0, 0])?;
-        p.op.reserve(n, drawing.commands, v, b)?;
-        p.id.reserve(n, drawing.glyphs, v, b)?;
-        p.point.reserve(n, drawing.glyphs, v, b)?;
-        p.drawings
-            .reserve(b.capacity(n * v), || Ok(Drawing::default()))?;
-        self.nodes
-            .reserve(b.capacity((v + 1) * drawing.nodes), || Ok(Node::default()))?;
+        let s = drawing.compiler;
+        self.scratch
+            .reserve([s.commands, s.ids, s.positions, 0, 0, 0, 0, 0])?;
+        p.op.reserve(n, drawing.saved.commands, v, b)?;
+        p.id.reserve(n, drawing.saved.ids, v, b)?;
+        p.point.reserve(n, drawing.saved.positions, v, b)?;
+        p.drawings.reserve(b.capacity(n * v))?;
+        self.nodes.reserve(b.capacity((v + 1) * drawing.nodes))?;
         self.drawing = drawing;
         Ok(())
     }
