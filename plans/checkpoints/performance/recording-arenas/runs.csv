@@ -1,0 +1,214 @@
+block,round,type,logical_slots,width,run_bytes,first_for_bank
+1,0,emerge_skia::tree::paint::recording::local::Local,55216,1,13251872,1
+1,0,emerge_skia::tree::paint::recording::Window,522,1,496976,1
+1,0,emerge_skia::tree::paint::recording::bindings::Fork,62622,1,5009792,1
+1,0,emerge_skia::tree::paint::Hit,63028,4,23194336,1
+1,0,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::Hit>,30429,1,2190920,1
+1,0,"(emerge_skia::tree::paint::clips::Rounded, u32)",94675,4,15148032,1
+1,0,"emerge_skia::tree::paint::pages::Fork<(emerge_skia::tree::paint::clips::Rounded, u32)>",29477,1,2122376,1
+1,0,emerge_skia::tree::paint::pose::Plane,1022,2,318896,1
+1,0,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::pose::Plane>,504,1,36320,1
+1,0,emerge_skia::tree::paint::pages::arena::Ref<emerge_skia::tree::paint::recording::materials::Swatch>,43701,4,3496112,1
+1,0,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::pages::arena::Ref<emerge_skia::tree::paint::recording::materials::Swatch>>,11102,1,799376,1
+1,0,emerge_skia::tree::paint::Hits<()>,43463,1,4867888,1
+1,0,core::ops::range::Range<usize>,11221,8,1615856,1
+1,0,emerge_skia::tree::paint::pages::Fork<core::ops::range::Range<usize>>,10864,1,782240,1
+1,0,"(emerge_skia::tree::paint::pose::Scope, emerge_skia::tree::paint::Command)",131943,4,73888112,1
+1,0,"emerge_skia::tree::paint::pages::Fork<(emerge_skia::tree::paint::pose::Scope, emerge_skia::tree::paint::Command)>",99344,1,7152800,1
+1,0,u16,45920,32,3673632,1
+1,0,emerge_skia::tree::paint::pages::Fork<u16>,3815,1,274712,1
+1,0,skia_safe::core::point::Point,45920,32,12490272,1
+1,0,emerge_skia::tree::paint::pages::Fork<skia_safe::core::point::Point>,3815,1,274712,1
+1,0,emerge_skia::tree::paint::Drawing,43463,1,13212784,1
+1,0,emerge_skia::tree::paint::recording::Node<emerge_skia::tree::paint::recording::local::Local>,99360,1,27025952,1
+1,0,emerge_skia::tree::paint::recording::materials::Swatch,973,1,171280,1
+1,0,u8,973,1,23384,1
+1,0,u8,973,2,23384,1
+1,0,u8,973,4,23384,1
+1,0,u8,973,8,23384,1
+1,0,u8,973,16,31168,1
+1,0,u8,574,32,27584,1
+1,0,u8,294,64,23552,1
+1,0,u8,147,128,21200,1
+1,0,u8,70,256,19072,1
+1,0,u8,35,512,18512,1
+1,0,u8,14,1024,14592,1
+1,0,u8,7,2048,14480,1
+1,1,emerge_skia::tree::paint::recording::local::Local,60040,1,14409632,1
+1,1,emerge_skia::tree::paint::recording::Window,522,1,496976,1
+1,1,emerge_skia::tree::paint::recording::bindings::Fork,68049,1,5443952,1
+1,1,emerge_skia::tree::paint::Hit,63028,4,23194336,1
+1,1,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::Hit>,30429,1,2190920,1
+1,1,"(emerge_skia::tree::paint::clips::Rounded, u32)",96327,4,15412352,1
+1,1,"emerge_skia::tree::paint::pages::Fork<(emerge_skia::tree::paint::clips::Rounded, u32)>",31129,1,2241320,1
+1,1,emerge_skia::tree::paint::pose::Plane,1022,2,318896,1
+1,1,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::pose::Plane>,504,1,36320,1
+1,1,emerge_skia::tree::paint::pages::arena::Ref<emerge_skia::tree::paint::recording::materials::Swatch>,44114,4,3529152,1
+1,1,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::pages::arena::Ref<emerge_skia::tree::paint::recording::materials::Swatch>>,11515,1,829112,1
+1,1,emerge_skia::tree::paint::Hits<()>,43463,1,4867888,1
+1,1,core::ops::range::Range<usize>,11221,8,1615856,1
+1,1,emerge_skia::tree::paint::pages::Fork<core::ops::range::Range<usize>>,10864,1,782240,1
+1,1,"(emerge_skia::tree::paint::pose::Scope, emerge_skia::tree::paint::Command)",131943,4,73888112,1
+1,1,"emerge_skia::tree::paint::pages::Fork<(emerge_skia::tree::paint::pose::Scope, emerge_skia::tree::paint::Command)>",99344,1,7152800,1
+1,1,u16,77182,128,20993536,1
+1,1,emerge_skia::tree::paint::pages::Fork<u16>,34055,1,2451992,1
+1,1,skia_safe::core::point::Point,120190,128,124997632,1
+1,1,emerge_skia::tree::paint::pages::Fork<skia_safe::core::point::Point>,77063,1,5548568,1
+1,1,emerge_skia::tree::paint::Drawing,43463,1,13212784,1
+1,1,emerge_skia::tree::paint::recording::Node<emerge_skia::tree::paint::recording::local::Local>,99360,1,27025952,1
+1,1,std::sync::once_lock::OnceLock<emerge_skia::tree::paint::fits::Bound>,105,1,5912,1
+1,1,emerge_skia::tree::paint::recording::materials::Swatch,2625,1,462032,1
+1,1,u8,2625,1,63032,1
+1,1,u8,2625,2,63032,1
+1,1,u8,2625,4,63032,1
+1,1,u8,1960,8,47072,1
+1,1,u8,1092,16,34976,1
+1,1,u8,574,32,27584,1
+1,1,u8,294,64,23552,1
+1,1,u8,147,128,21200,1
+1,1,u8,70,256,19072,1
+1,1,u8,35,512,18512,1
+1,1,u8,14,1024,14592,1
+1,1,u8,7,2048,14480,1
+2,0,emerge_skia::tree::paint::recording::local::Local,55216,1,13251872,1
+2,0,emerge_skia::tree::paint::recording::Window,522,1,496976,1
+2,0,emerge_skia::tree::paint::recording::bindings::Fork,62622,1,5009792,1
+2,0,emerge_skia::tree::paint::Hit,63028,4,23194336,1
+2,0,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::Hit>,30429,1,2190920,1
+2,0,"(emerge_skia::tree::paint::clips::Rounded, u32)",94675,4,15148032,1
+2,0,"emerge_skia::tree::paint::pages::Fork<(emerge_skia::tree::paint::clips::Rounded, u32)>",29477,1,2122376,1
+2,0,emerge_skia::tree::paint::pose::Plane,1022,2,318896,1
+2,0,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::pose::Plane>,504,1,36320,1
+2,0,emerge_skia::tree::paint::pages::arena::Ref<emerge_skia::tree::paint::recording::materials::Swatch>,43701,4,3496112,1
+2,0,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::pages::arena::Ref<emerge_skia::tree::paint::recording::materials::Swatch>>,11102,1,799376,1
+2,0,emerge_skia::tree::paint::Hits<()>,43463,1,4867888,1
+2,0,core::ops::range::Range<usize>,11221,8,1615856,1
+2,0,emerge_skia::tree::paint::pages::Fork<core::ops::range::Range<usize>>,10864,1,782240,1
+2,0,"(emerge_skia::tree::paint::pose::Scope, emerge_skia::tree::paint::Command)",131943,4,73888112,1
+2,0,"emerge_skia::tree::paint::pages::Fork<(emerge_skia::tree::paint::pose::Scope, emerge_skia::tree::paint::Command)>",99344,1,7152800,1
+2,0,u16,45920,32,3673632,1
+2,0,emerge_skia::tree::paint::pages::Fork<u16>,3815,1,274712,1
+2,0,skia_safe::core::point::Point,45920,32,12490272,1
+2,0,emerge_skia::tree::paint::pages::Fork<skia_safe::core::point::Point>,3815,1,274712,1
+2,0,emerge_skia::tree::paint::Drawing,43463,1,13212784,1
+2,0,emerge_skia::tree::paint::recording::Node<emerge_skia::tree::paint::recording::local::Local>,99360,1,27025952,1
+2,0,emerge_skia::tree::paint::recording::materials::Swatch,973,1,171280,1
+2,0,u8,973,1,23384,1
+2,0,u8,973,2,23384,1
+2,0,u8,973,4,23384,1
+2,0,u8,973,8,23384,1
+2,0,u8,973,16,31168,1
+2,0,u8,574,32,27584,1
+2,0,u8,294,64,23552,1
+2,0,u8,147,128,21200,1
+2,0,u8,70,256,19072,1
+2,0,u8,35,512,18512,1
+2,0,u8,14,1024,14592,1
+2,0,u8,7,2048,14480,1
+2,1,emerge_skia::tree::paint::recording::local::Local,60040,1,14409632,1
+2,1,emerge_skia::tree::paint::recording::Window,522,1,496976,1
+2,1,emerge_skia::tree::paint::recording::bindings::Fork,68049,1,5443952,1
+2,1,emerge_skia::tree::paint::Hit,63028,4,23194336,1
+2,1,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::Hit>,30429,1,2190920,1
+2,1,"(emerge_skia::tree::paint::clips::Rounded, u32)",96327,4,15412352,1
+2,1,"emerge_skia::tree::paint::pages::Fork<(emerge_skia::tree::paint::clips::Rounded, u32)>",31129,1,2241320,1
+2,1,emerge_skia::tree::paint::pose::Plane,1022,2,318896,1
+2,1,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::pose::Plane>,504,1,36320,1
+2,1,emerge_skia::tree::paint::pages::arena::Ref<emerge_skia::tree::paint::recording::materials::Swatch>,44114,4,3529152,1
+2,1,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::pages::arena::Ref<emerge_skia::tree::paint::recording::materials::Swatch>>,11515,1,829112,1
+2,1,emerge_skia::tree::paint::Hits<()>,43463,1,4867888,1
+2,1,core::ops::range::Range<usize>,11221,8,1615856,1
+2,1,emerge_skia::tree::paint::pages::Fork<core::ops::range::Range<usize>>,10864,1,782240,1
+2,1,"(emerge_skia::tree::paint::pose::Scope, emerge_skia::tree::paint::Command)",131943,4,73888112,1
+2,1,"emerge_skia::tree::paint::pages::Fork<(emerge_skia::tree::paint::pose::Scope, emerge_skia::tree::paint::Command)>",99344,1,7152800,1
+2,1,u16,77182,128,20993536,1
+2,1,emerge_skia::tree::paint::pages::Fork<u16>,34055,1,2451992,1
+2,1,skia_safe::core::point::Point,120190,128,124997632,1
+2,1,emerge_skia::tree::paint::pages::Fork<skia_safe::core::point::Point>,77063,1,5548568,1
+2,1,emerge_skia::tree::paint::Drawing,43463,1,13212784,1
+2,1,emerge_skia::tree::paint::recording::Node<emerge_skia::tree::paint::recording::local::Local>,99360,1,27025952,1
+2,1,std::sync::once_lock::OnceLock<emerge_skia::tree::paint::fits::Bound>,105,1,5912,1
+2,1,emerge_skia::tree::paint::recording::materials::Swatch,2625,1,462032,1
+2,1,u8,2625,1,63032,1
+2,1,u8,2625,2,63032,1
+2,1,u8,2625,4,63032,1
+2,1,u8,1960,8,47072,1
+2,1,u8,1092,16,34976,1
+2,1,u8,574,32,27584,1
+2,1,u8,294,64,23552,1
+2,1,u8,147,128,21200,1
+2,1,u8,70,256,19072,1
+2,1,u8,35,512,18512,1
+2,1,u8,14,1024,14592,1
+2,1,u8,7,2048,14480,1
+3,0,emerge_skia::tree::paint::recording::local::Local,55216,1,13251872,1
+3,0,emerge_skia::tree::paint::recording::Window,522,1,496976,1
+3,0,emerge_skia::tree::paint::recording::bindings::Fork,62622,1,5009792,1
+3,0,emerge_skia::tree::paint::Hit,63028,4,23194336,1
+3,0,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::Hit>,30429,1,2190920,1
+3,0,"(emerge_skia::tree::paint::clips::Rounded, u32)",94675,4,15148032,1
+3,0,"emerge_skia::tree::paint::pages::Fork<(emerge_skia::tree::paint::clips::Rounded, u32)>",29477,1,2122376,1
+3,0,emerge_skia::tree::paint::pose::Plane,1022,2,318896,1
+3,0,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::pose::Plane>,504,1,36320,1
+3,0,emerge_skia::tree::paint::pages::arena::Ref<emerge_skia::tree::paint::recording::materials::Swatch>,43701,4,3496112,1
+3,0,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::pages::arena::Ref<emerge_skia::tree::paint::recording::materials::Swatch>>,11102,1,799376,1
+3,0,emerge_skia::tree::paint::Hits<()>,43463,1,4867888,1
+3,0,core::ops::range::Range<usize>,11221,8,1615856,1
+3,0,emerge_skia::tree::paint::pages::Fork<core::ops::range::Range<usize>>,10864,1,782240,1
+3,0,"(emerge_skia::tree::paint::pose::Scope, emerge_skia::tree::paint::Command)",131943,4,73888112,1
+3,0,"emerge_skia::tree::paint::pages::Fork<(emerge_skia::tree::paint::pose::Scope, emerge_skia::tree::paint::Command)>",99344,1,7152800,1
+3,0,u16,45920,32,3673632,1
+3,0,emerge_skia::tree::paint::pages::Fork<u16>,3815,1,274712,1
+3,0,skia_safe::core::point::Point,45920,32,12490272,1
+3,0,emerge_skia::tree::paint::pages::Fork<skia_safe::core::point::Point>,3815,1,274712,1
+3,0,emerge_skia::tree::paint::Drawing,43463,1,13212784,1
+3,0,emerge_skia::tree::paint::recording::Node<emerge_skia::tree::paint::recording::local::Local>,99360,1,27025952,1
+3,0,emerge_skia::tree::paint::recording::materials::Swatch,973,1,171280,1
+3,0,u8,973,1,23384,1
+3,0,u8,973,2,23384,1
+3,0,u8,973,4,23384,1
+3,0,u8,973,8,23384,1
+3,0,u8,973,16,31168,1
+3,0,u8,574,32,27584,1
+3,0,u8,294,64,23552,1
+3,0,u8,147,128,21200,1
+3,0,u8,70,256,19072,1
+3,0,u8,35,512,18512,1
+3,0,u8,14,1024,14592,1
+3,0,u8,7,2048,14480,1
+3,1,emerge_skia::tree::paint::recording::local::Local,60040,1,14409632,1
+3,1,emerge_skia::tree::paint::recording::Window,522,1,496976,1
+3,1,emerge_skia::tree::paint::recording::bindings::Fork,68049,1,5443952,1
+3,1,emerge_skia::tree::paint::Hit,63028,4,23194336,1
+3,1,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::Hit>,30429,1,2190920,1
+3,1,"(emerge_skia::tree::paint::clips::Rounded, u32)",96327,4,15412352,1
+3,1,"emerge_skia::tree::paint::pages::Fork<(emerge_skia::tree::paint::clips::Rounded, u32)>",31129,1,2241320,1
+3,1,emerge_skia::tree::paint::pose::Plane,1022,2,318896,1
+3,1,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::pose::Plane>,504,1,36320,1
+3,1,emerge_skia::tree::paint::pages::arena::Ref<emerge_skia::tree::paint::recording::materials::Swatch>,44114,4,3529152,1
+3,1,emerge_skia::tree::paint::pages::Fork<emerge_skia::tree::paint::pages::arena::Ref<emerge_skia::tree::paint::recording::materials::Swatch>>,11515,1,829112,1
+3,1,emerge_skia::tree::paint::Hits<()>,43463,1,4867888,1
+3,1,core::ops::range::Range<usize>,11221,8,1615856,1
+3,1,emerge_skia::tree::paint::pages::Fork<core::ops::range::Range<usize>>,10864,1,782240,1
+3,1,"(emerge_skia::tree::paint::pose::Scope, emerge_skia::tree::paint::Command)",131943,4,73888112,1
+3,1,"emerge_skia::tree::paint::pages::Fork<(emerge_skia::tree::paint::pose::Scope, emerge_skia::tree::paint::Command)>",99344,1,7152800,1
+3,1,u16,77182,128,20993536,1
+3,1,emerge_skia::tree::paint::pages::Fork<u16>,34055,1,2451992,1
+3,1,skia_safe::core::point::Point,120190,128,124997632,1
+3,1,emerge_skia::tree::paint::pages::Fork<skia_safe::core::point::Point>,77063,1,5548568,1
+3,1,emerge_skia::tree::paint::Drawing,43463,1,13212784,1
+3,1,emerge_skia::tree::paint::recording::Node<emerge_skia::tree::paint::recording::local::Local>,99360,1,27025952,1
+3,1,std::sync::once_lock::OnceLock<emerge_skia::tree::paint::fits::Bound>,105,1,5912,1
+3,1,emerge_skia::tree::paint::recording::materials::Swatch,2625,1,462032,1
+3,1,u8,2625,1,63032,1
+3,1,u8,2625,2,63032,1
+3,1,u8,2625,4,63032,1
+3,1,u8,1960,8,47072,1
+3,1,u8,1092,16,34976,1
+3,1,u8,574,32,27584,1
+3,1,u8,294,64,23552,1
+3,1,u8,147,128,21200,1
+3,1,u8,70,256,19072,1
+3,1,u8,35,512,18512,1
+3,1,u8,14,1024,14592,1
+3,1,u8,7,2048,14480,1

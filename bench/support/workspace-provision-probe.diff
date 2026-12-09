@@ -1,0 +1,198 @@
+diff --git a/native/emerge_skia/src/tree/paint/pages.rs b/native/emerge_skia/src/tree/paint/pages.rs
+index 22ce227..758984b 100644
+--- a/native/emerge_skia/src/tree/paint/pages.rs
++++ b/native/emerge_skia/src/tree/paint/pages.rs
+@@ -34,7 +34,6 @@ type Free<T> = Mutex<Vec<Arc<T>>>;
+ pub(super) struct Stock<T> {
+     free: Option<Arc<Free<T>>>,
+     capacity: usize,
+-    #[cfg(test)]
+     high_water: std::sync::atomic::AtomicUsize,
+ }
+ impl<T> Default for Stock<T> {
+@@ -42,18 +41,15 @@ impl<T> Default for Stock<T> {
+         Self {
+             free: Default::default(),
+             capacity: 0,
+-            #[cfg(test)]
+             high_water: Default::default(),
+         }
+     }
+ }
+ impl<T> Stock<T> {
+-    #[cfg(test)]
+     pub fn usage(&self) -> (usize, usize) {
+         let free = self.free.as_ref().map_or(0, |f| f.lock().unwrap().len());
+         (self.capacity - free, self.capacity)
+     }
+-    #[cfg(test)]
+     pub fn high_water(&self) -> usize {
+         self.high_water.load(std::sync::atomic::Ordering::Relaxed)
+     }
+@@ -67,6 +63,8 @@ impl<T> Stock<T> {
+         mut make: impl FnMut() -> Result<T, String>,
+     ) -> Result<(), String> {
+         if n > self.capacity {
++            let at = std::time::Instant::now();
++            let slots = n - self.capacity;
+             let mut bin = self
+                 .free
+                 .get_or_insert_with(Default::default)
+@@ -77,6 +75,11 @@ impl<T> Stock<T> {
+                 bin.push(Arc::new(make()?));
+                 self.capacity += 1;
+             }
++            eprintln!(
++                "STOCK type={} slots={slots} us={}",
++                std::any::type_name::<T>(),
++                at.elapsed().as_micros()
++            );
+         }
+         Ok(())
+     }
+@@ -88,7 +91,6 @@ impl<T> Stock<T> {
+         let mut a = {
+             let mut bin = free.lock().unwrap();
+             let a = bin.pop().expect("reserved immutable version");
+-            #[cfg(test)]
+             self.high_water.fetch_max(
+                 self.capacity - bin.len(),
+                 std::sync::atomic::Ordering::Relaxed,
+@@ -242,11 +244,9 @@ impl<T, const N: usize> Default for Pages<T, N> {
+     }
+ }
+ impl<T: Clone + 'static, const N: usize> Pages<T, N> {
+-    #[cfg(test)]
+     pub fn usage(&self) -> [(usize, usize); 2] {
+         [self.leaves.usage(), self.branches.usage()]
+     }
+-    #[cfg(test)]
+     pub fn high_water(&self) -> [usize; 2] {
+         [self.leaves.high_water(), self.branches.high_water()]
+     }
+diff --git a/native/emerge_skia/src/tree/paint/recording.rs b/native/emerge_skia/src/tree/paint/recording.rs
+index a5667d6..3a64b7a 100644
+--- a/native/emerge_skia/src/tree/paint/recording.rs
++++ b/native/emerge_skia/src/tree/paint/recording.rs
+@@ -377,6 +377,32 @@ impl Output {
+         ]
+     }
+ }
++impl Output {
++    pub(in crate::tree) fn workspace_profile(&self, nodes: usize) {
++        let c = &self.local;
++        let p = &c.payloads;
++        for (name, u, peak) in [
++            ("commands", p.op.usage(), p.op.high_water()),
++            ("ids", p.id.usage(), p.id.high_water()),
++            ("points", p.point.usage(), p.point.high_water()),
++            ("hits", p.hit.usage(), p.hit.high_water()),
++            ("clips", p.clip.usage(), p.clip.high_water()),
++            ("styles", p.styles.usage(), p.styles.high_water()),
++        ] {
++            let [(used, cap), (fu, fc)] = u;
++            eprintln!(
++                "OCC nodes={nodes} kind={name} used={used} cap={cap} peak={} fork_used={fu} fork_cap={fc} fork_peak={}",
++                peak[0], peak[1]
++            );
++        }
++        for (name, (used, cap), peak) in [
++            ("drawing", p.drawings.usage(), p.drawings.high_water()),
++            ("ordinals", c.nodes.usage(), c.nodes.high_water()),
++        ] {
++            eprintln!("OCC nodes={nodes} kind={name} used={used} cap={cap} peak={peak}");
++        }
++    }
++}
+ // Separate from the listener gate. Sample only in the opt-in installed-wire
+ // diagnostic: walking idle leaf buffers is not part of frame construction.
+ #[cfg(test)]
+diff --git a/native/emerge_skia/src/tree/paint.rs b/native/emerge_skia/src/tree/paint.rs
+index bb4ce7d..83d8f1c 100644
+--- a/native/emerge_skia/src/tree/paint.rs
++++ b/native/emerge_skia/src/tree/paint.rs
+@@ -2576,6 +2576,8 @@ impl Tree {
+                 self.elements.attached_count()
+             );
+         }
++        self.output
++            .workspace_profile(self.elements.attached_count());
+         Some(scene)
+     }
+ }
+diff --git a/native/emerge_skia/src/tree/wire/publisher.rs b/native/emerge_skia/src/tree/wire/publisher.rs
+index 73c2228..be5ed4c 100644
+--- a/native/emerge_skia/src/tree/wire/publisher.rs
++++ b/native/emerge_skia/src/tree/wire/publisher.rs
+@@ -214,6 +214,7 @@ impl Capacity {
+         })
+     }
+     fn provision(self, quota: &storage::Quota) -> Result<Box<Tree>> {
++        let start = std::time::Instant::now();
+         let keys = self.key_slots;
+         let [
+             owners,
+@@ -425,9 +426,11 @@ impl Capacity {
+             );
+         }
+         let grant = quota.reserve(charge.checked_add(recording).ok_or(storage::LIMIT)?)?;
++        let funds = start.elapsed().as_micros();
+         let mut t = Tree::for_session(0);
+         t.workspace = Some(Arc::new(std::sync::Mutex::new(grant)));
+         base_room.reserve(&mut t)?;
++        let base_end = start.elapsed().as_micros();
+         t.elements.attrs.motion.reserve(animations)?;
+         t.layers.exits.reserve(exits)?;
+         t.elements.attrs.motion.sizes = motion::size::Bank::provision(changes)?;
+@@ -448,10 +451,21 @@ impl Capacity {
+         t.output.reserve_hover(hover, Budget(0))?;
+         t.output.reserve_slider_stops(sliders)?;
+         t.output.reserve_bound_stops(bound)?;
++        let rec_start = start.elapsed().as_micros();
+         if scrolls != 0 {
+             t.output
+                 .reserve_recordings(sites, hits, self.window, Budget(0))?;
+         }
++        let end = start.elapsed().as_micros();
++        eprintln!(
++            "WP keys={keys} owners={owners} ports={scrolls} single={single} multi={multi} ids={} points={} grant={} base_credit={charge} rec_credit={recording} funds_us={funds} base_us={} misc_us={} recording_us={} total_us={end}",
++            draw[1],
++            draw[2],
++            charge + recording,
++            base_end - funds,
++            rec_start - base_end,
++            end - rec_start
++        );
+         Ok(Box::new(t))
+     }
+ }
+@@ -1419,6 +1433,7 @@ impl Publication {
+                 self.totals.nodes
+             );
+         }
++        let install = std::time::Instant::now();
+         let previous = t.elements.attrs.version.clone().unwrap_or_default();
+         let lost_navigation = self.departures(&t.elements).any(|(k, _)| {
+             t.elements.slots[k]
+@@ -1466,7 +1481,9 @@ impl Publication {
+                 .motion
+                 .inherit(&mut t.elements.attrs.motion, &self.version);
+             workspace.output.fits.advance_from(&t.output.fits);
++            let retire = std::time::Instant::now();
+             *t = *workspace;
++            eprintln!("RETIRE us={}", retire.elapsed().as_micros());
+         }
+         let e = &mut t.elements;
+         // The old branch summary covers descendants, including a listener on a
+@@ -1696,6 +1713,11 @@ impl Publication {
+         t.layers.paragraphs.hosts = self.totals.hosts;
+         t.layers.paragraphs.words = self.totals.words;
+         e.images.active = self.totals.images;
++        eprintln!(
++            "INSTALL nodes={} rebuild={rebuild} us={}",
++            self.totals.nodes,
++            install.elapsed().as_micros()
++        );
+     }
+ }
+ 
