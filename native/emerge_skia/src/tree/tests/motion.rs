@@ -10,6 +10,7 @@ pub(super) mod feedback;
 mod labels;
 pub(super) mod literal_peer;
 pub(super) mod materials;
+mod nested_demand;
 mod paint_peer;
 pub(super) mod pixel_goal;
 mod pixels;
