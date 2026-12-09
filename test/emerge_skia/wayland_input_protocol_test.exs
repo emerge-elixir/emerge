@@ -62,6 +62,8 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
         )
       end
 
+      def render(%{kind: :accordion, field: {phase, _}}), do: accordion(phase == :open, true)
+
       def render(%{kind: :paint_motion, field: {phase, _}}) do
         start = [Transform.move_x(0), Transform.move_y(0), Transform.scale(1), Transform.alpha(0)]
 
@@ -215,6 +217,36 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
         {:noreply, s}
       end
 
+      def accordion(open?, animate?) do
+        h =
+          if animate?,
+            do: Animation.change([height(content())], 500, :linear),
+            else: height(content())
+
+        el(
+          [width(fill()), height(fill())],
+          column([width(fill())], [
+            el(
+              [width(fill()), h, Background.color(:red)],
+              if(open?,
+                do: paragraph([width(fill()), padding(6), Font.size(12)], [text("Open")]),
+                else: none()
+              )
+            ),
+            Input.button(
+              [
+                width(fill()),
+                height(px(10)),
+                Background.color(:blue),
+                focus_on_mount(),
+                Event.on_focus(:focused)
+              ],
+              none()
+            )
+          ])
+        )
+      end
+
       def handle_info({:field, f}, s), do: {:noreply, Viewport.rerender(%{s | field: f})}
 
       def handle_info(:unsubscribe, s),
@@ -331,6 +363,52 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
       assert_in_delta x, 4, 0.5
       cmd(p, "button 0")
       stop(p)
+    end
+
+    test "a viewport fill host presents the accordion and its follower in the same Wayland buffer" do
+      {p, v, _r} = start("strip", :accordion)
+
+      static = fn open? ->
+        rgba =
+          EmergeSkia.TreeRenderer.render_to_pixels(
+            View.accordion(open?, false),
+            [width: 96, height: 48, otp_app: :emerge],
+            5000
+          )
+
+        for y <- 0..47, into: "" do
+          case binary_part(rgba, (y * 96 + 1) * 4, 4) do
+            <<255, 0, 0, 255>> -> "R"
+            <<0, 0, 255, 255>> -> "B"
+            _ -> "."
+          end
+        end
+      end
+
+      closed = static.(false)
+      open = static.(true)
+
+      assert closed =~ ~r/^B{10}\.+$/ and open =~ ~r/^R{18,}\.?B{9,10}\.+$/,
+             inspect({closed, open})
+
+      intermediate = &Regex.match?(~r/^R{5,15}\.?B{9,10}/, &1)
+      wait_strip(p, &(&1 == closed))
+
+      for {phase, goal} <- [{:open, open}, {:closed, closed}] do
+        send(v, {:field, {phase, ""}})
+        wait_strip(p, intermediate)
+        wait_strip(p, &(&1 == goal))
+      end
+
+      stop(p)
+    end
+
+    defp wait_strip(p, predicate, deadline \\ nil) do
+      deadline = deadline || System.monotonic_time(:millisecond) + 2000
+      remaining = deadline - System.monotonic_time(:millisecond)
+      assert remaining > 0, "no matching committed strip"
+      assert_receive {^p, {:data, {:eol, "STRIP " <> strip}}}, remaining
+      unless predicate.(strip), do: wait_strip(p, predicate, deadline)
     end
 
     test "Wayland raster presents a registered face on an idle toplevel" do

@@ -173,7 +173,7 @@ defmodule EmergeSkia.Compatibility do
           :wide_metrics
 
         ctx.accordion? ->
-          height_site(e, site)
+          height_site(e, site, ctx.extensions)
 
         true ->
           e.type
@@ -270,7 +270,12 @@ defmodule EmergeSkia.Compatibility do
   defp check_shape!(:el, [_, _ | _]), do: raise(ArgumentError, "El supports at most one child")
   defp check_shape!(_, children) when is_list(children), do: :ok
 
-  defp height_site(%{type: type, attrs: a}, parent) when type in [:el, :column] do
+  defp height_site(%{type: :el, attrs: %{width: :fill, height: :fill}} = e, :root, ext)
+       when (ext &&& 1 <<< 59) != 0 do
+    if offer_host?(e), do: :fixed_height_host, else: :el
+  end
+
+  defp height_site(%{type: type, attrs: a}, parent, _) when type in [:el, :column] do
     independent? =
       (a[:width] == :fill or match?({:px, _}, a[:width])) and is_nil(a[:layout_rotate]) and
         is_nil(a[:animate]) and is_nil(a[:animate_change])
@@ -288,7 +293,7 @@ defmodule EmergeSkia.Compatibility do
     end
   end
 
-  defp height_site(%{type: type}, _), do: type
+  defp height_site(%{type: type}, _, _), do: type
 
   defp accordion?(%{attrs: a, children: [body]}, :accordion_column) do
     a[:width] == :fill and a[:height] == :content and unpadded?(a) and no_overrides?(a) and

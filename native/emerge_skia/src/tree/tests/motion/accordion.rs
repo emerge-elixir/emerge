@@ -29,15 +29,23 @@ fn body(open: bool) -> Vec<Bytes> {
     }
 }
 pub(in crate::tree::tests) fn panel(open: bool, height: Option<f64>) -> Bytes {
-    let mut nodes = vec![
-        node(1, 3, block(&[vec![1, 0]]), &[2, 3]),
-        node(
-            2,
-            if height.is_some() { 3 } else { 4 },
-            owner(height.map_or(vec![2, 1], |h| px(2, h)), height.is_none()),
-            &[if open { 4 } else { 6 }],
-        ),
-    ];
+    preview(open, height, false)
+}
+fn preview(open: bool, height: Option<f64>, viewport_host: bool) -> Bytes {
+    let mut nodes = if viewport_host {
+        vec![
+            node(7, 4, block(&[vec![1, 0], vec![2, 0]]), &[1]),
+            node(1, 3, block(&[vec![1, 0], vec![6, 1]]), &[2, 3]),
+        ]
+    } else {
+        vec![node(1, 3, block(&[vec![1, 0]]), &[2, 3])]
+    };
+    nodes.push(node(
+        2,
+        if height.is_some() { 3 } else { 4 },
+        owner(height.map_or(vec![2, 1], |h| px(2, h)), height.is_none()),
+        &[if open { 4 } else { 6 }],
+    ));
     nodes.extend(body(open));
     nodes.push(node(
         3,
@@ -261,6 +269,81 @@ fn five_readers_keep_their_own_reflow_across_a_scale_and_width_change() {
     assert!(!t.motion_active());
     for (s, pixels) in pins {
         assert_eq!(s.rasterize().unwrap(), pixels);
+    }
+}
+
+#[test]
+fn a_viewport_height_host_repositions_the_following_row_without_restarting_reflow() {
+    let start = Instant::now();
+    for scale in [0.5, 1., 2.] {
+        let w = 160. * scale;
+        let goal = natural(w, scale);
+        let mut p = Publisher::new(0);
+        let mut t = Tree::for_session(0);
+        p.apply(&preview(false, None, true), scale)
+            .unwrap()
+            .install_at(&mut t, start);
+        let mut pin = None;
+        for (ms, room, open, portion) in [
+            (0, 240., false, 0.),
+            (100, 240., true, 0.),
+            (600, 240., true, 0.5),
+            (850, 320., true, 0.75),
+            (975, 24., true, 0.875), // child demand exceeds the viewport
+            (1100, 320., true, 1.),
+            (1200, 320., false, 1.),
+            (1700, 240., false, 0.5),
+            (2200, 240., false, 0.),
+        ] {
+            let at = start + Duration::from_millis(ms);
+            if ms == 100 || ms == 1200 {
+                p.apply(&toggle(open), scale)
+                    .unwrap()
+                    .install_at(&mut t, at);
+            } else if ms == 850 {
+                // Losing the host proof must recheck the kept Column and body.
+                let overlay = nearby::mounted(edges(7, 4, &[]), &[(6, 1)]);
+                for invalid in [
+                    set(7, 4, block(&[vec![1, 0], vec![2, 1]])),
+                    patch(7, 7, &[overlay]),
+                ] {
+                    let error = p.apply(&invalid, scale).err().expect("lost accordion host");
+                    assert!(error.contains("content height change"), "{error}");
+                }
+            }
+            t.sample_motion(at);
+            t.refresh(w, room * scale, scale).unwrap();
+            let s = t.seal().unwrap();
+            let h = goal * portion;
+            let rect = |id| t.layers.frames[t.elements.ids[&id]];
+            assert_eq!(rect(7).height, room * scale);
+            assert_eq!(rect(2).height, h);
+            assert_eq!(rect(3).y, (room * scale - 12. * scale + h) / 2.);
+            let mut plain = Tree::default();
+            plain
+                .upload_scaled(&preview(open, Some(f64::from(h / scale)), true), scale)
+                .unwrap();
+            plain.refresh(w, room * scale, scale).unwrap();
+            let expected = plain.seal().unwrap();
+            let pixels = s.rasterize().unwrap();
+            assert!(pixels == expected.rasterize().unwrap());
+            for i in 0..(room * scale) as usize {
+                let hit = |scene: &paint::Scene| {
+                    scene
+                        .hits
+                        .target_at(scene.viewport, 2., i as f32 + 0.5)
+                        .map(|(_, id, x, y)| (id, x, y))
+                };
+                assert_eq!(hit(&s), hit(&expected));
+            }
+            s.size_frame.observe(at);
+            if ms == 600 {
+                pin = Some((s, pixels));
+            }
+        }
+        assert!(!t.motion_active());
+        let (s, pixels) = pin.unwrap();
+        assert!(pixels == s.rasterize().unwrap());
     }
 }
 

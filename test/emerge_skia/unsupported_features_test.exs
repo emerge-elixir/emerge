@@ -1212,6 +1212,30 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     end
   end
 
+  test "a nested fill or Nearby edge cannot stand in for the accordion's viewport offer" do
+    strict = start(config(:reject))
+    permissive = start(config(:warn_and_skip))
+    fill_host = [width(fill()), height(fill())]
+    body = paragraph([width(fill())], [text("Details")])
+    attrs = [width(fill()), Event.on_click(:details)]
+    change = Animation.change([height(content())], 300, :linear)
+    panel = fn length -> column([width(fill())], [el([length | attrs], body)]) end
+
+    for wrap <- [
+          fn col -> el(fill_host, el(fill_host, col)) end,
+          fn col -> el([Nearby.in_front(col) | fill_host], none()) end,
+          fn col -> el([Scroll.scrollbar_y() | fill_host], col) end
+        ] do
+      doc = wrap.(panel.(change))
+
+      assert_raise RuntimeError, ~r/content height change requires/, fn ->
+        EmergeSkia.upload_tree(strict, doc)
+      end
+
+      assert EmergeSkia.Compatibility.project(permissive, doc) == wrap.(panel.(height(content())))
+    end
+  end
+
   test "unqualified text width policies keep the plain declaration but not a partial clock" do
     permissive = start(config(:warn_and_skip))
     strict = start(config(:reject))

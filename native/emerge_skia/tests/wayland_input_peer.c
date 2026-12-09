@@ -20,7 +20,7 @@ typedef struct wl_client Client;
 static struct wl_display *display;
 static Res *surface, *xdg, *top, *keyboard, *ime, *frame, *buffer, *device,
     *source, *pointer, *touch;
-static int slider_mode, configured, entered, pasting = -1;
+static int slider_mode, strip_mode, configured, entered, pasting = -1;
 static uint32_t serial, saved;
 static int save_before_text;
 static void destroy(Client *c, Res *r) { wl_resource_destroy(r); }
@@ -46,6 +46,23 @@ static void focus(void) {
     puts("FOCUS");
   }
 }
+/* Report the committed ARGB strip before releasing the client's mapping.
+ * '.' includes partially covered pixels; only solid red/blue mark edges. */
+static void report_strip(Res *resource) {
+  struct wl_shm_buffer *b = wl_shm_buffer_get(resource);
+  assert(b && wl_shm_buffer_get_format(b) == WL_SHM_FORMAT_ARGB8888);
+  assert(wl_shm_buffer_get_width(b) == 96 && wl_shm_buffer_get_height(b) == 48);
+  wl_shm_buffer_begin_access(b);
+  const char *data = wl_shm_buffer_get_data(b);
+  char strip[49] = {0};
+  for (int y = 0; y < 48; y++) {
+    uint32_t pixel;
+    memcpy(&pixel, data + y * wl_shm_buffer_get_stride(b) + 4, sizeof(pixel));
+    strip[y] = pixel == 0xffff0000 ? 'R' : pixel == 0xff0000ff ? 'B' : '.';
+  }
+  wl_shm_buffer_end_access(b);
+  printf("STRIP %s\n", strip);
+}
 static void commit_surface(Client *c, Res *r) {
   if (r != surface)
     return; /* Cursor surfaces are not presentation targets. */
@@ -61,6 +78,8 @@ static void commit_surface(Client *c, Res *r) {
     frame = NULL;
   }
   if (buffer) {
+    if (strip_mode)
+      report_strip(buffer);
     wl_buffer_send_release(buffer);
     buffer = NULL;
     puts("FRAME");
@@ -309,6 +328,7 @@ static int command(int fd, uint32_t flags, void *p) {
 int main(int argc, char **argv) {
   assert(argc == 3);
   slider_mode = !strcmp(argv[2], "slider");
+  strip_mode = !strcmp(argv[2], "strip");
   signal(SIGPIPE, SIG_IGN);
   setbuf(stdout, NULL);
   setbuf(stdin, NULL);

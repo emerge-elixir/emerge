@@ -105,6 +105,7 @@ impl Inputs {
     pub fn ordinary(mut self, yes: bool) -> Self {
         if !yes {
             self.offers = 0;
+            self.height_site = HeightSite::Other;
         }
         self
     }
@@ -181,8 +182,16 @@ impl Inputs {
         let plain_width = matches!(a.sizing.width, Length::Fill | Length::Px(_))
             && a.rotation == Rotation::default()
             && !a.animation.sampled();
+        // A fill/fill El at the viewport has a definite height before its
+        // Column reflows. A nested fill El need not have that guarantee.
+        let viewport_host = self.height_site == HeightSite::Root
+            && plain
+            && a.sizing.width == Length::Fill
+            && a.sizing.height == Length::Fill;
         next.height_site = match shape {
-            Shape::El if plain_width && matches!(a.sizing.height, Length::Px(_)) => {
+            Shape::El
+                if viewport_host || plain_width && matches!(a.sizing.height, Length::Px(_)) =>
+            {
                 HeightSite::FixedHost
             }
             Shape::Column
