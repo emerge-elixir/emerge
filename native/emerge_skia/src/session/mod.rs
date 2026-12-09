@@ -713,7 +713,8 @@ fn animation_extensions_nif() -> u64 {
     // Bit 57: competing direct fill loops beneath one natural parent.
     // Bit 58: a finite sibling group forecasts one foreign fill loop.
     // Bit 59: a viewport fill/fill El can host a content-height accordion.
-    (1u64 << 60) - 1
+    // Bit 60: Row paint entrance and flat text-row paint dismissal.
+    (1u64 << 61) - 1
 }
 #[rustler::nif]
 fn enter_translations_nif() -> bool {

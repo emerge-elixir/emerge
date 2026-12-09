@@ -503,11 +503,15 @@ fn decode_funded(
                 declared_change = Some((offset, effect));
             }
             67 => {
-                if shape != Shape::El || a.animation.has_exit() {
-                    return Err("expected one exit declaration on an El".into());
+                if !matches!(shape, Shape::El | Shape::Row) || a.animation.has_exit() {
+                    return Err("expected one exit declaration on an El or Row".into());
                 }
                 let offset = (raw.len() - r.0.len()) as u32;
-                if let Some(axes) = regular::validate_exit(r.block()?)? {
+                let axes = regular::validate_exit(r.block()?)?;
+                if shape == Shape::Row && axes != Some(0) {
+                    return Err("Row exit requires bounded translation or alpha".into());
+                }
+                if let Some(axes) = axes {
                     a.shape_at[0] = offset | (u32::from(axes) << 30);
                 }
                 a.animation.declare_exit();
@@ -566,7 +570,7 @@ fn decode_funded(
                         Some(reach.max_font.max(reach.max_gap * (4. * u16::MAX as f64)));
                     continue;
                 }
-                if shape != Shape::El
+                if !(shape == Shape::El || shape == Shape::Row && reach.only(&[31, 32, 35]))
                     || !(spec.supports_enter(&reach) || spec.entrance_axes(&reach).is_some())
                 {
                     return Err(
@@ -596,6 +600,12 @@ fn decode_funded(
     }
     if !r.0.is_empty() {
         return Err("trailing attribute bytes".into());
+    }
+    if shape == Shape::Row
+        && (entrance.is_some() || a.animation.has_exit())
+        && (a.animation.sampled() || declared_change.is_some())
+    {
+        return Err("Row lifecycle paint cannot share regular or change policies".into());
     }
     // A one-shot has no change clock. Validate the authored dimension as
     // usual, but reserve the row cursor for the disjoint regular paint spec.
@@ -917,6 +927,7 @@ fn decode_funded(
         }
         let owner_ok = match spec.material {
             None if main_pixels => true,
+            None if shape == Shape::Row && a.motion_effect == MotionEffect::Enter => true,
             Some(regular::Material::Svg) => shape == Shape::Image && a.svg_expected,
             None if reach.only(&[16, 49, 50]) => matches!(
                 shape,

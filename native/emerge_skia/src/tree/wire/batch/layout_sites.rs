@@ -134,7 +134,7 @@ impl Batch {
         }
     }
     fn check_exit_site(&self, e: &Elements, id: u64) -> Result<()> {
-        let (_, a) = self.declaration(e, id);
+        let (shape, a) = self.declaration(e, id);
         if !self.live || !a.animation.has_exit() {
             return Ok(());
         }
@@ -157,6 +157,12 @@ impl Batch {
                 )
             });
         let axes = a.exit_axes();
+        if shape == Shape::Row && (stats.direct > 8 || stats.count != stats.direct + 1) {
+            return Err(
+                "unsupported live exit: Row requires at most eight direct text or empty leaves"
+                    .into(),
+            );
+        }
         if !host
             || stats.mounts != 0
             || !plain(a)
@@ -173,7 +179,10 @@ impl Batch {
                 matches!(kind, Shape::Text | Shape::Empty) && plain(a) && !a.animation.sampled()
             })
         {
-            return Err("unsupported live exit: expected a block El with bounded pixel size, translation or alpha and an optional text child".into());
+            return Err(
+                "unsupported live exit: expected a plain El card or a flat Row of text leaves"
+                    .into(),
+            );
         }
         Ok(())
     }
@@ -321,6 +330,11 @@ impl Batch {
         if let Some(p) = outside.filter(|&p| e.slots[p].shape == Shape::Slider) {
             self.check_slider_slots(e, e.slots[p].id)?;
         }
+        if let Some(p) = outside
+            .filter(|&p| e.slots[p].shape == Shape::Row && e.attrs.authored(p).animation.has_exit())
+        {
+            self.check_exit_site(e, e.slots[p].id)?;
+        }
         if let Some(p) = outside.filter(|&p| e.slots[p].shape == Shape::El) {
             self.check_content_site(e, e.slots[p].id)?;
         }
@@ -356,6 +370,9 @@ impl Batch {
         }
         for &i in &self.post {
             let s = &self.entries[i];
+            if s.shape == Shape::Row && self.declaration(e, s.id).1.animation.has_exit() {
+                self.check_exit_site(e, s.id)?;
+            }
             if s.shape == Shape::Text {
                 self.check_text_site(e, s.id)?;
             }

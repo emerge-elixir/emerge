@@ -95,8 +95,8 @@ impl Departure {
         let mut members = 0;
         let branches = roots
             .map(|(root, ordinal, sequence, from)| {
-                // The admitted card has at most one ordinary leaf. Capture its
-                // edge once, at the cut: a moved leaf might retire independently later.
+                // Admitted exits are flat. Capture departing edges at the cut;
+                // a leaf claimed by a new parent is not part of this visual.
                 let children = e.children(root);
                 let departing = children
                     .iter()
@@ -231,7 +231,8 @@ pub(super) fn project<'a>(
             // Broader owners need their own resource-domain proof. Never use
             // admission headroom as an implicit grant for a departing editor,
             // port, media, styled subtree or paragraph program.
-            if !matches!(r.shape, Shape::El | Shape::Text | Shape::Empty)
+            if !(matches!(r.shape, Shape::El | Shape::Text | Shape::Empty)
+                || *k == b.root() && r.shape == Shape::Row)
                 || a.states.any()
                 || a.has_art()
                 || a.scroll.tracked()

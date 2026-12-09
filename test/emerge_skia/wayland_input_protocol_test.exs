@@ -62,6 +62,42 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
         )
       end
 
+      def render(%{kind: :list_row, field: {phase, _}}) do
+        item =
+          row(
+            [
+              key(:item),
+              width(fill()),
+              height(px(20)),
+              Background.color(:red),
+              Animation.animate_exit(
+                [[Transform.move_y(0)], [Transform.move_y(-20)]],
+                400,
+                :linear
+              )
+            ],
+            [text(""), text("")]
+          )
+
+        next =
+          Input.button(
+            [
+              key(:next),
+              width(fill()),
+              height(px(20)),
+              Background.color(:blue),
+              focus_on_mount(),
+              Event.on_focus(:focused)
+            ],
+            none()
+          )
+
+        column(
+          [width(fill()), height(fill())],
+          if(phase == :removed, do: [next], else: [item, next])
+        )
+      end
+
       def render(%{kind: :natural_offer}) do
         row([width(px(10)), height(px(48))], [
           column(
@@ -426,6 +462,15 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
         wait_strip(p, &(&1 == goal))
       end
 
+      stop(p)
+    end
+
+    test "a committed list dismissal holds its place until the follower advances" do
+      {p, v, _r} = start("strip", :list_row)
+      wait_strip(p, &Regex.match?(~r/^R{20}B{20}\.{8}$/, &1))
+      send(v, {:field, {:removed, ""}})
+      wait_strip(p, &Regex.match?(~r/^R{5,15}\.+B{20}\.{8}$/, &1))
+      wait_strip(p, &Regex.match?(~r/^B{20}\.{28}$/, &1))
       stop(p)
     end
 

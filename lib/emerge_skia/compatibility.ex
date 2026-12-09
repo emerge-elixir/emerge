@@ -28,6 +28,7 @@ defmodule EmergeSkia.Compatibility do
   @spacing [:font_letter_spacing, :font_word_spacing]
   @gradient_names ~w(black white red blue green cyan magenta yellow orange purple pink gray grey navy teal)a
   @max_change_width 1 <<< 64
+  @row_lifecycle_bit 1 <<< 60
   @adjacent_lengths_bit 1 <<< 36
   @fill_enter_bit 1 <<< 34
   @fill_enter_change_bit 1 <<< 35
@@ -1017,7 +1018,13 @@ defmodule EmergeSkia.Compatibility do
         {:animate_enter, val}, {kept, mask} when enter? ->
           spec = Emerge.Engine.AttrValidation.normalize_animation!(:animate_enter, val)
 
-          if kind == :el and no_overrides?(attrs) and enter_successor?(attrs, extensions) and
+          row? =
+            kind == :row and (extensions &&& @row_lifecycle_bit) != 0 and
+              is_nil(attrs[:animate]) and is_nil(attrs[:animate_change]) and
+              enter_translation?(spec)
+
+          if (kind == :el or row?) and no_overrides?(attrs) and
+               enter_successor?(attrs, extensions) and
                (is_nil(attrs[:animate_change]) or deferred_width?(element, spec, extensions)) and
                ((extensions &&& 1) != 0 or spec.repeat in [:once, 1]) and
                (entrance?(spec, extensions) or pixel_entrance?(spec, attrs, extensions) or
@@ -1130,11 +1137,16 @@ defmodule EmergeSkia.Compatibility do
     end
   end
 
-  defp exit_card?(%{type: :el, attrs: a, children: kids, nearby: []}, host, extensions, axes)
-       when host in [:row, :column, :el] do
+  defp exit_card?(%{type: kind, attrs: a, children: kids, nearby: []}, host, extensions, axes)
+       when kind in [:el, :row] and host in [:row, :column, :el] do
     hold? = (extensions &&& 33_554_432) != 0
 
-    exit_box?(a) and abs(a[:move_x] || 0) <= 65_536 and abs(a[:move_y] || 0) <= 65_536 and
+    site? =
+      kind == :el or
+        ((extensions &&& @row_lifecycle_bit) != 0 and axes == [] and
+           Enum.count_until(kids, 9) <= 8 and is_nil(a[:animate]) and is_nil(a[:animate_change]))
+
+    site? and exit_box?(a) and abs(a[:move_x] || 0) <= 65_536 and abs(a[:move_y] || 0) <= 65_536 and
       (is_nil(a[:animate]) or ((extensions &&& 8192) != 0 and successor?(a.animate, extensions)) or
          (hold? and
             pixel_entrance?(
