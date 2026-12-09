@@ -1,4 +1,5 @@
 use super::*;
+mod public_hover;
 
 fn owner(fields: &[Bytes]) -> Bytes {
     block(

@@ -77,6 +77,7 @@ defmodule EmergeSkia.LiveAnimationHoverTest do
     {pid, r, {x, y}, width} = demo()
     :ok = Headless.move(r, x - 50, y)
     assert_receive {:application, {:probe, :target, _}}
+    assert_receive {:application, {:target_enter, _}}
     send(pid, {:scene, fn -> Scene.demo_like_tree_with_log("Element move") end})
     Headless.pixels()
     hover({pid, r, {x, y}, width})
@@ -89,25 +90,26 @@ defmodule EmergeSkia.LiveAnimationHoverTest do
     for dx <- [-60, -40, -20, 0] do
       :ok = Headless.move(r, x + dx, y)
       assert_receive {:raw, {:pointer_move, _}}
+      if dx == -60, do: assert_receive({:application, {:target_enter, _}})
       send(pid, {:scene, fn -> Scene.demo_like_tree_with_log("Mouse #{x + dx}") end})
       Headless.pixels()
     end
 
+    assert_receive {:application, {:target_leave, _}}, 1400
     assert_receive {:application, {:target_enter, _}}, 1400
     await_paint(width, x, y, System.monotonic_time(:millisecond) + 1400)
   end
 
-  @tag :full_sweep
-  test "cursor placement at different phases activates within one loop" do
-    {_, r, point, _} = scene = demo()
-
-    for phase <- 0..1350//50 do
-      :ok = Headless.move(r, 0, 0)
-      assert_receive {:raw, {:pointer_move, {+0.0, +0.0}}}
-      until_time(System.monotonic_time(:millisecond) + phase)
+  # Each phase starts from its own first displayed animation frame. A series
+  # of sleeps on a single loop tests cumulative, not mount-relative phases.
+  for phase <- 0..1350//50 do
+    @tag :full_sweep
+    test "cursor placement at #{phase}ms activates within one loop" do
+      {_, r, _, _} = scene = demo()
+      until_time(System.monotonic_time(:millisecond) + unquote(phase))
       hover(scene)
       :ok = Headless.move(r, 0, 0)
-      assert_receive {:application, {:target_leave, _}}, 1400, "did not leave #{inspect(point)}"
+      assert_receive {:application, {:target_leave, _}}, 1400
     end
   end
 
