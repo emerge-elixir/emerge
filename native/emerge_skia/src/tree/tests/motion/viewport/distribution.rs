@@ -237,3 +237,81 @@ fn the_installed_content_source_need_not_be_the_last_ready_measurement() {
         }
     }
 }
+
+#[test]
+fn replaying_either_or_both_fill_cells_keeps_their_once_blended_offer() {
+    // main: dimension_samples::replaying_children_inside_a_mixed_pool_does_not_interpolate_them_twice.
+    // Retained stores the resolved offer/placement, not a second animated
+    // dimension on the child. Rerun selected children with those inputs.
+    let start = Instant::now();
+    for axis in [1, 2] {
+        let xy = |u, v| if axis == 1 { (u, v) } else { (v, u) };
+        let (w, h) = xy(640., 8.);
+        let frames = |t: &Tree| [1, 2, 3, 4, 5].map(|id| t.layers.frames[t.elements.ids[&id]]);
+        let mut t = Tree::for_session(0);
+        Publisher::new(0)
+            .apply(&doc(axis, false, "linear"), 1.)
+            .unwrap()
+            .install_at(&mut t, start);
+        for ms in [0, 250, 500, 750, 1000] {
+            let now = start + Duration::from_millis(ms);
+            let phase = ms as f64 / 1000.;
+            // Build an independent, ordinary pixel tree. Checking against the
+            // previous seal alone could bless the same wrong answer twice.
+            let attrs =
+                |size, ink| block(&[px(axis, size), px(3 - axis, 8.), color(ink), vec![40, 1]]);
+            let cell = 20. + 280. * phase * phase;
+            let mut plain = Tree::default();
+            plain
+                .upload(&upload(&[
+                    node(
+                        1,
+                        if axis == 1 { 1 } else { 3 },
+                        attrs(40. + 560. * phase, [0, 255, 0]),
+                        &[2, 3],
+                    ),
+                    node(2, 4, attrs(cell, [255, 0, 0]), &[4]),
+                    node(3, 4, attrs(cell, [0, 0, 255]), &[5]),
+                    node(4, 4, inner(axis, 20.), &[]),
+                    node(5, 4, inner(axis, 20.), &[]),
+                ]))
+                .unwrap();
+            plain.refresh(w, h, 1.).unwrap();
+            let expected = plain.seal().unwrap();
+            let ink = expected.rasterize().unwrap();
+            let picks = |s: &paint::Scene| {
+                (0..640)
+                    .map(|i| {
+                        let (x, y) = xy(i as f32 + 0.5, 3.);
+                        s.hits
+                            .target_at(s.viewport, x, y)
+                            .map(|(_, id, u, v)| (id, u, v))
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let wanted = picks(&expected);
+            t.sample_motion(now);
+            for mask in 0..4 {
+                for (i, id) in [2, 3].into_iter().enumerate() {
+                    if mask & (1 << i) != 0 {
+                        for pass in [Measure, Flow, Reflow, Place] {
+                            t.layers.enqueue(pass, t.elements.ids[&id], &t.elements);
+                        }
+                    }
+                }
+                t.refresh(w, h, 1.).unwrap();
+                let s = t.seal().unwrap();
+                assert_eq!(
+                    frames(&t),
+                    frames(&plain),
+                    "axis {axis}, {ms}ms, mask {mask}"
+                );
+                assert!(s.rasterize().unwrap() == ink);
+                assert_eq!(picks(&s), wanted);
+                s.size_frame.observe(now);
+                t.motion_endpoints().observe(now);
+            }
+        }
+        assert!(!t.motion_active());
+    }
+}

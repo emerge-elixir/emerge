@@ -314,3 +314,121 @@ fn admission_proves_the_bounded_leaf_at_its_final_site_before_publishing_anythin
         assert_eq!(span(&r, axis, 10), (0., 10.)); // same cap, back at scale 1
     }
 }
+
+#[test]
+fn replaying_bounded_endpoints_preserves_the_ports_pixels_picks_and_scroll_region() {
+    // These are static endpoint declarations, not new animated min/max keys.
+    // main: dimension_samples::endpoint_replay_preserves_clipped_pixels_hits_and_scroll_geometry.
+    for axis in [1, 2] {
+        let xy = |x, y| if axis == 1 { (x, y) } else { (y, x) };
+        let kind = host(axis);
+        let attrs = |floor| {
+            block(&[
+                if floor {
+                    bound(axis, 5, 700., Some(1.), false)
+                } else {
+                    bound(axis, 4, 50., Some(1.), false)
+                },
+                px(3 - axis, 40.),
+                color([255, 0, 0]),
+                vec![40, 1],
+            ])
+        };
+        let doc = |floor| {
+            upload(&[
+                node(
+                    1,
+                    kind,
+                    block(&[
+                        px(axis, 600.),
+                        px(3 - axis, 40.),
+                        vec![if axis == 1 { 8 } else { 7 }, 1],
+                    ]),
+                    &[2, 3],
+                ),
+                node(2, 4, attrs(floor), &[]),
+                node(
+                    3,
+                    4,
+                    block(&[
+                        vec![axis, 0],
+                        px(3 - axis, 40.),
+                        color([0, 0, 255]),
+                        vec![40, 1],
+                    ]),
+                    &[],
+                ),
+            ])
+        };
+        let (w, h) = xy(620., 40.);
+        let refresh = |t: &mut Tree| {
+            t.refresh(w, h, 1.).unwrap();
+            t.seal().unwrap()
+        };
+        let route = |s: &paint::Scene, x, y| {
+            let pick = s
+                .hits
+                .target_at(s.viewport, x, y)
+                .map(|(_, id, u, v)| (id, u, v));
+            let scroll = s
+                .hits
+                .region_at(s.viewport, x, y)
+                .map(|(p, axis)| (p.id, p.view.range, p.frame, axis));
+            (pick, scroll)
+        };
+        let probe = |s: &paint::Scene, floor: bool| {
+            let (x, y) = xy(610., 20.); // inside the viewport, beyond the port
+            assert_eq!(route(s, x, y), (None, None));
+            let (x, y) = xy(550., 20.);
+            let (pick, region) = route(s, x, y);
+            let (u, v) = xy(if floor { 550. } else { 500. }, 20.);
+            assert_eq!(
+                pick,
+                Some((if floor { 2 } else { 3 }, f64::from(u), f64::from(v)))
+            );
+            assert_eq!(
+                region.map(|(id, range, ..)| (id, range[usize::from(axis - 1)])),
+                floor.then_some((1, 100.))
+            );
+        };
+        let mut p = Publisher::new(0);
+        let mut t = Tree::for_session(0);
+        p.apply(&doc(false), 1.).unwrap().install(&mut t);
+        let pin = refresh(&mut t);
+        let old = pin.rasterize().unwrap();
+        let mut floor_pin = None;
+        for floor in [true, false, true] {
+            p.apply(&set(2, 4, attrs(floor)), 1.)
+                .unwrap()
+                .install(&mut t);
+            let s = refresh(&mut t);
+            let mut plain = Tree::default();
+            plain.upload(&doc(floor)).unwrap();
+            let fresh = refresh(&mut plain);
+            assert!(s.rasterize().unwrap() == fresh.rasterize().unwrap());
+            let view = |t: &Tree| t.layers.scroll.view(t.elements.ids[&1]);
+            assert_eq!(view(&t).range, view(&plain).range);
+            for id in 1..=3 {
+                assert_eq!(
+                    t.layers.frames[t.elements.ids[&id]],
+                    plain.layers.frames[plain.elements.ids[&id]]
+                );
+            }
+            for i in 0..620 {
+                for cross in [1., 20., 39.] {
+                    let (x, y) = xy(i as f32 + 0.5, cross);
+                    assert_eq!(route(&s, x, y), route(&fresh, x, y));
+                }
+            }
+            probe(&s, floor);
+            probe(&pin, false);
+            assert!(pin.rasterize().unwrap() == old);
+            if floor_pin.is_none() {
+                floor_pin = Some((s, fresh.rasterize().unwrap()));
+            }
+            let (prior, pixels) = floor_pin.as_ref().unwrap();
+            probe(prior, true);
+            assert!(prior.rasterize().unwrap() == *pixels);
+        }
+    }
+}
