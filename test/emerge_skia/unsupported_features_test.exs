@@ -1037,7 +1037,7 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     end
   end
 
-  test "a wrapped fill clock cannot borrow the intrinsic width of a text sibling" do
+  test "a wrapped fill clock admits direct Text but not an El around it" do
     run = Animation.animate([[width(px(10))], [width(fill())]], 600, :linear)
     width_owner = el([width(fill()), height(px(10)), run, Event.on_click(:moving)], none())
 
@@ -1047,17 +1047,28 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
         el([width(content()), Event.on_click(:label)], text("label"))
       ])
 
+    direct = wrapped_row([width(px(90))], [width_owner, text("label")])
+    strict = start(config(:reject))
+    {s, _} = EmergeSkia.upload_tree(strict, direct)
+
     assert_raise RuntimeError, ~r/fill-width change requires/, fn ->
-      EmergeSkia.upload_tree(start(config(:reject)), tree)
+      EmergeSkia.patch_tree(strict, s, tree)
     end
 
-    {_, projected} = EmergeSkia.upload_tree(start(config(:warn_and_skip)), tree)
+    {_, %{children: [still, _]}} = EmergeSkia.patch_tree(strict, s, direct)
+    assert Map.has_key?(still.attrs, :animate)
+
+    skip = start(config(:warn_and_skip))
+    {s, _} = EmergeSkia.upload_tree(skip, direct)
+    {s, projected} = EmergeSkia.patch_tree(skip, s, tree)
     assert [moving, label] = projected.children
     refute Map.has_key?(moving.attrs, :animate)
     assert %{width: :fill, on_click: {_, :moving}} = moving.attrs
     assert %{width: :content, on_click: {_, :label}} = label.attrs
     assert [child] = label.children
     assert child.attrs.content == "label"
+    {_, %{children: [again, _]}} = EmergeSkia.patch_tree(skip, s, direct)
+    assert Map.has_key?(again.attrs, :animate)
   end
 
   test "a patch cannot turn an independent wrap image into an offered-height charge" do

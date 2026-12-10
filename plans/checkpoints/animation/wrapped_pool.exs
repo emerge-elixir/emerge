@@ -22,6 +22,9 @@ defmodule WrappedPoolProbe do
         :pixel ->
           el([width(px(n)), height(px(10)), Event.on_click(:divider)], none())
 
+        :text ->
+          text("label #{n}")
+
         :image ->
           image(
             [width(content()), height(px(n)), Event.on_click(:divider)],
@@ -32,10 +35,16 @@ defmodule WrappedPoolProbe do
     ])
   end
 
-  def check!(version) when version in ["image", "wrap", "prior"] do
-    for policy <- [:reject, :warn_and_skip], kind <- [:pixel, :image] do
-      supports = version == "image" or (version == "wrap" and kind == :pixel)
-      bit = if kind == :image, do: 262_144, else: 131_072
+  def check!(version) when version in ["text", "image", "wrap", "prior"] do
+    for policy <- [:reject, :warn_and_skip], kind <- [:pixel, :image, :text] do
+      bits = %{pixel: 131_072, image: 262_144, text: 524_288}
+      bit = bits[kind]
+
+      supports =
+        bit <=
+          %{"text" => bits.text, "image" => bits.image, "wrap" => bits.pixel, "prior" => 0}[
+            version
+          ]
 
       {:ok, r} =
         EmergeSkia.start(%Emerge.Config{
@@ -66,11 +75,10 @@ defmodule WrappedPoolProbe do
               %{width: :fill, on_click: {_, :moving}} = owner.attrs
             end
 
-            %{on_click: {_, :divider}} = b.attrs
-
             case kind do
-              :pixel -> %{width: {:px, ^n}} = b.attrs
-              :image -> %{width: :content, height: {:px, ^n}} = b.attrs
+              :pixel -> %{width: {:px, ^n}, on_click: {_, :divider}} = b.attrs
+              :image -> %{width: :content, height: {:px, ^n}, on_click: {_, :divider}} = b.attrs
+              :text -> true = b.attrs.content == "label #{n}"
             end
           end
 
@@ -85,7 +93,10 @@ defmodule WrappedPoolProbe do
 
             true =
               photo.type == :image &&
-                Enum.all?([a, c], &(Map.has_key?(&1.attrs, :animate) == (version == "image")))
+                Enum.all?(
+                  [a, c],
+                  &(Map.has_key?(&1.attrs, :animate) == version in ["image", "text"])
+                )
 
             {_, again} = EmergeSkia.patch_tree(r, s, tree(:pixel, 26))
             check.(again, 26)

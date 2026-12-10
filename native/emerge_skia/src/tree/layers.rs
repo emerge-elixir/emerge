@@ -1031,6 +1031,10 @@ impl Layers {
             match pass {
                 Context => self.context(e, k),
                 Measure => {
+                    if e.slots[k].change.wrap_operand && e.refit_wrap(k, self) {
+                        // Changed widths must be measured before consuming the row.
+                        continue;
+                    }
                     self.refresh_length_operand(e, k, 0);
                     self.measure(e, k)
                 }
@@ -1557,6 +1561,9 @@ impl Layers {
             self.constrained.discard(p);
         }
     }
+    pub(super) fn measured_wrap_width(&self, c: Key) -> f32 {
+        self.measures[c].occupied.w
+    }
     fn measure(&mut self, e: &mut Elements, k: Key) {
         let c = self.context[k].inputs;
         let attrs = &e.attrs[k];
@@ -1703,6 +1710,13 @@ impl Layers {
                 self.enqueue(Flow, k, e);
                 if let Some(p) = e.layout_parent(k) {
                     let parent = e.slots[p].shape;
+                    if parent == Shape::WrappedRow
+                        && e.slots[p].stats.children.regular_width()
+                        && e.attrs.version.is_some()
+                        && e.attrs.authored(k).sizing.width.weight().is_none()
+                    {
+                        e.slots[p].change.wrap_operand = true;
+                    }
                     if parent == Shape::Row
                         && e.attrs[p].motion_effect == MotionEffect::ContentWidth
                     {

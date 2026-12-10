@@ -227,10 +227,7 @@ impl Elements {
             {
                 let changed = m.change.before.as_ref().is_some_and(|old| {
                     let a = self.attrs.authored(k);
-                    (m.shape == Shape::Image
-                        && (old.block.attrs.sizing.height != a.sizing.height
-                            || old.block.attrs.sizing.padding != a.sizing.padding))
-                        || old.block.attrs.sizing.width != a.sizing.width
+                    old.block.attrs.sizing.width != a.sizing.width
                         || old.block.attrs.motion_effect.keyframe_axis()
                             != a.motion_effect.keyframe_axis()
                 });
@@ -245,7 +242,7 @@ impl Elements {
             self.layout_scale(p).to_bits(),
         );
         if self.slots[p].shape == Shape::WrappedRow {
-            if std::mem::take(&mut self.slots[p].change.wrap_operand)
+            if self.slots[p].change.wrap_operand
                 || members.iter().any(|&(_, c)| {
                     self.attrs
                         .motion
@@ -253,41 +250,30 @@ impl Elements {
                         .is_none_or(|b| (b.1, b.2) != (basis.1, basis.2))
                 })
             {
-                shapes::FillShares::wrapped_forward(self, p, inner, basis);
+                // Refit once at parent Measure, after *all* independent content
+                // charges (including new labels or a new binding) are available.
+                self.slots[p].change.wrap_operand = true;
+                self.touch(p);
+            } else {
+                self.write_wrap_samples(members, |e, c, old| e.prior_length(c, 0, old));
             }
-            // Return the actual terminal operands together. Even equal pixel
-            // shares summed in f32 can wrap where ordinary fill minima would not.
-            let motion = &self.attrs.motion;
-            if members.iter().all(|&(_, c)| {
-                let t = &motion.tracks[&c];
-                t.terminal && !t.holding_at(motion.sampled_at)
-            }) {
-                for &(_, c) in members {
-                    let t = self.attrs.motion.tracks.get_mut(&c).unwrap();
-                    let old = std::mem::replace(&mut t.pose.sizing.width, Length::Fill);
-                    if old != Length::Fill {
-                        self.prior_length(c, i, old);
-                    }
-                }
-                return;
-            }
-        } else {
-            // A cycle boundary on any owner invalidates the interval. Freeze
-            // the whole group's current charges before changing any of them.
-            let owner = members
-                .iter()
-                .map(|&(_, c)| c)
-                .find(|&c| self.attrs.motion.allocation(c) != Some(basis))
-                .unwrap_or(members[0].1);
-            shapes::FillShares::prepare_regular(self, p, inner, i, owner, |e, c| {
-                e.attrs
-                    .motion
-                    .tracks
-                    .get(&c)
-                    .and_then(|t| t.intrinsic_operand.get())
-                    .unwrap_or_else(|| e.attrs[c].sizing.axis(i).resolve(0., || e.layout_scale(c)))
-            });
+            return;
         }
+        // A cycle boundary on any owner invalidates the interval. Freeze
+        // the whole group's current charges before changing any of them.
+        let owner = members
+            .iter()
+            .map(|&(_, c)| c)
+            .find(|&c| self.attrs.motion.allocation(c) != Some(basis))
+            .unwrap_or(members[0].1);
+        shapes::FillShares::prepare_regular(self, p, inner, i, owner, |e, c| {
+            e.attrs
+                .motion
+                .tracks
+                .get(&c)
+                .and_then(|t| t.intrinsic_operand.get())
+                .unwrap_or_else(|| e.attrs[c].sizing.axis(i).resolve(0., || e.layout_scale(c)))
+        });
         for &(_, c) in members {
             let n = self
                 .attrs
@@ -296,6 +282,73 @@ impl Elements {
                 .expect("fitted owner");
             self.install_length(c, i, n);
         }
+    }
+    fn write_wrap_samples(
+        &mut self,
+        members: &[Member],
+        mut changed: impl FnMut(&mut Self, Key, Length),
+    ) {
+        let m = &self.attrs.motion;
+        // At joint release return actual fill minima, not rounded pixel shares.
+        let release = members.iter().all(|&(_, c)| {
+            let t = &m.tracks[&c];
+            t.terminal && !t.holding_at(m.sampled_at)
+        });
+        for &(_, c) in members {
+            let width = if release {
+                Length::Fill
+            } else {
+                let scale = self.layout_scale(c);
+                let charge = self
+                    .attrs
+                    .motion
+                    .allocation_charge(c, scale)
+                    .expect("fitted wrap owner");
+                Length::Px(f64::from(charge) / f64::from(scale))
+            };
+            let track = self.attrs.motion.tracks.get_mut(&c).unwrap();
+            let old = std::mem::replace(&mut track.pose.sizing.width, width);
+            if old != width {
+                changed(self, c, old);
+            }
+        }
+    }
+    pub(in crate::tree) fn refit_wrap(&mut self, p: Key, layers: &mut Layers) -> bool {
+        self.slots[p].change.wrap_operand = false;
+        let jobs = std::mem::take(&mut self.attrs.motion.fits);
+        let request = Request::Pool(p, 0);
+        let start = jobs.partition_point(|j| j.0 < request);
+        let rest = &jobs[start..];
+        let members = &rest[..rest.partition_point(|j| j.0 == request)];
+        let mut changed = false;
+        if !members.is_empty() {
+            let vp = layers.viewport;
+            let inner = self
+                .curve_inner(p, 0, [vp.width, vp.height])
+                .expect("independent wrap offer");
+            let basis = (
+                self.topology,
+                inner.to_bits(),
+                self.layout_scale(p).to_bits(),
+            );
+            shapes::FillShares::wrapped_forward(self, p, inner, basis, |c| {
+                layers.measured_wrap_width(c)
+            });
+            self.write_wrap_samples(members, |e, c, _| {
+                // Only empty El owners change width here. Flow reads the
+                // split even when releasing to fill leaves measured width zero.
+                changed = true;
+                layers.exits.visual_changed(c);
+                layers.enqueue(layers::Pass::Measure, c, e);
+                layers.enqueue(layers::Pass::Flow, c, e);
+            });
+            if changed {
+                layers.enqueue(layers::Pass::Measure, p, self);
+                layers.enqueue(layers::Pass::Flow, p, self);
+            }
+        }
+        self.attrs.motion.fits = jobs;
+        changed
     }
     pub(in crate::tree) fn fit_length_curves(&mut self, viewport: [f32; 2]) {
         let view = [viewport[0], viewport[1], self.sample_domain.0].map(f32::to_bits);

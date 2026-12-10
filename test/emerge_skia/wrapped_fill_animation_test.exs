@@ -4,12 +4,11 @@ defmodule EmergeSkia.WrappedFillAnimationTest do
   alias Emerge.TestSupport.Headless
   alias EmergeSkia.TreeRenderer
 
-  defp cells(mode, image_file \\ nil) do
+  defp cells(mode, divider \\ nil) do
     cell = fn w, ink, id, extra ->
-      el(
-        [key(id), width(w), height(px(10)), Background.color(ink), Event.on_click(id) | extra],
-        none()
-      )
+      attrs = [width(w), height(px(10)), Background.color(ink), Event.on_click(id) | extra]
+      # text/1 has no key; keep those siblings positional and the other fixtures keyed.
+      el(if(match?({:label, _}, divider), do: attrs, else: [key(id) | attrs]), none())
     end
 
     forward = fn w, ms, ink, id ->
@@ -29,14 +28,16 @@ defmodule EmergeSkia.WrappedFillAnimationTest do
 
     wrapped_row([width(px(100)), height(px(50)), spacing(2)], [
       forward.(80, 600, :red, :a),
-      if(image_file,
-        do:
-          image(
-            [key(:b), width(content()), height(px(16)), padding(2), Event.on_click(:b)],
-            image_file
-          ),
-        else: cell.(px(40), :green, :b, [])
-      ),
+      case divider do
+        nil ->
+          cell.(px(40), :green, :b, [])
+
+        {:label, word} ->
+          text(word)
+
+        file ->
+          image([key(:b), width(content()), height(px(16)), padding(2), Event.on_click(:b)], file)
+      end,
       forward.(4, 1200, :blue, :c),
       cell.(px(70), :white, :d, []),
       cell.(fill(), :yellow, :tail, [])
@@ -44,6 +45,36 @@ defmodule EmergeSkia.WrappedFillAnimationTest do
   end
 
   for policy <- [:reject, :warn_and_skip] do
+    test "#{policy} refits both fill destinations when a direct label widens" do
+      first = {:label, "title"}
+      last = {:label, "caption"}
+      opts = [width: 100, height: 50, otp_app: :emerge]
+
+      for render <- [&TreeRenderer.render_to_pixels/3, &TreeRenderer.render_to_png/3] do
+        assert render.(cells(:run, first), opts, 5000) ==
+                 render.(cells(:initial, first), opts, 5000)
+      end
+
+      goal = TreeRenderer.render_to_pixels(cells(:terminal, last), opts, 5000)
+      pixel = fn p, x -> binary_part(p, 4 * (300 + x), 4) end
+      blue = <<0, 0, 255, 255>>
+      red = <<255, 0, 0, 255>>
+      start_x = Enum.find(0..99, &(pixel.(goal, &1) == blue))
+      assert is_integer(start_x)
+
+      {pid, r} =
+        Headless.mount({100, 50}, fn -> cells(:run, first) end, [],
+          unsupported_features: unquote(policy)
+        )
+
+      Headless.pixels_matching(fn p -> pixel.(p, 55) == red and pixel.(p, 79) != red end)
+      send(pid, {:scene, fn -> cells(:run, last) end})
+      Headless.pixels_matching(&(&1 == goal))
+      for edge <- [:press, :release], do: Headless.button(r, edge, start_x + 3, 3)
+      assert_receive {:application, {:c, %{x: local, y: 3.0}}}
+      assert_in_delta local, 3, 1
+    end
+
     test "#{policy} divides the destination line after paying the bound image width" do
       grid = "test_assets/alpha_grid.png"
       wide = "test_assets/single_axis_wide.png"

@@ -88,26 +88,6 @@ impl Images {
     }
 }
 impl Elements {
-    // Image completion need not publish a declaration. Wake only the fit
-    // which actually reads this source's outer width, including decode failure.
-    fn bound_pixels_changed(&mut self, k: Key, old: Source) {
-        if self.slots[k].shape == Shape::Image
-            && let Some(p) = self.layout_parent(k)
-            && self.slots[p].shape == Shape::WrappedRow
-            && self.slots[p].stats.children.regular_width()
-        {
-            let new = self.images.source(k).dimensions();
-            let before = old.dimensions();
-            if before != new
-                && shapes::image_content_width(self, k, before)
-                    != shapes::image_content_width(self, k, new)
-            {
-                self.slots[p].change.wrap_operand = true;
-            }
-        }
-        self.slots[k].change.image.get_or_insert(old);
-        self.touch(k);
-    }
     pub fn withdraw_art(&mut self, k: Key) {
         if let Some(old) = self.images.remove(k) {
             // A -> color -> A can fold before compute, but the final A has a
@@ -211,7 +191,8 @@ impl Tree {
                                 && matches!(&b.source, Source::Sized(r) if r == &record)
                             {
                                 let old = std::mem::replace(&mut b.source, Source::Failed);
-                                e.bound_pixels_changed(k, old);
+                                e.slots[k].change.image.get_or_insert(old);
+                                e.touch(k);
                             }
                         }
                         self.output.cancel_fits(e);
@@ -229,7 +210,8 @@ impl Tree {
         // Keep the actual bound image during a replacement. Never infer the
         // next file's dimensions from the last frame or a partially read file.
         let old = std::mem::replace(&mut b.source, source);
-        e.bound_pixels_changed(k, old);
+        e.slots[k].change.image.get_or_insert(old);
+        e.touch(k);
         self.output.cancel_fits(e);
         true
     }

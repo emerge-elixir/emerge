@@ -1,5 +1,6 @@
 //! The ordinary wrapped layout at each pixel pose is the placement oracle.
 use super::*;
+mod labels;
 
 fn cell(width: Bytes, rgb: [u8; 3], run: Option<Bytes>) -> Bytes {
     block(

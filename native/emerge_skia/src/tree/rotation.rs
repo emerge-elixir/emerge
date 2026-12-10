@@ -584,8 +584,16 @@ impl Subtree {
             && matches!(b.height, Length::Px(v) if v <= wire::CHANGE_WIDTH_LIMIT)
             && a.decor.border == [0.; 4]
             && b.padding.iter().all(|&v| v <= wire::ENTER_OFFSET_LIMIT);
+        let wrap_text = shape == Shape::Text
+            && stationary_slot
+            && !a.animation.has_exit()
+            && !a.multiline
+            && !a.wide_label_metrics()
+            && b.spacing.iter().all(|&v| v <= scale::LABEL_METRIC_LIMIT)
+            && no_inset
+            && a.declared_axes == [DeclaredAxis::Content; 2];
         let width_role = role(0);
-        let wrap_peer = matches!(width_role, 2 | 4 | 8) || wrap_image;
+        let wrap_peer = matches!(width_role, 2 | 4 | 8) || wrap_image || wrap_text;
         self.own = Dependencies {
             row_widths: (u8::from(fill_enter) * (Dependencies::REGULAR | Dependencies::SOLO))
                 | (u8::from(!wrap_peer) * Dependencies::INVALID_WRAP_PEER)

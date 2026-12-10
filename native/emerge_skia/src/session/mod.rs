@@ -847,7 +847,7 @@ fn renderer_info(r: ResourceArc<Session>) -> Result<RendererInfo, String> {
             selected: selected.name().into(),
         },
         capabilities: Capabilities {
-            animation_families: (1, 524287), // bit 18: passive intrinsic images on wrap lines
+            animation_families: (1, 1048575), // bit 19: passive single-line Text on wrap lines
             gpu,
             renderer_cache: false,
             screenshot: true,

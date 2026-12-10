@@ -212,9 +212,13 @@ impl Layers {
             self.exits.visual_changed(k);
             out.prepare_material(e, k);
             let depth = e.depth(k);
+            if e.slots[k].change.wrap_operand {
+                self.enqueue(Pass::Measure, k, e);
+            }
             let m = &mut e.slots[k];
             debug_assert!(m.detached.is_none());
             let change = std::mem::take(&mut m.change);
+            m.change.wrap_operand = change.wrap_operand;
             let moved = change
                 .old_parent
                 .is_some_and(|(p, s)| p != m.parent || s.is_some() != m.slot.is_some());

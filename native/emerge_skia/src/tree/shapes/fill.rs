@@ -433,20 +433,18 @@ impl FillShares {
         p: Key,
         inner: f32,
         basis: motion::allocation::Basis,
+        measured: impl Fn(Key) -> f32,
     ) {
         #[cfg(test)]
         Self::count_endpoint_group();
         let gap = scale::pixels(e.attrs[p].sizing.spacing[0], e.layout_scale(p));
-        fn goal_slot(e: &Elements, c: Key) -> Slot<'_> {
+        fn goal_slot<'a>(e: &'a Elements, c: Key, measured: &impl Fn(Key) -> f32) -> Slot<'a> {
             #[cfg(test)]
             WRAP_EDGES.set(WRAP_EDGES.get() + 1);
             let length = e.attrs.authored(c).sizing.width;
             let demand = match length {
-                Length::Px(px) => scale::pixels(px, e.layout_scale(c)),
                 Length::Fill => 0.,
-                Length::Auto | Length::Content => {
-                    image::independent_width(e, c, e.images.source(c).dimensions())
-                }
+                Length::Px(_) | Length::Auto | Length::Content => measured(c),
                 _ => unreachable!("qualified wrap endpoint"),
             };
             Slot::new(e, c, length, demand)
@@ -460,7 +458,7 @@ impl FillShares {
         while start < e.children(p).len() {
             let tail = &e.children(p)[start..];
             let line = linear::Groups(tail)
-                .measured(true, inner, gap, |c| goal_slot(e, c).content)
+                .measured(true, inner, gap, |c| goal_slot(e, c, &measured).content)
                 .unwrap();
             let end = start + line.len();
             // Use the latest finite deadline on this goal line for an early finisher.
@@ -476,7 +474,7 @@ impl FillShares {
                 });
             if let Some(peer) = deadline {
                 // All fill participants have unit weight and zero floor.
-                let goal = Self::group(Some(inner), gap, line, |c| goal_slot(e, c))
+                let goal = Self::group(Some(inner), gap, line, |c| goal_slot(e, c, &measured))
                     .unwrap()
                     .share(1.);
                 for i in start..end {

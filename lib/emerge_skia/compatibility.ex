@@ -44,6 +44,7 @@ defmodule EmergeSkia.Compatibility do
   @content_row_family 4096
   @wrapped_forward_family 131_072
   @wrapped_image_family 262_144
+  @wrapped_text_family 524_288
   @mixed_row_family 8192
   @mixed_pool_family 16384
   @translation_handoff_family 32768
@@ -393,9 +394,7 @@ defmodule EmergeSkia.Compatibility do
             is_nil(t[:animate_exit])
 
         %{type: :text, attrs: t} ->
-          natural_body?(t) and unpadded?(t) and t[:width] in [nil, :content] and
-            is_nil(t[:animate_enter]) and is_nil(t[:animate_exit]) and
-            not String.contains?(t[:content] || "", ["\n", "\r"])
+          natural_text?(t)
 
         _ ->
           false
@@ -403,6 +402,12 @@ defmodule EmergeSkia.Compatibility do
   end
 
   defp content_row?(_, _, _, _), do: false
+
+  defp natural_text?(a),
+    do:
+      a[:width] in [nil, :content] and natural_body?(a) and unpadded?(a) and
+        is_nil(a[:animate_enter]) and is_nil(a[:animate_exit]) and
+        not String.contains?(a[:content] || "", ["\n", "\r"])
 
   defp accordion_body?(%{type: :none, attrs: a}), do: natural_body?(a) and unpadded?(a)
 
@@ -455,6 +460,10 @@ defmodule EmergeSkia.Compatibility do
          natural_geometry?(a) and is_nil(a[:animate]) and zero_insets?(a[:border_width]) and
          bounded_edges?(a[:padding]),
        do: :content
+  end
+
+  defp wrap_role(%{type: :text, attrs: a, nearby: []}, families) do
+    if (families &&& @wrapped_text_family) != 0 and natural_text?(a), do: :content
   end
 
   defp wrap_role(c, _families), do: c.attrs[:width] && upward_role(c, :width)

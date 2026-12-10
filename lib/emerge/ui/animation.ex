@@ -160,8 +160,10 @@ defmodule Emerge.UI.Animation do
   keyframes divide the space on their destination line. Other empty cells may
   have fixed widths or plain fill. A fixed-height image with content width
   contributes its current width, including padding. Requesting a replacement
-  doesn't change its share until a different width is bound. Ordinary layout
-  can move a sibling to another line without restarting either animation.
+  doesn't change its share until a different width is bound. A single-line
+  `text/1` directly in the Row contributes its measured width. Editing the label
+  or its inherited font can move a sibling to another line without restarting
+  either animation. An equal-width edit changes the ink, not the fill targets.
 
   A child takes the space its parent allocates **now**, not the space that
   was available when its animation started. In supported nested `px → content()`

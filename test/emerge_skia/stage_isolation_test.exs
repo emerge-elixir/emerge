@@ -173,7 +173,7 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
 
       def render(%{pose: {:wrap_pool, route}}), do: render(%{pose: {:wrap_pool, nil, route}})
 
-      def render(%{pose: {:wrap_pool, file, route}}) do
+      def render(%{pose: {:wrap_pool, divider, route}}) do
         cell = fn w, color, msg, extra ->
           el(
             [width(w), height(px(10)), Background.color(color), Event.on_click(msg) | extra],
@@ -192,10 +192,11 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
 
         wrapped_row([width(px(64)), spacing(2)], [
           run.(48, 200, :blue),
-          if(file,
-            do: image([height(px(18)), Event.on_click(:photo)], file),
-            else: cell.(px(26), :green, :divider, [])
-          ),
+          case divider do
+            nil -> cell.(px(26), :green, :divider, [])
+            {:label, word} -> text(word)
+            file -> image([height(px(18)), Event.on_click(:photo)], file)
+          end,
           run.(2, 400, :white),
           cell.(px(46), :red, :tail, [])
         ])
@@ -902,6 +903,48 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
         click_point(r, point)
         assert_receive {:routed, {:divider, %{x: 15.0, y: 3.0}}}
         refute_received {:routed, {:discarded, _}}
+      end
+
+      test "a measured but uninstalled label does not change a wrap pick", %{v: v, r: r} do
+        # A fixed point in the final white cell belongs to that cell in both
+        # layouts, but the wider label moves its origin to the right.
+        region = {0, 0, 64, 64}
+
+        terminal = fn title ->
+          EmergeSkia.TreeRenderer.render_to_pixels(
+            View.render(%{pose: {:wrap_pool, {:label, title}, :terminal}}),
+            [otp_app: :emerge, width: 64, height: 64],
+            5000
+          )
+        end
+
+        left = fn bytes ->
+          Enum.find(0..63, fn x ->
+            binary_part(bytes, 4 * (256 + x), 4) == <<255, 255, 255, 255>>
+          end)
+        end
+
+        old = terminal.("WW")
+        new = terminal.("WWW")
+        a = left.(old)
+        b = left.(new)
+        assert b > a + 2
+        point = {b + 2.0, 4.0}
+        send(v, {:pose, {:wrap_pool, {:label, "WW"}, :old}})
+        stage(:installed, 3)
+        await_pixel(r, 3, region, old)
+        gate(r, :opportunity, true)
+        send(v, {:pose, {:wrap_pool, {:label, "WWW"}, :latest}})
+        stage(:ready, 4)
+        click_point(r, point)
+        assert_receive {:routed, {:old, %{x: old_x, y: 4.0}}}
+        assert_in_delta old_x, b + 2 - a, 1
+        gate(r, :opportunity, false)
+        stage(:installed, 4)
+        await_pixel(r, 4, region, new)
+        click_point(r, point)
+        assert_receive {:routed, {:latest, %{x: new_x, y: 4.0}}}
+        assert_in_delta new_x, 2, 1
       end
 
       test "an unseen image aspect cannot move the installed wrap-line pick", %{v: v, r: r} do

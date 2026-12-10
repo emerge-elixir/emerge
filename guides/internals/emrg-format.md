@@ -305,6 +305,8 @@ Family bit 17 admits finite two-row tag-65 literal-pixel to plain-fill width cur
 
 Family bit 18 extends bit 17 to passive fixed-pixel-height, content-width Image peers. Their current bound sources supply independent width charges, including ordinary placeholder and padding. No Image policy, allocation receipt or wire operand is added. A library with bit 17 alone still admits the empty-cell pool, not the image pool.
 
+Family bit 19 admits a direct passive, unpadded single-line Text with natural axes in the bit-17 pool. Use ordinary measured widths, not character counts or raster bounds. A font or display change can reoffer the line without a text edit. No new tag, clock, reservation on the label, or implied support for a container around it. Bit 18 alone still admits the Image case, not the Text case.
+
 Extension bits 50–51 keep their opacity-only meanings. A missing field or unknown family version
 grants nothing beyond the historical extension mask. EMRG v10/v11 are unchanged.
 

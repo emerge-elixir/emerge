@@ -12,9 +12,7 @@ mod linear;
 pub(super) use linear::{ColumnGroups, column_demand, column_height, column_width, pack_edge};
 mod payload;
 pub(super) use fill::FillShares;
-pub(super) use image::{
-    independent_width as image_content_width, width_at_height as image_width_at_height,
-};
+pub(super) use image::width_at_height as image_width_at_height;
 use payload::{Children, NoData, OnlyChild, Payload, Utf8};
 
 trait ShapeMeta {
