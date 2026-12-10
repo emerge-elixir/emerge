@@ -1037,6 +1037,29 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     end
   end
 
+  test "a wrapped fill clock cannot borrow the intrinsic width of a text sibling" do
+    run = Animation.animate([[width(px(10))], [width(fill())]], 600, :linear)
+    width_owner = el([width(fill()), height(px(10)), run, Event.on_click(:moving)], none())
+
+    tree =
+      wrapped_row([width(px(90))], [
+        width_owner,
+        el([width(content()), Event.on_click(:label)], text("label"))
+      ])
+
+    assert_raise RuntimeError, ~r/fill-width change requires/, fn ->
+      EmergeSkia.upload_tree(start(config(:reject)), tree)
+    end
+
+    {_, projected} = EmergeSkia.upload_tree(start(config(:warn_and_skip)), tree)
+    assert [moving, label] = projected.children
+    refute Map.has_key?(moving.attrs, :animate)
+    assert %{width: :fill, on_click: {_, :moving}} = moving.attrs
+    assert %{width: :content, on_click: {_, :label}} = label.attrs
+    assert [child] = label.children
+    assert child.attrs.content == "label"
+  end
+
   test "a passive pixel slot preserves finite and looping siblings in either order" do
     children =
       for repeat <- [:once, :loop],

@@ -171,6 +171,28 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
         ])
       end
 
+      def render(%{pose: {:wrap_pool, route}}) do
+        cell = fn w, color, msg, extra ->
+          el(
+            [width(w), height(px(10)), Background.color(color), Event.on_click(msg) | extra],
+            none()
+          )
+        end
+
+        run = fn w, ms, color ->
+          cell.(fill(), color, route, [
+            Animation.animate([[width(px(w))], [width(fill())]], ms, :linear)
+          ])
+        end
+
+        wrapped_row([width(px(64)), spacing(2)], [
+          run.(48, 200, :blue),
+          cell.(px(26), :green, :divider, []),
+          run.(2, 400, :white),
+          cell.(px(46), :red, :tail, [])
+        ])
+      end
+
       def render(%{pose: {:title_row, word, route}}) do
         row([width(fill()), Font.size(8)], [
           row(
@@ -847,6 +869,31 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
           assert_in_delta lx, ex, 0.5
           assert_in_delta ly, ey, 0.5
         end
+      end
+
+      test "an unseen wrap line cannot move a pick or advance either fill clock", %{v: v, r: r} do
+        point = {34.0, 3.0}
+        region = {34, 3, 1, 1}
+        gate(r, :opportunity, true)
+        send(v, {:pose, {:wrap_pool, :discarded}})
+        stage(:ready, 3)
+        send(v, {:pose, {:wrap_pool, :latest}})
+        stage(:ready, 4)
+        Process.sleep(450)
+        click_point(r, point)
+        assert_receive {:routed, {:a, %{x: 34.0, y: 3.0}}}
+        gate(r, :commands, true)
+        gate(r, :opportunity, false)
+        stage(:installed, 4)
+        assert {:ok, <<0, 0, 255, 255>>} = EmergeSkia.render_to_pixels(r, region: region)
+        click_point(r, point)
+        assert_receive {:routed, {:latest, %{x: 34.0, y: 3.0}}}
+        gate(r, :commands, false)
+        # Terminal first line is [17, 26, 17] with two 2px gaps.
+        await_pixel(r, 4, {63, 3, 1, 1}, <<255, 255, 255, 255>>)
+        click_point(r, point)
+        assert_receive {:routed, {:divider, %{x: 15.0, y: 3.0}}}
+        refute_received {:routed, {:discarded, _}}
       end
 
       for kind <- [:flowing_column, :image_column, :title_row] do

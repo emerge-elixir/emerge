@@ -847,7 +847,7 @@ fn renderer_info(r: ResourceArc<Session>) -> Result<RendererInfo, String> {
             selected: selected.name().into(),
         },
         capabilities: Capabilities {
-            animation_families: (1, 131071), // bits 13..16: intrinsic rows, mixed pools, translation handoffs, style alpha
+            animation_families: (1, 262143), // bit 17: finite fills on independent wrap lines
             gpu,
             renderer_cache: false,
             screenshot: true,

@@ -383,7 +383,16 @@ impl Subtree {
         {
             return Err("regular fill width requires passive allocation peers".into());
         }
+        // At the fill endpoint these empty cells have zero intrinsic line width;
+        // every other charge is a known pixel width. No sampled box supplies a key.
+        let wrapped_forward = shape == Shape::WrappedRow
+            && stationary
+            && !a.space_evenly
+            && matches!(b.width,Length::Px(v) if v <= wire::CHANGE_WIDTH_LIMIT)
+            && matches!(kids.roles(0), 8 | 10 | 12 | 14)
+            && self.mounts == 0;
         if !upward
+            && !wrapped_forward
             && (kids.changes_fill() || width_pool)
             && (shape != Shape::Row
                 || kids.row_widths & Dependencies::DYNAMIC_PEER != 0

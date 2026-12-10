@@ -35,6 +35,7 @@ pub(super) struct Change {
     unpublished: bool,
     pub reattached: bool,
     pub membership: bool,
+    pub wrap_operand: bool,
     pub old_parent: Option<(Option<Key>, Option<Slot>)>,
     pub image: Option<crate::raster_assets::Source>,
     pub style_before: u8,

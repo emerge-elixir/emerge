@@ -301,6 +301,8 @@ Family bits 13–16 are independent additions:
 - 15 allows tag 66 to supply captured paint X/Y to tag 84, including translation without a size entrance. A discarded release cannot start either the changed fields or optional disjoint regular paint.
 - 16 allows bounded alpha in interaction variants alongside eligible disjoint scalar clocks. Check ownership across all variants, not just the installed selection.
 
+Family bit 17 admits finite two-row tag-65 literal-pixel to plain-fill width curves in a stationary fixed-width WrappedRow. Independent empty El peers supply pixel charges or zero fill minima. Partition the *goal* with the ordinary wrap rule and divide only within each goal line. Actual breaks and passive shares still come from ordinary Flow at each sampled width. Returning to symbolic fill at joint completion avoids spurious breaks from summing rounded pixel shares. No tag or clock is added. A library without bit 17 omits just the unsupported curves under skip.
+
 Extension bits 50–51 keep their opacity-only meanings. A missing field or unknown family version
 grants nothing beyond the historical extension mask. EMRG v10/v11 are unchanged.
 

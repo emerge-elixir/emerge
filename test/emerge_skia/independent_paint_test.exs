@@ -121,9 +121,17 @@ defmodule EmergeSkia.IndependentPaintTest do
       send(pid, {:scene, fn -> scene.(48) end})
       Headless.pixels_matching(&(at.(&1, 18) and not at.(&1, 24)))
       Headless.pixels_matching(&(at.(&1, 36) and not at.(&1, 48)))
-      Headless.pixels_matching(&(at.(&1, 48) and not at.(&1, 47)))
-      for edge <- [:press, :release], do: Headless.button(r, edge, 2, 50)
-      assert_receive {:application, {:slide, %{x: 2.0, y: 2.0}}}
+      # A fractional translation can cover the same red pixel before the
+      # terminal hit geometry is installed. Check the pick, not just its raster.
+      Headless.pixels_matching(fn pixels ->
+        if at.(pixels, 48) and not at.(pixels, 47) do
+          for edge <- [:press, :release], do: Headless.button(r, edge, 2, 50)
+          assert_receive {:application, {:slide, %{x: 2.0, y: local}}}
+          local == 2.0
+        else
+          false
+        end
+      end)
     end
 
     test "#{policy} hands off both pixel dimensions and regular paint" do

@@ -42,6 +42,7 @@ defmodule EmergeSkia.Compatibility do
   @content_column_family 1024
   @image_column_family 2048
   @content_row_family 4096
+  @wrapped_forward_family 131_072
   @mixed_row_family 8192
   @mixed_pool_family 16384
   @translation_handoff_family 32768
@@ -446,6 +447,25 @@ defmodule EmergeSkia.Compatibility do
   end
 
   defp projected_site(site, _), do: site
+
+  defp allocation_site(
+         %{type: :wrapped_row, attrs: a, children: kids, nearby: []} = e,
+         _ext,
+         families,
+         _site
+       )
+       when (families &&& @wrapped_forward_family) != 0 do
+    if match?({:px, v} when v <= @max_change_width, a[:width]) and offer_host?(e) and
+         natural_geometry?(a) and a[:space_evenly] != true and
+         Enum.reduce_while(kids, false, fn c, active ->
+           case c.attrs[:width] && upward_role(c, :width) do
+             :finite -> {:cont, true}
+             role when role in [:fill, :pixel] -> {:cont, active}
+             _ -> {:halt, false}
+           end
+         end),
+       do: :keyframe_row
+  end
 
   defp allocation_site(
          %{type: kind, attrs: a, children: kids} = e,

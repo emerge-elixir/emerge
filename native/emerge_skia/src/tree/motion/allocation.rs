@@ -312,6 +312,13 @@ impl Motion {
             .and_then(Track::pool_key)
             .is_some_and(|(s, _)| s.once_pair())
     }
+    pub(in crate::tree) fn remaining(&self, k: Key) -> f64 {
+        let t = &self.tracks[&k];
+        t.property
+            .spec()
+            .unwrap()
+            .remaining_seconds(t.current.value().unwrap())
+    }
     pub(in crate::tree) fn needs_source(&self, k: Key) -> bool {
         self.tracks[&k].allocation.is_none()
     }

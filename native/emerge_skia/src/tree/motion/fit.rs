@@ -206,27 +206,85 @@ impl Elements {
             }
         }
     }
+    // Only on a publication: inspect its existing journal, not every child of
+    // every wrapping pool. Membership, gaps and authored charges can change a
+    // goal line; a paint edit or a child's sampled width cannot.
+    fn invalidate_wrap_operands(&mut self) {
+        let Some(v) = &self.attrs.version else { return };
+        for &k in &self.touched {
+            let m = &self.slots[k];
+            if m.shape == Shape::WrappedRow && m.stats.children.regular_width() {
+                let changed = m.change.cold
+                    || m.change.before.as_ref().is_some_and(|old| {
+                        let r = v.get(k).unwrap();
+                        !Arc::ptr_eq(&old.children, &r.children)
+                            || old.block.attrs.sizing.spacing[0] != r.block.attrs.sizing.spacing[0]
+                    });
+                self.slots[k].change.wrap_operand |= changed;
+            } else if let Some(p) = self.layout_parent(k)
+                && self.slots[p].shape == Shape::WrappedRow
+                && self.slots[p].stats.children.regular_width()
+            {
+                let changed = m.change.before.as_ref().is_some_and(|old| {
+                    let a = self.attrs.authored(k);
+                    old.block.attrs.sizing.width != a.sizing.width
+                        || old.block.attrs.motion_effect.keyframe_axis()
+                            != a.motion_effect.keyframe_axis()
+                });
+                self.slots[p].change.wrap_operand |= changed;
+            }
+        }
+    }
     fn fit_pool(&mut self, p: Key, i: usize, inner: f32, members: &[Member]) {
         let basis = (
             self.topology,
             inner.to_bits(),
             self.layout_scale(p).to_bits(),
         );
-        // A wrap on *any* owner invalidates the interval. Use its
-        // stamp but freeze the whole group's current charges first.
-        let owner = members
-            .iter()
-            .map(|&(_, c)| c)
-            .find(|&c| self.attrs.motion.allocation(c) != Some(basis))
-            .unwrap_or(members[0].1);
-        shapes::FillShares::prepare_regular(self, p, inner, i, owner, |e, c| {
-            e.attrs
-                .motion
-                .tracks
-                .get(&c)
-                .and_then(|t| t.intrinsic_operand.get())
-                .unwrap_or_else(|| e.attrs[c].sizing.axis(i).resolve(0., || e.layout_scale(c)))
-        });
+        if self.slots[p].shape == Shape::WrappedRow {
+            if std::mem::take(&mut self.slots[p].change.wrap_operand)
+                || members.iter().any(|&(_, c)| {
+                    self.attrs
+                        .motion
+                        .allocation(c)
+                        .is_none_or(|b| (b.1, b.2) != (basis.1, basis.2))
+                })
+            {
+                shapes::FillShares::wrapped_forward(self, p, inner, basis);
+            }
+            // Return the actual terminal operands together. Even equal pixel
+            // shares summed in f32 can wrap where ordinary fill minima would not.
+            let motion = &self.attrs.motion;
+            if members.iter().all(|&(_, c)| {
+                let t = &motion.tracks[&c];
+                t.terminal && !t.holding_at(motion.sampled_at)
+            }) {
+                for &(_, c) in members {
+                    let t = self.attrs.motion.tracks.get_mut(&c).unwrap();
+                    let old = std::mem::replace(&mut t.pose.sizing.width, Length::Fill);
+                    if old != Length::Fill {
+                        self.prior_length(c, i, old);
+                    }
+                }
+                return;
+            }
+        } else {
+            // A cycle boundary on any owner invalidates the interval. Freeze
+            // the whole group's current charges before changing any of them.
+            let owner = members
+                .iter()
+                .map(|&(_, c)| c)
+                .find(|&c| self.attrs.motion.allocation(c) != Some(basis))
+                .unwrap_or(members[0].1);
+            shapes::FillShares::prepare_regular(self, p, inner, i, owner, |e, c| {
+                e.attrs
+                    .motion
+                    .tracks
+                    .get(&c)
+                    .and_then(|t| t.intrinsic_operand.get())
+                    .unwrap_or_else(|| e.attrs[c].sizing.axis(i).resolve(0., || e.layout_scale(c)))
+            });
+        }
         for &(_, c) in members {
             let n = self
                 .attrs
@@ -253,6 +311,12 @@ impl Elements {
         if rebuild {
             self.retire_distributed_fields();
             self.index_length_curves(&mut jobs);
+            let has_wrap_pool = jobs.iter().any(|(request, _)| {
+                matches!(request, Request::Pool(p, 0) if self.slots[*p].shape == Shape::WrappedRow)
+            });
+            if has_wrap_pool {
+                self.invalidate_wrap_operands();
+            }
         }
         for members in jobs.chunk_by(|a, b| a.0 == b.0) {
             match members[0].0 {

@@ -7,7 +7,10 @@ mod restarts;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-thread_local! {static ENDPOINT_GROUPS:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};}
+thread_local! {
+    static ENDPOINT_GROUPS: std::cell::Cell<usize> = const {std::cell::Cell::new(0)};
+    static WRAP_EDGES: std::cell::Cell<usize> = const {std::cell::Cell::new(0)};
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct Slot<'a> {
@@ -417,6 +420,73 @@ impl FillShares {
             };
             let end = goal.offer(Slot::new(e, c, to, 0.)).unwrap();
             e.attrs.motion.set_joint_allocation(c, basis, [start, end]);
+        }
+    }
+    #[cfg(test)]
+    pub(in crate::tree) fn take_wrap_edges() -> usize {
+        WRAP_EDGES.replace(0)
+    }
+    /// Fit the goal, not the current line. Ordinary Flow still breaks and splits
+    /// each sampled line. Reuse its greedy grouping and allocation arithmetic.
+    pub(in crate::tree) fn wrapped_forward(
+        e: &mut Elements,
+        p: Key,
+        inner: f32,
+        basis: motion::allocation::Basis,
+    ) {
+        #[cfg(test)]
+        Self::count_endpoint_group();
+        let gap = scale::pixels(e.attrs[p].sizing.spacing[0], e.layout_scale(p));
+        fn goal_slot(e: &Elements, c: Key) -> Slot<'_> {
+            #[cfg(test)]
+            WRAP_EDGES.set(WRAP_EDGES.get() + 1);
+            let length = e.attrs.authored(c).sizing.width;
+            let demand = match length {
+                Length::Px(px) => scale::pixels(px, e.layout_scale(c)),
+                Length::Fill => 0.,
+                _ => unreachable!("qualified wrap endpoint"),
+            };
+            Slot::new(e, c, length, demand)
+        }
+        let owner = |e: &Elements, c| {
+            #[cfg(test)]
+            WRAP_EDGES.set(WRAP_EDGES.get() + 1);
+            e.attrs.authored(c).motion_effect.keyframe_axis() == Some(0)
+        };
+        let mut start = 0;
+        while start < e.children(p).len() {
+            let tail = &e.children(p)[start..];
+            let line = linear::Groups(tail)
+                .measured(true, inner, gap, |c| goal_slot(e, c).content)
+                .unwrap();
+            let end = start + line.len();
+            // Use the latest finite deadline on this goal line for an early finisher.
+            let deadline = line
+                .iter()
+                .copied()
+                .filter(|&c| owner(e, c))
+                .max_by(|a, b| {
+                    e.attrs
+                        .motion
+                        .remaining(*a)
+                        .total_cmp(&e.attrs.motion.remaining(*b))
+                });
+            if let Some(peer) = deadline {
+                // All fill participants have unit weight and zero floor.
+                let goal = Self::group(Some(inner), gap, line, |c| goal_slot(e, c))
+                    .unwrap()
+                    .share(1.);
+                for i in start..end {
+                    let c = e.children(p)[i];
+                    if owner(e, c) {
+                        let from = e.attrs.motion.first_pixel(c, e.layout_scale(c));
+                        e.attrs
+                            .motion
+                            .continue_segment(c, peer, basis, from, goal, true);
+                    }
+                }
+            }
+            start = end;
         }
     }
     pub(in crate::tree) fn prepare_change(e: &mut Elements, k: Key, inner: f32, axis: usize) {

@@ -16,7 +16,7 @@ impl<const M: usize, const W: bool, const T: u8> ShapeMeta for Linear<M, W, T> {
 /// Borrow contiguous groups from the only child order. In a measurement pass
 /// the first item always fits, even when oversized. In a packing pass use
 /// the saved breaks: do not infer them again from allocated child sizes.
-struct Groups<'a>(&'a [Key]);
+pub(super) struct Groups<'a>(pub(super) &'a [Key]);
 impl<'a> Groups<'a> {
     fn take(&mut self, count: impl FnOnce(Key, &[Key]) -> usize) -> Option<&'a [Key]> {
         let (&first, rest) = self.0.split_first()?;
@@ -24,7 +24,7 @@ impl<'a> Groups<'a> {
         self.0 = tail;
         Some(line)
     }
-    fn measured(
+    pub(super) fn measured(
         &mut self,
         wrap: bool,
         inner: f32,

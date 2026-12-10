@@ -253,7 +253,14 @@ impl Batch {
             MotionEffect::ShareWidth | MotionEffect::RowKeyframes(_) => {
                 if !self
                     .site_parent(e, id)
-                    .is_some_and(|p| self.declaration(e, p).0 == Shape::Row)
+                    .is_some_and(|p| match self.declaration(e, p).0 {
+                        Shape::Row => true,
+                        Shape::WrappedRow => {
+                            owner.motion_effect.keyframe_axis() == Some(0)
+                                && owner.shape_at[2] == PIXEL_TO_FILL
+                        }
+                        _ => false,
+                    })
                 {
                     return Err("fill-width change requires an ordinary Row allocation".into());
                 }
