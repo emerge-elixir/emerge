@@ -444,6 +444,9 @@ impl FillShares {
             let demand = match length {
                 Length::Px(px) => scale::pixels(px, e.layout_scale(c)),
                 Length::Fill => 0.,
+                Length::Auto | Length::Content => {
+                    image::independent_width(e, c, e.images.source(c).dimensions())
+                }
                 _ => unreachable!("qualified wrap endpoint"),
             };
             Slot::new(e, c, length, demand)

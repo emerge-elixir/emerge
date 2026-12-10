@@ -1060,6 +1060,40 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     assert child.attrs.content == "label"
   end
 
+  test "a patch cannot turn an independent wrap image into an offered-height charge" do
+    run = Animation.animate([[width(px(10))], [width(fill())]], 600, :linear)
+
+    make = fn h ->
+      wrapped_row([width(px(60))], [
+        el([width(fill()), height(px(10)), run, Event.on_click(:moving)], none()),
+        image([width(content()), height(h), Event.on_click(:photo)], "test_assets/alpha_grid.png")
+      ])
+    end
+
+    for policy <- [:reject, :warn_and_skip] do
+      r = start(config(policy))
+      {s, _} = EmergeSkia.upload_tree(r, make.(px(12)))
+
+      s =
+        if policy == :reject do
+          assert_raise RuntimeError, ~r/fill-width change requires/, fn ->
+            EmergeSkia.patch_tree(r, s, make.(fill()))
+          end
+
+          s
+        else
+          {s, %{children: [moving, photo]}} = EmergeSkia.patch_tree(r, s, make.(fill()))
+          refute Map.has_key?(moving.attrs, :animate)
+          assert %{width: :fill, on_click: {_, :moving}} = moving.attrs
+          assert %{width: :content, height: :fill, on_click: {_, :photo}} = photo.attrs
+          s
+        end
+
+      {_, %{children: [moving, _]}} = EmergeSkia.patch_tree(r, s, make.(px(16)))
+      assert Map.has_key?(moving.attrs, :animate)
+    end
+  end
+
   test "a passive pixel slot preserves finite and looping siblings in either order" do
     children =
       for repeat <- [:once, :loop],

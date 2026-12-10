@@ -303,6 +303,8 @@ Family bits 13–16 are independent additions:
 
 Family bit 17 admits finite two-row tag-65 literal-pixel to plain-fill width curves in a stationary fixed-width WrappedRow. Independent empty El peers supply pixel charges or zero fill minima. Partition the *goal* with the ordinary wrap rule and divide only within each goal line. Actual breaks and passive shares still come from ordinary Flow at each sampled width. Returning to symbolic fill at joint completion avoids spurious breaks from summing rounded pixel shares. No tag or clock is added. A library without bit 17 omits just the unsupported curves under skip.
 
+Family bit 18 extends bit 17 to passive fixed-pixel-height, content-width Image peers. Their current bound sources supply independent width charges, including ordinary placeholder and padding. No Image policy, allocation receipt or wire operand is added. A library with bit 17 alone still admits the empty-cell pool, not the image pool.
+
 Extension bits 50–51 keep their opacity-only meanings. A missing field or unknown family version
 grants nothing beyond the historical extension mask. EMRG v10/v11 are unchanged.
 

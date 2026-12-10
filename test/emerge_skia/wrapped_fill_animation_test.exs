@@ -4,7 +4,7 @@ defmodule EmergeSkia.WrappedFillAnimationTest do
   alias Emerge.TestSupport.Headless
   alias EmergeSkia.TreeRenderer
 
-  defp cells(mode) do
+  defp cells(mode, image_file \\ nil) do
     cell = fn w, ink, id, extra ->
       el(
         [key(id), width(w), height(px(10)), Background.color(ink), Event.on_click(id) | extra],
@@ -29,7 +29,14 @@ defmodule EmergeSkia.WrappedFillAnimationTest do
 
     wrapped_row([width(px(100)), height(px(50)), spacing(2)], [
       forward.(80, 600, :red, :a),
-      cell.(px(40), :green, :b, []),
+      if(image_file,
+        do:
+          image(
+            [key(:b), width(content()), height(px(16)), padding(2), Event.on_click(:b)],
+            image_file
+          ),
+        else: cell.(px(40), :green, :b, [])
+      ),
       forward.(4, 1200, :blue, :c),
       cell.(px(70), :white, :d, []),
       cell.(fill(), :yellow, :tail, [])
@@ -37,6 +44,38 @@ defmodule EmergeSkia.WrappedFillAnimationTest do
   end
 
   for policy <- [:reject, :warn_and_skip] do
+    test "#{policy} divides the destination line after paying the bound image width" do
+      grid = "test_assets/alpha_grid.png"
+      wide = "test_assets/single_axis_wide.png"
+      opts = [width: 100, height: 50, otp_app: :emerge]
+
+      for render <- [&TreeRenderer.render_to_pixels/3, &TreeRenderer.render_to_png/3] do
+        assert render.(cells(:run, grid), opts, 5000) ==
+                 render.(cells(:initial, grid), opts, 5000)
+      end
+
+      goal = TreeRenderer.render_to_pixels(cells(:terminal, wide), opts, 5000)
+
+      {pid, r} =
+        Headless.mount({100, 50}, fn -> cells(:run, grid) end, [],
+          unsupported_features: unquote(policy)
+        )
+
+      # Both runs are active: the first cell still occupies this point,
+      # but it no longer covers the last pixel of its 80px starting width.
+      red = <<255, 0, 0, 255>>
+
+      Headless.pixels_matching(fn p ->
+        binary_part(p, 4 * 55, 4) == red and binary_part(p, 4 * 79, 4) != red
+      end)
+
+      send(pid, {:scene, fn -> cells(:run, wide) end})
+      Headless.pixels_matching(&(&1 == goal))
+      for edge <- [:press, :release], do: Headless.button(r, edge, 40, 4)
+      assert_receive {:application, {:b, %{x: x, y: 4.0}}}
+      assert_in_delta x, 4, 0.5
+    end
+
     test "#{policy} uses ordinary wrap lines for sampled pixel-to-fill widths" do
       opts = [width: 100, height: 50, otp_app: :emerge]
       run = cells(:run)

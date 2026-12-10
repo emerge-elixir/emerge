@@ -43,6 +43,7 @@ defmodule EmergeSkia.Compatibility do
   @image_column_family 2048
   @content_row_family 4096
   @wrapped_forward_family 131_072
+  @wrapped_image_family 262_144
   @mixed_row_family 8192
   @mixed_pool_family 16384
   @translation_handoff_family 32768
@@ -448,6 +449,16 @@ defmodule EmergeSkia.Compatibility do
 
   defp projected_site(site, _), do: site
 
+  defp wrap_role(%{type: :image, attrs: a, nearby: []}, families) do
+    if (families &&& @wrapped_image_family) != 0 and a[:width] in [nil, :content] and
+         match?({:px, h} when h <= @max_change_width, a[:height]) and
+         natural_geometry?(a) and is_nil(a[:animate]) and zero_insets?(a[:border_width]) and
+         bounded_edges?(a[:padding]),
+       do: :content
+  end
+
+  defp wrap_role(c, _families), do: c.attrs[:width] && upward_role(c, :width)
+
   defp allocation_site(
          %{type: :wrapped_row, attrs: a, children: kids, nearby: []} = e,
          _ext,
@@ -458,9 +469,9 @@ defmodule EmergeSkia.Compatibility do
     if match?({:px, v} when v <= @max_change_width, a[:width]) and offer_host?(e) and
          natural_geometry?(a) and a[:space_evenly] != true and
          Enum.reduce_while(kids, false, fn c, active ->
-           case c.attrs[:width] && upward_role(c, :width) do
+           case wrap_role(c, families) do
              :finite -> {:cont, true}
-             role when role in [:fill, :pixel] -> {:cont, active}
+             role when role in [:fill, :pixel, :content] -> {:cont, active}
              _ -> {:halt, false}
            end
          end),

@@ -227,7 +227,10 @@ impl Elements {
             {
                 let changed = m.change.before.as_ref().is_some_and(|old| {
                     let a = self.attrs.authored(k);
-                    old.block.attrs.sizing.width != a.sizing.width
+                    (m.shape == Shape::Image
+                        && (old.block.attrs.sizing.height != a.sizing.height
+                            || old.block.attrs.sizing.padding != a.sizing.padding))
+                        || old.block.attrs.sizing.width != a.sizing.width
                         || old.block.attrs.motion_effect.keyframe_axis()
                             != a.motion_effect.keyframe_axis()
                 });

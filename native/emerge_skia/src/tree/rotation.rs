@@ -112,6 +112,7 @@ impl Dependencies {
     const FILL: u8 = 1;
     const CHANGE_FILL: u8 = 2;
     const DYNAMIC_PEER: u8 = 4;
+    const INVALID_WRAP_PEER: u8 = 8; // direct child has no independent wrap endpoint
     pub fn changes_fill(self) -> bool {
         self.row_widths & Self::CHANGE_FILL != 0
     }
@@ -383,13 +384,13 @@ impl Subtree {
         {
             return Err("regular fill width requires passive allocation peers".into());
         }
-        // At the fill endpoint these empty cells have zero intrinsic line width;
-        // every other charge is a known pixel width. No sampled box supplies a key.
+        // Fill cells have zero intrinsic minima. Passive content charges must
+        // be independent of the line's offer.
         let wrapped_forward = shape == Shape::WrappedRow
             && stationary
             && !a.space_evenly
             && matches!(b.width,Length::Px(v) if v <= wire::CHANGE_WIDTH_LIMIT)
-            && matches!(kids.roles(0), 8 | 10 | 12 | 14)
+            && kids.row_widths & Dependencies::INVALID_WRAP_PEER == 0
             && self.mounts == 0;
         if !upward
             && !wrapped_forward
@@ -534,13 +535,8 @@ impl Subtree {
             shape == Shape::Empty && self.count == 1 && plain_geometry && !a.animation.sampled();
         let simple_cell =
             shape == Shape::El && plain_geometry && kids.pool & Dependencies::NONEMPTY == 0;
-        let plain = plain_geometry
-            && shape == Shape::El
-            && !a.animation.sampled()
-            && !self.mounted_enter
-            && a.exit_axes() == 0
-            && !a.states.any()
-            && self.mounts == 0;
+        let stationary_slot = stationary && !self.mounted_enter && self.mounts == 0;
+        let plain = stationary_slot && shape == Shape::El && a.exit_axes() == 0;
         let fixed_box = [b.width, b.height]
             .iter()
             .all(|l| matches!(l,Length::Px(v) if *v<=wire::ENTER_OFFSET_LIMIT));
@@ -581,8 +577,18 @@ impl Subtree {
             }
             _ => 15,
         };
+        let wrap_image = stationary_slot
+            && shape == Shape::Image
+            && !a.animation.has_exit()
+            && a.declared_axes == [DeclaredAxis::Content, DeclaredAxis::Pixel]
+            && matches!(b.height, Length::Px(v) if v <= wire::CHANGE_WIDTH_LIMIT)
+            && a.decor.border == [0.; 4]
+            && b.padding.iter().all(|&v| v <= wire::ENTER_OFFSET_LIMIT);
+        let width_role = role(0);
+        let wrap_peer = matches!(width_role, 2 | 4 | 8) || wrap_image;
         self.own = Dependencies {
             row_widths: (u8::from(fill_enter) * (Dependencies::REGULAR | Dependencies::SOLO))
+                | (u8::from(!wrap_peer) * Dependencies::INVALID_WRAP_PEER)
                 | solo(0)
                 | (u8::from(a.allocation_effect() == MotionEffect::ShareWidth)
                     * Dependencies::CHANGE_FILL)
@@ -619,7 +625,7 @@ impl Subtree {
                 | (u8::from(packed_share) * Dependencies::PACKED_SHARE)
                 | (u8::from(a.motion_effect.keyframe_axis().is_none()) * Dependencies::PASSIVE),
             width_sensitive_fit,
-            roles: role(0) | (role(1) << 4),
+            roles: width_role | (role(1) << 4),
             edge: u8::from(late_turn && b.width.weight().is_none() && !fit_after_share)
                 | (u8::from(a.shared_paint_axis().is_some()) * Dependencies::OPACITY_SHARE)
                 | literal

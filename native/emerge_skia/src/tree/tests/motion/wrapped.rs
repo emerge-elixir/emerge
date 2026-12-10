@@ -36,9 +36,12 @@ fn pool(widths: [Bytes; 2], animate: bool, fixed: f64) -> Bytes {
     ])
 }
 fn compare(t: &mut Tree, at: Instant, scale: f32, plain: Bytes) -> paint::Scene {
-    let (w, h) = (scale * 100., scale * 50.);
     let mut reference = Tree::default();
     reference.upload_scaled(&plain, scale).unwrap();
+    compare_tree(t, at, scale, reference)
+}
+fn compare_tree(t: &mut Tree, at: Instant, scale: f32, mut reference: Tree) -> paint::Scene {
+    let (w, h) = (scale * 100., scale * 50.);
     reference.refresh(w, h, scale).unwrap();
     t.sample_motion(at);
     t.refresh(w, h, scale).unwrap();
@@ -297,4 +300,122 @@ fn a_wrap_reoffer_preserves_the_remaining_easing_through_a_display_rebase() {
     ));
     drop(sample(&mut t, 2000, 2., 100., 13., 110.));
     assert!(pin.rasterize().unwrap() == pixels);
+}
+
+#[test]
+fn a_bound_image_charges_its_wrap_line_without_taking_a_fill_clock() {
+    use crate::tree::tests::images::{GRID, WIDE, load, loader, path};
+    const INVERSE: &str = "test_assets/alpha_inverse.png";
+    let image = |file, h, pad: f64| {
+        block(&[
+            path(file),
+            h,
+            [3, 0].into_iter().chain(pad.to_be_bytes()).collect(),
+            vec![40, 1],
+        ])
+    };
+    let doc = |run: bool, a, b, file, h, pad| {
+        let owner = |id, w, start, ms, color| {
+            node(
+                id,
+                4,
+                cell(
+                    w,
+                    color,
+                    run.then(|| {
+                        keyframes(
+                            &[block(&[px(1, start)]), block(&[vec![1, 0]])],
+                            ms,
+                            "linear",
+                            &[0],
+                        )
+                    }),
+                ),
+                &[],
+            )
+        };
+        upload(&[
+            node(
+                1,
+                2,
+                block(&[px(1, 100.), px(2, 50.), number(4, 2.)]),
+                &[2, 3, 4],
+            ),
+            owner(2, a, 80., 1000., [255, 0, 0]),
+            node(3, 9, image(file, px(2, h), pad), &[]),
+            owner(4, b, 4., 2000., [0, 0, 255]),
+        ])
+    };
+    let epoch = Instant::now();
+    let at = |ms| epoch + Duration::from_millis(ms);
+    for scale in [1., 1.5] {
+        let (mut t, mut p) = (Tree::for_session(0), Publisher::new(0));
+        let mut l = loader();
+        p.apply(&doc(true, vec![1, 0], vec![1, 0], GRID, 16., 2.), scale)
+            .unwrap()
+            .install_at(&mut t, epoch);
+        let check = |t: &mut Tree, ms, a, b, file, bound, height, pad| {
+            let mut plain = Tree::default();
+            plain
+                .upload_scaled(&doc(false, px(1, a), px(1, b), file, height, pad), scale)
+                .unwrap();
+            if bound {
+                load(&mut plain, &mut loader());
+            }
+            compare_tree(t, at(ms), scale, plain)
+        };
+        let pin = check(&mut t, 0, 80., 4., GRID, false, 16., 2.);
+        let pixels = pin.rasterize().unwrap();
+        load(&mut t, &mut l);
+        drop(check(&mut t, 0, 80., 4., GRID, true, 16., 2.));
+        t.motion_endpoints().observe(epoch);
+        // 12px of image at 5:3 plus 4px inset charges 24. Both fill goals are 36.
+        drop(check(&mut t, 500, 58., 12., GRID, true, 16., 2.));
+        shapes::FillShares::take_wrap_edges();
+        p.apply(&set(3, 9, image(INVERSE, px(2, 16.), 2.)), scale)
+            .unwrap()
+            .install_at(&mut t, at(500));
+        load(&mut t, &mut l);
+        drop(check(&mut t, 500, 58., 12., INVERSE, true, 16., 2.));
+        assert_eq!(
+            shapes::FillShares::take_wrap_edges(),
+            0,
+            "same extent, new ink"
+        );
+        p.apply(&set(3, 9, image(GRID, px(2, 16.), 2.)), scale)
+            .unwrap()
+            .install_at(&mut t, at(550));
+        let (ticket, req) = t.next_image().unwrap();
+        p.apply(&set(3, 9, image(WIDE, px(2, 16.), 2.)), scale)
+            .unwrap()
+            .install_at(&mut t, at(600));
+        assert!(!l.fulfill(req, |s| t.complete_image(&ticket, s)));
+        drop(check(&mut t, 1000, 36., 20., INVERSE, true, 16., 2.));
+        assert_eq!(
+            shapes::FillShares::take_wrap_edges(),
+            0,
+            "requests do not change the charge"
+        );
+        t.motion_endpoints().observe(at(1000));
+        load(&mut t, &mut l);
+        // 2:1 replacement charges 28; the early finisher holds only until B's deadline.
+        drop(check(&mut t, 1000, 36., 20., WIDE, true, 16., 2.));
+        assert!(shapes::FillShares::take_wrap_edges() > 0);
+        drop(check(&mut t, 1500, 35., 27., WIDE, true, 16., 2.));
+        assert_eq!(shapes::FillShares::take_wrap_edges(), 0);
+        // New independent height: 20px of image plus 4px inset charges 44.
+        p.apply(&set(3, 9, image(WIDE, px(2, 24.), 2.)), scale)
+            .unwrap()
+            .install_at(&mut t, at(1500));
+        drop(check(&mut t, 1500, 35., 27., WIDE, true, 24., 2.));
+        drop(check(&mut t, 1750, 30.5, 26.5, WIDE, true, 24., 2.));
+        assert!(
+            p.apply(&set(3, 9, image(WIDE, vec![2, 0], 2.)), scale)
+                .is_err()
+        );
+        drop(check(&mut t, 2000, 26., 26., WIDE, true, 24., 2.));
+        t.motion_endpoints().observe(at(2000));
+        assert!(!t.motion_active());
+        assert!(pin.rasterize().unwrap() == pixels);
+    }
 }

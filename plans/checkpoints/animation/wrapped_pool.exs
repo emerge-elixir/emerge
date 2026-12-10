@@ -3,7 +3,7 @@ defmodule WrappedPoolProbe do
   use Emerge.UI
   import Bitwise
 
-  defp tree(n) do
+  defp tree(kind, n) do
     run = fn x ->
       el(
         [
@@ -18,15 +18,25 @@ defmodule WrappedPoolProbe do
 
     wrapped_row([width(px(100)), spacing(2)], [
       run.(80),
-      el([width(px(n)), height(px(10)), Event.on_click(:divider)], none()),
+      case kind do
+        :pixel ->
+          el([width(px(n)), height(px(10)), Event.on_click(:divider)], none())
+
+        :image ->
+          image(
+            [width(content()), height(px(n)), Event.on_click(:divider)],
+            "test_assets/alpha_grid.png"
+          )
+      end,
       run.(4)
     ])
   end
 
-  def check!(version) when version in ["wrap", "prior"] do
-    supports = version == "wrap"
+  def check!(version) when version in ["image", "wrap", "prior"] do
+    for policy <- [:reject, :warn_and_skip], kind <- [:pixel, :image] do
+      supports = version == "image" or (version == "wrap" and kind == :pixel)
+      bit = if kind == :image, do: 262_144, else: 131_072
 
-    for policy <- [:reject, :warn_and_skip] do
       {:ok, r} =
         EmergeSkia.start(%Emerge.Config{
           output: %Emerge.Config.Headless{target: self(), size: {100, 40}},
@@ -36,12 +46,12 @@ defmodule WrappedPoolProbe do
 
       try do
         {:ok, %{capabilities: caps}} = EmergeSkia.Native.renderer_info(r)
-        ^supports = match?({1, flags} when (flags &&& 131_072) != 0, caps[:animation_families])
+        ^supports = match?({1, flags} when (flags &&& bit) != 0, caps[:animation_families])
 
         if policy == :reject and not supports do
           failed =
             try do
-              EmergeSkia.upload_tree(r, tree(40))
+              EmergeSkia.upload_tree(r, tree(kind, 40))
               false
             rescue
               e in RuntimeError ->
@@ -56,13 +66,30 @@ defmodule WrappedPoolProbe do
               %{width: :fill, on_click: {_, :moving}} = owner.attrs
             end
 
-            %{width: {:px, ^n}, on_click: {_, :divider}} = b.attrs
+            %{on_click: {_, :divider}} = b.attrs
+
+            case kind do
+              :pixel -> %{width: {:px, ^n}} = b.attrs
+              :image -> %{width: :content, height: {:px, ^n}} = b.attrs
+            end
           end
 
-          {s, full} = EmergeSkia.upload_tree(r, tree(40))
+          {s, full} = EmergeSkia.upload_tree(r, tree(kind, 40))
           check.(full, 40)
-          {_, patch} = EmergeSkia.patch_tree(r, s, tree(32))
+          {s, patch} = EmergeSkia.patch_tree(r, s, tree(kind, 32))
           check.(patch, 32)
+
+          # Project a change of participant kind too, not just its dimension.
+          if kind == :pixel and policy == :warn_and_skip do
+            {s, %{children: [a, photo, c]}} = EmergeSkia.patch_tree(r, s, tree(:image, 24))
+
+            true =
+              photo.type == :image &&
+                Enum.all?([a, c], &(Map.has_key?(&1.attrs, :animate) == (version == "image")))
+
+            {_, again} = EmergeSkia.patch_tree(r, s, tree(:pixel, 26))
+            check.(again, 26)
+          end
         end
       after
         EmergeSkia.stop(r)

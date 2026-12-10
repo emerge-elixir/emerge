@@ -29,8 +29,10 @@ fn projected(extent: f32, to: f32, from: f32) -> f32 {
 // The same unallotted demands are available in Context (for independent
 // Column slots) and in Measure. Unknown art supplies extents, never a ratio.
 fn natural(e: &Elements, k: Key) -> Demand {
+    natural_at(e, k, e.images.source(k).dimensions())
+}
+fn natural_at(e: &Elements, k: Key, size: Option<(f32, f32)>) -> Demand {
     let a = &e.attrs[k];
-    let size = e.images.source(k).dimensions();
     let (mut w, mut h) = size.unwrap_or((64., 64.));
     if size.is_some() {
         let b = a.sizing;
@@ -47,6 +49,12 @@ fn natural(e: &Elements, k: Key) -> Demand {
         }
     }
     Demand { w, h, min_w: w }
+}
+pub(in crate::tree) fn independent_width(e: &Elements, k: Key, size: Option<(f32, f32)>) -> f32 {
+    let b = e.attrs[k].sizing;
+    let s = e.layout_scale(k);
+    let inset = scale::pixels(b.padding[1], s) + scale::pixels(b.padding[3], s);
+    b.width.resolve(natural_at(e, k, size).w + inset, || s)
 }
 fn unallotted_height(e: &Elements, k: Key, inner: f32) -> f32 {
     let b = e.attrs[k].sizing;

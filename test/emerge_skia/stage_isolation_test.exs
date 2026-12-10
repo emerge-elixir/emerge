@@ -171,7 +171,9 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
         ])
       end
 
-      def render(%{pose: {:wrap_pool, route}}) do
+      def render(%{pose: {:wrap_pool, route}}), do: render(%{pose: {:wrap_pool, nil, route}})
+
+      def render(%{pose: {:wrap_pool, file, route}}) do
         cell = fn w, color, msg, extra ->
           el(
             [width(w), height(px(10)), Background.color(color), Event.on_click(msg) | extra],
@@ -180,14 +182,20 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
         end
 
         run = fn w, ms, color ->
-          cell.(fill(), color, route, [
-            Animation.animate([[width(px(w))], [width(fill())]], ms, :linear)
-          ])
+          attrs =
+            if route == :terminal,
+              do: [],
+              else: [Animation.animate([[width(px(w))], [width(fill())]], ms, :linear)]
+
+          cell.(fill(), color, route, attrs)
         end
 
         wrapped_row([width(px(64)), spacing(2)], [
           run.(48, 200, :blue),
-          cell.(px(26), :green, :divider, []),
+          if(file,
+            do: image([height(px(18)), Event.on_click(:photo)], file),
+            else: cell.(px(26), :green, :divider, [])
+          ),
           run.(2, 400, :white),
           cell.(px(46), :red, :tail, [])
         ])
@@ -894,6 +902,35 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
         click_point(r, point)
         assert_receive {:routed, {:divider, %{x: 15.0, y: 3.0}}}
         refute_received {:routed, {:discarded, _}}
+      end
+
+      test "an unseen image aspect cannot move the installed wrap-line pick", %{v: v, r: r} do
+        old = "test_assets/alpha_grid.png"
+        new = "test_assets/single_axis_wide.png"
+
+        terminal = fn file ->
+          EmergeSkia.TreeRenderer.render_to_pixels(
+            View.render(%{pose: {:wrap_pool, file, :terminal}}),
+            [otp_app: :emerge, width: 64, height: 64],
+            5000
+          )
+        end
+
+        region = {0, 0, 64, 64}
+        point = {49.5, 4.0}
+        send(v, {:pose, {:wrap_pool, old, :old}})
+        stage(:installed, 3)
+        await_pixel(r, 3, region, terminal.(old))
+        gate(r, :opportunity, true)
+        send(v, {:pose, {:wrap_pool, new, :latest}})
+        stage(:ready, 4)
+        click_point(r, point)
+        assert_receive {:routed, {:old, %{x: 0.5, y: 4.0}}}
+        gate(r, :opportunity, false)
+        stage(:installed, 4)
+        await_pixel(r, 4, region, terminal.(new))
+        click_point(r, point)
+        assert_receive {:routed, {:photo, %{x: 35.5, y: 4.0}}}
       end
 
       for kind <- [:flowing_column, :image_column, :title_row] do

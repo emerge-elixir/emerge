@@ -156,10 +156,12 @@ defmodule Emerge.UI.Animation do
   its allocation until their group can release together. Loops are not finite
   waiters. Text, images, scroll clipping and hit regions follow the real layout.
 
-  In a fixed-width wrapped Row of empty cells, once-only `px → fill()` width
-  keyframes divide the space on their destination line. Other cells may have
-  fixed widths or plain fill. As the widths change, ordinary layout can move
-  a sibling to another line without restarting either animation.
+  In a fixed-width wrapped Row, empty cells with once-only `px → fill()` width
+  keyframes divide the space on their destination line. Other empty cells may
+  have fixed widths or plain fill. A fixed-height image with content width
+  contributes its current width, including padding. Requesting a replacement
+  doesn't change its share until a different width is bound. Ordinary layout
+  can move a sibling to another line without restarting either animation.
 
   A child takes the space its parent allocates **now**, not the space that
   was available when its animation started. In supported nested `px → content()`
