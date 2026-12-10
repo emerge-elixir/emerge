@@ -42,6 +42,10 @@ defmodule EmergeSkia.Compatibility do
   @content_column_family 1024
   @image_column_family 2048
   @content_row_family 4096
+  @mixed_row_family 8192
+  @mixed_pool_family 16384
+  @translation_handoff_family 32768
+  @style_alpha_family 65536
   @fixed_box_family 1
   @box_family_mask @sampled_layout_family ||| @fixed_box_family
   @metric_inputs [font_size: 4, font_letter_spacing: 1, font_word_spacing: 2]
@@ -372,13 +376,20 @@ defmodule EmergeSkia.Compatibility do
 
   defp column_member?(child, _families), do: accordion_body?(child)
 
-  defp content_row?(%{type: :row, attrs: a, children: kids}, :row, %{width: _} = fields, families)
-       when map_size(fields) == 1 do
-    (families &&& @content_row_family) != 0 and a[:width] == :content and
+  defp content_row?(%{type: :row, attrs: a, children: kids}, site, %{width: _} = fields, families)
+       when site in [:row, :wrapped_row] and map_size(fields) == 1 do
+    (families &&& @content_row_family) != 0 and
+      (site == :row or (families &&& @mixed_row_family) != 0) and a[:width] == :content and
       match?({:px, h} when h <= @max_change_width, a[:height]) and
       natural_body?(Map.drop(a, [:height, :animate_change])) and is_nil(a[:animate_enter]) and
       is_nil(a[:animate_exit]) and
       Enum.all?(kids, fn
+        %{type: :image, attrs: t} ->
+          (families &&& @mixed_row_family) != 0 and t[:width] in [nil, :content] and
+            match?({:px, h} when h <= @max_change_width, t[:height]) and
+            natural_body?(Map.delete(t, :height)) and is_nil(t[:animate_enter]) and
+            is_nil(t[:animate_exit])
+
         %{type: :text, attrs: t} ->
           natural_body?(t) and unpadded?(t) and t[:width] in [nil, :content] and
             is_nil(t[:animate_enter]) and is_nil(t[:animate_exit]) and
@@ -519,7 +530,7 @@ defmodule EmergeSkia.Compatibility do
                      (special != :feedback or
                         ((ext &&& 1 <<< 48) != 0 and Enum.all?(kids, &allocation_leaf?/1)))) or
                     (special == :return and two_returns?(kids, axis)) or
-                    (special == :feedback and many_finite?(e, axis, ext))
+                    (special == :feedback and many_finite?(e, axis, ext, families))
 
                 cond do
                   (fixed? or (special == :feedback and offered? and (ext &&& 1 <<< 55) != 0)) and
@@ -637,19 +648,22 @@ defmodule EmergeSkia.Compatibility do
 
   defp natural_parent?(_, _, _, _), do: false
 
-  defp many_finite?(%{attrs: a, children: kids, nearby: []}, axis, ext)
+  defp many_finite?(%{attrs: a, children: kids, nearby: []}, axis, ext, families)
        when (ext &&& 1 <<< 58) != 0 do
-    no_gaps?(a) and Enum.count_until(kids, 34) in 3..33 and
+    mixed = (families &&& @mixed_pool_family) != 0
+
+    (no_gaps?(a) or (mixed and a[:space_evenly] != true)) and Enum.count_until(kids, 34) in 3..33 and
       Enum.reduce_while(kids, 0, fn c, n ->
         case not is_nil(c.attrs[axis]) && upward_role(c, axis) do
-          :loop when n == 0 -> {:cont, 1}
-          :finite -> {:cont, n}
+          :loop when (n &&& 1) == 0 -> {:cont, n ||| 1}
+          :finite -> {:cont, n ||| 2}
+          :pixel when mixed -> {:cont, n}
           _ -> {:halt, :invalid}
         end
-      end) == 1
+      end) == 3
   end
 
-  defp many_finite?(_, _, _), do: false
+  defp many_finite?(_, _, _, _), do: false
 
   defp many_upward?(kids, axis, ext),
     do:
@@ -1040,6 +1054,17 @@ defmodule EmergeSkia.Compatibility do
         {:animate_change, val}, {kept, mask} when pixel_change? ->
           fields = Validation.validate_projection_attr!(:animate_change, val)
 
+          styles =
+            size_styles?(
+              attrs,
+              extensions,
+              (families &&& @style_alpha_family) != 0 and is_nil(attrs[:animate_exit]) and
+                not Map.has_key?(fields, :alpha) and
+                Enum.all?(fields, fn {f, _} ->
+                  f not in [:width, :height] or match?({:px, _}, attrs[f])
+                end)
+            )
+
           supported_axis? =
             case fields do
               %{width: _, height: _} when map_size(fields) == 2 ->
@@ -1047,20 +1072,20 @@ defmodule EmergeSkia.Compatibility do
                   Enum.all?(
                     [:width, :height],
                     &match?({:px, n} when n <= @max_change_width, attrs[&1])
-                  ) and size_styles?(attrs, extensions)
+                  ) and styles
 
               %{width: _} when map_size(fields) == 1 ->
                 (match?({:px, x} when x <= @max_change_width, attrs[:width]) and
-                   size_styles?(attrs, extensions)) or
+                   styles) or
                   (site == :allocation_row and fill_length?(attrs[:width]) and
-                     size_styles?(attrs, extensions)) or (label? and label?(element, site))
+                     styles) or (label? and label?(element, site))
 
               %{height: _} when map_size(fields) == 1 ->
                 ((extensions &&& 2) != 0 and
                    match?({:px, h} when h <= @max_change_width, attrs[:height]) and
-                   size_styles?(attrs, extensions)) or
+                   styles) or
                   (site == :height_pool and fill_length?(attrs[:height]) and
-                     size_styles?(attrs, extensions)) or
+                     styles) or
                   (accordion? and accordion?(element, site))
 
               _ ->
@@ -1068,7 +1093,7 @@ defmodule EmergeSkia.Compatibility do
             end
 
           supported_fields? =
-            (extensions &&& 16384) != 0 and size_styles?(attrs, extensions) and
+            (extensions &&& 16384) != 0 and styles and
               not Enum.any?(
                 [:scroll_position_x, :scroll_position_y, :scroll_x, :scroll_y],
                 &attrs[&1]
@@ -1155,7 +1180,7 @@ defmodule EmergeSkia.Compatibility do
                   ((families &&& @box_family_mask) == @fixed_box_family and
                      box_transform?(element, spec, edge == :block, inherited)) or
                   scaled_regular?(element, spec, extensions, {host, incoming}, families) or
-                  extended_regular?(kind, attrs, spec, extensions)),
+                  extended_regular?(kind, attrs, spec, extensions, families)),
              do: {kept, mask},
              else: {Map.delete(kept, :animate), mask ||| @bits.animate}
 
@@ -1224,7 +1249,13 @@ defmodule EmergeSkia.Compatibility do
 
     styles? =
       no_overrides?(attrs) or
-        ((families &&& @paired_style_family) != 0 and size_styles?(attrs, ext) and
+        ((families &&& @paired_style_family) != 0 and
+           size_styles?(
+             attrs,
+             ext,
+             (families &&& @style_alpha_family) != 0 and not Map.has_key?(fields, :alpha) and
+               not Map.has_key?(first, :alpha)
+           ) and
            (is_nil(axis) or match?({:px, _}, attrs[axis])) and
            Enum.all?(@states, fn key ->
              Enum.all?(Map.get(attrs, key, %{}), fn {field, _} ->
@@ -1264,7 +1295,7 @@ defmodule EmergeSkia.Compatibility do
                 :box_shadow
               ] == [] and
             not match?({:image, _, _}, first[:background]) and
-            extended_regular?(:el, attrs, spec, ext)))
+            extended_regular?(:el, attrs, spec, ext, families)))
   end
 
   defp exit_axes(%{keyframes: [first | _] = rows} = spec, attrs, ext) do
@@ -1409,9 +1440,11 @@ defmodule EmergeSkia.Compatibility do
     captured = Enum.filter([:width, :height], &Map.has_key?(first, &1))
 
     fade? = Map.has_key?(a.animate_change, :alpha)
+    translates? = Enum.any?([:move_x, :move_y], &Map.has_key?(a.animate_change, &1))
 
     family =
       case captured do
+        _ when translates? -> @translation_handoff_family
         [:width] when fade? -> @opacity_handoff_family
         [_ | _] when fade? -> @box_opacity_handoff_family
         [:width] -> @width_handoff_family
@@ -1422,24 +1455,31 @@ defmodule EmergeSkia.Compatibility do
 
     eligible? =
       Enum.all?(a.animate_change, fn
-        {:alpha, _} ->
-          captured != [] and Map.has_key?(first, :alpha) and is_number(a[:alpha])
+        {f, _} when f in [:alpha, :move_x, :move_y] ->
+          (captured != [] or translates?) and Map.has_key?(first, f) and is_number(a[f])
 
         {axis, _} ->
           axis in captured and match?({:px, goal} when goal <= @max_change_width, a[axis])
       end)
 
+    captured_run? =
+      if captured == [],
+        do: translates? and entrance?(enter, ext),
+        else: pixel_entrance?(enter, a, ext)
+
     cond do
-      !eligible? || a[:animate_exit] || a[:layout_scale] ->
+      !eligible? || (translates? and (families &&& @translation_handoff_family) == 0) ||
+        a[:animate_exit] || a[:layout_scale] ->
         false
 
       is_nil(a[:animate]) ->
         viewport_cell?(el) and
-          ((not fade? and captured == [:width] and (ext &&& 8_589_934_592) != 0) or
-             ((families &&& family) != 0 and pixel_entrance?(enter, a, ext)))
+          ((not translates? and not fade? and captured == [:width] and
+              (ext &&& 8_589_934_592) != 0) or
+             ((families &&& family) != 0 and captured_run?))
 
       true ->
-        successor?(a.animate, ext) and pixel_entrance?(enter, a, ext) and
+        successor?(a.animate, ext) and captured_run? and
           ((families &&& family) != 0 or not paired_paint?(a, a.animate_change, ext, families))
     end
   end
@@ -1546,7 +1586,8 @@ defmodule EmergeSkia.Compatibility do
         :el,
         attrs,
         %{spec | keyframes: Enum.map(rows, &Map.delete(&1, :layout_scale))},
-        extensions
+        extensions,
+        0
       )
   end
 
@@ -1725,14 +1766,21 @@ defmodule EmergeSkia.Compatibility do
 
   defp label_box?(_), do: false
 
-  # Size and transform tracks may compose color-only interaction styles.
-  defp extended_regular?(kind, attrs, %{keyframes: [first | _]} = spec, extensions) do
+  # Eligible tracks may compose disjoint interaction paint.
+  defp extended_regular?(kind, attrs, %{keyframes: [first | _]} = spec, extensions, families) do
     gaps = if (extensions &&& 256) != 0, do: [:font_letter_spacing, :font_word_spacing], else: []
     metrics = [:padding, :spacing, :spacing_xy] ++ gaps
     fields = Map.keys(first)
 
     cond do
-      (extensions &&& 4) == 0 or not size_styles?(attrs, extensions) ->
+      (extensions &&& 4) == 0 or
+          not size_styles?(
+            attrs,
+            extensions,
+            (families &&& @style_alpha_family) != 0 and kind == :el and
+              is_nil(attrs[:animate_exit]) and
+                fields -- [:background, :font_color, :move_x, :move_y, :rotate, :scale] == []
+          ) ->
         false
 
       (extensions &&& 1 <<< 42) != 0 and kind == :el and
@@ -1895,14 +1943,15 @@ defmodule EmergeSkia.Compatibility do
     end
   end
 
-  defp size_styles?(attrs, extensions) do
+  defp size_styles?(attrs, extensions, allow_alpha \\ false) do
     if (extensions &&& 4) == 0 do
       no_overrides?(attrs)
     else
       Enum.all?(@states, fn key ->
         Enum.all?(Map.get(attrs, key, %{}), fn {field, color} ->
-          field in [:background, :font_color] and
-            (is_atom(color) or match?({kind, _} when kind in [:color_rgb, :color_rgba], color))
+          (field == :alpha and allow_alpha and is_number(color) and color >= 0 and color <= 1) or
+            (field in [:background, :font_color] and
+               (is_atom(color) or match?({kind, _} when kind in [:color_rgb, :color_rgba], color)))
         end)
       end)
     end

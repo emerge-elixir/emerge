@@ -294,6 +294,13 @@ sample or Nearby edge enters that measurement. Older renderers under skip
 retain the Row, children and listeners without its change policy; El label
 support remains independent. No new tags or declarations.
 
+Family bits 13–16 are independent additions:
+
+- 13 allows fixed-pixel-height, content-width Image children alongside Text in a bit-12 Row, and permits that Row under a WrappedRow. Ordinary Measure reads the bound image aspect; ordinary wrapping uses the sampled width.
+- 14 admits bounded passive pixel slots and ordinary gaps in the finite-plus-loop shared pool. Only the finite owners have deadlines; subtract fixed charges and all gaps from the current inner offer.
+- 15 allows tag 66 to supply captured paint X/Y to tag 84, including translation without a size entrance. A discarded release cannot start either the changed fields or optional disjoint regular paint.
+- 16 allows bounded alpha in interaction variants alongside eligible disjoint scalar clocks. Check ownership across all variants, not just the installed selection.
+
 Extension bits 50–51 keep their opacity-only meanings. A missing field or unknown family version
 grants nothing beyond the historical extension mask. EMRG v10/v11 are unchanged.
 

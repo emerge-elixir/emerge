@@ -7,7 +7,7 @@ impl Motion {
         finite: &[Key],
         peer: Key,
         basis: Basis,
-        gap: f32,
+        room: f32,
         goal: impl Fn(Option<f32>) -> f32,
         finite_goal: impl Fn(f32) -> f32,
     ) {
@@ -26,7 +26,8 @@ impl Motion {
             basis,
             stamp: Peers::Feedback {
                 cycle,
-                gap: gap.to_bits(),
+                room: room.to_bits(),
+                count: finite.len() as u8,
             },
             foreign: &first,
             loop_valid: old.is_some(),

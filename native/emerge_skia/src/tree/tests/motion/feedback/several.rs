@@ -266,3 +266,89 @@ fn a_forecast_hold_cannot_keep_the_uninstalled_start_of_a_replaced_peer() {
         "{a}/{b}/{l}"
     );
 }
+
+#[test]
+fn passive_pixels_and_gaps_are_paid_before_the_loop_and_finite_deadlines() {
+    let epoch = Instant::now();
+    for axis in [1, 2] {
+        for edit in [false, true] {
+            let kind = if axis == 1 { 1 } else { 3 };
+            let (mut p, mut t) = (Publisher::new(0), Tree::for_session(0));
+            // Same 1024px distributable pool as TRACES[4], after 3 gaps and a
+            // 40px static child. The two finite owners finish at 600 and 1000ms.
+            let order = [3, 5, 4, 2];
+            let extent = 1094.;
+            let passive = |w| block(&[px(axis, w), px(3 - axis, 12.), vec![40, 1]]);
+            p.apply(
+                &upload(&[
+                    node(
+                        1,
+                        kind,
+                        block(&[px(axis, extent), px(3 - axis, 12.), number(4, 10.)]),
+                        &order,
+                    ),
+                    node(2, 4, owner(axis, 40., 1000., "linear", false), &[]),
+                    node(3, 4, owner(axis, 120., 600., "linear", false), &[]),
+                    node(4, 4, owner(axis, 200., 2000., "linear", true), &[]),
+                    node(5, 4, passive(40.), &[]),
+                ]),
+                1.,
+            )
+            .unwrap()
+            .install_at(&mut t, epoch);
+            for (ms, expected) in [0, 250, 500, 600, 750, 850, 1000, 1250, 1500, 2000]
+                .into_iter()
+                .zip(
+                    TRACES[4][..5]
+                        .iter()
+                        .chain(if edit { &HOLDS[3] } else { &TRACES[4][5..] }),
+                )
+            {
+                let at = epoch + Duration::from_millis(ms);
+                // Increasing the passive charge by 224px has the same effect as
+                // the 1024 -> 800 parent reoffer in HOLDS[3].
+                if edit && ms == 850 {
+                    p.apply(&set(5, 4, passive(264.)), 1.)
+                        .unwrap()
+                        .install_at(&mut t, at);
+                }
+                t.sample_motion(at);
+                let (w, h) = if axis == 1 {
+                    (1094., 12.)
+                } else {
+                    (12., 1094.)
+                };
+                t.refresh(w, h, 1.).unwrap();
+                let scene = t.seal().unwrap();
+                let mut offset = 0.;
+                for id in order {
+                    let r = t.layers.frames[t.elements.ids[&id]];
+                    let (start, size) = if axis == 1 {
+                        (r.x, r.width)
+                    } else {
+                        (r.y, r.height)
+                    };
+                    let want = if id == 5 {
+                        if edit && ms >= 850 { 264. } else { 40. }
+                    } else {
+                        expected[id as usize - 2]
+                    };
+                    assert!(
+                        (size - want).abs() < 0.003 && (start - offset).abs() < 0.005,
+                        "{id} at {ms} expected {offset}+{want} got {start}+{size}"
+                    );
+                    if start + 2. < extent as f32 {
+                        let (x, y) = if axis == 1 {
+                            (start + 2., 2.)
+                        } else {
+                            (2., start + 2.)
+                        };
+                        assert_eq!(scene.hits.target_at(scene.viewport, x, y).unwrap().1, id);
+                    }
+                    offset += want + 10.;
+                }
+                t.motion_endpoints().observe(at);
+            }
+        }
+    }
+}

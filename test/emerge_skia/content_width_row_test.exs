@@ -61,4 +61,48 @@ defmodule EmergeSkia.ContentWidthRowTest do
       assert_in_delta x, 2, 1
     end
   end
+
+  for policy <- [:reject, :warn_and_skip] do
+    test "#{policy} rewraps the following listener when a different aspect is bound" do
+      old = "test_assets/alpha_grid.png"
+      new = "test_assets/single_axis_wide.png"
+
+      make = fn file, w ->
+        wrapped_row([width(fill())], [
+          row([height(px(30)), w], [text("i"), image([height(px(30))], file)]),
+          el(
+            [width(px(25)), height(px(20)), Background.color(:blue), Event.on_click(:next)],
+            none()
+          )
+        ])
+      end
+
+      opts = [otp_app: :emerge, width: 83, height: 60]
+      change = Animation.change([width(content())], 450, :linear)
+
+      render = fn file, w ->
+        EmergeSkia.TreeRenderer.render_to_pixels(make.(file, w), opts, 5000)
+      end
+
+      start = render.(old, width(content()))
+      goal = render.(new, width(content()))
+      assert goal == render.(new, change)
+      png = fn w -> EmergeSkia.TreeRenderer.render_to_png(make.(new, w), opts, 5000) end
+      assert png.(change) == png.(width(content()))
+      blue = <<0, 0, 255, 255>>
+      assert binary_part(goal, 4 * (83 * 32 + 2), 4) == blue
+      refute binary_part(start, 4 * (83 * 32 + 2), 4) == blue
+
+      {pid, r} =
+        Headless.mount({83, 60}, fn -> make.(old, change) end, [],
+          unsupported_features: unquote(policy)
+        )
+
+      Headless.pixels_matching(&(&1 == start))
+      send(pid, {:scene, fn -> make.(new, change) end})
+      Headless.pixels_matching(&(&1 == goal))
+      for edge <- [:press, :release], do: Headless.button(r, edge, 2, 32)
+      assert_receive {:application, {:next, %{x: 2.0, y: 2.0}}}
+    end
+  end
 end

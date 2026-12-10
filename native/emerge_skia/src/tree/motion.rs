@@ -432,12 +432,11 @@ impl Motion {
             // A paired table and its states have disjoint ownership. Restore
             // only the channels the states can select (including on leave);
             // the other ink may be between regular rows, not at key zero.
-            let inks = if t.source.attrs.motion_effect.paired_paint() {
-                let states = &t.source.attrs.states;
-                states.ink_mask(states.present())
-            } else {
-                3
-            };
+            let states = &t.source.attrs.states;
+            let mut inks = states.ink_mask(states.present());
+            if !t.source.attrs.motion_effect.paired_paint() {
+                inks |= 3;
+            }
             if inks & 1 != 0 {
                 t.pose.background = a.background;
                 t.pose.decor.background_gradient = a.decor.background_gradient;
@@ -446,6 +445,9 @@ impl Motion {
             if inks & 2 != 0 {
                 t.pose.color = a.color;
                 t.pose.font_gradient = a.font_gradient;
+            }
+            if inks & 4 != 0 {
+                t.pose.opacity = a.opacity;
             }
             if let Property::Regular(spec) = t.property {
                 t.current.apply_selected(

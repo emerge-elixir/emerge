@@ -38,7 +38,8 @@ impl Field {
         [1, 2, 31, 32, 33, 34, 35][self as usize]
     }
     pub const ALPHA: u8 = Self::Alpha.bit();
-    pub const SIZE_ALPHA: u8 = Self::Width.bit() | Self::Height.bit() | Self::ALPHA;
+    pub const HANDOFF: u8 =
+        Self::Width.bit() | Self::Height.bit() | Self::X.bit() | Self::Y.bit() | Self::ALPHA;
     pub const fn bit(self) -> u8 {
         1 << self as usize
     }

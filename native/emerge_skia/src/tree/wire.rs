@@ -335,18 +335,20 @@ impl MotionEffect {
         match self {
             Self::ChangeWidth => Some(1),
             Self::ChangeHeight => Some(2),
-            Self::ChangeGroup(m, None) if m & !Field::SIZE_ALPHA == 0 => Some(m),
+            Self::ChangeGroup(m, None) if m & !Field::HANDOFF == 0 => Some(m),
             _ => None,
         }
     }
 }
 impl Attrs {
     pub(super) fn covers_change(&self, captured: u8, fields: u8) -> bool {
-        let captured = if fields & Field::ALPHA == 0 {
-            captured & 3
-        } else {
-            captured
-        };
+        if self.animation.has_exit() && fields & (Field::X.bit() | Field::Y.bit()) != 0 {
+            return false;
+        }
+        if captured & 3 == 0 && fields & (Field::X.bit() | Field::Y.bit()) == 0 {
+            return false;
+        }
+        let captured = captured & (3 | fields);
         fields & captured == fields && (fields == captured || !self.animation.has_exit())
     }
     pub(super) fn deferred_fields(&self) -> Option<u8> {
@@ -354,7 +356,7 @@ impl Attrs {
         match self.motion_effect {
             MotionEffect::PaintSize(i, _) if self.animation.follows() => Some(1 << i),
             MotionEffect::ChangeGroup(m, Some(_))
-                if self.animation.follows() && m & !Field::SIZE_ALPHA == 0 =>
+                if self.animation.follows() && m & !Field::HANDOFF == 0 =>
             {
                 Some(m)
             }
@@ -850,7 +852,12 @@ fn decode_funded(
         if shape != Shape::El
             || a.scroll.port()
             || layout_angle
-            || states.any() && !states.solid_colors(raw, true)?
+            || states.any()
+                && !states.paint_channels(
+                    raw,
+                    true,
+                    mask & Field::ALPHA == 0 && !a.animation.has_exit(),
+                )?
         {
             return Err("unsupported change policy owner".into());
         }
@@ -906,7 +913,12 @@ fn decode_funded(
         }
         if !(shape == Shape::El || content_row)
             || !(pixel_axes[axis] || content || literal_fill[axis])
-            || (states.any() && !states.solid_colors(raw, !content)?)
+            || (states.any()
+                && !states.paint_channels(
+                    raw,
+                    !content,
+                    pixel_axes[axis] && !a.animation.has_exit(),
+                )?)
             || a.scroll.port()
             || layout_angle
         {
@@ -925,8 +937,8 @@ fn decode_funded(
         }
     }
     if disjoint {
-        // The change owner checks above validated all state variants as solid
-        // colors. The union (not just the currently selected variant) must be
+        // The change owner checks above validated the channels in all state variants.
+        // The union (not just the currently selected variant) must be
         // disjoint from the paint table. Do not extend the opacity/fill proof.
         if states.any() {
             let (spec, reach) = regular.as_ref().expect("validated paint pairing");
@@ -939,6 +951,7 @@ fn decode_funded(
                 || spec.material.is_some()
                 || inks & 1 != 0 && reach.has(12)
                 || inks & 2 != 0 && reach.has(17)
+                || inks & 4 != 0 && reach.has(35)
             {
                 return Err(
                     "unsupported composition of paired animation and interaction styles".into(),
@@ -963,17 +976,17 @@ fn decode_funded(
         && still_enter.is_none()
         && still_font_enter.is_none();
     if let Some((at, spec, reach)) = entrance {
-        if let Some(axes) = spec.entrance_axes(&reach) {
-            if layout_angle
+        if let Some(axes) = spec.entrance_axes(&reach)
+            && (layout_angle
                 || a.animation.has_exit() && !a.bounded_pixel_axes(axes)
                 || a.scroll.port()
-                || (0..2).any(|i| axes & (1 << i) != 0 && !pixel_axes[i])
-            {
-                return Err(
-                    "pixel entrance requires independent pixel axes and a bounded exit source"
-                        .into(),
-                );
-            }
+                || (0..2).any(|i| axes & (1 << i) != 0 && !pixel_axes[i]))
+        {
+            return Err(
+                "pixel entrance requires independent pixel axes and a bounded exit source".into(),
+            );
+        }
+        if shape == Shape::El {
             a.shape_at[3] = u32::from(spec.entrance_fields(&reach));
         }
         if states.any() {
@@ -1070,7 +1083,15 @@ fn decode_funded(
         }
         if !owner_ok
             || (states.any()
-                && (enter || spec.material.is_some() || !states.solid_colors(raw, true)?))
+                && (enter
+                    || spec.material.is_some()
+                    || !states.paint_channels(
+                        raw,
+                        true,
+                        shape == Shape::El
+                            && reach.only(&[12, 17, 31, 32, 33, 34])
+                            && !a.animation.has_exit(),
+                    )?))
         {
             return Err("unsupported regular animation owner or interaction overrides".into());
         }

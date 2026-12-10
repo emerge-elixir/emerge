@@ -540,7 +540,12 @@ impl Spec {
     }
     pub(super) fn entrance_fields(self, r: &Reach) -> u8 {
         self.entrance_axes(r)
-            .map_or(0, |axes| axes | if r.has(ALPHA) { Field::ALPHA } else { 0 })
+            .or_else(|| (self.supports_enter(r) && (r.has(31) || r.has(32))).then_some(0))
+            .map_or(0, |axes| {
+                axes | Field::of(Field::HANDOFF & !3)
+                    .filter(|f| r.has(f.tag()))
+                    .fold(0, |mask, f| mask | f.bit())
+            })
     }
     // On an exit-eligible block, identify just the animated channels that
     // must not revert to base when the captured clock is removed.

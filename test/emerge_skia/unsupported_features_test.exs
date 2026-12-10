@@ -1037,7 +1037,7 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     end
   end
 
-  test "an extra slot keeps the finite fill and listeners, not the foreign fill loop" do
+  test "a passive pixel slot preserves finite and looping siblings in either order" do
     children =
       for repeat <- [:once, :loop],
           do:
@@ -1057,15 +1057,12 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     for kids <- [children ++ [extra], Enum.reverse(children ++ [extra])] do
       tree = row([width(px(60)), height(fill())], kids)
 
-      assert_raise RuntimeError, ~r/regular fill width requires passive allocation peers/, fn ->
-        EmergeSkia.upload_tree(start(config(:reject)), tree)
-      end
+      for policy <- [:reject, :warn_and_skip] do
+        {_, projected} = EmergeSkia.upload_tree(start(config(policy)), tree)
 
-      {_, projected} = EmergeSkia.upload_tree(start(config(:warn_and_skip)), tree)
-
-      for {old, new} <- Enum.zip(kids, projected.children) do
-        expected = if old.key == :loop, do: Map.delete(old.attrs, :animate), else: old.attrs
-        assert Map.delete(expected, :__attrs_hash) == Map.delete(new.attrs, :__attrs_hash)
+        for {old, new} <- Enum.zip(kids, projected.children) do
+          assert Map.delete(old.attrs, :__attrs_hash) == Map.delete(new.attrs, :__attrs_hash)
+        end
       end
     end
   end
@@ -1366,6 +1363,30 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
              Map.drop(owner.attrs, [:__attrs_hash, :animate_change])
 
     assert Enum.map(kept.children, & &1.attrs) == Enum.map(owner.children, & &1.attrs)
+  end
+
+  test "even an inactive alpha override conflicts with an opacity clock, not a translation" do
+    change = Animation.change([width(px(24))], 400, :linear)
+    state = Interactive.focused([Transform.alpha(0.25)])
+
+    build = fn f ->
+      el(
+        [height(px(16)), change, state, Animation.animate([[f.(0)], [f.(1)]], 400, :linear)],
+        none()
+      )
+    end
+
+    strict = start(config(:reject))
+
+    assert_raise RuntimeError, ~r/composition of paired animation and interaction styles/, fn ->
+      EmergeSkia.upload_tree(strict, build.(&Transform.alpha/1))
+    end
+
+    {_, ok} = EmergeSkia.upload_tree(strict, build.(&Transform.move_x/1))
+    assert Map.has_key?(ok.attrs, :animate)
+    {_, kept} = EmergeSkia.upload_tree(start(config(:warn_and_skip)), build.(&Transform.alpha/1))
+    assert kept.attrs.focused == %{alpha: 0.25}
+    refute Map.has_key?(kept.attrs, :animate)
   end
 
   test "an image driven by height cannot supply a content-height Column operand" do

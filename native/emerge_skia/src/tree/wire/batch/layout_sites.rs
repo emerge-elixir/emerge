@@ -97,8 +97,10 @@ impl Batch {
         }
     }
     fn natural_body(a: &Attrs) -> bool {
-        matches!(a.sizing.height, Length::Auto | Length::Content)
-            && a.layout_scale.is_none()
+        matches!(a.sizing.height, Length::Auto | Length::Content) && Self::plain_body(a)
+    }
+    fn plain_body(a: &Attrs) -> bool {
+        a.layout_scale.is_none()
             && a.rotation == Rotation::default()
             && !a.animation.sampled()
             && !a.states.any()
@@ -148,16 +150,18 @@ impl Batch {
         let (shape, a) = self.declaration(e, p);
         if shape == Shape::Row && a.motion_effect == MotionEffect::ContentWidth {
             let (shape, t) = self.declaration(e, c);
-            if shape != Shape::Text
-                || !Self::natural_body(t)
-                || t.multiline
-                || t.animation.has_exit()
-                || t.sizing.padding != [0.; 4]
-                || t.declared_axes[0] != DeclaredAxis::Content
+            let independent = match shape {
+                Shape::Text => Self::natural_body(t) && !t.multiline && t.sizing.padding == [0.; 4],
+                Shape::Image => {
+                    Self::plain_body(t)
+                        && t.declared_axes[1] == DeclaredAxis::Pixel
+                        && matches!(t.sizing.height,Length::Px(h) if h<=CHANGE_WIDTH_LIMIT)
+                }
+                _ => false,
+            };
+            if !independent || t.animation.has_exit() || t.declared_axes[0] != DeclaredAxis::Content
             {
-                return Err(
-                    "content width Row requires independent single-line Text children".into(),
-                );
+                return Err("content width Row requires independent single-line Text or fixed-height Image children".into());
             }
         }
         if shape == Shape::Column
@@ -296,14 +300,12 @@ impl Batch {
             MotionEffect::ContentWidth => (),
             _ => return Ok(()),
         }
-        let in_row = self
-            .site_parent(e, id)
-            .is_some_and(|p| self.declaration(e, p).0 == Shape::Row);
+        let parent = self.site_parent(e, id).map(|p| self.declaration(e, p).0);
         if shape == Shape::Row {
-            return if in_row {
+            return if matches!(parent, Some(Shape::Row | Shape::WrappedRow)) {
                 Ok(())
             } else {
-                Err("content width Row requires an ordinary Row parent".into())
+                Err("content width Row requires an ordinary Row or WrappedRow parent".into())
             };
         }
         let text = self.layout_children(e, id).next().is_some_and(|child| {
@@ -319,7 +321,10 @@ impl Batch {
                         && matches!(a.sizing.width,Length::Px(x) if x<=CHANGE_WIDTH_LIMIT)))
                 && a.sizing.padding == [0.; 4]
         });
-        if !(in_row || self.root == Some(id)) || !text || owner.sizing.padding != [0.; 4] {
+        if !(parent == Some(Shape::Row) || self.root == Some(id))
+            || !text
+            || owner.sizing.padding != [0.; 4]
+        {
             return Err("content width change requires an unpadded El with one unpadded single-line Text in a Row or at the root".into());
         }
         Ok(())

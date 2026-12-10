@@ -19,7 +19,7 @@ impl std::ops::Deref for Handle {
             at: [0; 3],
             padding_at: 0,
             mask: 0,
-            inks: [0; 2],
+            inks: [0; 3],
             wide_metrics: false,
             pose: false,
             art: false,
@@ -89,7 +89,7 @@ pub(in crate::tree) struct States {
     pub(super) padding_at: u32,
     pub(in crate::tree) pose: bool,
     mask: u8,
-    inks: [u8; 2],
+    inks: [u8; 3],
     pub(in crate::tree) wide_metrics: bool,
     pub(in crate::tree) art: bool,
     pub(in crate::tree) fonts: text::StyleFonts,
@@ -145,14 +145,31 @@ impl States {
         Ok(())
     }
     pub(in crate::tree) fn ink_mask(self, selected: u8) -> u8 {
-        u8::from(self.inks[0] & selected != 0) | (u8::from(self.inks[1] & selected != 0) << 1)
+        self.inks
+            .into_iter()
+            .enumerate()
+            .fold(0, |mask, (i, owners)| {
+                mask | (u8::from(owners & selected != 0) << i)
+            })
     }
-    pub(super) fn solid_colors(&mut self, raw: &[u8], allow_ink: bool) -> Result<bool> {
+    pub(super) fn paint_channels(
+        &mut self,
+        raw: &[u8],
+        allow_ink: bool,
+        allow_alpha: bool,
+    ) -> Result<bool> {
         for (i, at) in self.at.into_iter().enumerate().filter(|(_, at)| *at != 0) {
             let mut r = Reader(Reader(&raw[at as usize..]).block()?);
             for _ in 0..r.count()? {
                 match r.byte()? {
                     12 if r.byte()? == 0 => self.inks[0] |= 1 << i,
+                    35 if allow_alpha => {
+                        if !(0. ..=1.).contains(&r.signed()?) {
+                            return Ok(false);
+                        }
+                        self.inks[2] |= 1 << i;
+                        continue;
+                    }
                     17 if allow_ink => self.inks[1] |= 1 << i,
                     _ => return Ok(false),
                 }

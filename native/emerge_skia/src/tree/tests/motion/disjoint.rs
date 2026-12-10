@@ -907,7 +907,7 @@ fn a_stationary_pointer_selects_ink_only_from_installed_paired_poses() {
                 false,
                 vec![
                     paint.clone(),
-                    state(46, &[color([0, 255, 0])]),
+                    state(46, &[color([0, 255, 0]), number(35, 0.5)]),
                     if grouped {
                         sidebar::policies(&[("width", 800., "linear"), ("height", 400., "linear")])
                     } else {
@@ -926,7 +926,11 @@ fn a_stationary_pointer_selects_ink_only_from_installed_paired_poses() {
                 doc(attrs(
                     w,
                     over,
-                    vec![number(31, 40. * ms as f64 / 1000.), ink(ms)],
+                    vec![
+                        number(31, 40. * ms as f64 / 1000.),
+                        ink(ms),
+                        number(35, if over { 0.5 } else { 1. }),
+                    ],
                 )),
                 [96., 16.],
             )

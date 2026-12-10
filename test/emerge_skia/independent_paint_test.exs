@@ -84,6 +84,48 @@ defmodule EmergeSkia.IndependentPaintTest do
   end
 
   for policy <- [:reject, :warn_and_skip] do
+    test "#{policy} hands a captured vertical translation to an edited goal" do
+      make = fn attrs ->
+        row([width(px(12)), height(px(64))], [
+          el(
+            [
+              width(px(12)),
+              height(px(6)),
+              Background.color(:red),
+              Event.on_click(:slide) | attrs
+            ],
+            none()
+          )
+        ])
+      end
+
+      scene = fn y ->
+        make.([
+          Animation.animate_enter([[Transform.move_y(2)], [Transform.move_y(18)]], 500, :linear),
+          Animation.change([Transform.move_y(y)], 400, :linear)
+        ])
+      end
+
+      opts = [otp_app: :emerge, width: 12, height: 64]
+
+      for render <- [&TreeRenderer.render_to_pixels/3, &TreeRenderer.render_to_png/3] do
+        assert render.(scene.(30), opts, 5000) ==
+                 render.(make.([Transform.move_y(30)]), opts, 5000)
+      end
+
+      {pid, r} =
+        Headless.mount({12, 64}, fn -> scene.(30) end, [], unsupported_features: unquote(policy))
+
+      at = fn p, y -> binary_part(p, 4 * 12 * y, 4) == <<255, 0, 0, 255>> end
+      Headless.pixels_matching(&(at.(&1, 2) and not at.(&1, 8)))
+      send(pid, {:scene, fn -> scene.(48) end})
+      Headless.pixels_matching(&(at.(&1, 18) and not at.(&1, 24)))
+      Headless.pixels_matching(&(at.(&1, 36) and not at.(&1, 48)))
+      Headless.pixels_matching(&(at.(&1, 48) and not at.(&1, 47)))
+      for edge <- [:press, :release], do: Headless.button(r, edge, 2, 50)
+      assert_receive {:application, {:slide, %{x: 2.0, y: 2.0}}}
+    end
+
     test "#{policy} hands off both pixel dimensions and regular paint" do
       first = [Transform.move_x(4), Background.color(:green)]
       last = [Transform.move_x(12), Background.color(:green)]

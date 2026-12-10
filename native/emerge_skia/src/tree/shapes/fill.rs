@@ -172,17 +172,32 @@ impl FillShares {
         let kids = e.children(k);
         let stats = &e.slots[k].stats;
         if stats.children.feedback(axis) && (kids.len() == 2 || stats.finite_pool(axis)) {
-            let i = kids
+            // Take one snapshot of bounded direct charges; do not attach a
+            // receipt to a passive sibling or read an already fitted pose.
+            let slots: arrayvec::ArrayVec<_, 33> = kids
                 .iter()
-                .position(|&id| e.attrs[id].shape_at[2] == LOOP_FORWARD)
-                .unwrap();
-            let n = kids.len();
-            let mut keys = [k; 33];
-            keys[..i].copy_from_slice(&kids[..i]);
-            keys[i..n - 1].copy_from_slice(&kids[i + 1..]);
-            keys[n - 1] = kids[i];
-            let finite = &keys[..n - 1];
+                .map(|&c| {
+                    let a = e.attrs.authored(c);
+                    (
+                        c,
+                        a.loop_axis() == Some(axis),
+                        match (a.motion_effect.keyframe_axis(), a.sizing.axis(axis)) {
+                            (None, Length::Px(v)) => Some(scale::pixels(v, e.layout_scale(c))),
+                            _ => None,
+                        },
+                    )
+                })
+                .collect();
+            let peer = slots.iter().find(|s| s.1).expect("one looping owner").0;
+            let finite: arrayvec::ArrayVec<_, 32> = slots
+                .iter()
+                .filter(|s| !s.1 && s.2.is_none())
+                .map(|s| s.0)
+                .collect();
+            let fixed = slots.iter().filter_map(|s| s.2).sum::<f32>();
             let gap = scale::pixels(e.attrs[k].main_spacing(axis).charge(), scale);
+            let gaps = gap * (slots.len() - 1) as f32;
+            let room = Self::remaining(inner, fixed, gaps);
             let unit = Slot {
                 length: Length::Fill,
                 content: 0.,
@@ -190,31 +205,27 @@ impl FillShares {
                 scale,
                 raw: &[],
             };
-            let split = |fixed: Option<f32>| {
-                Self::group(Some(inner), gap, &keys[..n], |c| match fixed {
-                    Some(v) if c == keys[n - 1] => Slot {
+            let split = |visible: Option<f32>| {
+                Self::group(Some(inner), gap, &slots, |(_, looping, px)| {
+                    (if looping { visible } else { px }).map_or(unit, |v| Slot {
                         length: Length::Px(0.),
                         content: v,
                         ..unit
-                    },
-                    _ => unit,
+                    })
                 })
                 .unwrap()
                 .offer(unit)
                 .unwrap()
             };
             e.attrs.motion.forecast(
-                finite,
-                keys[n - 1],
+                &finite,
+                peer,
                 basis,
-                gap,
+                room,
                 |debit| {
-                    debit.map_or_else(
-                        || split(None),
-                        |v| Self::remaining(inner, v, gap * (n - 1) as f32),
-                    )
+                    debit.map_or_else(|| split(None), |v| Self::remaining(inner, fixed + v, gaps))
                 },
-                |visible| split(Some(visible)),
+                |v| split(Some(v)),
             );
             return;
         }
@@ -449,11 +460,11 @@ impl FillShares {
     fn remaining(inner: f32, fixed: f32, gaps: f32) -> f32 {
         (inner - fixed - gaps).max(0.)
     }
-    pub(super) fn group<'a>(
+    pub(super) fn group<'a, C: Copy>(
         available: Option<f32>,
         gap: f32,
-        children: &[Key],
-        slot: impl Fn(Key) -> Slot<'a>,
+        children: &[C],
+        slot: impl Fn(C) -> Slot<'a>,
     ) -> Option<Self> {
         let inner = available?;
         let (mut fixed, mut total, mut largest) = (0., 0., 0f64);

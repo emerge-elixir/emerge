@@ -53,10 +53,10 @@ impl Pending {
             {
                 return r.clone();
             }
-            // An opacity policy's first target is immediate. Compare later goals with
-            // the stored wire scalar, never with the quantized paint byte.
+            // The first paint target is immediate. Compare later goals with the exact
+            // authored scalar (in particular, not the quantized opacity byte).
             let unchanged = match field {
-                fields::Field::Alpha => old.is_none(),
+                fields::Field::Alpha | fields::Field::X | fields::Field::Y => old.is_none(),
                 _ => previous.sizing.axis(field as usize) == Length::Px(to),
             };
             let from = if fill || unchanged {

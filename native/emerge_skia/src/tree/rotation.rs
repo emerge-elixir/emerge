@@ -165,7 +165,7 @@ impl Subtree {
     pub fn finite_pool(&self, axis: usize) -> bool {
         (3..=33).contains(&self.direct)
             && self.mounts == 0
-            && self.children.roles(axis) == 9
+            && matches!(self.children.roles(axis), 9 | 13)
             && self.children.cell & (16 | Dependencies::MULTIPLE_LOOPS) == 0
     }
     pub fn loop_children(&self, axis: usize) -> bool {
@@ -294,7 +294,6 @@ impl Subtree {
         let multi_forward = stationary
             && self.finite_pool(usize::from(shape == Shape::Column))
             && matches!(shape, Shape::Row | Shape::Column)
-            && a.sizing.spacing == [0.; 2]
             && !a.space_evenly;
         let fixed_pair =
             plain_pair && matches!(pair_length,Length::Px(v) if v<=wire::CHANGE_WIDTH_LIMIT);

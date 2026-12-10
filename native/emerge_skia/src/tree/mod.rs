@@ -684,19 +684,19 @@ struct Subtree {
 impl Subtree {
     // Low two bits are captured literal pixel axes. A captured sharing entrance
     // instead needs proof of its Row site, even after its declaration is withdrawn.
-    const FILL_ENTER: u8 = 8;
+    const FILL_ENTER: u8 = 32;
     // Dropping paint from a captured pair must not revoke its dimension handoff.
     const PAIRED_ENTER: u8 = 16;
     fn fill_enter(&self) -> bool {
         self.enter_geometry & Self::FILL_ENTER != 0
     }
     // If unchanged, even a retired literal entrance can only have released to the original width.
-    const UNCHANGED_WIDTH: u8 = 4;
+    const UNCHANGED_WIDTH: u8 = 128;
     fn enter_axes(&self) -> u8 {
         self.enter_geometry & 3
     }
     fn enter_fields(&self) -> u8 {
-        self.enter_geometry & motion::fields::Field::SIZE_ALPHA
+        self.enter_geometry & motion::fields::Field::HANDOFF
     }
     fn unchanged_enter_width(&self) -> bool {
         self.enter_geometry & Self::UNCHANGED_WIDTH != 0

@@ -236,3 +236,81 @@ fn an_unchanged_axis_releases_to_its_authored_size_then_retargets_without_restar
 }
 
 mod fade;
+
+#[test]
+fn a_translation_hands_off_only_its_captured_fields_at_installation() {
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    for paired in [false, true] {
+        for size in [false, true] {
+            let (mut p, mut t) = (Publisher::new(0), Tree::for_session(0));
+            let card = |x, w, enter: bool| {
+                let row = |x, w| {
+                    block(
+                        &std::iter::once(number(31, x))
+                            .chain(size.then(|| px(1, w)))
+                            .collect::<Vec<_>>(),
+                    )
+                };
+                let mut entrance = keyframes(&[row(2., 10.), row(18., 30.)], 400., "linear", &[0]);
+                entrance[0] = 66;
+                let fields = if size {
+                    vec![("width", 400., "linear"), ("move_x", 800., "ease_in")]
+                } else {
+                    vec![("move_x", 800., "ease_in")]
+                };
+                attrs(
+                    w,
+                    12.,
+                    x,
+                    std::iter::once(sidebar::policies(&fields))
+                        .chain(enter.then_some(entrance))
+                        .chain(paired.then(|| scalar_spec(32, &[0., 8.], 400., "linear", &[0])))
+                        .collect(),
+                )
+            };
+            p.apply(&doc(card(0., 36., true)), 1.)
+                .unwrap()
+                .install_at(&mut t, start);
+            let pose = |t: &mut Tree, ms, w, x, y| {
+                ordinary_pose(
+                    t,
+                    at(ms),
+                    doc(attrs(w, 12., x, vec![number(32, y)])),
+                    [120., 64.],
+                )
+            };
+            let observed = pose(&mut t, 0, if size { 10. } else { 36. }, 2., 0.);
+            present(&t, &observed, start);
+            p.apply(&set(3, 4, card(50., 52., false)), 1.)
+                .unwrap()
+                .install_at(&mut t, at(200));
+            let w = |v| if size { v } else { 52. };
+            let pin = pose(&mut t, 400, w(30.), 18., 0.);
+            let pixels = pin.rasterize().unwrap();
+            let stale = t.motion_endpoints();
+            p.apply(&set(3, 4, card(-14., 62., false)), 1.)
+                .unwrap()
+                .install_at(&mut t, at(600));
+            stale.observe(at(650));
+            for (ms, width, x, y) in [
+                (900, 30., 18., 0.),
+                (1100, 46., 17.5, 4.),
+                (1300, 62., 14., 8.),
+                (1700, 62., -14., 8.),
+            ] {
+                let s = pose(
+                    &mut t,
+                    ms,
+                    if size { width } else { 62. },
+                    x,
+                    if paired { y } else { 0. },
+                );
+                present(&t, &s, at(ms));
+                assert_eq!(t.motion_active(), ms < 1700);
+            }
+            assert!(!t.motion_active());
+            assert!(pixels == pin.rasterize().unwrap());
+        }
+    }
+}

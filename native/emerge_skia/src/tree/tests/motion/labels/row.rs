@@ -245,3 +245,115 @@ fn a_dependent_or_unfunded_child_cannot_replace_the_natural_width() {
     assert!(!t.motion_active());
     assert!(pixels == pin.rasterize().unwrap());
 }
+
+#[test]
+fn a_bound_image_retargets_width_and_ordinary_wrap_redistributes_each_line() {
+    use crate::tree::tests::images::{GRID, WIDE, load, loader, path};
+    const INVERSE: &str = "test_assets/alpha_inverse.png";
+    let epoch = Instant::now();
+    let at = |ms| epoch + Duration::from_millis(ms);
+    let art = |file| block(&[path(file), px(2, 30.), vec![40, 1]]);
+    for root in [1, 2] {
+        let s = 1.5;
+        let doc = |file, w, policy| {
+            upload(&[
+                node(1, root, block(&[vec![1, 0]]), &[2, 3, 7]),
+                node(2, 1, row_attrs(w, policy, 5.), &[4, 5]),
+                node(4, 5, text("i"), &[]),
+                node(5, 9, art(file), &[]),
+                node(3, 4, chip(25., 20., [0, 0, 255], true), &[]),
+                node(
+                    7,
+                    4,
+                    block(&[vec![1, 0], px(2, 20.), color([0, 255, 0]), vec![40, 1]]),
+                    &[],
+                ),
+            ])
+        };
+        let plain = |file, w, room| {
+            let mut t = Tree::default();
+            t.upload_scaled(&doc(file, w, false), s).unwrap();
+            load(&mut t, &mut loader());
+            t.refresh(room, 80. * s, s).unwrap();
+            t
+        };
+        let width = |file| {
+            let t = plain(file, None, 320. * s);
+            f64::from(t.layers.frames[t.elements.ids[&2]].width) / f64::from(s)
+        };
+        let a = width(GRID);
+        let b = width(WIDE);
+        assert_eq!(b - a, 10.);
+        let room = (a as f32 + 29.) * s;
+        let (mut p, mut t) = (Publisher::new(0), Tree::for_session(0));
+        p.apply(&doc(GRID, None, true), s)
+            .unwrap()
+            .install_at(&mut t, epoch);
+        let mut l = loader();
+        load(&mut t, &mut l);
+        let check = |t: &mut Tree, ms, file, w| {
+            let mut oracle = plain(file, Some(w), room);
+            t.sample_motion(at(ms));
+            t.refresh(room, 80. * s, s).unwrap();
+            for (id, f) in oracle.frames() {
+                assert_eq!(t.layers.frames[t.elements.ids[&id]], f, "{ms} id {id}");
+            }
+            let scene = t.seal().unwrap();
+            let expected = oracle.seal().unwrap();
+            assert!(expected.rasterize().unwrap() == scene.rasterize().unwrap());
+            for y in [4., 54.] {
+                for x in 0..room as usize {
+                    let pick = |s: &paint::Scene| {
+                        s.hits
+                            .target_at(s.viewport, x as f32 + 0.5, y)
+                            .map(|(_, id, u, v)| (id, u, v))
+                    };
+                    assert_eq!(pick(&scene), pick(&expected));
+                }
+            }
+            scene
+        };
+        let pin = check(&mut t, 0, GRID, a);
+        pin.size_frame.observe(epoch);
+        let pixels = pin.rasterize().unwrap();
+        p.apply(&set(5, 9, art(INVERSE)), s)
+            .unwrap()
+            .install_at(&mut t, at(50));
+        let (stale, request) = t.next_image().unwrap();
+        p.apply(&set(5, 9, art(WIDE)), s)
+            .unwrap()
+            .install_at(&mut t, at(100));
+        assert!(!l.fulfill(request, |source| t.complete_image(&stale, source)));
+        check(&mut t, 100, GRID, a).size_frame.observe(at(100));
+        let initial_reads = t.layers.content_operand_edges;
+        load(&mut t, &mut l);
+        check(&mut t, 200, WIDE, a).size_frame.observe(at(200));
+        let reads = t.layers.content_operand_edges;
+        assert_eq!(reads - initial_reads, 2);
+        let mid = (a + b) / 2.;
+        check(&mut t, 700, WIDE, mid).size_frame.observe(at(700));
+        if root == 2 {
+            assert!(t.layers.frames[t.elements.ids[&3]].y >= 30. * s);
+        }
+        drop(check(&mut t, 950, WIDE, a + (b - a) * 0.75));
+        assert_eq!(t.layers.content_operand_edges, reads);
+        p.apply(&set(5, 9, art(GRID)), s)
+            .unwrap()
+            .install_at(&mut t, at(1000));
+        load(&mut t, &mut l);
+        check(&mut t, 1000, GRID, mid).size_frame.observe(at(1000));
+        let reads = t.layers.content_operand_edges;
+        p.apply(&set(5, 9, art(INVERSE)), s)
+            .unwrap()
+            .install_at(&mut t, at(1500));
+        load(&mut t, &mut l);
+        check(&mut t, 1500, INVERSE, (mid + a) / 2.)
+            .size_frame
+            .observe(at(1500));
+        check(&mut t, 2000, INVERSE, a).size_frame.observe(at(2000));
+        assert_eq!(t.layers.content_operand_edges, reads);
+        assert!(!t.motion_active());
+        assert_eq!(t.layers.frames[t.elements.ids[&3]].y, 0.);
+        assert!(pixels == pin.rasterize().unwrap());
+    }
+}

@@ -10,7 +10,7 @@ enum Peers {
     JointOnce,
     Continuing,
     LiteralLoop { cycle: u64, gap: u32 },
-    Feedback { cycle: u64, gap: u32 }, // finite owner, borrowing a symbolic loop
+    Feedback { cycle: u64, room: u32, count: u8 }, // finite owner, borrowing a symbolic loop
     LoopForecast { cycle: u64, native: bool },
     ReleasedLoop(u64), // keep the anchor only to the end of this interval
 }

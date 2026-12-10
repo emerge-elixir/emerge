@@ -212,8 +212,8 @@ defmodule Emerge.UI.Animation do
 
   On such a card, `Interactive.mouse_over/1`, `Interactive.focused/1` and
   `Interactive.mouse_down/1`
-  may select solid background or font colors alongside scalar paint keyframes
-  that do not animate those same colors. Selection follows installed hit geometry;
+  may select solid background or font colors, or opacity between 0 and 1,
+  when neither animation owns the selected channel. Selection follows installed hit geometry;
   entering or leaving the card does not restart its slide or resize.
 
   Content width and height also transition when text, children or intrinsic font/image
@@ -239,9 +239,10 @@ defmodule Emerge.UI.Animation do
         text("Following row")
       ])
 
-  In an ordinary parent Row, a fixed-height Row can animate the combined width
-  of its single-line text children. Declare the policy at mount; edits to the
-  text, padding or gaps then move the following sibling horizontally.
+  In a Row or wrapped Row, a fixed-height Row can animate the combined width
+  of single-line text and fixed-height images. Declare the policy at mount.
+  A changed label or bound image aspect moves the following sibling; in a
+  wrapped Row it can move that sibling onto the next line.
 
       row([width(fill())], [
         row([height(px(30)), spacing(4), Animation.change([width(content())], 300, :linear)], [
@@ -283,7 +284,9 @@ defmodule Emerge.UI.Animation do
   height, opacity) can have its own change policy. For example, the box can
   finish resizing in 200 ms while opacity eases in over 600 ms. The clocks
   start when the release is installed; an unshown release starts none of them.
-  Regular paint may run alongside these changes only on different fields.
+  A captured paint translation (`move_x` or `move_y`) can likewise hand off
+  to changes on that axis, with or without a size change. Regular paint may
+  run alongside these changes only on different fields.
   """
   @spec animate_enter(keyframes(), number(), curve()) :: animate_enter_attr()
   @spec animate_enter(keyframes(), number(), curve(), repeat()) :: animate_enter_attr()
