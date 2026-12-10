@@ -1,47 +1,7 @@
 use std::time::{Duration, Instant};
-
-pub const MIN_PLAUSIBLE_FRAME_INTERVAL: Duration = Duration::from_millis(4);
-pub const MAX_PLAUSIBLE_FRAME_INTERVAL: Duration = Duration::from_millis(100);
-
-pub fn plausible_frame_interval(interval: Duration) -> bool {
-    interval >= MIN_PLAUSIBLE_FRAME_INTERVAL && interval <= MAX_PLAUSIBLE_FRAME_INTERVAL
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FrameIntervalEstimator {
-    estimated_frame_interval: Duration,
-}
-
-impl FrameIntervalEstimator {
-    pub fn new(initial_frame_interval: Duration) -> Self {
-        Self {
-            estimated_frame_interval: initial_frame_interval,
-        }
-    }
-
-    pub fn observe_interval(&mut self, interval: Duration) -> bool {
-        if plausible_frame_interval(interval) {
-            self.estimated_frame_interval = interval;
-            true
-        } else {
-            false
-        }
-    }
-
-    pub fn predict_next_present_after(&self, presented_at: Instant) -> Instant {
-        presented_at + self.estimated_frame_interval
-    }
-
-    pub fn estimated_frame_interval(&self) -> Duration {
-        self.estimated_frame_interval
-    }
-}
-
-impl Default for FrameIntervalEstimator {
-    fn default() -> Self {
-        Self::new(Duration::from_millis(16))
-    }
-}
+#[path = "../frame_interval.rs"]
+mod interval;
+pub use interval::{FrameIntervalEstimator, plausible_frame_interval};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PresentPredictionState {

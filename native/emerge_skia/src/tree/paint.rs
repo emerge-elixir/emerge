@@ -324,6 +324,7 @@ pub(super) struct Projected {
 }
 #[derive(Default)]
 pub(super) struct ProjectionSlot {
+    pub(super) exposure_changed: bool,
     pub projection: Option<Projected>,
     pub(super) anchor_hidden: bool,
     drawing: Local,
@@ -749,12 +750,22 @@ pub(super) fn compose(l: &mut Layers, e: &Elements, k: Key, requested: Outputs) 
         next.coupled = false;
         next.port_subtree = false;
     }
+    let projection_edges_changed = next.coupled != old.coupled
+        || next.port_subtree != old.port_subtree
+        || next.separate_body != old.separate_body
+        || next.facts().exports != old.facts().exports;
     if next.coupled != old.coupled || next.port_subtree != old.port_subtree {
         delta = [true; 2];
     }
     parts.insert(k, next, ctx.content.is_none());
     if ctx.content.is_some() {
         l.scroll.refit(e, k, parts, old.facts(), next.facts());
+    }
+    if projection_edges_changed {
+        l.projection_order_changed(k, e);
+        if let Some(p) = e.slots[k].parent {
+            l.projection_order_changed(p, e);
+        }
     }
     Outputs::changed(delta[0], delta[1])
 }
@@ -1169,13 +1180,13 @@ impl Output {
         &mut self,
         e: &Elements,
         l: &mut Layers,
-        k: Key,
-        host: Key,
+        (k, host): (Key, Key),
         selection: (u64, bool),
+        content_only: bool,
         w: &mut Window,
     ) -> bool {
         let mut local = std::mem::take(&mut self.local);
-        let structural = local.prepare(self, e, l, k, host, selection, w);
+        let structural = local.prepare(self, e, l, k, host, selection, content_only, w);
         self.local = local;
         structural
     }
@@ -2338,7 +2349,7 @@ fn local_point(x: f32, y: f32, origin: [f32; 2], scale: f32) -> [f64; 2] {
 pub(crate) struct Scene {
     pub(crate) size_frame: motion::size::Frame,
     pub(crate) exit_frame: motion::exit::Frame,
-    fonts: Option<Arc<text::Strikes>>,
+    fonts: Option<text::SceneFonts>,
     pub hover_epoch: u64,
     pub mouse_mask: u32,
     #[cfg(all(feature = "wayland", target_os = "linux"))]
@@ -2370,7 +2381,7 @@ impl Scene {
             self.viewport,
             &self.drawing,
             self.hits.tables(),
-            self.fonts.as_deref(),
+            self.fonts.as_ref(),
         )
     }
     pub fn same_hover_frame(&self, other: &Self) -> bool {
@@ -2387,7 +2398,7 @@ impl Scene {
     pub fn same_fonts(&self, other: &Self) -> bool {
         match (&self.fonts, &other.fonts) {
             (None, None) => true,
-            (Some(a), Some(b)) => a.catalog.same(&b.catalog),
+            (Some(a), Some(b)) => a.base.catalog.same(&b.base.catalog),
             _ => false,
         }
     }
@@ -2493,8 +2504,7 @@ impl Tree {
                 l.invalidate_composition(k, e.depth(k), Outputs::Draw);
             }
             o.reset_fits();
-            l.drain(e, Pass::Compose, o);
-            l.drain(e, Pass::Project, o);
+            l.compose_and_project(e, o);
             o.collect(e, self.root, l);
         }
     }
@@ -2571,13 +2581,7 @@ impl Tree {
         let scene = Scene {
             size_frame,
             exit_frame,
-            fonts: self
-                .layers
-                .text
-                .strikes
-                .catalog
-                .custom()
-                .then(|| self.layers.text.strikes.clone()),
+            fonts: self.layers.text.scene_fonts(),
             hover_epoch: self.hover_epoch,
             mouse_mask: self
                 .root
@@ -2631,7 +2635,7 @@ impl Raster {
             self.tree.layers.viewport,
             self.tree.output.drawing(),
             &self.tree.output.local.maps.current,
-            Some(&self.tree.layers.text.strikes),
+            self.tree.layers.text.scene_fonts().as_ref(),
         )
         .unwrap()
     }
@@ -2682,7 +2686,7 @@ impl Raster {
                     v,
                     self.tree.output.drawing(),
                     &self.tree.output.local.maps.current,
-                    Some(&self.tree.layers.text.strikes),
+                    self.tree.layers.text.scene_fonts().as_ref(),
                 )
             })
             .transpose()?;
@@ -2726,7 +2730,7 @@ fn rasterize(
     viewport: Rect,
     draw: &Drawing,
     tables: &Tables,
-    fonts: Option<&text::Strikes>,
+    fonts: Option<&text::SceneFonts>,
 ) -> Result<Vec<u8>, String> {
     let w = viewport.width.ceil() as usize;
     let h = viewport.height.ceil() as usize;
@@ -2758,7 +2762,7 @@ fn rasterize(
                     run.ids,
                     run.positions,
                     (run.origin[0], run.origin[1]),
-                    &fonts.filter(|f| f.catalog.custom()).map_or_else(
+                    &fonts.map_or_else(
                         || run.face.font(run.size),
                         |f| f.get(text::StrikeKey::new(run.face, run.size)).font(),
                     ),

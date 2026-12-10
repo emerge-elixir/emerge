@@ -20,7 +20,7 @@ pub(in crate::tree) struct Pose {
 impl Pose {
     fn at(k: Key, e: &Elements, frames: &SecondaryMap<Key, Rect>) -> Self {
         let a = &e.attrs[k];
-        let scale = e.slots[k].admitted.scale;
+        let scale = e.layout_scale(k);
         let (held, channels) = e
             .attrs
             .motion

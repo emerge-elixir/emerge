@@ -17,6 +17,7 @@ pub(super) mod pixel_goal;
 mod pixels;
 mod repeats;
 mod reveal;
+mod sampled_layout;
 pub(super) mod sidebar;
 mod transforms;
 pub(super) mod viewport;

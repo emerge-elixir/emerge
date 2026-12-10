@@ -204,6 +204,12 @@ impl Window {
     pub(in crate::tree) fn hosts(&self, k: Key) -> bool {
         self.host == Some(k)
     }
+    pub(in crate::tree) fn same_selection(&self, host: Key, sequence: u64) -> bool {
+        self.host == Some(host) && self.stamp.is_some_and(|s| s.1 == sequence)
+    }
+    pub(in crate::tree) fn selects(&self, i: usize) -> bool {
+        self.ranges.iter().any(|r| r.contains(i))
+    }
     pub(in crate::tree) fn stationary(&mut self, revision: [u64; 2], frame: Rect) -> bool {
         let next = Some((revision, frame));
         let same = self.stationary == next;
@@ -559,6 +565,7 @@ impl Cache {
         port: Key,
         host: Key,
         (sequence, overlap): (u64, bool),
+        content_only: bool,
         w: &mut Window,
     ) -> bool {
         let kids = e.children(host);
@@ -638,6 +645,23 @@ impl Cache {
             return false;
         }
         let mut structure = reset || (banded && w.stamp.is_none_or(|s| s.0 != stamp.0));
+        // In a stable window, recording and projection consume the same
+        // changed child edges. The immutable ordinal tree preserves order, so
+        // these replacements need neither a sorted scratch list nor a walk of
+        // every visible (but unchanged) row. Packed hit membership, coverage
+        // and a different aperture still use the ordinary selection diff.
+        let sparse = content_only
+            && !reset
+            && !cover
+            && w.stamp.is_some_and(|s| !s.2)
+            && !draw_changed
+            && !interval_changed
+            && old_aperture == (w.clip, w.shift);
+        let mut edges = if sparse {
+            l.changed_edges(e, host)
+        } else {
+            0..0
+        };
         let mut next = w.ranges.clone();
         let mut changed = [false; 2];
         for side in 0..2 {
@@ -647,6 +671,9 @@ impl Cache {
                     || w.stamp
                         .is_none_or(|s| s.0[1] != stamp.0[1] || s.1 != sequence);
                 continue; // No per-hit selection pages or compiler changes list.
+            }
+            if sparse {
+                continue;
             }
             let clean = w.stamp.is_some_and(|s| s.0[side] == stamp.0[side]);
             if (side == 0 && draw_changed)
@@ -729,13 +756,36 @@ impl Cache {
         let mut todo = changes
             .each_ref()
             .map(|rs| rs.iter().cloned().flatten().peekable());
-        while let Some(i) = todo.iter_mut().filter_map(|it| it.peek().copied()).min() {
+        loop {
+            let (i, requested) = if sparse {
+                let Some(j) = edges.next() else {
+                    break;
+                };
+                let c = l.changed_child(j);
+                if e.slots[c].slot.is_some() {
+                    continue;
+                }
+                let i = l.scroll.ordinal(c).expect("settled band ordinal");
+                let requested = std::array::from_fn(|s| {
+                    !(packed && s == 1)
+                        && w.stamp.is_some_and(|p| p.0[s] != stamp.0[s])
+                        && next[s].contains(i)
+                });
+                if requested == [false; 2] {
+                    continue;
+                }
+                (i, requested)
+            } else {
+                let Some(i) = todo.iter_mut().filter_map(|it| it.peek().copied()).min() else {
+                    break;
+                };
+                (i, todo.each_mut().map(|it| it.next_if_eq(&i).is_some()))
+            };
             #[cfg(test)]
             {
                 self.ordinals += 1;
             }
             let k = kids[i];
-            let requested = todo.each_mut().map(|it| it.peek() == Some(&i));
             let missing = std::array::from_fn(|side| {
                 requested[side]
                     && get(w.root[side].as_deref(), w.n, i).is_none_or(|r| !r.valid(e, l, k, side))
@@ -744,11 +794,10 @@ impl Cache {
             if !coupled && missing != [false; 2] {
                 self.record(out, e, l, k, missing, window_draw);
             }
-            for (side, it) in todo.iter_mut().enumerate() {
-                if !requested[side] {
+            for (side, needed) in requested.into_iter().enumerate() {
+                if !needed {
                     continue;
                 }
-                it.next();
                 let mut row = get(w.root[side].as_deref(), w.n, i)
                     .cloned()
                     .unwrap_or_default();

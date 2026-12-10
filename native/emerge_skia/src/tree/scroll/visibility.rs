@@ -431,6 +431,10 @@ impl Query {
 #[cfg(test)]
 #[derive(Default, Debug, Clone, Copy)]
 pub(in crate::tree) struct Counts {
+    pub changed_edges: usize,
+    pub full_ordinary_edges: usize,
+    pub export_edges: usize,
+    pub project_jobs: [usize; 2],
     pub content_slots: usize,
     pub range_reads: usize,
     pub compose_reads: [usize; 2],
@@ -615,6 +619,8 @@ impl Ports {
             follows_content: bool,
             inspect: &mut impl FnMut(Key) -> bool,
         ) {
+            #[cfg(test)]
+            crate::tree::tests::BINDING_VISITS.set(crate::tree::tests::BINDING_VISITS.get() + 1);
             let follows = follows_content && !e.slots[k].slot.is_some_and(Slot::escapes);
             // Beyond an escaping edge only another port needs a new window;
             // do not inspect each submenu as its parent's anchor moves.
@@ -831,6 +837,8 @@ fn selected(
     }
     let mid = kids.len() / 2;
     let k = kids[mid];
+    #[cfg(test)]
+    crate::tree::tests::BAND_PROBES.set(crate::tree::tests::BAND_PROBES.get() + 1);
     if !want(entries[k].summary.facts) {
         return;
     }

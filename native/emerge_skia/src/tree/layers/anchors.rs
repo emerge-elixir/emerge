@@ -18,6 +18,9 @@ impl Layers {
         // An edit above the port can change its exposed shape without changing
         // its rectangular bounds. Stop at the ordinary content edge: the port
         // projects its selected branches. A scroll receipt never walks this path.
+        if let Some(slot) = self.projected.get_mut(k) {
+            slot.exposure_changed = true;
+        }
         if !self.projected.is_empty() && self.paint.get(k).is_some_and(|p| p.content.is_none()) {
             self.enqueue_exposed_ports(e, k);
         }
@@ -44,7 +47,7 @@ impl Layers {
         changed && !hidden
     }
     pub(super) fn refresh_scroll_bindings(&mut self, e: &Elements, host: Option<Key>, port: Key) {
-        let jobs = &mut self.jobs[Project as usize];
+        let jobs = &mut self.projection_jobs;
         let geometry = Geometry {
             frames: &self.local_frames,
             paint: &self.paint,
@@ -62,7 +65,7 @@ impl Layers {
                 let port = e.attrs[k].scroll.port();
                 let hidden = !port && !geometry.visible(e, k);
                 if port {
-                    jobs.push(e.depth(k), k, Outputs::Both);
+                    jobs.schedule(e.depth(k), k, ProjectionWake::Exposure);
                 } else if hidden != self.projected[k].anchor_hidden {
                     self.projected[k].anchor_hidden = hidden;
                     self.edge_epoch += 1;
@@ -71,7 +74,7 @@ impl Layers {
                     if !hidden {
                         for (slot, c) in e.nearby(k) {
                             if slot.escapes() {
-                                jobs.push(e.depth(c), c, Outputs::Both);
+                                jobs.schedule(e.depth(c), c, ProjectionWake::Exposure);
                             }
                         }
                     }

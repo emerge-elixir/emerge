@@ -2,6 +2,7 @@
 //! opportunity. A regular terminal pose stays effective without a ticking run.
 use super::*;
 pub(in crate::tree) mod fields;
+use size::Pending;
 use std::{
     sync::{Arc, OnceLock},
     time::{Duration, Instant},
@@ -10,7 +11,8 @@ use wire::regular::Spec;
 
 pub(super) mod allocation;
 pub(super) mod exit;
-mod opacity_size;
+mod fit;
+mod paint_size;
 pub(super) mod size;
 type Point = Arc<OnceLock<Instant>>;
 #[derive(Clone, Default)]
@@ -27,11 +29,11 @@ impl Endpoints {
 pub(super) enum Property {
     Regular(Spec),
     NaturalStart(Spec, Arc<OnceLock<f64>>), // first display-installed logical content extent
-    OpacitySize(Spec, Arc<size::Run>, f64, bool), // regular clock + size receipt
-    Enter(Spec, Arc<declaration::Block>, Option<Arc<size::Run>>),
+    PaintSize(Spec, Arc<size::Run>, f64, bool), // regular clock + size receipt
+    Enter(Spec, Arc<declaration::Block>, Pending),
     Exit(Spec, exit::Pose),
     ChangeSize(Arc<size::Run>),
-    ChangeGroup(Box<fields::Group>),
+    ChangeGroup(Option<Spec>, Box<fields::Group>),
     #[cfg(test)]
     Width(f64, f64),
     #[cfg(test)]
@@ -62,13 +64,15 @@ impl Sample {
     }
     pub fn apply_selected(self, a: &mut Attrs, raw: &[u8], cached: Option<Spec>, mask: u8) -> bool {
         match self {
-            Self::Value(_) if a.motion_effect.content_pass().is_some() => false,
             Self::Value(v)
-                if cached.is_none()
-                    && a.changes_size()
-                    && !matches!(a.motion_effect, MotionEffect::OpacitySize(_)) =>
+                if cached.is_none() && a.changes_size() && !a.motion_effect.paired_paint() =>
             {
-                let axis = if a.motion_effect == MotionEffect::ChangeHeight {
+                let axis = if matches!(
+                    a.motion_effect,
+                    MotionEffect::ContentHeight
+                        | MotionEffect::ShareHeight
+                        | MotionEffect::ChangeHeight
+                ) {
                     &mut a.sizing.height
                 } else {
                     &mut a.sizing.width
@@ -77,6 +81,7 @@ impl Sample {
                 *axis = Length::Px(v);
                 changed
             }
+            Self::Value(_) if a.motion_effect.resolved_axis().is_some() => false,
             Self::Value(pos) => cached
                 .unwrap_or_else(|| Spec::from_attrs(a, raw))
                 .apply_selected(raw, pos, a, None, mask),
@@ -97,6 +102,9 @@ impl Sample {
 }
 struct Track {
     allocation: Option<allocation::Allocation>,
+    // A natural endpoint in device pixels, independent of the sampled pose.
+    // Layout invalidations can forget it without publishing an edit.
+    intrinsic_operand: Cell<Option<f32>>,
     peer_clock: Option<Point>,
     cycle: u32,
     source: Arc<declaration::Block>,
@@ -120,26 +128,25 @@ impl Property {
     }
     fn spec(&self) -> Option<Spec> {
         match self {
-            Self::Regular(spec) | Self::NaturalStart(spec, _) | Self::OpacitySize(spec, ..) => {
+            Self::Regular(spec) | Self::NaturalStart(spec, _) | Self::PaintSize(spec, ..) => {
                 Some(*spec)
             }
-            Self::Exit(..) | Self::Enter(..) | Self::ChangeSize(_) | Self::ChangeGroup(_) => None,
+            Self::Exit(..) | Self::Enter(..) | Self::ChangeSize(_) | Self::ChangeGroup(None, _) => {
+                None
+            }
+            Self::ChangeGroup(Some(spec), _) => Some(*spec),
             #[cfg(test)]
             _ => None,
         }
     }
 }
 impl Track {
-    fn content_pass(&self) -> Option<layers::Pass> {
-        if matches!(self.property, Property::Exit(..)) {
-            None
-        } else {
-            self.source.attrs.motion_effect.content_pass()
-        }
+    fn needs_length_fit(&self) -> bool {
+        !matches!(self.property, Property::ChangeSize(_) | Property::Exit(..))
+            && self.source.attrs.motion_effect.resolved_axis().is_some()
     }
     fn remember(&mut self, change: &mut changes::Change) {
-        if self.content_pass().is_some()
-            || change.cold
+        if change.cold
             || !change.prior.empty()
             || change
                 .before
@@ -148,74 +155,105 @@ impl Track {
         {
             return;
         }
-        if let Some((_, value, _)) = self.opacity_size() {
-            change.prior = changes::Prior::OpacitySize(self.pose.opacity, value);
+        if let Some((axis, value)) = self.fitted() {
+            change.prior = changes::Prior::Length(axis as u8, value);
             return;
         }
-        if let Property::ChangeGroup(g) = &mut self.property {
-            change.prior = changes::Prior::Fields(g.previous());
+        if self.needs_length_fit() {
+            return;
+        }
+        if let Some((_, value, _)) = self.paint_size() {
+            change.prior = changes::Prior::PaintSize(self.current.value().unwrap(), value);
+            return;
+        }
+        if let Property::ChangeGroup(paint, g) = &mut self.property {
+            change.prior = changes::Prior::Fields(g.previous(paint.and(self.current.value())));
+            return;
+        }
+        if self.terminal
+            && !self.at_fill_endpoint()
+            && let Property::Enter(_, _, pending) = &mut self.property
+        {
+            let paint = self.source.attrs.animation.follows().then_some(0.);
+            change.prior = match pending {
+                Pending::Group(g) => changes::Prior::Fields(g.previous(paint)),
+                Pending::One(_, run) if paint.is_some() => changes::Prior::PaintSize(0., run.from),
+                Pending::One(_, run) => {
+                    changes::Prior::Sample(Sample::Value(run.from), self.source.clone())
+                }
+                Pending::None if paint.is_some() => {
+                    changes::Prior::Sample(Sample::Value(0.), self.source.clone())
+                }
+                Pending::None => return,
+            };
             return;
         }
         let source = match &self.property {
-            Property::Enter(_, _, pending) if self.terminal && !self.at_fill_endpoint() => {
-                if let Some(run) = pending {
-                    change.prior =
-                        changes::Prior::Sample(Sample::Value(run.from), self.source.clone());
-                } else if self.source.attrs.animation.follows() {
-                    change.prior = changes::Prior::Sample(Sample::Value(0.), self.source.clone());
-                }
-                return;
-            }
             Property::Enter(_, captured, _) => captured,
             _ => &self.source,
         };
         change.enter_before = matches!(self.property, Property::Enter(..));
         change.exit_before = matches!(self.property, Property::Exit(..));
-        change.prior = if self.pose.motion_effect == MotionEffect::CardTurn {
-            changes::Prior::CardTurn(self.current, source.clone())
-        } else {
-            changes::Prior::Sample(self.current, source.clone())
-        };
+        change.prior = changes::Prior::Sample(self.current, source.clone());
     }
-    // The entrance release frame already contains frame zero of the successor.
-    // Only its installation may start that regular clock.
+    // The installed release already contains regular row zero and/or the
+    // pending size source. Their clocks share this origin, not a duration.
     fn handoff(&mut self, installed: Instant) -> bool {
-        if let Property::Enter(_, captured, pending) = &mut self.property
-            && let Some(run) = pending.take()
-        {
-            let from = run.install_source(installed);
-            if captured.attrs.has_fill_enter() {
-                self.pose.clone_from(&self.source.attrs);
-                self.pose.sizing.width = Length::Px(from);
-            }
-            self.current = Sample::Value(from);
-            self.terminal = run.finished();
-            self.first = None;
-            self.end = None;
-            self.property = Property::ChangeSize(run);
-            return true;
-        }
-        if !matches!(self.property, Property::Enter(..)) || !self.source.attrs.animation.follows() {
+        let Property::Enter(_, captured, pending) = &mut self.property else {
             return false;
-        }
-        self.property = Property::Regular(Spec::from_attrs(&self.source.attrs, &self.source.raw));
+        };
+        let paint = self
+            .source
+            .attrs
+            .animation
+            .follows()
+            .then(|| Spec::from_attrs(&self.source.attrs, &self.source.raw));
+        let (property, value, done) = match std::mem::take(pending) {
+            Pending::Group(g) => {
+                g.install_sources(installed);
+                let done = paint.is_none() && g.finished();
+                (Property::ChangeGroup(paint, g), 0., done)
+            }
+            Pending::One(_, run) => {
+                let from = run.install_source(installed);
+                let done = run.finished();
+                if captured.attrs.has_fill_enter() {
+                    self.pose.clone_from(&self.source.attrs);
+                    self.pose.sizing.width = Length::Px(from);
+                }
+                match paint {
+                    Some(spec) => (Property::PaintSize(spec, run, from, done), 0., false),
+                    None => (Property::ChangeSize(run), from, done),
+                }
+            }
+            Pending::None => match paint {
+                Some(spec) => (Property::Regular(spec), 0., false),
+                None => return false,
+            },
+        };
+        self.property = property;
         self.first = None;
-        self.end = Some(Default::default());
+        self.end = paint.map(|_| Default::default());
         self.start = installed;
-        self.current = Sample::Value(0.);
-        self.terminal = false;
+        self.current = Sample::Value(value);
+        self.terminal = done;
         true
     }
     fn release_enter(&mut self) {
         self.pose.clone_from(&self.source.attrs);
-        if let Property::Enter(_, _, Some(run)) = &self.property {
-            self.pose.sizing.width = Length::Px(run.from);
-        } else if self.source.attrs.animation.follows() {
+        if self.source.attrs.animation.follows() {
             Spec::from_attrs(&self.source.attrs, &self.source.raw).apply(
                 &self.source.raw,
                 0.,
                 &mut self.pose,
             );
+        }
+        match &self.property {
+            Property::Enter(_, _, Pending::One(field, run)) => {
+                field.write(run.from, &mut self.pose);
+            }
+            Property::Enter(_, _, Pending::Group(g)) => g.write(&mut self.pose),
+            _ => (),
         }
     }
     fn fill_entrance(&self) -> bool {
@@ -227,7 +265,7 @@ impl Track {
             && self.fill_entrance()
     }
     fn pending_fill_change(&self) -> bool {
-        matches!(&self.property, Property::Enter(_, b, Some(_)) if b.attrs.has_fill_enter())
+        matches!(&self.property, Property::Enter(_, b, Pending::One(..)) if b.attrs.has_fill_enter())
     }
     fn needs_plain_width(&self) -> bool {
         self.at_fill_endpoint()
@@ -270,7 +308,7 @@ impl Track {
     fn value(&self, at: Instant) -> (Sample, bool, u32) {
         let elapsed = self.elapsed(at);
         match self.property {
-            Property::ChangeGroup(_) => unreachable!("axes sampled together"),
+            Property::ChangeGroup(..) => unreachable!("group sampled together"),
             Property::ChangeSize(ref w) => {
                 let (v, done) = w.sample(at);
                 (v, done, 0)
@@ -279,7 +317,7 @@ impl Track {
             | Property::Enter(spec, ..)
             | Property::Regular(spec)
             | Property::NaturalStart(spec, _)
-            | Property::OpacitySize(spec, ..) => {
+            | Property::PaintSize(spec, ..) => {
                 let (pos, done, cycle) = spec.position(elapsed);
                 (Sample::Value(pos), done, cycle)
             }
@@ -303,8 +341,8 @@ impl Track {
                     Property::Exit(..)
                     | Property::Regular(_)
                     | Property::NaturalStart(..)
-                    | Property::OpacitySize(..)
-                    | Property::ChangeGroup(_)
+                    | Property::PaintSize(..)
+                    | Property::ChangeGroup(..)
                     | Property::ChangeSize(_)
                     | Property::Enter(..) => {
                         unreachable!()
@@ -321,6 +359,10 @@ pub(super) struct Motion {
     sampled_at: Option<Instant>, // layout reads the same opportunity as the owners
     tracks: HashMap<Key, Track>,
     active: Vec<Key>,
+    fits: Vec<fit::Member>,
+    fit_topology: Option<u64>,
+    fit_view: [u32; 3],
+    distributed: HashMap<Key, (Key, usize, Attrs)>,
 }
 impl Motion {
     pub fn sizes_axis(&self, k: Key, axis: usize) -> bool {
@@ -328,35 +370,35 @@ impl Motion {
             |t| matches!(t.property, Property::Regular(s) if s.sizes_axis(&t.source.raw,axis)),
         )
     }
-    pub fn select_scale_site(&mut self, k: Key, stats: &Subtree, change: &mut changes::Change) {
-        let t = self.tracks.get_mut(&k).expect("regular scale track");
-        let active = t.source.attrs.card_basis(stats).is_some();
-        if active != (t.pose.motion_effect == MotionEffect::CardTurn) {
-            t.remember(change);
-            t.pose.clone_from(&t.source.attrs);
-            if active {
-                t.pose.motion_effect = MotionEffect::CardTurn;
-            }
-            t.current
-                .apply(&mut t.pose, &t.source.raw, t.property.spec());
+    #[cfg(test)]
+    pub(in crate::tree) fn reverse_active(&mut self) {
+        self.active.reverse();
+        for (i, k) in self.active.iter().enumerate() {
+            self.tracks.get_mut(k).unwrap().slot = Some(i);
         }
     }
     pub fn has_tracks(&self) -> bool {
         !self.tracks.is_empty()
     }
-    pub fn reserve(&mut self, n: usize) -> Result<(), String> {
+    pub fn reserve(&mut self, n: usize, distributed: usize) -> Result<(), String> {
         self.tracks
             .try_reserve(2 * n)
             .map_err(pool::capacity_error)?;
+        self.distributed
+            .try_reserve(distributed)
+            .map_err(pool::capacity_error)?;
+        pool::reserve(&mut self.fits, n)?;
         pool::reserve(&mut self.active, n)
     }
     // Pose and clock are inline in the owner map. A replaced run may also
     // have an acknowledgement in each sealed reader. Allow a building and a
     // replacing bank, including conversion of the temporary Vec to Arc<[Point]>.
-    pub fn credit(n: usize) -> u128 {
+    pub fn credit(n: usize, distributed: usize) -> u128 {
         let n = n as u128;
-        base_price::hash::<true, Key, Track>(2 * n)
+        base_price::hash::<true, Key, (Key, usize, Attrs)>(distributed as u128)
+            + base_price::hash::<true, Key, Track>(2 * n)
             + base_price::array::<true, Key>(n)
+            + base_price::array::<true, fit::Member>(n)
             // A live enter owns both a start and a completion point. Each
             // older reader can retain one distinct point after replacement.
             + n * (SESSION_READERS as u128 + 3)
@@ -366,13 +408,15 @@ impl Motion {
             + (SESSION_READERS as u128 + 2) * base_price::array::<true, Point>(2 * n)
     }
     pub fn get(&self, k: Key) -> Option<&Attrs> {
+        if !self.distributed.is_empty()
+            && let Some((_, _, a)) = self.distributed.get(&k)
+        {
+            return Some(a);
+        }
         if self.tracks.is_empty() {
             None
         } else {
-            self.tracks
-                .get(&k)
-                .filter(|t| t.content_pass().is_none())
-                .map(|t| &t.pose)
+            self.tracks.get(&k).map(|t| &t.pose)
         }
     }
     // Color-only state selection changes ink, not the sampled geometry or clock.
@@ -385,11 +429,24 @@ impl Motion {
     pub fn select_colors(&mut self, k: Key, mask: u8) {
         if let Some(t) = self.tracks.get_mut(&k) {
             let a = t.source.styled(mask);
-            t.pose.background = a.background;
-            t.pose.decor.background_gradient = a.decor.background_gradient;
-            t.pose.image_src = a.image_src;
-            t.pose.color = a.color;
-            t.pose.font_gradient = a.font_gradient;
+            // A paired table and its states have disjoint ownership. Restore
+            // only the channels the states can select (including on leave);
+            // the other ink may be between regular rows, not at key zero.
+            let inks = if t.source.attrs.motion_effect.paired_paint() {
+                let states = &t.source.attrs.states;
+                states.ink_mask(states.present())
+            } else {
+                3
+            };
+            if inks & 1 != 0 {
+                t.pose.background = a.background;
+                t.pose.decor.background_gradient = a.decor.background_gradient;
+                t.pose.image_src = a.image_src;
+            }
+            if inks & 2 != 0 {
+                t.pose.color = a.color;
+                t.pose.font_gradient = a.font_gradient;
+            }
             if let Property::Regular(spec) = t.property {
                 t.current.apply_selected(
                     &mut t.pose,
@@ -414,13 +471,16 @@ impl Motion {
     }
     pub fn remove(&mut self, k: Key) {
         self.freeze(k);
-        self.tracks.remove(&k);
+        if self.tracks.remove(&k).is_some() {
+            self.fit_topology = None;
+        }
     }
     fn insert(&mut self, k: Key, mut t: Track, running: bool) {
         t.slot = running.then(|| {
             self.active.push(k);
             self.active.len() - 1
         });
+        self.fit_topology = None;
         self.tracks.insert(k, t);
     }
     pub fn inherit(&mut self, old: &mut Self, v: &declaration::Records) {
@@ -462,6 +522,7 @@ impl Motion {
             k,
             Track {
                 allocation: None,
+                intrinsic_operand: Default::default(),
                 peer_clock: None,
                 cycle: 0,
                 source: source.clone(),
@@ -487,7 +548,19 @@ impl Motion {
         from.apply(a);
         spec.apply_from(&t.source.raw, s.value().unwrap(), a, Some(from));
     }
+    // A borrowed width/height must not keep the old declaration's other
+    // fields (notably image offsets) visible between publication and layout.
+    fn withdraw_cell(&mut self, k: Key, change: &mut changes::Change) {
+        if !self.distributed.is_empty()
+            && let Some((_, i, a)) = self.distributed.remove(&k)
+            && change.prior.empty()
+            && let Length::Px(v) = a.sizing.axis(i)
+        {
+            change.prior = changes::Prior::Length(i as u8, v);
+        }
+    }
     pub fn withdraw(&mut self, k: Key, change: &mut changes::Change) {
+        self.withdraw_cell(k, change);
         if let Some(t) = self.tracks.get_mut(&k) {
             t.remember(change);
             self.remove(k);
@@ -502,6 +575,7 @@ impl Motion {
         mounted_enter: bool,
         released_width: impl FnOnce() -> Option<Length>,
     ) {
+        self.withdraw_cell(k, change);
         let released_width = std::cell::LazyCell::new(released_width);
         let mut keep_fill = false;
         if let Some(t) = self.tracks.get_mut(&k) {
@@ -528,14 +602,7 @@ impl Motion {
                 t.remember(change);
                 t.pose.clone_from(&source.attrs);
                 if let Property::Enter(spec, captured, pending) = &mut t.property {
-                    size::Run::defer_width(
-                        pending,
-                        source,
-                        t.source.attrs.sizing.width,
-                        *spec,
-                        captured,
-                        keep_fill,
-                    );
+                    pending.prepare(source, &t.source.attrs, *spec, captured, keep_fill);
                     if !t.terminal || keep_fill {
                         spec.apply_enter(captured, t.current.value().unwrap(), &mut t.pose);
                     }
@@ -562,15 +629,18 @@ impl Motion {
             self.withdraw(k, change);
             return;
         }
-        if source.attrs.changes()
-            && !matches!(source.attrs.motion_effect, MotionEffect::OpacitySize(_))
-            && !mounted_enter
-        {
+        if source.attrs.changes() && !source.attrs.motion_effect.paired_paint() && !mounted_enter {
             if !self.tracks.contains_key(&k)
                 && let Some(Length::Px(from)) = *released_width
             {
                 // A proved literal release, or the latest display-installed Row allocation.
-                self.install_size(k, source, at, size::Run::width(source, from), from);
+                self.install_size(
+                    k,
+                    source,
+                    at,
+                    size::Run::for_field(source, fields::Field::Width, from),
+                    from,
+                );
             } else {
                 self.bind_size(k, source, change, at);
             }
@@ -583,7 +653,11 @@ impl Motion {
         {
             return;
         }
-        let size = self.paired_dimension(k, source);
+        let changes = if mounted_enter {
+            None
+        } else {
+            self.paired_changes(k, source)
+        };
         let spec = if mounted_enter {
             Spec::from_enter(&source.attrs, &source.raw)
         } else {
@@ -603,14 +677,14 @@ impl Motion {
             }) {
                 t.pose.clone_from(&source.attrs);
                 t.current.apply(&mut t.pose, &source.raw, Some(spec));
-                if size.is_some() && t.slot.is_none() {
+                if changes.is_some() && t.slot.is_none() {
                     t.slot = Some(self.active.len());
                     self.active.push(k);
                 }
                 if let Property::NaturalStart(s, _) = &mut t.property {
                     *s = spec;
                 } else {
-                    t.property = Property::regular(spec, size, &mut t.pose);
+                    t.property = Property::regular(spec, changes, &mut t.pose);
                 }
                 t.source = source.clone();
                 return;
@@ -622,15 +696,8 @@ impl Motion {
             Property::NaturalStart(spec, Default::default())
         } else if mounted_enter {
             spec.apply_enter(source, 0., &mut pose);
-            let mut pending = None;
-            size::Run::defer_width(
-                &mut pending,
-                source,
-                source.attrs.sizing.width,
-                spec,
-                source,
-                false,
-            );
+            let mut pending = Pending::None;
+            pending.prepare(source, &source.attrs, spec, source, false);
             Property::Enter(spec, source.clone(), pending)
         } else {
             if source.attrs.animation.follows()
@@ -638,12 +705,13 @@ impl Motion {
             {
                 spec.apply(&source.raw, 0., &mut pose);
             }
-            Property::regular(spec, size, &mut pose)
+            Property::regular(spec, changes, &mut pose)
         };
         self.insert(
             k,
             Track {
                 allocation: None,
+                intrinsic_operand: Default::default(),
                 peer_clock: None,
                 cycle: 0,
                 source: source.clone(),
@@ -680,15 +748,22 @@ impl Tree {
                 if placed {
                     t.remember(&mut e.slots[k].change);
                 }
+                m.fit_topology = None;
                 !t.handoff(at)
             } else {
                 false
             };
-            if retired && t.opacity_size().is_none_or(|(run, _, _)| run.finished())
+            if retired
+                && t.paint_size().is_none_or(|(run, _, _)| run.finished())
+                && !matches!(&t.property,Property::ChangeGroup(_,g) if !g.finished())
                 || t.property.size().is_some_and(|w| w.finished())
-                || matches!(&t.property,Property::ChangeGroup(r) if r.finished())
+                || matches!(&t.property,Property::ChangeGroup(None,r) if r.finished())
             {
                 if matches!(t.property, Property::Enter(..)) {
+                    if t.fitted().is_some() {
+                        t.remember(&mut e.slots[k].change);
+                        placed = true;
+                    }
                     m.remove(k);
                 } else {
                     m.unlist(i);
@@ -696,8 +771,6 @@ impl Tree {
             }
             if placed {
                 e.touch(k);
-                self.layers
-                    .enqueue(layers::Pass::Flow, e.layout_parent(k).unwrap(), e);
             }
         }
         !e.attrs.motion.active.is_empty()
@@ -709,8 +782,16 @@ impl Tree {
         for i in 0..e.attrs.motion.active.len() {
             let k = e.attrs.motion.active[i];
             let t = e.attrs.motion.tracks.get_mut(&k).unwrap();
-            if let Property::ChangeGroup(g) = &t.property {
-                let (dirty, samples) = g.samples(at, &mut t.pose);
+            if let Property::ChangeGroup(spec, g) = &t.property {
+                let paint =
+                    spec.map(|s| (s, s.position(t.elapsed(at))))
+                        .map(|(spec, (p, done, _))| {
+                            let ink = t.current != Sample::Value(p)
+                                && spec.apply(&t.source.raw, p, &mut t.pose);
+                            (Sample::Value(p), done, ink)
+                        });
+                let (extent, samples) = g.samples(at, &mut t.pose);
+                let dirty = extent || paint.is_some_and(|(_, _, ink)| ink);
                 if dirty {
                     if e.slots[k].change.before.is_none() {
                         e.slots[k].change.style_before =
@@ -718,10 +799,16 @@ impl Tree {
                     }
                     t.remember(&mut e.slots[k].change);
                 }
-                let Property::ChangeGroup(g) = &mut t.property else {
+                let Property::ChangeGroup(_, g) = &mut t.property else {
                     unreachable!()
                 };
-                t.terminal = g.advance(samples);
+                let fields_done = g.advance(samples);
+                if let Some((pos, done, _)) = paint {
+                    t.current = pos;
+                    t.terminal = done;
+                } else {
+                    t.terminal = fields_done;
+                }
                 if dirty {
                     self.layers.exits.changed(k);
                     e.touch(k);
@@ -730,16 +817,13 @@ impl Tree {
                 continue;
             }
             let (v, done, cycle) = t.value(at);
-            if matches!(t.property, Property::OpacitySize(..)) {
-                let (dirty, pass) = t.sample_opacity_size(at, v, done, &mut e.slots[k].change);
-                if dirty {
-                    if let Some(pass) = pass {
-                        self.layers.enqueue(
-                            pass,
-                            e.layout_parent(k).expect("ordinary size allocation"),
-                            e,
-                        );
+            if matches!(t.property, Property::PaintSize(..)) {
+                if t.sample_paint_size(at, v, done, &mut e.slots[k].change) {
+                    if t.source.attrs.states.any() && e.slots[k].change.before.is_none() {
+                        e.slots[k].change.style_before =
+                            e.attrs.active.get(&k).copied().unwrap_or(0);
                     }
+                    self.layers.exits.changed(k);
                     e.touch(k);
                     changed = true;
                 }
@@ -747,9 +831,10 @@ impl Tree {
             }
             if t.fill_entrance() {
                 if t.sample_fill_entrance(v, done, &mut e.slots[k].change) {
-                    let parent = e.layout_parent(k).expect("ordinary entrance");
+                    if t.terminal && !t.at_fill_endpoint() {
+                        e.attrs.motion.fit_topology = None;
+                    }
                     e.touch(k);
-                    self.layers.enqueue(layers::Pass::Flow, parent, e);
                     changed = true;
                 }
                 continue;
@@ -770,7 +855,7 @@ impl Tree {
                 t.terminal = done;
                 continue;
             }
-            if let Some(pass) = t.content_pass() {
+            if t.needs_length_fit() {
                 let mut adjacent = false;
                 if let Some(axis) = t.source.attrs.motion_effect.keyframe_axis()
                     && let Some(s) = t.property.spec()
@@ -786,42 +871,10 @@ impl Tree {
                 }
                 t.current = v;
                 t.terminal = done;
-                let own_offer = t
-                    .source
-                    .attrs
-                    .direct_offer_axis(|| e.slots[k].parent.map(|p| e.slots[p].shape));
-                let owner = if own_offer.is_none()
-                    && matches!(pass, layers::Pass::Flow | layers::Pass::Place)
-                {
-                    e.layout_parent(k).unwrap()
-                } else {
-                    k
-                };
-                if (wrap || adjacent)
-                    && let Some(axis) = e.attrs[k].motion_effect.keyframe_axis()
-                {
-                    // Invalidate the group's usual first-owner stamp, keeping its old
-                    // charges available until all new interval inputs have been read.
-                    if let Some(first) = e
-                        .children(owner)
-                        .iter()
-                        .copied()
-                        .find(|&c| e.attrs[c].motion_effect.keyframe_axis() == Some(axis))
-                    {
-                        e.attrs.motion.invalidate_pool(first);
-                    }
+                if wrap || adjacent {
+                    e.attrs.motion.invalidate_pool(k);
                 }
                 e.touch(k);
-                self.layers.enqueue(pass, owner, e);
-                if let MotionEffect::NaturalParent(axis) = e.attrs[k].motion_effect
-                    && e.children(k).len() == 2
-                {
-                    self.layers.enqueue(
-                        [layers::Pass::Flow, layers::Pass::Place][usize::from(axis)],
-                        k,
-                        e,
-                    );
-                }
                 changed = true;
                 continue;
             }
@@ -913,6 +966,7 @@ impl Tree {
             key,
             Track {
                 allocation: None,
+                intrinsic_operand: Default::default(),
                 peer_clock: None,
                 cycle: 0,
                 source: b.clone(),

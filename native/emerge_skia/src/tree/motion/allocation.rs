@@ -343,11 +343,6 @@ impl Motion {
             a.dirty = true;
         }
     }
-    pub(in crate::tree) fn clear_allocation(&mut self, k: Key) {
-        if let Some(t) = self.tracks.get_mut(&k) {
-            t.allocation = None;
-        }
-    }
     pub(in crate::tree) fn set_allocation(&mut self, k: Key, basis: Basis, ends: [f32; 2]) {
         self.allocate(k, basis, ends, false);
     }
@@ -551,9 +546,9 @@ impl Motion {
     }
     pub(in crate::tree) fn allocation_charge(&self, k: Key, scale: f32) -> Option<f32> {
         let t = self.tracks.get(&k)?;
-        if matches!(t.source.attrs.motion_effect, MotionEffect::OpacitySize(_)) {
+        if matches!(t.source.attrs.motion_effect, MotionEffect::PaintSize(..)) {
             return t
-                .opacity_size()
+                .paint_size()
                 .map(|(_, value, _)| scale::pixels(value, scale));
         }
         let pos = t.current.value()?;

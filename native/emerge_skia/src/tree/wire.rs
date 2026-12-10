@@ -330,7 +330,48 @@ pub(super) fn change_timing(data: &[u8]) -> Result<[Option<AxisTiming>; 7]> {
     }
     Ok(axes)
 }
+impl MotionEffect {
+    fn handoff_mask(self) -> Option<u8> {
+        match self {
+            Self::ChangeWidth => Some(1),
+            Self::ChangeHeight => Some(2),
+            Self::ChangeGroup(m, None) if m & !Field::SIZE_ALPHA == 0 => Some(m),
+            _ => None,
+        }
+    }
+}
 impl Attrs {
+    pub(super) fn covers_change(&self, captured: u8, fields: u8) -> bool {
+        let captured = if fields & Field::ALPHA == 0 {
+            captured & 3
+        } else {
+            captured
+        };
+        fields & captured == fields && (fields == captured || !self.animation.has_exit())
+    }
+    pub(super) fn deferred_fields(&self) -> Option<u8> {
+        // FOLLOW on a pair proves bounded paint and literal changed axes.
+        match self.motion_effect {
+            MotionEffect::PaintSize(i, _) if self.animation.follows() => Some(1 << i),
+            MotionEffect::ChangeGroup(m, Some(_))
+                if self.animation.follows() && m & !Field::SIZE_ALPHA == 0 =>
+            {
+                Some(m)
+            }
+            MotionEffect::ChangeWidth if self.allows_deferred_width() => Some(1),
+            effect if !self.animation.has_exit() && self.layout_scale.is_none() => {
+                effect.handoff_mask()
+            }
+            _ => None,
+        }
+    }
+    fn set_change_offsets(&mut self, mask: u8, paint: &[u32; 5]) {
+        for field in Field::of(mask) {
+            if let Some(slot) = field.raw_slot() {
+                self.shape_at[slot] = paint[field as usize - 2];
+            }
+        }
+    }
     pub(super) fn allows_deferred_width(&self) -> bool {
         self.motion_effect == MotionEffect::ChangeWidth
             && self.exit_axes() == 0
@@ -338,22 +379,24 @@ impl Attrs {
     }
     pub(super) fn has_fill_enter(&self) -> bool {
         self.motion_effect == MotionEffect::FillEnter
-            || self.width_change_enter() && self.shape_at[2] == 1
+            || self.motion_effect == MotionEffect::ChangeWidth
+                && self.shape_at[1] != 0
+                && self.shape_at[2] == 1
     }
-    fn width_change_enter(&self) -> bool {
-        self.motion_effect == MotionEffect::ChangeWidth && self.shape_at[1] != 0
+    fn change_enter(&self) -> bool {
+        self.motion_effect.handoff_mask().is_some() && self.shape_at[1] != 0
     }
     pub(super) fn changes(&self) -> bool {
-        matches!(self.motion_effect, MotionEffect::ChangeGroup(_)) || self.changes_size()
+        matches!(self.motion_effect, MotionEffect::ChangeGroup(..)) || self.changes_size()
     }
     pub(super) fn changes_size(&self) -> bool {
-        if let MotionEffect::ChangeGroup(m) = self.motion_effect {
+        if let MotionEffect::ChangeGroup(m, _) = self.motion_effect {
             return m & 3 != 0;
         }
         matches!(
             self.motion_effect,
             MotionEffect::ChangeWidth
-                | MotionEffect::OpacitySize(_)
+                | MotionEffect::PaintSize(..)
                 | MotionEffect::ChangeHeight
                 | MotionEffect::ShareWidth
                 | MotionEffect::ShareHeight
@@ -498,7 +541,7 @@ fn decode_funded(
                 let effect = match mask {
                     1 => MotionEffect::ChangeWidth,
                     2 => MotionEffect::ChangeHeight,
-                    m => MotionEffect::ChangeGroup(m),
+                    m => MotionEffect::ChangeGroup(m, None),
                 };
                 declared_change = Some((offset, effect));
             }
@@ -512,7 +555,7 @@ fn decode_funded(
                     return Err("size-changing exit requires an El".into());
                 }
                 if let Some(axes) = axes {
-                    a.exit_at = offset | (u32::from(axes) << 30);
+                    a.secondary_policy_at = offset | (u32::from(axes) << 30);
                 }
                 a.animation.declare_exit();
             }
@@ -591,7 +634,7 @@ fn decode_funded(
                 if !s.is_finite() || s <= 0. {
                     return Err("layout scale must be finite and positive".into());
                 }
-                a.layout_scale = Some(s);
+                a.layout_scale = Some(scale::Factor::from_positive(s));
             }
             tag @ (40..=45 | 57 | 58 | 61 | 71..=74 | 88) => a.actions.set(tag, r.flag()?),
             76 => a.autofocus = r.flag()?,
@@ -610,22 +653,46 @@ fn decode_funded(
     // A one-shot has no change clock. Validate the authored dimension as
     // usual, but reserve the row cursor for the disjoint regular paint spec.
     let disjoint = declared_change.is_some() && a.animation.sampled();
+    // FOLLOW lets a captured dimension entrance release to both clocks, even if a
+    // later edit omits the entrance. No shared operand, style, or material table.
+    let successor_fields = declared_change
+        .and_then(|(_, e)| e.handoff_mask())
+        .filter(|mask| {
+            Field::of(*mask & 3).all(|f| pixel_axes[f as usize])
+                && !states.any()
+                && !layout_angle
+                && a.layout_scale.is_none()
+                && !a.scroll.tracked()
+                && !a.animation.has_exit()
+                && regular.as_ref().is_some_and(|(s, r)| s.supports_enter(r))
+        });
     if let Some((at, effect)) = declared_change {
         if disjoint {
-            let axis = usize::from(effect == MotionEffect::ChangeHeight);
-            if live && (a.layout_scale.is_some() || a.scroll.tracked())
-                || !matches!(
-                    effect,
-                    MotionEffect::ChangeWidth | MotionEffect::ChangeHeight
-                )
-                || !(pixel_axes[axis] || literal_fill[axis])
-                || !regular.as_ref().is_some_and(|(_, r)| r.only(&[35]))
-                || entrance.is_some()
+            let compatible = regular.as_ref().is_some_and(|(spec, r)| match effect {
+                MotionEffect::ChangeGroup(mask, _) => {
+                    !a.animation.has_exit()
+                        && spec.independent_paint(r)
+                        && Field::of(mask).all(|f| !r.has(f.tag()))
+                }
+                MotionEffect::ChangeWidth | MotionEffect::ChangeHeight => {
+                    let axis = usize::from(effect == MotionEffect::ChangeHeight);
+                    (pixel_axes[axis] || literal_fill[axis])
+                        && (r.only(&[35])
+                            || pixel_axes[axis]
+                                && !a.animation.has_exit()
+                                && spec.independent_paint(r))
+                }
+                _ => false,
+            });
+            if !compatible
+                || live && (a.layout_scale.is_some() || a.scroll.tracked())
+                || entrance.as_ref().is_some_and(|(_, s, r)| {
+                    successor_fields.is_none_or(|axes| !a.covers_change(s.entrance_fields(r), axes))
+                })
                 || fill_enter_at.is_some()
                 || still_enter.is_some()
                 || still_font_enter.is_some()
                 || a.exit_axes() != 0
-                || states.any()
             {
                 return Err("unsupported composition of regular and change policies".into());
             }
@@ -766,7 +833,7 @@ fn decode_funded(
     }
     if a.motion_effect == MotionEffect::ChangeHeight && !pixel_axes[1] && !literal_fill[1] {
         a.motion_effect = MotionEffect::ContentHeight;
-        if shape != Shape::El
+        if !(shape == Shape::El || shape == Shape::Column && !a.animation.has_exit() && !disjoint)
             || a.sizing.height != Length::Content
             || !literal_content_height
             || a.sizing.width != Length::Fill
@@ -779,7 +846,7 @@ fn decode_funded(
                 "unsupported height change: expected a fill-width content-height accordion".into(),
             );
         }
-    } else if let MotionEffect::ChangeGroup(mask) = a.motion_effect {
+    } else if let MotionEffect::ChangeGroup(mask, _) = a.motion_effect {
         if shape != Shape::El
             || a.scroll.port()
             || layout_angle
@@ -787,7 +854,7 @@ fn decode_funded(
         {
             return Err("unsupported change policy owner".into());
         }
-        a.shape_at[1..].copy_from_slice(&paint_offsets[2..]);
+        a.set_change_offsets(mask, &paint_offsets);
         for f in Field::of(mask) {
             match f {
                 Field::Width | Field::Height => {
@@ -819,7 +886,25 @@ fn decode_funded(
         let content = axis == 0
             && a.sizing.width == Length::Content
             && a.declared_axes[0] == DeclaredAxis::Content;
-        if shape != Shape::El
+        let content_row = shape == Shape::Row
+            && content
+            && pixel_axes[1]
+            && largest_px[1] <= CHANGE_WIDTH_LIMIT
+            && !states.any()
+            && !a.animation.has_exit()
+            && a.layout_scale.is_none()
+            && a.decor.border == [0.; 4]
+            && a.sizing
+                .padding
+                .into_iter()
+                .chain(a.sizing.spacing)
+                .all(|n| n <= scale::LABEL_METRIC_LIMIT);
+        if shape == Shape::Row && content && !content_row {
+            return Err(
+                "content width Row requires a bounded fixed height and plain layout".into(),
+            );
+        }
+        if !(shape == Shape::El || content_row)
             || !(pixel_axes[axis] || content || literal_fill[axis])
             || (states.any() && !states.solid_colors(raw, !content)?)
             || a.scroll.port()
@@ -840,6 +925,26 @@ fn decode_funded(
         }
     }
     if disjoint {
+        // The change owner checks above validated all state variants as solid
+        // colors. The union (not just the currently selected variant) must be
+        // disjoint from the paint table. Do not extend the opacity/fill proof.
+        if states.any() {
+            let (spec, reach) = regular.as_ref().expect("validated paint pairing");
+            let inks = states.ink_mask(states.present());
+            if a.animation.has_exit()
+                || matches!(
+                    a.motion_effect,
+                    MotionEffect::ShareWidth | MotionEffect::ShareHeight
+                )
+                || spec.material.is_some()
+                || inks & 1 != 0 && reach.has(12)
+                || inks & 2 != 0 && reach.has(17)
+            {
+                return Err(
+                    "unsupported composition of paired animation and interaction styles".into(),
+                );
+            }
+        }
         a.motion_effect = MotionEffect::None;
     }
     // Only classify a size successor as handoff-capable when sampling it cannot
@@ -869,14 +974,17 @@ fn decode_funded(
                         .into(),
                 );
             }
-            a.shape_at[3] = u32::from(axes);
+            a.shape_at[3] = u32::from(spec.entrance_fields(&reach));
         }
         if states.any() {
             return Err("unsupported enter animation with interaction overrides".into());
         }
         if a.changes() {
-            if !a.allows_deferred_width() || spec.entrance_axes(&reach) != Some(1) {
-                return Err("enter/change handoff requires a matching literal pixel width".into());
+            if !a
+                .deferred_fields()
+                .is_some_and(|axes| a.covers_change(spec.entrance_fields(&reach), axes))
+            {
+                return Err("enter/change handoff requires matching captured fields".into());
             }
             a.shape_at[1] = at as u32;
             regular = Some((spec, reach));
@@ -929,9 +1037,11 @@ fn decode_funded(
                 }
             }
         }
+        let transform = standalone_regular && reach.only(&[78, 79]);
         let owner_ok = match spec.material {
             None if main_pixels => true,
             None if shape == Shape::Row && a.motion_effect == MotionEffect::Enter => true,
+            None if transform => true,
             Some(regular::Material::Svg) => shape == Shape::Image && a.svg_expected,
             None if reach.only(&[16, 49, 50]) => matches!(
                 shape,
@@ -950,9 +1060,9 @@ fn decode_funded(
             ),
             _ => shape == Shape::El,
         };
-        let enter = a.motion_effect == MotionEffect::Enter || a.width_change_enter();
+        let enter = a.motion_effect == MotionEffect::Enter || a.change_enter();
         if !enter
-            && !disjoint
+            && (!disjoint || successor_fields.is_some())
             && (spec.supports_enter(&reach) || pixel_successor)
             && shape == Shape::El
         {
@@ -1019,13 +1129,12 @@ fn decode_funded(
             a.shape_at[2] = states.padding_at;
         }
         if let Some([lo, hi]) = reach.scale_range {
-            if a.scroll.tracked() || a.has_art() {
-                return Err("animated layout scale requires a plain drawable El".into());
-            }
             a.animation.0 |= AnimationDecl::SCALE;
             let (l, h) = (lo as f32, hi as f32);
-            a.shape_at[1] = if f64::from(l) > lo { l.next_down() } else { l }.to_bits();
-            a.shape_at[3] = if f64::from(h) < hi { h.next_up() } else { h }.to_bits();
+            a.motion_scale_range = [
+                if f64::from(l) > lo { l.next_down() } else { l },
+                if f64::from(h) < hi { h.next_up() } else { h },
+            ];
         }
         if reach.wide_gap {
             a.animation.0 |= AnimationDecl::WIDE_GAP;
@@ -1049,6 +1158,11 @@ fn decode_funded(
             pixel_axes[i] |= reach.has((1 + i) as u8);
         }
         layout_angle |= reach.has(79);
+        if live && reach.has(79) && a.exit_axes() != 0 {
+            // The installed frame is an occupied box, not an independent
+            // local pixel operand when a size-changing exit cuts a turn.
+            return Err("size-changing exit cannot use a sampled layout turn".into());
+        }
         if reach.has(79) && pixel_axes != [true, true] {
             return Err("animated layout rotation requires fixed axes".into());
         }
@@ -1095,30 +1209,39 @@ fn decode_funded(
         }
         if !enter && !(live && a.animation.follows()) {
             spec.apply(raw, 0., &mut a);
-            if reach.has(78) {
-                if standalone_regular
-                    && a.exit_axes() == 0
-                    && !states.any()
-                    && pixel_axes == [true, true]
-                    && reach.has(79)
-                    && reach.only(&[78, 79])
-                    && reach
-                        .scale_range
-                        .is_some_and(|[lo, hi]| lo >= 0.25 && hi <= 4.)
-                {
-                    a.motion_effect = MotionEffect::ScaleTurn;
-                    a.shape_at[2] = (a.layout_scale.expect("first scale key") as f32).to_bits();
-                }
-                if live {
-                    a.layout_scale = Some(1.);
-                }
+            if live && reach.has(78) {
+                // The admitted domain is the unanimated baseline; the writer
+                // validates the curve envelope independently of key zero.
+                a.layout_scale = Some(scale::Factor::from_positive(1.));
             }
         }
     }
     if live && disjoint {
         let (at, change) = declared_change.unwrap();
-        a.shape_at[1] = at as u32;
-        a.motion_effect = MotionEffect::OpacitySize(u8::from(change == MotionEffect::ChangeHeight));
+        let demand = match a.motion_effect {
+            MotionEffect::FontMaterial => PaintDemand::FontMaterial,
+            MotionEffect::Material => PaintDemand::Material,
+            MotionEffect::Alpha | MotionEffect::PaintOnly(true) => PaintDemand::Alpha,
+            _ => PaintDemand::Scalar,
+        };
+        if let MotionEffect::ChangeGroup(mask, _) = change {
+            // No exit can coexist here. Preserve the exact authored
+            // scalar offsets and the largest intermediate material charge.
+            a.secondary_policy_at = at as u32;
+            a.shape_at[0] = if a.motion_effect.material() {
+                a.shape_at[2]
+            } else {
+                0
+            };
+            a.set_change_offsets(mask, &paint_offsets);
+            a.motion_effect = MotionEffect::ChangeGroup(mask, Some(demand));
+        } else {
+            // Slot one belongs to an optional entrance. Keep the change timing
+            // separate from both that offset and the regular table.
+            a.shape_at[0] = at as u32;
+            a.motion_effect =
+                MotionEffect::PaintSize(u8::from(change == MotionEffect::ChangeHeight), demand);
+        }
     }
     for (still, draw) in [(still_enter, false), (still_regular, true)] {
         if let Some(still) = still {

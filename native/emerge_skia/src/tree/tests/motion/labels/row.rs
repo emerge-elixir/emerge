@@ -1,0 +1,247 @@
+use super::*;
+use crate::tree::tests::nearby::{chip, mounted};
+
+fn row_attrs(width: Option<f64>, policy: bool, gap: f64) -> Bytes {
+    block(
+        &[
+            width.map_or(vec![1, 1], |w| px(1, w)),
+            px(2, 30.),
+            [vec![3, 0], 3f64.to_be_bytes().to_vec()].concat(),
+            number(4, gap),
+            color([255, 0, 0]),
+            vec![40, 1],
+        ]
+        .into_iter()
+        .chain(policy.then(|| sidebar::policy("width", 1000., "linear")))
+        .collect::<Vec<_>>(),
+    )
+}
+fn doc(width: Option<f64>, policy: bool, word: &str, gap: f64, second: bool) -> Bytes {
+    let rows = vec![
+        node(1, 1, block(&[vec![1, 0], px(2, 30.)]), &[2, 3]),
+        mounted(
+            node(
+                2,
+                1,
+                row_attrs(width, policy, gap),
+                if second { &[4, 5] } else { &[4] },
+            ),
+            &[(3, 8)],
+        ),
+        node(8, 4, chip(22., 30., [0, 255, 0], true), &[]),
+        node(4, 5, text(word), &[]),
+        node(
+            3,
+            4,
+            block(&[px(1, 11.), px(2, 30.), vec![40, 1], color([0, 0, 255])]),
+            &[],
+        ),
+    ];
+    upload(
+        &rows
+            .into_iter()
+            .chain(second.then(|| node(5, 5, text("tail"), &[])))
+            .collect::<Vec<_>>(),
+    )
+}
+// Static Row: ordinary measurement supplies the destination. Ordinary fixed
+// width placement, clipping and local picks supply the oracle at each sample.
+fn plain(s: f32, w: Option<f64>, word: &str, gap: f64, second: bool) -> Tree {
+    let mut t = Tree::default();
+    t.upload_scaled(&doc(w, false, word, gap, second), s)
+        .unwrap();
+    t.refresh(400. * s, 40. * s, s).unwrap();
+    t
+}
+fn goal(s: f32, word: &str, gap: f64, second: bool) -> f64 {
+    let t = plain(s, None, word, gap, second);
+    f64::from(t.layers.frames[t.elements.ids[&2]].width) / f64::from(s)
+}
+fn check(
+    t: &mut Tree,
+    at: Instant,
+    s: f32,
+    w: f64,
+    word: &str,
+    gap: f64,
+    second: bool,
+) -> paint::Scene {
+    let mut reference = plain(s, Some(w), word, gap, second);
+    t.sample_motion(at);
+    t.refresh(400. * s, 40. * s, s).unwrap();
+    for (id, frame) in reference.frames() {
+        assert_eq!(t.layers.frames[t.elements.ids[&id]], frame, "frame {id}");
+    }
+    let scene = t.seal().unwrap();
+    let expected = reference.seal().unwrap();
+    assert!(
+        expected.rasterize().unwrap() == scene.rasterize().unwrap(),
+        "ordinary RGBA at {w}"
+    );
+    // The independently escaping Right panel advances with the owner, but
+    // is not a third input to its natural width. Probe past the follower.
+    let x = (w as f32 + 15.) * s;
+    assert_eq!(scene.hits.target_at(scene.viewport, x, 5.).unwrap().1, 8);
+    for x in 0..(400. * s) as usize {
+        let hit = |s: &paint::Scene| {
+            s.hits
+                .target_at(s.viewport, x as f32 + 0.5, 5.)
+                .map(|(_, id, x, y)| (id, x, y))
+        };
+        assert_eq!(hit(&scene), hit(&expected));
+    }
+    scene
+}
+#[test]
+fn a_sparse_text_edit_moves_the_horizontal_follower_from_installed_width() {
+    for s in [1., 1.5] {
+        let (mut p, mut t) = (Publisher::new(0), Tree::for_session(0));
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let short = "S";
+        let long = "Something";
+        let a = goal(s, short, 5., true);
+        let b = goal(s, long, 5., true);
+        assert!(a < b);
+        p.apply(&doc(None, true, short, 5., true), s)
+            .unwrap()
+            .install_at(&mut t, start);
+        check(&mut t, start, s, a, short, 5., true)
+            .size_frame
+            .observe(start);
+        p.apply(&set(4, 5, text(long)), s)
+            .unwrap()
+            .install_at(&mut t, at(100));
+        let reads = t.layers.content_operand_edges;
+        check(&mut t, at(100), s, a, long, 5., true)
+            .size_frame
+            .observe(at(100));
+        assert_eq!(t.layers.content_operand_edges - reads, 2);
+        let mid = (a + b) / 2.;
+        let pin = check(&mut t, at(600), s, mid, long, 5., true);
+        pin.size_frame.observe(at(600));
+        let pixels = pin.rasterize().unwrap();
+        drop(check(
+            &mut t,
+            at(850),
+            s,
+            a + (b - a) * 0.75,
+            long,
+            5.,
+            true,
+        ));
+        assert_eq!(
+            t.layers.content_operand_edges - reads,
+            2,
+            "no endpoint reads for mere samples"
+        );
+        let c = goal(s, long, 11., true);
+        assert_eq!(c - b, 6.);
+        p.apply(&set(2, 1, row_attrs(None, true, 11.)), s)
+            .unwrap()
+            .install_at(&mut t, at(900));
+        check(&mut t, at(900), s, mid, long, 11., true)
+            .size_frame
+            .observe(at(900));
+        check(&mut t, at(1900), s, c, long, 11., true)
+            .size_frame
+            .observe(at(1900));
+        assert!(!t.motion_active());
+        let d = goal(s, long, 11., false);
+        assert!(d < b);
+        p.apply(&patch(2, 2, &[mounted(edges(2, 1, &[4]), &[(3, 8)])]), s)
+            .unwrap()
+            .install_at(&mut t, at(2000));
+        check(&mut t, at(2000), s, c, long, 11., false)
+            .size_frame
+            .observe(at(2000));
+        check(&mut t, at(3000), s, d, long, 11., false)
+            .size_frame
+            .observe(at(3000));
+        let scale = s * 2.;
+        check(&mut t, at(3100), scale, d, long, 11., false)
+            .size_frame
+            .observe(at(3100));
+        check(
+            &mut t,
+            at(4100),
+            scale,
+            goal(scale, long, 11., false),
+            long,
+            11.,
+            false,
+        )
+        .size_frame
+        .observe(at(4100));
+        assert!(!t.motion_active());
+        assert!(pixels == pin.rasterize().unwrap());
+    }
+}
+#[test]
+fn a_dependent_or_unfunded_child_cannot_replace_the_natural_width() {
+    let full = doc(None, true, "iiii", 5., true);
+    let measured = storage::Storage::default();
+    let cap = {
+        let mut p = Publisher::with_storage(0, measured.clone());
+        let _cold = p.apply(&full, 1.).unwrap();
+        measured.workspace.bytes().0
+    };
+    let mut p =
+        Publisher::with_storage(0, storage::Storage::with_limits(8 << 20, 2 * cap, 8 << 20));
+    let mut t = Tree::for_session(0);
+    let start = Instant::now();
+    p.apply(&full, 1.).unwrap().install_at(&mut t, start);
+    let a = goal(1., "iiii", 5., true);
+    let first = check(&mut t, start, 1., a, "iiii", 5., true);
+    first.size_frame.observe(start);
+    let at = |ms| start + Duration::from_millis(ms);
+    p.apply(&set(4, 5, text("1234")), 1.)
+        .unwrap()
+        .install_at(&mut t, at(100));
+    let b = goal(1., "1234", 5., true);
+    assert!(a < b);
+    check(&mut t, at(100), 1., a, "1234", 5., true)
+        .size_frame
+        .observe(at(100));
+    let mid = (a + b) / 2.;
+    let pin = check(&mut t, at(600), 1., mid, "1234", 5., true);
+    pin.size_frame.observe(at(600));
+    let pixels = pin.rasterize().unwrap();
+    let saved = t.encode();
+    for edit in [
+        set(4, 5, text("wrap\nhere")),
+        set(4, 5, block(&[vec![1, 0], text("fill")[2..].to_vec()])),
+    ] {
+        let err = p.apply(&edit, 1.).err().unwrap();
+        assert!(
+            err.contains("content width Row") || err.contains("multiline text"),
+            "{err}"
+        );
+    }
+    assert_eq!(
+        p.apply(&set(4, 5, text(&"word".repeat(8000))), 1.)
+            .err()
+            .as_deref(),
+        Some(storage::LIMIT)
+    );
+    assert!(t.encode() == saved);
+    // A real paint edit at unchanged preferred width changes neither the
+    // natural operand nor the installation origin of the transition.
+    assert_eq!(b, goal(1., "1324", 5., true));
+    p.apply(&set(4, 5, text("1324")), 1.)
+        .unwrap()
+        .install_at(&mut t, at(700));
+    let reads = t.layers.content_operand_edges;
+    check(&mut t, at(850), 1., a + (b - a) * 0.75, "1324", 5., true)
+        .size_frame
+        .observe(at(850));
+    check(&mut t, at(1100), 1., b, "1324", 5., true)
+        .size_frame
+        .observe(at(1100));
+    assert_eq!(
+        t.layers.content_operand_edges, reads,
+        "same-width ink is not a new operand"
+    );
+    assert!(!t.motion_active());
+    assert!(pixels == pin.rasterize().unwrap());
+}

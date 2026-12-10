@@ -13,43 +13,88 @@ pub(in crate::tree) struct Run {
     duration: Duration,
     curve: wire::regular::Curve,
 }
-impl Run {
-    // The entrance still owns the frame. Only prepare the latest successor;
-    // a first-mount/unchanged target releases directly to plain width.
-    pub(super) fn defer_width(
-        slot: &mut Option<Arc<Self>>,
+// The entrance's installed endpoint, not sealing this group, starts its runs.
+#[derive(Default)]
+pub(in crate::tree) enum Pending {
+    #[default]
+    None,
+    One(fields::Field, Arc<Run>),
+    Group(Box<fields::Group>),
+}
+impl Pending {
+    pub(super) fn prepare(
+        &mut self,
         source: &declaration::Block,
-        previous: Length,
+        previous: &Attrs,
         spec: Spec,
         captured: &declaration::Block,
-        renew_boundary: bool,
+        renew_fill: bool,
     ) {
-        if source.attrs.motion_effect != MotionEffect::ChangeWidth {
-            *slot = None;
+        let Some(mask) = source.attrs.deferred_fields() else {
+            *self = Self::None;
             return;
-        }
-        let Length::Px(to) = source.attrs.sizing.width else {
-            unreachable!()
         };
-        if !renew_boundary && slot.as_ref().is_some_and(|r| r.to == to) {
+        if let Self::Group(g) = self
+            && g.matches_targets(source, mask)
+        {
             return;
         }
-        if captured.attrs.has_fill_enter() && previous == Length::Px(to) && slot.is_none() {
-            // No target change. Display the ordinary plain release, without a successor clock.
-            return;
-        }
-        let from = if captured.attrs.has_fill_enter() || previous == Length::Px(to) {
-            to
+        let fill = captured.attrs.has_fill_enter();
+        let run = |field: fields::Field| {
+            let to = field.target(&source.attrs, &source.raw);
+            let old = match &*self {
+                Self::One(f, r) if *f == field => Some(r),
+                Self::Group(g) => g.get(field).map(|(r, _)| r),
+                _ => None,
+            };
+            if !renew_fill
+                && let Some(r) = old
+                && r.to == to
+            {
+                return r.clone();
+            }
+            // An opacity policy's first target is immediate. Compare later goals with
+            // the stored wire scalar, never with the quantized paint byte.
+            let unchanged = match field {
+                fields::Field::Alpha => old.is_none(),
+                _ => previous.sizing.axis(field as usize) == Length::Px(to),
+            };
+            let from = if fill || unchanged {
+                to
+            } else {
+                spec.final_operand(&captured.raw, field)
+            };
+            Run::for_field(source, field, from)
+        };
+        *self = if matches!(source.attrs.motion_effect, MotionEffect::ChangeGroup(..)) {
+            Self::Group(fields::Group::new(fields::Field::of(mask).map(|f| {
+                let r = run(f);
+                let from = r.from;
+                (f, r, from)
+            })))
+        } else if fill
+            && previous.sizing.width == source.attrs.sizing.width
+            && matches!(self, Self::None)
+        {
+            Self::None // unchanged sharing entrance needs no width receipt
         } else {
-            spec.final_width(&captured.raw)
+            let f = if mask == 1 {
+                fields::Field::Width
+            } else {
+                fields::Field::Height
+            };
+            Self::One(f, run(f))
         };
-        *slot = Some(Self::width(source, from));
     }
-    pub(super) fn width(source: &declaration::Block, from: f64) -> Arc<Self> {
-        let Length::Px(to) = source.attrs.sizing.width else {
-            unreachable!()
-        };
-        let (duration, curve) = Motion::timing(source)[0].unwrap();
+}
+impl Run {
+    pub(super) fn for_field(
+        source: &declaration::Block,
+        field: fields::Field,
+        from: f64,
+    ) -> Arc<Self> {
+        let to = field.target(&source.attrs, &source.raw);
+        let (duration, curve) = Motion::timing(source)[field as usize].unwrap();
         Arc::new(Self {
             shown: Arc::new(AtomicU64::new(from.to_bits())),
             first: Default::default(),
@@ -101,11 +146,9 @@ fn axis(a: &Attrs) -> usize {
 impl Track {
     pub(super) fn axis_run(&self, i: usize) -> Option<(&Arc<Run>, f64)> {
         match &self.property {
-            Property::ChangeGroup(g) => g.get(fields::Field::ALL[i]),
-            Property::OpacitySize(..)
-                if self.source.attrs.motion_effect == MotionEffect::OpacitySize(i as u8) =>
-            {
-                self.opacity_size().map(|(r, v, _)| (r, v))
+            Property::ChangeGroup(_, g) => g.get(fields::Field::ALL[i]),
+            Property::PaintSize(..) if matches!(self.source.attrs.motion_effect,MotionEffect::PaintSize(axis,_) if usize::from(axis)==i) => {
+                self.paint_size().map(|(r, v, _)| (r, v))
             }
             Property::ChangeSize(r) if axis(&self.source.attrs) == i => {
                 Some((r, self.current.value().unwrap()))
@@ -118,16 +161,19 @@ impl Track {
             Property::NaturalStart(_, first) if first.get().is_none() => {
                 std::iter::once(Receipt::Content(first.clone(), self.initial_extent())).collect()
             }
-            Property::Enter(_, _, Some(run)) if self.at_fill_endpoint() => std::iter::once(
-                Receipt::Fill(run.clone(), placed.width(k).expect("placed fill owner")),
-            )
-            .collect(),
-            Property::ChangeGroup(g) => g
+            Property::Enter(_, _, Pending::One(_, run)) if self.at_fill_endpoint() => {
+                std::iter::once(Receipt::Fill(
+                    run.clone(),
+                    placed.width(k).expect("placed fill owner"),
+                ))
+                .collect()
+            }
+            Property::ChangeGroup(_, g) => g
                 .receipts()
                 .map(|(r, v, d)| Receipt::Size(r, v, d))
                 .collect(),
-            Property::OpacitySize(..) => self
-                .opacity_size()
+            Property::PaintSize(..) => self
+                .paint_size()
                 .map(|(r, v, d)| Receipt::Size(r.clone(), v, d))
                 .into_iter()
                 .collect(),
@@ -155,32 +201,22 @@ impl Motion {
             }
             t.remember(change);
         }
-        if let MotionEffect::ChangeGroup(mask) = source.attrs.motion_effect {
-            let times = Self::timing(source);
+        if let MotionEffect::ChangeGroup(mask, None) = source.attrs.motion_effect {
+            let g = self.change_group(k, source, mask);
             let mut pose = source.attrs.clone();
-            let g = fields::Group::new(
-                fields::Field::of(mask).map(|f| {
-                    let (r, v) = self.run(
-                        k,
-                        f as usize,
-                        f.target(&source.attrs, &source.raw),
-                        times[f as usize].unwrap(),
-                    );
-                    (f, r, v)
-                }),
-                &mut pose,
-            );
+            g.write(&mut pose);
             let terminal = g.receipts().all(|(_, _, d)| d);
             self.remove(k);
             self.insert(
                 k,
                 Track {
                     allocation: None,
+                    intrinsic_operand: Default::default(),
                     peer_clock: None,
                     cycle: 0,
                     source: source.clone(),
                     pose,
-                    property: Property::ChangeGroup(g),
+                    property: Property::ChangeGroup(None, g),
                     start: at,
                     #[cfg(test)]
                     duration: Duration::ZERO,
@@ -195,7 +231,7 @@ impl Motion {
             return;
         }
         let i = axis(&source.attrs);
-        let to = if source.attrs.motion_effect.content_pass().is_some() {
+        let to = if source.attrs.motion_effect.resolved_axis().is_some() {
             let Some((r, _)) = self.tracks.get(&k).and_then(|t| t.axis_run(i)) else {
                 self.remove(k);
                 return;
@@ -208,9 +244,31 @@ impl Motion {
         };
         self.start_size(k, source, to, at);
     }
+    pub(super) fn change_group(
+        &self,
+        k: Key,
+        source: &declaration::Block,
+        mask: u8,
+    ) -> Box<fields::Group> {
+        let times = Self::timing(source);
+        fields::Group::new(fields::Field::of(mask).map(|f| {
+            let (r, v) = self.run(
+                k,
+                f as usize,
+                f.target(&source.attrs, &source.raw),
+                times[f as usize].unwrap(),
+            );
+            (f, r, v)
+        }))
+    }
     pub(super) fn timing(source: &declaration::Block) -> [Option<wire::AxisTiming>; 7] {
-        let offset = if matches!(source.attrs.motion_effect, MotionEffect::OpacitySize(_)) {
-            source.attrs.shape_at[1] as usize
+        let offset = if matches!(
+            source.attrs.motion_effect,
+            MotionEffect::ChangeGroup(_, Some(_))
+        ) {
+            source.attrs.secondary_policy_at as usize
+        } else if matches!(source.attrs.motion_effect, MotionEffect::PaintSize(..)) {
+            source.attrs.shape_at[0] as usize
         } else {
             source.attrs.animation.offset()
         };
@@ -248,49 +306,55 @@ impl Motion {
             from,
         )
     }
-    pub(in crate::tree) fn measured_size(
+    pub(in crate::tree) fn intrinsic_operand(&self, k: Key) -> Option<f32> {
+        self.tracks.get(&k)?.intrinsic_operand.get()
+    }
+    pub(in crate::tree) fn set_intrinsic_operand(&self, k: Key, extent: Option<f32>) {
+        if let Some(t) = self.tracks.get(&k) {
+            t.intrinsic_operand.set(extent);
+        }
+    }
+    fn bind_measured_size(
         &mut self,
         k: Key,
         source: &Arc<declaration::Block>,
         target: f32,
         scale: f32,
-    ) -> f32 {
+        style: u8,
+    ) {
         let to = f64::from(target) / f64::from(scale);
-        if let Some(i) = source.attrs.shared_opacity_axis() {
+        if let Some(i) = source.attrs.shared_paint_axis() {
             let t = &self.tracks[&k];
-            if let Some((r, value, _)) = t.opacity_size()
+            if let Some((r, _, _)) = t.paint_size()
                 && r.to == to
             {
-                return scale::pixels(value, scale);
+                return;
             }
             let (run, value) = self.run(k, i, to, Self::timing(source)[i].unwrap());
             let t = self.tracks.get_mut(&k).unwrap();
-            let spec = t.property.spec().expect("validated regular opacity");
-            t.property = Property::OpacitySize(spec, run, value, value == to);
+            let spec = t.property.spec().expect("validated regular paint");
+            fields::Field::ALL[i].write(value, &mut t.pose);
+            t.property = Property::PaintSize(spec, run, value, value == to);
             if t.slot.is_none() {
                 t.slot = Some(self.active.len());
                 self.active.push(k);
             }
-            return scale::pixels(value, scale);
+            return;
         }
         if let Some(t) = self.tracks.get(&k)
             && t.property.size().is_some_and(|r| r.to == to)
         {
-            return scale::pixels(t.current.value().unwrap(), scale);
+            return;
         }
-        scale::pixels(self.start_size(k, source, to, Instant::now()), scale)
+        self.start_size(k, source, to, Instant::now());
+        if style != 0 {
+            self.select_colors(k, style);
+        }
     }
-    fn start_size(
-        &mut self,
-        k: Key,
-        source: &Arc<declaration::Block>,
-        to: f64,
-        at: Instant,
-    ) -> f64 {
+    fn start_size(&mut self, k: Key, source: &Arc<declaration::Block>, to: f64, at: Instant) {
         let i = axis(&source.attrs);
         let (run, from) = self.run(k, i, to, Self::timing(source)[i].unwrap());
         self.install_size(k, source, at, run, from);
-        from
     }
     pub(super) fn install_size(
         &mut self,
@@ -310,6 +374,7 @@ impl Motion {
             k,
             Track {
                 allocation: None,
+                intrinsic_operand: Default::default(),
                 peer_clock: None,
                 cycle: 0,
                 source: source.clone(),
@@ -437,5 +502,25 @@ impl Bank {
                 * n
                 * (base_price::allocation::<true>((arc + size_of::<Run>()) as u128)
                     + base_price::allocation::<true>((arc + size_of::<AtomicU64>()) as u128))
+    }
+}
+
+impl Bank {
+    pub(super) fn funded(&self) -> bool {
+        !self.slots.is_empty()
+    }
+}
+
+impl declaration::Attributes {
+    pub(in crate::tree) fn bind_measured_size(&mut self, k: Key, target: f32, scale: f32) {
+        let owner = self
+            .version
+            .as_ref()
+            .expect("live content operand")
+            .get(k)
+            .unwrap();
+        let style = self.active.get(&k).copied().unwrap_or(0);
+        self.motion
+            .bind_measured_size(k, &owner.block, target, scale, style);
     }
 }

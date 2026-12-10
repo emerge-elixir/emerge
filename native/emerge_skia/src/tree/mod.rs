@@ -267,6 +267,9 @@ struct BoxStyle {
     spacing: [f64; 2],
 }
 impl BoxStyle {
+    fn axis(self, axis: usize) -> Length {
+        [self.width, self.height][axis]
+    }
     fn width_from_height(self) -> bool {
         !self.width.definite() && self.height.weight().is_some()
     }
@@ -340,12 +343,18 @@ enum DeclaredAxis {
     FillContent,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum PaintDemand {
+    #[default]
+    Scalar,
+    Alpha,
+    Material,
+    FontMaterial,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum MotionEffect {
     #[default]
     None,
     Alpha,
-    ScaleTurn, // fixed size, regular layout scale + turn; leaf keeps the original scale path
-    CardTurn,  // effective pose of a qualified fixed card with passive labels
     LiteralPair(u8), // finite goal on a pixel axis
     LiteralLoop(u8), // current pixel charge; never extends a finite deadline
     PaintOnly(bool), // scalar paint transforms; bool prices the opacity group
@@ -354,8 +363,8 @@ enum MotionEffect {
     Enter,
     FillEnter,
     ChangeWidth,
-    ChangeGroup(u8),
-    OpacitySize(u8), // regular opacity alongside an independently changing literal axis
+    ChangeGroup(u8, Option<PaintDemand>),
+    PaintSize(u8, PaintDemand), // regular row and independently changing axis
     ChangeHeight,
     ShareWidth,
     ShareHeight,
@@ -383,22 +392,24 @@ impl Attrs {
     fn starts_at_natural(&self) -> bool {
         matches!(self.motion_effect, MotionEffect::NaturalParent(_)) && self.shape_at[3] == 2
     }
-    fn shared_opacity_axis(&self) -> Option<usize> {
-        let MotionEffect::OpacitySize(i) = self.motion_effect else {
+    fn shared_paint_axis(&self) -> Option<usize> {
+        let MotionEffect::PaintSize(i, _) = self.motion_effect else {
             return None;
         };
         let i = usize::from(i);
-        [self.sizing.width, self.sizing.height][i]
-            .weight()
-            .map(|_| i)
+        (matches!(
+            self.declared_axes[i],
+            DeclaredAxis::Fill | DeclaredAxis::FillContent
+        ))
+        .then_some(i)
     }
     // Layout qualifies the dimension, not the independent paint clock.
     fn allocation_effect(&self) -> MotionEffect {
         match self.motion_effect {
-            MotionEffect::OpacitySize(i) if self.shared_opacity_axis().is_some() => {
+            MotionEffect::PaintSize(i, _) if self.shared_paint_axis().is_some() => {
                 [MotionEffect::ShareWidth, MotionEffect::ShareHeight][i as usize]
             }
-            MotionEffect::OpacitySize(i) => {
+            MotionEffect::PaintSize(i, _) => {
                 [MotionEffect::ChangeWidth, MotionEffect::ChangeHeight][i as usize]
             }
             other => other,
@@ -418,6 +429,26 @@ impl Attrs {
 }
 const RESET_POOL_LIMIT: usize = 8;
 impl MotionEffect {
+    fn paired_paint(self) -> bool {
+        matches!(self, Self::PaintSize(..) | Self::ChangeGroup(_, Some(_)))
+    }
+    fn material(self) -> bool {
+        matches!(
+            self,
+            Self::Material
+                | Self::FontMaterial
+                | Self::PaintSize(_, PaintDemand::Material | PaintDemand::FontMaterial)
+                | Self::ChangeGroup(_, Some(PaintDemand::Material | PaintDemand::FontMaterial))
+        )
+    }
+    fn font_material(self) -> bool {
+        matches!(
+            self,
+            Self::FontMaterial
+                | Self::PaintSize(_, PaintDemand::FontMaterial)
+                | Self::ChangeGroup(_, Some(PaintDemand::FontMaterial))
+        )
+    }
     fn literal_axis(self) -> Option<usize> {
         match self {
             Self::LiteralPair(i) | Self::LiteralLoop(i) => Some(usize::from(i)),
@@ -449,16 +480,19 @@ impl MotionEffect {
             _ => None,
         }
     }
-    fn content_pass(self) -> Option<layers::Pass> {
+    // Axis whose curve needs an offer or an independently measured endpoint.
+    fn resolved_axis(self) -> Option<usize> {
         match self {
-            Self::ContentWidth | Self::NaturalParent(0) => Some(layers::Pass::Measure),
-            Self::ContentHeight | Self::NaturalParent(1) => Some(layers::Pass::Reflow),
-            Self::ViewportHeight | Self::ShareHeight | Self::ColumnKeyframes(_) => {
-                Some(layers::Pass::Place)
-            }
-            Self::ViewportWidth | Self::ShareWidth | Self::RowKeyframes(_) => {
-                Some(layers::Pass::Flow)
-            }
+            Self::ContentWidth
+            | Self::ViewportWidth
+            | Self::ShareWidth
+            | Self::RowKeyframes(_)
+            | Self::NaturalParent(0) => Some(0),
+            Self::ContentHeight
+            | Self::ViewportHeight
+            | Self::ShareHeight
+            | Self::ColumnKeyframes(_)
+            | Self::NaturalParent(1) => Some(1),
             _ => None,
         }
     }
@@ -509,10 +543,11 @@ struct Attrs {
     height_floor: Option<Bounds<f64>>,
     align: [Option<Alignment>; 2],
     space_evenly: bool,
-    // Shape-specific metadata. A change
-    // group uses slots 1..4 for raw paint angle, zoom and alpha targets.
+    // A change group binds only the raw operands it reads (Field::raw_slot).
+    // Without turn or zoom, slots 1 and 3 can hold the entrance offset and mask.
+    // Slot zero holds any paired material's intermediate byte growth.
     shape_at: [u32; 4],
-    exit_at: u32, // independent of shape-specific operands (including slider slots)
+    secondary_policy_at: u32, // exit spec + axes, or the change table for an exit-free paired group
 
     // Admission also checks operands masked by a tighter bound. This is not a layout input.
     largest_length_px: f64,
@@ -522,7 +557,8 @@ struct Attrs {
     text_align: Option<Alignment>,
     font_size: Option<f64>,
     font_spacing: [Option<f64>; 2],
-    layout_scale: Option<f64>,
+    layout_scale: Option<scale::Factor>,
+    motion_scale_range: [f32; 2],
     color: Option<u32>,
     background: Option<u32>,
     image_src: decoration::Bytes,
@@ -574,7 +610,7 @@ impl Attrs {
         self.image_src.len != 0
     }
     fn exit_axes(&self) -> u8 {
-        (self.exit_at >> 30) as u8
+        (self.secondary_policy_at >> 30) as u8
     }
     fn reveals_size(&self) -> bool {
         self.motion_effect == MotionEffect::FrozenReveal || self.changes_size()
@@ -583,7 +619,7 @@ impl Attrs {
         match self.motion_effect {
             MotionEffect::ChangeWidth => 1,
             MotionEffect::ChangeHeight => 2,
-            MotionEffect::ChangeGroup(mask) => mask & 3,
+            MotionEffect::ChangeGroup(mask, _) => mask & 3,
             _ => 0,
         }
     }
@@ -598,7 +634,11 @@ impl Attrs {
             })
     }
     fn exit_offset(&self) -> usize {
-        (self.exit_at & 0x3fff_ffff) as usize
+        if self.animation.has_exit() {
+            (self.secondary_policy_at & 0x3fff_ffff) as usize
+        } else {
+            0
+        }
     }
     fn posed(&self) -> bool {
         self.pose != Pose::default()
@@ -620,6 +660,7 @@ impl Attrs {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Subtree {
+    text_readers: text::ReaderDemand,
     count: usize,
     height: usize,
     direct: usize,
@@ -644,6 +685,8 @@ impl Subtree {
     // Low two bits are captured literal pixel axes. A captured sharing entrance
     // instead needs proof of its Row site, even after its declaration is withdrawn.
     const FILL_ENTER: u8 = 8;
+    // Dropping paint from a captured pair must not revoke its dimension handoff.
+    const PAIRED_ENTER: u8 = 16;
     fn fill_enter(&self) -> bool {
         self.enter_geometry & Self::FILL_ENTER != 0
     }
@@ -652,6 +695,9 @@ impl Subtree {
     fn enter_axes(&self) -> u8 {
         self.enter_geometry & 3
     }
+    fn enter_fields(&self) -> u8 {
+        self.enter_geometry & motion::fields::Field::SIZE_ALPHA
+    }
     fn unchanged_enter_width(&self) -> bool {
         self.enter_geometry & Self::UNCHANGED_WIDTH != 0
     }
@@ -659,6 +705,7 @@ impl Subtree {
 impl Default for Subtree {
     fn default() -> Self {
         Self {
+            text_readers: Default::default(),
             count: 1,
             height: 0,
             direct: 0,
@@ -687,6 +734,7 @@ impl Subtree {
         s.hit.child(slot, c.hit);
         s.draw.child(c);
         s.count += c.count;
+        s.text_readers.child(c.text_readers);
         s.height = s.height.max(1 + c.height);
         s.mounted_constraints |=
             c.mounted_constraints || (slot.is_some() && c.own.constrained_measure());
@@ -722,6 +770,7 @@ struct Mount {
 }
 #[derive(Default)]
 struct Elements {
+    sample_domain: (f32, bool),
     sliders: HashMap<Key, slider::Mounted>,
     editors: HashMap<Key, editor::Mounted>,
     editor_focus: Option<Attachment>,
@@ -879,7 +928,7 @@ impl Rect {
 #[derive(Default)]
 pub struct Tree {
     hover_epoch: u64,
-    workspace: Option<std::sync::Arc<std::sync::Mutex<storage::Grant>>>,
+    workspace: Option<storage::Workspace>,
     elements: Elements,
     root: Option<Key>,
     layers: Layers,
@@ -936,7 +985,13 @@ impl Tree {
         }
         // A resize can race commit. Natural row bounds must use the active
         // display's strikes, not the metrics admitted by an earlier writer.
+        let nested = self.root.is_some_and(|k| {
+            self.layers.scale_declarations
+                > usize::from(self.elements.attrs.authored(k).layout_scale.is_some())
+        });
+        self.elements.sample_domain = (scale, nested);
         self.ensure_recording_aperture(height, scale)?;
+        self.elements.fit_length_curves([width, height]);
         self.layers
             .invalidate_changes(&mut self.elements, self.root, &mut self.output);
         self.layers.recompute(
@@ -945,7 +1000,7 @@ impl Tree {
             width,
             height,
             &mut self.output,
-        );
+        )?;
         self.layers.bounds.context_dirty = false;
         Ok(())
     }

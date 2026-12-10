@@ -117,6 +117,10 @@ impl Cadence {
             credits: 2,
         }
     }
+    #[cfg(all(target_os = "linux", feature = "wayland"))]
+    pub fn capped(&self) -> bool {
+        self.interval.is_some()
+    }
     pub fn set(&mut self, interval: Option<Duration>) {
         self.interval = interval;
     }

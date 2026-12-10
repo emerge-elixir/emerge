@@ -104,7 +104,7 @@ impl Display {
         let headless = true;
         if headless {
             p.clock
-                .cadence(limit.unwrap_or(super::timing::HEADLESS_PERIOD));
+                .report_period(Some(limit.unwrap_or(super::timing::HEADLESS_PERIOD)));
         }
         drop(p);
         if headless {

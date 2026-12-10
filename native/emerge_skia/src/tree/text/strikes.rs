@@ -2,7 +2,7 @@
 //! warm set for zooming back, never the history of every scale of a viewport.
 use super::*;
 use crate::tree::{pool, scale::Inputs};
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 mod overrides;
 pub(in crate::tree) use overrides::{FontDemand, StyleFonts};
@@ -36,6 +36,8 @@ pub(in crate::tree) struct Strikes {
     alternate: std::collections::HashSet<StrikeKey>,
     line_heights: [f32; 2],
 }
+mod samples;
+pub(in crate::tree) use samples::{ReaderDemand, Samples, SceneFonts};
 impl Strikes {
     pub(in crate::tree) fn for_catalog(catalog: Catalog) -> std::sync::Arc<Self> {
         std::sync::Arc::new(Self {
@@ -182,6 +184,7 @@ impl Strikes {
             &catalog,
             ids,
             prior.as_ref().and_then(|s| s.sparse.as_ref()),
+            None,
             |required| {
                 // Single-generation extent; any old media grants remain owned by
                 // their pinned readers. A promised warm key isn't an eviction victim.
@@ -251,10 +254,13 @@ impl Strikes {
             .entries
             .values()
             .filter(|(_, refs)| *refs != 0)
-            .map(|(strike, _)| strike.descent - strike.ascent)
+            .map(|(strike, _)| {
+                let [a, d] = strike.vertical();
+                d - a
+            })
             .fold([f32::INFINITY, 0.], |[lo, hi], h| [lo.min(h), hi.max(h)]);
     }
-    pub(in crate::tree) fn get(&self, key: StrikeKey) -> &std::sync::Arc<Strike> {
+    pub(in crate::tree) fn get(&self, key: StrikeKey) -> &Arc<Strike> {
         &self.entries[&key].0
     }
     #[cfg(test)]

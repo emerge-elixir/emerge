@@ -2,6 +2,40 @@
 //! changes a port, not the inherited inputs or the composed reach of every row.
 use super::*;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum ProjectionWake {
+    #[default]
+    Composition,
+    Exposure,
+}
+impl std::ops::BitOrAssign for ProjectionWake {
+    fn bitor_assign(&mut self, other: Self) {
+        if other == Self::Exposure {
+            *self = other;
+        }
+    }
+}
+impl WorkSet<ProjectionWake> {
+    #[cfg_attr(test, track_caller)]
+    pub(super) fn schedule(&mut self, depth: usize, k: Key, why: ProjectionWake) {
+        #[cfg(test)]
+        if crate::tree::tests::WORK_TRACE.get() {
+            eprintln!(
+                "enqueue {k:?} {why:?} from {}",
+                std::panic::Location::caller()
+            );
+        }
+        self.push(depth, k, why);
+    }
+}
+#[derive(Clone, Copy)]
+enum EdgesToProject {
+    Ordinary,
+    Nearby,
+    Exports,
+    Selected(Key),
+}
+
 impl paint::PaintContext {
     pub(super) fn geometry(
         mut self,
@@ -109,7 +143,7 @@ impl Layers {
         }
         self.scroll.reserve(scrolls, keys)?;
         if scrolls != 0 {
-            self.jobs[Project as usize].reserve(keys, self.owners)?;
+            self.projection_jobs.reserve(keys, self.owners)?;
             self.projected
                 .try_set_capacity(keys)
                 .map_err(pool::capacity_error)?;
@@ -227,21 +261,102 @@ impl Layers {
                     .is_some_and(|p| e.attrs[p].clips_media() && !e.attrs[p].scroll.port()))
     }
     fn enqueue_bands(&mut self, e: &Elements, host: Key, port: Key) {
-        let jobs = &mut self.jobs[Project as usize];
+        let jobs = &mut self.projection_jobs;
         let d = e.depth(host) + 1;
         self.scroll
             .bands_rev(e, host, port, &self.parts, |section| {
                 if let scroll::BandPart::Branch(c) = section {
-                    jobs.push(d, c, Outputs::Both);
+                    jobs.schedule(d, c, ProjectionWake::Exposure);
                 }
             });
         if host != port {
             for (_, c) in e.nearby(host) {
-                jobs.push(d, c, Outputs::Both);
+                jobs.schedule(d, c, ProjectionWake::Exposure);
             }
         }
     }
-    pub(super) fn project(&mut self, e: &Elements, k: Key, out: &mut paint::Output) {
+    // A changed order needs all of *this* owner's selected edges, not a
+    // global full-projection turn. Inside content, defer until actually
+    // exposed; a port's own window can be the outermost one (no slot).
+    pub(in crate::tree) fn projection_order_changed(&mut self, k: Key, e: &Elements) {
+        if let Some(slot) = self.projected.get_mut(k) {
+            slot.exposure_changed = true;
+        } else if self.scroll.recorded(k).is_some() {
+            self.enqueue(Project, k, e);
+        }
+    }
+    pub(super) fn note_projected_change(&mut self, e: &Elements, k: Key, parent: Key) {
+        if !self.children_incomplete
+            && (self.paint[k]
+                .content
+                .and_then(|p| self.scroll.recorded(p))
+                .is_some_and(|w| w.banded || w.hosts(parent))
+                || e.slots[k].slot.is_some() && self.scroll.recorded(parent).is_some())
+        {
+            if self.changed_children.len() < self.changed_children.capacity() {
+                self.changed_children.push(k);
+            } else {
+                self.children_incomplete = true;
+            }
+        }
+    }
+    pub(in crate::tree) fn changed_edges(&self, e: &Elements, k: Key) -> std::ops::Range<usize> {
+        let parent = Some(k);
+        let first = self
+            .changed_children
+            .partition_point(|&c| e.slots[c].parent < parent);
+        first
+            ..first
+                + self.changed_children[first..].partition_point(|&c| e.slots[c].parent == parent)
+    }
+    pub(in crate::tree) fn changed_child(&self, i: usize) -> Key {
+        self.changed_children[i]
+    }
+    fn enqueue_changed_edges(&mut self, e: &Elements, k: Key, mode: EdgesToProject) {
+        let depth = e.depth(k) + 1;
+        for i in self.changed_edges(e, k) {
+            let c = self.changed_child(i);
+            #[cfg(test)]
+            {
+                self.scroll.counts.changed_edges += 1;
+            }
+            let send = match mode {
+                EdgesToProject::Ordinary => true,
+                EdgesToProject::Nearby => e.slots[c].slot.is_some(),
+                EdgesToProject::Exports => {
+                    e.slots[c].slot.is_some_and(Slot::escapes)
+                        || self.parts.at(c).facts().exports != [false; 2]
+                }
+                EdgesToProject::Selected(port) => {
+                    e.slots[c].slot.is_some()
+                        || self.parts.at(c).facts().coupled
+                            && self
+                                .scroll
+                                .ordinal(c)
+                                .is_some_and(|i| self.scroll.recorded(port).unwrap().selects(i))
+                }
+            };
+            if send {
+                self.projection_jobs
+                    .schedule(depth, c, ProjectionWake::Composition);
+            }
+        }
+    }
+    pub(super) fn project(
+        &mut self,
+        e: &Elements,
+        k: Key,
+        out: &mut paint::Output,
+        mut full: bool,
+    ) {
+        if let Some(slot) = self.projected.get_mut(k) {
+            full |= std::mem::take(&mut slot.exposure_changed);
+        }
+
+        #[cfg(test)]
+        {
+            self.scroll.counts.project_jobs[usize::from(full)] += 1;
+        }
         let stable = self.paint[k];
         let ctx = if stable.content.is_some() {
             let p = e.slots[k].parent.expect("content edge");
@@ -268,6 +383,7 @@ impl Layers {
                 Some(parent),
                 true,
             );
+            full |= self.projection(k).is_none_or(|old| old.ctx != ctx);
             self.projected[k].projection = Some(paint::Projected::new(e, k, ctx, self.runs.get(k)));
             ctx
         } else {
@@ -275,14 +391,22 @@ impl Layers {
         };
         let revealed =
             stable.content.is_some() && self.parts.at(k).anchors() && self.refresh_anchor(e, k);
+        // Inline positions are produced by the paragraph, not each child.
+        full |= revealed || e.slots[k].shape == Shape::Paragraph;
         if self.band_owner(e, k) {
             let in_body = e.slots[k].slot.is_none_or(|s| s == Slot::Behind)
                 && e.slots[k].parent.is_some_and(|p| self.band_owner(e, p));
             if !in_body {
                 out.prepare_owner(e, self, k);
             }
-            if self.parts.at(k).facts().exports != [false; 2] {
+            if !full {
+                self.enqueue_changed_edges(e, k, EdgesToProject::Exports);
+            } else if self.parts.at(k).facts().exports != [false; 2] {
                 for &c in e.owned(k) {
+                    #[cfg(test)]
+                    {
+                        self.scroll.counts.export_edges += 1;
+                    }
                     if e.slots[c].slot.is_some_and(Slot::escapes)
                         || self.parts.at(c).facts().exports != [false; 2]
                     {
@@ -295,7 +419,11 @@ impl Layers {
         if let Some(port) = scroll::order_port(e, k)
             .filter(|&p| p != k && self.scroll.recorded(p).is_some_and(|w| w.banded))
         {
-            self.enqueue_bands(e, k, port);
+            if full {
+                self.enqueue_bands(e, k, port);
+            } else {
+                self.enqueue_changed_edges(e, k, EdgesToProject::Selected(port));
+            }
             return;
         }
         let delegated = stable.scrollport.then(|| scroll::delegated(e, k)).flatten();
@@ -328,25 +456,54 @@ impl Layers {
                 && let Some(range) = self.scroll.selection(e, host, port)
             {
                 let mut w = std::mem::take(self.scroll.recording(k).unwrap());
-                let structure = out.prepare_window(e, self, k, host, range, &mut w);
+                let content_only = !full
+                    && e.slots[host].shape != Shape::Paragraph
+                    && w.same_selection(host, range.0);
+                let was_banded = w.banded;
+                let structure = out.prepare_window(e, self, (k, host), range, content_only, &mut w);
+                #[cfg(test)]
+                if crate::tree::tests::WORK_TRACE.get() {
+                    eprintln!(
+                        "port {k:?} stable_selection={} structure_changed={structure}",
+                        content_only
+                    );
+                }
+                let stable_window = content_only && was_banded == w.banded;
+                let stable_band = stable_window && w.banded;
                 let fixed = w.stationary(self.parts.at(k).sides(), ctx.frame);
                 let banded = w.banded;
                 *self.scroll.recording(k).unwrap() = w;
                 self.edge_epoch += u64::from(structure);
                 if (!fixed || revealed) && stable.content.is_some() {
-                    for (_, c) in e.nearby(k) {
-                        self.enqueue(Project, c, e);
+                    if stable_window {
+                        self.enqueue_changed_edges(e, k, EdgesToProject::Nearby);
+                    } else {
+                        for (_, c) in e.nearby(k) {
+                            self.enqueue(Project, c, e);
+                        }
                     }
                 }
                 if banded && structure {
                     if k == host {
-                        self.enqueue_bands(e, k, k);
+                        if stable_band {
+                            self.enqueue_changed_edges(e, k, EdgesToProject::Selected(k));
+                        } else {
+                            self.enqueue_bands(e, k, k);
+                        }
                     } else {
-                        self.enqueue(Project, host, e);
+                        self.projection_jobs.schedule(
+                            e.depth(host),
+                            host,
+                            if stable_band {
+                                ProjectionWake::Composition
+                            } else {
+                                ProjectionWake::Exposure
+                            },
+                        );
                     }
                 }
                 let kept = (banded && !structure).then_some(host);
-                if kept.is_some() || stable.content.is_some() {
+                if !stable_window && (kept.is_some() || stable.content.is_some()) {
                     self.refresh_scroll_bindings(e, kept, k);
                 }
                 return;
@@ -360,14 +517,32 @@ impl Layers {
         }
         // Do not re-open the order from either collector, or project descendants
         // of an invisible row. Port-owned mounts are fixed on a position-only turn.
-        let work = &mut self.jobs[Project as usize];
+        if !full
+            && stable
+                .content
+                .is_some_and(|p| self.scroll.recorded(p).is_some_and(|w| w.banded))
+        {
+            self.enqueue_changed_edges(e, k, EdgesToProject::Ordinary);
+            return;
+        }
+        let work = &mut self.projection_jobs;
         let depth = e.depth(k) + 1;
+        #[cfg(test)]
+        let mut inspected = 0;
         for &c in self.scroll.children_rev(e, k) {
-            work.push(depth, c, Outputs::Both);
+            #[cfg(test)]
+            {
+                inspected += 1;
+            }
+            work.schedule(depth, c, ProjectionWake::Exposure);
+        }
+        #[cfg(test)]
+        {
+            self.scroll.counts.full_ordinary_edges += inspected;
         }
         if stable.content.is_some() {
             for (_, c) in e.nearby(k) {
-                work.push(depth, c, Outputs::Both);
+                work.schedule(depth, c, ProjectionWake::Exposure);
             }
         }
     }

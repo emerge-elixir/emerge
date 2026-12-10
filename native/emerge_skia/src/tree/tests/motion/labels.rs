@@ -456,3 +456,46 @@ fn two_labels_follow_child_replacement_on_independent_clocks_in_one_row() {
     assert!(!t.motion_active());
     assert_eq!(pin.rasterize().unwrap(), saved);
 }
+
+#[test]
+fn binding_a_measured_width_preserves_the_installed_hover_ink() {
+    use interaction::styles::{Inbox, Selection};
+    let at = Instant::now();
+    let mut t = Tree::for_session(0);
+    let mut p = Publisher::new(0);
+    let a = block(&[
+        vec![1, 1],
+        px(2, 30.),
+        color([255, 0, 0]),
+        state(46, &[color([0, 255, 0])]),
+        sidebar::policy("width", 1000., "linear"),
+    ]);
+    p.apply(&label(a, text("Something else"), true), 1.)
+        .unwrap()
+        .install_at(&mut t, at);
+    let k = t.elements.ids[&2];
+    let mut selection = Selection::default();
+    selection
+        .over
+        .push(Attachment(k, t.elements.slots[k].attachment));
+    let inbox = Inbox::default();
+    inbox.post(&selection);
+    assert!(inbox.collect(&mut t, false));
+    let check = |t: &mut Tree| {
+        t.refresh(240., 32., 1.).unwrap();
+        let s = t.seal().unwrap();
+        let pixels = s.rasterize().unwrap();
+        assert_eq!(&pixels[4 * (240 * 28 + 1)..][..4], &[0, 255, 0, 255]);
+        s
+    };
+    let first = check(&mut t);
+    first.size_frame.observe(at);
+    p.apply(&set(4, 5, text("S")), 1.)
+        .unwrap()
+        .install_at(&mut t, at);
+    check(&mut t).size_frame.observe(at);
+    t.sample_motion(at + Duration::from_millis(500));
+    check(&mut t);
+}
+
+mod row;

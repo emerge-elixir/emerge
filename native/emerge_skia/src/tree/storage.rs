@@ -116,6 +116,7 @@ impl std::fmt::Debug for Grant {
         f.debug_tuple("Grant").field(&self.n).finish()
     }
 }
+pub(in crate::tree) type Workspace = Arc<std::sync::Mutex<Grant>>;
 impl Grant {
     pub fn bytes(&self) -> usize {
         self.n

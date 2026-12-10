@@ -67,11 +67,12 @@ impl Attrs {
         .into_iter()
         .map(|s| s.len as usize)
         .sum::<usize>()
-            + if matches!(
-                self.motion_effect,
-                MotionEffect::Material | MotionEffect::FontMaterial
-            ) {
-                self.shape_at[2] as usize
+            + if self.motion_effect.material() {
+                if matches!(self.motion_effect, MotionEffect::ChangeGroup(_, Some(_))) {
+                    self.shape_at[0] as usize
+                } else {
+                    self.shape_at[2] as usize
+                }
             } else {
                 0
             }
@@ -88,10 +89,13 @@ impl Attrs {
         self.has_rules() || self.states.rules
     }
     pub fn priced_group(&self) -> bool {
-        matches!(self.motion_effect, MotionEffect::ChangeGroup(m) if m & super::motion::fields::Field::Alpha.bit()!=0)
+        matches!(self.motion_effect, MotionEffect::ChangeGroup(m, _) if m & super::motion::fields::Field::Alpha.bit()!=0)
             || matches!(
                 self.motion_effect,
-                MotionEffect::Alpha | MotionEffect::PaintOnly(true) | MotionEffect::OpacitySize(_)
+                MotionEffect::Alpha
+                    | MotionEffect::PaintOnly(true)
+                    | MotionEffect::PaintSize(_, super::PaintDemand::Alpha)
+                    | MotionEffect::ChangeGroup(_, Some(super::PaintDemand::Alpha))
             )
             || self.opacity.is_some()
             || self.states.group

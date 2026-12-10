@@ -93,14 +93,18 @@ impl Tree {
                     .ensure(l.bounds.context_peak(), l.owners, self.budget)?;
             }
             let scales = l.scale_declarations;
-            b.prepare_domains(
-                &self.elements,
-                &mut l.text.strikes,
-                display,
-                scales,
-                false,
-                None,
-            )?;
+            let n = self
+                .root
+                .map_or(0, |k| self.elements.slots[k].stats.text_readers.sampled());
+            // Validate a prospective display's sampled-strike room before
+            // replacing the live table. Keep the ordinary fitting path in-place.
+            let mut staged = (n != 0).then(|| l.text.strikes.clone());
+            let strikes = staged.as_mut().unwrap_or(&mut l.text.strikes);
+            b.prepare_domains(&self.elements, strikes, display, scales, false, None)?;
+            if let Some(strikes) = staged {
+                strikes.check_sample_room(n)?;
+                l.text.install_strikes(strikes);
+            }
             b.publish_domains(&mut self.elements, l);
             l.prepared_scale = display;
             Ok(())

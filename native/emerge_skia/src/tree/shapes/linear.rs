@@ -95,15 +95,6 @@ impl Cursor {
 }
 
 impl<const M: usize, const W: bool, const T: u8> Linear<M, W, T> {
-    fn distribution(node: &Mounted<'_, Children>) -> Option<f32> {
-        (node.attrs().motion_effect == MotionEffect::NaturalParent(M as u8)
-            && node.data().len() == 2
-            && node.elements.slots[node.key]
-                .stats
-                .children
-                .passive_fills(M as u8))
-        .then(|| node.elements.attrs.motion.distribution(node.key))
-    }
     // Map between (x,y) and (main,cross), in either direction.
     fn axes(pair: [f32; 2]) -> [f32; 2] {
         [pair[M], pair[1 - M]]
@@ -277,17 +268,13 @@ impl<const M: usize, const W: bool, const T: u8> LayoutBehaviour for Linear<M, W
             return;
         }
         let attrs = node.attrs();
-        let blend = Self::distribution(&node);
-        let available = (W
-            || attrs.sizing.width.definite()
-            || attrs.motion_effect == MotionEffect::NaturalParent(M as u8))
-        .then_some(cx.inner);
+        let available = (W || attrs.sizing.width.definite()).then_some(cx.inner);
         let break_gap = scale::pixels(attrs.sizing.spacing[M], cx.scale);
         let charge = scale::pixels(attrs.main_spacing(M).charge(), cx.scale);
         let mut groups = Groups(node.data());
         let mut after_first = false;
         while let Some(line) = groups.measured(W, cx.inner, break_gap, |c| cx.line_measure(c)) {
-            cx.assign_group(line, available, charge, after_first, blend, |cx, c| {
+            cx.assign_group(line, available, charge, after_first, |cx, c| {
                 let slot = node.width_slot(cx, c);
                 if W {
                     slot.with_basis(cx.line_measure(c))
@@ -369,23 +356,7 @@ impl<const M: usize, const W: bool, const T: u8> LayoutBehaviour for Linear<M, W
         let area = cx.padded_area(style);
         let gap = style.spacing.map(|v| scale::pixels(v, cx.scale));
         let [main_room, cross_room] = Self::axes([area.width, area.height]);
-        let blend = Self::distribution(&node);
-        let sampled = |c| {
-            if M == Y
-                && matches!(
-                    e.attrs[c].allocation_effect(),
-                    MotionEffect::ShareHeight | MotionEffect::ColumnKeyframes(_)
-                )
-            {
-                e.attrs.motion.allocation_charge(c, e.layout_scale(c))
-            } else {
-                None
-            }
-        };
         let slot = |c, cx: &PlaceCx<'_>| {
-            if let Some(px) = sampled(c) {
-                return fill::Slot::new(e, c, Length::Px(0.), px);
-            }
             let fit = cx.child(c);
             let h = e.attrs[c].sizing.height;
             let basis = if h.weight().is_some() {
@@ -415,9 +386,7 @@ impl<const M: usize, const W: bool, const T: u8> LayoutBehaviour for Linear<M, W
             let split = if M == Y {
                 cx.declared_shares(node.key).or_else(|| {
                     FillShares::group(
-                        (W || style.height.definite()
-                            || node.attrs().motion_effect == MotionEffect::NaturalParent(M as u8))
-                        .then_some(area.height),
+                        (W || style.height.definite()).then_some(area.height),
                         scale::pixels(spacing.charge(), cx.scale),
                         line,
                         |c| slot(c, cx),
@@ -430,12 +399,9 @@ impl<const M: usize, const W: bool, const T: u8> LayoutBehaviour for Linear<M, W
                 let fit = cx.child(c);
                 let height = e.attrs[c].sizing.height;
                 let (h, edge) = if M == Y {
-                    let allotted = sampled(c).or_else(|| {
-                        split
-                            .and_then(|s| s.offer(slot(c, cx)))
-                            .or_else(|| height.weight().map(|_| cx.local_height(c)))
-                            .map(|v| fill::blend_charge(blend, cx.local_height(c), v))
-                    });
+                    let allotted = split
+                        .and_then(|s| s.offer(slot(c, cx)))
+                        .or_else(|| height.weight().map(|_| cx.local_height(c)));
                     let edge = allotted.map_or(Constraint::Natural, Constraint::Assigned);
                     (allotted.unwrap_or(fit.h), edge)
                 } else if let Some(h) = cx.intrinsic_turn_height(c) {

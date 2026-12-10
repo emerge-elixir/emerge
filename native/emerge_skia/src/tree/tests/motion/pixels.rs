@@ -654,6 +654,18 @@ fn a_wrapped_label_card_reserves_its_sampled_bounds_and_scales_its_displayed_lab
             t.refresh(w, h, scale).unwrap();
             let s = t.seal().unwrap();
             let rgba = s.rasterize().unwrap();
+            let mut reference = Tree::default();
+            reference
+                .upload_scaled(
+                    &doc(vec![number(78, factor as f64), number(79, angle as f64)]),
+                    scale,
+                )
+                .unwrap();
+            reference.refresh(w, h, scale).unwrap();
+            assert!(
+                rgba == reference.seal().unwrap().rasterize().unwrap(),
+                "ordinary card at {ms}ms"
+            );
             let d = f32::to_radians(angle);
             let ww = factor * scale * (160. * d.cos().abs() + 64. * d.sin().abs());
             let hh = factor * scale * (64. * d.cos().abs() + 160. * d.sin().abs());
@@ -693,4 +705,157 @@ fn a_wrapped_label_card_reserves_its_sampled_bounds_and_scales_its_displayed_lab
         }
         assert!(first.rasterize().unwrap() == ink);
     }
+}
+
+#[test]
+fn fixed_container_transforms_preserve_ordinary_boxes_ink_and_inverse_picks() {
+    let at = Instant::now();
+    let button = |w| block(&[px(1, w), px(2, 8.), color([0, 200, 0]), vec![40, 1]]);
+    let doc = |kind, transform, w| {
+        // El is unary; on each linear owner cross the old eight-label limit.
+        let children: Vec<_> = std::iter::once(3)
+            .chain((5..15).take(if kind == 4 { 0 } else { 10 }))
+            .collect();
+        let nodes = [
+            node(1, 1, block(&[px(1, 160.), px(2, 100.)]), &[2, 4]),
+            node(
+                2,
+                kind,
+                block(&[px(1, 40.), px(2, 24.), color([255, 0, 0]), transform]),
+                &children,
+            ),
+            node(3, 4, button(w), &[]),
+            node(
+                4,
+                4,
+                block(&[px(1, 16.), px(2, 10.), color([0, 0, 255]), vec![40, 1]]),
+                &[],
+            ),
+        ]
+        .into_iter()
+        .chain(children[1..].iter().map(|&id| {
+            node(
+                id,
+                4,
+                block(&[px(1, 2.), px(2, 2.), color([0, 200, 0]), vec![40, 1]]),
+                &[],
+            )
+        }))
+        .collect::<Vec<_>>();
+        upload(&nodes)
+    };
+    for kind in [4, 1, 3, 2, 14] {
+        for (tag, first, last) in [(78, 1., 2.), (79, 0., 90.)] {
+            let mut t = Tree::for_session(0);
+            let mut p = Publisher::new(0);
+            let wire = doc(
+                kind,
+                scalar_spec(tag, &[first, last], 1000., "linear", &[0]),
+                8.,
+            );
+            p.apply(&wire, 1.).unwrap().install_at(&mut t, at);
+            present_initial(&mut t, at, 160., 100., 1.);
+            let pinned = t.seal().unwrap();
+            let before = pinned.rasterize().unwrap();
+            for (ms, scale, w) in [(500, 1., 8.), (1000, 1.5, 12.)] {
+                let now = at + Duration::from_millis(ms);
+                if ms == 1000 {
+                    p.apply(&set(3, 4, button(w)), scale)
+                        .unwrap()
+                        .install_at(&mut t, now);
+                }
+                t.sample_motion(now);
+                let value = first + (last - first) * ms as f64 / 1000.;
+                let mut ordinary = Tree::default();
+                ordinary
+                    .upload_scaled(&doc(kind, number(tag, value), w), scale)
+                    .unwrap();
+                for tree in [&mut t, &mut ordinary] {
+                    tree.refresh(160. * scale, 100. * scale, scale).unwrap();
+                }
+                let s = t.seal().unwrap();
+                let target = ordinary.seal().unwrap();
+                let got = s.rasterize().unwrap();
+                let want = target.rasterize().unwrap();
+                assert!(
+                    got == want,
+                    "kind {kind} tag {tag} ms {ms}: first unequal byte {:?}",
+                    got.iter().zip(want).position(|(g, w)| *g != w)
+                );
+                let frame = |tree: &Tree, id| tree.layers.frames[tree.elements.ids[&id]];
+                assert_eq!(frame(&t, 4), frame(&ordinary, 4));
+                for y in 0..(60. * scale) as usize {
+                    for x in 0..(110. * scale) as usize {
+                        let pick = |s: &paint::Scene| {
+                            s.hits
+                                .target_at(s.viewport, x as f32 + 0.5, y as f32 + 0.5)
+                                .map(|p| (p.1, p.2, p.3))
+                        };
+                        match (pick(&s), pick(&target)) {
+                            (Some((a, x, y)), Some((b, u, v))) => {
+                                assert!(a == b && (x - u).abs() < 0.001 && (y - v).abs() < 0.001)
+                            }
+                            (a, b) => assert_eq!(a, b),
+                        }
+                    }
+                }
+            }
+            assert!(pinned.rasterize().unwrap() == before);
+        }
+    }
+}
+
+#[test]
+fn a_sparse_edit_revalidates_the_metric_source_inside_a_running_box() {
+    let at = Instant::now();
+    let doc = |w: Bytes| {
+        upload(&[
+            node(
+                1,
+                1,
+                block(&[px(1, 200.), px(2, 60.), number(16, 18.)]),
+                &[2],
+            ),
+            node(
+                2,
+                3,
+                block(&[
+                    w,
+                    px(2, 30.),
+                    scalar_spec(78, &[1., 2.], 1000., "linear", &[0]),
+                ]),
+                &[3],
+            ),
+            node(3, 4, block(&[number(16, 12.)]), &[4]),
+            node(4, 5, text("local"), &[]),
+        ])
+    };
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    p.apply(&doc(px(1, 60.)), 1.)
+        .unwrap()
+        .install_at(&mut t, at);
+    present_initial(&mut t, at, 200., 60., 1.);
+    p.apply(&set(3, 4, block(&[])), 1.)
+        .unwrap()
+        .install_at(&mut t, at);
+    p.apply(
+        &set(
+            1,
+            1,
+            block(&[px(1, 200.), px(2, 60.), number(16, 18.), number(49, 2.)]),
+        ),
+        1.,
+    )
+    .unwrap()
+    .install_at(&mut t, at);
+    let now = at + Duration::from_millis(500);
+    p.apply(&set(4, 5, text("changed")), 1.)
+        .unwrap()
+        .install_at(&mut t, now);
+    t.sample_motion(now);
+    t.refresh(200., 60., 1.).unwrap();
+    assert_eq!(t.layers.frames[t.elements.ids[&2]].width, 90.);
+    assert_eq!(t.layers.runs[t.elements.ids[&4]].metrics.size, 18.);
+    t.seal().unwrap();
 }

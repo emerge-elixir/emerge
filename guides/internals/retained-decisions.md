@@ -21,6 +21,8 @@ declaration. The tree actor reads those shared records; it does not reapply
 wire or borrow a mutable document from the renderer. A stalled consumer can
 exhaust credit, but busy means neither accepted nor queued. [Layout flow](layout-refresh-render-flow.md) · [work queue](../../native/emerge_skia/src/tree/queue.rs).
 
+For retained scroll windows, distinguish changing a local drawing or hit from changing exposure. Compose identifies the changed child edges; a stable selection uses those edges for both projection and recording. A change to inherited geometry or membership still propagates. Equal boxes do not prove equal ink or routes. [Measurements and counterexamples](../../plans/retained-layout-work.md).
+
 ### D2. Identify occurrences rather than matching subtrees
 
 `main` requires global keys but its reconciler looks for a child among the
@@ -495,3 +497,15 @@ controller or the newest unshown value. Distinguish restrictions on the
 animation operands (for example changing a layout dimension) from restrictions
 on what can be displayed. Legacy NIF projection describes older binaries only.
 Test new examples as witnesses to this rule, not as new permissions.
+
+### D30. Estimate frame time once; let the output supply the cadence
+
+A backend or renderer supplies an explicit period when it knows one. Headless uses its configured rate; do not infer a monitor frequency from binary delivery. On a window, the rate limit is a **draw ceiling**, not the display period. A backend can supply a monotonic phase observation and, if the period is unknown, an observed interval. Do not mix clock epochs, learn refresh from idle or capped submissions, or carry phase across output changes.
+
+Use the shared [`FrameIntervalEstimator`](../../native/emerge_skia/src/frame_interval.rs) to select the next useful time at or after the consumer's deadline. The session owns preparation lead, credit, retries and animation opportunity IDs; neither a timing hint nor a prediction advances them. Only an installation acknowledges the displayed scene. Counting missed presentations needs separate compositor or hardware evidence.
+
+### D31. Sample effective attributes before ordinary layout
+
+A frame sample changes the effective fields of a mounted occurrence, not its authored declaration. Sample active tracks at one time before reading shared layout inputs. The allocating parent fits participating siblings on its axis and installs the resolved pixel lengths as effective fields. Row flow and Column placement do not sample curves. When a content endpoint changes, its independent child measurement refreshes the operand before the owner consumes its effective dimension. For a content-height Column, use ordinary reflow at the settled child widths, including its normal insets and gap. For a content-width Row of text, use ordinary Measure on the children’s preferred widths, including insets and gap. Keep each operand separate from the sampled dimension: a changed child fit invalidates it, but a height tick alone does not. Nesting does not create another group. An ordinary imposed slot still wins.
+
+Use the same context, text metrics, placement, paint and hit semantics as an ordinary edit at those values. In particular, layout scale is not a zoom of first-key ink. A child's need to rewrap or reshape is work to fund, not grounds to skip its parent's policy. Keep sampled metrics bounded by admitted readership and pin them with the scenes or editor advances that use them. A face-wide storage bound is not a request to measure an entire font: retain finite readers’ glyph IDs across sizes and query only the missing metrics at the sampled size. Open-ended editor predictions remain a distinct demand. [Ordinary-publication checks](../../plans/general-animation.md#evidence).

@@ -17,6 +17,7 @@ struct Totals {
     sliders: usize,
     styled: usize,
     animations: usize,
+    distribution: usize,
     exits: usize,
     exit_members: usize,
     dynamic: usize,
@@ -62,19 +63,23 @@ impl Totals {
         );
         count(
             &mut self.field_sets,
-            usize::from(matches!(a.motion_effect, MotionEffect::ChangeGroup(_))),
+            usize::from(matches!(a.motion_effect, MotionEffect::ChangeGroup(..))),
         );
         count(&mut self.styled, usize::from(a.states.any()));
         count(
             &mut self.changes,
             match a.motion_effect {
-                MotionEffect::ChangeGroup(m) => m.count_ones() as usize,
+                MotionEffect::ChangeGroup(m, _) => m.count_ones() as usize,
                 _ => usize::from(a.changes_size() || a.starts_at_natural()),
             },
         );
         count(
             &mut self.animations,
             usize::from(stats.mounted_enter || a.animation.sampled() || a.animation.has_exit()),
+        );
+        count(
+            &mut self.distribution,
+            2 * usize::from(matches!(a.motion_effect, MotionEffect::NaturalParent(_))),
         );
         count(&mut self.raw, raw);
         count(
@@ -114,7 +119,7 @@ impl Totals {
 // A workspace is sent only on growth. Its arrays are provisioned against the
 // declaration, not borrowed from a computing tree. In steady state a turn
 // carries no computed stores. Two glyph generations can overlap in measure.
-const DIMENSIONS: usize = 33;
+const DIMENSIONS: usize = 35;
 #[derive(Clone, Copy)]
 struct Capacity {
     // Already reserved by the writer for old and staged generational keys.
@@ -210,6 +215,8 @@ impl Capacity {
                 t.field_sets,
                 t.exit_members.min(t.nodes),
                 t.dynamic.min(t.exit_members),
+                tree.text_readers.sampled() as usize,
+                t.distribution,
             ],
             window,
         })
@@ -241,7 +248,7 @@ impl Capacity {
             window: drawing,
         })
     }
-    fn provision(self, quota: &storage::Quota) -> Result<Box<Tree>> {
+    fn provision(self, quota: &storage::Quota, catalog: &text::Catalog) -> Result<Box<Tree>> {
         let keys = self.key_slots;
         let [
             owners,
@@ -277,6 +284,8 @@ impl Capacity {
             field_sets,
             exit_members,
             dynamic,
+            sampled_texts,
+            distribution,
         ] = self.dimensions;
         let editors = single + multi;
         let hits = paint::HitDemand {
@@ -328,6 +337,8 @@ impl Capacity {
             0,    // installed exit sources priced below
             0,    // displayed subtree receipts
             0,    // dynamic visual receipts
+            0,    // sampled text metrics, charged below
+            0,    // passive allocation fields, charged below
         ];
         let legacy = std::iter::once(keys)
             .chain(self.dimensions)
@@ -434,7 +445,8 @@ impl Capacity {
                         + base_price::array::<true, skia_safe::Point>(band_points as u128)
                             * (SESSION_READERS + 1) as u128
                         + interaction::styles::credit(styled)
-                        + motion::Motion::credit(animations)
+                        + text::Strikes::sample_credit(sampled_texts, SESSION_READERS, catalog)
+                        + motion::Motion::credit(animations, distribution)
                         + motion::size::Bank::credit(changes, field_sets)
                         + motion::exit::Bank::credit(exits, exit_members, dynamic, editors)
                         + paint::hover_credit(hover, SESSION_READERS)
@@ -454,9 +466,14 @@ impl Capacity {
         }
         let grant = quota.reserve(charge.checked_add(recording).ok_or(storage::LIMIT)?)?;
         let mut t = Tree::for_session(0);
-        t.workspace = Some(Arc::new(std::sync::Mutex::new(grant)));
+        let workspace = Arc::new(std::sync::Mutex::new(grant));
+        t.layers
+            .text
+            .samples
+            .reserve(sampled_texts, &workspace, catalog)?;
+        t.workspace = Some(workspace);
         base_room.reserve(&mut t)?;
-        t.elements.attrs.motion.reserve(animations)?;
+        t.elements.attrs.motion.reserve(animations, distribution)?;
         t.layers.exits.reserve(exits, exit_members, dynamic)?;
         t.elements.attrs.motion.sizes = motion::size::Bank::provision(changes)?;
         t.elements
@@ -808,6 +825,7 @@ impl Publisher {
             (!row_program && !font_notice).then_some(&rows),
         )?;
         b.commit_strikes(&mut strikes);
+        strikes.check_sample_room(tree.text_readers.sampled())?;
         if media.extent + strikes.media_credit() > self.storage.media.single_limit() {
             return Err(storage::LIMIT.into());
         }
@@ -838,7 +856,7 @@ impl Publisher {
             Ok((
                 growth,
                 growth
-                    .map(|c| c.provision(&self.storage.workspace))
+                    .map(|c| c.provision(&self.storage.workspace, &b.catalog))
                     .transpose()?,
             ))
         };
@@ -1214,6 +1232,7 @@ impl Publisher {
             if stats.height > MAX_DEPTH {
                 return Err(format!("visual tree depth exceeds {MAX_DEPTH}"));
             }
+            visual_strikes.check_sample_room(stats.text_readers.sampled())?;
             let mut demand = visual;
             demand.nodes = demand.nodes.max(t.nodes + resident);
             Ok((projection, provision(demand, stats, None)?))
@@ -1616,9 +1635,6 @@ impl Publication {
                         }
                     },
                 );
-                if r.block.attrs.motion_effect == MotionEffect::ScaleTurn {
-                    e.attrs.motion.select_scale_site(k, &r.stats, &mut m.change);
-                }
             }
             if (m.parent, m.slot) != (r.parent, r.slot) {
                 m.change.old_parent.get_or_insert((m.parent, m.slot));
@@ -1744,7 +1760,7 @@ impl Publication {
         });
         t.root = self.root;
         t.layers.prepared_scale = self.scale;
-        t.layers.text.strikes = self.strikes;
+        t.layers.text.install_strikes(self.strikes);
         t.layers.text.sizes = self.totals.sizes;
         t.layers.scale_declarations = self.totals.scales;
         t.layers.text_count = self.totals.texts;

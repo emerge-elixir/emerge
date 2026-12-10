@@ -60,6 +60,7 @@ pub(super) struct Run {
     pub span: Span<Glyph>,
     pub revision: u64,
     pub invalid: bool,
+    pub sampled: bool,
     shared: Option<SharedKey>,
 }
 struct SharedRun {
@@ -74,7 +75,9 @@ pub(in crate::tree) use sparse::take_queries;
 pub(in crate::tree) use sparse::{MAX_GLYPHS, Pending, SLOTS};
 mod strikes;
 pub(in crate::tree) use strikes::{FontDemand, StyleFonts};
-pub(super) use strikes::{Read, ReadSource, StrikeDelta, StrikeKey, Strikes};
+pub(super) use strikes::{
+    Read, ReadSource, ReaderDemand, SceneFonts, StrikeDelta, StrikeKey, Strikes,
+};
 pub(super) struct Strike {
     pub(super) pens: std::sync::Arc<Advances>,
     #[cfg_attr(
@@ -89,14 +92,18 @@ pub(super) struct Strike {
     _table_credit: Option<storage::Grant>,
     bounds: Vec<skia_safe::Rect>,
     sparse: Option<sparse::Sparse>,
+    // Sorted finite sample IDs; widths and bounds use the same packed order.
+    sample_ids: Option<Box<[u16]>>,
+    glyph_count: usize,
     dense_overhang: f32,
-    ascent: f32,
-    descent: f32,
+    raw_vertical: [f32; 2],
 }
 // Editor predictions pin only immutable advances and their font, not ink or GPU paths.
 pub(super) struct Advances {
     source: catalog::Resolved,
     _credit: Option<storage::Grant>,
+    // Input predictions can retain advances after the originating scene.
+    _workspace: Option<storage::Workspace>,
     face: Face,
     size: f32,
     scale: f32,
@@ -129,10 +136,15 @@ impl std::ops::Deref for Strike {
     }
 }
 impl Strike {
+    // Only this branch installs an identical device metric font across sizes;
+    // widths and ink are stored unscaled and layout applies size / 64 later.
+    fn canonical(size: f32) -> bool {
+        size > 256.
+    }
     fn metric_font(source: &catalog::Resolved, size: f32) -> (skia_safe::Font, f32) {
         // Same path canonicalization as SkStrikeSpec::MakeCanonicalized. Sum raw
         // advances before scaling bounds/width; positions scale each advance first.
-        let path = size > 256.;
+        let path = Self::canonical(size);
         let mut font = source.font(if path { 64. } else { size });
         let scale = if path { size / 64. } else { 1. };
         if path {
@@ -149,6 +161,7 @@ impl Strike {
         catalog: &Catalog,
         wanted: Option<&[u16]>,
         previous: Option<&sparse::Sparse>,
+        workspace: Option<&storage::Workspace>,
         reserve_bytes: impl FnOnce(usize) -> Result<usize, String>,
     ) -> Result<Self, String> {
         let source = catalog.resolve(face);
@@ -165,6 +178,7 @@ impl Strike {
         // that made it. Charge even bundled variants in that pinned table.
         let mut table_credit = catalog
             .quota()
+            .filter(|_| workspace.is_none())
             .map(|q| q.reserve(tables + 512))
             .transpose()?;
         let pen_credit = table_credit
@@ -187,6 +201,10 @@ impl Strike {
             ids.extend((0..count).map(|i| i as u16));
             widths.resize(count, 0.);
             bounds.resize(count, skia_safe::Rect::default());
+            #[cfg(test)]
+            if workspace.is_some() {
+                sparse::record_query(ids.len());
+            }
             font.get_widths_bounds(&ids, Some(&mut widths), Some(&mut bounds), None);
             None
         };
@@ -198,7 +216,7 @@ impl Strike {
                 .max(r.bottom - m.descent)
         }) * scale;
         let mut paths = Vec::new();
-        if catalog.outlines && source.custom() {
+        if workspace.is_none() && catalog.outlines && source.custom() {
             let credit = table_credit.as_mut().expect("admitted font catalog");
             let mut grow = |n| {
                 charged += n;
@@ -222,6 +240,7 @@ impl Strike {
             pens: std::sync::Arc::new(Advances {
                 source,
                 _credit: pen_credit,
+                _workspace: workspace.cloned(),
                 face,
                 size,
                 scale,
@@ -231,22 +250,26 @@ impl Strike {
             _table_credit: table_credit,
             bounds,
             sparse,
+            sample_ids: None,
+            glyph_count: count,
             dense_overhang,
-            ascent: m.ascent * scale,
-            descent: m.descent * scale,
+            raw_vertical: [m.ascent, m.descent],
         })
     }
+    fn vertical(&self) -> [f32; 2] {
+        self.raw_vertical.map(|y| y * self.scale)
+    }
     fn glyph_id(&self, cmap: &skrifa::charmap::Charmap<'_>, ch: char) -> u16 {
-        let count = self
-            .sparse
-            .as_ref()
-            .map_or(self.widths.len(), sparse::Sparse::count);
         cmap.map(ch)
             .map(|id| id.to_u32())
-            .filter(|&id| (id as usize) < count)
+            .filter(|&id| (id as usize) < self.glyph_count)
             .unwrap_or(0) as u16
     }
     fn metric(&self, id: u16) -> (f32, skia_safe::Rect) {
+        if let Some(ids) = &self.sample_ids {
+            let i = ids.binary_search(&id).expect("retained glyph demand");
+            return (self.widths[i], self.bounds[i]);
+        }
         self.sparse.as_ref().map_or_else(
             || (self.widths[id as usize], self.bounds[id as usize]),
             |s| s.get(id),
@@ -269,9 +292,16 @@ impl Strike {
     ) -> Option<std::sync::MutexGuard<'_, Vec<Option<skia_safe::Path>>>> {
         // SkPath is Send, not Sync. Only geometry replay reads these prepared
         // paths. Neither input nor the layout writer needs their lock.
-        self.source
-            .custom()
+        (self.source.custom() && self._workspace.is_none())
             .then(|| self.paths.lock().expect("immutable prepared paths"))
+    }
+    #[cfg(all(
+        target_os = "linux",
+        any(feature = "opengl", feature = "vulkan"),
+        feature = "wayland"
+    ))]
+    pub(super) fn sampled_custom_font(&self) -> Option<skia_safe::Font> {
+        (self._workspace.is_some() && self.source.custom()).then(|| self.font())
     }
     fn shape<const SPACED: bool>(
         &self,
@@ -282,6 +312,7 @@ impl Strike {
         let mut ink = skia_safe::Rect::default();
         let mut width = 0.;
         let mut overhang = self.dense_overhang;
+        let [ascent, descent] = self.vertical();
         let mut pen = Pen::default();
         let cmap = self.source.cmap();
         for (i, (ch, g)) in text.chars().zip(data).enumerate() {
@@ -289,12 +320,12 @@ impl Strike {
             let br = Break::of(ch);
             let (w, mut rect) = self.metric(id);
             // Bound any fragment, including a word that starts a wrapped line.
-            if self.sparse.is_some() {
+            if self.sparse.is_some() || self.sample_ids.is_some() {
                 overhang = overhang
                     .max(-rect.left * self.scale)
                     .max((rect.right - w) * self.scale)
-                    .max(self.ascent - rect.top * self.scale)
-                    .max(rect.bottom * self.scale - self.descent);
+                    .max(ascent - rect.top * self.scale)
+                    .max(rect.bottom * self.scale - descent);
             }
             let pos = if SPACED {
                 pen.step((br, w * self.scale), spacing)
@@ -334,8 +365,8 @@ impl Strike {
             } else {
                 width + left + (right - width).max(0.)
             },
-            height: self.descent - self.ascent,
-            ascent: -self.ascent,
+            height: descent - ascent,
+            ascent: -ascent,
             left: if SPACED { 0. } else { left },
             ink: Rect {
                 x,
@@ -383,6 +414,7 @@ impl Sizes {
 #[derive(Default)]
 pub(super) struct TextStore {
     pub sizes: Sizes,
+    pub samples: strikes::Samples,
     pub strikes: std::sync::Arc<strikes::Strikes>,
     pub glyphs: Pool<Glyph>,
     strings: Pool<u8>,
@@ -392,11 +424,16 @@ pub(super) struct TextStore {
     pub shapes: usize,
 }
 impl TextStore {
+    pub(in crate::tree) fn install_strikes(&mut self, next: std::sync::Arc<Strikes>) {
+        self.samples.rebase(&self.strikes, &next);
+        self.strikes = next;
+    }
+    pub fn scene_fonts(&self) -> Option<SceneFonts> {
+        self.samples.snapshot(&self.strikes)
+    }
     pub fn end_advance(&self, run: &Run) -> f32 {
         self.glyphs.get(&run.span).last().map_or(0., |g| {
-            let s = self
-                .strikes
-                .get(StrikeKey::new(run.metrics.face, run.metrics.size));
+            let s = self.strike(*run);
             g.pos.x + s.metric(g.id).0 * s.scale
         })
     }
@@ -444,7 +481,8 @@ impl TextStore {
             self.values[k].refs += 1;
             k
         } else {
-            let strike = self.strikes.get(StrikeKey::new(face, size));
+            let key = StrikeKey::new(face, size);
+            let strike = self.samples.get(&self.strikes, key, run.sampled);
             let glyphs = self.glyphs.alloc(n);
             let buffer = self.glyphs.write(glyphs);
             let metrics = if spacing.active() {
@@ -477,13 +515,17 @@ impl TextStore {
             span: s.glyphs,
             revision: old.revision + u64::from(changed),
             invalid: false,
+            sampled: run.sampled,
         };
         self.release(old);
         changed
     }
     pub(super) fn strike(&self, run: Run) -> &std::sync::Arc<Strike> {
-        self.strikes
-            .get(StrikeKey::new(run.metrics.face, run.metrics.size))
+        self.samples.get(
+            &self.strikes,
+            StrikeKey::new(run.metrics.face, run.metrics.size),
+            run.sampled,
+        )
     }
     pub fn inline_overhang(&self, run: Run) -> f32 {
         run.metrics.inline_overhang

@@ -145,6 +145,9 @@ fn adjacent_keys_continue_from_the_joint_goal_and_reanchor_the_other_charge() {
                 p.apply(&doc(axis, order, 2000., "linear"), scale)
                     .unwrap()
                     .install_at(&mut t, start);
+                if scale == 1. {
+                    t.elements.attrs.motion.reverse_active();
+                }
                 let groups = shapes::FillShares::take_endpoint_groups;
                 groups();
                 let pin = band.check(&mut t, start, [40., 40.]);

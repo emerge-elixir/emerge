@@ -25,6 +25,9 @@ enum HeightSite {
 pub(super) struct Inputs {
     pub face: Face,
     pub scale: f32,
+    // Nonzero only beneath a sampled layout scale. Propagated by admission,
+    // including across sparse edits and display rebases, never used for layout.
+    pub upper_scale: f32,
     // Descendants inherit a declaration's device size, not a resolved fallback.
     declared_size: Option<f32>,
     wide_label_path: bool,
@@ -35,10 +38,6 @@ pub(super) struct Inputs {
     offers: u8,
 }
 impl Attrs {
-    pub(super) fn card_basis(&self, subtree: &super::Subtree) -> Option<f32> {
-        (self.motion_effect == MotionEffect::ScaleTurn && subtree.height >= 2)
-            .then(|| f32::from_bits(self.shape_at[2]))
-    }
     pub(super) fn wide_label_metrics(&self) -> bool {
         self.animation.0 & super::AnimationDecl::WIDE_GAP != 0
             || self.states.wide_metrics
@@ -47,6 +46,19 @@ impl Attrs {
                 .into_iter()
                 .chain(self.font_spacing.into_iter().flatten())
                 .any(|n| !(0. ..=LABEL_METRIC_LIMIT).contains(&n))
+    }
+}
+// The wire prohibits zero. Keep ordinary layout's optional positive f64 in
+// one word, leaving the curve envelope independent of widget payload offsets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Factor(std::num::NonZeroU64);
+impl Factor {
+    pub fn from_positive(value: f64) -> Self {
+        debug_assert!(value.is_finite() && value > 0.);
+        Self(std::num::NonZeroU64::new(value.to_bits()).expect("validated positive layout scale"))
+    }
+    fn value(self) -> f64 {
+        f64::from_bits(self.0.get())
     }
 }
 fn factor(parent: f32, local: f64, nested: bool) -> f32 {
@@ -59,16 +71,15 @@ fn factor(parent: f32, local: f64, nested: bool) -> f32 {
 impl super::Elements {
     pub(super) fn layout_scale(&self, k: super::Key) -> f32 {
         let m = &self.slots[k];
-        if !m.stats.own.samples_scale() || self.attrs.version.is_none() {
+        if m.admitted.upper_scale == 0. || self.attrs.version.is_none() {
             return m.admitted.scale;
         }
-        // A leaf samples its layout scale; a label card keeps its first-key
-        // domain and projects the relative zoom. Both have an ordinary parent.
-        let parent = m.parent.map(|p| self.slots[p].admitted.scale);
+        let (display, nested) = self.sample_domain;
+        let parent = m.parent.map_or(display, |p| self.layout_scale(p));
         factor(
-            parent.unwrap_or(m.admitted.scale),
-            self.attrs[k].layout_scale.unwrap(),
-            parent.is_some(),
+            parent,
+            self.attrs[k].layout_scale.map_or(1., Factor::value),
+            nested,
         )
     }
     pub(super) fn layout_inputs(&self, k: super::Key) -> Inputs {
@@ -90,6 +101,14 @@ impl Inputs {
         self.declared_size
             .unwrap_or_else(|| pixels(16., self.scale))
     }
+    pub(super) fn with_inherited_font(self, parent: Self, a: &Attrs) -> Self {
+        let font = parent.font(a, self.scale);
+        Self {
+            face: font.face,
+            declared_size: font.declared_size,
+            ..self
+        }
+    }
     pub fn font(self, a: &Attrs, scale: f32) -> Self {
         Self {
             face: Face {
@@ -97,6 +116,7 @@ impl Inputs {
                 weight: a.weight.unwrap_or(self.face.weight),
                 italic: a.italic.unwrap_or(self.face.italic),
             },
+            upper_scale: self.upper_scale,
             height_site: self.height_site,
             offers: self.offers,
             wide_label_path: self.wide_label_path
@@ -120,11 +140,7 @@ impl Inputs {
         nested: bool,
         subtree: &super::Subtree,
     ) -> Result<Self, String> {
-        let local = a
-            .card_basis(subtree)
-            .map(f64::from)
-            .or(a.layout_scale)
-            .unwrap_or(1.);
+        let local = a.layout_scale.map_or(1., Factor::value);
         // Main's flat root path multiplies the wire f64 before narrowing. Its
         // nested path composes f32 factors and floors each edge at EPSILON.
         let scale = factor(self.scale, local, nested);
@@ -222,16 +238,31 @@ impl Inputs {
         if (a.font_size.is_some() || shape.uses_glyphs()) && !next.font_size().is_finite() {
             return Err("font size exceeds device range".into());
         }
+        let parent_max = self.upper_scale.max(self.scale);
         let upper = if a.animation.0 & super::AnimationDecl::SCALE != 0 {
-            let [lo, hi] = [1, 3]
-                .map(|i| factor(self.scale, f64::from(f32::from_bits(a.shape_at[i])), nested));
+            let [lo, hi] = a
+                .motion_scale_range
+                .map(|v| factor(parent_max, f64::from(v), nested));
             if lo <= 0. || !hi.is_finite() {
                 return Err("animated layout scale exceeds device range".into());
             }
-            hi.max(scale)
+            next.upper_scale = hi.max(scale);
+            next.upper_scale
+        } else if self.upper_scale > 0. {
+            next.upper_scale = factor(parent_max, local, nested);
+            next.upper_scale
         } else {
             scale
         };
+        if !upper.is_finite()
+            || a.declared_font_sizes()
+                .any(|v| !pixels(v, upper).is_finite())
+            || (shape.uses_glyphs()
+                && next.declared_size.is_none()
+                && !pixels(16., upper).is_finite())
+        {
+            return Err("animated layout scale exceeds device range".into());
+        }
         let b = a.sizing;
         if !std::iter::once(a.largest_length_px)
             .chain(b.padding)

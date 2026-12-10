@@ -1,5 +1,6 @@
 //! Native tree boundary for the clean slice. No legacy producer or paint engine
 //! is linked into this library. See plans/README.md for the supported wire subset.
+mod frame_interval;
 pub mod input;
 pub mod keys;
 #[path = "runtime/lifecycle.rs"]

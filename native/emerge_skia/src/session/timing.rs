@@ -1,7 +1,8 @@
 //! Monotonic opportunity predictions, not wire edits or simulated display
 //! feedback. Without active tracks this clock never arms a timer.
 use super::*;
-pub(super) const HEADLESS_PERIOD: Duration = Duration::from_nanos(16_666_667);
+pub(super) use crate::frame_interval::DEFAULT_PERIOD as HEADLESS_PERIOD;
+use crate::frame_interval::FrameIntervalEstimator;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Tick {
     pub output_generation: u64,
@@ -12,8 +13,7 @@ pub(crate) struct Tick {
 pub(super) struct Clock {
     generation: u64,
     opportunity: u64,
-    period: Option<Duration>,
-    anchor: Option<Instant>,
+    output: FrameIntervalEstimator,
     pending: Option<Tick>,
     sampled: Option<Tick>,
     observed: Option<Instant>,
@@ -28,17 +28,17 @@ impl Clock {
         self.retry_at = None;
         self.retry_delay = Duration::ZERO;
         self.pending = None;
-        self.anchor = None;
+        self.output.reset_observations();
         self.observed = None;
     }
     pub fn period(&self) -> Duration {
-        self.period.unwrap_or(HEADLESS_PERIOD)
+        self.output.estimated_frame_interval()
     }
     pub fn slider_receipt_window(&self) -> Duration {
-        crate::tree::slider::receipt_window(self.period)
+        crate::tree::slider::receipt_window(self.output.reported_period())
     }
-    pub fn cadence(&mut self, d: Duration) {
-        self.period = Some(d);
+    pub fn report_period(&mut self, period: Option<Duration>) {
+        self.output.report_period(period);
         self.pending = None;
     }
     pub fn opportunity(&self) -> u64 {
@@ -60,10 +60,17 @@ impl Clock {
     }
     /// Rebase on the actual output clock when available. Handoff and frame
     /// callback times are not evidence of physical scanout.
-    #[cfg(all(target_os = "linux", feature = "wayland"))]
-    pub fn feedback(&mut self, at: Instant) {
-        self.anchor = Some(at);
-        self.pending = None;
+    #[cfg_attr(
+        not(any(test, all(target_os = "linux", feature = "wayland"))),
+        allow(
+            dead_code,
+            reason = "fixed-rate headless outputs have no phase feedback"
+        )
+    )]
+    pub fn feedback(&mut self, at: Instant, observed_interval: Option<Duration>) {
+        if self.output.observe_phase(at, observed_interval) {
+            self.pending = None;
+        }
     }
     /// Failure returns draw credit, not output progress. Rearm only that
     /// unobserved opportunity, without delaying an independent edit.
@@ -115,17 +122,9 @@ impl Clock {
             .pending
             .is_none_or(|p| (due > now && p.sample_at < due) || p.sample_at + period <= now)
         {
-            let predicted = if let Some(anchor) = self.anchor {
-                // A window has an output phase estimate from its callbacks.
-                let elapsed = threshold.saturating_duration_since(anchor);
-                let step = period.as_nanos().max(1);
-                let count = elapsed.as_nanos().div_ceil(step).max(1);
-                anchor + Duration::from_nanos(u64::try_from(count * step).unwrap_or(u64::MAX))
-            } else {
-                // Headless has no refresh grid to miss: predict from its last
-                // delivery. Do not round a few microseconds up to another period.
-                (self.observed.unwrap_or(now) + period).max(threshold)
-            };
+            let predicted = self
+                .output
+                .next_frame_time(self.observed.unwrap_or(now), threshold);
             let at = self
                 .sampled
                 .map_or(predicted, |p| predicted.max(p.sample_at));
@@ -149,6 +148,24 @@ impl Clock {
 mod tests {
     use super::*;
     #[test]
+    fn a_refresh_estimate_selects_a_sample_not_another_opportunity() {
+        let t = Instant::now();
+        let ms = |m| t + Duration::from_millis(m);
+        let mut c = Clock::default();
+        c.reset(1);
+        c.report_period(Some(Duration::from_millis(8)));
+        c.progress(t, Some(Duration::from_millis(3)));
+        c.feedback(t, None);
+        // 30 ms cap/work deadline on an 8 ms display grid -> sample 32, wake 29.
+        assert_eq!(c.poll(true, t, Some(ms(30))), (None, Some(ms(29))));
+        let tick = c.poll(true, ms(29), Some(ms(30))).0.unwrap();
+        assert_eq!(tick.sample_at, ms(32));
+        c.feedback(ms(32), Some(Duration::from_millis(32)));
+        assert_eq!(c.period(), Duration::from_millis(8));
+        assert_eq!(c.poll(true, ms(40), Some(ms(40))), (None, None));
+        assert_eq!(c.opportunity(), tick.opportunity_id);
+    }
+    #[test]
     fn frame_caps_round_up_even_at_subnanosecond_intervals() {
         assert_eq!(interval(Some(60)).unwrap(), Some(HEADLESS_PERIOD));
         assert_eq!(
@@ -166,7 +183,7 @@ mod tests {
         let handed = last_draw + lead / 4;
         let mut c = Clock::default();
         c.reset(1);
-        c.cadence(period);
+        c.report_period(Some(period));
         c.progress(handed, Some(lead));
         let due = last_draw + period;
         let predicted = handed + period;
@@ -209,7 +226,7 @@ mod tests {
             let period = Duration::from_secs_f64(1. / hz);
             let mut c = Clock::default();
             c.reset(1);
-            c.cadence(period);
+            c.report_period(Some(period));
             assert_eq!(
                 c.poll(true, start, Some(start)),
                 (None, Some(start + period))
@@ -225,7 +242,7 @@ mod tests {
             assert!(skipped.sample_at >= cap);
             assert_eq!(skipped.opportunity_id, one.opportunity_id + 1);
             c.reset(2);
-            c.cadence(period / 2);
+            c.report_period(Some(period / 2));
             let (_, next) = c.poll(true, start, Some(start));
             assert!(next.unwrap() >= skipped.sample_at - period / 2);
             assert_eq!(c.poll(false, start, Some(start)), (None, None));

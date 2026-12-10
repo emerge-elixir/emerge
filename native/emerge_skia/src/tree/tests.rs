@@ -43,6 +43,12 @@ mod wrapped_column;
 mod wrapped_height;
 mod wrapped_width;
 mod zones;
+// Enabled for one untimed sample of the external workload. No production
+// tracing or frame-sized snapshot is required to classify retained work.
+thread_local! { pub(in crate::tree) static WORK_TRACE: std::cell::Cell<bool> = const {std::cell::Cell::new(false)}; }
+// The folded selection methods also run for immutable scene readers. Keep
+// their test meter out of the production tables (and out of the heap gates).
+thread_local! {pub(in crate::tree) static BAND_PROBES:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};pub(in crate::tree) static BINDING_VISITS:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};}
 use super::*;
 use layers::Pass::*;
 use paint::Outputs;

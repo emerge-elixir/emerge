@@ -10,6 +10,7 @@ const LAYOUT_TURN: u8 = 79;
 const PAINT_TURN: u8 = 33;
 const ZOOM: u8 = 34;
 const ALPHA: u8 = 35;
+const PAINT_FIELDS: &[u8] = &[12, 15, 17, 31, 32, PAINT_TURN, ZOOM, ALPHA];
 const FIELDS: usize = 29;
 const RADIUS: u8 = 134;
 const BORDER: u8 = 138;
@@ -537,6 +538,10 @@ impl Spec {
             && r.max_offset <= ENTER_OFFSET_LIMIT)
             .then_some(axes)
     }
+    pub(super) fn entrance_fields(self, r: &Reach) -> u8 {
+        self.entrance_axes(r)
+            .map_or(0, |axes| axes | if r.has(ALPHA) { Field::ALPHA } else { 0 })
+    }
     // On an exit-eligible block, identify just the animated channels that
     // must not revert to base when the captured clock is removed.
     pub fn cut_channels(self, raw: &[u8]) -> (u8, [bool; 2]) {
@@ -576,15 +581,15 @@ impl Spec {
         let data = Reader(&raw[a.exit_offset()..]).block().unwrap();
         Self::read(raw, data).expect("validated translation exit")
     }
-    pub fn final_width(self, raw: &[u8]) -> f64 {
+    pub fn final_operand(self, raw: &[u8], field: Field) -> f64 {
         self.fields(raw, usize::from(self.frames) - 1)
-            .find(|(tag, _)| *tag == 1)
-            .expect("validated width entrance")
+            .find(|(tag, _)| *tag == field.tag())
+            .expect("validated captured entrance field")
             .1
     }
     pub fn apply_enter(self, captured: &declaration::Block, pos: f64, a: &mut Attrs) {
         if captured.attrs.has_fill_enter() {
-            // Row Flow supplies this slot's interpolated ordinary allocation.
+            // Bind the captured allocation table; fitting installs its pixel width.
             a.motion_effect = MotionEffect::RowKeyframes(false);
             a.sizing.width = Length::Fill;
             a.line_floor = None;
@@ -593,13 +598,29 @@ impl Spec {
         }
     }
     pub fn from_enter(a: &Attrs, raw: &[u8]) -> Self {
-        if a.animation.follows() || a.width_change_enter() {
+        if a.animation.follows() || a.change_enter() {
             let data = Reader(&raw[a.shape_at[1] as usize..]).block().unwrap();
             Self::read_rows(raw, data, a.has_fill_enter().then_some(1))
                 .expect("validated paired entrance")
         } else {
             Self::from_attrs(a, raw)
         }
+    }
+    // These rows read no layout operand. The regular writer and a literal
+    // dimension change can therefore share a pose without sharing a clock.
+    pub(super) fn independent_paint(self, r: &Reach) -> bool {
+        self.material.is_some() || r.backdrop.is_none() && r.only(PAINT_FIELDS)
+    }
+    // On introduction of a second clock the old declaration may not carry
+    // a paired effect. Inspect its validated regular row, not its current pose.
+    pub(super) fn had_paint_clock(a: &Attrs, raw: &[u8]) -> bool {
+        a.motion_effect.paired_paint()
+            || a.motion_effect.material()
+            || matches!(a.motion_effect, MotionEffect::PaintOnly(_))
+            || matches!(a.motion_effect, MotionEffect::None | MotionEffect::Alpha)
+                && Self::from_attrs(a, raw)
+                    .fields(raw, 0)
+                    .all(|(tag, _)| PAINT_FIELDS.contains(&tag))
     }
     pub fn from_attrs(a: &Attrs, raw: &[u8]) -> Self {
         let data = Reader(&raw[a.animation.offset()..]).block().unwrap();
@@ -956,25 +977,16 @@ impl Spec {
                     *gap = Some(value);
                 }
                 PAINT_TURN => a.pose.degrees = (value % 360.) as f32,
-                78 if a.motion_effect == MotionEffect::CardTurn => {
-                    let basis = f32::from_bits(a.shape_at[2]);
-                    a.layout_scale = Some(f64::from(basis));
-                    a.pose.zoom = value as f32 / basis;
-                }
                 78 => {
-                    changed |= a.layout_scale != Some(value);
-                    a.layout_scale = Some(value);
+                    let next = Some(scale::Factor::from_positive(value));
+                    changed |= a.layout_scale != next;
+                    a.layout_scale = next;
                 }
                 LAYOUT_TURN => (a.pose.degrees, a.rotation) = Rotation::degrees(value),
                 ZOOM => a.pose.zoom = value as f32,
                 ALPHA => a.opacity = decoration::opacity(value),
                 _ => unreachable!(),
             }
-        }
-        // Both keys have now been read. The wrapped line reserves the scaled
-        // AABB; paint and inverse picks transform the same first-key local box.
-        if a.motion_effect == MotionEffect::CardTurn {
-            a.rotation = a.rotation.scaled(a.pose.zoom);
         }
         // Layout consumes the sum, independent of wire order. Never derive
         // authored padding by subtracting a rounded previous border sample.

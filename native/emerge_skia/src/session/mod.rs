@@ -512,7 +512,7 @@ fn start(
     if headless {
         lock(&owner.pipe)?
             .clock
-            .cadence(limit.unwrap_or(timing::HEADLESS_PERIOD));
+            .report_period(Some(limit.unwrap_or(timing::HEADLESS_PERIOD)));
         owner.geometry((opts.width, opts.height), 1.)?;
     }
     let (ready, rx) = bounded(1);
@@ -816,6 +816,7 @@ struct RenderingApi {
 }
 #[derive(rustler::NifMap)]
 struct Capabilities {
+    animation_families: (u8, u64),
     gpu: bool,
     renderer_cache: bool,
     screenshot: bool,
@@ -846,6 +847,7 @@ fn renderer_info(r: ResourceArc<Session>) -> Result<RendererInfo, String> {
             selected: selected.name().into(),
         },
         capabilities: Capabilities {
+            animation_families: (1, 8191), // bit 12: content-width change on a Row of text
             gpu,
             renderer_cache: false,
             screenshot: true,

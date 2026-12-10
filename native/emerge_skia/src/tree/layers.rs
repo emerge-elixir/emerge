@@ -27,6 +27,7 @@ mod measurements;
 mod projection;
 use constrained::{Basis, HeightOffers};
 use measurements::{Measurements, Pair};
+use projection::ProjectionWake;
 use scale::{Inputs, pixels};
 impl Pass {
     fn direction(self) -> Direction {
@@ -175,14 +176,7 @@ impl Constraint {
     }
     pub(super) fn resolve_height(self, e: &Elements, k: Key, fit: f32) -> f32 {
         let policy = e.attrs[k].sizing.height;
-        if let Self::Available(n) = self
-            && e.attrs[k].direct_offer_axis(|| e.parent_shape(k)) == Some(1)
-            && e.attrs.version.is_some()
-        {
-            e.attrs.motion.viewport_extent(k, n, e.layout_scale(k))
-        } else {
-            self.for_height(policy).resolve(e, k, policy, fit)
-        }
+        self.for_height(policy).resolve(e, k, policy, fit)
     }
     pub(super) fn resolve(self, e: &Elements, k: Key, policy: Length, fit: f32) -> f32 {
         match self {
@@ -239,7 +233,10 @@ impl LayoutContext {
 pub(super) struct Layers {
     pub(super) exits: motion::exit::Bank,
     pub(super) frame_port: Option<Subtree>,
-    jobs: [WorkSet; Project as usize + 1],
+    jobs: [WorkSet; Project as usize],
+    projection_jobs: WorkSet<ProjectionWake>,
+    changed_children: Vec<Key>, // borrows the drained touch buffer only during Compose → Project
+    children_incomplete: bool,
     // Later layout ranks share a single membership/link table. Each dirty
     // occurrence has one entry, irrespective of the number of dirty phases.
     deferred: Option<WorkSet<u8>>,
@@ -287,6 +284,8 @@ pub(super) struct Layers {
     pub trace: Vec<(Pass, u64, Outputs)>,
     #[cfg(test)]
     pub invalidation_passes: usize,
+    #[cfg(test)]
+    pub content_operand_edges: usize,
 }
 // Pass views expose only settled inputs and keyed writers. A shape cannot run
 // a child early or install geometry, paint or hits on its own.
@@ -313,6 +312,7 @@ impl Measuring<'_> {
         let run = l.runs.entry(k).unwrap().or_default();
         let font_size = ctx.font_size();
         let spacing = l.context[k].spacing;
+        run.sampled = ctx.upper_scale != 0. && self.e.attrs.version.is_some();
         let changed = (run.invalid
             || run.revision == 0
             || run.metrics.face != ctx.face
@@ -562,7 +562,7 @@ macro_rules! layer_maps {
 }
 impl Layers {
     pub fn reserve(&mut self, keys: usize, capacity: usize) -> Result<(), String> {
-        for q in &mut self.jobs[..Project as usize] {
+        for q in &mut self.jobs {
             q.reserve(keys, capacity)?
         }
         macro_rules! room {($($map:ident),+) => {$(self.$map.try_set_capacity(keys).map_err(pool::capacity_error)?;)+}}
@@ -585,6 +585,7 @@ impl Layers {
         Ok(())
     }
     // Queue an already classified phase in the active rank (or a paint phase).
+    #[cfg_attr(test, track_caller)]
     pub(super) fn invalidate(&mut self, p: Pass, k: Key, depth: usize) {
         #[cfg(test)]
         assert!(
@@ -594,7 +595,12 @@ impl Layers {
             self.draining,
             self.rank
         );
-        self.jobs[p as usize].push(depth, k, Outputs::Both);
+        if p == Project {
+            self.projection_jobs
+                .schedule(depth, k, ProjectionWake::Exposure);
+        } else {
+            self.jobs[p as usize].push(depth, k, Outputs::Both);
+        }
     }
     pub fn invalidate_composition(&mut self, k: Key, depth: usize, outputs: Outputs) {
         self.parts.invalidate(k, outputs);
@@ -604,6 +610,7 @@ impl Layers {
     pub fn worksets_empty(&self) -> bool {
         self.deferred.as_ref().is_none_or(WorkSet::is_empty)
             && self.jobs.iter().all(WorkSet::is_empty)
+            && self.projection_jobs.is_empty()
     }
     pub(super) fn begin_measure_inputs(&mut self, e: &Elements, root: Option<Key>) {
         self.constrained.begin(root.is_some_and(|k| {
@@ -626,7 +633,11 @@ impl Layers {
         membership: bool,
     ) {
         let new = e.order(k);
-        if !old.nearby().eq(new.nearby())
+        let mounts_changed = !old.nearby().eq(new.nearby());
+        if mounts_changed {
+            self.projection_order_changed(k, e);
+        }
+        if mounts_changed
             && let Some(sides) = Composition::mount_order_change(&self.parts, k, old, new)
         {
             self.invalidate_composition(k, e.depth(k), sides);
@@ -667,6 +678,8 @@ impl Layers {
             self.enqueue(Context, k, e);
         }
         if moved {
+            self.invalidate_linear_operand(e, k);
+            self.projection_order_changed(k, e);
             self.scroll.forget_order(e, k);
         }
         if moved && e.attrs[k].scroll.port() {
@@ -700,6 +713,7 @@ impl Layers {
         }
     }
     pub fn reattached_container(&mut self, k: Key, e: &Elements) {
+        self.projection_order_changed(k, e);
         self.scroll.forget_order(e, k);
         if let Some(width) = self.width.get_mut(k) {
             width.new_edge = true;
@@ -716,6 +730,7 @@ impl Layers {
         if let Some(run) = self.runs.remove(k) {
             self.text.release(run);
         }
+        self.text.samples.remove(k);
         self.context.remove(k);
         self.measures.remove(k);
         self.local_frames.remove(k);
@@ -736,6 +751,7 @@ impl Layers {
             self.jobs[PaintContext as usize].push(e.depth(k), k, Outputs::Both);
         }
     }
+    #[cfg_attr(test, track_caller)]
     pub(super) fn enqueue(&mut self, p: Pass, k: Key, e: &Elements) {
         let [depth, rank] = e.depths(k);
         if (p as usize) < PaintContext as usize && rank != self.rank {
@@ -879,7 +895,7 @@ impl Layers {
         w: f32,
         h: f32,
         out: &mut paint::Output,
-    ) {
+    ) -> Result<(), String> {
         #[cfg(test)]
         {
             self.trace.clear();
@@ -894,9 +910,9 @@ impl Layers {
         };
         let Some(root) = root else {
             self.viewport = vp;
-            return;
+            return self.text.samples.prepare(&self.text.strikes, e);
         };
-        if self.context.get(root).map(|c| c.inputs) != Some(e.layout_inputs(root)) {
+        if self.context.get(root).map(|c| c.inputs) != Some(self.effective_inputs(e, root)) {
             self.enqueue(Context, root, e);
         }
         // Supply the incoming edge, even on promotion at unchanged viewport
@@ -937,6 +953,9 @@ impl Layers {
         loop {
             for &pass in &PASSES[..PaintContext as usize] {
                 self.drain(e, pass, out);
+                if pass == Context {
+                    self.text.samples.prepare(&self.text.strikes, e)?;
+                }
             }
             let Some(rank) = self.deferred.as_ref().and_then(WorkSet::first_depth) else {
                 break;
@@ -951,10 +970,33 @@ impl Layers {
                 }
             }
         }
-        for pass in [PaintContext, Compose, Project] {
-            self.drain(e, pass, out);
-        }
+        self.drain(e, PaintContext, out);
+        self.compose_and_project(e, out);
         self.rank = 0;
+        Ok(())
+    }
+    // Compose is deep-first and coalesces each changed occurrence once. Group
+    // those keys by final parent so both recording and projection can find just
+    // their direct changes. No side index on passive mounts or sweep on reset.
+    pub(super) fn compose_and_project(&mut self, e: &mut Elements, out: &mut paint::Output) {
+        let loan = e.touched.is_empty();
+        if loan {
+            std::mem::swap(&mut self.changed_children, &mut e.touched);
+        } else {
+            self.children_incomplete = true;
+        }
+        self.drain(e, Compose, out);
+        if !self.children_incomplete {
+            self.changed_children
+                .sort_unstable_by_key(|&c| e.slots[c].parent);
+        }
+        self.drain(e, Project, out);
+        self.changed_children.clear();
+        if loan {
+            debug_assert!(e.touched.is_empty());
+            std::mem::swap(&mut self.changed_children, &mut e.touched);
+        }
+        self.children_incomplete = false;
     }
     pub(super) fn drain(&mut self, e: &mut Elements, pass: Pass, out: &mut paint::Output) {
         #[cfg(test)]
@@ -969,7 +1011,15 @@ impl Layers {
         {
             self.draining = Some(pass);
         }
-        while let Some((k, requested)) = self.jobs[pass as usize].pop(pass.direction()) {
+        while let Some((k, requested, full)) = if pass == Project {
+            self.projection_jobs
+                .pop(pass.direction())
+                .map(|(k, f)| (k, Outputs::Both, f == ProjectionWake::Exposure))
+        } else {
+            self.jobs[pass as usize]
+                .pop(pass.direction())
+                .map(|(k, s)| (k, s, true))
+        } {
             if !e.slots.contains_key(k) {
                 continue;
             }
@@ -980,9 +1030,15 @@ impl Layers {
             }
             match pass {
                 Context => self.context(e, k),
-                Measure => self.measure(e, k),
+                Measure => {
+                    self.refresh_length_operand(e, k, 0);
+                    self.measure(e, k)
+                }
                 Flow => self.flow(e, k),
-                Reflow => self.reflow(e, k),
+                Reflow => {
+                    self.refresh_length_operand(e, k, 1);
+                    self.reflow(e, k)
+                }
                 Place => {
                     let base = e.slots[k]
                         .parent
@@ -994,6 +1050,11 @@ impl Layers {
                     if let Some(outputs) = paint::compose(self, e, k, requested)
                         && let Some(p) = e.slots[k].parent
                     {
+                        #[cfg(test)]
+                        if crate::tree::tests::WORK_TRACE.get() {
+                            eprintln!("compose {k:?} -> {p:?} {outputs:?}");
+                        }
+                        self.note_projected_change(e, k, p);
                         self.retire_local(k, outputs, self.parts.at(k));
                         if let Some(port) = scroll::order_port(e, p)
                             && let Some(i) = self.scroll.ordinal(k)
@@ -1005,10 +1066,33 @@ impl Layers {
                         self.jobs[Compose as usize].push(e.depth(p), p, outputs);
                     }
                     if !self.scroll.exhaustive() && self.paint[k].scrollport {
-                        self.enqueue(Project, k, e);
+                        self.projection_jobs
+                            .schedule(e.depth(k), k, ProjectionWake::Composition);
                     }
                 }
-                Project => self.project(e, k, out),
+                Project => {
+                    #[cfg(test)]
+                    let prior = crate::tree::tests::WORK_TRACE.get().then(|| {
+                        (
+                            self.projection(k).map(|p| p.ctx),
+                            out.recorded(),
+                            out.assembly().0,
+                        )
+                    });
+                    self.project(e, k, out, full || self.children_incomplete);
+                    #[cfg(test)]
+                    if let Some((ctx, [d, h], ord)) = prior {
+                        let [draw, hit] = out.recorded();
+                        eprintln!(
+                            "project {k:?} id={} ctx_changed={} recorded_draw={} recorded_hit={} ordinals={}",
+                            e.slots[k].id,
+                            ctx != self.projection(k).map(|p| p.ctx),
+                            draw - d,
+                            hit - h,
+                            out.assembly().0 - ord
+                        );
+                    }
+                }
             }
         }
         #[cfg(test)]
@@ -1104,6 +1188,18 @@ impl Layers {
         };
         Some((outer - (pixels(b.padding[0], s) + pixels(b.padding[2], s))).max(0.))
     }
+    fn effective_inputs(&self, e: &Elements, k: Key) -> Inputs {
+        let inputs = e.layout_inputs(k);
+        if self.text.strikes.styled() || inputs.upper_scale != 0. {
+            let parent = e.slots[k]
+                .parent
+                .map(|p| self.context[p].inputs)
+                .unwrap_or_default();
+            inputs.with_inherited_font(parent, &e.attrs[k])
+        } else {
+            inputs
+        }
+    }
     fn context(&mut self, e: &Elements, k: Key) {
         let shape = e.slots[k].shape;
         let inline_host = e.inline_host(k);
@@ -1126,16 +1222,14 @@ impl Layers {
                 self.invalidate_early_heights(e, k);
             }
         }
-        let admitted = e.layout_inputs(k);
-        let ctx = if self.text.strikes.styled() {
-            e.slots[k]
-                .parent
-                .map(|p| self.context[p].inputs)
-                .unwrap_or_default()
-                .font(&e.attrs[k], admitted.scale)
-        } else {
-            admitted
-        };
+        let ctx = self.effective_inputs(e, k);
+        if shape.uses_glyphs() {
+            self.text.samples.set(
+                k,
+                (ctx.upper_scale != 0. && e.attrs.version.is_some()).then(|| ctx.into()),
+                inline_host.is_some(),
+            );
+        }
         let text_align = e.attrs[k]
             .text_align
             .or_else(|| e.slots[k].parent.map(|p| self.context[p].text_align))
@@ -1203,6 +1297,7 @@ impl Layers {
                 self.enqueue(Measure, k, e);
             }
             if scale_changed {
+                self.invalidate_linear_operand(e, k);
                 if e.attrs[k].sizing.padding != [0.; 4]
                     && let Some(p) = inline_host
                 {
@@ -1340,7 +1435,21 @@ impl Layers {
         } else {
             None
         };
-        let content = shape.measure(
+        let value = self.measure_box(e, k, b, heights, scale);
+        if let Some((slot, key)) = miss {
+            self.intrinsic.store(slot, key, value);
+        }
+        value
+    }
+    fn measure_box(
+        &mut self,
+        e: &Elements,
+        k: Key,
+        b: BoxStyle,
+        heights: HeightOffers,
+        scale: f32,
+    ) -> Demand {
+        let content = e.slots[k].shape.measure(
             e,
             k,
             &mut Measuring {
@@ -1352,20 +1461,105 @@ impl Layers {
             },
         );
         let [t, r, d, l] = b.padding.map(|v| pixels(v, scale));
-        let value = Demand {
+        Demand {
             min_w: b.width.resolve(content.min_w + (l + r), || scale),
             w: b.width.resolve(content.w + (l + r), || scale),
             h: b.height.resolve(content.h + (t + d), || scale),
-        };
-        if let Some((slot, key)) = miss {
-            self.intrinsic.store(slot, key, value);
         }
-        value
+    }
+    pub(super) fn invalidate_linear_operand(&mut self, e: &Elements, k: Key) {
+        let pass = match (e.slots[k].shape, e.attrs[k].motion_effect) {
+            (Shape::Row, MotionEffect::ContentWidth) => Measure,
+            (Shape::Column, MotionEffect::ContentHeight) => Reflow,
+            _ => return,
+        };
+        e.attrs.motion.set_intrinsic_operand(k, None);
+        self.enqueue(pass, k, e);
+    }
+    // Independent content operands become available in dependency order: a
+    // child's preferred width before Measure, or its wrapped height before
+    // Reflow. Refresh the installed curve, not the result of the layout pass.
+    fn refresh_length_operand(&mut self, e: &mut Elements, k: Key, i: usize) {
+        let effect = e.attrs[k].motion_effect;
+        let natural = match (i, effect) {
+            (0, MotionEffect::ContentWidth) | (1, MotionEffect::ContentHeight) => false,
+            (0, MotionEffect::RowKeyframes(true)) | (1, MotionEffect::ColumnKeyframes(true)) => {
+                true
+            }
+            _ => return,
+        };
+        if e.attrs.version.is_none() {
+            return;
+        }
+        let scale = self.context[k].inputs.scale;
+        let b = e.attrs[k].sizing;
+        let column = effect == MotionEffect::ContentHeight && e.slots[k].shape == Shape::Column;
+        let row = effect == MotionEffect::ContentWidth && e.slots[k].shape == Shape::Row;
+        let content = if column || row {
+            // Read the ordinary intrinsic demand, not the sampled box.
+            e.attrs.motion.intrinsic_operand(k).unwrap_or_else(|| {
+                #[cfg(test)]
+                {
+                    self.content_operand_edges += e.children(k).len();
+                }
+                if row {
+                    let heights = self.child_heights(e, k, None);
+                    return self
+                        .measure_box(
+                            e,
+                            k,
+                            BoxStyle {
+                                width: Length::Content,
+                                ..b
+                            },
+                            heights,
+                            scale,
+                        )
+                        .w;
+                }
+                let mut cx = self.reflow_context(e, k, Basis::Offered, Length::Content);
+                Shape::Column.reflow(e, k, &mut cx).fit
+            })
+        } else {
+            e.children(k).first().map_or(0., |&c| {
+                if i == 0 {
+                    self.measures[c].occupied.w
+                } else {
+                    self.fit[c].size.h
+                }
+            })
+        };
+        if natural {
+            let [top, right, bottom, left] = b.padding.map(|v| pixels(v, scale));
+            let target = if i == 0 {
+                content + (left + right)
+            } else {
+                content + top + bottom
+            };
+            e.measured_length_operand(k, i, target, self.viewport);
+        } else {
+            e.attrs.bind_measured_size(k, content, scale);
+            if column || row {
+                e.attrs.motion.set_intrinsic_operand(k, Some(content));
+            }
+        }
+        if e.attrs[k].sizing.axis(i) != b.axis(i) {
+            self.constrained.discard(k);
+        }
+        if effect == MotionEffect::ContentHeight
+            && let Length::Px(px) = e.attrs[k].sizing.height
+            && self
+                .fit
+                .get(k)
+                .is_none_or(|old| old.size.h != pixels(px, scale))
+            && let Some(p) = e.layout_parent(k)
+        {
+            self.constrained.discard(p);
+        }
     }
     fn measure(&mut self, e: &mut Elements, k: Key) {
         let c = self.context[k].inputs;
         let attrs = &e.attrs[k];
-        let label = attrs.motion_effect == MotionEffect::ContentWidth;
         let b = attrs.sizing.without_weights();
         let shape = e.slots[k].shape;
         let cross = (shape.passes_cross_height()
@@ -1405,19 +1599,8 @@ impl Layers {
         if shape == Shape::Column {
             self.measure_column_slots(e, k);
         }
-        let mut m = self.intrinsic_box(e, k, b, c.scale);
-        if e.attrs[k].motion_effect == MotionEffect::NaturalParent(0) {
-            m.w = shapes::FillShares::natural_extent(e, k, 0, m.w, c.scale);
-            m.min_w = m.w;
-        }
-        // A text label's authored natural demand never consumes its own width
-        // offer. Apply the displayed sample after the ordinary content measure,
-        // before any parent can read the charge. Detached layout has no clock.
-        if label && let Some(v) = &e.attrs.version {
-            let block = &v.get(k).unwrap().block;
-            m.w = e.attrs.motion.measured_size(k, block, m.w, c.scale);
-            m.min_w = m.w;
-        }
+        let m = self.intrinsic_box(e, k, b, c.scale);
+
         // Keep the site-independent demand in the memo, including on a closed move.
         if shape == Shape::WrappedColumn
             && (shape.measures_packed_width(b.width) || e.slots[k].stats.children.height_reader)
@@ -1477,10 +1660,6 @@ impl Layers {
         let previous = self.measures.get(k).copied();
         let old_local = previous.map(|p| p.local);
         if old_local.is_none_or(|s| s.w != m.w) {
-            if e.attrs[k].motion_effect == MotionEffect::RowKeyframes(true) {
-                e.attrs.motion.clear_allocation(k);
-                self.parent(Flow, k, e);
-            }
             self.enqueue(Flow, k, e);
         }
         if old_local.is_none_or(|s| s.h != m.h) {
@@ -1522,13 +1701,20 @@ impl Layers {
             self.parent(Measure, k, e);
             if old.is_none_or(|s| s.w != m.w) {
                 self.enqueue(Flow, k, e);
-                if let Some(p) = e.layout_parent(k)
-                    && e.slots[p].shape.reads_flow(
+                if let Some(p) = e.layout_parent(k) {
+                    let parent = e.slots[p].shape;
+                    if parent == Shape::Row
+                        && e.attrs[p].motion_effect == MotionEffect::ContentWidth
+                    {
+                        // Parent Measure is already enqueued above.
+                        e.attrs.motion.set_intrinsic_operand(p, None);
+                    }
+                    if parent.reads_flow(
                         e.attrs[p].sizing.width,
                         FlowInput::ChildWidth(e.attrs[k].sizing.width),
-                    )
-                {
-                    self.enqueue(Flow, p, e);
+                    ) {
+                        self.enqueue(Flow, p, e);
+                    }
                 }
             }
             if old.is_none_or(|s| s.min_w != m.min_w)
@@ -1559,6 +1745,9 @@ impl Layers {
         }
     }
     pub fn text_changed(&mut self, k: Key, e: &Elements) {
+        if e.slots[k].shape == Shape::Text {
+            self.text.samples.text_changed(k);
+        }
         if let Some(r) = self.runs.get_mut(k) {
             r.invalid = true
         }
@@ -1567,14 +1756,7 @@ impl Layers {
     fn width_for(&self, e: &Elements, k: Key, edge: Constraint, height: Option<f32>) -> Width {
         let b = e.attrs[k].sizing;
         let scale = self.context[k].inputs.scale;
-        let outer = if e.attrs[k].direct_offer_axis(|| e.parent_shape(k)) == Some(0)
-            && e.attrs.version.is_some()
-            && let Constraint::Available(w) = edge
-        {
-            // A Column offers its actual inner cross width, not the viewport or
-            // the last placed width of this Row. Sample before allocating its children.
-            e.attrs.motion.viewport_extent(k, w, scale)
-        } else if let Constraint::Imposed(w) = edge {
+        let outer = if let Constraint::Imposed(w) = edge {
             w
         } else if matches!(b.width, Length::Px(_)) {
             // A pixel width needs no incoming offer, including before its Row's split.
@@ -1646,15 +1828,6 @@ impl Layers {
         }
         let offer_children = old
             .is_none_or(|w| w.inner != inner || w.new_edge || w.child_height != width.child_height);
-        if e.slots[k].stats.children.regular_width()
-            && e.slots[k].shape == Shape::Row
-            && e.attrs.version.is_some()
-        {
-            shapes::FillShares::prepare_regular(e, k, inner, 0, |c| self.measures[c].local.w);
-        }
-        if e.slots[k].stats.children.changes_fill() && e.attrs.version.is_some() {
-            shapes::FillShares::prepare_change(e, k, inner, 0);
-        }
         self.child_widths(e, k, inner, offer_children, Basis::Offered);
     }
     fn in_document_flow(&self, e: &Elements, k: Key) -> bool {
@@ -1663,20 +1836,32 @@ impl Layers {
             && !e.attrs[k].rotation.mixes_axes()
             && e.float_side(k).is_none()
     }
-    fn box_fit(&mut self, e: &Elements, k: Key, width: Width, basis: Basis) -> Fit {
+    fn reflow_context(
+        &mut self,
+        e: &Elements,
+        k: Key,
+        basis: Basis,
+        height: Length,
+    ) -> ReflowCx<'_> {
         let b = e.attrs[k].sizing;
         let scale = self.context[k].inputs.scale;
-        let mut cx = ReflowCx {
+        ReflowCx {
             basis,
             gap: b.spacing.map(|v| pixels(v, scale)),
             padding: b.padding.map(|v| pixels(v, scale)),
-            height: b.height,
+            height,
             scale,
-            fixed_basis: !b.height.fits_content_height(),
-            measured_height: self.measures[k].local.h,
+            fixed_basis: !height.fits_content_height(),
+            measured_height: match height {
+                Length::Px(px) => pixels(px, scale),
+                _ => self.measures[k].local.h,
+            },
             row_offer: 0.,
             layers: self,
-        };
+        }
+    }
+    fn box_fit(&mut self, e: &Elements, k: Key, width: Width, basis: Basis) -> Fit {
+        let mut cx = self.reflow_context(e, k, basis, e.attrs[k].sizing.height);
         let heights = e.slots[k].shape.reflow(e, k, &mut cx);
         Fit::from_heights(e, k, width.outer, heights, cx.row_offer)
     }
@@ -1694,52 +1879,12 @@ impl Layers {
             self.parent(Reflow, k, e);
             return;
         }
-        let mut next = known.unwrap_or_else(|| self.box_fit(e, k, width, Basis::Offered));
-        if e.attrs[k].motion_effect == MotionEffect::NaturalParent(1) {
-            let h = shapes::FillShares::natural_extent(
-                e,
-                k,
-                1,
-                next.local.h,
-                self.context[k].inputs.scale,
-            );
-            next.local.h = h;
-            next.local.min_h = h;
-            next.size = next.local;
-        }
-        let n = &e.slots[k];
-        // Unlike a label width, paragraph height is known only after wrapping
-        // at the actual width. Neither the paragraph nor the empty child reads
-        // this parent's height. Use its ordinary fit, before charging the Column.
-        if e.attrs[k].motion_effect == MotionEffect::ContentHeight
-            && let Some(v) = &e.attrs.version
-        {
-            let natural = self.fit[e.children(k)[0]].size.h;
-            let block = &v.get(k).unwrap().block;
-            let h = e
-                .attrs
-                .motion
-                .measured_size(k, block, natural, self.context[k].inputs.scale);
-            next.local.h = h;
-            next.local.min_h = h;
-            next.size = next.local; // layout turns are not qualified here
-            if self.fit.get(k).is_none_or(|old| old.size.h != h)
-                && let Some(p) = n.parent
-            {
-                self.constrained.discard(p);
-            }
-        }
+        let next = known.unwrap_or_else(|| self.box_fit(e, k, width, Basis::Offered));
         let Fit {
             size: fit, local, ..
         } = next;
         let h = fit.h;
         let previous = self.fit.insert(k, next);
-        if e.attrs[k].motion_effect == MotionEffect::ColumnKeyframes(true)
-            && previous.is_none_or(|f| f.local.h != local.h)
-        {
-            e.attrs.motion.clear_allocation(k);
-            self.parent(Place, k, e);
-        }
         let old = previous.map(|f| f.size);
         if n.shape.allots_height()
             || matches!(
@@ -1771,7 +1916,11 @@ impl Layers {
             match e.slots[p].shape {
                 host if host.offers_inner_height() => {
                     if old.is_none_or(|s| s.min_h != fit.min_h || s.h != h)
-                        && e.attrs[p].sizing.height.fits_content_height()
+                        && (e.attrs[p].sizing.height.fits_content_height()
+                            || matches!(
+                                e.attrs[p].motion_effect,
+                                MotionEffect::ContentHeight | MotionEffect::ColumnKeyframes(true)
+                            ))
                     {
                         self.enqueue(Reflow, p, e);
                     }
@@ -1798,6 +1947,7 @@ impl Layers {
                         self.enqueue(Reflow, p, e);
                     }
                     if height_changed {
+                        self.invalidate_linear_operand(e, p);
                         if e.attrs[p].sizing.height.fits_content_height()
                             && b.height.weight().is_none()
                         {
@@ -1922,19 +2072,6 @@ impl Layers {
                 self.enqueue(PaintContext, p, e);
             }
             self.enqueue(PaintContext, k, e);
-        }
-        let kids = e.slots[k].stats.children;
-        if e.slots[k].shape == Shape::Column
-            && (kids.changes_height() || kids.regular_height())
-            && e.attrs.version.is_some()
-        {
-            let pad = e.attrs[k].sizing.padding;
-            let inner = (height - (pixels(pad[0], scale) + pixels(pad[2], scale))).max(0.);
-            if kids.regular_height() {
-                shapes::FillShares::prepare_regular(e, k, inner, 1, |c| self.fit[c].local.h);
-            } else {
-                shapes::FillShares::prepare_change(e, k, inner, 1);
-            }
         }
         e.slots[k].shape.place_children(
             e,
@@ -2073,7 +2210,7 @@ impl Layers {
             // Initialize storage when a key enters scroll content, not up to a
             // distant ordinal on its first reveal. None is not a projection.
             if content.is_some() {
-                self.jobs[Project as usize].prepare_slot(k);
+                self.projection_jobs.prepare_slot(k);
                 self.hit_locals.remove(k);
                 self.projected.insert(k, Default::default());
                 #[cfg(test)]
@@ -2115,6 +2252,9 @@ impl Layers {
                 || geometry_changed
                 || child_clip_changed
                 || old.is_none_or(|p| p.scale != next.scale || p.escape_clip != next.escape_clip));
+        if port_changed && next.scrollport && self.scroll.recorded(k).is_some() {
+            self.enqueue(Project, k, e);
+        }
         let guarded = a.clip_nearby && e.slots[k].stats.escapes > 0;
         let draw = port_changed
             || guarded

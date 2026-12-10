@@ -89,7 +89,7 @@ impl Default for PresentState {
             last_frame_callback_at: None,
             last_frame_callback_time_ms: None,
             ready_frame_callback_at: None,
-            frame_interval: FrameIntervalEstimator::default(),
+            frame_interval: FrameIntervalEstimator::new(Duration::from_millis(16)),
             latest_received_render_version: None,
             latest_received_from_patch: false,
             latest_received_animation_active: false,

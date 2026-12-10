@@ -314,6 +314,7 @@ impl WindowApp {
                 // The frame request may survive even if we retry the same serial.
                 // It is no longer attributable to an individual handoff.
                 self.display.callback = None;
+                self.pulse = Default::default();
                 if outdated
                     && lock(&self.owner.pipe)?
                         .view
@@ -327,7 +328,10 @@ impl WindowApp {
                 }
                 gpu.retry = Some(Instant::now() + Duration::from_millis(4));
             }
-            Some((_, Outcome::SupersededView, _)) => self.display.callback = None,
+            Some((_, Outcome::SupersededView, _)) => {
+                self.display.callback = None;
+                self.pulse = Default::default();
+            }
             None => (),
         }
         self.owner.actor.notify();
@@ -378,6 +382,10 @@ impl WindowApp {
                     self.window
                         .wl_surface()
                         .frame(qh, self.window.wl_surface().clone());
+                    self.pulse.arm(
+                        f.id.generation,
+                        f.value.bundle.sample.map(|s| s.opportunity_id),
+                    );
                     self.display.callback = crate::session::stats::Callback::arm(&f.value.bundle);
                     self.callback_armed = true;
                 }

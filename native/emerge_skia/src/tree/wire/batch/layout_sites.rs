@@ -96,34 +96,43 @@ impl Batch {
             Err("multiline text is not in the first slice".into())
         }
     }
-    fn accordion_body(&self, e: &Elements, c: u64) -> bool {
-        let natural = |a: &Attrs| {
-            matches!(a.sizing.height, Length::Auto | Length::Content)
-                && a.layout_scale.is_none()
-                && a.rotation == Rotation::default()
-                && !a.animation.sampled()
-                && !a.states.any()
-                && !a.scroll.port()
-                && !a.wide_label_metrics()
-                && a.decor.border == [0.; 4]
-                && a.sizing
-                    .padding
-                    .into_iter()
-                    .chain(a.sizing.spacing)
-                    .all(|n| n <= scale::LABEL_METRIC_LIMIT)
-        };
+    fn natural_body(a: &Attrs) -> bool {
+        matches!(a.sizing.height, Length::Auto | Length::Content)
+            && a.layout_scale.is_none()
+            && a.rotation == Rotation::default()
+            && !a.animation.sampled()
+            && !a.states.any()
+            && !a.scroll.port()
+            && !a.wide_label_metrics()
+            && a.decor.border == [0.; 4]
+            && a.sizing
+                .padding
+                .into_iter()
+                .chain(a.sizing.spacing)
+                .all(|n| n <= scale::LABEL_METRIC_LIMIT)
+    }
+    fn natural_height_child(&self, e: &Elements, c: u64, allow_image: bool) -> bool {
         let (shape, a) = self.declaration(e, c);
-        if !natural(a) {
+        if !Self::natural_body(a) {
             return false;
         }
         match shape {
+            // Only the Column change proof admits an image. Neither its
+            // settled inner width nor its source ratio reads the sampled height.
+            Shape::Image if allow_image => {
+                !a.animation.has_exit()
+                    && a.declared_axes[1] == DeclaredAxis::Content
+                    && (a.sizing.width == Length::Fill
+                        || a.declared_axes[0] == DeclaredAxis::Pixel
+                            && matches!(a.sizing.width,Length::Px(w) if w<=CHANGE_WIDTH_LIMIT))
+            }
             Shape::Empty => a.sizing.padding == [0.; 4],
             Shape::Paragraph if a.sizing.width == Length::Fill => {
                 let mut kids = self.layout_children(e, c);
                 kids.next().is_some_and(|id| {
                     let (shape, t) = self.declaration(e, id);
                     shape == Shape::Text
-                        && natural(t)
+                        && Self::natural_body(t)
                         && !t.multiline
                         && t.float_side().is_none()
                         && t.sizing.padding == [0.; 4]
@@ -132,6 +141,35 @@ impl Batch {
             }
             _ => false,
         }
+    }
+    // Recheck the edited ordinary edge, not its retained siblings. A Nearby
+    // child does not contribute to either linear intrinsic operand.
+    fn check_content_member(&self, e: &Elements, p: u64, c: u64) -> Result<()> {
+        let (shape, a) = self.declaration(e, p);
+        if shape == Shape::Row && a.motion_effect == MotionEffect::ContentWidth {
+            let (shape, t) = self.declaration(e, c);
+            if shape != Shape::Text
+                || !Self::natural_body(t)
+                || t.multiline
+                || t.animation.has_exit()
+                || t.sizing.padding != [0.; 4]
+                || t.declared_axes[0] != DeclaredAxis::Content
+            {
+                return Err(
+                    "content width Row requires independent single-line Text children".into(),
+                );
+            }
+        }
+        if shape == Shape::Column
+            && a.motion_effect == MotionEffect::ContentHeight
+            && !self.natural_height_child(e, c, true)
+        {
+            return Err(
+                "content height Column requires independent paragraph, image or empty children"
+                    .into(),
+            );
+        }
+        Ok(())
     }
     fn check_exit_site(&self, e: &Elements, id: u64) -> Result<()> {
         let (_, a) = self.declaration(e, id);
@@ -146,43 +184,9 @@ impl Batch {
         }
         Ok(())
     }
-    // A fixed card's interior has one independent, static font/layout domain.
-    // Keep ports, other clocks and Nearby out of the projected group.
-    fn card_labels(&self, e: &Elements, id: u64) -> bool {
-        let plain = |id, shape| {
-            let (kind, a) = self.declaration(e, id);
-            let stats = self
-                .get(id)
-                .map_or_else(|| e.slots[e.ids[&id]].stats, |s| s.stats);
-            kind == shape
-                && !stats.mounted_enter
-                && stats.mounts == 0
-                && !a.animation.sampled()
-                && !a.animation.has_exit()
-                && !a.scroll.tracked()
-                && !a.possible_art()
-                && a.layout_scale.is_none()
-                && !a.states.any()
-        };
-        let mut kids = self.layout_children(e, id);
-        let Some(col) = kids.next() else { return false };
-        if kids.next().is_some() || !plain(col, Shape::Column) {
-            return false;
-        }
-        let mut labels = self.layout_children(e, col).peekable();
-        labels.peek().is_some()
-            && labels.enumerate().all(|(i, id)| {
-                if i >= 8 || !plain(id, Shape::El) || self.declaration(e, id).1.font_size.is_none()
-                {
-                    return false;
-                }
-                let mut leaves = self.layout_children(e, id);
-                leaves.next().is_some_and(|t| plain(t, Shape::Text)) && leaves.next().is_none()
-            })
-    }
     fn check_content_site(&self, e: &Elements, id: u64) -> Result<()> {
         self.check_exit_site(e, id)?;
-        let (_, owner) = self.declaration(e, id);
+        let (shape, owner) = self.declaration(e, id);
         let captured = self.get(id).map_or_else(
             || e.slots[e.ids[&id]].stats.fill_enter(),
             |s| s.stats.fill_enter(),
@@ -194,33 +198,6 @@ impl Batch {
         {
             return Err("fill entrance requires an ordinary Row allocation".into());
         }
-        if owner.animation.0 & AnimationDecl::SCALE != 0 {
-            let stats = self
-                .get(id)
-                .map_or_else(|| e.slots[e.ids[&id]].stats, |s| s.stats);
-            let card = owner.card_basis(&stats).is_some()
-                && !stats.mounted_enter
-                && self
-                    .site_parent(e, id)
-                    .is_some_and(|p| self.declaration(e, p).0 == Shape::WrappedRow)
-                && self.card_labels(e, id);
-            if stats.mounts != 0
-                || self.inline_text(e, id)
-                || !card
-                    && !self.layout_children(e, id).all(|c| {
-                        self.declaration(e, c).0 == Shape::Empty
-                            && self.get(c).and_then(|s| s.attrs).map_or_else(
-                                || e.raw(e.ids[&c]).len() == 2,
-                                |i| self.definitions[i].bare,
-                            )
-                    })
-            {
-                return Err(
-                    "animated layout scale requires a drawable leaf or a fixed scale-and-turn label card in a wrapped row"
-                        .into(),
-                );
-            }
-        }
         // A natural key needs an extent that does not read the dimension
         // being animated. Width uses intrinsic demand; a paragraph height is
         // fitted at its real, independent width. Never project a second tree.
@@ -230,7 +207,7 @@ impl Batch {
                 || !self.layout_children(e, id).all(|c| {
                     let (kind, a) = self.declaration(e, c);
                     let l = [a.sizing.width, a.sizing.height][i];
-                    if i == 1 && self.accordion_body(e, c) {
+                    if i == 1 && self.natural_height_child(e, c, false) {
                         return true;
                     }
                     !a.animation.sampled()
@@ -292,10 +269,25 @@ impl Batch {
                     self.declaration(e, p).0 == Shape::Column
                         && (self.root == Some(p) || self.site_parent(e, p).is_some())
                 });
+                if shape == Shape::Column {
+                    return if ordinary
+                        && owner.decor.border == [0.; 4]
+                        && owner
+                            .sizing
+                            .padding
+                            .iter()
+                            .chain(&owner.sizing.spacing)
+                            .all(|&n| n <= scale::LABEL_METRIC_LIMIT)
+                    {
+                        Ok(())
+                    } else {
+                        Err("content height Column requires bounded insets and an ordinary Column offer".into())
+                    };
+                }
                 let body = self.layout_children(e, id).next();
                 if owner.sizing.padding != [0.; 4]
                     || !ordinary
-                    || !body.is_some_and(|c| self.accordion_body(e, c))
+                    || !body.is_some_and(|c| self.natural_height_child(e, c, false))
                 {
                     return Err("content height change requires an unpadded El in an ordinary Column, with none or a fill-width single-text paragraph".into());
                 }
@@ -307,6 +299,13 @@ impl Batch {
         let in_row = self
             .site_parent(e, id)
             .is_some_and(|p| self.declaration(e, p).0 == Shape::Row);
+        if shape == Shape::Row {
+            return if in_row {
+                Ok(())
+            } else {
+                Err("content width Row requires an ordinary Row parent".into())
+            };
+        }
         let text = self.layout_children(e, id).next().is_some_and(|child| {
             let (shape, a) = self.declaration(e, child);
             shape == Shape::Text
@@ -331,18 +330,13 @@ impl Batch {
         if let Some(p) = outside.filter(|&p| e.slots[p].shape == Shape::Slider) {
             self.check_slider_slots(e, e.slots[p].id)?;
         }
-        for p in std::iter::successors(outside, |&k| e.layout_parent(k)).take(4) {
-            if e.attrs.authored(p).motion_effect == MotionEffect::ScaleTurn {
-                self.check_content_site(e, e.slots[p].id)?;
-            }
-        }
         if let Some(p) = outside.filter(|&p| e.slots[p].shape == Shape::El) {
             self.check_content_site(e, e.slots[p].id)?;
         }
-        if let Some(p) = outside
-            .filter(|&p| e.slots[p].shape == Shape::Paragraph)
-            .and_then(|p| e.layout_parent(p))
+        if let Some(c) = outside.filter(|&p| e.slots[p].shape == Shape::Paragraph)
+            && let Some(p) = e.layout_parent(c)
         {
+            self.check_content_member(e, e.slots[p].id, e.slots[c].id)?;
             self.check_content_site(e, e.slots[p].id)?;
         }
         // An inline El owns its panel(s); its ordinary Text only supplies
@@ -377,8 +371,18 @@ impl Batch {
             if s.shape == Shape::Text {
                 self.check_text_site(e, s.id)?;
             }
-            if s.shape == Shape::El {
+            if let Some(p) = s.parent.filter(|_| s.slot.is_none()) {
+                self.check_content_member(e, p, s.id)?;
+            }
+            if s.shape == Shape::El
+                || s.shape == Shape::Row
+                    && self.declaration(e, s.id).1.motion_effect == MotionEffect::ContentWidth
+                || s.shape == Shape::Column
+                    && self.declaration(e, s.id).1.motion_effect == MotionEffect::ContentHeight
+            {
                 self.check_content_site(e, s.id)?;
+            }
+            if s.shape == Shape::El {
                 if self.declaration(e, s.id).1.scroll.port() && self.inline_text(e, s.id) {
                     return Err(
                         "scrollbars require a block container, not a paragraph continuation".into(),

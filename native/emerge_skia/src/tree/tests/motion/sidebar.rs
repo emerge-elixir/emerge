@@ -3,13 +3,21 @@ mod fill_enter;
 mod handoff;
 
 pub(in crate::tree::tests) fn policy(field: &str, ms: f64, curve: &str) -> Bytes {
-    let body: Bytes = [0, 1]
+    policies(&[(field, ms, curve)])
+}
+pub(super) fn policies(fields: &[(&str, f64, &str)]) -> Bytes {
+    let body: Bytes = (fields.len() as u16)
+        .to_be_bytes()
         .into_iter()
-        .chain((field.len() as u16).to_be_bytes())
-        .chain(field.bytes())
-        .chain(ms.to_be_bytes())
-        .chain((curve.len() as u16).to_be_bytes())
-        .chain(curve.bytes())
+        .chain(fields.iter().flat_map(|(field, ms, curve)| {
+            (field.len() as u16)
+                .to_be_bytes()
+                .into_iter()
+                .chain(field.bytes())
+                .chain(ms.to_be_bytes())
+                .chain((curve.len() as u16).to_be_bytes())
+                .chain(curve.bytes())
+        }))
         .collect();
     [84].into_iter()
         .chain((body.len() as u32).to_be_bytes())
@@ -135,7 +143,8 @@ fn unsupported_change_or_unqualified_source_never_replaces_the_accepted_width() 
         block(&[
             px(1, 1.),
             width.clone(),
-            scalar_spec(31, &[0., 2.], 100., "linear", &[0]),
+            // An independent paint translation is legal; a layout turn is not.
+            scalar_spec(79, &[0., 2.], 100., "linear", &[0]),
         ]),
     ] {
         for w in [

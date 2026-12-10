@@ -242,6 +242,109 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
            end) =~ "Animation.animate"
   end
 
+  test "a dimension entrance cannot take over an uncaptured axis or a paint change" do
+    for {axes, targets} <- [
+          {[&height/1], [width(px(20))]},
+          {[&width/1], [height(px(20))]},
+          {[&height/1], [height(px(20)), Transform.alpha(1.0)]},
+          {[&width/1], [width(px(20)), Transform.alpha(1.0)]},
+          {[&width/1, &height/1], [width(px(20)), height(px(20)), Transform.alpha(1.0)]}
+        ] do
+      card =
+        el(
+          Enum.map(axes, & &1.(px(12))) ++
+            [
+              Animation.animate_enter(
+                Enum.map([6, 12], fn n -> Enum.map(axes, & &1.(px(n))) end),
+                400,
+                :linear
+              ),
+              Animation.animate([[Transform.move_x(1)], [Transform.move_x(12)]], 800, :linear),
+              Animation.change(targets, 600, :linear),
+              Event.on_click(:card)
+            ],
+          none()
+        )
+
+      strict = start(config(:reject))
+
+      assert_raise RuntimeError, ~r/unsupported composition/, fn ->
+        EmergeSkia.upload_tree(strict, card)
+      end
+
+      skip = start(config(:warn_and_skip))
+
+      assert capture_log(fn ->
+               {_, kept} = EmergeSkia.upload_tree(skip, card)
+
+               assert Map.delete(kept.attrs, :__attrs_hash) ==
+                        Map.drop(card.attrs, [:__attrs_hash, :animate_enter])
+             end) =~ "Animation.animate_enter"
+    end
+  end
+
+  test "a paired track cannot claim an ink field owned by any interaction variant" do
+    regular = Animation.animate([[Font.color(:red)], [Font.color(:blue)]], 800, :linear)
+
+    card =
+      el(
+        [
+          Animation.change([width(px(20)), height(px(8))], 400, :linear),
+          regular,
+          Interactive.mouse_over([Background.color(:green)]),
+          Interactive.focused([Font.color(:white)]),
+          Event.on_click(:card)
+        ],
+        none()
+      )
+
+    strict = start(config(:reject))
+
+    assert_raise RuntimeError, ~r/paired animation and interaction styles/, fn ->
+      EmergeSkia.upload_tree(strict, card)
+    end
+
+    skip = start(config(:warn_and_skip))
+
+    assert capture_log(fn ->
+             {_, kept} = EmergeSkia.upload_tree(skip, card)
+
+             assert Map.delete(kept.attrs, :__attrs_hash) ==
+                      Map.drop(card.attrs, [:animate_change, :__attrs_hash])
+           end) =~ "Animation.change"
+  end
+
+  test "a regular paint clock doesn't admit a partially supported change group" do
+    regular = Animation.animate([[Transform.move_x(0)], [Transform.move_x(8)]], 500, :linear)
+
+    card =
+      el(
+        [
+          Animation.change([width(px(20)), height(fill())], 600, :linear),
+          regular,
+          Event.on_click(:card)
+        ],
+        none()
+      )
+
+    strict = start(config(:reject))
+
+    assert_raise RuntimeError, ~r/group size requires a literal pixel dimension/, fn ->
+      EmergeSkia.upload_tree(strict, card)
+    end
+
+    skip = start(config(:warn_and_skip))
+
+    assert capture_log(fn ->
+             {_, kept} = EmergeSkia.upload_tree(skip, card)
+             refute Map.has_key?(kept.attrs, :animate_change)
+             assert kept.attrs.animate == card.attrs.animate
+
+             assert {kept.attrs.width, kept.attrs.height, kept.attrs.on_click} ==
+                      {{:px, 20}, fill(), {self(), :card}}
+           end) =~ "Animation.change"
+  end
+
   test "an oversized disjoint fill pool keeps the alpha, plain share, listener and a legal sibling change" do
     ink = Animation.animate([[Transform.alpha(1.0)], [Transform.alpha(0.5)]], 500, :linear)
 
@@ -1210,6 +1313,93 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
 
       refute Map.has_key?(attrs, :animate_change)
     end
+  end
+
+  test "a content-height Column cannot take a child whose height depends on the owner" do
+    owner =
+      column(
+        [
+          width(fill()),
+          Animation.change([height(content())], 400, :linear),
+          Event.on_click(:body)
+        ],
+        [
+          paragraph([width(fill())], [text("first")]),
+          paragraph([width(fill()), height(fill())], [text("second")])
+        ]
+      )
+
+    tree = column([width(fill())], [owner])
+    strict = start(config(:reject))
+
+    assert_raise RuntimeError, ~r/content height Column/, fn ->
+      EmergeSkia.upload_tree(strict, tree)
+    end
+
+    permissive = start(config(:warn_and_skip))
+    {_, %{children: [kept]}} = EmergeSkia.upload_tree(permissive, tree)
+
+    assert Map.delete(kept.attrs, :__attrs_hash) ==
+             Map.drop(owner.attrs, [:__attrs_hash, :animate_change])
+
+    assert Enum.map(kept.children, & &1.attrs) == Enum.map(owner.children, & &1.attrs)
+  end
+
+  test "a fill child cannot supply a multi-child content width; skip only the refused Row change" do
+    change = Animation.change([width(content())], 400, :linear)
+    child = el([width(fill()), Event.on_click(:child)], none())
+    owner = row([height(px(30)), change, Event.on_click(:owner)], [text("first"), child])
+    label = el([change], text("label"))
+    tree = row([width(fill())], [owner, label])
+    strict = start(config(:reject))
+
+    assert_raise RuntimeError, ~r/content width Row/, fn ->
+      EmergeSkia.upload_tree(strict, tree)
+    end
+
+    {_, %{children: [kept, sibling]}} =
+      EmergeSkia.upload_tree(start(config(:warn_and_skip)), tree)
+
+    assert Map.has_key?(sibling.attrs, :animate_change)
+
+    assert Map.drop(kept.attrs, [:__attrs_hash]) ==
+             Map.drop(owner.attrs, [:__attrs_hash, :animate_change])
+
+    assert Enum.map(kept.children, & &1.attrs) == Enum.map(owner.children, & &1.attrs)
+  end
+
+  test "an image driven by height cannot supply a content-height Column operand" do
+    tree =
+      column([width(fill())], [
+        column(
+          [
+            width(fill()),
+            Animation.change([height(content())], 400, :linear),
+            Event.on_click(:owner)
+          ],
+          [image([height(fill()), Event.on_click(:picture)], "test_assets/alpha_grid.png")]
+        )
+      ])
+
+    strict = start(config(:reject))
+
+    assert_raise RuntimeError, ~r/content height Column/, fn ->
+      EmergeSkia.upload_tree(strict, tree)
+    end
+
+    {_, %{children: [kept]}} = EmergeSkia.upload_tree(start(config(:warn_and_skip)), tree)
+    assert Map.has_key?(kept.attrs, :on_click) and not Map.has_key?(kept.attrs, :animate_change)
+    assert kept.attrs.height == :content
+
+    assert [
+             %{
+               attrs: %{
+                 image_src: "test_assets/alpha_grid.png",
+                 height: :fill,
+                 on_click: {_, :picture}
+               }
+             }
+           ] = kept.children
   end
 
   test "a nested fill or Nearby edge cannot stand in for the accordion's viewport offer" do

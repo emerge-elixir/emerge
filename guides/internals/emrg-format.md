@@ -214,13 +214,88 @@ endpoints accept pixels, content, fill and weighted fill in any pairing. `min` a
 keyframes and change policies. Other animated properties retain their existing
 shape-compatibility checks.
 
-Extension bit 62 admits a regular scale-and-rotate pair on a fixed pixel-size El
+The historical extension bit 62 admits a regular scale-and-rotate pair on a fixed pixel-size El
 in the ordinary children of a WrappedRow. It can contain one Column of up to
 eight El labels with explicit font sizes and one Text each. Scale keys must
 be in `[0.25, 4]`; no other clock, interaction style, art, scrollport or Nearby
 is admitted in the card. The first scale sets the local layout and font metrics;
 subsequent samples transform that local box, its ink and inverse picks together.
 The wrapped line reserves its current axis-aligned bounds. No new wire tag.
+
+New native readers also report an optional `animation_families: {1, flags}` in
+native renderer-info capabilities. Bit 0 supports standalone regular layout
+scale, layout turn, or both on fixed pixel-size block boxes. Projected scale
+requires an ordinary block parent, keys in `[0.25, 4]`, and local layout inputs;
+there is no label schema or child-count limit. Siblings use sampled occupied
+bounds; drawing and picking use the same local box. Inherited device-space text
+metrics, intrinsic media, tiled backgrounds, fitted paragraphs, device-space editor/port geometry,
+Nearby, and competing child clocks are not proved by this projection. Detached
+fixed boxes lay out key zero normally. Bit 1 supersedes the bit-0 projection:
+standalone layout transform keys on ordinary element owners use
+ordinary context, measure, flow and paint at the sampled attributes. Descendant
+text, editors, attachments and media do not require a separate classifier.
+Layout turn still requires definite pixel axes. Bit 2 allows a regular paint table on an El alongside one independent literal pixel width or height change. The two tables retain their own clocks and installed receipts. This covers scalar paint transforms/opacity, solid colors and an already supported single paint material; it does not admit image keyframes, interaction variants, multi-field change groups or additional fill participants. Bit 3 adds a disjoint tag-84 field group to the same eligible paint table. Each changed width/height must be literal pixels; changed paint X/Y, turn, zoom and alpha must be authored and distinct from the regular fields. Each field retains its own timing and installed scalar. There is no new wire field, interaction/lifecycle composition or symbolic-axis proof. Bit 4 permits solid background/font color overrides (tags 46/59/60) on a bit-2 or bit-3 literal/scalar pairing. No regular row may own an ink channel selected by any variant, including an inactive one. This does not widen material, fill or lifecycle admission.
+
+Bit 5 admits a width-only pixel axis in tag 66 (optional bounded translation, alpha and solid ink as before), followed by compatible paint rows in tag 65 and a literal width change in tag 84 on an El. On the release frame the successor row is at zero and the pending width at its source. Only installation of that exact release starts the two clocks. Removing the paint table from this captured pair leaves its width handoff intact, including on a text-bearing El. Standalone width-change entrance sites are unchanged.
+
+Bit 6 admits the matching literal-height handoff, including a height entrance
+with only a height change on an independent El leaf. It does not allow cross-axis
+or grouped change successors. Both axes use the regular cursor, entrance offset,
+one pending size run and the installed receipt. This does not extend fill, exit,
+interaction, or material composition.
+
+Bit 7 admits both literal axes in tag 66 followed by a width and/or height
+change in tag 84, optionally with eligible regular paint in tag 65. At release,
+each changed target starts at its own captured final pixel value; an unchanged
+or withdrawn target uses its authored value. The installed release starts the
+remaining runs together, not at a shared rate. A width/height-only group has
+no authored change targets for paint turn, zoom or alpha, so those offset slots
+can hold the entrance offset and axes.
+
+Bit 8 admits a literal width and alpha in tag 66 followed by a width and/or
+alpha change in tag 84. Eligible tag 65 paint must be disjoint from all
+changed fields. Compare authored alpha as a wire scalar, not as the rounded
+paint byte. The installed release starts each pending field at its own source
+and with its own timing. Internally a group binds only the raw targets it
+reads: turn in slot 1, alpha in 2, zoom in 3. On the width/alpha path slots 1
+and 3 instead hold the entrance offset and its captured fields. No passive
+mount storage, exit option or material operand was added.
+
+Bit 9 extends bit 8 to a height or two-axis pixel entrance with alpha. Tag 84
+may own any subset of the captured dimensions and opacity, each with its own
+timing. A height/alpha capture cannot supply width. Neither the wire rows nor
+the stored offsets change: all size/alpha subsets leave the turn and zoom
+slots free, and admission charges for each pending field. A NIF with bit 8 but
+not bit 9 keeps its width/alpha support; on height/box plus opacity, the skip
+policy keeps a supported regular/change pair rather than the entrance.
+
+Bit 10 admits tag 84's single height change on a fill-width, content-height
+Column in an ordinary independently sized Column. Ordinary children are empty
+nodes or fill-width, naturally sized paragraphs with one text child, as in the
+El accordion. Insets and gaps are bounded. The natural target comes from the
+ordinary Column reflow at the offered width; the installed logical height is
+the source. A Nearby edge neither supplies nor consumes natural height. No new
+wire representation or per-mount slot. Without bit 10, skip removes the Column
+policy but retains ordinary layout, listeners and eligible El accordions.
+
+Family bit 11 extends bit 10 to width-driven Image children: bare content
+height and fill or bounded literal pixel width. Ordinary image measurement
+uses the currently bound source; a replacement request does not unbind it.
+A changed fitted height invalidates the Column target. An equal-dimension
+pixel replacement repaints without changing the height clock. Without bit 11,
+paragraph-only Columns retain bit 10 support; an image Column loses just its
+change policy under skip. The older El accordion site is unchanged.
+
+Family bit 12 admits tag 84's single content-width change on a fixed-pixel-height
+Row in an ordinary Row. Its ordinary children are unpadded single-line Text
+with independent natural widths. Ordinary Measure supplies the width at the
+inherited metrics, including bounded owner padding and gaps. No width from a
+sample or Nearby edge enters that measurement. Older renderers under skip
+retain the Row, children and listeners without its change policy; El label
+support remains independent. No new tags or declarations.
+
+Extension bits 50–51 keep their opacity-only meanings. A missing field or unknown family version
+grants nothing beyond the historical extension mask. EMRG v10/v11 are unchanged.
 
 Only a new live attachment captures tag `66`; later declarations cannot replay
 it. Detached layout/render ignores the clock. Extension bit 60 admits bounded

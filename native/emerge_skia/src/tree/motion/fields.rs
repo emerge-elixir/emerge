@@ -34,11 +34,26 @@ impl Field {
             _ => return None,
         })
     }
-    pub fn bit(self) -> u8 {
+    pub fn tag(self) -> u8 {
+        [1, 2, 31, 32, 33, 34, 35][self as usize]
+    }
+    pub const ALPHA: u8 = Self::Alpha.bit();
+    pub const SIZE_ALPHA: u8 = Self::Width.bit() | Self::Height.bit() | Self::ALPHA;
+    pub const fn bit(self) -> u8 {
         1 << self as usize
     }
     pub fn of(mask: u8) -> impl Iterator<Item = Self> {
         Self::ALL.into_iter().filter(move |f| mask & f.bit() != 0)
+    }
+    // Only these targets require exact wire scalars. Keep the entrance offset
+    // (slot 1) and captured fields (slot 3) free on a width/opacity handoff.
+    pub(in crate::tree) fn raw_slot(self) -> Option<usize> {
+        match self {
+            Self::Turn => Some(1),
+            Self::Alpha => Some(2),
+            Self::Zoom => Some(3),
+            _ => None,
+        }
     }
     pub fn target(self, a: &Attrs, raw: &[u8]) -> f64 {
         match self {
@@ -48,7 +63,7 @@ impl Field {
             },
             Self::X | Self::Y => a.offset[self as usize - 2],
             _ => {
-                let at = a.shape_at[self as usize - 3] as usize;
+                let at = a.shape_at[self.raw_slot().unwrap()] as usize;
                 f64::from_be_bytes(raw[at..at + 8].try_into().unwrap())
             }
         }
@@ -70,10 +85,13 @@ impl Field {
     }
 }
 #[derive(Debug, Default)]
-pub(in crate::tree) struct Snapshot(arrayvec::ArrayVec<(Field, f64), 7>);
+pub(in crate::tree) struct Snapshot {
+    members: arrayvec::ArrayVec<(Field, f64), 7>,
+    pub(in crate::tree) paint_position: Option<f64>,
+}
 impl Snapshot {
     pub fn apply(&self, a: &mut Attrs) {
-        for &(f, v) in &self.0 {
+        for &(f, v) in &self.members {
             f.write(v, a);
         }
     }
@@ -89,14 +107,10 @@ pub(in crate::tree) struct Group {
     prior: Arc<Snapshot>,
 }
 impl Group {
-    pub(super) fn new(
-        fields: impl Iterator<Item = (Field, Arc<size::Run>, f64)>,
-        pose: &mut Attrs,
-    ) -> Box<Self> {
+    pub(super) fn new(fields: impl Iterator<Item = (Field, Arc<size::Run>, f64)>) -> Box<Self> {
         Box::new(Self {
             members: fields
                 .map(|(field, run, value)| {
-                    field.write(value, pose);
                     let done = value == run.to;
                     Member {
                         field,
@@ -109,11 +123,23 @@ impl Group {
             prior: Default::default(),
         })
     }
-    pub(super) fn previous(&mut self) -> Arc<Snapshot> {
+    pub(super) fn matches_targets(&self, source: &declaration::Block, mask: u8) -> bool {
+        self.members.len() == mask.count_ones() as usize
+            && self.members.iter().all(|m| {
+                mask & m.field.bit() != 0 && m.run.to == m.field.target(&source.attrs, &source.raw)
+            })
+    }
+    pub(super) fn write(&self, pose: &mut Attrs) {
+        for m in &self.members {
+            m.field.write(m.value, pose);
+        }
+    }
+    pub(super) fn previous(&mut self, pos: Option<f64>) -> Arc<Snapshot> {
         let saved = Arc::get_mut(&mut self.prior).expect("first prior in mutation interval");
-        saved.0.clear();
+        saved.paint_position = pos;
+        saved.members.clear();
         saved
-            .0
+            .members
             .extend(self.members.iter().map(|m| (m.field, m.value)));
         self.prior.clone()
     }
@@ -122,6 +148,11 @@ impl Group {
             .iter()
             .find(|m| m.field == field)
             .map(|m| (&m.run, m.value))
+    }
+    pub(super) fn install_sources(&self, at: Instant) {
+        for member in &self.members {
+            member.run.install_source(at);
+        }
     }
     pub(super) fn finished(&self) -> bool {
         self.members.iter().all(|m| m.run.finished())

@@ -663,3 +663,136 @@ fn excess_covered_sources_keep_their_ordinary_binding() {
         assert_eq!((target.id, target.local), (id, [21., 7.]));
     }
 }
+
+#[test]
+fn editing_one_banded_branch_does_not_project_other_visible_or_hidden_branches() {
+    let button = |rgb, click| block(&[px(1, 24.), px(2, 8.), color(rgb), vec![40, click]]);
+    for (n, h) in [(8, 64), (128, 64), (128, 1024)] {
+        let ids = (0..n).map(|i| 10 + 3 * i).collect::<Vec<_>>();
+        let wire = upload(
+            &[
+                vec![
+                    node(
+                        1,
+                        4,
+                        block(&[px(1, 32.), px(2, h as f64), vec![7, 1]]),
+                        &[2],
+                    ),
+                    node(2, 3, block(&[]), &ids),
+                ],
+                ids.iter()
+                    .flat_map(|&id| {
+                        [
+                            node(id, 3, block(&[]), &[id + 1, id + 2]),
+                            node(id + 1, 4, button([0, 180, 0], 0), &[]),
+                            node(id + 2, 4, block(&[px(1, 24.), px(2, 8.), vec![8, 1]]), &[]),
+                        ]
+                    })
+                    .collect(),
+            ]
+            .concat(),
+        );
+        let mut fast = Raster::default();
+        fast.tree.upload(&wire).unwrap();
+        let mut slow = reference(&wire);
+        twins(&mut fast, &mut slow, 32, h);
+        assert!(
+            fast.tree
+                .layers
+                .scroll
+                .recorded(fast.tree.elements.ids[&1])
+                .unwrap()
+                .banded
+        );
+        for (color, click) in [([240, 0, 0], 0), ([240, 0, 0], 1)] {
+            let draws = fast.draws;
+            let edit = set(11, 4, button(color, click));
+            for t in [&mut fast, &mut slow] {
+                t.tree.patch(&edit).unwrap();
+            }
+            fast.tree.layers.scroll.counts = Default::default();
+            twins(&mut fast, &mut slow, 32, h);
+            let work = fast.tree.layers.scroll.counts;
+            assert!(
+                work.changed_edges > 0
+                    && work.changed_edges <= 4
+                    && work.full_ordinary_edges == 0
+                    && work.export_edges == 0,
+                "{work:?}"
+            );
+            assert!(
+                fast.tree
+                    .layers
+                    .trace
+                    .iter()
+                    .filter(|(p, _, _)| *p == Project)
+                    .all(|(_, id, _)| *id < 13)
+            );
+            assert!(
+                fast.tree.output.assembly().0 <= 2,
+                "recording reopened passive ordinals"
+            );
+            if click != 0 {
+                assert_eq!(fast.draws, draws);
+                assert_eq!(fast.hit_at(2., 2.), Some((11, 2., 2.)));
+            }
+        }
+        // A structural edit in another branch must not promote the simultaneous
+        // paint edit to full projection. The reordered branch may be offscreen.
+        let last = ids[ids.len() - 1] + 1;
+        for r in [&mut fast, &mut slow] {
+            r.tree
+                .patch(&order(last - 1, 3, &[last + 1, last]))
+                .unwrap();
+            r.tree.patch(&set(last, 4, button([0, 0, 255], 1))).unwrap();
+            r.tree.patch(&set(11, 4, button([255, 0, 255], 0))).unwrap();
+        }
+        twins(&mut fast, &mut slow, 32, h);
+        assert!(
+            fast.tree
+                .layers
+                .trace
+                .iter()
+                .filter(|(p, _, _)| *p == Project)
+                .all(|(_, id, _)| *id < 13 || *id >= last - 1)
+        );
+        for r in [&mut fast, &mut slow] {
+            assert!(set_input(&mut r.tree, 1, [0., 1.], 1, None));
+        }
+        twins(&mut fast, &mut slow, 32, h);
+        assert_eq!(fast.hit_at(2., (h - 6) as f32), Some((last, 2., 2.)));
+    }
+}
+
+#[test]
+fn a_stable_plain_window_records_only_the_replaced_ordinals() {
+    for (n, visible) in [(16, 8), (128, 8), (128, 96)] {
+        let ids = (10..10 + n).collect::<Vec<_>>();
+        let row = |rgb| block(&[px(1, 32.), px(2, 8.), color(rgb), vec![40, 1]]);
+        let wire = upload(
+            &std::iter::once(node(
+                1,
+                3,
+                block(&[px(1, 32.), px(2, visible as f64 * 8.), vec![7, 1]]),
+                &ids,
+            ))
+            .chain(ids.iter().map(|&id| node(id, 4, row([20, 30, 40]), &[])))
+            .collect::<Vec<_>>(),
+        );
+        let mut fast = Raster::default();
+        fast.tree.upload(&wire).unwrap();
+        let mut slow = reference(&wire);
+        twins(&mut fast, &mut slow, 32, visible * 8);
+        for (i, id) in [10, visible as u64 + 9].into_iter().enumerate() {
+            for r in [&mut fast, &mut slow] {
+                r.tree.patch(&set(id, 4, row([255, 0, i as u8]))).unwrap();
+            }
+        }
+        twins(&mut fast, &mut slow, 32, visible * 8);
+        assert_eq!(
+            fast.tree.output.assembly().0,
+            2,
+            "number of rows must not set edit work"
+        );
+    }
+}

@@ -1,0 +1,298 @@
+//! Fit independently offered dimensions into effective attributes before
+//! invalidation. The endpoint solver owns sibling division, never placement.
+use super::*;
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Request {
+    Natural(Key, usize),
+    Offer(Key, usize),
+    Pool(Key, usize),
+    Change(Key, usize),
+}
+pub(super) type Member = (Request, Key);
+impl Track {
+    fn curve_axis(&self) -> Option<usize> {
+        if self.fill_entrance() && self.pose.motion_effect == MotionEffect::RowKeyframes(false) {
+            return Some(0);
+        }
+        if !matches!(
+            self.property,
+            Property::Regular(_) | Property::NaturalStart(..)
+        ) {
+            return None;
+        }
+        let effect = self.source.attrs.motion_effect;
+        match effect {
+            MotionEffect::NaturalParent(a) => Some(a as usize),
+            _ => effect.viewport_axis().or(effect.keyframe_axis()),
+        }
+    }
+    pub(super) fn fitted(&self) -> Option<(usize, f64)> {
+        let i = self.curve_axis()?;
+        match self.pose.sizing.axis(i) {
+            Length::Px(v) => Some((i, v)),
+            _ => None,
+        }
+    }
+}
+impl Elements {
+    // Admission propagates independent offers only through fixed dimensions
+    // and unary/cross fill. Never substitute a viewport for an unknown offer.
+    fn curve_offer(&self, k: Key, axis: usize, viewport: [f32; 2]) -> Option<f32> {
+        let Some(p) = self.layout_parent(k) else {
+            return self.slots[k].parent.is_none().then_some(viewport[axis]);
+        };
+        self.curve_inner(p, axis, viewport)
+    }
+    fn curve_inner(&self, k: Key, i: usize, viewport: [f32; 2]) -> Option<f32> {
+        let b = self.attrs[k].sizing;
+        let s = self.layout_scale(k);
+        let outer = match b.axis(i) {
+            Length::Px(px) => scale::pixels(px, s),
+            Length::Fill => self.curve_offer(k, i, viewport)?,
+            _ => return None,
+        };
+        let pad = b.padding;
+        let (a, b) = if i == 0 {
+            (pad[3], pad[1])
+        } else {
+            (pad[0], pad[2])
+        };
+        Some((outer - (scale::pixels(a, s) + scale::pixels(b, s))).max(0.))
+    }
+    pub(in crate::tree) fn prior_length(&mut self, k: Key, i: usize, l: Length) {
+        if self.slots[k].change.prior.empty() {
+            if let Length::Px(v) = l {
+                self.slots[k].change.prior = changes::Prior::Length(i as u8, v);
+            } else {
+                self.slots[k].change.prior = changes::Prior::Authored;
+            }
+        }
+        self.touch(k);
+    }
+    fn install_length(&mut self, k: Key, i: usize, device: f32) {
+        let v = f64::from(device) / f64::from(self.layout_scale(k));
+        let t = self.attrs.motion.tracks.get_mut(&k).unwrap();
+        let old = t.pose.sizing.axis(i);
+        if old != Length::Px(v) {
+            fields::Field::ALL[i].write(v, &mut t.pose);
+            self.prior_length(k, i, old);
+        }
+    }
+    // A natural endpoint is an operand, not this owner's effective extent.
+    // Refresh it when ordinary child measurement (or width-dependent reflow)
+    // supplies a different value. This runs before the owner consumes its attrs.
+    pub(in crate::tree) fn measured_length_operand(
+        &mut self,
+        k: Key,
+        i: usize,
+        content: f32,
+        vp: Rect,
+    ) {
+        let t = self
+            .attrs
+            .motion
+            .tracks
+            .get_mut(&k)
+            .expect("regular content owner");
+        if t.intrinsic_operand.replace(Some(content)) == Some(content) {
+            return;
+        }
+        t.allocation = None;
+        let p = self.layout_parent(k).unwrap();
+        let inner = self
+            .curve_inner(p, i, [vp.width, vp.height])
+            .expect("independent pool offer");
+        // A content key has a single active owner in its admitted pool.
+        shapes::FillShares::prepare_regular(self, p, inner, i, k, |_, _| content);
+        let scale = self.layout_scale(k);
+        let n = self.attrs.motion.allocation_charge(k, scale).unwrap();
+        let t = self.attrs.motion.tracks.get_mut(&k).unwrap();
+        fields::Field::ALL[i].write(f64::from(n) / f64::from(scale), &mut t.pose);
+    }
+    fn retire_distributed_fields(&mut self) {
+        // Withdraw borrowed fields before fitting changed memberships. A passive
+        // cell owns neither the clock nor a receipt. Do not retain old aliases.
+        let mut dist = std::mem::take(&mut self.attrs.motion.distributed);
+        dist.retain(|&c, (p, i, a)| {
+            let keep = self
+                .slots
+                .get(c)
+                .is_some_and(|s| !s.private() && s.parent == Some(*p) && s.slot.is_none())
+                && self.attrs.motion.tracks.get(p).is_some_and(|t| {
+                    t.source.attrs.motion_effect == MotionEffect::NaturalParent(*i as u8)
+                        && self.slots[*p].stats.children.passive_fills(*i as u8)
+                });
+            if !keep && self.slots.get(c).is_some_and(|s| !s.private()) {
+                self.prior_length(c, *i, a.sizing.axis(*i));
+            }
+            keep
+        });
+        self.attrs.motion.distributed = dist;
+    }
+    fn index_length_curves(&self, jobs: &mut Vec<Member>) {
+        jobs.clear();
+        jobs.extend(self.attrs.motion.tracks.iter().filter_map(|(&k, t)| {
+            if self.slots[k].private() {
+                return None;
+            }
+            let a = &t.source.attrs;
+            if let Some(i) = a.shared_change_axis() {
+                return self.layout_parent(k).map(|p| (Request::Change(p, i), k));
+            }
+            let i = t.curve_axis()?;
+            let request = if matches!(a.motion_effect, MotionEffect::NaturalParent(_)) {
+                Some(Request::Natural(k, i))
+            } else if a.direct_offer_axis(|| self.parent_shape(k)).is_some() {
+                Some(Request::Offer(k, i))
+            } else {
+                self.layout_parent(k).map(|p| Request::Pool(p, i))
+            }?;
+            Some((request, k))
+        }));
+        // A newly declared fill change has no clock until its joint goal is known.
+        if self.attrs.version.is_some() && self.attrs.motion.sizes.funded() {
+            jobs.extend(self.touched.iter().filter_map(|&k| {
+                if self.slots[k].private() || self.attrs.motion.tracks.contains_key(&k) {
+                    return None;
+                }
+                let i = self.attrs.authored(k).shared_change_axis()?;
+                self.layout_parent(k).map(|p| (Request::Change(p, i), k))
+            }));
+        }
+        jobs.sort_unstable();
+    }
+    fn fit_natural_curve(&mut self, k: Key, i: usize) {
+        let stats = self.slots[k].stats;
+        let passive = stats.direct == 2 && stats.children.passive_fills(i as u8);
+        // A passive fill cell contributes its independent fixed child;
+        // a looping dimension contributes the first pixel key, not a
+        // previous sample. All other admitted leaves have a literal
+        // charge (an empty fill has zero intrinsic extent).
+        let extent = |e: &Self, c| {
+            let leaf = if passive { e.children(c)[0] } else { c };
+            let a = &e.attrs[leaf];
+            let s = e.layout_scale(leaf);
+            if a.loop_axis() == Some(i) || a.motion_effect.literal_axis() == Some(i) {
+                e.attrs.motion.first_pixel(leaf, s)
+            } else {
+                a.sizing.axis(i).resolve(0., || s)
+            }
+        };
+        let natural = self.children(k).iter().map(|&c| extent(self, c)).sum();
+        let n = self
+            .attrs
+            .motion
+            .natural_parent(k, natural, self.layout_scale(k));
+        self.install_length(k, i, n);
+        if passive {
+            let u = self.attrs.motion.distribution(k);
+            for ix in 0..2 {
+                let c = self.children(k)[ix];
+                let basis = extent(self, c);
+                let v = match u {
+                    0. => basis,
+                    1. => n / 2.,
+                    u => basis + (n / 2. - basis) * u,
+                };
+                let v = f64::from(v) / f64::from(self.layout_scale(c));
+                let old = self.attrs[c].sizing.axis(i);
+                if old != Length::Px(v) {
+                    self.prior_length(c, i, old);
+                }
+                let mut a = self.attrs.authored(c).clone();
+                fields::Field::ALL[i].write(v, &mut a);
+                self.attrs.motion.distributed.insert(c, (k, i, a));
+            }
+        }
+    }
+    fn fit_pool(&mut self, p: Key, i: usize, inner: f32, members: &[Member]) {
+        let basis = (
+            self.topology,
+            inner.to_bits(),
+            self.layout_scale(p).to_bits(),
+        );
+        // A wrap on *any* owner invalidates the interval. Use its
+        // stamp but freeze the whole group's current charges first.
+        let owner = members
+            .iter()
+            .map(|&(_, c)| c)
+            .find(|&c| self.attrs.motion.allocation(c) != Some(basis))
+            .unwrap_or(members[0].1);
+        shapes::FillShares::prepare_regular(self, p, inner, i, owner, |e, c| {
+            e.attrs
+                .motion
+                .tracks
+                .get(&c)
+                .and_then(|t| t.intrinsic_operand.get())
+                .unwrap_or_else(|| e.attrs[c].sizing.axis(i).resolve(0., || e.layout_scale(c)))
+        });
+        for &(_, c) in members {
+            let n = self
+                .attrs
+                .motion
+                .allocation_charge(c, self.layout_scale(c))
+                .expect("fitted owner");
+            self.install_length(c, i, n);
+        }
+    }
+    pub(in crate::tree) fn fit_length_curves(&mut self, viewport: [f32; 2]) {
+        let view = [viewport[0], viewport[1], self.sample_domain.0].map(f32::to_bits);
+        let rebuild = self.attrs.motion.fit_topology != Some(self.topology);
+        if !rebuild
+            && (self.attrs.motion.fits.is_empty()
+                || view == self.attrs.motion.fit_view
+                    && !self.touched.iter().any(|&k| {
+                        !matches!(self.attrs[k].motion_effect, MotionEffect::PaintOnly(_))
+                    }))
+        {
+            return;
+        }
+        self.attrs.motion.fit_view = view;
+        let mut jobs = std::mem::take(&mut self.attrs.motion.fits);
+        if rebuild {
+            self.retire_distributed_fields();
+            self.index_length_curves(&mut jobs);
+        }
+        for members in jobs.chunk_by(|a, b| a.0 == b.0) {
+            match members[0].0 {
+                Request::Natural(k, i) => {
+                    self.fit_natural_curve(k, i);
+                }
+                Request::Offer(k, i) => {
+                    if let Some(offer) = self.curve_offer(k, i, viewport) {
+                        let n = self
+                            .attrs
+                            .motion
+                            .viewport_extent(k, offer, self.layout_scale(k));
+                        self.install_length(k, i, n);
+                    }
+                }
+                Request::Change(p, i) => {
+                    if let Some(room) = self.curve_inner(p, i, viewport) {
+                        shapes::FillShares::prepare_change(self, p, room, i);
+                    }
+                }
+                Request::Pool(p, i) => {
+                    let Some(inner) = self.curve_inner(p, i, viewport) else {
+                        continue;
+                    };
+
+                    self.fit_pool(p, i, inner, members);
+                }
+            }
+        }
+        self.attrs.motion.fits = jobs;
+        self.attrs.motion.fit_topology = Some(self.topology);
+    }
+}
+
+impl Attrs {
+    fn shared_change_axis(&self) -> Option<usize> {
+        match self.allocation_effect() {
+            MotionEffect::ShareWidth => Some(0),
+            MotionEffect::ShareHeight => Some(1),
+            _ => None,
+        }
+    }
+}

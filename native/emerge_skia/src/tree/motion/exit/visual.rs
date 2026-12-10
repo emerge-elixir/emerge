@@ -80,17 +80,15 @@ impl PartialEq for Visual {
     }
 }
 impl Visual {
-    // These tracks put their sample in ordinary allocation/reflow, not in
-    // effective attrs. Freeze the installed local pixels before retiring them.
+    // Freeze the installed extent of an offered dimension: an imposed slot
+    // can differ from its effective attribute. A ghost has no live offer.
     fn extent(k: Key, e: &Elements, frames: &SecondaryMap<Key, Rect>) -> Option<(usize, f64)> {
         let a = &e.attrs[k];
-        let axis = a.shared_opacity_axis().or_else(|| {
+        let axis = a.shared_paint_axis().or_else(|| {
             if a.has_fill_enter() {
                 Some(0)
             } else {
-                a.motion_effect
-                    .content_pass()
-                    .map(|p| usize::from(matches!(p, layers::Pass::Reflow | layers::Pass::Place)))
+                a.motion_effect.resolved_axis()
             }
         })?;
         let f = frames.get(k)?;

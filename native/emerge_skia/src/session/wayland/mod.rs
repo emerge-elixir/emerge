@@ -15,6 +15,7 @@ mod clipboard;
 #[path = "../../backend/wayland/handles.rs"]
 mod handles;
 mod pointer;
+mod pulse;
 mod shm;
 mod text;
 mod touch;
@@ -130,6 +131,7 @@ struct WindowApp {
     attempted: Option<Geometry>,
     installed: Option<Mapping>,
     frame_pending: bool,
+    pulse: pulse::Pulse,
 
     #[cfg(any(feature = "opengl", feature = "vulkan"))]
     gpu: Option<gpu::Output>,
@@ -225,6 +227,7 @@ pub(super) fn run(
         attempted: None,
         installed: None,
         frame_pending: false,
+        pulse: Default::default(),
     };
     #[cfg(any(feature = "opengl", feature = "vulkan"))]
     if api != Requested::Raster {
@@ -408,6 +411,10 @@ impl WindowApp {
             buffer.attach_to(surface).map_err(err)?;
             if !self.frame_pending {
                 surface.frame(qh, surface.clone());
+                self.pulse.arm(
+                    bundle.id.generation,
+                    bundle.sample.map(|s| s.opportunity_id),
+                );
                 self.display.callback = super::stats::Callback::arm(&bundle);
                 self.frame_pending = true;
             }
@@ -470,24 +477,27 @@ impl WindowApp {
             }
         }
     }
-    fn output_interval(&mut self, o: &wl_output::WlOutput) {
-        if let Some(mode) = self
-            .outputs
-            .info(o)
-            .and_then(|o| o.modes.into_iter().find(|m| m.current))
-        {
-            self.owner.stats.interval(
-                (mode.refresh_rate > 0)
-                    .then(|| Duration::from_secs_f64(1000. / f64::from(mode.refresh_rate))),
-            );
-            if mode.refresh_rate > 0
-                && let Ok(mut p) = self.owner.pipe.lock()
-            {
-                p.clock.cadence(Duration::from_secs_f64(
-                    1000. / f64::from(mode.refresh_rate),
-                ));
-                self.owner.actor.notify();
-            }
+    // A window can straddle monitors. As on main, use the fastest current
+    // mode of the entered outputs, not whichever sent its event last.
+    fn output_interval(&mut self, removed: Option<&wl_output::WlOutput>) {
+        let period = self
+            .window
+            .wl_surface()
+            .data::<sctk::compositor::SurfaceData>()
+            .and_then(|s| {
+                s.outputs()
+                    .filter(|o| Some(o) != removed)
+                    .filter_map(|o| self.outputs.info(&o))
+                    .flat_map(|o| o.modes)
+                    .filter(|m| m.current && m.refresh_rate > 0)
+                    .map(|m| Duration::from_secs_f64(1000. / f64::from(m.refresh_rate)))
+                    .min()
+            });
+        self.pulse = Default::default();
+        self.owner.stats.interval(period);
+        if let Ok(mut p) = self.owner.pipe.lock() {
+            p.clock.report_period(period);
+            self.owner.actor.notify();
         }
     }
     fn set_scale(&mut self, next: Scale) {
@@ -499,6 +509,7 @@ impl WindowApp {
     fn resized(&mut self) {
         // Don't assign feedback spanning a configure to either mapping.
         self.display.callback = None;
+        self.pulse = Default::default();
         if let Ok((width, height)) = self.geometry.buffer() {
             self.input(InputEvent::Resized {
                 width,
@@ -551,7 +562,7 @@ impl CompositorHandler for WindowApp {
             self.set_scale(Scale::Integer(n.max(1) as u32));
         }
     }
-    fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, s: &wl_surface::WlSurface, _: u32) {
+    fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, s: &wl_surface::WlSurface, ms: u32) {
         if s == self.window.wl_surface() {
             #[cfg(any(feature = "opengl", feature = "vulkan"))]
             {
@@ -560,8 +571,12 @@ impl CompositorHandler for WindowApp {
             self.frame_pending = false;
             let now = Instant::now();
             super::stats::Callback::received(&mut self.display.callback, now, &self.owner.stats);
-            if let Ok(mut p) = self.owner.pipe.lock() {
-                p.clock.feedback(now);
+            if let Ok(mut p) = self.owner.pipe.lock()
+                && let Some(pulse) =
+                    self.pulse
+                        .receive(p.view.map(|v| v.generation), p.cadence.capped(), ms)
+            {
+                p.clock.feedback(now, pulse.interval);
                 self.owner.actor.notify();
             }
         }
@@ -579,26 +594,36 @@ impl CompositorHandler for WindowApp {
         _: &Connection,
         _: &QueueHandle<Self>,
         s: &wl_surface::WlSurface,
-        output: &wl_output::WlOutput,
+        _: &wl_output::WlOutput,
     ) {
         if s == self.window.wl_surface() {
-            self.output_interval(output);
+            self.output_interval(None);
         }
     }
     fn surface_leave(
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: &wl_surface::WlSurface,
+        s: &wl_surface::WlSurface,
         _: &wl_output::WlOutput,
     ) {
+        if s == self.window.wl_surface() {
+            self.output_interval(None);
+        }
     }
 }
 impl OutputHandler for WindowApp {
     fn output_state(&mut self) -> &mut OutputState {
         &mut self.outputs
     }
-    fn new_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
+    fn new_output(
+        &mut self,
+        conn: &Connection,
+        qh: &QueueHandle<Self>,
+        output: wl_output::WlOutput,
+    ) {
+        self.update_output(conn, qh, output);
+    }
     fn update_output(
         &mut self,
         _: &Connection,
@@ -611,10 +636,25 @@ impl OutputHandler for WindowApp {
             .data::<sctk::compositor::SurfaceData>()
             .is_some_and(|s| s.outputs().any(|o| o == output))
         {
-            self.output_interval(&output);
+            self.output_interval(None);
         }
     }
-    fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
+    fn output_destroyed(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        output: wl_output::WlOutput,
+    ) {
+        // SCTK invokes this before removing the output from OutputState.
+        if self
+            .window
+            .wl_surface()
+            .data::<sctk::compositor::SurfaceData>()
+            .is_some_and(|s| s.outputs().any(|o| o == output))
+        {
+            self.output_interval(Some(&output));
+        }
+    }
 }
 impl ShmHandler for WindowApp {
     fn shm_state(&mut self) -> &mut Shm {

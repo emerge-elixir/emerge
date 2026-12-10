@@ -53,6 +53,14 @@ impl Catalog {
     fn entries(&self) -> &[Entry] {
         self.entries.as_deref().map_or(&[], Vec::as_slice)
     }
+    pub(super) fn max_glyphs(&self) -> usize {
+        self.entries()
+            .iter()
+            .map(|e| e.file.face.count_glyphs())
+            .max()
+            .unwrap_or(0)
+            .max(Face::max_bundled_glyphs())
+    }
     pub(in crate::tree) fn custom(&self) -> bool {
         self.entries.is_some()
     }

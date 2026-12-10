@@ -144,6 +144,51 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
         )
       end
 
+      def render(%{pose: {kind, value, route}}) when kind in [:flowing_column, :image_column] do
+        body =
+          case kind do
+            :flowing_column -> paragraph([width(fill())], [text(value)])
+            :image_column -> image([width(fill())], value)
+          end
+
+        column([width(fill()), Font.size(8)], [
+          column(
+            [
+              width(fill()),
+              Animation.change([height(content())], 350, :linear),
+              spacing(2),
+              Background.color(:red)
+            ],
+            [
+              body,
+              paragraph([width(fill())], [text("footer")])
+            ]
+          ),
+          el(
+            [width(fill()), height(px(6)), Background.color(:blue), Event.on_click(route)],
+            none()
+          )
+        ])
+      end
+
+      def render(%{pose: {:title_row, word, route}}) do
+        row([width(fill()), Font.size(8)], [
+          row(
+            [
+              height(px(24)),
+              spacing(2),
+              Animation.change([width(content())], 350, :linear),
+              Background.color(:red)
+            ],
+            [text(word), text("!")]
+          ),
+          el(
+            [width(px(6)), height(px(24)), Background.color(:blue), Event.on_click(route)],
+            none()
+          )
+        ])
+      end
+
       def render(%{pose: {:width_change, w, route}}) do
         row([width(fill()), height(fill())], [
           el(
@@ -169,6 +214,83 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
             ""
           ),
           el([width(fill()), height(px(32)), Event.virtual_key(tap: {:text, text})], none())
+        ])
+      end
+
+      def render(%{pose: {:paired_hover, x, enter}}) do
+        row([width(fill()), height(fill())], [
+          el(
+            [
+              Animation.change([width(px(12))], 400, :linear),
+              height(px(20)),
+              Background.color(:blue),
+              Animation.animate([[Transform.move_x(x)], [Transform.move_x(44)]], 1200, :linear),
+              Interactive.mouse_over([Background.color(:green)]),
+              Event.on_mouse_enter(enter),
+              Event.on_mouse_leave(:out)
+            ],
+            none()
+          )
+        ])
+      end
+
+      def render(%{pose: {:enter_pair, axis, goal, msg}}) do
+        {flow, dims, changes, shift} =
+          case axis do
+            :width ->
+              {&row/2, fn n -> [width(px(n))] end,
+               [Animation.change([width(px(goal))], 400, :linear), height(px(16))],
+               &Transform.move_x/1}
+
+            :height ->
+              {&column/2, fn n -> [height(px(n))] end,
+               [Animation.change([height(px(goal))], 400, :linear), width(px(16))],
+               &Transform.move_y/1}
+
+            :fade ->
+              opacity = %{32 => 0.25, 48 => 0.75, 40 => 1.0}
+
+              {&row/2, fn n -> [width(px(n)), Transform.alpha(if n == 8, do: 1.0, else: 0.5)] end,
+               [
+                 height(px(16)),
+                 Animation.change([width(px(goal))], 200, :linear),
+                 Animation.change([Transform.alpha(Map.fetch!(opacity, goal))], 400, :ease_in)
+               ], &Transform.move_x/1}
+
+            axis when axis in [:box, :box_fade] ->
+              fade = fn goal -> if axis == :box_fade, do: [Transform.alpha(goal)], else: [] end
+              goals = %{32 => 0.25, 48 => 0.75, 40 => 1.0}
+
+              {&row/2,
+               fn n ->
+                 [width(px(n)), height(px(n / 2)) | fade.(if n == 8, do: 1.0, else: 0.5)]
+               end,
+               [
+                 Animation.change([width(px(goal))], 200, :linear),
+                 Animation.change([height(px(goal / 2))], 400, :linear)
+               ] ++
+                 Enum.map(fade.(Map.fetch!(goals, goal)), &Animation.change([&1], 350, :ease_in)),
+               &Transform.move_x/1}
+          end
+
+        flow.([width(fill()), height(fill())], [
+          el(
+            changes ++
+              [
+                Background.color(:red),
+                Animation.animate_enter([dims.(8), dims.(32)], 1, :linear),
+                Animation.animate(
+                  [
+                    [shift.(8), Background.color(:blue)],
+                    [shift.(16), Background.color(:blue)]
+                  ],
+                  300,
+                  :linear
+                ),
+                Event.on_click(msg)
+              ],
+            none()
+          )
         ])
       end
 
@@ -659,6 +781,166 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
         end
       end
 
+      for axis <- [:width, :height, :box, :fade, :box_fade] do
+        test "rejecting the #{axis} entrance release starts neither successor", %{v: v, r: r} do
+          axis = unquote(axis)
+          point = if unquote(axis != :height), do: &{&1, 2.0}, else: &{2.0, &1}
+          gate(r, :opportunity, true)
+          send(v, {:pose, {:enter_pair, axis, 32, :original}})
+          stage(:ready, 3)
+          send(v, {:pose, {:enter_pair, axis, 48, :entering}})
+          stage(:ready, 4)
+          gate(r, :commands, true)
+          gate(r, :opportunity, false)
+          first = stage(:installed, 4)
+          # The installed first extent starts the 1ms entrance. Its next sampled
+          # opportunity is the release, with row zero and the pending dimension source.
+          gate(r, :claimed, true)
+          gate(r, :commands, false)
+          assert_receive {:emerge_stage, :claimed, release, 4} when release > first, 5000
+          gate(r, :opportunity, true)
+          send(v, {:pose, {:enter_pair, axis, 40, :latest}})
+          stage(:ready, 5)
+          gate(r, :reject, true)
+          gate(r, :claimed, false)
+          assert stage(:reject, 4) == release
+          Process.sleep(450)
+          assert {:ok, <<255, 0, 0, 255>>} = EmergeSkia.render_to_pixels(r, region: {2, 2, 1, 1})
+          click_point(r, point.(2.0))
+          {u, vlocal} = point.(2.0)
+          assert_receive {:routed, {:entering, %{x: ^u, y: ^vlocal}}}
+          gate(r, :commands, true)
+          gate(r, :opportunity, false)
+          stage(:installed, 5)
+          refute_received {:emerge_stage, :installed, ^release, 4}
+          # Hold the following draw so we can inspect this exact installation.
+          blue =
+            if unquote(axis in [:fade, :box_fade]),
+              do: <<0, 0, 128, 128>>,
+              else: <<0, 0, 255, 255>>
+
+          expected =
+            :binary.copy(<<0, 0, 0, 0>>, 8) <>
+              :binary.copy(blue, 32) <> <<0, 0, 0, 0>>
+
+          region = if unquote(axis != :height), do: {0, 2, 41, 1}, else: {2, 0, 1, 41}
+          assert {:ok, ^expected} = EmergeSkia.render_to_pixels(r, region: region)
+
+          if unquote(axis in [:box, :box_fade]) do
+            assert {:ok, <<^blue::binary-size(4), 0, 0, 0, 0>>} =
+                     EmergeSkia.render_to_pixels(r, region: {12, 15, 1, 2})
+          end
+
+          click_point(r, point.(10.0))
+          assert_receive {:routed, {:latest, %{x: 2.0, y: 2.0}}}
+          gate(r, :commands, false)
+
+          {x, y} = point.(55)
+          await_pixel(r, 5, {trunc(x), trunc(y), 1, 1}, <<0, 0, 255, 255>>)
+
+          if unquote(axis in [:box, :box_fade]),
+            do: await_pixel(r, 5, {52, 19, 1, 1}, <<0, 0, 255, 255>>)
+
+          click_point(r, point.(52.0))
+          assert_receive {:routed, {:latest, %{x: lx, y: ly}}}
+          {ex, ey} = point.(36.0)
+          assert_in_delta lx, ex, 0.5
+          assert_in_delta ly, ey, 0.5
+        end
+      end
+
+      for kind <- [:flowing_column, :image_column, :title_row] do
+        test "an uninstalled #{kind} edit cannot move the follower or supply a source", %{
+          v: v,
+          r: r
+        } do
+          kind = unquote(kind)
+
+          {region, axis, point, offset} =
+            if kind == :title_row,
+              do: {{0, 2, 64, 1}, :x, fn x -> {x + 2.0, 2.0} end, fn x -> 4 * (128 + x) end},
+              else:
+                {{62, 0, 1, 64}, :y, fn y -> {2.0, y + 2.0} end, fn y -> 4 * (64 * y + 62) end}
+
+          marker = fn pixels ->
+            Enum.find(0..63, fn i -> binary_part(pixels, offset.(i), 4) == <<0, 0, 255, 255>> end)
+          end
+
+          installed = fn ->
+            {:ok, p} = EmergeSkia.render_to_pixels(r, region: {0, 0, 64, 64})
+            marker.(p)
+          end
+
+          {old, discarded, new} =
+            case kind do
+              :title_row ->
+                {"S", "Something long", "Labels"}
+
+              :image_column ->
+                {"test_assets/single_axis_wide.png", "test_assets/alpha_inverse.png",
+                 "test_assets/alpha_grid.png"}
+
+              :flowing_column ->
+                {"one", String.duplicate("text wraps into another line", 4),
+                 "text wraps into another line"}
+            end
+
+          stripe = fn pixels ->
+            for i <- 0..63, into: <<>>, do: binary_part(pixels, offset.(i), 4)
+          end
+
+          ordinary = fn value ->
+            plain = View.render(%{pose: {kind, value, :latest}})
+
+            EmergeSkia.TreeRenderer.render_to_pixels(
+              plain,
+              [otp_app: :emerge, width: 64, height: 64],
+              5000
+            )
+          end
+
+          terminal = ordinary.(new)
+          goal = marker.(terminal)
+          expected = stripe.(terminal)
+
+          send(v, {:pose, {kind, old, :old}})
+          stage(:installed, 3)
+          await_pixel(r, 3, region, stripe.(ordinary.(old)))
+          source = installed.()
+          assert is_integer(goal) and goal > source
+          gate(r, :opportunity, true)
+
+          revision =
+            if kind != :image_column do
+              send(v, {:pose, {kind, discarded, :discarded}})
+              stage(:ready, 4)
+              5
+            else
+              # Opening the image and delivering its pixels can produce multiple
+              # ready scenes for this single revision while installation is held.
+              4
+            end
+
+          send(v, {:pose, {kind, new, :latest}})
+          stage(:ready, revision)
+          click_point(r, point.(source))
+          assert_receive {:routed, {:old, %{^axis => old_local}}}
+          Process.sleep(400)
+          gate(r, :commands, true)
+          gate(r, :opportunity, false)
+          stage(:installed, revision)
+          assert installed.() == source
+          click_point(r, point.(source))
+          assert_receive {:routed, {:latest, %{^axis => ^old_local}}}
+          gate(r, :commands, false)
+          await_pixel(r, revision, region, expected)
+          click_point(r, point.(goal))
+          assert_receive {:routed, {:latest, %{^axis => local}}}
+          assert_in_delta local, 2.0, 1.0
+          refute_received {:routed, {:discarded, _}}
+        end
+      end
+
       test "an unseen width-change target cannot become a replacement's source or click origin",
            %{v: v, r: r} do
         send(v, {:pose, {:width_change, 12, :old_peer}})
@@ -784,6 +1066,33 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
         touch.(:up)
         assert_receive {:routed, {:edit, "AB"}}
         refute_received {:routed, _}
+      end
+
+      test "a rejected paired pose under a stationary pointer cannot activate hover", %{
+        r: r,
+        v: v
+      } do
+        assert :ok = EmergeSkia.send_input(r, {:pointer_move, {28.0, 5.0}})
+        gate(r, :claimed, true)
+        send(v, {:pose, {:paired_hover, 24, :discarded}})
+        claim = stage(:claimed, 3)
+        send(v, {:pose, {:paired_hover, 20, :over}})
+        stage(:ready, 4)
+        gate(r, :opportunity, true)
+        gate(r, :reject, true)
+        gate(r, :claimed, false)
+        assert stage(:reject, 3) == claim
+        assert {:ok, <<255, 0, 0, 255>>} = EmergeSkia.render_to_pixels(r, region: {28, 5, 1, 1})
+        refute_received {:routed, _}
+        gate(r, :opportunity, false)
+        stage(:installed, 4)
+        refute_received {:emerge_stage, :installed, _, 3}
+        assert_receive {:routed, {:over, %{x: 8.0, y: 5.0}}}, 1500
+        await_pixel(r, 4, {28, 5, 1, 1}, <<0, 255, 0, 255>>)
+        assert_receive {:routed, {:out, _}}, 1500
+        await_pixel(r, 4, {55, 5, 1, 1}, <<0, 0, 255, 255>>)
+        refute_received {:routed, {:discarded, _}}
+        refute_received {:routed, {:over, _}}
       end
 
       test "press selection on an installed attachment cannot style its ready replacement", %{

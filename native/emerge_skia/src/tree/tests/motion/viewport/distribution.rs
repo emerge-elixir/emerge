@@ -241,8 +241,8 @@ fn the_installed_content_source_need_not_be_the_last_ready_measurement() {
 #[test]
 fn replaying_either_or_both_fill_cells_keeps_their_once_blended_offer() {
     // main: dimension_samples::replaying_children_inside_a_mixed_pool_does_not_interpolate_them_twice.
-    // Retained stores the resolved offer/placement, not a second animated
-    // dimension on the child. Rerun selected children with those inputs.
+    // Retained installs the parent's fitted lengths on its passive cells;
+    // replay must consume those attrs without sampling the parent again.
     let start = Instant::now();
     for axis in [1, 2] {
         let xy = |u, v| if axis == 1 { (u, v) } else { (v, u) };

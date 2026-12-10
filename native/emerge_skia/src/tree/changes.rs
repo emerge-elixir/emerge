@@ -11,9 +11,10 @@ pub(super) enum Prior {
     None,
     Local(declaration::LocalKey),
     Sample(motion::Sample, std::sync::Arc<declaration::Block>),
-    CardTurn(motion::Sample, std::sync::Arc<declaration::Block>),
     Fields(std::sync::Arc<motion::fields::Snapshot>),
-    OpacitySize(Option<u8>, f64),
+    PaintSize(f64, f64),
+    Length(u8, f64),
+    Authored,
 }
 impl Prior {
     pub fn local(&self) -> Option<declaration::LocalKey> {
@@ -403,6 +404,15 @@ impl Layers {
             if moved || change.reattached {
                 self.outer_window_changed(e, k);
             }
+            if change
+                .before
+                .as_ref()
+                .is_some_and(|old| old.inputs.upper_scale != e.slots[k].admitted.upper_scale)
+            {
+                // Adding or withdrawing a scale clock at its current value can
+                // change metric readership even though geometry is unchanged.
+                self.enqueue(Pass::Context, k, e);
+            }
             if change.cold {
                 self.mount(k, e);
             } else if change.reattached {
@@ -435,30 +445,47 @@ impl Layers {
                     self.enqueue(p, k, e);
                 }
             }
-            if matches!(change.prior, Prior::Fields(_) | Prior::OpacitySize(..)) {
+            if matches!(
+                change.prior,
+                Prior::Fields(_) | Prior::PaintSize(..) | Prior::Length(..) | Prior::Authored
+            ) {
                 let base =
                     change.before.as_ref().map(|r| &r.block).unwrap_or_else(|| {
                         &e.attrs.version.as_ref().unwrap().get(k).unwrap().block
                     });
                 let mut old = base.styled(change.style_before).clone();
+                let position = match &change.prior {
+                    Prior::PaintSize(pos, _) => Some(*pos),
+                    Prior::Fields(group) => group.paint_position,
+                    _ => None,
+                };
+                if let Some(pos) = position
+                    && e.attrs.motion.restore_paint(k, base, pos, &mut old)
+                    && (base.attrs.motion_effect.font_material()
+                        || e.attrs[k].motion_effect.font_material())
+                {
+                    e.slots[k].ink_revision += 1;
+                    self.enqueue(Pass::PaintContext, k, e);
+                }
                 match &change.prior {
+                    Prior::Authored => (),
                     Prior::Fields(values) => values.apply(&mut old),
-                    Prior::OpacitySize(opacity, size) => {
-                        let MotionEffect::OpacitySize(i) = base.attrs.motion_effect else {
+                    Prior::Length(i, n) => {
+                        motion::fields::Field::ALL[*i as usize].write(*n, &mut old);
+                    }
+                    Prior::PaintSize(_, size) => {
+                        let MotionEffect::PaintSize(i, _) = base.attrs.motion_effect else {
                             unreachable!()
                         };
-                        old.opacity = *opacity;
-                        if old.shared_opacity_axis().is_none() {
-                            motion::fields::Field::ALL[i as usize].write(*size, &mut old);
-                        }
+                        motion::fields::Field::ALL[i as usize].write(*size, &mut old);
                     }
                     _ => unreachable!(),
                 }
                 self.invalidate_attrs(e, k, &old, &base.raw);
             }
-            if let Prior::Sample(old, source) | Prior::CardTurn(old, source) = &change.prior {
-                if source.attrs.motion_effect == MotionEffect::FontMaterial
-                    || e.attrs[k].motion_effect == MotionEffect::FontMaterial
+            if let Prior::Sample(old, source) = &change.prior {
+                if source.attrs.motion_effect.font_material()
+                    || e.attrs[k].motion_effect.font_material()
                 {
                     e.slots[k].ink_revision += 1;
                     self.enqueue(Pass::PaintContext, k, e);
@@ -492,9 +519,6 @@ impl Layers {
                     change.style_before
                 };
                 let mut prior = base.styled(style).clone();
-                if matches!(change.prior, Prior::CardTurn(..)) {
-                    prior.motion_effect = MotionEffect::CardTurn;
-                }
                 if change.enter_before && source.attrs.has_fill_enter() {
                     spec.unwrap().apply_enter(source, 0., &mut prior);
                 } else if change.exit_before {
@@ -567,43 +591,21 @@ impl Layers {
         let next = &e.attrs[k];
         let depth = e.depth(k);
         let shape = e.slots[k].shape;
-        // A new first key can change a natural endpoint even when the
-        // normalized declaration and measured leaf size stay the same.
-        if (matches!(next.motion_effect, MotionEffect::LiteralLoop(_))
-            || next.loop_axis().is_some())
-            && !std::ptr::eq(old_raw, e.raw(k))
-            && let Some(p) = e.layout_parent(k)
-            && let MotionEffect::NaturalParent(_) = e.attrs[p].motion_effect
-        {
-            self.enqueue(e.attrs[p].motion_effect.content_pass().unwrap(), p, e);
+        // A newly bound content curve may need an operand even when its first
+        // effective field compares equal. All sample-to-sample changes below
+        // invalidate by ordinary attribute value, not by clock or family.
+        if old.sizing.spacing != next.sizing.spacing || old.sizing.padding != next.sizing.padding {
+            self.invalidate_linear_operand(e, k);
         }
-        // A replaced offer-relative width can have the same normalized Fill
-        // and incoming offer but a different first sample. Flow owns that width.
-        for axis in [old, next]
-            .into_iter()
-            .filter_map(|a| a.direct_offer_axis(|| e.parent_shape(k)))
-        {
-            self.enqueue([Pass::Flow, Pass::Place][axis], k, e);
-        }
-        // Replacing a regular length table can leave the normalized Fill
-        // declaration and effect unchanged. Its new track still needs a first
-        // allocation, even when the pulse has exactly the previous timestamp.
-        if matches!(next.motion_effect, MotionEffect::NaturalParent(_))
-            || old.allocation_effect() != next.allocation_effect()
-            || (next.motion_effect.keyframe_axis().is_some()
-                || next.shared_opacity_axis().is_some())
-                && e.attrs.version.is_some()
-                && e.attrs.motion.allocation(k).is_none()
-        {
-            for pass in [old.allocation_effect(), next.allocation_effect()]
-                .into_iter()
-                .filter_map(MotionEffect::content_pass)
-            {
-                if matches!(pass, Pass::Flow | Pass::Place) {
-                    self.parent(pass, k, e);
-                } else {
-                    self.enqueue(pass, k, e);
+        if old.motion_effect != next.motion_effect || !std::ptr::eq(old_raw, e.raw(k)) {
+            match next.motion_effect {
+                MotionEffect::ContentWidth | MotionEffect::RowKeyframes(true) => {
+                    self.enqueue(Pass::Measure, k, e)
                 }
+                MotionEffect::ContentHeight | MotionEffect::ColumnKeyframes(true) => {
+                    self.enqueue(Pass::Reflow, k, e)
+                }
+                _ => (),
             }
         }
         self.navigation_changed |= old.actions.has(interaction::Actions::MOUSE_LEAVE)
@@ -753,7 +755,7 @@ impl Layers {
         let paint_changed = reveal_changed
             || [old.motion_effect, next.motion_effect]
                 .into_iter()
-                .any(|m| matches!(m, MotionEffect::Material | MotionEffect::FontMaterial))
+                .any(|m| m.material())
             || old.clip_nearby != next.clip_nearby
             || old.has_art() != next.has_art()
             || old.image_fit != next.image_fit

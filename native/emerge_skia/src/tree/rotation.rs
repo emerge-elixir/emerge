@@ -95,10 +95,6 @@ impl Dependencies {
     pub fn changes_height(self) -> bool {
         self.column & Self::CHANGE_HEIGHT != 0
     }
-    const SCALE: u8 = 8;
-    pub fn samples_scale(self) -> bool {
-        self.row_widths & Self::SCALE != 0
-    }
     const REGULAR: u8 = 16;
     const MULTIPLE: u8 = 32;
     const SOLO: u8 = 128;
@@ -178,6 +174,27 @@ impl Subtree {
             && self.children.cell & 16 == 0
             && self.children.roles(axis) == 1
     }
+    fn accepts_enter_successor(&mut self, a: &Attrs) -> bool {
+        if !a.animation.sampled()
+            || a.motion_effect == MotionEffect::Enter
+            || self.fill_enter() && (a.has_fill_enter() || a.allows_deferred_width())
+        {
+            return true;
+        }
+        let Some(fields) = a.deferred_fields() else {
+            return a.animation.follows();
+        };
+        if !a.covers_change(self.enter_fields(), fields) {
+            return false;
+        }
+        if a.animation.follows() {
+            // Withdrawing regular paint cannot revoke this mount's accepted size handoff.
+            self.enter_geometry |= Self::PAIRED_ENTER;
+            return true;
+        }
+        self.enter_geometry & Self::PAIRED_ENTER != 0 && !a.animation.has_exit()
+            || self.mounts == 0 && self.children.pool & Dependencies::NONEMPTY == 0
+    }
     pub fn with_layout(mut self, shape: Shape, a: &Attrs) -> Result<Self, String> {
         let fill_enter = self.fill_enter() || a.has_fill_enter();
         if fill_enter
@@ -196,17 +213,7 @@ impl Subtree {
                 "fill entrance requires an independent El leaf and no competing animation".into(),
             );
         }
-        if self.mounted_enter
-            && ((a.animation.sampled()
-                && !(self.fill_enter() && (a.has_fill_enter() || a.allows_deferred_width()))
-                && a.motion_effect != MotionEffect::Enter
-                && !a.animation.follows()
-                && !(self.enter_axes() == 1
-                    && a.allows_deferred_width()
-                    && self.mounts == 0
-                    && self.children.pool & Dependencies::NONEMPTY == 0))
-                || a.states.any())
-        {
+        if self.mounted_enter && (a.states.any() || !self.accepts_enter_successor(a)) {
             return Err("combining a captured enter with regular/change animation or interaction overrides is unsupported".into());
         }
         if self.enter_axes() != 0
@@ -219,6 +226,10 @@ impl Subtree {
         {
             return Err("captured pixel entrance needs independent pixel axes".into());
         }
+        self.text_readers.owner(
+            shape.uses_glyphs(),
+            a.animation.0 & AnimationDecl::SCALE != 0,
+        );
         self.hit.owner(shape, a, self.mounted_enter);
         self.draw.owner(shape, a, self.mounted_enter);
         self.stops
@@ -565,7 +576,6 @@ impl Subtree {
         self.own = Dependencies {
             row_widths: (u8::from(fill_enter) * (Dependencies::REGULAR | Dependencies::SOLO))
                 | solo(0)
-                | (u8::from(a.animation.0 & AnimationDecl::SCALE != 0) * Dependencies::SCALE)
                 | (u8::from(a.allocation_effect() == MotionEffect::ShareWidth)
                     * Dependencies::CHANGE_FILL)
                 | (u8::from(matches!(a.motion_effect, MotionEffect::RowKeyframes(_)))
@@ -603,7 +613,7 @@ impl Subtree {
             width_sensitive_fit,
             roles: role(0) | (role(1) << 4),
             edge: u8::from(late_turn && b.width.weight().is_none() && !fit_after_share)
-                | (u8::from(a.shared_opacity_axis().is_some()) * Dependencies::OPACITY_SHARE)
+                | (u8::from(a.shared_paint_axis().is_some()) * Dependencies::OPACITY_SHARE)
                 | literal
                 | (u8::from(
                     leaf && plain_geometry
@@ -715,12 +725,6 @@ impl Rotation {
     }
     pub fn swaps_axes(self) -> bool {
         self.cos == 0.
-    }
-    pub fn scaled(self, k: f32) -> Self {
-        Self {
-            cos: self.cos * k,
-            sin: self.sin * k,
-        }
     }
     pub fn projects_box(self) -> bool {
         self != Self::default()

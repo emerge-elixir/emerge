@@ -30,6 +30,22 @@ defmodule EmergeSkia.Compatibility do
   @max_change_width 1 <<< 64
   @row_lifecycle_bit 1 <<< 60
   @subtree_exit_bit 1 <<< 63
+  @sampled_layout_family 2
+  @paired_paint_family 4
+  @paired_fields_family 8
+  @paired_style_family 16
+  @width_handoff_family 32
+  @height_handoff_family 64
+  @box_handoff_family 128
+  @opacity_handoff_family 256
+  @box_opacity_handoff_family 512
+  @content_column_family 1024
+  @image_column_family 2048
+  @content_row_family 4096
+  @fixed_box_family 1
+  @box_family_mask @sampled_layout_family ||| @fixed_box_family
+  @metric_inputs [font_size: 4, font_letter_spacing: 1, font_word_spacing: 2]
+  @block_boxes [:el, :row, :column, :wrapped_row, :wrapped_column]
   @scale_card_bit 1 <<< 62
   @wrap_line 4
   @nested_row_exit_bit 1 <<< 61
@@ -65,6 +81,7 @@ defmodule EmergeSkia.Compatibility do
             regular_scope: regular_scope(),
             enter?: Native.enter_translations?(),
             extensions: Native.animation_extensions(),
+            families: animation_families(r),
             exit?: Native.exit_translations?(),
             pixel_change?: Native.pixel_width_change?(),
             label?: Native.content_label_change?(),
@@ -75,7 +92,7 @@ defmodule EmergeSkia.Compatibility do
           0,
           false,
           :root,
-          {:root, 3}
+          {:root, 3, :root, 0}
         )
 
       warn(r, ctx.warnings)
@@ -88,6 +105,18 @@ defmodule EmergeSkia.Compatibility do
   end
 
   def project(_renderer, tree), do: tree
+
+  # Optional field, not a new NIF export: old BEAM modules still load a new NIF.
+  defp animation_families(r) do
+    case Native.renderer_info(r) do
+      {:ok, %{capabilities: %{animation_families: {1, flags}}}}
+      when is_integer(flags) and flags >= 0 ->
+        flags
+
+      _ ->
+        0
+    end
+  end
 
   # Previously built native libraries only support strict submission.
   def enabled?(renderer) do
@@ -115,7 +144,7 @@ defmodule EmergeSkia.Compatibility do
   defp description(:video), do: "skipping unsupported video/2 subtree"
   defp description(key), do: "skipping unsupported #{Keyword.fetch!(@attributes, key)} attribute"
 
-  defp visit(%Element{} = e, ctx, depth, hidden?, site, {host, incoming}) do
+  defp visit(%Element{} = e, ctx, depth, hidden?, site, {host, incoming, edge, inherited}) do
     if depth > 512 or ctx.count >= 1_000_000,
       do: raise(ArgumentError, "tree exceeds depth or node limit")
 
@@ -144,7 +173,7 @@ defmodule EmergeSkia.Compatibility do
           do: :wide_metrics,
           else: site
         ),
-        {host, incoming}
+        {host, incoming, edge, inherited}
       )
 
     {hidden?, warnings} =
@@ -171,7 +200,7 @@ defmodule EmergeSkia.Compatibility do
 
         allocation =
             (ctx.extensions &&& 16) != 0 and
-              allocation_site(e, ctx.extensions, {host, incoming}) ->
+              allocation_site(e, ctx.extensions, ctx.families, {host, incoming}) ->
           allocation
 
         wide? ->
@@ -184,6 +213,11 @@ defmodule EmergeSkia.Compatibility do
           e.type
       end
 
+    metrics =
+      if (ctx.families &&& @box_family_mask) == @fixed_box_family,
+        do: metric_inputs(e.attrs, inherited),
+        else: 0
+
     {children, ctx} =
       edges(
         e.children,
@@ -192,7 +226,14 @@ defmodule EmergeSkia.Compatibility do
         hidden?,
         group,
         child_site,
-        {e.type, child_offers(e, incoming, ctx.extensions)}
+        {e.type, child_offers(e, incoming, ctx.extensions),
+         if(
+           e.type in @block_boxes and
+             not (e.type == :el and edge != :nearby and host == :paragraph and
+                    e.attrs[:align_x] in [nil, :center]),
+           do: :block,
+           else: :ordinary
+         ), metrics}
       )
 
     {nearby, ctx} =
@@ -203,7 +244,7 @@ defmodule EmergeSkia.Compatibility do
         hidden?,
         :nearby,
         if(wide?, do: :wide_metrics, else: :nearby),
-        {e.type, 0}
+        {e.type, 0, :nearby, metrics}
       )
 
     {if(!hidden?, do: %{e | attrs: attrs, children: children, nearby: nearby}), ctx}
@@ -230,7 +271,9 @@ defmodule EmergeSkia.Compatibility do
         if mode != nil and mode != keyed,
           do: raise(ArgumentError, "mixed keyed and unkeyed #{group} siblings")
 
-        host = if group == :slot and n < 2, do: {:slider_rail, 0}, else: host
+        host =
+          if group == :slot and n < 2, do: {:slider_rail, 0, :slot, elem(host, 3)}, else: host
+
         {child, ctx} = visit(e, ctx, depth + 1, hidden?, site, host)
 
         acc =
@@ -300,12 +343,53 @@ defmodule EmergeSkia.Compatibility do
 
   defp height_site(%{type: type}, _, _), do: type
 
-  defp accordion?(%{attrs: a, children: [body]}, :accordion_column) do
+  defp accordion?(%{type: :el, attrs: a, children: [body]}, :accordion_column) do
     a[:width] == :fill and a[:height] == :content and unpadded?(a) and no_overrides?(a) and
       is_nil(a[:layout_scale]) and accordion_body?(body)
   end
 
   defp accordion?(_, _), do: false
+
+  defp content_column?(
+         %{type: :column, attrs: a, children: children},
+         :accordion_column,
+         %{height: _} = fields,
+         families
+       )
+       when map_size(fields) == 1 do
+    (families &&& @content_column_family) != 0 and a[:height] == :content and a[:width] == :fill and
+      is_nil(a[:animate_exit]) and natural_body?(Map.delete(a, :animate_change)) and
+      Enum.all?(children, &column_member?(&1, families))
+  end
+
+  defp content_column?(_, _, _, _), do: false
+
+  defp column_member?(%{type: :image, attrs: a}, families) do
+    (families &&& @image_column_family) != 0 and natural_body?(a) and is_nil(a[:animate_enter]) and
+      is_nil(a[:animate_exit]) and
+      (a[:width] == :fill or match?({:px, w} when w <= @max_change_width, a[:width]))
+  end
+
+  defp column_member?(child, _families), do: accordion_body?(child)
+
+  defp content_row?(%{type: :row, attrs: a, children: kids}, :row, %{width: _} = fields, families)
+       when map_size(fields) == 1 do
+    (families &&& @content_row_family) != 0 and a[:width] == :content and
+      match?({:px, h} when h <= @max_change_width, a[:height]) and
+      natural_body?(Map.drop(a, [:height, :animate_change])) and is_nil(a[:animate_enter]) and
+      is_nil(a[:animate_exit]) and
+      Enum.all?(kids, fn
+        %{type: :text, attrs: t} ->
+          natural_body?(t) and unpadded?(t) and t[:width] in [nil, :content] and
+            is_nil(t[:animate_enter]) and is_nil(t[:animate_exit]) and
+            not String.contains?(t[:content] || "", ["\n", "\r"])
+
+        _ ->
+          false
+      end)
+  end
+
+  defp content_row?(_, _, _, _), do: false
 
   defp accordion_body?(%{type: :none, attrs: a}), do: natural_body?(a) and unpadded?(a)
 
@@ -352,7 +436,12 @@ defmodule EmergeSkia.Compatibility do
 
   defp projected_site(site, _), do: site
 
-  defp allocation_site(%{type: kind, attrs: a, children: kids} = e, ext, {host, incoming})
+  defp allocation_site(
+         %{type: kind, attrs: a, children: kids} = e,
+         ext,
+         families,
+         {host, incoming}
+       )
        when kind in [:row, :column] do
     {axis, change, regular, gate} =
       if kind == :row,
@@ -407,7 +496,8 @@ defmodule EmergeSkia.Compatibility do
           literal? and mode in [:passive, change] and
             match?(%{^axis => _} = p when map_size(p) == 1, c[:animate_change]) and
               (is_nil(c[:animate]) or
-                 ((ext &&& 1 <<< 51) != 0 and disjoint_opacity?(c, c.animate_change, ext))) ->
+                 ((ext &&& 1 <<< 51) != 0 and is_nil(c[:animate_enter]) and
+                    paired_paint?(c, c.animate_change, ext, families))) ->
             {:cont, change}
 
           mode in [:passive, :joint, :one_special, :without_special] and (ext &&& gate) != 0 and
@@ -483,7 +573,7 @@ defmodule EmergeSkia.Compatibility do
     end
   end
 
-  defp allocation_site(_, _, _), do: nil
+  defp allocation_site(_, _, _, _), do: nil
 
   defp allocation_leaf?(%{type: :el, nearby: [], children: children, attrs: attrs}) do
     Enum.all?(children, fn c ->
@@ -932,6 +1022,7 @@ defmodule EmergeSkia.Compatibility do
          %{attrs: attrs, type: kind} = element,
          %{
            regular_scope: scope,
+           families: families,
            enter?: enter?,
            extensions: extensions,
            exit?: exit?,
@@ -942,7 +1033,7 @@ defmodule EmergeSkia.Compatibility do
            legacy_spacing?: legacy_spacing?
          },
          site,
-         {host, incoming}
+         {host, incoming, edge, inherited}
        ) do
     {kept, mask} =
       Enum.reduce(attrs, {attrs, 0}, fn
@@ -1002,8 +1093,10 @@ defmodule EmergeSkia.Compatibility do
               end)
 
           qualified? =
-            kind == :el and (supported_axis? or supported_fields?) and
-              (is_nil(attrs[:animate]) or disjoint_opacity?(attrs, fields, extensions)) and
+            (content_column?(element, site, fields, families) or
+               content_row?(element, site, fields, families) or
+               (kind == :el and (supported_axis? or supported_fields?))) and
+              (is_nil(attrs[:animate]) or paired_paint?(attrs, fields, extensions, families)) and
               not Map.has_key?(attrs, :layout_rotate) and
               attrs[:scrollbar_x] != true and attrs[:scrollbar_y] != true
 
@@ -1016,7 +1109,15 @@ defmodule EmergeSkia.Compatibility do
 
           axes = exit_axes(spec, attrs, extensions)
 
-          if spec.repeat == :once and not is_nil(axes) and
+          turning? =
+            (families &&& @sampled_layout_family) != 0 and is_list(axes) and axes != [] and
+              not is_nil(attrs[:animate]) and
+              Map.has_key?(
+                hd(Emerge.Engine.AttrValidation.normalize_animation!(attrs.animate).keyframes),
+                :layout_rotate
+              )
+
+          if not turning? and spec.repeat == :once and not is_nil(axes) and
                exit_card?(element, host, extensions, axes),
              do: {kept, mask},
              else: {Map.delete(kept, :animate_exit), mask ||| @bits.animate_exit}
@@ -1031,7 +1132,8 @@ defmodule EmergeSkia.Compatibility do
 
           if (kind == :el or row?) and no_overrides?(attrs) and
                enter_successor?(attrs, extensions) and
-               (is_nil(attrs[:animate_change]) or deferred_width?(element, spec, extensions)) and
+               (is_nil(attrs[:animate_change]) or
+                  change_entrance?(element, spec, extensions, families)) and
                ((extensions &&& 1) != 0 or spec.repeat in [:once, 1]) and
                (entrance?(spec, extensions) or pixel_entrance?(spec, attrs, extensions) or
                   (site == :fill_enter_row and fill_enter?(val))),
@@ -1048,7 +1150,11 @@ defmodule EmergeSkia.Compatibility do
                   natural_parent?(element, spec, extensions, {host, incoming}) or
                   moving_main?(element, extensions, {host, incoming}) or
                   regular?(kind, attrs, spec, scope) or
-                  scaled_regular?(element, spec, extensions, {host, incoming}) or
+                  ((families &&& @sampled_layout_family) != 0 and
+                     sampled_transform?(element, spec, extensions)) or
+                  ((families &&& @box_family_mask) == @fixed_box_family and
+                     box_transform?(element, spec, edge == :block, inherited)) or
+                  scaled_regular?(element, spec, extensions, {host, incoming}, families) or
                   extended_regular?(kind, attrs, spec, extensions)),
              do: {kept, mask},
              else: {Map.delete(kept, :animate), mask ||| @bits.animate}
@@ -1097,17 +1203,38 @@ defmodule EmergeSkia.Compatibility do
 
   defp rail_width?(_, _, _, _), do: true
 
-  defp disjoint_opacity?(attrs, fields, ext)
-       when (ext &&& 1 <<< 50) != 0 and map_size(fields) == 1 do
-    [axis] = Map.keys(fields)
+  defp paired_paint?(attrs, fields, ext, families) do
+    spec = Emerge.Engine.AttrValidation.normalize_animation!(attrs.animate)
+    first = hd(spec.keyframes)
 
-    axis in [:width, :height] and
-      (match?({:px, v} when v <= @max_change_width, attrs[axis]) or
-         ((ext &&& 1 <<< 51) != 0 and fill_length?(attrs[axis]))) and
-      no_overrides?(attrs) and
+    axis =
+      case Map.keys(fields) do
+        [i] when i in [:width, :height] -> i
+        _ -> nil
+      end
+
+    # The historical opacity + fill pair has its own allocation proof. Group
+    # admission never borrows it for a second field or a different paint table.
+    legacy =
+      axis != nil and (ext &&& 1 <<< 50) != 0 and Map.keys(first) == [:alpha] and
+        (match?({:px, v} when v <= @max_change_width, attrs[axis]) or
+           ((ext &&& 1 <<< 51) != 0 and fill_length?(attrs[axis])))
+
+    family = if axis, do: @paired_paint_family, else: @paired_fields_family
+
+    styles? =
+      no_overrides?(attrs) or
+        ((families &&& @paired_style_family) != 0 and size_styles?(attrs, ext) and
+           (is_nil(axis) or match?({:px, _}, attrs[axis])) and
+           Enum.all?(@states, fn key ->
+             Enum.all?(Map.get(attrs, key, %{}), fn {field, _} ->
+               not Map.has_key?(first, field)
+             end)
+           end))
+
+    styles? and
       Enum.all?(
         [
-          :animate_enter,
           :animate_exit,
           :layout_scale,
           :scroll_position_x,
@@ -1117,13 +1244,28 @@ defmodule EmergeSkia.Compatibility do
         ],
         &is_nil(attrs[&1])
       ) and
-      match?(
-        %{keyframes: [row | _]} when map_size(row) == 1 and is_map_key(row, :alpha),
-        Emerge.Engine.AttrValidation.normalize_animation!(attrs.animate)
-      )
+      (legacy or
+         ((families &&& family) != 0 and
+            Enum.all?(Map.keys(fields), fn f ->
+              not Map.has_key?(first, f) and
+                (f not in [:width, :height] or
+                   match?({:px, v} when v <= @max_change_width, attrs[f]))
+            end) and
+            Map.keys(first) --
+              [
+                :move_x,
+                :move_y,
+                :rotate,
+                :scale,
+                :alpha,
+                :background,
+                :border_color,
+                :font_color,
+                :box_shadow
+              ] == [] and
+            not match?({:image, _, _}, first[:background]) and
+            extended_regular?(:el, attrs, spec, ext)))
   end
-
-  defp disjoint_opacity?(_, _, _), do: false
 
   defp exit_axes(%{keyframes: [first | _] = rows} = spec, attrs, ext) do
     axes = Enum.filter([:width, :height], &Map.has_key?(first, &1))
@@ -1216,7 +1358,10 @@ defmodule EmergeSkia.Compatibility do
       no_overrides?(a) and is_nil(a[:layout_scale]) and a[:scrollbar_x] != true and
         a[:scrollbar_y] != true and is_nil(a[:scroll_x]) and is_nil(a[:scroll_y]) and
         is_nil(a[:scroll_position_x]) and is_nil(a[:scroll_position_y]) and
-        not match?({:image, _, _}, a[:background]) and not match?({:image, _}, a[:background])
+        not file_background?(a)
+
+  defp file_background?(a),
+    do: match?({:image, _, _}, a[:background]) or match?({:image, _}, a[:background])
 
   # Resolve the transient before falling back to ordinary regular/change pools.
   # If it can't share the site, its plain width still participates in those pools.
@@ -1257,12 +1402,46 @@ defmodule EmergeSkia.Compatibility do
     )
   end
 
-  defp deferred_width?(%{attrs: a} = el, %{keyframes: [first | _]}, ext) do
-    (ext &&& 8_589_934_592) != 0 and viewport_cell?(el) and is_nil(a[:animate]) and
-      is_nil(a[:animate_exit]) and
-      match?(%{width: _} = p when map_size(p) == 1, a[:animate_change]) and
-      match?({:px, v} when v <= @max_change_width, a[:width]) and Map.has_key?(first, :width) and
-      not Map.has_key?(first, :height)
+  # Preserve an older NIF's working paint/change pair in preference to
+  # capturing an entrance it cannot hand off. Pre-pair NIFs can instead
+  # retain the older enter-to-regular handoff.
+  defp change_entrance?(%{attrs: a} = el, %{keyframes: [first | _]} = enter, ext, families) do
+    captured = Enum.filter([:width, :height], &Map.has_key?(first, &1))
+
+    fade? = Map.has_key?(a.animate_change, :alpha)
+
+    family =
+      case captured do
+        [:width] when fade? -> @opacity_handoff_family
+        [_ | _] when fade? -> @box_opacity_handoff_family
+        [:width] -> @width_handoff_family
+        [:height] -> @height_handoff_family
+        [:width, :height] -> @box_handoff_family
+        [] -> 0
+      end
+
+    eligible? =
+      Enum.all?(a.animate_change, fn
+        {:alpha, _} ->
+          captured != [] and Map.has_key?(first, :alpha) and is_number(a[:alpha])
+
+        {axis, _} ->
+          axis in captured and match?({:px, goal} when goal <= @max_change_width, a[axis])
+      end)
+
+    cond do
+      !eligible? || a[:animate_exit] || a[:layout_scale] ->
+        false
+
+      is_nil(a[:animate]) ->
+        viewport_cell?(el) and
+          ((not fade? and captured == [:width] and (ext &&& 8_589_934_592) != 0) or
+             ((families &&& family) != 0 and pixel_entrance?(enter, a, ext)))
+
+      true ->
+        successor?(a.animate, ext) and pixel_entrance?(enter, a, ext) and
+          ((families &&& family) != 0 or not paired_paint?(a, a.animate_change, ext, families))
+    end
   end
 
   defp enter_successor?(attrs, extensions) do
@@ -1348,18 +1527,42 @@ defmodule EmergeSkia.Compatibility do
   end
 
   defp scaled_regular?(
-         %{type: :el, nearby: [], children: children, attrs: attrs},
+         %{type: :el, attrs: attrs} = element,
          %{keyframes: [first | _] = rows} = spec,
          extensions,
-         {host, incoming}
+         site,
+         families
        ) do
     Map.has_key?(first, :layout_scale) and (extensions &&& 4096) != 0 and
-      host not in [:text_column, :paragraph] and
       not Map.has_key?(first, :scale) and is_nil(attrs[:scale]) and
       not Enum.any?(
         [:background, :border_color, :font_color],
         &match?({:color_gradient, _, _}, first[&1])
       ) and
+      ((families &&& @sampled_layout_family) != 0 or
+         legacy_scale_site?(element, first, rows, extensions, site, families)) and
+      Enum.all?(rows, &(&1.layout_scale >= 1 / 65536 and &1.layout_scale <= 65536)) and
+      extended_regular?(
+        :el,
+        attrs,
+        %{spec | keyframes: Enum.map(rows, &Map.delete(&1, :layout_scale))},
+        extensions
+      )
+  end
+
+  defp scaled_regular?(_, _, _, _, _), do: false
+
+  # Only older libraries magnify a previous local layout. Never inspect a
+  # descendant or an inherited metric to admit a current-renderer scale.
+  defp legacy_scale_site?(
+         %{nearby: [], children: children, attrs: attrs},
+         first,
+         rows,
+         extensions,
+         {host, incoming},
+         families
+       ) do
+    host not in [:text_column, :paragraph] and
       not match?({:image, _, _}, attrs[:background]) and
       not match?({:image, _}, attrs[:background]) and
       not Enum.any?(
@@ -1376,18 +1579,127 @@ defmodule EmergeSkia.Compatibility do
       (Enum.all?(children, fn c ->
          c.type == :none and c.nearby == [] and Map.drop(c.attrs, [:__attrs_hash]) == %{}
        end) or
-         ((extensions &&& @scale_card_bit) != 0 and {host, incoming} == {:wrapped_row, @wrap_line} and
-            scale_card?(attrs, children, first, rows))) and
-      Enum.all?(rows, &(&1.layout_scale >= 1 / 65536 and &1.layout_scale <= 65536)) and
-      extended_regular?(
-        :el,
-        attrs,
-        %{spec | keyframes: Enum.map(rows, &Map.delete(&1, :layout_scale))},
-        extensions
-      )
+         ((families &&& @fixed_box_family) == 0 and (extensions &&& @scale_card_bit) != 0 and
+            {host, incoming} == {:wrapped_row, @wrap_line} and
+            scale_card?(attrs, children, first, rows)))
   end
 
-  defp scaled_regular?(_, _, _, _), do: false
+  defp legacy_scale_site?(_, _, _, _, _, _), do: false
+
+  defp sampled_transform?(%{attrs: a}, %{keyframes: [first | _] = rows}, extensions) do
+    Map.keys(first) -- [:layout_scale, :layout_rotate] == [] and size_styles?(a, extensions) and
+      (not Map.has_key?(first, :layout_rotate) or
+         (match?({:px, _}, a[:width]) and match?({:px, _}, a[:height]) and is_nil(a[:rotate]))) and
+      (not Map.has_key?(first, :layout_scale) or
+         (is_nil(a[:scale]) and
+            Enum.all?(rows, &(&1.layout_scale >= 1 / 65536 and &1.layout_scale <= 65536))))
+  end
+
+  defp box_transform?(
+         %{type: k, attrs: a} = e,
+         %{keyframes: [first | _] = rows},
+         block_edge?,
+         inherited
+       )
+       when k in @block_boxes do
+    match?({:px, _}, a[:width]) and match?({:px, _}, a[:height]) and
+      Map.keys(first) -- [:layout_scale, :layout_rotate] == [] and no_overrides?(a) and
+      is_nil(a[:animate_enter]) and is_nil(a[:animate_change]) and
+      (not Map.has_key?(first, :layout_scale) or
+         (block_edge? and not file_background?(a) and is_nil(a[:rotate]) and
+            is_nil(a[:scale]) and
+            not exit_size?(a) and
+            Enum.all?(rows, &(&1.layout_scale >= 0.25 and &1.layout_scale <= 4)) and
+            local_inputs?(
+              e,
+              inherited,
+              0
+            )))
+  end
+
+  defp box_transform?(_, _, _, _), do: false
+
+  defp exit_size?(%{animate_exit: val}) do
+    %{keyframes: [first | _]} =
+      Emerge.Engine.AttrValidation.normalize_animation!(:animate_exit, val)
+
+    Map.has_key?(first, :width) or Map.has_key?(first, :height)
+  end
+
+  defp exit_size?(_), do: false
+
+  # Carry only possible device-space sources. Shadow a source on a new local
+  # declaration (including zero spacing). No per-node sidecar or ancestor walk.
+  defp metric_inputs(a, inherited)
+       when not is_map_key(a, :font_size) and not is_map_key(a, :font_letter_spacing) and
+              not is_map_key(a, :font_word_spacing) and not is_map_key(a, :animate) and
+              not is_map_key(a, :mouse_over) and not is_map_key(a, :mouse_down) and
+              not is_map_key(a, :focused),
+       do: inherited
+
+  defp metric_inputs(a, inherited) do
+    Enum.reduce(@metric_inputs, inherited, fn {key, bit}, inputs ->
+      supplies? = fn style ->
+        not is_nil(style[key]) and (key == :font_size or style[key] != 0)
+      end
+
+      cond do
+        supplies?.(a) or Enum.any?(@states, &supplies?.(a[&1] || %{})) ->
+          inputs ||| bit
+
+        key in @spacing and a[:animate] != nil and animated_metric?(a.animate, key) ->
+          inputs ||| bit
+
+        Map.has_key?(a, key) ->
+          inputs &&& bnot(bit)
+
+        true ->
+          inputs
+      end
+    end)
+  end
+
+  defp animated_metric?(%{keyframes: [first | _]}, key), do: not is_nil(first[key])
+
+  defp tiled?(%{background: {:image, _, fit}}), do: fit in [:repeat, :repeat_x, :repeat_y]
+  defp tiled?(_), do: false
+
+  defp local_inputs?(_, _, depth) when depth > 512, do: false
+
+  defp local_inputs?(%{type: kind, nearby: [], attrs: a, children: kids}, external, depth) do
+    external =
+      if external == 0,
+        do: 0,
+        else:
+          Enum.reduce(@metric_inputs, external, fn {key, bit}, m ->
+            if Map.has_key?(a, key), do: m &&& bnot(bit), else: m
+          end)
+
+    (depth == 0 or
+       Enum.all?([:animate, :animate_change, :animate_enter, :animate_exit], &is_nil(a[&1]))) and
+      kind not in [:paragraph, :multiline, :text_input] and (external == 0 or kind != :text) and
+      (kind != :image or (match?({:px, _}, a[:width]) and match?({:px, _}, a[:height]))) and
+      Enum.all?(@states, fn k ->
+        style = Map.get(a, k, %{})
+
+        not tiled?(style) and
+          Enum.all?([:font_size, :font, :font_weight, :font_style], &is_nil(style[&1]))
+      end) and not tiled?(a) and
+      not Enum.any?(
+        [
+          :scrollbar_x,
+          :scrollbar_y,
+          :scroll_x,
+          :scroll_y,
+          :scroll_position_x,
+          :scroll_position_y
+        ],
+        &a[&1]
+      ) and
+      Enum.all?(kids, &local_inputs?(&1, external, depth + 1))
+  end
+
+  defp local_inputs?(_, _, _), do: false
 
   defp scale_card?(attrs, [%{type: :column, children: labels} = col], first, rows) do
     match?({:px, _}, attrs[:width]) and match?({:px, _}, attrs[:height]) and

@@ -145,6 +145,12 @@ defmodule Emerge.UI.Animation do
   keyframe also establishes the initial layout state before any animation time
   has elapsed.
 
+  For example, a fixed-size Column in a Row can animate from `scale(1)` to
+  `scale(2)`: its follower moves as the Column grows, and clicks on its children
+  still report child-local coordinates. Descendants use ordinary layout at the sampled scale: paragraphs rewrap
+  at their new width, and editor picks follow their installed glyph positions. A paint-only transform, by contrast,
+  leaves the follower in place.
+
   Dimension transitions interpolate native resolved allocation, not fill weights.
   Related finite geometry owners keep their own clocks; an early finisher holds
   its allocation until their group can release together. Loops are not finite
@@ -193,11 +199,56 @@ defmodule Emerge.UI.Animation do
   Interruption starts from the current native presentation. A later plain attribute
   removes only its change policy.
 
+  On an El, eligible regular paint keyframes can run alongside changes to other
+  fields: pixel width and height, paint translation, rotation, scale, or opacity.
+  Retargeting one field starts from its last installed value without restarting
+  the others. Neither policy can own the same field. For example:
+
+      el([
+        Animation.change([width(px(target))], 400, :ease_out),
+        Animation.change([height(px(target_height))], 600, :linear),
+        Animation.animate([[Transform.move_x(0)], [Transform.move_x(16)]], 800, :linear, :loop)
+      ], text("Moving"))
+
+  On such a card, `Interactive.mouse_over/1`, `Interactive.focused/1` and
+  `Interactive.mouse_down/1`
+  may select solid background or font colors alongside scalar paint keyframes
+  that do not animate those same colors. Selection follows installed hit geometry;
+  entering or leaving the card does not restart its slide or resize.
+
   Content width and height also transition when text, children or intrinsic font/image
   measurements change, even if the declared length stays `content()`. Animation's own
   layout samples do not restart the transition.
 
       Animation.change([width(fill()), height(px(60))], 300, :ease_out)
+
+  For a fill-width Column of paragraphs, declare the height policy on the Column
+  at mount. Its target includes the wrapped paragraphs, padding and spacing;
+  the next sibling follows the installed height. This form needs an ordinary
+  independently sized parent Column, and each paragraph must be fill-width
+  with one text child. The Column can also contain naturally tall images with
+  a fill or literal pixel width. Replacing an image retargets the Column when
+  the bound dimensions change its fitted height, not when the file is requested.
+  For example:
+
+      column([width(fill())], [
+        column([width(fill()), spacing(4), Animation.change([height(content())], 300, :linear)], [
+          paragraph([width(fill())], [text(title)]),
+          paragraph([width(fill())], [text(details)])
+        ]),
+        text("Following row")
+      ])
+
+  In an ordinary parent Row, a fixed-height Row can animate the combined width
+  of its single-line text children. Declare the policy at mount; edits to the
+  text, padding or gaps then move the following sibling horizontally.
+
+      row([width(fill())], [
+        row([height(px(30)), spacing(4), Animation.change([width(content())], 300, :linear)], [
+          text(title), text(details)
+        ]),
+        text("Following item")
+      ])
 
       # Updating the text animates the retained element's resolved width.
       el([Animation.change([width(content())], 1000, :linear)], text(label))
@@ -221,7 +272,18 @@ defmodule Emerge.UI.Animation do
   Unlike `animate/4`, this does not start if it is added later to an existing retained node,
   and it does not hold its last keyframe.
   If both `animate_enter/4` and `animate/4` are present, `animate/4` starts after the
-  enter animation completes.
+  entrance release frame is installed. On an El, a literal pixel width or height
+  entrance can hand off to a change on that axis alongside regular translation,
+  opacity, or solid background/font color. If the entrance animates both axes,
+  either or both can have change policies. Each changed target starts from its
+  axis’s final entrance size and follows its own duration and curve. An unchanged
+  target releases directly to its authored size.
+
+  If a pixel-size entrance also animates opacity, each captured field (width,
+  height, opacity) can have its own change policy. For example, the box can
+  finish resizing in 200 ms while opacity eases in over 600 ms. The clocks
+  start when the release is installed; an unshown release starts none of them.
+  Regular paint may run alongside these changes only on different fields.
   """
   @spec animate_enter(keyframes(), number(), curve()) :: animate_enter_attr()
   @spec animate_enter(keyframes(), number(), curve(), repeat()) :: animate_enter_attr()

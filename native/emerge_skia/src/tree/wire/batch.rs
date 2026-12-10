@@ -8,6 +8,37 @@ use domains::Domains;
 use removals::Cuts;
 use std::hash::{BuildHasher, RandomState};
 
+// A change of regular table or withdrawal of individual fields does not
+// replace the runs of the retained fields. This is only a literal-axis proof:
+// never transfer a group's scalar receipts across an allocation policy.
+fn continues_paired_group(before: &Attrs, next: &Attrs, capture: u8) -> bool {
+    // A captured group can gain or drop members. It cannot replace one
+    // unrelated axis with another or introduce an uncaptured field.
+    let handoff_transfer = matches!((before.deferred_fields(), next.deferred_fields()),
+        (Some(a), Some(b)) if (a | b) & !capture == 0 && (a & b == a || a & b == b));
+    if !handoff_transfer
+        && ![before, next]
+            .iter()
+            .any(|a| matches!(a.motion_effect, MotionEffect::ChangeGroup(_, Some(_))))
+    {
+        return false;
+    }
+    let axes = |a: &Attrs| match a.allocation_effect() {
+        MotionEffect::ChangeGroup(mask, _) => Some(mask & 3),
+        MotionEffect::ChangeWidth => Some(1),
+        MotionEffect::ChangeHeight => Some(2),
+        _ => None,
+    };
+    let (Some(old), Some(new)) = (axes(before), axes(next)) else {
+        return false;
+    };
+    (0..2).all(|axis| {
+        new & !old & (1 << axis) == 0
+            || before.declared_axes[axis] == DeclaredAxis::Pixel
+                && before.sizing.axis(axis) == next.sizing.axis(axis)
+    })
+}
+
 pub(super) struct Definition {
     pub shape: Shape,
     pub attrs: Attrs,
@@ -15,7 +46,6 @@ pub(super) struct Definition {
     pub range: Range<usize>,
     pub owners: usize,
     referenced: bool,
-    bare: bool,
     pub local: Option<declaration::LocalKey>,
 }
 
@@ -271,7 +301,6 @@ impl Batch {
             range,
             owners: 0,
             referenced: false,
-            bare: false,
             local: None,
         });
         i
@@ -288,7 +317,6 @@ impl Batch {
         }
         self.entries[i].attrs = Some(index);
         d.referenced = true;
-        d.bare = len == 2;
         Ok(())
     }
     fn definition(
@@ -359,6 +387,7 @@ impl Batch {
                 let height_share =
                     |v| matches!(v, MotionEffect::ChangeHeight | MotionEffect::ShareHeight);
                 if before.changes_size()
+                    && !continues_paired_group(before, next, e.slots[k].stats.enter_fields())
                     && before.motion_effect != next.motion_effect
                     && !(width_share(before.allocation_effect())
                         && width_share(next.allocation_effect()))
@@ -367,20 +396,23 @@ impl Batch {
                 {
                     return Err("switching size-change axes or target kinds is unsupported".into());
                 }
-                let height = height_share(next.allocation_effect());
+                let axes = if let MotionEffect::ChangeGroup(m, _) = next.motion_effect {
+                    m & 3
+                } else {
+                    1 << usize::from(height_share(next.allocation_effect()))
+                };
                 if !before.changes_size()
                     && !((e.slots[k].stats.unchanged_enter_width()
                         || e.slots[k].stats.fill_enter())
                         && next.allows_deferred_width())
                     && (before.animation.sampled()
-                        && !(matches!(next.motion_effect, MotionEffect::OpacitySize(_))
-                            && matches!(before.motion_effect, MotionEffect::PaintOnly(_)))
-                        || if height {
-                            before.sizing.height != next.sizing.height
-                        } else {
-                            before.sizing.width != next.sizing.width
-                        }
-                        || before.declared_axes[usize::from(height)] != DeclaredAxis::Pixel)
+                        && !(next.motion_effect.paired_paint()
+                            && regular::Spec::had_paint_clock(before, e.raw(k)))
+                        || (0..2).any(|axis| {
+                            axes & (1 << axis) != 0
+                                && (before.sizing.axis(axis) != next.sizing.axis(axis)
+                                    || before.declared_axes[axis] != DeclaredAxis::Pixel)
+                        }))
                 {
                     return Err(
                         "attach pixel-width change at the unchanged plain width before retargeting"
@@ -420,11 +452,11 @@ impl Batch {
                             return (true, Subtree::FILL_ENTER);
                         }
                         let enter = a.motion_effect == MotionEffect::Enter
-                            || a.width_change_enter()
+                            || a.change_enter()
                             || (a.animation.follows() && a.shape_at[1] != 0);
-                        let axes = if enter { a.shape_at[3] as u8 } else { 0 };
-                        let plain = a.motion_effect == MotionEffect::Enter && axes == 1;
-                        (enter, axes | (u8::from(plain) * Subtree::UNCHANGED_WIDTH))
+                        let fields = if enter { a.shape_at[3] as u8 } else { 0 };
+                        let plain = a.motion_effect == MotionEffect::Enter && fields & 3 == 1;
+                        (enter, fields | (u8::from(plain) * Subtree::UNCHANGED_WIDTH))
                     },
                     |k| {
                         let m = e.slots[k].stats;
@@ -437,7 +469,7 @@ impl Batch {
                         (
                             m.mounted_enter,
                             if changed {
-                                m.enter_axes()
+                                m.enter_geometry & !Subtree::UNCHANGED_WIDTH
                             } else {
                                 m.enter_geometry
                             },

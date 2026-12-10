@@ -81,14 +81,18 @@ thread_local! { static QUERIES: std::cell::Cell<(usize, usize)> = const { std::c
 pub(in crate::tree) fn take_queries() -> (usize, usize) {
     QUERIES.take()
 }
-fn query(f: &skia_safe::Font, ids: &[u16], mut put: impl FnMut(u16, Metric)) {
+#[cfg(test)]
+pub(super) fn record_query(n: usize) {
+    let (calls, glyphs) = QUERIES.get();
+    QUERIES.set((calls + 1, glyphs + n));
+}
+pub(super) fn query(f: &skia_safe::Font, ids: &[u16], mut put: impl FnMut(u16, Metric)) {
     let mut widths = [0.; SLOTS];
     let mut ink = [Rect::default(); SLOTS];
     let n = ids.len();
     #[cfg(test)]
     {
-        let (calls, glyphs) = QUERIES.get();
-        QUERIES.set((calls + 1, glyphs + n));
+        record_query(n);
     }
     f.get_widths_bounds(ids, Some(&mut widths[..n]), Some(&mut ink[..n]), None);
     for (i, &id) in ids.iter().enumerate() {

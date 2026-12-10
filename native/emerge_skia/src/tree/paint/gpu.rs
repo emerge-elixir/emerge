@@ -89,13 +89,15 @@ impl GeometryPainter {
             &scene.drawing,
             recording::Replay::root(scene.hits.tables()),
             &mut |canvas, run, paint| {
-                let custom = scene
+                let strike = scene
                     .fonts
                     .as_ref()
-                    .and_then(|f| f.get(text::StrikeKey::new(run.face, run.size)).outlines());
+                    .map(|f| f.get(text::StrikeKey::new(run.face, run.size)));
+                let custom = strike.and_then(|s| s.outlines());
+                let sampled = strike.and_then(|s| s.sampled_custom_font());
                 for (&id, p) in run.ids.iter().zip(run.positions) {
                     let key = (run.face, run.size.to_bits(), id);
-                    if custom.is_none() && !self.meshes.contains_key(&key) {
+                    if custom.is_none() && sampled.is_none() && !self.meshes.contains_key(&key) {
                         let m = mesh(run.face, run.size, id)?;
                         if self.meshes.len() >= 256 {
                             self.meshes.clear();
@@ -103,7 +105,10 @@ impl GeometryPainter {
                         self.meshes.insert(key, m);
                     }
                     let prepared;
-                    let outline = if let Some(paths) = &custom {
+                    let outline = if let Some(font) = &sampled {
+                        prepared = font.get_path(id).map(Outline::Synthetic);
+                        &prepared
+                    } else if let Some(paths) = &custom {
                         prepared = paths
                             .get(id as usize)
                             .ok_or("custom glyph was not prepared")?

@@ -983,6 +983,7 @@ defmodule EmergeSkia.Native do
           required(:backend) => atom() | String.t(),
           required(:rendering_api) => rendering_api_info(),
           required(:capabilities) => %{
+            optional(:animation_families) => {pos_integer(), non_neg_integer()},
             required(:gpu) => boolean(),
             required(:renderer_cache) => boolean(),
             required(:screenshot) => boolean(),
