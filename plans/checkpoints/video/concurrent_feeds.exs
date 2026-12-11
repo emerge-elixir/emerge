@@ -11,6 +11,8 @@ defmodule ConcurrentGallery do
     :headless_binary_validation
   ]
   def run do
+    api = if System.get_env("EMERGE_TEST_GL") == "1", do: :opengl, else: :vulkan
+
     Application.put_env(:emerge_demo, EmergeDemo.Application,
       prime_source_rendering_api: :vulkan,
       prime_drm_node: System.fetch_env!("EMERGE_DRM_TEST_RENDER_NODE")
@@ -22,7 +24,7 @@ defmodule ConcurrentGallery do
     {:ok, r} =
       EmergeSkia.start(%Emerge.Config{
         output: %Emerge.Config.Window{backend: :wayland, size: {640, 420}},
-        renderer: [api: :vulkan],
+        renderer: [api: api],
         diagnostics: [logs: [:stats]],
         assets: [otp_app: :emerge_demo]
       })

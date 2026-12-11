@@ -20,7 +20,9 @@ submitted frame supplies only the source aspect ratio used by `image_fit`.
 
 An emitted *live draw in the installed scene* opens a target, not a declaration, a ready buffer or a count of unobscured pixels. Installing its last removal drops the current sample. A media redraw snapshots the installed drawing and current inputs without editing or remeasuring the tree. Capture uses the installed pixels; render-only departures do not subscribe.
 
-Wayland Vulkan holds a qualified external VkImage and samples the visible crop in the ordinary UI draw. `direct_gpu_video_formats` lists only contracts that passed a pixel probe on the drawing device: explicit-modifier decoder NV12 (GPU chroma reconstruction and BT.709 transfer), and linear ABGR8888. Neither requires host-visible memory. Producer synchronization precedes use, and proven GPU completion precedes lease return. A last or departing sample that is still needed after the bounded hold detaches into a separately funded GPU texture to return the producer credit. This retention copy is counted, not labeled zero-copy. Startup qualification and explicitly requested captures read output pixels; ordinary video ingestion does not. Wayland/DRM OpenGL and DRM Vulkan retain their distinct, staged snapshot capabilities. See [retained video status](../../plans/video-element.md).
+Wayland Vulkan holds a qualified external VkImage and samples the visible crop in the ordinary UI draw. `direct_gpu_video_formats` lists only contracts that passed a pixel probe on the drawing device: explicit-modifier decoder NV12 (GPU chroma reconstruction and BT.709 transfer), and linear ABGR8888. Neither requires host-visible memory. Producer synchronization precedes use, and proven GPU completion precedes lease return. A last or departing sample that is still needed after the bounded hold detaches into a separately funded GPU texture to return the producer credit. This retention copy is counted, not labeled zero-copy. Startup qualification and explicitly requested captures read output pixels; ordinary video ingestion does not.
+
+Wayland and DRM OpenGL bind EGLImage textures directly on the Ganesh draw context. Packed frames use one texture; NV12 uses R8 and GR88 views with a single shader for sampling, chroma reconstruction and transfer. DRM Vulkan keeps its separate staged path. See [OpenGL qualification](../../plans/direct-gl-video.md) and [retained video status](../../plans/video-element.md).
 
 DMA-BUF admission is per installed target, not per draw occurrence. Before joining the device worker, a submitting dirty I/O scheduler validates the descriptor, reserves media credit and waits for acquisition. Ready targets take turns. Only the newest ready frame waits for each name; replacing a pending frame preserves the turn and releases the skipped holder without touching its pixels. Removing the last occurrence cancels its pending job. Already-started reads finish before release, and installation tickets keep late results out of a remount. No GPU context or thread is allocated per element. This bounds queue depth per feed, not end-to-end latency if aggregate import work exceeds device capacity.
 
@@ -83,9 +85,9 @@ Every normal return consumes the supplied frame:
 - caller-owned rejection: Emerge releases before returning;
 - transferred rejection: native code remains responsible for release.
 
-The current render scene is authoritative. A target becomes active only when a
-`video(..., target)` element is present. Repeated elements may read the same
-latest frame but do not create new lease holders.
+The installed scene is authoritative. Repeated live draws share the same
+latest frame without creating new lease holders. Private departures retain
+their installed picture without keeping the target active.
 
 ## Renderer flow
 
@@ -93,13 +95,13 @@ latest frame but do not create new lease holders.
 Emerge.submit_video_frame(viewport, target, frame)
   -> lookup EmergeSkia renderer by viewport PID
   -> EmergeSkia.submit_video_frame(renderer, target, frame)
-  -> EmergeSkia.video_frame_submit NIF
-  -> VideoRegistry
+  -> binary_video_frame_submit or borrowed_video_frame_submit NIF
+  -> renderer-local registry and installed-target ticket
        hidden: retire/drop
-       visible: replace latest pending
-  -> renderer thread synchronizes changed targets
-  -> DrawPrimitive::Video composes the current image
-  -> replaced/imported storage retires after safe completion
+       active: prepare binary bitmap or enqueue latest ready DMA-BUF
+  -> publish only if the target and ticket are still current
+  -> ordinary scene draw or media-only redraw samples the picture
+  -> replaced storage retires after safe completion
 ```
 
 Binary submission validates the visible rectangle, stride, byte bounds, pixel
@@ -107,21 +109,15 @@ format, packed polarity, implicit synchronization, and lease-free ownership.
 The NIF converts the visible rectangle to owned RGBA once. Renderer-local Skia
 images are updated only when the registry generation changes.
 
-DMA-BUF submission derives an immutable native stream contract from
-`frame.format`. A target's stream is created lazily and replaced when that
-contract changes. Prepared descriptors remain caller-owned until registry
-admission succeeds; claimed frames carry exact release authority.
-
-OpenGL imports use EGLImage/native-fence support where available. Explicit
-non-linear modifiers remain part of the immutable stream contract and are
-forwarded exactly through the per-plane EGL modifier attributes; the import
-fails if `EGL_EXT_image_dma_buf_import_modifiers` or driver support is absent.
-Per-buffer contracts likewise preserve each object's declared modifier. Vulkan
-import supports exact validated packed and NV12 paths. Non-linear NV12 images
-and linear NV12 buffers are copied plane-for-plane into bounded renderer-owned
-Y/UV images before Skia composition, avoiding direct multi-planar wrapping.
-Vulkan rendering and video import are supported; platform-specific qualification
-continues without changing that API status.
+For DMA-BUF input the submitting thread checks the descriptor against
+`frame.format`, including the declared modifier and acquisition policy.
+A supplied Linux sync-file must signal success before the job is queued.
+The active reader validates the exact layout; format names alone do not
+guarantee compatibility. OpenGL forwards the modifier on each EGL view
+and requires `EGL_EXT_image_dma_buf_import_modifiers`. Wayland Vulkan
+wraps the external image and uses a YCbCr sampler for NV12. Neither direct
+path copies the planes before composition. DRM Vulkan instead stages a
+qualified linear crop and returns the lease after the source read completes.
 
 ## Headless output
 

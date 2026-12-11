@@ -4,11 +4,13 @@ defmodule DirectDeparture do
   alias Emerge.Config
 
   def run do
+    api = if System.get_env("EMERGE_TEST_GL") == "1", do: :opengl, else: :vulkan
+
     start = fn out ->
       EmergeSkia.start(%Config{
         output: out,
         assets: [otp_app: :emerge],
-        renderer: [api: :vulkan],
+        renderer: [api: if(is_struct(out, Config.Window), do: api, else: :vulkan)],
         diagnostics: [stats: true]
       })
     end

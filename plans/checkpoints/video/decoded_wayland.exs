@@ -1,31 +1,36 @@
 # Run from emerge_demo with a matched NIF, a private GPU-capable Wayland
 # compositor, and EMERGE_DRM_TEST_RENDER_NODE pointing to its VAAPI GPU:
+# EMERGE_TEST_GL=1 selects OpenGL; EMERGE_VIDEO_REFERENCE=1 checks against FFmpeg VAAPI.
 # MIX_ENV=test mix run ../emerge/plans/checkpoints/video/decoded_wayland.exs
 # This does not open a KMS device or change the demo's production pipeline.
+Code.require_file("decoder_reference.exs", __DIR__)
+
 defmodule DecodedWayland do
   use Emerge.UI
   import Membrane.ChildrenSpec
 
   def submit(frame, :test, renderer, pid) do
     result = EmergeSkia.submit_video_frame(renderer, :test, frame)
+
     if match?({:error, {:caller_owned, _}}, result), do: VideoInterop.release(frame)
     send(pid, {:submit, result, hd(frame.storage.objects).modifier})
     result
   end
 
   def run do
+    api = if System.get_env("EMERGE_TEST_GL") == "1", do: :opengl, else: :vulkan
     node = System.fetch_env!("EMERGE_DRM_TEST_RENDER_NODE")
 
     {:ok, renderer} =
       EmergeSkia.start(%Emerge.Config{
         output: %Emerge.Config.Window{backend: :wayland, size: {480, 270}},
-        renderer: [api: :vulkan],
+        renderer: [api: api],
         assets: [otp_app: :emerge_demo]
       })
 
     try do
       {:ok,
-       %{rendering_api: %{selected: :vulkan}, capabilities: %{direct_gpu_video_formats: formats}}} =
+       %{rendering_api: %{selected: ^api}, capabilities: %{direct_gpu_video_formats: formats}}} =
         EmergeSkia.renderer_info(renderer)
 
       true = "NV12" in formats
@@ -85,6 +90,9 @@ defmodule DecodedWayland do
             end
 
           true = samples |> Enum.uniq() |> length() > 2
+
+          if reference = DecoderReference.load(path, node),
+            do: DecoderReference.check(renderer, reference)
 
           IO.puts(
             "#{inspect(type)}: 177 submissions, changing captures, modifiers #{inspect(Enum.uniq_by(samples, &elem(&1, 0)) |> Enum.map(&elem(&1, 0)))}"

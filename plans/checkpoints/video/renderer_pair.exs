@@ -1,17 +1,19 @@
-# Run with a private Wayland display, a matched Vulkan NIF, and
+# Use EMERGE_TEST_GL=1 for the GL consumer. The producer always needs Vulkan.
+# Run with a private Wayland display, a matched NIF, and
 # EMERGE_DRM_TEST_RENDER_NODE pointing to its GPU. No KMS device is opened.
 defmodule RendererPair do
   use Emerge.UI
   alias Emerge.Config
 
   def run do
+    api = if System.get_env("EMERGE_TEST_GL") == "1", do: :opengl, else: :vulkan
     node = System.fetch_env!("EMERGE_DRM_TEST_RENDER_NODE")
 
     start = fn out ->
       EmergeSkia.start(%Config{
         output: out,
         assets: [otp_app: :emerge],
-        renderer: [api: :vulkan],
+        renderer: [api: if(is_struct(out, Config.Window), do: api, else: :vulkan)],
         diagnostics: [stats: true]
       })
     end
@@ -74,7 +76,11 @@ defmodule RendererPair do
       await(win, <<255, 0, 0, 255>>, 16, 16)
       {:error, :cleanup_pending} = EmergeSkia.stop(src, timeout: 30)
       # No fallback or early release on a caller-owned unsupported contract.
-      bad = %{second | format: %{second.format | alpha_mode: :straight}}
+      bad =
+        if api == :opengl,
+          do: %{second | visible_rect: %VideoInterop.Rect{x: 64, y: 0, width: 1, height: 1}},
+          else: %{second | format: %{second.format | alpha_mode: :straight}}
+
       {:error, {:caller_owned, _}} = EmergeSkia.submit_video_frame(win, :source, bad)
       await(win, <<255, 0, 0, 255>>, 16, 16)
       :ok = EmergeSkia.submit_video_frame(win, :source, second)
@@ -108,7 +114,7 @@ defmodule RendererPair do
         end)
 
       IO.puts(
-        "retained Vulkan export -> Wayland Vulkan import: two exact captures, holder backpressure and stats passed"
+        "retained Vulkan export -> Wayland #{api} import: two exact captures, holder backpressure and stats passed"
       )
     after
       :ok = EmergeSkia.stop(src)
