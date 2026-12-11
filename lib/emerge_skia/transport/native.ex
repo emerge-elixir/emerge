@@ -170,7 +170,8 @@ defmodule EmergeSkia.Transport.Native do
         raster_present: Enum.map(info.capabilities.raster_present, &string_to_renderer_atom/1),
         binary_video: Map.get(info.capabilities, :binary_video, false),
         prime_video: info.capabilities.prime_video,
-        prime_video_formats: info.capabilities.prime_video_formats
+        prime_video_formats: info.capabilities.prime_video_formats,
+        direct_gpu_video_formats: Map.get(info.capabilities, :direct_gpu_video_formats, [])
       },
       vulkan_device: normalize_vulkan_device(info.vulkan_device)
     }

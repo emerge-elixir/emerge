@@ -1,4 +1,5 @@
-//! Duplicate descriptor FDs while the submitting term roots the lease.
+//! Duplicate descriptor FDs while the submitting term roots the lease. A
+//! direct GPU import also roots its abandonment guard through GPU retirement.
 use rustler::Env;
 use video_interop::{Frame, FrameDescriptor, Lease, OwnedFrame};
 rustler::atoms! {video_interop_release}
@@ -25,4 +26,29 @@ pub(super) fn release(env: Env, lease: Lease) -> Result<(), String> {
         (video_interop_release(), lease.token, lease.holder),
     )
     .map_err(|_| "video lease owner is gone".into())
+}
+
+#[cfg(all(target_os = "linux", feature = "wayland", feature = "vulkan"))]
+pub(super) struct Holder {
+    env: rustler::OwnedEnv,
+    owner: rustler::LocalPid,
+    msg: rustler::env::SavedTerm,
+}
+#[cfg(all(target_os = "linux", feature = "wayland", feature = "vulkan"))]
+impl Holder {
+    pub fn new(lease: &Lease) -> Self {
+        let env = rustler::OwnedEnv::new();
+        let _ = env.save(lease.abandonment_guard);
+        let msg = env.save((video_interop_release(), lease.token, lease.holder));
+        Self {
+            env,
+            owner: lease.owner,
+            msg,
+        }
+    }
+    pub fn release(mut self) -> bool {
+        self.env
+            .send_and_clear(&self.owner, |e| self.msg.load(e))
+            .is_ok()
+    }
 }

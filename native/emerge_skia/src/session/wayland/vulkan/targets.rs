@@ -75,12 +75,13 @@ impl Drawing {
     }
 }
 pub(super) struct DrawContext {
+    reader: Option<crate::session::video::prime::direct::Reader>,
     ctx: GaneshContext,
     device: Arc<VulkanDevice>,
     family: u32,
 }
 impl DrawContext {
-    pub fn new(device: Arc<VulkanDevice>) -> Result<Self, String> {
+    pub fn new(device: Arc<VulkanDevice>, owner: &Owner) -> Result<Self, String> {
         let (queue, family) = device.drawing_queue().ok_or("no Vulkan drawing queue")?;
         let mut ctx = GaneshContext::on_queue(&device, queue, family)?;
         if ctx
@@ -90,14 +91,37 @@ impl DrawContext {
         {
             return Err("BGRA8 4x hardware multisampling is unavailable".into());
         }
+        let reader = crate::session::video::prime::direct::Reader::new(
+            device.clone(),
+            ctx.direct_context_mut()?,
+            owner,
+        );
+        if device.is_device_lost() {
+            return Err("Vulkan qualification did not complete".into());
+        }
         Ok(Self {
             ctx,
+            reader,
             device,
             family,
         })
     }
 }
 impl Renderer for DrawContext {
+    fn media(&mut self, owner: &Owner) -> Result<Option<std::time::Instant>, String> {
+        if let Some(r) = &mut self.reader {
+            r.service(self.ctx.direct_context_mut()?, owner)
+        } else {
+            Ok(None)
+        }
+    }
+    fn stop_media(&mut self, owner: &Owner) {
+        if let Some(r) = &mut self.reader
+            && let Ok(ctx) = self.ctx.direct_context_mut()
+        {
+            r.stop(ctx, owner)
+        }
+    }
     type Storage = Arc<Backing>;
     fn allocate(&mut self, (w, h): (u32, u32)) -> Result<(Surface, Self::Storage), String> {
         let d = &self.device;

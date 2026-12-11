@@ -1000,6 +1000,7 @@ struct Capabilities {
     raster_present: Vec<String>,
     prime_video: bool,
     prime_video_formats: Vec<String>,
+    direct_gpu_video_formats: Vec<String>,
 }
 #[derive(rustler::NifMap)]
 struct RendererInfo {
@@ -1038,6 +1039,7 @@ fn renderer_info(r: ResourceArc<Session>) -> Result<RendererInfo, String> {
             },
             prime_video: !prime_video_formats.is_empty(),
             prime_video_formats,
+            direct_gpu_video_formats: r.owner.videos.direct_formats(),
         },
         vulkan_device: selected.device(),
     })

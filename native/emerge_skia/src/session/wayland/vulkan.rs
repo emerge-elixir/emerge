@@ -297,10 +297,6 @@ impl VkPresenter {
                 }
             }),
         };
-        let draw = device.clone();
-        let producer = Producer::start(owner.clone(), ping.clone(), move || {
-            targets::DrawContext::new(draw)
-        })?;
         let mut graph = Box::new(Graph {
             transfer: transfer::Transfer::new(&device)?,
             chain: None,
@@ -308,6 +304,11 @@ impl VkPresenter {
             wsi,
         });
         graph.chain = Some(graph.allocate(size, 1)?);
+        let draw = graph.device.clone();
+        let draw_owner = owner.clone();
+        let producer = Producer::start(owner.clone(), ping.clone(), move || {
+            targets::DrawContext::new(draw, &draw_owner)
+        })?;
         Ok((
             Self {
                 graph: Some(graph),

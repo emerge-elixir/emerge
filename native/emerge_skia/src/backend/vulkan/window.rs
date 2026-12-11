@@ -25,3 +25,6 @@ pub(crate) mod external_image;
 
 #[path = "selection_node.rs"]
 pub(crate) mod selection_node;
+#[cfg(feature = "wayland")]
+#[path = "ycbcr.rs"]
+pub(crate) mod ycbcr;

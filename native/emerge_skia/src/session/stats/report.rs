@@ -74,7 +74,14 @@ pub(super) fn format(owner: &Owner, r: &Reading) -> String {
     writeln!(out, "\n  scene pipeline\n    constructed={} queue_overwrites={}\n    last sealed: commands={commands} glyphs={glyphs} hits={hits}", p.scenes_constructed, p.render_queue_overwrites).unwrap();
     let v = r.counts.media;
     let formats = owner.videos.formats();
+    let direct = v.direct_gpu_imports;
+    let copies = v.gpu_retention_copies;
     writeln!(out,"\n  video pipeline\n    submitted: binary={} DMA-BUF={}\n    published={} inactive_dropped={} stale={} rejected={} (reader_busy={}) leases_released={}\n    media-only handoffs={}",v.binary_submitted,v.dmabuf_submitted,v.published,v.inactive,v.stale,v.rejected,r.counts.reader_busy,v.leases_released,v.media_only_handoffs).unwrap();
+    writeln!(
+        out,
+        "    direct GPU imports={direct} GPU retention copies={copies}\n    recorded video draws: external={} retained GPU={}",v.direct_gpu_draws,v.retained_gpu_draws
+    )
+    .unwrap();
     writeln!(
         out,
         "    DMA-BUF input formats: {}",
@@ -94,6 +101,11 @@ pub(super) fn format(owner: &Owner, r: &Reading) -> String {
         .unwrap();
     }
     line(&mut out, "binary copy", v.binary_copy);
+    line(
+        &mut out,
+        "DMA-BUF direct import (host, includes wait)",
+        v.direct_gpu_import,
+    );
     line(
         &mut out,
         "DMA-BUF snapshot (host, includes wait)",

@@ -63,3 +63,38 @@ fn full_reader_is_a_subset_of_refusals_not_a_native_lease_release() {
     );
     assert_eq!(stats.reading(StatsCommandNif::Peek).counts.reader_busy, 0);
 }
+
+#[cfg(all(target_os = "linux", feature = "wayland", feature = "vulkan"))]
+#[test]
+fn direct_import_and_eventual_lease_retirement_can_land_in_different_windows() {
+    let s = Collector::new(true, false, None);
+    s.video(
+        true,
+        Ok(&video::Outcome::Direct),
+        Some(Duration::from_micros(80)),
+    );
+    let v = s.reading(StatsCommandNif::Take).counts.media;
+    assert_eq!(
+        (
+            v.direct_gpu_imports,
+            v.direct_gpu_import.count,
+            v.published,
+            v.dmabuf_snapshot.count,
+            v.leases_released
+        ),
+        (1, 1, 1, 0, 0)
+    );
+    s.gpu_retired(true, true);
+    s.gpu_video_draws(3, 2);
+    let v = s.reading(StatsCommandNif::Peek).counts.media;
+    assert_eq!(
+        (
+            v.dmabuf_submitted,
+            v.leases_released,
+            v.gpu_retention_copies,
+            v.direct_gpu_draws,
+            v.retained_gpu_draws
+        ),
+        (0, 1, 1, 3, 2)
+    );
+}

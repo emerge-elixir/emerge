@@ -71,7 +71,7 @@ vulkan = ["dep:lyon_tessellation", "video-interop-support", "dep:ash", "skia-saf
 # Cargo cannot express dependency activation conditional on two features. The
 # canonical resolver adds these dependency-only glue features for those pairs.
 drm-vulkan-deps = ["dep:gbm"]
-wayland-vulkan-deps = ["dep:ash-window"]
+wayland-vulkan-deps = ["dep:ash-window", "dep:libloading"]
 # Compatibility aliases for native tooling, not artifact identities.
 drm-core = ["drm"]
 drm-raster = ["drm"]

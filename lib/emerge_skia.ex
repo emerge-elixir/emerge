@@ -433,7 +433,15 @@ defmodule EmergeSkia do
   Wayland/DRM OpenGL and DRM Vulkan take an owned snapshot before releasing the
   lease. They accept one explicitly linear object with a matching stream format
   and implicit sync or a sync-file. NV12 requires even coded dimensions and
-  explicit centered BT.709 colorimetry.
+  explicit centered BT.709 colorimetry. On Wayland Vulkan, check
+  `direct_gpu_video_formats`: a qualified NV12 decoder allocation or linear
+  ABGR8888 allocation is sampled directly in the UI draw, without a host
+  snapshot. NV12 chroma reconstruction and color conversion run on the GPU.
+  Emerge holds the producer’s lease until GPU use completes. To return a scarce
+  producer buffer while keeping a last picture for redraw or exit, the renderer
+  can retain the picture in a GPU-owned texture. Stats count these retention
+  copies separately from direct imports. An unqualified Wayland Vulkan layout
+  is refused, not silently mapped on the CPU.
   Each installed target has one pending DMA-BUF slot. A newer ready submission
   supersedes the older pending frame without an import; that holder is released
   normally. Other targets keep their turn. Duplicate elements showing the same
@@ -872,7 +880,7 @@ defmodule EmergeSkia do
   not GPU execution. Their `renderer_stats` logs also describe edit preparation,
   retained scene sizes and asset memory alongside retained video submissions, drops, copies and media-only handoffs.
   A timing field with `count: 0` has no samples; its duration fields are not
-  measurements. The stats schema version is `26`. The macOS host returns `{:error, :not_supported}` for this API;
+  measurements. The stats schema version is `27`. The macOS host returns `{:error, :not_supported}` for this API;
   use `diagnostics: [logs: [:stats]]` for its periodic summaries instead.
   """
   @spec stats(renderer(), Native.stats_command()) ::

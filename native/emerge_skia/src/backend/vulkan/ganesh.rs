@@ -54,6 +54,9 @@ impl GaneshContext {
         let api_version = effective_api(instance.api_version(), device.physical_device_api());
         // SAFETY: conversions are confined to the audited raw module and all ash handles remain
         // owned by `device`/`instance` for longer than this Ganesh context.
+        let mut ycbcr = ash::vk::PhysicalDeviceSamplerYcbcrConversionFeatures::default()
+            .sampler_ycbcr_conversion(device.ycbcr_enabled);
+        let features = ash::vk::PhysicalDeviceFeatures2::default().push_next(&mut ycbcr);
         let backend = unsafe {
             sk_vk::BackendContext::new_builder(
                 raw::instance_to_skia(instance.raw().handle()),
@@ -68,6 +71,7 @@ impl GaneshContext {
                 )),
             )
             .with_extensions(&instance_extensions, &device_extensions)
+            .with_device_features(&*std::ptr::from_ref(&features).cast())
             .build()
         };
         let direct_context = direct_contexts::make_vulkan(&backend, None)

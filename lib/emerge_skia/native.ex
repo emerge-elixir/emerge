@@ -845,7 +845,7 @@ defmodule EmergeSkia.Native do
         }
 
   @typedoc """
-  Native stats payload. Current schema version: 26.
+  Native stats payload. Current schema version: 27.
   """
   @type stats_snapshot :: %{
           required(:version) => pos_integer(),
@@ -1020,7 +1020,8 @@ defmodule EmergeSkia.Native do
             required(:screenshot) => boolean(),
             required(:raster_present) => [atom() | String.t()],
             required(:prime_video) => boolean(),
-            required(:prime_video_formats) => [String.t()]
+            required(:prime_video_formats) => [String.t()],
+            optional(:direct_gpu_video_formats) => [String.t()]
           },
           required(:vulkan_device) => vulkan_device_info() | nil
         }

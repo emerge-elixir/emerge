@@ -1,5 +1,7 @@
 //! Headless Vulkan output. Render only when a holder credit is available;
 //! pending edits coalesce in the normal retained pipeline while backpressured.
+#[cfg(feature = "wayland")]
+pub(in crate::session) mod credit_hint;
 pub(in crate::session) mod device;
 use super::*;
 use rustler::Encoder;
@@ -88,6 +90,8 @@ impl Sink {
                         |t| &mut t.draw,
                         || device.draw(|canvas| painter.record(canvas, &b.scene)),
                     )?;
+                    #[cfg(feature = "wayland")]
+                    let export = export.with_credit_hint(self.opts.max_in_flight == 1);
                     owner.drawn(&b, times, false);
                     holders.fetch_add(1, Ordering::AcqRel);
                     let credit = Credit {

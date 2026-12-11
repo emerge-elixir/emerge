@@ -388,12 +388,26 @@ pub(super) fn snapshot(owner: &Owner, cmd: StatsCommandNif) -> Result<StatsSnaps
     snap.counters.video.retained = v;
     snap.counters.video.submitted = v.binary_submitted + v.dmabuf_submitted;
     snap.counters.video.inactive_dropped = v.inactive;
-    snap.counters.video.imported = v.dmabuf_snapshot.count;
+    snap.counters.video.imported = v.dmabuf_snapshot.count + v.direct_gpu_imports;
     snap.counters.video.leases_released = v.leases_released;
     snap.counters.renderer_cache.disabled_reason = Some("renderer cache unavailable".into());
     Ok(snap)
 }
 impl Collector {
+    #[cfg(all(target_os = "linux", feature = "wayland", feature = "vulkan"))]
+    pub(super) fn gpu_video_draws(&self, direct: u64, retained: u64) {
+        self.update(|w| {
+            w.counts.media.direct_gpu_draws += direct;
+            w.counts.media.retained_gpu_draws += retained;
+        });
+    }
+    #[cfg(all(target_os = "linux", feature = "wayland", feature = "vulkan"))]
+    pub(super) fn gpu_retired(&self, released: bool, retained: bool) {
+        self.update(|w| {
+            w.counts.media.leases_released += u64::from(released);
+            w.counts.media.gpu_retention_copies += u64::from(retained);
+        });
+    }
     pub(super) fn video(
         &self,
         borrowed: bool,
@@ -404,9 +418,19 @@ impl Collector {
             let v = &mut w.counts.media;
             if borrowed {
                 v.dmabuf_submitted += 1;
-                v.leases_released += u64::from(outcome.is_ok());
-                if let Some(d) = copy {
-                    v.dmabuf_snapshot.add(d)
+                match outcome {
+                    #[cfg(all(target_os = "linux", feature = "wayland", feature = "vulkan"))]
+                    Ok(video::Outcome::Direct) => {
+                        if let Some(d) = copy {
+                            v.direct_gpu_import.add(d)
+                        }
+                    }
+                    other => {
+                        v.leases_released += u64::from(other.is_ok());
+                        if let Some(d) = copy {
+                            v.dmabuf_snapshot.add(d)
+                        }
+                    }
                 }
             } else {
                 v.binary_submitted += 1;
@@ -416,6 +440,11 @@ impl Collector {
             }
             match outcome {
                 Ok(video::Outcome::Published) => v.published += 1,
+                #[cfg(all(target_os = "linux", feature = "wayland", feature = "vulkan"))]
+                Ok(video::Outcome::Direct) => {
+                    v.published += 1;
+                    v.direct_gpu_imports += 1;
+                }
                 Ok(video::Outcome::Hidden) => v.inactive += 1,
                 Ok(video::Outcome::Stale) => v.stale += 1,
                 Err(reason) => {

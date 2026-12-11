@@ -17,6 +17,8 @@ pub(super) struct Chroma {
     pub offset: i32,
     pub pitch: i32,
     pub limited: bool,
+    #[cfg(all(feature = "wayland", feature = "vulkan"))]
+    pub left: bool,
 }
 /// A descriptor whose acquire dependency has completed. Only these enter a device mailbox.
 pub(super) struct Acquired(Input);
@@ -28,6 +30,8 @@ impl std::ops::Deref for Acquired {
 }
 pub(super) struct Input {
     pub fd: OwnedFd,
+    #[cfg(all(feature = "wayland", feature = "vulkan"))]
+    pub modifier: u64,
     pub width: i32,
     pub height: i32,
     pub pitch: i32,
@@ -43,6 +47,9 @@ pub(super) struct Input {
 impl Input {
     #[cfg(any(test, feature = "opengl", feature = "drm"))]
     pub fn new(f: OwnedFrame, format: Option<Format>) -> Result<Self, String> {
+        Self::validate(f, format, false)
+    }
+    pub fn validate(f: OwnedFrame, format: Option<Format>, decoder: bool) -> Result<Self, String> {
         let fmt = format.ok_or("active import requires a video stream format")?;
         fmt.validate().map_err(|e| e.to_string())?;
         let StorageFormat::DmaBuf(sf) = fmt.storage else {
@@ -69,7 +76,7 @@ impl Input {
         };
         if !FORMATS.iter().any(|x| x.0 == fourcc)
             || sf.fourcc != fourcc
-            || modifier != 0
+            || ((!decoder || fourcc != NV12) && modifier != 0)
             || !(sf.modifier == ModifierPolicy::PerBuffer
                 || sf.modifier == ModifierPolicy::Explicit(modifier))
         {
@@ -99,7 +106,8 @@ impl Input {
                 || c.transfer != Transfer::Bt709
                 || c.matrix != Matrix::Bt709
                 || !matches!(c.range, ColorRange::Limited | ColorRange::Full)
-                || c.chroma_location != ChromaLocation::Center
+                || !(c.chroma_location == ChromaLocation::Center
+                    || decoder && c.chroma_location == ChromaLocation::Left)
             {
                 return Err(
                     "NV12 requires even coded dimensions and supported explicit BT.709 colorimetry"
@@ -114,6 +122,8 @@ impl Input {
             Some(Chroma {
                 offset: uv.offset.try_into().map_err(|_| "UV offset too large")?,
                 pitch: uv.pitch.try_into().map_err(|_| "UV pitch too large")?,
+                #[cfg(all(feature = "wayland", feature = "vulkan"))]
+                left: c.chroma_location == ChromaLocation::Left,
                 limited: c.range == ColorRange::Limited,
             })
         } else {
@@ -143,6 +153,8 @@ impl Input {
         let crop = f.visible_rect;
         Ok(Self {
             fd: obj.fd,
+            #[cfg(all(feature = "wayland", feature = "vulkan"))]
+            modifier,
             width: int(fmt.width.into())?,
             height: int(fmt.height.into())?,
             pitch: int(p.pitch.into())?,

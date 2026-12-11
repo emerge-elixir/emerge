@@ -210,7 +210,8 @@ defmodule EmergeSkia.Macos.Host do
          screenshot: false,
          raster_present: [],
          prime_video: false,
-         prime_video_formats: []
+         prime_video_formats: [],
+         direct_gpu_video_formats: []
        }
      }}
   end

@@ -101,6 +101,7 @@ struct EnumeratedDevice {
     report: VulkanDeviceReport,
     selection: SelectionCandidate,
     sampler_ycbcr_conversion: bool,
+    dma_import: bool,
     queue_families: Vec<vk::QueueFamilyProperties>,
 }
 
@@ -119,6 +120,7 @@ pub struct VulkanDevice {
     identity: VulkanDeviceIdentity,
     report: VulkanDeviceReport,
     enabled_extensions: Vec<String>,
+    pub(crate) ycbcr_enabled: bool,
     queue_owner: ThreadId,
     lost: AtomicBool,
 }
@@ -222,14 +224,19 @@ impl VulkanDevice {
             };
             (present, Some(queue_family_index))
         };
-        Self::create_logical(
-            instance,
-            candidate,
-            present,
-            draw,
-            requirements.required_extensions,
-        )
-        .map(Some)
+        let mut exts = requirements.required_extensions.to_vec();
+        if split && candidate.dma_import {
+            exts.extend([
+                ash::khr::external_memory_fd::NAME,
+                ash::ext::external_memory_dma_buf::NAME,
+                ash::ext::image_drm_format_modifier::NAME,
+                ash::ext::queue_family_foreign::NAME,
+            ]);
+            if candidate.sampler_ycbcr_conversion {
+                exts.push(ash::khr::sampler_ycbcr_conversion::NAME);
+            }
+        }
+        Self::create_logical(instance, candidate, present, draw, &exts).map(Some)
     }
 
     pub fn new_for_drm_node(
@@ -370,6 +377,7 @@ impl VulkanDevice {
             identity: candidate.identity,
             report: candidate.report.clone(),
             enabled_extensions,
+            ycbcr_enabled: enable_sampler_ycbcr,
             queue_owner: thread::current().id(),
             lost: AtomicBool::new(false),
         }))
@@ -668,6 +676,14 @@ fn enumerate_devices(
                     api_eligible,
                 },
                 sampler_ycbcr_conversion,
+                dma_import: [
+                    ash::khr::external_memory_fd::NAME,
+                    ash::ext::external_memory_dma_buf::NAME,
+                    ash::ext::image_drm_format_modifier::NAME,
+                    ash::ext::queue_family_foreign::NAME,
+                ]
+                .iter()
+                .all(|n| extensions.contains_key(n.to_str().unwrap())),
                 queue_families,
             })
         })

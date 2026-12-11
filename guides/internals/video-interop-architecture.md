@@ -14,6 +14,16 @@ Targets are names, not renderer handles. They carry no dimensions, mode, native
 resource, or lifecycle. Layout determines the video element's bounds. The
 submitted frame supplies only the source aspect ratio used by `image_fit`.
 
+## Retained renderer status
+
+`renderer_info/1` reports `binary_video` separately from `prime_video`. The retained NIF accepts progressive square-pixel binary RGB(A), BGRA, Gray8, Gray2 and BW1; color profiles requiring conversion are rejected. Only the visible region is converted to owned premultiplied RGBA. No renderer thread holds the submitting BEAM term. Valid hidden binary frames are not converted.
+
+An emitted *live draw in the installed scene* opens a target, not a declaration, a ready buffer or a count of unobscured pixels. Installing its last removal drops the current sample. A media redraw snapshots the installed drawing and current inputs without editing or remeasuring the tree. Capture uses the installed pixels; render-only departures do not subscribe.
+
+Wayland Vulkan holds a qualified external VkImage and samples the visible crop in the ordinary UI draw. `direct_gpu_video_formats` lists only contracts that passed a pixel probe on the drawing device: explicit-modifier decoder NV12 (GPU chroma reconstruction and BT.709 transfer), and linear ABGR8888. Neither requires host-visible memory. Producer synchronization precedes use, and proven GPU completion precedes lease return. A last or departing sample that is still needed after the bounded hold detaches into a separately funded GPU texture to return the producer credit. This retention copy is counted, not labeled zero-copy. Startup qualification and explicitly requested captures read output pixels; ordinary video ingestion does not. Wayland/DRM OpenGL and DRM Vulkan retain their distinct, staged snapshot capabilities. See [retained video status](../../plans/video-element.md).
+
+DMA-BUF admission is per installed target, not per draw occurrence. Before joining the device worker, a submitting dirty I/O scheduler validates the descriptor, reserves media credit and waits for acquisition. Ready targets take turns. Only the newest ready frame waits for each name; replacing a pending frame preserves the turn and releases the skipped holder without touching its pixels. Removing the last occurrence cancels its pending job. Already-started reads finish before release, and installation tickets keep late results out of a remount. No GPU context or thread is allocated per element. This bounds queue depth per feed, not end-to-end latency if aggregate import work exceeds device capacity.
+
 ## Dependency boundaries
 
 | Project | Owns | Does not own |

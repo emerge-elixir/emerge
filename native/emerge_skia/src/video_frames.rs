@@ -10,6 +10,14 @@ use std::{
 #[derive(Clone)]
 pub(crate) enum Frame {
     Bitmap(Image),
+    #[cfg(all(target_os = "linux", feature = "wayland", feature = "vulkan"))]
+    External(Arc<GpuFrame>),
+}
+#[cfg(all(target_os = "linux", feature = "wayland", feature = "vulkan"))]
+pub(crate) struct GpuFrame {
+    pub picture: Mutex<Option<Picture>>,
+    pub draws: std::sync::atomic::AtomicU64,
+    pub _grant: crate::tree::storage::Grant,
 }
 pub(crate) type Picture = (Image, skia_safe::Rect, Option<skia_safe::ColorFilter>);
 impl From<Image> for Frame {
@@ -25,6 +33,11 @@ impl Frame {
                 skia_safe::Rect::from_wh(i.width() as f32, i.height() as f32),
                 None,
             )),
+            #[cfg(all(target_os = "linux", feature = "wayland", feature = "vulkan"))]
+            Self::External(f) => {
+                f.draws.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                f.picture.lock().unwrap().clone()
+            }
         }
     }
 }
@@ -109,6 +122,12 @@ impl Registry {
         self.active.get(name)?;
         self.sequence += 1;
         Some(self.sequence)
+    }
+    #[cfg(all(target_os = "linux", feature = "wayland", feature = "vulkan"))]
+    pub fn accepts(&self, name: &str, ticket: u64) -> bool {
+        self.active
+            .get(name)
+            .is_some_and(|s| s.request < ticket && s.ready.get() == ticket)
     }
     pub fn replace(&mut self, name: &str, ticket: u64, image: impl Into<Frame>) -> bool {
         if let Some(s) = self.active.get_mut(name)

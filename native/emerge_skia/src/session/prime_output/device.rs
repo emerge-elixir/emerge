@@ -24,8 +24,19 @@ pub(in crate::session) const AB24: u32 = u32::from_le_bytes(*b"AB24");
 pub(in crate::session) struct Export {
     pub descriptor: Descriptor,
     pub acquire: AcquireSync,
+    #[cfg(feature = "wayland")]
+    _single: Option<super::credit_hint::Single>,
     _memory: OwnedFd,
     _fence: OwnedFd,
+}
+#[cfg(feature = "wayland")]
+impl Export {
+    pub fn with_credit_hint(mut self, single: bool) -> Self {
+        if single {
+            self._single = super::credit_hint::Single::register(&self._memory);
+        }
+        self
+    }
 }
 struct Context {
     ctx: GaneshContext,
@@ -162,6 +173,8 @@ impl Device {
                 acquire: AcquireSync::SyncFile(SyncFile {
                     acquire_fence_fd: fence.as_raw_fd(),
                 }),
+                #[cfg(feature = "wayland")]
+                _single: None,
                 _memory: memory,
                 _fence: fence,
             })

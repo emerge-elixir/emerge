@@ -236,6 +236,37 @@ fn private_wayland_dmabuf_session() {
     };
     assert!(cmd.status().unwrap().success());
 }
+#[cfg(all(feature = "wayland", feature = "vulkan"))]
+#[test]
+fn decoder_layout_accepts_left_siting_but_never_infers_modifier() {
+    use video_interop::*;
+    fn tiled() -> (OwnedFrame, Format) {
+        let (mut f, mut fmt) = description();
+        let OwnedStorage::DmaBuf(d) = &mut f.storage else {
+            unreachable!()
+        };
+        let StorageFormat::DmaBuf(sf) = &mut fmt.storage else {
+            unreachable!()
+        };
+        d.objects[0].modifier = Modifier::Explicit(42);
+        sf.modifier = ModifierPolicy::Explicit(42);
+        fmt.colorimetry.chroma_location = ChromaLocation::Left;
+        (f, fmt)
+    }
+    let (f, fmt) = tiled();
+    assert!(Input::validate(f, Some(fmt), false).is_err());
+    let (f, fmt) = tiled();
+    let input = Input::validate(f, Some(fmt), true).unwrap();
+    assert!(input.chroma.unwrap().left);
+    assert_eq!(input.modifier, 42);
+    let (f, mut fmt) = tiled();
+    let StorageFormat::DmaBuf(sf) = &mut fmt.storage else {
+        unreachable!()
+    };
+    sf.modifier = ModifierPolicy::Explicit(0);
+    assert!(Input::validate(f, Some(fmt), true).is_err());
+}
+
 #[test]
 fn target_turns_coalesce_without_evicting_peers_and_close_drains_only_current_read() {
     const WAIT: std::time::Duration = std::time::Duration::from_secs(3);

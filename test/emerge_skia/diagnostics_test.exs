@@ -39,7 +39,7 @@ defmodule EmergeSkia.DiagnosticsTest do
       assert_receive {:emerge_skia_frame, _}, 2_000
       assert :ok = EmergeSkia.send_input(renderer, {:pointer_move, {1, 1}})
       assert {:ok, s} = EmergeSkia.stats(renderer, :peek)
-      assert s.version == 26
+      assert s.version == 27
       assert s.frames.frame_count == 2
       assert s.counters.pipeline.scenes_constructed == 2
       assert s.timings.patch_tree_process.count == 2

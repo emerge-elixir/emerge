@@ -30,6 +30,10 @@ impl Drop for Lease {
 
 pub(super) trait Renderer {
     type Storage;
+    fn media(&mut self, _owner: &Owner) -> Result<Option<Instant>, String> {
+        Ok(None)
+    }
+    fn stop_media(&mut self, _owner: &Owner) {}
     fn allocate(&mut self, size: (u32, u32)) -> Result<(Surface, Self::Storage), String>;
     /// Resolve and prove completion before exposing a readable handle.
     fn finish(
@@ -143,6 +147,7 @@ impl Producer {
                         while !stop.load(Ordering::Acquire)
                             && !owner.lifecycle.stop.load(Ordering::Acquire)
                         {
+                            let media = device.media(&owner)?;
                             let (next, t) = {
                                 let mut p = lock(&owner.pipe)?;
                                 match p.view.and_then(|v| slots.free(v.size)) {
@@ -154,7 +159,7 @@ impl Producer {
                                 }
                             };
                             let Some((i, f)) = next else {
-                                owner.render.wait(t);
+                                owner.render.wait(media.into_iter().chain(t).min());
                                 continue;
                             };
                             let mut times = owner.stats.draw_times();
@@ -192,6 +197,7 @@ impl Producer {
                     },
                 ))
                 .unwrap_or_else(|_| Err("GPU draw worker panicked".into()));
+                device.stop_media(&owner);
                 if let Err(e) = result {
                     owner.lifecycle.fail(e);
                     ping.ping();

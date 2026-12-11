@@ -1,5 +1,5 @@
 /// Bump whenever the public `EmergeSkia.stats/2` payload shape changes.
-const STATS_SCHEMA_VERSION: u64 = 26;
+const STATS_SCHEMA_VERSION: u64 = 27;
 
 #[derive(Clone, Copy, Debug, Default, rustler::NifMap)]
 pub(super) struct StatsConfigureNif {
@@ -245,4 +245,9 @@ struct MediaStats {
     prime_export_bytes: u64,
     binary_copy: DurationStatsNif,
     dmabuf_snapshot: DurationStatsNif,
+    direct_gpu_imports: u64,
+    direct_gpu_draws: u64,
+    retained_gpu_draws: u64,
+    direct_gpu_import: DurationStatsNif,
+    gpu_retention_copies: u64,
 }
