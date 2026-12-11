@@ -371,7 +371,7 @@ impl Motion {
         let duration = run.duration;
         self.remove(k);
         let mut pose = source.attrs.clone();
-        Sample::Value(from).apply(&mut pose, &source.raw, None);
+        Sample::Value(from).apply(&mut pose, source, None);
         self.insert(
             k,
             Track {

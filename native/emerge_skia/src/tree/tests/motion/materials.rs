@@ -1157,3 +1157,181 @@ fn unequal_solid_rows_keep_their_ink_and_translation_at_each_segment() {
         }
     }
 }
+
+#[test]
+fn a_compound_material_and_box_pose_matches_ordinary_rows_and_independent_focus_ink() {
+    use interaction::styles::{Inbox, Selection};
+    let at = Instant::now();
+    let scale = 1.5;
+    let rgba = |v| [v, 0, 0, 255];
+    let bg = |stops: [[u8; 4]; 2], deg| [&[12, 0][..], &gradient(&stops, deg)[1..]].concat();
+    let quad = |tag, u: f64| [&[tag, 0][..], &u.to_be_bytes()].concat();
+    let fields = |u: f64| {
+        vec![
+            bg([rgba((200. * u) as u8), rgba((80. * u) as u8)], 90.),
+            shadow(6. * u, 2. * u, [127, 0, 200, 255]),
+            quad(14, 2. + 4. * u),
+            quad(13, 2. + 4. * u),
+            quad(3, 3. + 4. * u),
+            number(4, 4. * u),
+        ]
+    };
+    let doc = |mut attrs: Vec<Bytes>, focus: bool| {
+        attrs.extend([
+            px(1, 63.),
+            px(2, 30.),
+            vec![40, 1],
+            if focus {
+                vec![15, 0, 0, 255, 0]
+            } else {
+                vec![15, 0, 0, 0, 255]
+            },
+        ]);
+        upload(&[
+            node(1, 1, block(&attrs), &[2, 3]),
+            node(
+                2,
+                4,
+                block(&[px(1, 8.), px(2, 8.), color([255, 255, 255]), vec![40, 1]]),
+                &[],
+            ),
+            node(
+                3,
+                4,
+                block(&[px(1, 6.), px(2, 6.), color([255, 255, 255])]),
+                &[],
+            ),
+        ])
+    };
+    let mut first = fields(0.);
+    first[0] = color([0, 0, 0]);
+    let mut last = fields(1.);
+    last.reverse();
+    let run = keyframes(
+        &[block(&first), block(&fields(0.5)), block(&last)],
+        800.,
+        "linear",
+        &[0],
+    );
+    let mut t = Tree::for_session(0);
+    let mut p = Publisher::new(0);
+    p.apply(
+        &doc(
+            vec![run.clone(), state(59, &[vec![15, 0, 0, 255, 0]])],
+            false,
+        ),
+        scale,
+    )
+    .unwrap()
+    .install_at(&mut t, at);
+    let expected = |attrs, focus| {
+        let mut d = Tree::default();
+        d.upload_scaled(&doc(attrs, focus), scale).unwrap();
+        d.refresh(140., 80., scale).unwrap();
+        d.seal().unwrap()
+    };
+    t.refresh(140., 80., scale).unwrap();
+    let pin = t.seal().unwrap();
+    let ink = pin.rasterize().unwrap();
+    assert!(expected(first, false).rasterize().unwrap() == ink);
+    t.motion_endpoints().observe(at);
+    let selection = Selection {
+        focus: pin
+            .hits
+            .match_at(pin.viewport, 12., 24., u32::MAX)
+            .map(|h| h.key),
+        ..Default::default()
+    };
+    let inbox = Inbox::default();
+    assert!(inbox.post(&selection) && inbox.collect(&mut t, false));
+    for (ms, u) in [(200, 0.25), (400, 0.5), (800, 1.)] {
+        t.sample_motion(at + Duration::from_millis(ms));
+        t.refresh(140., 80., scale).unwrap();
+        let actual = t.seal().unwrap();
+        let plain = expected(fields(u), true);
+        assert!(
+            actual.rasterize().unwrap() == plain.rasterize().unwrap(),
+            "at {ms}"
+        );
+        for x in 0..95 {
+            let pick = |s: &paint::Scene| {
+                s.hits
+                    .target_at(s.viewport, x as f32 + 0.5, 13.)
+                    .map(|(_, i, x, y)| (i, x, y))
+            };
+            assert_eq!(pick(&actual), pick(&plain));
+        }
+    }
+    assert!(
+        p.apply(
+            &set(1, 1, block(&[run, state(60, &[color([0, 255, 0])])])),
+            scale
+        )
+        .is_err()
+    );
+    assert!(pin.rasterize().unwrap() == ink);
+}
+
+#[test]
+fn a_variable_material_directory_is_shared_but_larger_blends_still_need_room() {
+    let at = Instant::now();
+    let attrs = |n| {
+        let fields = |i: usize| {
+            let bg = if i % 3 == 0 {
+                color([i as u8, 0, 0])
+            } else {
+                [
+                    &[12, 0][..],
+                    &gradient(&vec![[i as u8, 0, 0, 255]; n], 90.)[1..],
+                ]
+                .concat()
+            };
+            block(&[bg, shadow(i as f64 / 32., 1., [0, 0, 0, 255])])
+        };
+        let rows = (0..65).map(fields).collect::<Vec<_>>();
+        block(&[
+            px(1, 16.),
+            px(2, 8.),
+            vec![40, 1],
+            keyframes(&rows, 640., "linear", &[0]),
+        ])
+    };
+    use attribute_table::{record, table};
+    let full = table(
+        0,
+        1,
+        &[(1, block(&[])), (4, attrs(2))],
+        &[
+            record(1, 0, 1, &[2, 3]),
+            record(2, 1, 4, &[]),
+            record(3, 1, 4, &[]),
+        ],
+    );
+    let roomy = storage::Storage::default();
+    let cap = {
+        let mut p = Publisher::with_storage(0, roomy.clone());
+        let _cold = p.apply(&full, 1.).unwrap();
+        roomy.workspace.bytes().0
+    };
+    let mut t = Tree::for_session(0);
+    let mut p =
+        Publisher::with_storage(0, storage::Storage::with_limits(1 << 20, 2 * cap, 1 << 20));
+    p.apply(&full, 1.).unwrap().install_at(&mut t, at);
+    assert_eq!(
+        t.elements.raw(t.elements.ids[&2]).as_ptr(),
+        t.elements.raw(t.elements.ids[&3]).as_ptr()
+    );
+    present_initial(&mut t, at, 40., 12., 1.);
+    t.sample_motion(at + Duration::from_millis(615));
+    t.refresh(40., 12., 1.).unwrap();
+    let pin = t.seal().unwrap();
+    let pixels = pin.rasterize().unwrap();
+    let accepted = t.encode();
+    assert_eq!(&pixels[(4 * 40 + 4) * 4..][..4], &[62, 0, 0, 255]);
+    assert_eq!(
+        p.apply(&set(2, 4, attrs(128)), 1.).err().as_deref(),
+        Some(storage::LIMIT)
+    );
+    assert!(t.encode() == accepted);
+    assert!(pin.rasterize().unwrap() == pixels);
+}

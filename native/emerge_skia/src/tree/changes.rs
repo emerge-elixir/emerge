@@ -537,7 +537,7 @@ impl Layers {
                 } else {
                     old.apply_selected(
                         &mut prior,
-                        &source.raw,
+                        source,
                         spec,
                         base.attrs.states.ink_mask(change.style_before),
                     );

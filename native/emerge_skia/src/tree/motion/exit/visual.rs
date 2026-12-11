@@ -149,22 +149,18 @@ impl Visual {
         let mut raw = declaration::Raw::with_capacity(bound);
         raw.extend_from_slice(&b.raw);
         if let Some((spec, pos)) = self.material {
-            let dest = match spec.material.unwrap() {
-                wire::regular::Material::Background => &mut a.decor.background_gradient,
-                wire::regular::Material::Border => &mut a.decor.border_gradient,
-                wire::regular::Material::Font => &mut a.font_gradient,
-                wire::regular::Material::Svg => &mut a.svg_gradient,
-                wire::regular::Material::Shadows => &mut a.decor.shadows,
-            };
-            if dest.len != 0 {
-                let start = raw.len();
-                spec.blend(&b.raw, pos)
-                    .unwrap()
-                    .visit(|bytes| raw.extend_from_slice(bytes));
-                *dest = decoration::Bytes {
-                    start: start as u32,
-                    len: (raw.len() - start) as u32,
-                };
+            let (spec, pos) = b.raw.window(Some(spec), pos).unwrap();
+            for kind in spec.material.unwrap().kinds() {
+                let dest = kind.span(&mut a);
+                if dest.len != 0 {
+                    let start = raw.len();
+                    spec.blend(&b.raw, pos, kind)
+                        .visit(|bytes| raw.extend_from_slice(bytes));
+                    *dest = decoration::Bytes {
+                        start: start as u32,
+                        len: (raw.len() - start) as u32,
+                    };
+                }
             }
         }
         if let Some(v) = value {
@@ -195,7 +191,7 @@ impl Visual {
         };
         Ok(Arc::new(declaration::Block {
             attrs: a,
-            raw,
+            raw: wire::regular::Code::Plain(raw),
             owners: Default::default(),
             media: b.media.clone(),
             bindings: None,

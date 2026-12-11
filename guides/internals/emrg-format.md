@@ -319,6 +319,8 @@ Family bit 24 extends tag 66 paint entrances to layout containers, and bounded l
 
 Family bit 25 admits a live regular table of font size and/or letter and word spacing (tags 16, 49, 50) on eligible text, editor and layout container owners. Sampled strike demand is priced for affected readers before publication; key zero remains the detached regular output.
 
+Family bit 26 admits compound tag 65 rows with compatible gradient/solid background, border, font or SVG inks and shadow lists alongside box fields. Use the existing counted rows, field tags and payloads. Validate all rows, compatible stops/slots and field forms; charge the compiled row index and reachable intermediate bytes. No index appears on the wire. Interaction ink must be disjoint across all variants. Earlier libraries retain their own live admission rules.
+
 Extension bits 50–51 keep their opacity-only meanings. A missing field or unknown family version
 grants nothing beyond the historical extension mask. EMRG v10/v11 are unchanged.
 

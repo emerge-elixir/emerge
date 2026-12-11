@@ -1077,7 +1077,10 @@ fn decode_funded(
             None if main_pixels => true,
             None if shape.layout_container() && spec.supports_enter(&reach) => true,
             None if transform => true,
-            Some(regular::Material::Svg) => shape == Shape::Image && a.svg_expected,
+            Some(table) if table.has(regular::Material::Svg) => {
+                shape == Shape::Image && a.svg_expected
+            }
+            Some(table) if table.compound() => shape.layout_container() || shape == Shape::Image,
             None if reach.only(&[16, 49, 50]) => matches!(
                 shape,
                 Shape::Text
@@ -1105,11 +1108,12 @@ fn decode_funded(
         {
             a.animation.0 |= AnimationDecl::FOLLOW;
         }
+        let compound = spec.material.is_some_and(|t| t.compound());
         let container_paint =
             shape != Shape::El && shape.layout_container() && spec.supports_enter(&reach);
         let styles_ok = ink_only
-            && if container_paint {
-                reach.ink_mask() & style_inks == 0 && !a.animation.has_exit()
+            && if compound || container_paint {
+                reach.ink_mask() & style_inks == 0 && (compound || !a.animation.has_exit())
             } else {
                 spec.material.is_none()
                     && states.paint_channels(
@@ -1124,50 +1128,61 @@ fn decode_funded(
         if !owner_ok || states.any() && !styles_ok {
             return Err("unsupported regular animation owner or interaction overrides".into());
         }
-        if let Some(kind) = spec.material {
+        if let Some(table) = spec.material {
+            if table.compound() && reach.has(12) && shape != Shape::Image {
+                a.image_src = Default::default();
+            }
+            let base: usize = table
+                .kinds()
+                .map(|kind| spec.material_span(raw, kind).len as usize)
+                .sum();
             a.motion_effect = MotionEffect::Material;
-            let span = spec.material_span(raw);
             a.shape_at[2] = if live {
-                reach.max_material.saturating_sub(span.len as usize) as u32
+                reach.max_material.saturating_sub(base) as u32
             } else {
                 0
             };
             // Detached output has no track/writer: install the first *ordinary*
             // ink, not a solid byte range masquerading as a gradient.
-            let first = span.get(raw);
-            let solid = if !live && kind != regular::Material::Shadows && first[0] != 3 {
-                Some(Reader(first).color()?)
-            } else {
-                None
-            };
-            let span = if solid.is_some() {
-                decoration::Bytes::default()
-            } else {
-                span
-            };
-            match kind {
-                regular::Material::Svg => {
-                    a.svg_color = solid;
-                    a.svg_gradient = span;
-                }
-                regular::Material::Background => {
-                    a.background = solid;
-                    a.image_src = Default::default();
-                    a.decor.background_gradient = span;
-                }
-                regular::Material::Border => {
-                    a.decor.border_color = solid;
-                    a.decor.border_gradient = span;
-                }
-                regular::Material::Font => {
-                    a.color = solid;
-                    a.font_gradient = span;
-                    a.motion_effect = MotionEffect::FontMaterial;
-                }
-                regular::Material::Shadows => {
-                    a.decor.shadows = span;
-                    a.decor.max_shadow = reach.shadow_extent;
-                    largest_px[0] = largest_px[0].max(reach.shadow_extent * 4.);
+            for kind in table.kinds() {
+                let span = spec.material_span(raw, kind);
+                let first = span.get(raw);
+                let solid = if !live && kind != regular::Material::Shadows && first[0] != 3 {
+                    Some(Reader(first).color()?)
+                } else {
+                    None
+                };
+                let span = if solid.is_some() {
+                    decoration::Bytes::default()
+                } else {
+                    span
+                };
+                match kind {
+                    regular::Material::Svg => {
+                        a.svg_color = solid;
+                        a.svg_gradient = span;
+                    }
+                    regular::Material::Background => {
+                        a.background = solid;
+                        if shape != Shape::Image {
+                            a.image_src = Default::default();
+                        }
+                        a.decor.background_gradient = span;
+                    }
+                    regular::Material::Border => {
+                        a.decor.border_color = solid;
+                        a.decor.border_gradient = span;
+                    }
+                    regular::Material::Font => {
+                        a.color = solid;
+                        a.font_gradient = span;
+                        a.motion_effect = MotionEffect::FontMaterial;
+                    }
+                    regular::Material::Shadows => {
+                        a.decor.shadows = span;
+                        a.decor.max_shadow = reach.shadow_extent;
+                        largest_px[0] = largest_px[0].max(reach.shadow_extent * 4.);
+                    }
                 }
             }
         }
@@ -1176,7 +1191,7 @@ fn decode_funded(
             a.image_host_clip |= reach.has(13) || reach.has(14);
         }
         if reach.has(14) {
-            a.shape_at[2] = states.padding_at;
+            a.shape_at[if spec.material.is_some() { 1 } else { 2 }] = states.padding_at;
         }
         if let Some([lo, hi]) = reach.scale_range {
             a.animation.0 |= AnimationDecl::SCALE;

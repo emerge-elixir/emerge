@@ -36,6 +36,8 @@ defmodule Emerge.UI.Animation do
     with the same number of stops (colors and angle are interpolated)
   - font size and letter/word spacing can change together; inherited text rewraps
     and editor carets follow the sampled metrics
+  - compatible gradients and shadows can share a regular spec with padding,
+    border widths, rounded corners and spacing
   - image backgrounds must keep the same source and fit across keyframes
   - `Border.shadow/1` and `Border.glow/2` must keep the same shadow count in
     each keyframe

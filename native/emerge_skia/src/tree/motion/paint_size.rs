@@ -25,7 +25,7 @@ impl Track {
             unreachable!()
         };
         let (size, size_done) = run.sample(at);
-        let ink = pos != self.current && pos.apply(&mut self.pose, &self.source.raw, Some(spec));
+        let ink = pos != self.current && pos.apply(&mut self.pose, &self.source, Some(spec));
         let size = size.value().unwrap();
         let extent = previous != size;
         fields::Field::ALL[i as usize].write(size, &mut self.pose);

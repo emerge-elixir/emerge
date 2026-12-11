@@ -59,10 +59,16 @@ impl Sample {
             _ => None,
         }
     }
-    pub fn apply(self, a: &mut Attrs, raw: &[u8], cached: Option<Spec>) -> bool {
+    pub fn apply(self, a: &mut Attrs, raw: &declaration::Block, cached: Option<Spec>) -> bool {
         self.apply_selected(a, raw, cached, 0)
     }
-    pub fn apply_selected(self, a: &mut Attrs, raw: &[u8], cached: Option<Spec>, mask: u8) -> bool {
+    pub fn apply_selected(
+        self,
+        a: &mut Attrs,
+        raw: &declaration::Block,
+        cached: Option<Spec>,
+        mask: u8,
+    ) -> bool {
         match self {
             Self::Value(v)
                 if cached.is_none() && a.changes_size() && !a.motion_effect.paired_paint() =>
@@ -82,9 +88,13 @@ impl Sample {
                 changed
             }
             Self::Value(_) if a.motion_effect.resolved_axis().is_some() => false,
-            Self::Value(pos) => cached
-                .unwrap_or_else(|| Spec::from_attrs(a, raw))
-                .apply_selected(raw, pos, a, None, mask),
+            Self::Value(pos) => {
+                let (spec, pos) = raw
+                    .raw
+                    .window(cached, pos)
+                    .unwrap_or_else(|| (Spec::from_attrs(a, &raw.raw), pos));
+                spec.apply_selected(&raw.raw, pos, a, None, mask)
+            }
             #[cfg(test)]
             Self::Base => false,
             #[cfg(test)]
@@ -248,6 +258,7 @@ impl Track {
         let mut inks = states.ink_mask(states.present());
         if !matches!(self.property, Property::Enter(..))
             && !self.source.attrs.motion_effect.paired_paint()
+            && !self.source.attrs.motion_effect.material()
         {
             inks |= 3;
         }
@@ -270,7 +281,7 @@ impl Track {
         if let Property::Regular(spec) = self.property {
             self.current.apply_selected(
                 &mut self.pose,
-                &self.source.raw,
+                &self.source,
                 Some(spec),
                 self.source.attrs.states.ink_mask(mask),
             );
@@ -690,7 +701,7 @@ impl Motion {
                 }
             }) {
                 t.pose.clone_from(&source.attrs);
-                t.current.apply(&mut t.pose, &source.raw, Some(spec));
+                t.current.apply(&mut t.pose, source, Some(spec));
                 if changes.is_some() && t.slot.is_none() {
                     t.slot = Some(self.active.len());
                     self.active.push(k);
@@ -912,7 +923,7 @@ impl Tree {
                     } else {
                         0
                     };
-                    v.apply_selected(&mut t.pose, &t.source.raw, t.property.spec(), mask)
+                    v.apply_selected(&mut t.pose, &t.source, t.property.spec(), mask)
                 }
             };
             if dirty {
@@ -1010,17 +1021,12 @@ impl Elements {
     ) {
         if let Some(t) = self.attrs.motion.tracks.get(&k)
             && let Some(spec) = t.property.spec()
-            && let Some(kind) = spec.material
-            && match kind {
-                wire::regular::Material::Svg => t.pose.svg_gradient,
-                wire::regular::Material::Shadows => t.pose.decor.shadows,
-                wire::regular::Material::Background => t.pose.decor.background_gradient,
-                wire::regular::Material::Border => t.pose.decor.border_gradient,
-                wire::regular::Material::Font => t.pose.font_gradient,
-            } == span
+            && let Some(table) = spec.material
+            && let Some(kind) = table.kinds().find(|k| k.source_span(&t.pose) == span)
             && let Some(pos) = t.current.value()
         {
-            return spec.blend(&t.source.raw, pos).unwrap().visit(emit);
+            let (spec, pos) = t.source.raw.window(Some(spec), pos).unwrap();
+            return spec.blend(&t.source.raw, pos, kind).visit(emit);
         }
         emit(span.get(self.raw(k)));
     }

@@ -19,7 +19,7 @@ pub(super) struct Block {
     pub _grant: storage::Grant,
     pub attrs: Attrs,
     pub bindings: Option<Arc<key_bindings::Index>>,
-    pub raw: Raw,
+    pub raw: wire::regular::Code,
     pub media: Option<Arc<crate::raster_assets::Media>>,
 }
 impl Block {

@@ -2,7 +2,10 @@
 //! common stride in ordinary tracks; single-length pools index mixed row widths by bitmap.
 //! Field *order* is not part of the declaration contract.
 use super::*;
+mod compound;
 mod material;
+pub(in crate::tree) use compound::Code;
+use compound::Materials;
 pub(in crate::tree) use material::{Blend, Kind as Material};
 use std::time::{Duration, Instant};
 
@@ -23,6 +26,8 @@ fn index(tag: u8) -> Result<usize> {
         LAYOUT_TURN => Ok(5),
         78 => Ok(27),
         16 => Ok(28),
+        52 => Ok(29),
+        63 => Ok(30),
         1 | 2 => Ok(5 + tag as usize),
         13 => Ok(18),
         14 => Ok(22),
@@ -41,7 +46,7 @@ fn index(tag: u8) -> Result<usize> {
 pub(in crate::tree) struct Spec {
     bytes: decoration::Bytes,
     frames: u16,
-    pub(in crate::tree) material: Option<Material>,
+    pub(in crate::tree) material: Option<Materials>,
     stride: usize,
     curve: Curve,
     ms: f64,
@@ -139,6 +144,9 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
     }
     let mut stride = None;
     let table = if mode == Mode::Run {
+        if let Some(table) = compound::detect(Reader(r.0), frames) {
+            return compound::validate(r, frames, table);
+        }
         Material::table(Reader(r.0), frames)?
     } else {
         None
@@ -216,7 +224,7 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
             if exit && !matches!(tag, 1 | 2 | 31 | 32 | ALPHA) {
                 return Err("unsupported exit keyframe field".into());
             }
-            if tag >= PAD {
+            if matches!(tag, 52 | 63) || tag >= PAD {
                 return Err("unsupported animation keyframe field".into());
             }
             let bit = 1 << index(tag)?;
@@ -557,7 +565,7 @@ impl Spec {
     // On an exit-eligible block, identify just the animated channels that
     // must not revert to base when the captured clock is removed.
     pub fn cut_channels(self, raw: &[u8]) -> (u8, [bool; 2]) {
-        if self.material.is_some() {
+        if self.material.is_some_and(|t| !t.compound()) {
             return (0, [false; 2]);
         }
         self.fields(raw, 0)
@@ -582,7 +590,7 @@ impl Spec {
         else {
             return false;
         };
-        let Ok(s) = Self::read_rows(raw, data, Some(1)) else {
+        let Ok(s) = Self::read_rows(raw, data, Some(1), false) else {
             return false;
         };
         s.frames == 2
@@ -613,7 +621,7 @@ impl Spec {
         if a.animation.follows() || a.change_enter() {
             let offset = a.shape_at[a.motion_effect.entrance_slot()] as usize;
             let data = Reader(&raw[offset..]).block().unwrap();
-            Self::read_rows(raw, data, a.has_fill_enter().then_some(1))
+            Self::read_rows(raw, data, a.has_fill_enter().then_some(1), false)
                 .expect("validated paired entrance")
         } else {
             Self::from_attrs(a, raw)
@@ -622,7 +630,10 @@ impl Spec {
     // These rows read no layout operand. The regular writer and a literal
     // dimension change can therefore share a pose without sharing a clock.
     pub(super) fn independent_paint(self, r: &Reach) -> bool {
-        self.material.is_some() || r.backdrop.is_none() && r.only(PAINT_FIELDS)
+        self.material
+            .map_or(r.backdrop.is_none() && r.only(PAINT_FIELDS), |t| {
+                !t.compound()
+            })
     }
     // On introduction of a second clock the old declaration may not carry
     // a paired effect. Inspect its validated regular row, not its current pose.
@@ -641,13 +652,14 @@ impl Spec {
             raw,
             data,
             a.motion_effect.length_table().then_some(a.shape_at[3]),
+            a.motion_effect.material(),
         )
         .expect("validated regular spec")
     }
     fn read(raw: &[u8], data: &[u8]) -> Result<Self> {
-        Self::read_rows(raw, data, None)
+        Self::read_rows(raw, data, None, true)
     }
-    fn read_rows(raw: &[u8], data: &[u8], pool: Option<u32>) -> Result<Self> {
+    fn read_rows(raw: &[u8], data: &[u8], pool: Option<u32>, check_compound: bool) -> Result<Self> {
         let mut r = Reader(data);
         let frames = r.count()? as u16;
         if frames < 2 {
@@ -658,10 +670,20 @@ impl Spec {
             r.take(Self::pool_offset(mask, last))?;
             (None, 0)
         } else {
-            let kind = Material::table(Reader(r.0), usize::from(frames))?;
+            let compound = if check_compound {
+                compound::detect(Reader(r.0), usize::from(frames))
+            } else {
+                None
+            };
+            let kind = if compound.is_none() {
+                Material::table(Reader(r.0), usize::from(frames))?
+            } else {
+                None
+            };
             let row = r.block()?;
             let stride = 4 + row.len();
-            let stride = if (kind.is_none() && frames <= 32)
+            let stride = if compound.is_some()
+                || (kind.is_none() && frames <= 32)
                 || kind.is_some_and(|k| k.variable(usize::from(frames), row))
             {
                 // Bounded variable rows carry their own byte lengths. The long
@@ -675,7 +697,7 @@ impl Spec {
                 r.take((last - 1) * stride)?;
                 stride
             };
-            (kind, stride)
+            (compound.or_else(|| kind.map(Into::into)), stride)
         };
         r.block()?;
         let (ms, curve, cycles) = timing(&mut r, false)?;
@@ -801,6 +823,15 @@ impl Spec {
             if let [12, 2, _, hi, lo, ..] = data {
                 data = &data[6 + usize::from(u16::from_be_bytes([*hi, *lo]))..];
             }
+            while let Some((&tag, rest)) = data.split_first()
+                && self.material.is_some_and(|t| {
+                    t.compound() && Material::for_tag(tag).is_some_and(|k| t.has(k))
+                })
+            {
+                let mut r = Reader(rest);
+                compound::take(tag, &mut r).unwrap();
+                data = r.0;
+            }
             let (&tag, rest) = data.split_first()?;
             let skip = usize::from(matches!(tag, 1 | 2)); // validated pixel discriminator
             let ink = matches!(tag, 12 | 15 | 17);
@@ -856,21 +887,25 @@ impl Spec {
         let u = self.curve.ease(t);
         (i, u)
     }
-    fn payload(self, raw: &[u8], i: usize) -> &[u8] {
-        self.material.unwrap().payload(&self.row(raw, i)[3..])
+    fn payload(self, raw: &[u8], i: usize, k: Material) -> &[u8] {
+        let row = self.row(raw, i);
+        if self.material.unwrap().compound() {
+            compound::payload(Reader(row), k)
+        } else {
+            k.payload(&row[3..])
+        }
     }
-    pub(super) fn material_span(self, raw: &[u8]) -> decoration::Bytes {
-        decoration::Bytes::of(raw, self.payload(raw, 0))
+    pub(super) fn material_span(self, raw: &[u8], k: Material) -> decoration::Bytes {
+        decoration::Bytes::of(raw, self.payload(raw, 0, k))
     }
-    pub fn blend(self, raw: &[u8], pos: f64) -> Option<Blend<'_>> {
-        let kind = self.material?;
+    pub fn blend(self, raw: &[u8], pos: f64, kind: Material) -> Blend<'_> {
         let (i, u) = self.segment(pos);
-        Some(Blend {
+        Blend {
             kind,
-            from: self.payload(raw, i),
-            to: self.payload(raw, i + 1),
+            from: self.payload(raw, i, kind),
+            to: self.payload(raw, i + 1, kind),
             u,
-        })
+        }
     }
     pub fn apply(self, raw: &[u8], pos: f64, a: &mut Attrs) -> bool {
         self.apply_from(raw, pos, a, None)
@@ -893,7 +928,7 @@ impl Spec {
         masked: u8,
     ) -> bool {
         // Material values are copied at the sampled phase directly into the scene.
-        if self.material.is_some() {
+        if self.material.is_some_and(|t| !t.compound()) {
             return true;
         }
         let (i, u) = self.segment(pos);
@@ -926,8 +961,10 @@ impl Spec {
                     (f64::from(a0[i]) + (f64::from(b[i]) - f64::from(a0[i])) * u).round() as u8
                 })));
                 let (v, g) = if tag == 12 {
-                    changed |= a.has_art();
-                    a.image_src = Default::default();
+                    if !self.material.is_some_and(|t| t.compound()) {
+                        changed |= a.has_art();
+                        a.image_src = Default::default();
+                    }
                     (&mut a.background, &mut a.decor.background_gradient)
                 } else if tag == 15 {
                     (&mut a.decor.border_color, &mut a.decor.border_gradient)
@@ -1005,7 +1042,7 @@ impl Spec {
         // authored padding by subtracting a rounded previous border sample.
         if let Some(pad) = pad.or_else(|| {
             border.then(|| {
-                let at = a.shape_at[2] as usize;
+                let at = a.shape_at[if self.material.is_some() { 1 } else { 2 }] as usize;
                 if at == 0 {
                     [0.; 4]
                 } else {
@@ -1017,6 +1054,6 @@ impl Spec {
             changed |= a.sizing.padding != inset;
             a.sizing.padding = inset;
         }
-        changed || before != (a.offset, a.rotation, a.pose, a.opacity)
+        self.material.is_some() || changed || before != (a.offset, a.rotation, a.pose, a.opacity)
     }
 }

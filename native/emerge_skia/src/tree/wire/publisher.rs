@@ -918,6 +918,7 @@ impl Publisher {
                         blocks
                             + BLOCK
                             + rows.raw(&d.range).len()
+                            + regular::Code::credit(&d.attrs, rows.raw(&d.range))
                             + d.keys.credit()
                             + d.attrs.states.credit(),
                         meta + d.attrs.states.metadata_credit(),
@@ -955,11 +956,14 @@ impl Publisher {
                     attrs
                         .states
                         .compile(&attrs, &raw, d.shape, &mut backing, &b.catalog);
+                    let bindings = d.keys.compile(&raw, &mut backing);
+                    let raw = regular::Code::new(&attrs, raw);
                     Arc::new(Block {
-                        _grant: backing.split(BLOCK + raw.len()),
-                        bindings: d.keys.compile(&raw, &mut backing),
-                        attrs,
+                        _grant: backing.split(BLOCK + raw.retained_bytes()),
+                        bindings,
                         raw,
+                        attrs,
+
                         media,
                         owners: d.owners.into(),
                     })

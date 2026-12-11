@@ -49,6 +49,7 @@ defmodule EmergeSkia.Compatibility do
   @measured_pool_family 2_097_152
   @lifecycle_family 16_777_216
   @typography_family 33_554_432
+  @material_box_family 67_108_864
   @containers [:el, :row, :column, :wrapped_row, :wrapped_column, :paragraph, :text_column]
   @mixed_wrap_family 8_388_608
   @paint_handoff_family 4_194_304
@@ -1451,7 +1452,7 @@ defmodule EmergeSkia.Compatibility do
              end)
            end))
 
-    styles? and
+    not ((families &&& @material_box_family) != 0 and compound_table?(spec)) and styles? and
       Enum.all?(
         [
           :animate_exit,
@@ -1989,12 +1990,48 @@ defmodule EmergeSkia.Compatibility do
   defp label_box?(_), do: false
 
   # Eligible tracks may compose disjoint interaction paint.
+  @box_keys [:padding, :spacing, :spacing_xy, :border_width, :border_radius]
+  @inks [:background, :border_color, :font_color, :svg_color]
+  defp compound_table?(%{keyframes: [first | _] = rows}) do
+    map_size(first) >= 2 and
+      (Map.has_key?(first, :box_shadow) or Map.has_key?(first, :svg_color) or
+         Enum.any?(rows, fn row -> Enum.any?(@inks, &match?({:color_gradient, _, _}, row[&1])) end))
+  end
+
+  defp compound_material?(kind, attrs, %{keyframes: [first | _] = rows} = spec, extensions) do
+    compound_table?(spec) and (kind in @containers or kind == :image) and
+      (not Map.has_key?(first, :svg_color) or (kind == :image and attrs[:svg_expected] == true)) and
+      size_styles?(attrs, extensions, true, true) and
+      Enum.all?(@states, fn key ->
+        Enum.all?(Map.get(attrs, key, %{}), fn {f, _} -> not Map.has_key?(first, f) end)
+      end) and
+      Enum.all?(rows, fn row ->
+        Enum.all?(row, fn
+          {field, _} when field in @box_keys ->
+            true
+
+          {field, v} when field in @inks ->
+            inline_solid?(v) or inline_gradient?(v)
+
+          {:box_shadow, slots} ->
+            length(slots) <= 8 and
+              Enum.all?(slots, &(inline_solid?(&1.color) or inline_gradient?(&1.color)))
+
+          _ ->
+            false
+        end)
+      end)
+  end
+
   defp extended_regular?(kind, attrs, %{keyframes: [first | _]} = spec, extensions, families) do
     gaps = if (extensions &&& 256) != 0, do: [:font_letter_spacing, :font_word_spacing], else: []
     metrics = [:padding, :spacing, :spacing_xy] ++ gaps
     fields = Map.keys(first)
 
     cond do
+      (families &&& @material_box_family) != 0 and compound_table?(spec) ->
+        compound_material?(kind, attrs, spec, extensions)
+
       kind != :el and kind in @containers and (families &&& @lifecycle_family) != 0 and
           entrance?(spec, extensions, families) ->
         no_overrides?(attrs) or
