@@ -201,7 +201,7 @@ fn unqualified_enter_specs_leave_the_run_and_the_detached_tree_alone() {
     t.motion_endpoints().observe(start);
     for bad in [
         enter(scalar_spec(31, &[0., 1.], 100., "linear", &[2, 0, 0, 0, 0])),
-        enter(scalar_spec(33, &[0., 90.], 100., "linear", &[0])),
+        enter(scalar_spec(34, &[0., 65537.], 100., "linear", &[0])),
         field(65537.),
     ] {
         let fields = attrs(0., [0, 255, 0], Some(bad));

@@ -314,3 +314,193 @@ fn a_translation_hands_off_only_its_captured_fields_at_installation() {
         }
     }
 }
+
+#[test]
+fn installed_turn_and_zoom_release_to_distinct_clocks_while_focus_selects_border_ink() {
+    use interaction::styles::{Inbox, Selection};
+    let (mut p, mut t) = (Publisher::new(0), Tree::for_session(0));
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let paint = |r, g| vec![15, 0, r, g, 0];
+    let card = |angle, zoom, dx, focused, mut policies: Vec<Bytes>| {
+        policies.extend([
+            number(33, angle),
+            number(34, zoom),
+            [vec![14, 0], 2f64.to_be_bytes().to_vec()].concat(),
+            if focused {
+                paint(0, 255)
+            } else {
+                paint(160, 0)
+            },
+        ]);
+        attrs(24., 12., dx, policies)
+    };
+    let policy = |angle, zoom, enter| {
+        let mut policies = vec![
+            sidebar::policies(&[("rotate", 400., "linear"), ("scale", 800., "linear")]),
+            scalar_spec(31, &[12., 36.], 1200., "linear", &[0]),
+            state(59, &[paint(0, 255)]),
+        ];
+        if enter {
+            let mut s = keyframes(
+                &[
+                    block(&[number(33, 0.), number(34, 1.)]),
+                    block(&[number(33, 60.), number(34, 1.5)]),
+                ],
+                400.,
+                "linear",
+                &[0],
+            );
+            s[0] = 66;
+            policies.push(s);
+        }
+        card(angle, zoom, 0., false, policies)
+    };
+    let show = |t: &mut Tree, ms, angle, zoom, x, focus| {
+        ordinary_pose(
+            t,
+            at(ms),
+            doc(card(angle, zoom, x, focus, vec![])),
+            [120., 64.],
+        )
+    };
+    p.apply(&doc(policy(10., 1., true)), 1.)
+        .unwrap()
+        .install_at(&mut t, start);
+    let first = show(&mut t, 0, 0., 1., 0., false);
+    present(&t, &first, start);
+    let focus = Selection {
+        focus: first
+            .hits
+            .match_at(first.viewport, 5., 5., u32::MAX)
+            .map(|h| h.key),
+        ..Default::default()
+    };
+    let inbox = Inbox::default();
+    assert!(inbox.post(&focus) && inbox.collect(&mut t, false));
+    p.apply(&set(3, 4, policy(100., 2., false)), 1.)
+        .unwrap()
+        .install_at(&mut t, at(200));
+    drop(show(&mut t, 200, 30., 1.25, 0., true));
+    let pin = show(&mut t, 400, 60., 1.5, 12., true);
+    let saved = pin.rasterize().unwrap();
+    let stale = t.motion_endpoints();
+    p.apply(&set(3, 4, policy(180., 2.5, false)), 1.)
+        .unwrap()
+        .install_at(&mut t, at(600));
+    stale.observe(at(650));
+    for (ms, angle, zoom, x) in [
+        (900, 60., 1.5, 12.),
+        (1100, 120., 1.75, 16.),
+        (1300, 180., 2., 20.),
+        (1700, 180., 2.5, 28.),
+        (2100, 180., 2.5, 36.),
+    ] {
+        let s = show(&mut t, ms, angle, zoom, x, true);
+        present(&t, &s, at(ms));
+        assert_eq!(t.motion_active(), ms < 2100);
+    }
+    assert!(!t.motion_active());
+    assert!(inbox.post(&Selection::default()) && inbox.collect(&mut t, false));
+    drop(show(&mut t, 2200, 180., 2.5, 36., false));
+    assert!(pin.rasterize().unwrap() == saved);
+}
+
+#[test]
+fn a_whole_turn_does_not_quantize_the_captured_or_changed_operand() {
+    let (mut p, mut t) = (Publisher::new(0), Tree::for_session(0));
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let card = |angle, entering: bool| {
+        let mut enter = scalar_spec(33, &[180., 360.], 200., "linear", &[0]);
+        enter[0] = 66;
+        attrs(
+            24.,
+            12.,
+            16.,
+            std::iter::once(number(33, angle))
+                .chain([sidebar::policy("rotate", 400., "linear")])
+                .chain(entering.then_some(enter))
+                .collect(),
+        )
+    };
+    p.apply(&doc(card(0., true)), 1.)
+        .unwrap()
+        .install_at(&mut t, start);
+    let show = |t: &mut Tree, ms, angle| {
+        ordinary_pose(
+            t,
+            at(ms),
+            doc(attrs(24., 12., 16., vec![number(33, angle)])),
+            [120., 64.],
+        )
+    };
+    let s = show(&mut t, 0, 180.);
+    present(&t, &s, start);
+    p.apply(&set(3, 4, card(720., false)), 1.)
+        .unwrap()
+        .install_at(&mut t, at(100));
+    for (ms, angle) in [
+        (100, 270.),
+        (200, 360.),
+        (300, 450.),
+        (400, 540.),
+        (600, 720.),
+    ] {
+        let s = show(&mut t, ms, angle);
+        present(&t, &s, at(ms));
+        assert_eq!(t.motion_active(), ms < 600);
+    }
+}
+
+#[test]
+fn sparse_style_edits_check_the_mounted_entrance_not_the_new_declaration() {
+    let (mut p, mut t) = (Publisher::new(0), Tree::for_session(0));
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let mut enter = keyframes(
+        &[
+            block(&[color([0, 0, 0]), number(33, 0.)]),
+            block(&[color([200, 0, 0]), number(33, 60.)]),
+        ],
+        400.,
+        "linear",
+        &[0],
+    );
+    enter[0] = 66;
+    p.apply(&doc(attrs(20., 12., 16., vec![enter])), 1.)
+        .unwrap()
+        .install_at(&mut t, start);
+    let show = |t: &mut Tree, ms, c, angle| {
+        ordinary_pose(
+            t,
+            at(ms),
+            doc(attrs(
+                20.,
+                12.,
+                16.,
+                vec![color([c, 0, 0]), number(33, angle)],
+            )),
+            [120., 64.],
+        )
+    };
+    let pin = show(&mut t, 0, 0, 0.);
+    present(&t, &pin, start);
+    let saved = pin.rasterize().unwrap();
+    let plain = attrs(20., 12., 16., vec![state(60, &[number(35, 0.5)])]);
+    p.apply(&set(3, 4, plain.clone()), 1.)
+        .unwrap()
+        .install_at(&mut t, at(100));
+    // No tag 66 or authored transform remains; an inactive style still conflicts
+    // with the capture, and its intermediate transform still needs a hit plane.
+    let bad = attrs(20., 12., 16., vec![state(60, &[color([0, 255, 0])])]);
+    assert!(
+        p.apply(&set(3, 4, bad), 1.)
+            .err()
+            .unwrap()
+            .contains("captured enter")
+    );
+    assert!(t.encode() == doc(plain));
+    drop(show(&mut t, 200, 100, 30.));
+    assert!(saved == pin.rasterize().unwrap());
+}

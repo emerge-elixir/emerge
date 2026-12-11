@@ -109,7 +109,16 @@ impl Totals {
             &mut self.groups,
             usize::from(stats.mounted_enter || a.animation.has_exit() || a.priced_group()),
         );
-        count(&mut self.poses, usize::from(a.priced_pose()));
+        // Removing tag 66 does not withdraw the mounted transform or its hit plane.
+        count(
+            &mut self.poses,
+            usize::from(
+                a.priced_pose()
+                    || stats.enter_fields()
+                        & (motion::fields::Field::Turn.bit() | motion::fields::Field::Zoom.bit())
+                        != 0,
+            ),
+        );
         count(&mut self.materials, usize::from(a.priced_material()));
         count(&mut self.material_bytes, a.priced_bytes());
         count(&mut self.scales, usize::from(a.layout_scale.is_some()));

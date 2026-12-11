@@ -544,9 +544,11 @@ struct Attrs {
     height_floor: Option<Bounds<f64>>,
     align: [Option<Alignment>; 2],
     space_evenly: bool,
+    // The mask belongs to the mount declaration, not to the scalar wire offsets.
+    enter_geometry: u16,
     // A change group binds only the raw operands it reads (Field::raw_slot).
-    // Without turn or zoom, slots 1 and 3 can hold the entrance offset and mask.
-    // Slot zero holds any paired material's intermediate byte growth.
+    // Group slot zero holds an entrance offset OR intermediate material growth:
+    // a regular material table cannot follow a captured entrance.
     shape_at: [u32; 4],
     secondary_policy_at: u32, // exit spec + axes, or the change table for an exit-free paired group
 
@@ -669,7 +671,7 @@ struct Subtree {
     reads_anchor_height: bool,
     // Per attachment: the writer must still price a captured enter after an attribute edit.
     mounted_enter: bool,
-    enter_geometry: u8,
+    enter_geometry: u16,
     mounts: usize,
     escapes: usize,
     child_group_runs: usize,
@@ -685,19 +687,20 @@ struct Subtree {
 impl Subtree {
     // Low two bits are captured literal pixel axes. A captured sharing entrance
     // instead needs proof of its Row site, even after its declaration is withdrawn.
-    const FILL_ENTER: u8 = 32;
+    const INK_SHIFT: u32 = 10;
+    const FILL_ENTER: u16 = 1 << 8;
     // Dropping paint from a captured pair must not revoke its dimension handoff.
-    const PAIRED_ENTER: u8 = 16;
+    const PAIRED_ENTER: u16 = 1 << 9;
     fn fill_enter(&self) -> bool {
         self.enter_geometry & Self::FILL_ENTER != 0
     }
     // If unchanged, even a retired literal entrance can only have released to the original width.
-    const UNCHANGED_WIDTH: u8 = 128;
+    const UNCHANGED_WIDTH: u16 = 128;
     fn enter_axes(&self) -> u8 {
-        self.enter_geometry & 3
+        self.enter_geometry as u8 & 3
     }
     fn enter_fields(&self) -> u8 {
-        self.enter_geometry & motion::fields::Field::HANDOFF
+        self.enter_geometry as u8 & motion::fields::Field::HANDOFF
     }
     fn unchanged_enter_width(&self) -> bool {
         self.enter_geometry & Self::UNCHANGED_WIDTH != 0

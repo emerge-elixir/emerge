@@ -68,9 +68,9 @@ defmodule Emerge.UI.Animation do
   it is added later to an already retained node.
 
   The enter spec is captured at mount time, so changing it later does not
-  affect the currently running enter animation. A `row/2` can enter with paint
-  translation and/or alpha: its children move together, without changing
-  the space allocated to the row or its siblings.
+  affect the currently running enter animation. A layout container can enter
+  with paint translation, rotation, scale or opacity. Its children move
+  together without changing the space allocated to its siblings.
 
   When an enter animation finishes, the element renders with its plain attrs
   again. To end on a different value, set it as a plain attr too.
@@ -103,7 +103,8 @@ defmodule Emerge.UI.Animation do
   A departing subtree is a visual ghost: its last displayed controls, labels,
   and Nearby content can fade or move together, but none take input. The
   ghost keeps its place in layout or overlay order until its last exit frame
-  is displayed. A retained child moved elsewhere remains live at its new site.
+  is displayed. A container with a bounded pixel width or height can shrink
+  on exit; siblings follow its sampled extent without restoring its input. A retained child moved elsewhere remains live at its new site.
 
       el(
         [
@@ -225,7 +226,7 @@ defmodule Emerge.UI.Animation do
 
   On such a card, `Interactive.mouse_over/1`, `Interactive.focused/1` and
   `Interactive.mouse_down/1`
-  may select solid background or font colors, or opacity between 0 and 1,
+  may select solid background, border or font colors, or opacity between 0 and 1,
   when neither animation owns the selected channel. Selection follows installed hit geometry;
   entering or leaving the card does not restart its slide or resize.
 
@@ -300,9 +301,13 @@ defmodule Emerge.UI.Animation do
   height, opacity) can have its own change policy. For example, the box can
   finish resizing in 200 ms while opacity eases in over 600 ms. The clocks
   start when the release is installed; an unshown release starts none of them.
-  A captured paint translation (`move_x` or `move_y`) can likewise hand off
-  to changes on that axis, with or without a size change. Regular paint may
-  run alongside these changes only on different fields.
+  Paint translation, `Transform.rotate/1`, `Transform.scale/1`, and opacity can
+  likewise hand off with or without a size change. Rotation retains its authored
+  angle: a target of 720 degrees is not the same change as a target of 360.
+  Regular paint may run alongside changes only on different fields. On an
+  eligible El without an exit, hover, focus and press may select solid background,
+  border or font colors and bounded opacity that none of the clocks owns.
+  Selecting or clearing a style does not restart the entrance or its successors.
   """
   @spec animate_enter(keyframes(), number(), curve()) :: animate_enter_attr()
   @spec animate_enter(keyframes(), number(), curve(), repeat()) :: animate_enter_attr()

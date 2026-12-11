@@ -38,16 +38,14 @@ impl Field {
         [1, 2, 31, 32, 33, 34, 35][self as usize]
     }
     pub const ALPHA: u8 = Self::Alpha.bit();
-    pub const HANDOFF: u8 =
-        Self::Width.bit() | Self::Height.bit() | Self::X.bit() | Self::Y.bit() | Self::ALPHA;
+    pub const HANDOFF: u8 = (1 << Self::ALL.len()) - 1;
     pub const fn bit(self) -> u8 {
         1 << self as usize
     }
     pub fn of(mask: u8) -> impl Iterator<Item = Self> {
         Self::ALL.into_iter().filter(move |f| mask & f.bit() != 0)
     }
-    // Only these targets require exact wire scalars. Keep the entrance offset
-    // (slot 1) and captured fields (slot 3) free on a width/opacity handoff.
+    // Keep exact authored scalars even when the displayed pose is quantized.
     pub(in crate::tree) fn raw_slot(self) -> Option<usize> {
         match self {
             Self::Turn => Some(1),

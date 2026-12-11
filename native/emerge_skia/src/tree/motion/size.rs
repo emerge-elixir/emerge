@@ -56,8 +56,10 @@ impl Pending {
             // The first paint target is immediate. Compare later goals with the exact
             // authored scalar (in particular, not the quantized opacity byte).
             let unchanged = match field {
-                fields::Field::Alpha | fields::Field::X | fields::Field::Y => old.is_none(),
-                _ => previous.sizing.axis(field as usize) == Length::Px(to),
+                fields::Field::Width | fields::Field::Height => {
+                    previous.sizing.axis(field as usize) == Length::Px(to)
+                }
+                _ => old.is_none(),
             };
             let from = if fill || unchanged {
                 to

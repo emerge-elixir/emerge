@@ -225,7 +225,20 @@ impl Subtree {
                 "fill entrance requires an independent El leaf and no competing animation".into(),
             );
         }
-        if self.mounted_enter && (a.states.any() || !self.accepts_enter_successor(a)) {
+        let captured = self.enter_fields();
+        if self.mounted_enter
+            && (a.states.any()
+                && (!shape.layout_container()
+                    || a.animation.has_exit()
+                    || !a.states.lifecycle_ink
+                    || a.states.ink_mask(a.states.present())
+                        & (self.enter_geometry >> Self::INK_SHIFT) as u8
+                        != 0)
+                || captured & motion::fields::Field::Turn.bit() != 0
+                    && a.rotation != Rotation::default()
+                || captured & motion::fields::Field::Zoom.bit() != 0 && a.layout_scale.is_some()
+                || !self.accepts_enter_successor(a))
+        {
             return Err("combining a captured enter with regular/change animation or interaction overrides is unsupported".into());
         }
         if self.enter_axes() != 0

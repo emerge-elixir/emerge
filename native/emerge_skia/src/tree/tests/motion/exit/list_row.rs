@@ -474,3 +474,51 @@ fn a_parent_cut_keeps_an_already_departing_child_at_its_installed_alpha() {
     next.install_at(&mut t, ms(391));
     assert!(!t.elements.slots.contains_key(inner));
 }
+
+#[test]
+fn a_shrinking_row_moves_its_follower_without_restoring_child_routes() {
+    let at = Instant::now();
+    let ms = |m| at + Duration::from_millis(m);
+    let out = exit(keyframes(
+        &[block(&[px(2, 7.)]), block(&[px(2, 0.)])],
+        200.,
+        "linear",
+        &[0],
+    ));
+    let mut enter = scalar_spec(33, &[-90., 0.], 100., "linear", &[0]);
+    enter[0] = 66;
+    let (mut t, mut p) = (Tree::for_session(0), Publisher::new(0));
+    p.apply(&list(surface(&[enter, out])), 1.)
+        .unwrap()
+        .install_at(&mut t, at);
+    let still = |turn| {
+        let mut control = Tree::default();
+        control.upload(&list(surface(&[number(33, turn)]))).unwrap();
+        draw(&mut control, at).rasterize().unwrap()
+    };
+    assert!(draw(&mut t, ms(250)).rasterize().unwrap() == still(-90.));
+    t.motion_endpoints().observe(ms(250));
+    assert!(draw(&mut t, ms(300)).rasterize().unwrap() == still(-45.));
+    let shown = draw(&mut t, ms(350));
+    p.apply_with_frame(&patch(2, 0, &[]), 1., None, shown.exit_frame.clone())
+        .unwrap()
+        .install_at(&mut t, ms(360));
+    let first = draw(&mut t, ms(800));
+    assert!(first.rasterize().unwrap() == shown.rasterize().unwrap());
+    t.motion_endpoints().observe(ms(800));
+    for (time, h) in [(900, 10.), (1000, 0.)] {
+        let s = draw(&mut t, ms(time));
+        let hit = |y| {
+            s.hits
+                .target_at(s.viewport, 2., y)
+                .map(|(_, i, x, y)| (i, x, y))
+        };
+        assert_eq!(hit(h + 2.), Some((5, 2., 2.)));
+        if h > 0. {
+            assert_eq!(hit(2.), None)
+        }
+        assert!(!p.has_finished_exit());
+    }
+    t.motion_endpoints().observe(ms(1100));
+    assert!(p.has_finished_exit());
+}

@@ -146,6 +146,18 @@ define_shapes!(
 );
 
 impl Shape {
+    pub fn layout_container(self) -> bool {
+        matches!(
+            self,
+            Self::El
+                | Self::Row
+                | Self::Column
+                | Self::WrappedRow
+                | Self::WrappedColumn
+                | Self::Paragraph
+                | Self::TextColumn
+        )
+    }
     pub fn editor(self) -> bool {
         matches!(self, Self::TextInput | Self::Multiline)
     }

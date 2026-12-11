@@ -19,7 +19,8 @@ impl std::ops::Deref for Handle {
             at: [0; 3],
             padding_at: 0,
             mask: 0,
-            inks: [0; 3],
+            inks: [0; 4],
+            lifecycle_ink: false,
             wide_metrics: false,
             pose: false,
             art: false,
@@ -89,7 +90,8 @@ pub(in crate::tree) struct States {
     pub(super) padding_at: u32,
     pub(in crate::tree) pose: bool,
     mask: u8,
-    inks: [u8; 3],
+    inks: [u8; 4],
+    pub(in crate::tree) lifecycle_ink: bool,
     pub(in crate::tree) wide_metrics: bool,
     pub(in crate::tree) art: bool,
     pub(in crate::tree) fonts: text::StyleFonts,
@@ -152,25 +154,25 @@ impl States {
                 mask | (u8::from(owners & selected != 0) << i)
             })
     }
-    pub(super) fn paint_channels(
-        &mut self,
-        raw: &[u8],
-        allow_ink: bool,
-        allow_alpha: bool,
-    ) -> Result<bool> {
+    pub(super) fn paint_channels(self, ink: bool, alpha: bool, border: bool) -> bool {
+        let allowed = 1 | (u8::from(ink) << 1) | (u8::from(alpha) << 2) | (u8::from(border) << 3);
+        self.ink_mask(self.present()) & !allowed == 0
+    }
+    pub(super) fn classify_ink(&mut self, raw: &[u8]) -> Result<bool> {
         for (i, at) in self.at.into_iter().enumerate().filter(|(_, at)| *at != 0) {
             let mut r = Reader(Reader(&raw[at as usize..]).block()?);
             for _ in 0..r.count()? {
                 match r.byte()? {
                     12 if r.byte()? == 0 => self.inks[0] |= 1 << i,
-                    35 if allow_alpha => {
+                    35 => {
                         if !(0. ..=1.).contains(&r.signed()?) {
                             return Ok(false);
                         }
                         self.inks[2] |= 1 << i;
                         continue;
                     }
-                    17 if allow_ink => self.inks[1] |= 1 << i,
+                    17 => self.inks[1] |= 1 << i,
+                    15 => self.inks[3] |= 1 << i,
                     _ => return Ok(false),
                 }
                 if r.0.first() == Some(&3) {

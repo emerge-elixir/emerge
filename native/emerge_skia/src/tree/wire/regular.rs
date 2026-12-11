@@ -87,6 +87,7 @@ pub(super) struct Reach {
     pub max_padding: f64,
     pub max_spacing: f64,
     max_offset: f64,
+    wide_zoom: bool,
     symbolic: bool,
     pub(super) max_px: [f64; 2],
     pub(super) shadow_extent: f64,
@@ -103,6 +104,18 @@ impl Reach {
                     .iter()
                     .fold(0, |mask, &tag| mask | (1 << index(tag).unwrap()))
                 == 0
+    }
+    pub fn entrance_fields(&self) -> u8 {
+        Field::ALL
+            .into_iter()
+            .filter(|f| self.has(f.tag()))
+            .fold(0, |mask, f| mask | f.bit())
+    }
+    pub fn ink_mask(&self) -> u8 {
+        [12, 17, 35, 15]
+            .into_iter()
+            .enumerate()
+            .fold(0, |mask, (i, tag)| mask | (u8::from(self.has(tag)) << i))
     }
     pub fn largest_offset(&self) -> f64 {
         self.max_offset
@@ -291,6 +304,7 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8], still: bool) -> Result<Reach> {
                 ZOOM if !(value as f32).is_finite() => {
                     return Err("paint scale exceeds device range".into());
                 }
+                ZOOM => reach.wide_zoom |= value.abs() > ENTER_OFFSET_LIMIT,
                 _ => (),
             }
         }
@@ -520,13 +534,14 @@ impl Spec {
             .flatten()
     }
     pub(super) fn supports_enter(self, reach: &Reach) -> bool {
-        let allowed = [12, 17, 31, 32, ALPHA]
+        let allowed = [12, 17, 31, 32, 33, 34, ALPHA]
             .into_iter()
             .fold(0, |mask, tag| mask | (1 << index(tag).unwrap()));
         self.material.is_none()
             && reach.backdrop.is_none()
             && reach.fields != 0
             && reach.fields & !allowed == 0
+            && !reach.wide_zoom
             && reach.max_offset <= ENTER_OFFSET_LIMIT
     }
     pub(super) fn entrance_axes(self, r: &Reach) -> Option<u8> {
@@ -534,19 +549,11 @@ impl Spec {
         (axes != 0
             && self.material.is_none()
             && r.backdrop.is_none()
-            && r.only(&[1, 2, 12, 17, 31, 32, ALPHA])
+            && r.only(&[1, 2, 12, 17, 31, 32, 33, 34, ALPHA])
             && r.max_px.iter().all(|v| *v <= ENTER_OFFSET_LIMIT)
+            && !r.wide_zoom
             && r.max_offset <= ENTER_OFFSET_LIMIT)
             .then_some(axes)
-    }
-    pub(super) fn entrance_fields(self, r: &Reach) -> u8 {
-        self.entrance_axes(r)
-            .or_else(|| (self.supports_enter(r) && (r.has(31) || r.has(32))).then_some(0))
-            .map_or(0, |axes| {
-                axes | Field::of(Field::HANDOFF & !3)
-                    .filter(|f| r.has(f.tag()))
-                    .fold(0, |mask, f| mask | f.bit())
-            })
     }
     // On an exit-eligible block, identify just the animated channels that
     // must not revert to base when the captured clock is removed.
@@ -605,7 +612,8 @@ impl Spec {
     }
     pub fn from_enter(a: &Attrs, raw: &[u8]) -> Self {
         if a.animation.follows() || a.change_enter() {
-            let data = Reader(&raw[a.shape_at[1] as usize..]).block().unwrap();
+            let offset = a.shape_at[a.motion_effect.entrance_slot()] as usize;
+            let data = Reader(&raw[offset..]).block().unwrap();
             Self::read_rows(raw, data, a.has_fill_enter().then_some(1))
                 .expect("validated paired entrance")
         } else {

@@ -104,27 +104,45 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
         )
       end
 
-      def render(%{pose: {:depart, show?}}) do
+      def render(%{pose: {kind, show?}}) when kind in [:depart, :shrink_row] do
         kids =
-          if show?,
-            do: [
-              el(
-                [
-                  key(:card),
-                  width(px(24)),
-                  height(fill()),
-                  Background.color(:red),
-                  Event.on_click(:card),
-                  Animation.animate_exit(
-                    [[Transform.alpha(1)], [Transform.alpha(0)]],
-                    400,
-                    :linear
-                  )
-                ],
-                none()
-              )
-            ],
-            else: []
+          case {kind, show?} do
+            {_, false} ->
+              []
+
+            {:shrink_row, true} ->
+              [
+                row(
+                  [
+                    key(:card),
+                    width(px(24)),
+                    height(fill()),
+                    Background.color(:red),
+                    Animation.animate_exit([[width(px(24))], [width(px(0))]], 400, :linear)
+                  ],
+                  [el([width(fill()), height(fill()), Event.on_click(:card)], none())]
+                )
+              ]
+
+            {:depart, true} ->
+              [
+                el(
+                  [
+                    key(:card),
+                    width(px(24)),
+                    height(fill()),
+                    Background.color(:red),
+                    Event.on_click(:card),
+                    Animation.animate_exit(
+                      [[Transform.alpha(1)], [Transform.alpha(0)]],
+                      400,
+                      :linear
+                    )
+                  ],
+                  none()
+                )
+              ]
+          end
 
         row(
           [width(fill()), height(fill())],
@@ -275,6 +293,18 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
               {&row/2, fn n -> [width(px(n))] end,
                [Animation.change([width(px(goal))], 400, :linear), height(px(16))],
                &Transform.move_x/1}
+
+            :turn ->
+              {&row/2, fn n -> [width(px(n)), Transform.rotate(if n == 8, do: 0, else: 180)] end,
+               [
+                 height(px(16)),
+                 Animation.change([width(px(goal))], 400, :linear),
+                 Animation.change(
+                   [Transform.rotate(%{32 => 0, 48 => 90, 40 => 360}[goal])],
+                   150,
+                   :linear
+                 )
+               ], &Transform.move_x/1}
 
             :height ->
               {&column/2, fn n -> [height(px(n))] end,
@@ -778,6 +808,40 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
         assert_receive {:routed, {:peer, %{x: 8.0, y: 4.0}}}
       end
 
+      defp await_follower(r, revision) do
+        click_point(r, {8.0, 4.0})
+
+        receive do
+          {:routed, {:peer, %{x: 8.0, y: 4.0}}} -> :ok
+          {:routed, {:card, _}} -> flunk("a ghost received a click")
+        after
+          10 ->
+            stage(:installed, revision)
+            await_follower(r, revision)
+        end
+      end
+
+      test "an unseen shrinking container keeps its live routes until the cut installs", %{
+        v: v,
+        r: r
+      } do
+        send(v, {:pose, {:shrink_row, true}})
+        stage(:installed, 3)
+        gate(r, :opportunity, true)
+        send(v, {:pose, {:shrink_row, false}})
+        stage(:ready, 4)
+        Process.sleep(450)
+        click_point(r, {8.0, 4.0})
+        assert_receive {:routed, {:card, %{x: 8.0, y: 4.0}}}
+        gate(r, :opportunity, false)
+        stage(:installed, 4)
+        click_point(r, {8.0, 4.0})
+        refute_received {:routed, {:card, _}}
+        # The follower runs from x=24 to x=0. Only its installed terminal
+        # inverse gives local x=8 at the original red coordinate.
+        await_follower(r, 4)
+      end
+
       for kind <- [:entrance, :regular_start] do
         test "holding the first ready #{kind} past its duration does not consume its clock", %{
           v: v,
@@ -815,7 +879,7 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
         end
       end
 
-      for axis <- [:width, :height, :box, :fade, :box_fade] do
+      for axis <- [:width, :height, :box, :fade, :box_fade, :turn] do
         test "rejecting the #{axis} entrance release starts neither successor", %{v: v, r: r} do
           axis = unquote(axis)
           point = if unquote(axis != :height), do: &{&1, 2.0}, else: &{2.0, &1}
@@ -866,7 +930,11 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
           end
 
           click_point(r, point.(10.0))
-          assert_receive {:routed, {:latest, %{x: 2.0, y: 2.0}}}
+          assert_receive {:routed, {:latest, %{x: release_x, y: release_y}}}
+          # A half turn covers the same blue rectangle but reverses the local pick.
+          {ex, ey} = if unquote(axis == :turn), do: {30, 14}, else: {2, 2}
+          assert_in_delta release_x, ex, 0.001
+          assert_in_delta release_y, ey, 0.001
           gate(r, :commands, false)
 
           {x, y} = point.(55)

@@ -242,6 +242,133 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
            end) =~ "Animation.animate"
   end
 
+  test "captured paint transforms and disjoint focus ink survive full and sparse projection" do
+    make = fn angle, enter ->
+      el(
+        [
+          width(px(24)),
+          height(px(12)),
+          Background.color(:red),
+          Border.width(2),
+          Animation.change([Transform.rotate(angle)], 300, :linear),
+          Animation.change([Transform.scale(1.5)], 600, :ease_in),
+          Animation.animate([[Transform.move_y(2)], [Transform.move_y(12)]], 800, :linear),
+          Interactive.focused([Border.color(:green), Transform.alpha(0.5)]),
+          Event.on_click(:box)
+        ] ++
+          if(enter,
+            do: [
+              Animation.animate_enter(
+                [
+                  [Transform.rotate(0), Transform.scale(1)],
+                  [Transform.rotate(60), Transform.scale(2)]
+                ],
+                400,
+                :linear
+              )
+            ],
+            else: []
+          ),
+        none()
+      )
+    end
+
+    for policy <- [:reject, :warn_and_skip] do
+      r = start(config(policy))
+      cold = make.(90, true)
+      {state, kept} = EmergeSkia.upload_tree(r, cold)
+      assert kept.attrs == cold.attrs
+      next = make.(180, false)
+      {_, kept} = EmergeSkia.patch_tree(r, state, next)
+      assert kept.attrs == next.attrs
+    end
+
+    # Detached render has no mount or change clock: regular row zero over the authored targets.
+    opts = [otp_app: :emerge, width: 60, height: 24]
+
+    plain =
+      el(
+        [
+          width(px(24)),
+          height(px(12)),
+          Background.color(:red),
+          Border.width(2),
+          Transform.rotate(90),
+          Transform.scale(1.5),
+          Transform.move_y(2)
+        ],
+        none()
+      )
+
+    for render <- [
+          &EmergeSkia.TreeRenderer.render_to_pixels/3,
+          &EmergeSkia.TreeRenderer.render_to_png/3
+        ] do
+      assert render.(make.(90, true), opts, 5000) == render.(plain, opts, 5000)
+    end
+  end
+
+  test "skipping a regular border-color conflict preserves the independent change and entrance" do
+    enter = Animation.animate_enter([[Transform.rotate(0)], [Transform.rotate(45)]], 400, :linear)
+
+    card =
+      el(
+        [
+          width(px(16)),
+          height(px(10)),
+          Border.width(2),
+          Animation.change([Transform.rotate(90)], 600, :ease_in),
+          Animation.animate([[Border.color(:red)], [Border.color(:blue)]], 800, :linear),
+          enter,
+          Interactive.focused([Border.color(:green)]),
+          Event.on_click(:card)
+        ],
+        none()
+      )
+
+    assert_raise RuntimeError, fn -> EmergeSkia.upload_tree(start(config(:reject)), card) end
+
+    assert capture_log(fn ->
+             {_, projected} = EmergeSkia.upload_tree(start(config(:warn_and_skip)), card)
+
+             assert Map.delete(projected.attrs, :__attrs_hash) ==
+                      Map.drop(card.attrs, [:__attrs_hash, :animate])
+           end) =~ "Animation.animate"
+  end
+
+  test "an inactive pressed color cannot claim captured ink" do
+    tree =
+      el(
+        [
+          width(px(12)),
+          height(px(12)),
+          Event.on_click(:box),
+          Interactive.mouse_down([Background.color(:red)]),
+          Animation.animate_enter(
+            [
+              [Background.color(:green), Transform.rotate(10)],
+              [Background.color(:blue), Transform.rotate(30)]
+            ],
+            400,
+            :linear
+          ),
+          Animation.change([Transform.rotate(90)], 300, :linear)
+        ],
+        none()
+      )
+
+    assert_raise RuntimeError, ~r/enter animation with interaction overrides/, fn ->
+      EmergeSkia.upload_tree(start(config(:reject)), tree)
+    end
+
+    assert capture_log(fn ->
+             {_, projected} = EmergeSkia.upload_tree(start(config(:warn_and_skip)), tree)
+
+             assert Map.delete(projected.attrs, :__attrs_hash) ==
+                      Map.drop(tree.attrs, [:__attrs_hash, :animate_enter])
+           end) =~ "Animation.animate_enter"
+  end
+
   test "a dimension entrance cannot take over an uncaptured axis or a paint change" do
     for {axes, targets} <- [
           {[&height/1], [width(px(20))]},
@@ -1245,10 +1372,10 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
   test "an unqualified enter is omitted as a whole, not partially played" do
     for {rows, repeat} <- [
           {[
-             [Transform.move_y(12), Transform.rotate(0)],
-             [Transform.move_y(0), Transform.rotate(90)]
+             [Transform.move_y(12), rotate(0)],
+             [Transform.move_y(0), rotate(90)]
            ], :once},
-          {[[Transform.scale(1)], [Transform.scale(2)]], :loop},
+          {[[Transform.scale(1)], [Transform.scale(65_537)]], :loop},
           {[[Transform.move_x(65_537)], [Transform.move_x(0)]], :once}
         ] do
       strict = start(config(:reject))

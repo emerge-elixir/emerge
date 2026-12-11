@@ -451,12 +451,12 @@ impl Batch {
                         if a.has_fill_enter() {
                             return (true, Subtree::FILL_ENTER);
                         }
-                        let enter = a.motion_effect == MotionEffect::Enter
-                            || a.change_enter()
-                            || (a.animation.follows() && a.shape_at[1] != 0);
-                        let fields = if enter { a.shape_at[3] as u8 } else { 0 };
+                        let fields = a.enter_geometry;
+                        if fields == 0 {
+                            return (false, 0);
+                        }
                         let plain = a.motion_effect == MotionEffect::Enter && fields & 3 == 1;
-                        (enter, fields | (u8::from(plain) * Subtree::UNCHANGED_WIDTH))
+                        (true, fields | (u16::from(plain) * Subtree::UNCHANGED_WIDTH))
                     },
                     |k| {
                         let m = e.slots[k].stats;

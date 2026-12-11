@@ -311,7 +311,11 @@ Family bit 20 extends intrinsic operands to stationary layout subtrees: independ
 
 Family bit 21 admits a wrap host with an independently offered fill width, finite weighted destinations, passive measured fill minima and static cap redistribution, and a sole looping pixel-to-fill owner. A bounded group of empty forward owners with one loop, no horizontal gap and zero goal minima has exactly one destination line: use the linear finite/loop forecast even if the sampled pixel row wraps. The loop retains its authored period on reoffer; on crossing periods only the current interval matters. At finite joint release restore each terminal key, not unit fill. No EMRG record or new NIF export.
 
+Family bit 22 extends El entrances and their successors to paint turn and bounded paint zoom (tags 33/34, not layout transforms). Tag 84 may take over only captured scalar fields; tag 65 keeps its own timing. On eligible scalar compositions tags 46/59/60 can select disjoint solid border, background and font colors or bounded alpha. Check every declared variant against the original mount capture, not just against the current tag 66 or the installed selection. No new record, export or changed detached clock behavior.
+
 Family bit 23 admits one looping pixel-to-fill width beside finite pixel-to-fill widths across changing WrappedRow lines. Partition separately for the loop goal (frozen finite charges) and the finite goals (frozen loop charge). Use ordinary measured slots, minima, caps and gaps in each partition; ordinary layout places the sampled widths. Earlier libraries retain their own live admission rules. No wire change.
+
+Family bit 24 extends tag 66 paint entrances to layout containers, and bounded literal dimension exits (tag 67) to non-root layout containers. Installation still controls clock origins and terminal retirement. This does not grant arbitrary symbolic size exits or cross-field handoffs.
 
 Extension bits 50–51 keep their opacity-only meanings. A missing field or unknown family version
 grants nothing beyond the historical extension mask. EMRG v10/v11 are unchanged.
@@ -319,16 +323,16 @@ grants nothing beyond the historical extension mask. EMRG v10/v11 are unchanged.
 Only a new live attachment captures tag `66`; later declarations cannot replay
 it. Detached layout/render ignores the clock. Extension bit 60 admits bounded
 paint X/Y translation and/or alpha on a Row as well as an El, with the same
-nonempty field set in every keyframe. The Row cannot combine these lifecycle
-fields with a regular or change policy.
+nonempty field set in every keyframe. At the bit-60 boundary the Row could not combine these lifecycle
+fields with a regular or change policy; family bit 24 extends the paint path.
 
 Tag `67` declares a once-only exit on a non-root subtree. Bit 63 admits paint
 translation and/or alpha without filtering the owner, descendants or child count.
 Removal captures the installed visual records, including ordinary and Nearby
 edges. They keep their layout or overlay positions but contribute no input.
 Only installation of the terminal exit frame permits reclamation. Size-changing
-live exits still require an El and independently bounded pixel operands, not
-symbolic lengths. Detached export validates but does not apply the exit; a
+live exits require independently bounded pixel operands, not symbolic lengths.
+Without family bit 24, only El admits this kind of exit. Detached export validates but does not apply the exit; a
 dormant exit does not suppress a supported regular first frame.
 
 Older live readers admitted a plain El card under an El, Row or Column. Bit 60

@@ -47,7 +47,10 @@ defmodule EmergeSkia.Compatibility do
   @wrapped_text_family 524_288
   @intrinsic_tree_family 1_048_576
   @measured_pool_family 2_097_152
+  @lifecycle_family 16_777_216
+  @containers [:el, :row, :column, :wrapped_row, :wrapped_column, :paragraph, :text_column]
   @mixed_wrap_family 8_388_608
+  @paint_handoff_family 4_194_304
   @mixed_row_family 8192
   @mixed_pool_family 16384
   @translation_handoff_family 32768
@@ -1183,6 +1186,22 @@ defmodule EmergeSkia.Compatibility do
     end)
   end
 
+  # Project the regular table before judging its change partner, then the entrance
+  # against the policies that survived. A rejected clock no longer owns a channel.
+  # Static and single-policy declarations need no ordering or list construction.
+  defp policy_order(attrs)
+       when (is_map_key(attrs, :animate) and is_map_key(attrs, :animate_change)) or
+              (is_map_key(attrs, :animate_enter) and
+                 (is_map_key(attrs, :animate) or is_map_key(attrs, :animate_change))) do
+    keys = [:animate, :animate_change, :animate_enter]
+
+    Enum.reduce(Enum.reverse(keys), Map.to_list(Map.drop(attrs, keys)), fn key, rest ->
+      if Map.has_key?(attrs, key), do: [{key, Map.fetch!(attrs, key)} | rest], else: rest
+    end)
+  end
+
+  defp policy_order(attrs), do: attrs
+
   defp attributes(
          %{attrs: attrs, type: kind} = element,
          %{
@@ -1200,20 +1219,28 @@ defmodule EmergeSkia.Compatibility do
          site,
          {host, incoming, edge, inherited}
        ) do
+    current_handoff? = (families &&& @paint_handoff_family) != 0
+    entries = if current_handoff?, do: policy_order(attrs), else: attrs
+
     {kept, mask} =
-      Enum.reduce(attrs, {attrs, 0}, fn
+      Enum.reduce(entries, {attrs, 0}, fn
         {:animate_change, val}, {kept, mask} when pixel_change? ->
+          attrs = if current_handoff?, do: kept, else: attrs
           fields = Validation.validate_projection_attr!(:animate_change, val)
+
+          literal? =
+            is_nil(attrs[:animate_exit]) and
+              Enum.all?(fields, fn {f, _} ->
+                f not in [:width, :height] or match?({:px, _}, attrs[f])
+              end)
 
           styles =
             size_styles?(
               attrs,
               extensions,
-              (families &&& @style_alpha_family) != 0 and is_nil(attrs[:animate_exit]) and
-                not Map.has_key?(fields, :alpha) and
-                Enum.all?(fields, fn {f, _} ->
-                  f not in [:width, :height] or match?({:px, _}, attrs[f])
-                end)
+              literal? and (families &&& @style_alpha_family) != 0 and
+                not Map.has_key?(fields, :alpha),
+              literal? and (families &&& @paint_handoff_family) != 0
             )
 
           supported_axis? =
@@ -1294,24 +1321,32 @@ defmodule EmergeSkia.Compatibility do
               )
 
           if not turning? and spec.repeat == :once and not is_nil(axes) and
-               exit_card?(element, host, extensions, axes),
+               (exit_card?(element, host, extensions, axes) or
+                  ((families &&& @lifecycle_family) != 0 and kind in @containers)),
              do: {kept, mask},
              else: {Map.delete(kept, :animate_exit), mask ||| @bits.animate_exit}
 
         {:animate_enter, val}, {kept, mask} when enter? ->
+          # Old renderers retain their historical choice between a pair and an entrance.
+          attrs = if current_handoff?, do: kept, else: attrs
           spec = Emerge.Engine.AttrValidation.normalize_animation!(:animate_enter, val)
 
           row? =
             kind == :row and (extensions &&& @row_lifecycle_bit) != 0 and
               is_nil(attrs[:animate]) and is_nil(attrs[:animate_change]) and
-              enter_translation?(spec)
+              enter_paint?(spec, false)
 
-          if (kind == :el or row?) and no_overrides?(attrs) and
-               enter_successor?(attrs, extensions) and
+          if (kind == :el or row? or
+                ((families &&& @lifecycle_family) != 0 and kind in @containers and
+                   is_nil(attrs[:animate_change]) and entrance?(spec, extensions, families) and
+                   successor?(attrs[:animate], extensions, families))) and
+               enter_styles?(attrs, spec, extensions, families, kind) and
+               enter_successor?(attrs, extensions, families) and
                (is_nil(attrs[:animate_change]) or
-                  change_entrance?(element, spec, extensions, families)) and
+                  change_entrance?(%{element | attrs: attrs}, spec, extensions, families)) and
                ((extensions &&& 1) != 0 or spec.repeat in [:once, 1]) and
-               (entrance?(spec, extensions) or pixel_entrance?(spec, attrs, extensions) or
+               (entrance?(spec, extensions, families) or
+                  pixel_entrance?(spec, attrs, extensions, families) or
                   (site == :fill_enter_row and fill_enter?(val))),
              do: {kept, mask},
              else: {Map.delete(kept, :animate_enter), mask ||| @bits.animate_enter}
@@ -1405,7 +1440,8 @@ defmodule EmergeSkia.Compatibility do
              attrs,
              ext,
              (families &&& @style_alpha_family) != 0 and not Map.has_key?(fields, :alpha) and
-               not Map.has_key?(first, :alpha)
+               not Map.has_key?(first, :alpha),
+             (families &&& @paint_handoff_family) != 0
            ) and
            (is_nil(axis) or match?({:px, _}, attrs[axis])) and
            Enum.all?(@states, fn key ->
@@ -1453,13 +1489,13 @@ defmodule EmergeSkia.Compatibility do
     axes = Enum.filter([:width, :height], &Map.has_key?(first, &1))
 
     cond do
-      axes == [] and enter_translation?(spec) ->
+      axes == [] and enter_paint?(spec) ->
         []
 
       axes != [] and (ext &&& 16_777_216) != 0 and is_nil(attrs[:layout_rotate]) and
         Enum.all?(axes, &match?({:px, v} when v <= 65_536, attrs[&1])) and
         Enum.all?(rows, fn row -> Enum.all?(axes, &match?({:px, v} when v <= 65_536, row[&1])) end) and
-          enter_translation?(%{spec | keyframes: Enum.map(rows, &Map.drop(&1, axes))}) ->
+          enter_paint?(%{spec | keyframes: Enum.map(rows, &Map.drop(&1, axes))}) ->
         axes
 
       true ->
@@ -1593,8 +1629,13 @@ defmodule EmergeSkia.Compatibility do
     fade? = Map.has_key?(a.animate_change, :alpha)
     translates? = Enum.any?([:move_x, :move_y], &Map.has_key?(a.animate_change, &1))
 
+    paint? =
+      Enum.any?([:rotate, :scale], &Map.has_key?(a.animate_change, &1)) or
+        (captured == [] and fade? and not translates?)
+
     family =
       case captured do
+        _ when paint? -> @paint_handoff_family
         _ when translates? -> @translation_handoff_family
         [:width] when fade? -> @opacity_handoff_family
         [_ | _] when fade? -> @box_opacity_handoff_family
@@ -1606,8 +1647,8 @@ defmodule EmergeSkia.Compatibility do
 
     eligible? =
       Enum.all?(a.animate_change, fn
-        {f, _} when f in [:alpha, :move_x, :move_y] ->
-          (captured != [] or translates?) and Map.has_key?(first, f) and is_number(a[f])
+        {f, _} when f in [:alpha, :move_x, :move_y, :rotate, :scale] ->
+          (captured != [] or translates? or paint?) and Map.has_key?(first, f) and is_number(a[f])
 
         {axis, _} ->
           axis in captured and match?({:px, goal} when goal <= @max_change_width, a[axis])
@@ -1615,11 +1656,12 @@ defmodule EmergeSkia.Compatibility do
 
     captured_run? =
       if captured == [],
-        do: translates? and entrance?(enter, ext),
-        else: pixel_entrance?(enter, a, ext)
+        do: (translates? or paint?) and entrance?(enter, ext, families),
+        else: pixel_entrance?(enter, a, ext, families)
 
     cond do
-      !eligible? || (translates? and (families &&& @translation_handoff_family) == 0) ||
+      !eligible? || (paint? and (families &&& @paint_handoff_family) == 0) ||
+        (translates? and (families &&& @translation_handoff_family) == 0) ||
         a[:animate_exit] || a[:layout_scale] ->
         false
 
@@ -1630,29 +1672,54 @@ defmodule EmergeSkia.Compatibility do
              ((families &&& family) != 0 and captured_run?))
 
       true ->
-        successor?(a.animate, ext) and captured_run? and
+        successor?(a.animate, ext, families) and captured_run? and
           ((families &&& family) != 0 or not paired_paint?(a, a.animate_change, ext, families))
     end
   end
 
-  defp enter_successor?(attrs, extensions) do
-    successor?(attrs[:animate], extensions) or
+  defp enter_styles?(attrs, %{keyframes: [first | _]}, ext, families, kind) do
+    regular =
+      if attrs[:animate],
+        do: hd(Emerge.Engine.AttrValidation.normalize_animation!(attrs.animate).keyframes),
+        else: %{}
+
+    owned = Map.merge(first, regular) |> Map.merge(attrs[:animate_change] || %{})
+
+    transforms? =
+      (is_nil(attrs[:layout_rotate]) or not Map.has_key?(first, :rotate)) and
+        (is_nil(attrs[:layout_scale]) or not Map.has_key?(first, :scale))
+
+    transforms? and
+      (no_overrides?(attrs) or
+         (((kind == :el and (families &&& @paint_handoff_family) != 0) or
+             (kind in @containers and (families &&& @lifecycle_family) != 0)) and
+            is_nil(attrs[:animate_exit]) and
+            size_styles?(attrs, ext, true, true) and
+            Enum.all?(@states, fn key ->
+              Enum.all?(Map.get(attrs, key, %{}), fn {f, _} -> not Map.has_key?(owned, f) end)
+            end)))
+  end
+
+  defp enter_successor?(attrs, extensions, families) do
+    successor?(attrs[:animate], extensions, families) or
       ((extensions &&& 131_072) != 0 and
          pixel_entrance?(
            Emerge.Engine.AttrValidation.normalize_animation!(attrs.animate),
            attrs,
-           extensions
+           extensions,
+           families
          ))
   end
 
-  defp successor?(nil, _), do: true
+  defp successor?(val, extensions, families \\ 0)
+  defp successor?(nil, _, _), do: true
 
-  defp successor?(val, extensions) do
+  defp successor?(val, extensions, families) do
     (extensions &&& 128) != 0 and
-      entrance?(Emerge.Engine.AttrValidation.normalize_animation!(val), extensions)
+      entrance?(Emerge.Engine.AttrValidation.normalize_animation!(val), extensions, families)
   end
 
-  defp pixel_entrance?(%{keyframes: [first | _] = rows} = spec, attrs, extensions) do
+  defp pixel_entrance?(%{keyframes: [first | _] = rows} = spec, attrs, extensions, families \\ 0) do
     axes = Enum.filter([:width, :height], &Map.has_key?(first, &1))
 
     (extensions &&& 65536) != 0 and axes != [] and
@@ -1662,23 +1729,26 @@ defmodule EmergeSkia.Compatibility do
       is_nil(attrs[:layout_rotate]) and attrs[:scrollbar_x] != true and
       attrs[:scrollbar_y] != true and Enum.all?(axes, &match?({:px, _}, attrs[&1])) and
       Enum.all?(rows, fn row -> Enum.all?(axes, &match?({:px, v} when v <= 65_536, row[&1])) end) and
-      entrance?(%{spec | keyframes: Enum.map(rows, &Map.drop(&1, axes))}, extensions)
+      entrance?(%{spec | keyframes: Enum.map(rows, &Map.drop(&1, axes))}, extensions, families)
   end
 
-  defp entrance?(spec, extensions),
-    do: enter_translation?(spec) or solid_policy?(spec, extensions, &enter_translation?/1)
+  defp entrance?(spec, extensions, families) do
+    transforms? = (families &&& @paint_handoff_family) != 0
+    paint? = &enter_paint?(&1, transforms?)
+    paint?.(spec) or solid_policy?(spec, extensions, paint?)
+  end
 
-  defp enter_translation?(%{keyframes: rows}) do
+  defp enter_paint?(%{keyframes: rows}, transforms? \\ false) do
     Enum.all?(rows, fn row ->
       Enum.all?(row, fn
         {:alpha, _} -> true
         {axis, v} when axis in [:move_x, :move_y] -> abs(v) <= 65_536
+        {:rotate, _} -> transforms?
+        {:scale, v} -> transforms? and abs(v) <= 65_536
         _ -> false
       end)
     end)
   end
-
-  defp enter_translation?(_), do: false
 
   defp regular_scope do
     cond do
@@ -1924,13 +1994,23 @@ defmodule EmergeSkia.Compatibility do
     fields = Map.keys(first)
 
     cond do
+      kind != :el and kind in @containers and (families &&& @lifecycle_family) != 0 and
+          entrance?(spec, extensions, families) ->
+        no_overrides?(attrs) or
+          (is_nil(attrs[:animate_exit]) and size_styles?(attrs, extensions, true, true) and
+             Enum.all?(@states, fn key ->
+               Enum.all?(Map.get(attrs, key, %{}), fn {f, _} -> not Map.has_key?(first, f) end)
+             end))
+
       (extensions &&& 4) == 0 or
           not size_styles?(
             attrs,
             extensions,
             (families &&& @style_alpha_family) != 0 and kind == :el and
               is_nil(attrs[:animate_exit]) and
-                fields -- [:background, :font_color, :move_x, :move_y, :rotate, :scale] == []
+                fields -- [:background, :font_color, :move_x, :move_y, :rotate, :scale] == [],
+            (families &&& @paint_handoff_family) != 0 and kind == :el and
+              is_nil(attrs[:animate_exit]) and :border_color not in fields
           ) ->
         false
 
@@ -2094,14 +2174,14 @@ defmodule EmergeSkia.Compatibility do
     end
   end
 
-  defp size_styles?(attrs, extensions, allow_alpha \\ false) do
+  defp size_styles?(attrs, extensions, allow_alpha \\ false, allow_border \\ false) do
     if (extensions &&& 4) == 0 do
       no_overrides?(attrs)
     else
       Enum.all?(@states, fn key ->
         Enum.all?(Map.get(attrs, key, %{}), fn {field, color} ->
           (field == :alpha and allow_alpha and is_number(color) and color >= 0 and color <= 1) or
-            (field in [:background, :font_color] and
+            ((field in [:background, :font_color] or (field == :border_color and allow_border)) and
                (is_atom(color) or match?({kind, _} when kind in [:color_rgb, :color_rgba], color)))
         end)
       end)

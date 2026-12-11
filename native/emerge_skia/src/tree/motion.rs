@@ -239,8 +239,48 @@ impl Track {
         self.terminal = done;
         true
     }
-    fn release_enter(&mut self) {
+    fn select_colors(&mut self, mask: u8) {
+        let a = self.source.styled(mask);
+        // A paired table and its states have disjoint ownership. Restore
+        // only the channels the states can select (including on leave);
+        // the other ink may be between regular rows, not at key zero.
+        let states = &self.source.attrs.states;
+        let mut inks = states.ink_mask(states.present());
+        if !matches!(self.property, Property::Enter(..))
+            && !self.source.attrs.motion_effect.paired_paint()
+        {
+            inks |= 3;
+        }
+        if inks & 1 != 0 {
+            self.pose.background = a.background;
+            self.pose.decor.background_gradient = a.decor.background_gradient;
+            self.pose.image_src = a.image_src;
+        }
+        if inks & 2 != 0 {
+            self.pose.color = a.color;
+            self.pose.font_gradient = a.font_gradient;
+        }
+        if inks & 8 != 0 {
+            self.pose.decor.border_color = a.decor.border_color;
+            self.pose.decor.border_gradient = a.decor.border_gradient;
+        }
+        if inks & 4 != 0 {
+            self.pose.opacity = a.opacity;
+        }
+        if let Property::Regular(spec) = self.property {
+            self.current.apply_selected(
+                &mut self.pose,
+                &self.source.raw,
+                Some(spec),
+                self.source.attrs.states.ink_mask(mask),
+            );
+        }
+    }
+    fn release_enter(&mut self, style: u8) {
         self.pose.clone_from(&self.source.attrs);
+        if style != 0 {
+            self.select_colors(style);
+        }
         if self.source.attrs.animation.follows() {
             Spec::from_attrs(&self.source.attrs, &self.source.raw).apply(
                 &self.source.raw,
@@ -285,7 +325,7 @@ impl Track {
                 return false;
             }
             self.remember(change);
-            self.release_enter();
+            self.release_enter(0);
             self.end = Some(Default::default());
         } else {
             if self.current == pos && !done {
@@ -428,35 +468,7 @@ impl Motion {
     }
     pub fn select_colors(&mut self, k: Key, mask: u8) {
         if let Some(t) = self.tracks.get_mut(&k) {
-            let a = t.source.styled(mask);
-            // A paired table and its states have disjoint ownership. Restore
-            // only the channels the states can select (including on leave);
-            // the other ink may be between regular rows, not at key zero.
-            let states = &t.source.attrs.states;
-            let mut inks = states.ink_mask(states.present());
-            if !t.source.attrs.motion_effect.paired_paint() {
-                inks |= 3;
-            }
-            if inks & 1 != 0 {
-                t.pose.background = a.background;
-                t.pose.decor.background_gradient = a.decor.background_gradient;
-                t.pose.image_src = a.image_src;
-            }
-            if inks & 2 != 0 {
-                t.pose.color = a.color;
-                t.pose.font_gradient = a.font_gradient;
-            }
-            if inks & 4 != 0 {
-                t.pose.opacity = a.opacity;
-            }
-            if let Property::Regular(spec) = t.property {
-                t.current.apply_selected(
-                    &mut t.pose,
-                    &t.source.raw,
-                    Some(spec),
-                    t.source.attrs.states.ink_mask(mask),
-                );
-            }
+            t.select_colors(mask);
         }
     }
     fn unlist(&mut self, slot: usize) {
@@ -612,7 +624,7 @@ impl Motion {
                 t.source = source.clone();
                 if t.terminal {
                     if !keep_fill {
-                        t.release_enter();
+                        t.release_enter(0);
                     }
                     t.end = Some(Default::default());
                 }
@@ -888,7 +900,7 @@ impl Tree {
                     spec.apply(&captured.raw, v.value().unwrap(), &mut t.pose)
                 }
                 Property::Enter(..) => {
-                    t.release_enter();
+                    t.release_enter(e.attrs.active.get(&k).copied().unwrap_or(0));
                     true
                 }
                 _ => {
