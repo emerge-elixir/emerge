@@ -46,6 +46,18 @@ impl Quota {
     pub fn reserve(&self, n: usize) -> Result<Grant, String> {
         self.allowance().reserve(n)
     }
+    // An independent media reader must not overwrite the edit writer’s armed retry extent.
+    pub fn reserve_reader(&self, n: usize) -> Result<Grant, String> {
+        if n > self.single_limit() {
+            return Err(LIMIT.into());
+        }
+        let old = self.claim(n).map_err(|_| BUSY)?;
+        self.0.peak.fetch_max(old + n, Relaxed);
+        Ok(Grant {
+            quota: self.clone(),
+            n,
+        })
+    }
     // Detached staging has no version writer or credit protocol.
     pub fn reserve_inline(&self, n: usize) -> Result<Grant, String> {
         self.take(n, n)

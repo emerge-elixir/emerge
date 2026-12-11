@@ -394,6 +394,8 @@ defmodule EmergeSkia.Native do
        ),
        do:
          bounded_binary?(title, 4096) and bounded_binary?(msg, 255) and
+           (is_nil(get_in(opts, [:headless, :prime, :drm_node])) or
+              bounded_binary?(get_in(opts, [:headless, :prime, :drm_node]), 4096)) and
            Enum.all?([backend, api, present, mode, format], &bounded_binary?(&1, 32)) and
            Enum.all?(
              [:drm_card, :drm_output, :drm_mode, :vulkan_drm_node, :drm_backlight],

@@ -1,10 +1,7 @@
 use std::{
     collections::HashMap,
-    fs::{File, OpenOptions},
-    os::{
-        fd::{AsRawFd, OwnedFd},
-        unix::fs::{FileTypeExt, MetadataExt},
-    },
+    fs::File,
+    os::fd::{AsRawFd, OwnedFd},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -19,11 +16,11 @@ use video_interop::{AcquireSync, SyncFile};
 
 use crate::{
     backend::vulkan::{
-        AcquiredTarget, DMA_BUF_EXTERNAL_QUEUE_FAMILY, DrmNodeId, EXPORTED_PRIME_IMAGE_USAGE,
+        AcquiredTarget, DMA_BUF_EXTERNAL_QUEUE_FAMILY, EXPORTED_PRIME_IMAGE_USAGE,
         ExactDeviceRequirements, ExportableSyncFdSemaphore, ExportedDmaBufImage,
-        ExternalQueueTransfer, SelectionNode, TargetImageState, VulkanDevice, VulkanEngine,
-        VulkanInstance, VulkanRendererReport, VulkanTargetFormat, VulkanTargetSurface,
-        capabilities::DrmMatchField,
+        ExternalQueueTransfer, TargetImageState, VulkanDevice, VulkanEngine, VulkanInstance,
+        VulkanRendererReport, VulkanTargetFormat, VulkanTargetSurface,
+        selection_node::open_selection_node,
     },
     renderer::{RenderState, RendererCacheConfig},
 };
@@ -501,108 +498,4 @@ fn create_slot(
         acquire_fence: None,
         allocation,
     })
-}
-
-fn open_selection_node(
-    configured_path: Option<&str>,
-) -> Result<(File, String, SelectionNode), String> {
-    let path = match configured_path {
-        Some(path) => path.to_string(),
-        None => automatically_select_drm_node()?,
-    };
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(&path)
-        .map_err(|error| format!("failed to open headless Vulkan DRM node {path}: {error}"))?;
-    let metadata = file
-        .metadata()
-        .map_err(|error| format!("failed to stat headless Vulkan DRM node {path}: {error}"))?;
-    if !metadata.file_type().is_char_device() {
-        return Err(format!(
-            "headless Vulkan DRM node {path} is not a character device"
-        ));
-    }
-    let rdev = metadata.rdev();
-    let node = DrmNodeId {
-        major: libc::major(rdev),
-        minor: libc::minor(rdev),
-    };
-    let sysfs_node = std::fs::canonicalize(format!("/sys/dev/char/{}:{}", node.major, node.minor))
-        .map_err(|error| format!("failed to resolve DRM identity for {path}: {error}"))?;
-    let name = sysfs_node
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| format!("headless Vulkan DRM node {path} has no sysfs name"))?;
-    let field = if name.starts_with("renderD") {
-        DrmMatchField::Render
-    } else if name.starts_with("card") {
-        DrmMatchField::Primary
-    } else {
-        return Err(format!(
-            "headless Vulkan DRM node {path} must be a primary or render node, got {name}"
-        ));
-    };
-    Ok((file, path, SelectionNode { node, field }))
-}
-
-fn automatically_select_drm_node() -> Result<String, String> {
-    let candidates = discovered_dri_device_paths()
-        .into_iter()
-        .filter_map(|path| {
-            let file = OpenOptions::new().read(true).write(true).open(&path).ok()?;
-            let metadata = file.metadata().ok()?;
-            let rdev = metadata.rdev();
-            let node = DrmNodeId {
-                major: libc::major(rdev),
-                minor: libc::minor(rdev),
-            };
-            let device = std::fs::canonicalize(format!(
-                "/sys/dev/char/{}:{}/device",
-                node.major, node.minor
-            ))
-            .ok()?;
-            Some((device.to_string_lossy().into_owned(), path, node))
-        })
-        .fold(
-            HashMap::<String, Vec<(String, DrmNodeId)>>::new(),
-            |mut groups, (device, path, node)| {
-                groups.entry(device).or_default().push((path, node));
-                groups
-            },
-        );
-    if candidates.len() != 1 {
-        return Err(format!(
-            "headless Vulkan DRM node selection is ambiguous across {} devices; configure :headless.prime.drm_node explicitly",
-            candidates.len()
-        ));
-    }
-    let mut nodes = candidates.into_values().next().unwrap_or_default();
-    nodes.sort_by_key(|(_path, node)| (node.minor < 128, node.minor));
-    nodes
-        .into_iter()
-        .next()
-        .map(|(path, _node)| path)
-        .ok_or_else(|| "headless Vulkan found no usable DRM node".to_string())
-}
-
-fn discovered_dri_device_paths() -> Vec<String> {
-    let mut paths = std::fs::read_dir("/dev/dri")
-        .into_iter()
-        .flatten()
-        .filter_map(Result::ok)
-        .filter_map(|entry| {
-            let name = entry.file_name();
-            let name = name.to_str()?;
-            let suffix = name
-                .strip_prefix("renderD")
-                .or_else(|| name.strip_prefix("card"))?;
-            suffix
-                .chars()
-                .all(|character| character.is_ascii_digit())
-                .then(|| entry.path().to_string_lossy().into_owned())
-        })
-        .collect::<Vec<_>>();
-    paths.sort();
-    paths
 }

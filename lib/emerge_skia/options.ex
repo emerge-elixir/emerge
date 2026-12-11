@@ -174,7 +174,7 @@ defmodule EmergeSkia.Options do
         rendering_api: %{kind: "raster"},
         headless: %{mode: "prime"}
       }) do
-    "headless PRIME output requires rendering_api :opengl or :auto; :raster cannot export dma-buf frames"
+    "headless PRIME output requires a GPU producer; :raster cannot export dma-buf frames"
   end
 
   def rendering_api_start_error(_native_opts), do: nil

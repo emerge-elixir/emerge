@@ -63,6 +63,7 @@ defmodule Emerge.Runtime.Viewport do
   alias Emerge.Runtime.Viewport.ReloadGroup
   alias Emerge.Runtime.Viewport.Renderer
   alias Emerge.Runtime.Viewport.Renderer.Skia
+  alias EmergeSkia.Transport.Native, as: NativeTransport
   alias Emerge.Runtime.Viewport.State
 
   @genserver_start_options [:name, :timeout, :debug, :spawn_opt, :hibernate_after]
@@ -899,7 +900,7 @@ defmodule Emerge.Runtime.Viewport do
   end
 
   defp patch_existing_renderer(state, %{renderer_module: Skia, renderer: r} = rt, tree)
-       when is_reference(r),
+       when is_reference(r) or is_struct(r, EmergeSkia.HeadlessPrimeSession),
        do: begin_edit(state, rt, tree)
 
   defp patch_existing_renderer(state, runtime, tree) do
@@ -1044,9 +1045,10 @@ defmodule Emerge.Runtime.Viewport do
   defp upload_initial_tree(state, renderer, tree) do
     rt = runtime!(state)
 
-    if rt.renderer_module == Skia and is_reference(renderer),
-      do: begin_edit(state, rt, tree),
-      else: upload_other(state, renderer, tree)
+    if rt.renderer_module == Skia and
+         is_reference(NativeTransport.native_renderer(renderer)),
+       do: begin_edit(state, rt, tree),
+       else: upload_other(state, renderer, tree)
   end
 
   defp upload_other(state, renderer, tree) do
@@ -1082,7 +1084,10 @@ defmodule Emerge.Runtime.Viewport do
   defp begin_edit(state, rt, tree) do
     candidate = rt.diff_state || Emerge.Engine.diff_state_new()
 
-    case EmergeSkia.Native.renderer_revision_nif(rt.renderer, candidate.accepted) do
+    case EmergeSkia.Native.renderer_revision_nif(
+           NativeTransport.native_renderer(rt.renderer),
+           candidate.accepted
+         ) do
       {:error, reason} -> {:error, "renderer base rejected: #{inspect(reason)}"}
       {:ok, base} -> register_edit(state, rt, tree, candidate, base)
     end
@@ -1092,7 +1097,12 @@ defmodule Emerge.Runtime.Viewport do
     # Validate/project and encode before reserving a route epoch or starting a
     # writer. A failed declaration must not take down the installed viewport.
     case safe_invoke(fn ->
-           tree = EmergeSkia.Compatibility.project(rt.renderer, tree)
+           tree =
+             EmergeSkia.Compatibility.project(
+               NativeTransport.native_renderer(rt.renderer),
+               tree
+             )
+
            Emerge.Engine.DiffState.diff_and_encode_routed(candidate, tree)
          end) do
       {:ok, edit} -> submit_edit(state, rt, candidate, base, edit)
@@ -1116,7 +1126,7 @@ defmodule Emerge.Runtime.Viewport do
 
     runtime = if route?, do: State.register(rt, epoch, next.event_registry), else: rt
     relay = rt.renderer_relay
-    renderer = rt.renderer
+    renderer = NativeTransport.native_renderer(rt.renderer)
 
     {:ok, _} =
       Task.start(fn ->

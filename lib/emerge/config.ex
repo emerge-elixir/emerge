@@ -150,7 +150,7 @@ defmodule Emerge.Config do
         max_in_flight: 2
       }
     },
-    renderer: %Emerge.Config.Renderer{api: :opengl, target_fps: 30},
+    renderer: %Emerge.Config.Renderer{api: :vulkan, target_fps: 30},
     assets: %Emerge.Config.Assets{otp_app: :my_app}
   }
   ```

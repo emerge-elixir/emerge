@@ -16,8 +16,12 @@ pub(crate) mod instance;
 #[path = "raw.rs"]
 pub(crate) mod raw;
 
-#[cfg(feature = "drm")]
 use device::VulkanDevice;
-#[cfg(feature = "drm")]
 #[path = "sync/export.rs"]
 pub(crate) mod export;
+use ganesh::GANESH_TARGET_IMAGE_USAGE;
+#[path = "external_image.rs"]
+pub(crate) mod external_image;
+
+#[path = "selection_node.rs"]
+pub(crate) mod selection_node;

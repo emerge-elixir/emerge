@@ -1,7 +1,8 @@
 defmodule Emerge.Config.PrimeFrames do
   @moduledoc """
   Linux DMA-BUF frames for a headless GPU renderer. Set this record as
-  `Emerge.Config.Headless.frames`; CPU raster does not support this output.
+  `Emerge.Config.Headless.frames`; the retained Linux producer requires explicit `api: :vulkan`.
+  Frames are linear premultiplied ABGR8888 with a sync-file.
 
   ```elixir
   %Emerge.Config{
@@ -9,7 +10,7 @@ defmodule Emerge.Config.PrimeFrames do
       target: self(),
       frames: %Emerge.Config.PrimeFrames{device: "/dev/dri/renderD128"}
     },
-    renderer: %Emerge.Config.Renderer{api: :opengl},
+    renderer: %Emerge.Config.Renderer{api: :vulkan},
     assets: %Emerge.Config.Assets{otp_app: :my_app}
   }
   ```

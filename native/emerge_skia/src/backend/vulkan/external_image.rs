@@ -335,21 +335,19 @@ fn select_memory_type(device: &Arc<VulkanDevice>, bits: u32) -> Result<u32, Stri
             .raw()
             .get_physical_device_memory_properties(device.physical_device())
     };
-    let candidates = properties.memory_types
-        [..usize::try_from(properties.memory_type_count).unwrap_or(0)]
+    let host = vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT;
+    properties.memory_types[..usize::try_from(properties.memory_type_count).unwrap_or(0)]
         .iter()
         .enumerate()
-        .filter(|(index, _memory_type)| bits & (1_u32 << index) != 0)
-        .collect::<Vec<_>>();
-    candidates
-        .iter()
-        .find(|(_index, memory_type)| {
-            memory_type
-                .property_flags
-                .contains(vk::MemoryPropertyFlags::DEVICE_LOCAL)
+        .filter(|(index, _)| bits & (1_u32 << index) != 0)
+        .min_by_key(|(_, m)| {
+            (
+                !m.property_flags.contains(host),
+                !m.property_flags
+                    .contains(vk::MemoryPropertyFlags::DEVICE_LOCAL),
+            )
         })
-        .or_else(|| candidates.first())
-        .map(|(index, _memory_type)| *index as u32)
+        .map(|(index, _)| index as u32)
         .ok_or_else(|| "Vulkan PRIME image has no compatible memory type".to_string())
 }
 

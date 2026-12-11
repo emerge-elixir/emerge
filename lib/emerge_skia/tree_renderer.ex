@@ -11,6 +11,7 @@ defmodule EmergeSkia.TreeRenderer do
 
   @doc false
   def upload(renderer, tree, relay) do
+    renderer = Transport.Native.native_renderer(renderer)
     tree = EmergeSkia.Compatibility.project(renderer, tree)
     state = Emerge.Engine.diff_state_new()
     {full_bin, state, assigned} = Emerge.Engine.encode_full(state, tree)
@@ -28,6 +29,7 @@ defmodule EmergeSkia.TreeRenderer do
   @spec patch_tree(reference(), Emerge.Engine.diff_state(), Emerge.Engine.Element.t() | nil) ::
           {Emerge.Engine.diff_state(), Emerge.Engine.Element.t() | nil}
   def patch_tree(renderer, state, tree) do
+    renderer = Transport.Native.native_renderer(renderer)
     tree = EmergeSkia.Compatibility.project(renderer, tree)
     {patch_bin, state, assigned} = Emerge.Engine.diff_state_update(state, tree)
 
@@ -44,6 +46,9 @@ defmodule EmergeSkia.TreeRenderer do
   @spec patch_tree_runtime(reference(), Emerge.Engine.diff_state(), Emerge.Engine.Element.t()) ::
           {Emerge.Engine.diff_state(), nil}
   def patch_tree_runtime(renderer, state, tree, relay \\ nil)
+
+  def patch_tree_runtime(%EmergeSkia.HeadlessPrimeSession{renderer: ref}, state, tree, relay),
+    do: patch_tree_runtime(ref, state, tree, relay)
 
   def patch_tree_runtime(renderer, state, tree, relay) when is_reference(renderer) do
     tree = EmergeSkia.Compatibility.project(renderer, tree)

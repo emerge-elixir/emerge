@@ -2,6 +2,14 @@
 //! installation: input and capture only see the bundle the backend handed off.
 mod admission;
 mod presentation;
+#[cfg(all(target_os = "linux", feature = "video-interop-support"))]
+mod prime_lease;
+#[cfg(all(
+    target_os = "linux",
+    feature = "vulkan",
+    any(feature = "wayland", feature = "drm")
+))]
+mod prime_output;
 #[cfg(feature = "stage-probes")]
 mod probes;
 mod timing;
@@ -42,6 +50,12 @@ rustler::atoms! {skipped_font,emerge_skia_config,emerge_skia_log,emerge_skia_rou
 
 #[derive(rustler::NifMap)]
 struct Output {
+    #[cfg(all(
+        target_os = "linux",
+        feature = "vulkan",
+        any(feature = "wayland", feature = "drm")
+    ))]
+    prime: prime_output::Options,
     mode: String,
     target: Option<LocalPid>,
     frame_message: String,
@@ -94,6 +108,12 @@ struct Start {
 enum Pixels {
     #[cfg(all(
         target_os = "linux",
+        feature = "vulkan",
+        any(feature = "wayland", feature = "drm")
+    ))]
+    Exported,
+    #[cfg(all(
+        target_os = "linux",
         feature = "drm",
         any(feature = "opengl", feature = "vulkan")
     ))]
@@ -110,6 +130,12 @@ impl Pixels {
     fn cpu(&self) -> Option<&Arc<Vec<u8>>> {
         match self {
             Self::Cpu(p) => Some(p),
+            #[cfg(all(
+                target_os = "linux",
+                feature = "vulkan",
+                any(feature = "wayland", feature = "drm")
+            ))]
+            Self::Exported => None,
             #[cfg(all(
                 target_os = "linux",
                 feature = "drm",
@@ -503,7 +529,8 @@ fn start(
     let admission = admission::Admission::new(
         opts.tree_headroom_percent,
         workspace_limit,
-        matches!(opts.backend.as_str(), "wayland" | "drm") && opts.rendering_api.kind != "raster",
+        (matches!(opts.backend.as_str(), "wayland" | "drm") || opts.headless.mode == "prime")
+            && opts.rendering_api.kind != "raster",
     )?;
     let driver = Driver::select(&opts)?;
     // Interrupt a compositor that accepts a connection but never answers the
@@ -513,7 +540,7 @@ fn start(
         Driver::Wayland { conn, .. } => Some(wayland::startup_socket(conn)?),
         _ => None,
     };
-    let headless = matches!(driver, Driver::Binary(_));
+    let headless = opts.backend == "headless";
     let limit = interval(opts.target_fps)?;
     let owner = Arc::new(Owner {
         warn_and_skip: opts.warn_and_skip,
@@ -631,6 +658,12 @@ fn start(
 }
 type Ready = Sender<Result<Wake, String>>;
 enum Driver {
+    #[cfg(all(
+        target_os = "linux",
+        feature = "vulkan",
+        any(feature = "wayland", feature = "drm")
+    ))]
+    Prime(prime_output::Sink),
     Binary(BinarySink),
     #[cfg(all(target_os = "linux", feature = "drm"))]
     Drm(drm::Config),
@@ -644,6 +677,20 @@ enum Driver {
 }
 impl Driver {
     fn select(s: &Start) -> Result<Self, String> {
+        if s.backend == "headless" && s.headless.mode == "prime" {
+            #[cfg(all(
+                target_os = "linux",
+                feature = "vulkan",
+                any(feature = "wayland", feature = "drm")
+            ))]
+            if s.rendering_api.kind == "vulkan" {
+                return prime_output::Sink::new(s).map(Self::Prime);
+            }
+            return Err(format!(
+                "retained headless PRIME output requires a compiled Vulkan producer; requested {}",
+                s.rendering_api.kind
+            ));
+        }
         if s.backend == "drm" {
             #[cfg(all(target_os = "linux", feature = "drm"))]
             {
@@ -692,6 +739,12 @@ impl Driver {
         match self {
             #[cfg(all(target_os = "linux", feature = "drm"))]
             Self::Drm(c) => drm::run(owner, ready, display, c),
+            #[cfg(all(
+                target_os = "linux",
+                feature = "vulkan",
+                any(feature = "wayland", feature = "drm")
+            ))]
+            Self::Prime(sink) => sink.run(owner, ready, display),
             Self::Binary(sink) => {
                 let (tx, rx) = bounded(1);
                 let wake = Wake::Channel(tx);
@@ -945,7 +998,7 @@ fn renderer_info(r: ResourceArc<Session>) -> Result<RendererInfo, String> {
             animation_families: (1, 134217727), // bits 24–26: lifecycle, typography, compound material tables
             gpu,
             renderer_cache: false,
-            screenshot: true,
+            screenshot: !(r.owner.backend == "headless" && gpu),
             raster_present: if r.owner.backend == "drm" {
                 if cfg!(feature = "opengl") {
                     vec!["gpu_upload".into(), "cpu".into()]

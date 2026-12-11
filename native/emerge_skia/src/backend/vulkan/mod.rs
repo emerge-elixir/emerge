@@ -11,6 +11,7 @@ pub mod frame;
 pub mod ganesh;
 pub mod imported_image;
 pub mod instance;
+pub(crate) mod selection_node;
 mod raw;
 pub mod sync;
 

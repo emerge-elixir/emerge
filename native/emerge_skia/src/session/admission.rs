@@ -139,6 +139,9 @@ impl Admission {
             collected: Default::default(),
         })
     }
+    pub(super) fn media_quota(&self) -> &storage::Quota {
+        &self.storage.media
+    }
     pub fn geometry(&self, view: Option<((u32, u32), f32)>) {
         let bits = view.map_or_else(
             || {
