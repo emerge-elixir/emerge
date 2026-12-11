@@ -286,9 +286,9 @@ impl Sample {
         let b = match &self.pixels {
             Pixels::Video(name, key, private) => {
                 if !canvas.quick_reject(&self.dst)
-                    && let Some((im, crop, filter)) =
-                        video.and_then(|v| v.sample(name, *key, *private))
+                    && let Some(pic) = video.and_then(|v| v.sample(name, *key, *private))
                 {
+                    let crop = pic.crop;
                     let place = self.fit.place(
                         Rect {
                             x: self.dst.left,
@@ -300,19 +300,12 @@ impl Sample {
                         crop.height(),
                     );
                     let mut paint = Paint::default();
-                    paint
-                        .set_alpha(self.alpha)
-                        .set_anti_alias(self.antialias)
-                        .set_color_filter(filter);
-                    canvas.draw_image_rect_with_sampling_options(
-                        &im,
-                        Some((
-                            &sk(place.src).with_offset((crop.left, crop.top)),
-                            SrcRectConstraint::Strict,
-                        )),
+                    paint.set_alpha(self.alpha).set_anti_alias(self.antialias);
+                    pic.draw(
+                        canvas,
+                        sk(place.src).with_offset((crop.left, crop.top)),
                         place.dst,
-                        SamplingOptions::from(FilterMode::Linear),
-                        &paint,
+                        paint,
                     );
                 }
                 canvas.restore();

@@ -19,7 +19,43 @@ pub(crate) struct GpuFrame {
     pub draws: std::sync::atomic::AtomicU64,
     pub _grant: crate::tree::storage::Grant,
 }
-pub(crate) type Picture = (Image, skia_safe::Rect, Option<skia_safe::ColorFilter>);
+#[derive(Clone)]
+pub(crate) struct Picture {
+    pub crop: skia_safe::Rect,
+    source: Source,
+}
+#[derive(Clone)]
+enum Source {
+    Rgba(Image, Option<skia_safe::ColorFilter>),
+}
+impl Picture {
+    pub fn image(i: Image, crop: skia_safe::Rect, filter: Option<skia_safe::ColorFilter>) -> Self {
+        Self {
+            crop,
+            source: Source::Rgba(i, filter),
+        }
+    }
+    pub fn draw(
+        &self,
+        canvas: &skia_safe::Canvas,
+        src: skia_safe::Rect,
+        dst: skia_safe::Rect,
+        mut paint: skia_safe::Paint,
+    ) {
+        match &self.source {
+            Source::Rgba(im, filter) => {
+                paint.set_color_filter(filter.clone());
+                canvas.draw_image_rect_with_sampling_options(
+                    im,
+                    Some((&src, skia_safe::canvas::SrcRectConstraint::Strict)),
+                    dst,
+                    skia_safe::SamplingOptions::from(skia_safe::FilterMode::Linear),
+                    &paint,
+                );
+            }
+        }
+    }
+}
 impl From<Image> for Frame {
     fn from(im: Image) -> Self {
         Self::Bitmap(im)
@@ -28,7 +64,7 @@ impl From<Image> for Frame {
 impl Frame {
     fn view(&self) -> Option<Picture> {
         match self {
-            Self::Bitmap(i) => Some((
+            Self::Bitmap(i) => Some(Picture::image(
                 i.clone(),
                 skia_safe::Rect::from_wh(i.width() as f32, i.height() as f32),
                 None,

@@ -1,30 +1,134 @@
-//! Wayland Vulkan draws imported images on its existing Ganesh drawing queue.
+//! Direct video imports live on the existing Ganesh draw context.
 //! NIF threads wait for producer readiness, never operate the graphics context.
+#[cfg(all(feature = "wayland", feature = "vulkan"))]
 mod contract;
+#[cfg(all(feature = "wayland", feature = "vulkan"))]
 mod image;
+#[cfg(all(feature = "wayland", feature = "vulkan"))]
+mod vk;
 use super::{
-    layout::{Acquired, Input, NV12},
+    layout::{Acquired, FORMATS, Input},
     mailboxes::{Mailboxes, Skip},
-    packed, va,
 };
 use crate::{
     session::{
-        Owner,
+        Owner, Wake,
         video::{Refusal, borrowed::Holder},
     },
     tree::storage::{BUSY, Grant},
-    video_frames::{Frame, GpuFrame},
-    vk_window::device::VulkanDevice,
+    video_frames::{Frame, GpuFrame, Picture},
 };
-use contract::Recipe;
 use crossbeam_channel::{Sender, bounded};
-use image::Source;
-use skia_safe::{AlphaType, ColorType, ImageInfo, Rect, gpu};
+use skia_safe::{AlphaType, ColorSpace, ColorType, ImageInfo, Rect, gpu};
 use std::{
     sync::{Arc, Mutex, atomic::Ordering},
     time::{Duration, Instant},
 };
 use video_interop::{Format, OwnedFrame};
+#[derive(Copy, Clone)]
+enum Recipe {
+    #[cfg(all(feature = "wayland", feature = "vulkan"))]
+    Vk(contract::Recipe),
+}
+impl Recipe {
+    fn accepts(self, p: &Input) -> bool {
+        match self {
+            #[cfg(all(feature = "wayland", feature = "vulkan"))]
+            Self::Vk(r) => r.accepts(p),
+        }
+    }
+}
+enum Backend {
+    #[cfg(all(feature = "wayland", feature = "vulkan"))]
+    Vk(
+        Arc<crate::vk_window::device::VulkanDevice>,
+        contract::RetentionSizes,
+    ),
+}
+struct Source {
+    picture: Picture,
+    backing: Backing,
+}
+enum Backing {
+    #[cfg(all(feature = "wayland", feature = "vulkan"))]
+    Vk(gpu::BackendTexture, u32, image::Allocation),
+}
+impl Source {
+    fn return_ownership(&self, ctx: &mut gpu::DirectContext) -> bool {
+        match &self.backing {
+            #[cfg(all(feature = "wayland", feature = "vulkan"))]
+            Backing::Vk(t, family, _allocation) => ctx.set_backend_texture_state(
+                t,
+                &gpu::vk::mutable_texture_states::new_vulkan(
+                    gpu::vk::ImageLayout::GENERAL,
+                    *family,
+                ),
+            ),
+        }
+    }
+}
+#[cfg(all(feature = "wayland", feature = "vulkan"))]
+fn transfer() -> Result<skia_safe::ColorFilter, String> {
+    static TRANSFER: std::sync::OnceLock<Option<skia_safe::ColorFilter>> =
+        std::sync::OnceLock::new();
+
+    let f = TRANSFER.get_or_init(|| {
+        let lut = std::array::from_fn(|i| super::layout::bt709_to_srgb(i as f32 / 255.));
+        skia_safe::color_filters::table_argb(None, &lut, &lut, &lut)
+    });
+    f.clone()
+        .ok_or("GPU video transfer filter unavailable".into())
+}
+fn retain(pic: &Picture, ctx: &mut gpu::DirectContext) -> Result<skia_safe::Surface, String> {
+    let crop = pic.crop;
+    let size = (crop.width() as i32, crop.height() as i32);
+    let mut s = gpu::surfaces::render_target(
+        ctx,
+        gpu::Budgeted::No,
+        &skia_safe::ImageInfo::new(
+            size,
+            ColorType::RGBA8888,
+            AlphaType::Premul,
+            ColorSpace::new_srgb(),
+        ),
+        None,
+        gpu::SurfaceOrigin::TopLeft,
+        None,
+        false,
+        None,
+    )
+    .ok_or("cannot reserve GPU video retention target")?;
+    let mut paint = skia_safe::Paint::default();
+    paint.set_blend_mode(skia_safe::BlendMode::Src);
+    pic.draw(
+        s.canvas(),
+        crop,
+        Rect::from_wh(crop.width(), crop.height()),
+        paint,
+    );
+    ctx.flush_surface(&mut s)
+        .map_err(|e| format!("GPU retention flush: {e:?}"))?;
+    Ok(s)
+}
+
+fn probe_pixels(
+    ctx: &mut gpu::DirectContext,
+    pic: &Picture,
+    len: usize,
+) -> Result<Vec<u8>, String> {
+    let mut target = retain(pic, ctx)?;
+    let mut bytes = vec![0; len];
+    let info = ImageInfo::new(
+        (target.width(), target.height()),
+        ColorType::RGBA8888,
+        AlphaType::Premul,
+        ColorSpace::new_srgb(),
+    );
+    if !target.read_pixels(&info, &mut bytes, info.min_row_bytes(), (0, 0)) {
+        return Err("cannot capture video qualification pixels".into());
+    }
+    Ok(bytes)
+}
 const AB24: u32 = u32::from_le_bytes(*b"AB24");
 // A retained last picture cannot keep a producer's only credit forever.
 // Continuously replaced samples normally retire without a retention copy.
@@ -45,15 +149,15 @@ impl Skip for Job {
 }
 pub(in crate::session) struct Port {
     mail: Mailboxes<Job>,
-    packed: Option<Recipe>,
-    nv12: Option<Recipe>,
+    recipes: Vec<(u32, Recipe)>,
+    wake: Option<Wake>,
 }
 impl Port {
     pub fn names(&self) -> Vec<String> {
-        self.nv12
-            .map(|_| "NV12".into())
-            .into_iter()
-            .chain(self.packed.map(|_| "ABGR8888".into()))
+        FORMATS
+            .iter()
+            .filter(|(f, _)| self.recipes.iter().any(|(v, _)| v == f))
+            .map(|(_, n)| n.to_string())
             .collect()
     }
     pub fn retire(&self, name: &str) {
@@ -69,13 +173,12 @@ impl Port {
         holder: Holder,
     ) -> Result<bool, Refusal> {
         let p = Input::validate(frame, fmt, true)?;
-        let recipe = match p.fourcc {
-            AB24 => self.packed,
-            NV12 => self.nv12,
-            _ => None,
-        }
-        .filter(|r| r.accepts(&p))
-        .ok_or("DMA-BUF layout not qualified for direct GPU sampling")?;
+        let recipe = self
+            .recipes
+            .iter()
+            .find(|(f, r)| *f == p.fourcc && r.accepts(&p))
+            .map(|(_, r)| *r)
+            .ok_or("DMA-BUF layout not qualified for direct GPU sampling")?;
         let source = fund(owner, p.source_size)?;
         let pixels = p.acquire()?;
         let (reply, rx) = bounded(1);
@@ -97,7 +200,11 @@ impl Port {
                 },
             )?;
         }
-        owner.render.notify();
+        if let Some(w) = &self.wake {
+            w.notify()
+        } else {
+            owner.render.notify();
+        }
         rx.recv().map_err(|_| "GPU video reader stopped")?
     }
 }
@@ -123,91 +230,33 @@ struct Resident {
     borrow: Option<std::mem::ManuallyDrop<Borrow>>,
 }
 pub(in crate::session) struct Reader {
-    dev: Arc<VulkanDevice>,
+    backend: Backend,
     port: Arc<Port>,
     frames: Vec<Resident>,
-    prices: contract::RetentionSizes,
+
     retiring: Vec<(std::mem::ManuallyDrop<Borrow>, bool)>,
 }
-fn probe(
-    dev: &Arc<VulkanDevice>,
-    ctx: &mut gpu::DirectContext,
-    p: Acquired,
-) -> Result<(Recipe, Vec<u8>), String> {
-    let recipe = Recipe::query(dev, &p)?;
-    let s = Source::bind(dev, ctx, &p, recipe)?;
-    let result = (|| {
-        let mut target = s.retain(ctx)?;
-        let mut bytes = vec![0; p.len];
-        let info = ImageInfo::new(
-            (p.crop.width as i32, p.crop.height as i32),
-            ColorType::RGBA8888,
-            AlphaType::Premul,
-            skia_safe::ColorSpace::new_srgb(),
-        );
-        if !target.read_pixels(&info, &mut bytes, p.crop.width as usize * 4, (0, 0)) {
-            return Err("GPU probe could not capture drawn pixels".into());
-        }
-        Ok(bytes)
-    })();
-    if !s.return_ownership(ctx) || !ctx.submit(gpu::SyncCpu::Yes) || ctx.abandoned() {
-        std::mem::forget(s);
-        dev.mark_device_lost();
-        return Err("GPU probe completion unproven".into());
-    }
-    result.map(|pixels| (recipe, pixels))
-}
 impl Reader {
-    pub fn new(
-        dev: Arc<VulkanDevice>,
-        ctx: &mut gpu::DirectContext,
+    fn attach(
         owner: &Owner,
+        backend: Backend,
+        recipes: Vec<(u32, Recipe)>,
+        wake: Option<Wake>,
     ) -> Option<Self> {
-        if !dev
-            .enabled_extensions()
-            .iter()
-            .any(|e| e == "VK_EXT_external_memory_dma_buf")
-        {
-            return None;
-        }
-        let node = dev.identity().render_node?;
-        let qualify = |p: Acquired, slot: &mut Option<Recipe>, ctx: &mut gpu::DirectContext| {
-            let (recipe, pixels) = probe(&dev, ctx, p)?;
-            *slot = Some(recipe);
-            Ok(pixels)
-        };
-        let mut packed = None;
-        if packed::probe(node, |p| qualify(p, &mut packed, ctx)).is_err() {
-            packed = None;
-        }
-        let mut nv12 = None;
-        if dev.is_device_lost()
-            || !dev.ycbcr_enabled
-            || va::qualify(node, |p| qualify(p, &mut nv12, ctx)).is_err()
-        {
-            nv12 = None;
-        }
-        if dev.is_device_lost() {
-            owner
-                .lifecycle
-                .quarantine("unproven direct video qualification");
-            return None;
-        }
-        if packed.is_none() && nv12.is_none() {
+        if recipes.is_empty() {
             return None;
         }
         let port = Arc::new(Port {
+            recipes,
+            wake,
             mail: Default::default(),
-            packed,
-            nv12,
         });
         owner.videos.direct.set(port.clone()).ok()?;
         Some(Self {
-            dev,
+            backend,
             port,
-            frames: Vec::new(),
-            prices: Default::default(),
-            retiring: Vec::new(),
+            frames: vec![],
+            retiring: vec![],
         })
     }
     fn import(
@@ -225,19 +274,18 @@ impl Reader {
             ticket,
             reply: _,
         } = job;
-        let retention = fund(
-            owner,
-            self.prices
-                .bytes(&self.dev, (pixels.crop.width, pixels.crop.height))?,
-        )?;
-        let image = Source::bind(&self.dev, ctx, &pixels, recipe)?;
+        let size = (pixels.crop.width, pixels.crop.height);
+        let (retention, image) = match (&mut self.backend, recipe) {
+            #[cfg(all(feature = "wayland", feature = "vulkan"))]
+            (Backend::Vk(dev, prices), Recipe::Vk(r)) => (
+                fund(owner, prices.bytes(dev, size)?)?,
+                image::bind(dev, ctx, &pixels, r)?,
+            ),
+        };
+
         let cell = Arc::new(GpuFrame {
             draws: 0.into(),
-            picture: Mutex::new(Some((
-                image.image.clone(),
-                image.crop,
-                image.filter.clone(),
-            ))),
+            picture: Mutex::new(Some(image.picture.clone())),
             _grant: retention,
         });
         let mut r = owner.videos.registry.lock().unwrap();
@@ -255,8 +303,7 @@ impl Reader {
                 holder,
                 _credit: source,
                 deadline: Instant::now() + MAX_HOLD,
-                single: pixels.fourcc == AB24
-                    && crate::session::prime_output::credit_hint::single(&pixels.fd),
+                single: pixels.fourcc == AB24 && single_credit(&pixels),
             })),
         });
         r.replace(&target, ticket, Frame::External(cell));
@@ -314,11 +361,11 @@ impl Reader {
             {
                 let b = r.borrow.take().unwrap();
                 let retained = if !r.ended {
-                    match b.image.retain(ctx) {
+                    match retain(&b.image.picture, ctx) {
                         Ok(mut s) => {
                             let im = s.image_snapshot();
                             let rect = Rect::from_wh(im.width() as f32, im.height() as f32);
-                            *c.picture.lock().unwrap() = Some((im, rect, None));
+                            *c.picture.lock().unwrap() = Some(Picture::image(im, rect, None));
                             true
                         }
                         Err(_) => {
@@ -371,33 +418,11 @@ impl Drop for Reader {
     }
 }
 
-#[cfg(test)]
-#[test]
-#[ignore = "requires explicit VA and Vulkan render node; no modeset"]
-fn render_node_direct_video_pixels() {
-    use crate::vk_window::{
-        device::ExactDeviceRequirements, ganesh::GaneshContext, instance::VulkanInstance,
-        selection_node::open_selection_node,
-    };
-    let (_, _, node) =
-        open_selection_node(Some(&std::env::var("EMERGE_DRM_TEST_RENDER_NODE").unwrap())).unwrap();
-    let dev = VulkanDevice::new_for_drm_node(
-        VulkanInstance::new(&[]).unwrap(),
-        ExactDeviceRequirements {
-            required_extensions: &[
-                ash::khr::external_memory_fd::NAME,
-                ash::ext::external_memory_dma_buf::NAME,
-                ash::ext::image_drm_format_modifier::NAME,
-                ash::ext::queue_family_foreign::NAME,
-                ash::khr::sampler_ycbcr_conversion::NAME,
-            ],
-            require_timestamps: false,
-            selection_node: node,
-        },
-    )
-    .unwrap();
-    let mut ganesh = GaneshContext::new(&dev).unwrap();
-    let ctx = ganesh.direct_context_mut().unwrap();
-    packed::probe(node.node, |p| probe(&dev, ctx, p).map(|(_, pixels)| pixels)).unwrap();
-    va::qualify(node.node, |p| probe(&dev, ctx, p).map(|(_, pixels)| pixels)).unwrap();
+fn single_credit(_p: &Input) -> bool {
+    #[cfg(all(feature = "wayland", feature = "vulkan"))]
+    {
+        crate::session::prime_output::credit_hint::single(&_p.fd)
+    }
+    #[cfg(not(all(feature = "wayland", feature = "vulkan")))]
+    false
 }

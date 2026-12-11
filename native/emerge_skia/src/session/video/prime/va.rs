@@ -14,7 +14,7 @@ use std::{
     ptr,
 };
 use video_interop::Rect;
-pub(super) fn qualify(
+pub(super) fn qualify_node(
     node: DrmNodeId,
     read: impl FnOnce(Acquired) -> Result<Vec<u8>, String>,
 ) -> Result<u64, String> {
