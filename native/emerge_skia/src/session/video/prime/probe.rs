@@ -8,7 +8,10 @@ use std::{
     path::Path,
 };
 use video_interop::*;
-pub(super) fn probe(node: &Path, read: impl Fn(Acquired) -> Result<Vec<u8>, String>) -> Vec<u32> {
+pub(super) fn probe(
+    node: &Path,
+    mut read: impl FnMut(Acquired) -> Result<Vec<u8>, String>,
+) -> Vec<u32> {
     let Some(dev) = OpenOptions::new()
         .read(true)
         .write(true)
@@ -33,6 +36,11 @@ pub(super) fn fixture(
     fourcc: u32,
 ) -> Option<(OwnedFrame, Format, Vec<u8>)> {
     let yuv = fourcc == NV12;
+    let alpha = if fourcc.to_le_bytes()[0] == b'A' {
+        128
+    } else {
+        255
+    };
     let layout = if yuv {
         gbm::Format::Abgr8888
     } else {
@@ -62,7 +70,7 @@ pub(super) fn fixture(
             b[s * 2 + 1..s * 2 + 3].copy_from_slice(&[63, 235]);
             b[s * 65..s * 65 + 4].copy_from_slice(&[102, 240, 128, 128])
         } else {
-            b[s * 2 + 4..s * 2 + 12].copy_from_slice(&[17, 59, 101, 255, 1, 7, 9, 255])
+            b[s * 2 + 4..s * 2 + 12].copy_from_slice(&[17, 59, 101, alpha, 1, 7, 9, 255])
         }
     })
     .ok()?;
@@ -119,7 +127,11 @@ pub(super) fn fixture(
                 modifier: ModifierPolicy::Explicit(0),
             }),
             framerate: None,
-            alpha_mode: AlphaMode::Opaque,
+            alpha_mode: if alpha == 128 {
+                AlphaMode::Premultiplied
+            } else {
+                AlphaMode::Opaque
+            },
             interlace_mode: InterlaceMode::Progressive,
             pixel_aspect_ratio: (1, 1),
             acquire_sync: AcquireSyncPolicy::PerFrame,
@@ -128,9 +140,9 @@ pub(super) fn fixture(
         if yuv {
             vec![255, 2, 0, 255, 255, 255, 255, 255]
         } else if fourcc.to_le_bytes()[1] == b'B' {
-            vec![17, 59, 101, 255, 1, 7, 9, 255]
+            vec![17, 59, 101, alpha, 1, 7, 9, 255]
         } else {
-            vec![101, 59, 17, 255, 9, 7, 1, 255]
+            vec![101, 59, 17, alpha, 9, 7, 1, 255]
         },
     ))
 }

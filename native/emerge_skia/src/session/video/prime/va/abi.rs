@@ -1,5 +1,5 @@
 //! libva.so.2 public VAImage / VADRMPRIMESurfaceDescriptor ABI. Load it
-//! only for the optional decoder reader, not when loading a Vulkan NIF.
+//! only for the optional startup producer, not for playback.
 use libloading::Library;
 use std::ffi::c_void;
 pub(super) type Display = *mut c_void;

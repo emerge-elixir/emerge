@@ -7,9 +7,11 @@ impl Reader {
         &self,
         read: impl FnOnce(Acquired) -> Result<Vec<u8>, String>,
     ) -> Result<u64, String> {
-        let (w, h) = (64, 64);
+        let (w, h) = (480, 272);
+        // Exercise both planes away from the first tile, at decoder extent.
+        let (x, row) = (346usize, 247u32);
         let source = self.surface(w, h)?;
-        let im = self.image(w, h, 1 << 16)?;
+        let im = self.image(w, h, 1 << 20)?;
         {
             let m = im.map()?;
             let bytes = unsafe { std::slice::from_raw_parts_mut(m.2, im.1.size as usize) };
@@ -17,14 +19,14 @@ impl Reader {
             for y in 0..h {
                 let i = (im.1.offsets[0] + y * im.1.pitches[0]) as usize;
                 bytes[i..i + w as usize].fill(16);
-                if y == 7 {
-                    bytes[i + 3] = 235;
+                if y == row {
+                    bytes[i + x + 1] = 235;
                     let j = (im.1.offsets[1] + (y / 2) * im.1.pitches[1]) as usize;
-                    bytes[j + 2] = 240;
-                    bytes[j + 3] = 16;
+                    bytes[j + x] = 240;
+                    bytes[j + x + 1] = 16;
                     let j = j + im.1.pitches[1] as usize;
-                    bytes[j + 2] = 240;
-                    bytes[j + 3] = 16;
+                    bytes[j + x] = 240;
+                    bytes[j + x + 1] = 16;
                 }
             }
         }
@@ -71,12 +73,12 @@ impl Reader {
             }),
             source_size: d.objects[0].size as usize,
             crop: Rect {
-                x: 2,
-                y: 7,
-                width: 2,
+                x: x as u32,
+                y: row,
+                width: 4,
                 height: 1,
             },
-            len: 8,
+            len: 16,
             sync: video_interop::OwnedAcquireSync::Implicit,
         };
         let px = read(p.acquire()?)?;
@@ -86,10 +88,15 @@ impl Reader {
             left: true,
             limited: true,
         };
-        if px.len() != 8
+        if px.len() != 16
             || px
                 .iter()
-                .zip(c.rgba(16, 240, 16).into_iter().chain(c.rgba(235, 184, 72)))
+                .zip(
+                    c.rgba(16, 240, 16)
+                        .into_iter()
+                        .chain(c.rgba(235, 184, 72))
+                        .chain([0, 0, 0, 255, 0, 0, 0, 255]),
+                )
                 .any(|(a, b)| a.abs_diff(b) > 3)
         {
             return Err(format!("GPU NV12 sample mismatch: {px:?}"));
