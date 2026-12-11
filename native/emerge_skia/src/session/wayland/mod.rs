@@ -15,6 +15,8 @@ mod clipboard;
 #[path = "../../backend/wayland/handles.rs"]
 mod handles;
 mod pointer;
+#[cfg(feature = "presentation-probes")]
+mod present_probe;
 mod pulse;
 mod shm;
 mod text;
@@ -132,6 +134,8 @@ struct WindowApp {
     installed: Option<Mapping>,
     frame_pending: bool,
     pulse: pulse::Pulse,
+    #[cfg(feature = "presentation-probes")]
+    presentation_probe: present_probe::Probe,
 
     #[cfg(any(feature = "opengl", feature = "vulkan"))]
     gpu: Option<gpu::Output>,
@@ -191,6 +195,8 @@ pub(super) fn run(
         held_targets: Vec::with_capacity(4),
         env: OwnedEnv::new(),
         protocols,
+        #[cfg(feature = "presentation-probes")]
+        presentation_probe: present_probe::Probe::bind(&globals, &qh)?,
         #[cfg(feature = "vulkan")]
         feedback: feedback::Feedback::new(&globals, &qh, &window, api)?,
         allow_cursor_theme: api == Requested::Raster,
@@ -418,6 +424,8 @@ impl WindowApp {
                 self.display.callback = super::stats::Callback::arm(&bundle);
                 self.frame_pending = true;
             }
+            #[cfg(feature = "presentation-probes")]
+            self.presentation_probe.commit(qh, surface, &bundle);
             self.window.commit();
             conn.flush().map_err(err)?;
             let handed = Instant::now();

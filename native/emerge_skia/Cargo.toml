@@ -16,6 +16,7 @@ default = ["wayland", "opengl"]
 bench-diagnostics = []
 # Deterministic live-stage qualification; never enabled in artifact profiles.
 stage-probes = []
+presentation-probes = ["wayland"]
 # Embedded builds provide fonts as registered assets and do not ship
 # desktop fontconfig/freetype development libraries.
 embedded-freetype = ["skia-safe/embed-freetype"]
