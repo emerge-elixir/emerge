@@ -519,6 +519,11 @@ defmodule Emerge do
 
   Every normal return consumes the supplied frame: immutable binary frames need
   no further action, while borrowed storage is released by Emerge when retired.
+  DMA-BUF targets share an import worker, not a frame queue. Each target has
+  room for its newest ready frame. Replacing a pending frame is a normal skip.
+  `{:error, :video_reader_busy}` means reader capacity was temporarily exhausted.
+  Keep displaying the last picture and submit the next frame normally; do not
+  retry or release the skipped frame.
 
       :ok = Emerge.submit_video_frame(viewport, :camera, frame)
   """

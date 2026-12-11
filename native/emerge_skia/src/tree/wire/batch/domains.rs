@@ -183,7 +183,7 @@ impl Batch {
                 text::ReadSource::Wire(i) => {
                     let a = &self.definitions[i];
                     Some(
-                        std::str::from_utf8(a.attrs.text.get(rows.raw(&a.range)))
+                        std::str::from_utf8(a.attrs.leaf.text().get(rows.raw(&a.range)))
                             .expect("validated UTF-8"),
                     )
                 }
@@ -262,9 +262,9 @@ impl Batch {
                         if let Some(i) = s.and_then(|s| s.attrs) {
                             (new_font
                                 || old.is_none_or(|k| {
-                                    e.attrs[k].text.differs(
+                                    e.attrs[k].leaf.text().differs(
                                         e.raw(k),
-                                        a.text,
+                                        a.leaf.text(),
                                         rows.raw(&self.definitions[i].range),
                                     )
                                 }))

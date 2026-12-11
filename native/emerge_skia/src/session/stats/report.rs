@@ -72,12 +72,33 @@ pub(super) fn format(owner: &Owner, r: &Reading) -> String {
     let p = r.counts.pipeline;
     writeln!(out, "\n  layout cache\n    retained entries at last seal: frames={frames} glyph_runs={runs} compositions={parts} (not hit/miss counts)").unwrap();
     writeln!(out, "\n  scene pipeline\n    constructed={} queue_overwrites={}\n    last sealed: commands={commands} glyphs={glyphs} hits={hits}", p.scenes_constructed, p.render_queue_overwrites).unwrap();
+    let v = r.counts.media;
+    let formats = owner.videos.formats();
+    writeln!(out,"\n  video pipeline\n    submitted: binary={} DMA-BUF={}\n    published={} inactive_dropped={} stale={} rejected={} (reader_busy={}) leases_released={}\n    media-only handoffs={}",v.binary_submitted,v.dmabuf_submitted,v.published,v.inactive,v.stale,v.rejected,r.counts.reader_busy,v.leases_released,v.media_only_handoffs).unwrap();
     writeln!(
         out,
-        "\n  video pipeline\n    unavailable on retained {} (no video, DRM or GPU elapsed samples)",
-        owner.backend
+        "    DMA-BUF input formats: {}",
+        if formats.is_empty() {
+            "none".into()
+        } else {
+            formats.join(", ")
+        }
     )
     .unwrap();
+    if owner.backend == "headless" && api == "vulkan" {
+        writeln!(
+            out,
+            "    PRIME output: exports={} allocation bytes sent={}",
+            v.prime_exports, v.prime_export_bytes
+        )
+        .unwrap();
+    }
+    line(&mut out, "binary copy", v.binary_copy);
+    line(
+        &mut out,
+        "DMA-BUF snapshot (host, includes wait)",
+        v.dmabuf_snapshot,
+    );
     writeln!(
         out,
         "\n  renderer cache\n    paint_layer: unavailable; reused installed drawing targets={}",

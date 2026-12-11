@@ -106,6 +106,10 @@ float offsets, glyph ranges or continuation hit boxes cross the wire.
 
 Kind `13` requires exactly three ordinary child IDs in track, filled-track and thumb order, independent of Nearby mounts. Tags `80`–`83` each carry one finite big-endian `f64`: minimum, maximum, value and step. All four must appear exactly once; maximum must exceed minimum and step must be nonnegative (zero is continuous). Rail roots cannot declare a width. Clamp and snap relative to minimum for layout; keep the original bytes for roundtrip. Optional tag `56` carries a boolean `on_change` presence byte, as on text editors. Slider changes deliver a number; neither native predictions nor acknowledgements add a new wire field.
 
+### Retained video leaf
+
+Kind `11` has no ordinary children. Tag `62` is its required nonempty, `u16be` length-prefixed UTF-8 target name. Tag `54` selects contain (`0`, default) or cover (`1`). Optional tag `55` supplies an authored content-size hint (two nonnegative finite `f64be` values). A submitted frame only supplies pixels and their aspect ratio; it does not change this hint or the wire revision. Detached export has no feed. Live binary input is a session capability (`binary_video`), not an EMRG version or animation flag.
+
 ### Static transforms on retained sites
 
 Tags `31`/`32` translate, `33` rotates in degrees and `34` scales uniformly. These transforms preserve sibling layout; the subtree and its click geometry move together. Tag `35` changes opacity, not hit geometry. Tags `78`/`79` are layout scale and rotation. Tag `79` turns a block or float's border box. On inline Text or its El wrapper, `79` turns the phrase and reserves its rotated footprint on the line. Tag `33` turns the same local ink and click geometry but leaves the line's advance and height alone. An occurrence cannot declare both kinds of rotation (`79` and `33`) or both kinds of scale (`78` and `34`). Tags `28`/`29` validate a boolean and retain the original bytes without changing geometry or font metrics. No matrix, pivot, continuation or display state crosses the wire.

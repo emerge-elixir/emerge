@@ -86,6 +86,8 @@ defmodule EmergeSkia.Compatibility do
 
   def project(r, %Element{} = tree) when is_reference(r) do
     if enabled?(r) do
+      {families, video?} = renderer_capabilities(r)
+
       {projected, ctx} =
         visit(
           tree,
@@ -96,7 +98,8 @@ defmodule EmergeSkia.Compatibility do
             regular_scope: regular_scope(),
             enter?: Native.enter_translations?(),
             extensions: Native.animation_extensions(),
-            families: animation_families(r),
+            families: families,
+            video?: video?,
             exit?: Native.exit_translations?(),
             pixel_change?: Native.pixel_width_change?(),
             label?: Native.content_label_change?(),
@@ -122,14 +125,19 @@ defmodule EmergeSkia.Compatibility do
   def project(_renderer, tree), do: tree
 
   # Optional field, not a new NIF export: old BEAM modules still load a new NIF.
-  defp animation_families(r) do
+  defp renderer_capabilities(r) do
     case Native.renderer_info(r) do
-      {:ok, %{capabilities: %{animation_families: {1, flags}}}}
-      when is_integer(flags) and flags >= 0 ->
-        flags
+      {:ok, %{capabilities: caps}} ->
+        families =
+          case caps[:animation_families] do
+            {1, flags} when is_integer(flags) and flags >= 0 -> flags
+            _ -> 0
+          end
+
+        {families, caps[:binary_video] == true}
 
       _ ->
-        0
+        {0, false}
     end
   end
 
@@ -194,7 +202,7 @@ defmodule EmergeSkia.Compatibility do
     {hidden?, warnings} =
       cond do
         hidden? -> {true, ctx.warnings}
-        e.type in @kinds -> {true, ctx.warnings ||| Map.fetch!(@bits, e.type)}
+        e.type in @kinds and not ctx.video? -> {true, ctx.warnings ||| Map.fetch!(@bits, e.type)}
         true -> {false, ctx.warnings ||| mask}
       end
 
@@ -2278,7 +2286,20 @@ defmodule EmergeSkia.Compatibility do
           unless byte_size(target) in 1..65_535 and String.valid?(target),
             do: raise(ArgumentError, "invalid video target")
 
-          {Patch.kind_tag!(:none), Map.drop(attrs, [:video_target, :image_fit])}
+          case Map.fetch(attrs, :image_size) do
+            :error ->
+              :ok
+
+            {:ok, {w, h}}
+            when is_number(w) and is_number(h) and w >= 0 and h >= 0 and w <= 3.4028234e38 and
+                   h <= 3.4028234e38 ->
+              :ok
+
+            _ ->
+              raise ArgumentError, "invalid video size hint"
+          end
+
+          {Patch.kind_tag!(:none), Map.drop(attrs, [:video_target, :image_fit, :image_size])}
 
         %{type: k} when k in @kinds ->
           raise ArgumentError, "invalid #{k} declaration"

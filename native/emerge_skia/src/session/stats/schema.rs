@@ -1,5 +1,5 @@
 /// Bump whenever the public `EmergeSkia.stats/2` payload shape changes.
-const STATS_SCHEMA_VERSION: u64 = 25;
+const STATS_SCHEMA_VERSION: u64 = 26;
 
 #[derive(Clone, Copy, Debug, Default, rustler::NifMap)]
 pub(super) struct StatsConfigureNif {
@@ -112,6 +112,7 @@ struct StatsPipelineSnapshotNif {
 
 #[derive(Clone, Debug, Default, rustler::NifMap)]
 struct StatsVideoSnapshotNif {
+    retained: MediaStats,
     submitted: u64,
     inactive_dropped: u64,
     pending_replaced: u64,
@@ -156,7 +157,6 @@ struct PresentedVideoStreamNif {
     target_incarnation: u64,
     stream_id: u64,
 }
-
 
 #[derive(Clone, Copy, Debug, Default, rustler::NifMap)]
 struct StatsVulkanVideoSnapshotNif {
@@ -231,3 +231,18 @@ struct RendererCachePaintLayerStatsNif {
     draw_hit: DurationStatsNif,
 }
 
+#[derive(Clone, Copy, Debug, Default, rustler::NifMap)]
+struct MediaStats {
+    binary_submitted: u64,
+    dmabuf_submitted: u64,
+    inactive: u64,
+    published: u64,
+    stale: u64,
+    rejected: u64,
+    leases_released: u64,
+    media_only_handoffs: u64,
+    prime_exports: u64,
+    prime_export_bytes: u64,
+    binary_copy: DurationStatsNif,
+    dmabuf_snapshot: DurationStatsNif,
+}

@@ -130,6 +130,12 @@ impl Cadence {
     pub fn due(&self, now: Instant) -> Option<Instant> {
         (self.credits != 0).then(|| self.last.zip(self.interval).map_or(now, |(t, d)| t + d))
     }
+    // Even an otherwise uncapped static output should coalesce a fast producer.
+    // Normal edits retain their two draw credits and are not held for this timer.
+    pub fn next_media(&self, period: Duration) -> Option<Instant> {
+        self.last
+            .map(|t| t + period.max(self.interval.unwrap_or_default()))
+    }
     pub fn start(&mut self, now: Instant) {
         debug_assert!(self.credits != 0);
         self.credits -= 1;

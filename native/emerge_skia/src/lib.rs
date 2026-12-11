@@ -42,6 +42,7 @@ mod raster_assets;
 mod services;
 mod session;
 pub mod tree;
+mod video_frames;
 #[cfg(all(
     target_os = "linux",
     any(feature = "wayland", feature = "drm"),

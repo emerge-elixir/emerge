@@ -699,6 +699,10 @@ impl Layers {
                 invalidate(pass);
             }
         }
+        if shape == Shape::Video && old.leaf.video_hint(old_raw) != next.leaf.video_hint(e.raw(k)) {
+            invalidate(Pass::Measure);
+            invalidate(Pass::Reflow);
+        }
         if shape == Shape::Image && old.declared_axes != next.declared_axes {
             invalidate(Pass::Measure);
             invalidate(Pass::Reflow);
@@ -763,7 +767,9 @@ impl Layers {
         {
             self.enqueue(Pass::PaintContext, k, e)
         }
-        let paint_changed = reveal_changed
+        let paint_changed = (shape == Shape::Video
+            && old.leaf.video_target(old_raw) != next.leaf.video_target(e.raw(k)))
+            || reveal_changed
             || [old.motion_effect, next.motion_effect]
                 .into_iter()
                 .any(|m| m.material())
@@ -790,7 +796,7 @@ impl Layers {
         if let Some(outputs) = output {
             self.invalidate_composition(k, depth, outputs)
         }
-        if shape.uses_glyphs() && old.text.get(old_raw) != e.text(k).as_bytes() {
+        if shape.uses_glyphs() && old.leaf.text().get(old_raw) != e.text(k).as_bytes() {
             self.text_changed(k, e)
         }
         if let Some(p) = e.inline_host(k) {
@@ -799,7 +805,7 @@ impl Layers {
             if item_y_changed
                 || a.padding != b.padding
                 || old.rotation != next.rotation
-                || (shape == Shape::Text && old.text.get(old_raw) != e.text(k).as_bytes())
+                || (shape == Shape::Text && old.leaf.text().get(old_raw) != e.text(k).as_bytes())
             {
                 self.enqueue(Pass::Reflow, p, e);
             }

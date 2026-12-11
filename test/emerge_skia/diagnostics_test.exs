@@ -39,7 +39,7 @@ defmodule EmergeSkia.DiagnosticsTest do
       assert_receive {:emerge_skia_frame, _}, 2_000
       assert :ok = EmergeSkia.send_input(renderer, {:pointer_move, {1, 1}})
       assert {:ok, s} = EmergeSkia.stats(renderer, :peek)
-      assert s.version == 25
+      assert s.version == 26
       assert s.frames.frame_count == 2
       assert s.counters.pipeline.scenes_constructed == 2
       assert s.timings.patch_tree_process.count == 2
@@ -118,6 +118,8 @@ defmodule EmergeSkia.DiagnosticsTest do
       idle = Task.await(recipient, 8_000)
       refute_receive {:emerge_skia_log, :info, "renderer_stats", _}, 0
       assert idle =~ "\n    frames: 0\n"
+      assert idle =~ "submitted: binary=0 DMA-BUF=0"
+      assert idle =~ "DMA-BUF snapshot (host, includes wait): no samples (count=0)"
       assert idle =~ "\n    render: no samples (count=0)"
       refute_receive {:emerge_skia_frame, _}, 0
     end)

@@ -638,18 +638,45 @@ fn soft_text(text: &str) -> Bytes {
     feature = "drm",
     any(feature = "opengl", feature = "vulkan")
 ))]
-pub(crate) fn drm_scene(rgb: [u8; 3]) -> Scene {
+pub(crate) fn drm_scene(rgb: [u8; 3], imported: Option<&skia_safe::Image>) -> Scene {
     let mut t = Tree::default();
     t.upload(&upload(&[
         node(1, 4, block(&[px(1, 64.), px(2, 32.), color(rgb)]), &[2]),
         node(
             2,
-            4,
-            block(&[px(1, 16.), px(2, 12.), color([19, 37, 83])]),
+            11,
+            block(&[px(1, 2.), px(2, 1.), vec![62, 0, 1, b'v']]),
             &[],
         ),
     ]))
     .unwrap();
     t.refresh(64., 32., 1.).unwrap();
-    t.seal().unwrap()
+    let mut scene = t.seal().unwrap();
+    let mut reg = crate::video_frames::Registry::default();
+    scene.video = Some(reg.snapshot());
+    scene.rasterize().unwrap();
+    reg.install(scene.video.as_deref(), |_| {});
+    let data = if imported.is_some() {
+        [255, 2, 0, 255, 255, 255, 255, 255]
+    } else {
+        [255, 0, 0, 255, 0, 255, 0, 255]
+    };
+    let image = imported.cloned().unwrap_or_else(|| {
+        skia_safe::images::raster_from_data(
+            &skia_safe::ImageInfo::new(
+                (2, 1),
+                skia_safe::ColorType::RGBA8888,
+                skia_safe::AlphaType::Opaque,
+                None,
+            ),
+            skia_safe::Data::new_copy(&data),
+            8,
+        )
+        .unwrap()
+    });
+    let ticket = reg.ticket("v").unwrap();
+    assert!(reg.replace("v", ticket, image));
+    scene.video = Some(reg.snapshot());
+    assert_eq!(&scene.rasterize().unwrap()[..8], &data);
+    scene
 }

@@ -41,6 +41,22 @@ impl Payload for NoData {
     }
 }
 
+// Shape-discriminated wire data: text has a byte span; Video has offsets to
+// the length-prefixed target and an optional authored size hint. Do not put
+// video state on every mounted element.
+#[derive(Clone, Copy, Debug, Default)]
+pub(in crate::tree) struct LeafRefs(pub [u32; 2]);
+impl LeafRefs {
+    pub(in crate::tree) fn text(self) -> decoration::Bytes {
+        let [start, len] = self.0;
+        decoration::Bytes { start, len }
+    }
+}
+impl From<decoration::Bytes> for LeafRefs {
+    fn from(b: decoration::Bytes) -> Self {
+        Self([b.start, b.len])
+    }
+}
 pub(super) struct Utf8;
 impl Payload for Utf8 {
     type Data<'a> = &'a str;
@@ -56,7 +72,7 @@ impl Payload for Utf8 {
         let s = r.string()?;
         a.multiline = s.contains(['\r', '\n']);
         a.words = s.split_whitespace().count().max(1) as u16;
-        a.text = decoration::Bytes::of(raw, s.as_bytes());
+        a.leaf = decoration::Bytes::of(raw, s.as_bytes()).into();
         a.glyph_count = s.chars().count() as u16;
         Ok(())
     }

@@ -52,7 +52,7 @@ struct Format {
 }
 #[derive(rustler::NifStruct)]
 #[module = "VideoInterop.Frame"]
-struct Frame<'a> {
+pub(super) struct Frame<'a> {
     coded_width: u32,
     coded_height: u32,
     visible_rect: Rect,
@@ -171,3 +171,5 @@ impl Channels {
         }
     }
 }
+
+pub(super) mod input;

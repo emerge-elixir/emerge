@@ -270,6 +270,22 @@ pub(super) fn run(
         device: Some(device),
         owner,
     };
+    // Independent of scanout ownership. Join before even a quarantined
+    // display can be detached or retired.
+    #[cfg(any(feature = "opengl", feature = "vulkan"))]
+    let _reader = {
+        let reader = match output.device.as_mut().unwrap() {
+            #[cfg(feature = "opengl")]
+            Device::Gl(g) => g.video.take(),
+            #[cfg(feature = "vulkan")]
+            Device::Vk(v) => v.video.take(),
+            Device::Raster(_) => None,
+        };
+        if let Some(r) = &reader {
+            let _ = owner.videos.prime.set(r.port.clone());
+        }
+        reader
+    };
     owner.geometry(size, 1.)?;
     lock(&owner.pipe)?.clock.report_period(Some(period));
     owner.stats.interval(Some(period));
@@ -411,6 +427,7 @@ fn suspend(
 ) -> Result<(), String> {
     drop(input.take());
     owner.invalidate_view()?;
+    owner.videos.hide();
     output.suspend()?;
     owner.stats.interval(None);
     if display.installed.is_some() {

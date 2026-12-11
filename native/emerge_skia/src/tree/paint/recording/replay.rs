@@ -8,6 +8,7 @@ use skia_safe::{Canvas, M44};
 #[derive(Clone, Copy)]
 pub(in crate::tree::paint) struct Replay<'a> {
     pub tables: &'a Tables,
+    pub video: Option<&'a crate::video_frames::Pose>,
     pub children: Option<Children<'a>>,
     outer: Option<&'a Boundary<'a>>,
     pub limit: Option<pose::Aperture>,
@@ -43,10 +44,15 @@ impl Boundary<'_> {
     }
 }
 impl<'a> Replay<'a> {
+    pub fn video(mut self, v: Option<&'a crate::video_frames::Pose>) -> Self {
+        self.video = v;
+        self
+    }
     pub fn root(tables: &'a Tables) -> Self {
         Self {
             tables,
             children: None,
+            video: None,
             outer: None,
             limit: None,
         }

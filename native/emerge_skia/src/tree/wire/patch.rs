@@ -184,7 +184,8 @@ impl Tree {
                 }
                 d.texts -= usize::from(e.slots[k].shape.uses_glyphs());
                 d.prose_hosts -= usize::from(e.slots[k].shape.has_prose_sites());
-                d.images -= usize::from(e.attrs[k].possible_art());
+                d.images -= usize::from(e.attrs[k].possible_art())
+                    + usize::from(e.slots[k].shape == Shape::Video);
                 d.clip_nearby -= usize::from(e.attrs[k].clip_nearby);
                 d.hover -= usize::from(e.attrs[k].actions.has(interaction::Actions::HOVER_PATH));
                 d.scrolls -= usize::from(e.attrs[k].scroll.tracked());
@@ -261,7 +262,7 @@ impl Tree {
             }
             d.texts += usize::from(s.shape.uses_glyphs());
             d.prose_hosts += usize::from(s.shape.has_prose_sites());
-            d.images += usize::from(a.possible_art());
+            d.images += usize::from(a.possible_art()) + usize::from(s.shape == Shape::Video);
             d.clip_nearby += usize::from(a.clip_nearby);
             d.hover += usize::from(a.actions.has(interaction::Actions::HOVER_PATH));
             d.scrolls += usize::from(a.scroll.tracked());
@@ -303,7 +304,7 @@ impl Tree {
                 if s.inserted
                     || (s.shape.uses_glyphs()
                         && input.is_some_and(|(a, r)| {
-                            e.text(k).as_bytes() != a.text.get(&bytes[r.clone()])
+                            e.text(k).as_bytes() != a.leaf.text().get(&bytes[r.clone()])
                         }))
                 {
                     set_bound(

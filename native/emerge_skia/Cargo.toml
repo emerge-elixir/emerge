@@ -22,7 +22,7 @@ presentation-probes = ["wayland"]
 embedded-freetype = ["skia-safe/embed-freetype"]
 # Minimal headless raster profile, including ARM/Nerves and macOS artifacts.
 # CPU-rendered SVG is always available;
-# desktop, GPU, and video capabilities remain absent unless explicitly selected.
+# desktop, GPU, and borrowed-video capabilities require their respective features.
 embedded-cpu = ["embedded-freetype"]
 video-interop-support = ["dep:video-interop"]
 hover-trace = []

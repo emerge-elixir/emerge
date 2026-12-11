@@ -61,6 +61,9 @@ impl DurationStatsNif {
 }
 #[derive(Clone, Copy, Default)]
 struct Counts {
+    media: MediaStats,
+    // Log-only subset of the v26 rejected count; not a publication or release.
+    reader_busy: u64,
     timings: StatsTimingSnapshotNif,
     pipeline: StatsPipelineSnapshotNif,
     reused: u64,
@@ -311,6 +314,7 @@ impl Owner {
         let elapsed = handoff.end.duration_since(handoff.start);
         self.stats.update(|w| {
             w.counts.timings.record(Metric::Present, elapsed);
+            w.counts.media.media_only_handoffs += u64::from(bundle.media_only);
             if let Some(t) = bundle.accepted {
                 w.counts
                     .timings
@@ -380,6 +384,58 @@ pub(super) fn snapshot(owner: &Owner, cmd: StatsCommandNif) -> Result<StatsSnaps
         ..Default::default()
     };
     snap.counters.pipeline = r.counts.pipeline;
+    let v = r.counts.media;
+    snap.counters.video.retained = v;
+    snap.counters.video.submitted = v.binary_submitted + v.dmabuf_submitted;
+    snap.counters.video.inactive_dropped = v.inactive;
+    snap.counters.video.imported = v.dmabuf_snapshot.count;
+    snap.counters.video.leases_released = v.leases_released;
     snap.counters.renderer_cache.disabled_reason = Some("renderer cache unavailable".into());
     Ok(snap)
+}
+impl Collector {
+    pub(super) fn video(
+        &self,
+        borrowed: bool,
+        outcome: Result<&video::Outcome, &video::Refusal>,
+        copy: Option<Duration>,
+    ) {
+        self.update(|w| {
+            let v = &mut w.counts.media;
+            if borrowed {
+                v.dmabuf_submitted += 1;
+                v.leases_released += u64::from(outcome.is_ok());
+                if let Some(d) = copy {
+                    v.dmabuf_snapshot.add(d)
+                }
+            } else {
+                v.binary_submitted += 1;
+                if let Some(d) = copy {
+                    v.binary_copy.add(d)
+                }
+            }
+            match outcome {
+                Ok(video::Outcome::Published) => v.published += 1,
+                Ok(video::Outcome::Hidden) => v.inactive += 1,
+                Ok(video::Outcome::Stale) => v.stale += 1,
+                Err(reason) => {
+                    v.rejected += 1;
+                    w.counts.reader_busy += u64::from(*reason == video::Refusal::Busy);
+                }
+            }
+        });
+    }
+}
+#[cfg(all(
+    target_os = "linux",
+    feature = "vulkan",
+    any(feature = "wayland", feature = "drm")
+))]
+impl Collector {
+    pub(super) fn exported(&self, bytes: usize) {
+        self.update(|w| {
+            w.counts.media.prime_exports += 1;
+            w.counts.media.prime_export_bytes += bytes as u64;
+        });
+    }
 }

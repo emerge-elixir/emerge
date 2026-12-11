@@ -25,6 +25,7 @@ mod images;
 mod mailbox;
 mod scroll;
 mod stats;
+mod video;
 #[cfg(all(target_os = "linux", feature = "wayland"))]
 mod wayland;
 use crate::{
@@ -181,7 +182,7 @@ impl Display {
         &mut self,
         owner: &Owner,
         env: &mut OwnedEnv,
-        bundle: Bundle,
+        mut bundle: Bundle,
         pixels: Pixels,
         handoff: Option<std::ops::Range<Instant>>,
     ) -> Result<(), String> {
@@ -197,25 +198,39 @@ impl Display {
         let revision = bundle.revision;
         let now = Instant::now();
         let cost = now.saturating_duration_since(bundle.started);
+        if owner.backend != "headless"
+            && let Some(mut reg) = owner.videos.membership(&bundle, self.installed.as_ref())
+        {
+            owner
+                .videos
+                .install(&mut reg, bundle.scene.video.as_deref());
+            bundle.scene.video =
+                (owner.backend == "drm" && bundle.scene.has_video).then(|| reg.pinned());
+        } else {
+            bundle.scene.video = None;
+        }
+        let media_only = bundle.media_only;
         let installed = Installed { bundle, pixels };
         let old = lock(&owner.front)?.replace(installed.clone());
         let previous = self.installed.replace(installed);
         let new = &self.installed.as_ref().unwrap().bundle;
-        // Publish the placed fill width before its endpoint can wake a pending change.
-        new.scene.size_frame.observe(now);
-        if new.endpoints.observe(now) {
-            owner.admission.event.notify();
+        if !media_only {
+            // Publish the placed fill width before its endpoint can wake a pending change.
+            new.scene.size_frame.observe(now);
+            if new.endpoints.observe(now) {
+                owner.admission.event.notify();
+            }
+            env.run(|e| {
+                self.input
+                    .after_draw(owner, e, new, previous.as_ref().map(|i| &i.bundle))
+            });
+            let predecessor = previous.as_ref().map(|i| i.bundle.route.as_ref());
+            #[cfg(all(target_os = "linux", feature = "drm"))]
+            let detached = self.detached_route.take();
+            #[cfg(all(target_os = "linux", feature = "drm"))]
+            let predecessor = predecessor.or(detached.as_deref());
+            new.route.installed_after(predecessor, owner.lifecycle.id);
         }
-        env.run(|e| {
-            self.input
-                .after_draw(owner, e, new, previous.as_ref().map(|i| &i.bundle))
-        });
-        let predecessor = previous.as_ref().map(|i| i.bundle.route.as_ref());
-        #[cfg(all(target_os = "linux", feature = "drm"))]
-        let detached = self.detached_route.take();
-        #[cfg(all(target_os = "linux", feature = "drm"))]
-        let predecessor = predecessor.or(detached.as_deref());
-        new.route.installed_after(predecessor, owner.lifecycle.id);
         env.clear();
         drop(previous);
         drop(old);
@@ -254,6 +269,7 @@ struct BinarySink {
     channels: Channels,
 }
 struct Owner {
+    videos: video::Inbox,
     warn_and_skip: bool,
     warnings: std::sync::atomic::AtomicU32,
     #[cfg(feature = "stage-probes")]
@@ -486,10 +502,15 @@ fn run_binary(
             // The binary has already been converted. Only the final small message
             // and installation are ordered against the receiver's next click.
             let started = Instant::now();
+            let mut video = owner.videos.membership(&bundle, display.installed.as_ref());
             env.send_and_clear(&sink.output, |e| {
                 sink.channels.message(e, &sink.message, w, h, data)
             })
             .map_err(|_| "headless output target is gone")?;
+            if let Some(reg) = &mut video {
+                owner.videos.install(reg, bundle.scene.video.as_deref());
+            }
+            drop(video);
             display.install(
                 owner,
                 &mut env,
@@ -543,6 +564,7 @@ fn start(
     let headless = opts.backend == "headless";
     let limit = interval(opts.target_fps)?;
     let owner = Arc::new(Owner {
+        videos: Default::default(),
         warn_and_skip: opts.warn_and_skip,
         warnings: Default::default(),
         #[cfg(feature = "stage-probes")]
@@ -637,6 +659,7 @@ fn start(
             p.completed.reset(0);
             drop(p);
             let _ = worker.loader.1.try_recv();
+            worker.videos.hide();
             worker.lifecycle.complete(Ok(()));
         })
         .map_err(|e| e.to_string())?;
@@ -969,6 +992,7 @@ struct RenderingApi {
 }
 #[derive(rustler::NifMap)]
 struct Capabilities {
+    binary_video: bool,
     animation_families: (u8, u64),
     gpu: bool,
     renderer_cache: bool,
@@ -988,6 +1012,7 @@ struct RendererInfo {
 fn renderer_info(r: ResourceArc<Session>) -> Result<RendererInfo, String> {
     let selected = r.owner.selected.get().unwrap_or(&Selected::Raster);
     let gpu = !matches!(selected, Selected::Raster);
+    let prime_video_formats = r.owner.videos.formats();
     Ok(RendererInfo {
         backend: r.owner.backend.into(),
         rendering_api: RenderingApi {
@@ -995,6 +1020,7 @@ fn renderer_info(r: ResourceArc<Session>) -> Result<RendererInfo, String> {
             selected: selected.name().into(),
         },
         capabilities: Capabilities {
+            binary_video: true,
             animation_families: (1, 134217727), // bits 24–26: lifecycle, typography, compound material tables
             gpu,
             renderer_cache: false,
@@ -1010,8 +1036,8 @@ fn renderer_info(r: ResourceArc<Session>) -> Result<RendererInfo, String> {
             } else {
                 vec!["cpu".into()]
             },
-            prime_video: false,
-            prime_video_formats: vec![],
+            prime_video: !prime_video_formats.is_empty(),
+            prime_video_formats,
         },
         vulkan_device: selected.device(),
     })

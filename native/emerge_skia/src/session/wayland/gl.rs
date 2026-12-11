@@ -27,11 +27,11 @@ use std::sync::Arc;
 use std::{
     ffi::{CStr, CString},
     num::NonZeroU32,
-    sync::OnceLock,
 };
 use wayland_client::Connection;
 type Size = (u32, u32);
 pub(super) struct Gl {
+    _video: Option<crate::session::video::prime::Worker>,
     // Drop in this order, with the EGL context still current.
     surface: Surface,
     context: gpu::DirectContext,
@@ -180,19 +180,7 @@ impl Gl {
         let drawable =
             unsafe { display.create_window_surface(&config, &attrs) }.map_err(driver_error)?;
         let egl = not_current.make_current(&drawable).map_err(driver_error)?;
-        // gl::load_with writes process-global function pointers. Pin EGL and only
-        // initialize once, even when different viewports start concurrently.
-        static BINDINGS: OnceLock<Result<libloading::Library, String>> = OnceLock::new();
-        let proc = |s: &str| display.get_proc_address(&CString::new(s).expect("GL symbol"));
-        BINDINGS
-            .get_or_init(|| {
-                let lib =
-                    unsafe { libloading::Library::new("libEGL.so.1") }.map_err(driver_error)?;
-                gl::load_with(proc);
-                Ok(lib)
-            })
-            .as_ref()
-            .map_err(Clone::clone)?;
+        crate::session::video::prime::egl::bindings(&display)?;
         fn string(which: u32) -> Result<String, String> {
             let p = unsafe { gl::GetString(which) };
             if p.is_null() {
@@ -246,6 +234,7 @@ impl Gl {
                 "RGBA8 4x hardware multisampling is unavailable".into(),
             ));
         }
+        let video = crate::session::video::prime::Worker::egl(&display, &config);
         let producer = Producer::start(owner.clone(), ping.clone(), move || {
             let egl = draw.make_current_surfaceless().map_err(driver_error)?;
             Ok(Offscreen {
@@ -262,9 +251,14 @@ impl Gl {
         };
         let samples = config.num_samples() as usize;
         let stencil = config.stencil_size() as usize;
+        let surface = wrap(&mut context, fb, samples, stencil, size)?;
+        if let Some(worker) = &video {
+            let _ = owner.videos.prime.set(worker.port.clone());
+        }
         Ok((
             Self {
-                surface: wrap(&mut context, fb, samples, stencil, size)?,
+                _video: video,
+                surface,
                 context,
                 drawable,
                 egl,

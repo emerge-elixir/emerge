@@ -34,3 +34,32 @@ fn a_slow_report_requires_logs_and_is_limited_per_stage_per_session() {
     assert!(!stats.log_slow(0, SLOW));
     assert!(stats.log_slow(1, SLOW));
 }
+
+#[test]
+fn full_reader_is_a_subset_of_refusals_not_a_native_lease_release() {
+    let stats = Collector::new(true, false, None);
+    stats.video(true, Err(&video::Refusal::Busy), None);
+    stats.video(
+        true,
+        Err(&video::Refusal::Failed("reader stopped".into())),
+        None,
+    );
+    let counts = stats.reading(StatsCommandNif::Take).counts;
+    assert_eq!(
+        (
+            counts.media.dmabuf_submitted,
+            counts.media.rejected,
+            counts.reader_busy
+        ),
+        (2, 2, 1)
+    );
+    assert_eq!(
+        (
+            counts.media.leases_released,
+            counts.media.published,
+            counts.media.dmabuf_snapshot.count
+        ),
+        (0, 0, 0)
+    );
+    assert_eq!(stats.reading(StatsCommandNif::Peek).counts.reader_busy, 0);
+}

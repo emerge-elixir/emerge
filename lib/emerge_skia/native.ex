@@ -611,8 +611,24 @@ defmodule EmergeSkia.Native do
   @doc false
   @spec video_frame_submit(reference(), String.t(), VideoInterop.Frame.t()) ::
           {:ok, :transferred | :released}
-          | {:error, {:caller_owned | :transferred, String.t()}}
-  def video_frame_submit(_renderer, _target, _frame), do: :erlang.nif_error(:nif_not_loaded)
+          | {:error, {:caller_owned | :transferred, :video_reader_busy | String.t()}}
+  def video_frame_submit(
+        renderer,
+        target,
+        %VideoInterop.Frame{storage: %VideoInterop.Binary{}} = frame
+      ),
+      do: binary_video_frame_submit(renderer, target, frame)
+
+  def video_frame_submit(renderer, target, frame),
+    do: borrowed_video_frame_submit(renderer, target, frame)
+
+  @doc false
+  def binary_video_frame_submit(_renderer, _target, _frame),
+    do: :erlang.nif_error(:nif_not_loaded)
+
+  @doc false
+  def borrowed_video_frame_submit(_renderer, _target, _frame),
+    do: :erlang.nif_error(:nif_not_loaded)
 
   @doc false
   @spec headless_prime_release_dispatcher_new() ::
@@ -829,7 +845,7 @@ defmodule EmergeSkia.Native do
         }
 
   @typedoc """
-  Native stats payload. Current schema version: 25.
+  Native stats payload. Current schema version: 26.
   """
   @type stats_snapshot :: %{
           required(:version) => pos_integer(),
@@ -894,6 +910,7 @@ defmodule EmergeSkia.Native do
               required(:drm_scenes_presented) => non_neg_integer()
             },
             required(:video) => %{
+              required(:retained) => %{atom() => non_neg_integer() | duration_stats()},
               required(:submitted) => non_neg_integer(),
               required(:inactive_dropped) => non_neg_integer(),
               required(:pending_replaced) => non_neg_integer(),
@@ -996,6 +1013,7 @@ defmodule EmergeSkia.Native do
           required(:backend) => atom() | String.t(),
           required(:rendering_api) => rendering_api_info(),
           required(:capabilities) => %{
+            optional(:binary_video) => boolean(),
             optional(:animation_families) => {pos_integer(), non_neg_integer()},
             required(:gpu) => boolean(),
             required(:renderer_cache) => boolean(),

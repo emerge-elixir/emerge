@@ -556,7 +556,7 @@ pub(super) fn compose(l: &mut Layers, e: &Elements, k: Key, requested: Outputs) 
             let unprojected = ctx.content.is_some()
                 && (run.is_some()
                     || (paint.fill.is_none() && a.background.is_some_and(|v| v & 255 != 0)));
-            let image = a.has_art();
+            let image = a.has_art() || e.slots[k].shape == Shape::Video;
             *changed = editor
                 || next.paint != paint
                 || paint.decorated
@@ -1602,7 +1602,7 @@ impl Output {
                     self.stack.push((k, Visit::Opacity(start), scope));
                 }
                 let material = paint.decorated.then(|| self.index.get(draw, e, k));
-                let backdrop = p.art && e.slots[k].shape != Shape::Image;
+                let backdrop = a.has_art() && e.slots[k].shape != Shape::Image;
                 if backdrop {
                     if let Some(material) = material.filter(|_| decor.shadows.len != 0) {
                         draw.push(Command::Box {
@@ -1705,9 +1705,11 @@ impl Output {
                 }
             }
             self.submit_escapes(e, k, layers, side, &mut branch);
-            if side == 0 && (paint.text.is_some() || e.slots[k].shape == Shape::Image) {
+            if side == 0
+                && (paint.text.is_some() || matches!(e.slots[k].shape, Shape::Image | Shape::Video))
+            {
                 let bleed = u8::from(rounded_parent) + u8::from(inner.is_some());
-                let scope = if e.slots[k].shape == Shape::Image {
+                let scope = if matches!(e.slots[k].shape, Shape::Image | Shape::Video) {
                     Scope { mask, ..scope }
                 } else {
                     scope
@@ -2097,6 +2099,10 @@ impl Output {
                     (clip.paint_clip(ctx.transformed), snap_owner),
                 );
             }
+        } else if e.slots[k].shape == Shape::Video {
+            if let Some(sample) = image::Sample::video(e, k, ctx) {
+                draw.push(Command::Image(sample));
+            }
         } else if let Some(sample) = image::Sample::new(
             e,
             k,
@@ -2347,6 +2353,8 @@ fn local_point(x: f32, y: f32, origin: [f32; 2], scale: f32) -> [f64; 2] {
 /// No occurrence table, pool span, writable pixel target or mutable device state escapes.
 #[derive(Clone, Default)]
 pub(crate) struct Scene {
+    pub(crate) has_video: bool,
+    pub(crate) video: Option<Arc<crate::video_frames::Pose>>,
     pub(crate) size_frame: motion::size::Frame,
     pub(crate) exit_frame: motion::exit::Frame,
     fonts: Option<text::SceneFonts>,
@@ -2382,6 +2390,7 @@ impl Scene {
             &self.drawing,
             self.hits.tables(),
             self.fonts.as_ref(),
+            self.video.as_deref(),
         )
     }
     pub fn same_hover_frame(&self, other: &Self) -> bool {
@@ -2403,7 +2412,9 @@ impl Scene {
         }
     }
     pub fn same_drawing(&self, other: &Self) -> bool {
-        self.viewport == other.viewport
+        !self.has_video
+            && !other.has_video
+            && self.viewport == other.viewport
             && self.same_fonts(other)
             && self.hits.tables().same_picture(other.hits.tables())
             && (Arc::ptr_eq(&self.drawing, &other.drawing) || self.drawing == other.drawing)
@@ -2579,6 +2590,10 @@ impl Tree {
         let size_frame = self.elements.attrs.motion.size_frame(&exit_frame)?;
         o.install();
         let scene = Scene {
+            has_video: self
+                .root
+                .is_some_and(|k| self.elements.slots[k].stats.draw.has_video()),
+            video: None,
             size_frame,
             exit_frame,
             fonts: self.layers.text.scene_fonts(),
@@ -2636,6 +2651,7 @@ impl Raster {
             self.tree.output.drawing(),
             &self.tree.output.local.maps.current,
             self.tree.layers.text.scene_fonts().as_ref(),
+            None,
         )
         .unwrap()
     }
@@ -2687,6 +2703,7 @@ impl Raster {
                     self.tree.output.drawing(),
                     &self.tree.output.local.maps.current,
                     self.tree.layers.text.scene_fonts().as_ref(),
+                    None,
                 )
             })
             .transpose()?;
@@ -2731,6 +2748,7 @@ fn rasterize(
     draw: &Drawing,
     tables: &Tables,
     fonts: Option<&text::SceneFonts>,
+    video: Option<&crate::video_frames::Pose>,
 ) -> Result<Vec<u8>, String> {
     let w = viewport.width.ceil() as usize;
     let h = viewport.height.ceil() as usize;
@@ -2756,7 +2774,7 @@ fn rasterize(
         replay_inner(
             surface.canvas(),
             draw,
-            recording::Replay::root(tables),
+            recording::Replay::root(tables).video(video),
             &mut |canvas, run, paint| {
                 canvas.draw_glyphs_at(
                     run.ids,
@@ -2876,7 +2894,14 @@ fn replay_inner(
             });
         let stop = plane.map_or(OPEN, |p| p.stop);
         if let Command::Image(sample) = cmd {
-            sample.draw(canvas, &draw.clips, scope.mask, plane, &draw.materials);
+            sample.draw(
+                canvas,
+                &draw.clips,
+                scope.mask,
+                plane,
+                &draw.materials,
+                replay.video,
+            );
             continue;
         }
         draw.clips

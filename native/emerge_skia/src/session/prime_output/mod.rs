@@ -98,6 +98,7 @@ impl Sink {
                     let sync = export.acquire.clone();
                     let token = ResourceArc::new(Token(Mutex::new(Some((export, grant, credit)))));
                     let at = Instant::now();
+                    let mut reg = owner.videos.membership(&b, display.installed.as_ref());
                     env.send_and_clear(&self.output, |e| {
                         (
                             &self.tag,
@@ -112,6 +113,11 @@ impl Sink {
                         )
                     })
                     .map_err(|_| "PRIME relay is gone")?;
+                    owner.stats.exported(device.bytes);
+                    if let Some(r) = &mut reg {
+                        owner.videos.install(r, b.scene.video.as_deref())
+                    }
+                    drop(reg);
                     display.install(
                         owner,
                         &mut env,

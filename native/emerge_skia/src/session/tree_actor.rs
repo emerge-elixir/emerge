@@ -35,6 +35,7 @@ pub(super) struct View {
 }
 #[derive(Clone)]
 pub(super) struct Bundle {
+    pub media_only: bool,
     pub scene: Scene,
     pub slider_receipt_window: Duration,
     pub id: Id,
@@ -71,6 +72,7 @@ pub(super) struct Pipeline {
     pub cadence: Cadence,
     pub clock: timing::Clock,
     pub submit_open: bool,
+    video_in_flight: bool,
     last_drawn: u64,
     installed_serial: u64,
 }
@@ -84,6 +86,7 @@ impl Pipeline {
             cadence: Cadence::new(interval),
             clock: Default::default(),
             submit_open: true,
+            video_in_flight: false,
             last_drawn: 0,
             installed_serial: 0,
         }
@@ -135,7 +138,19 @@ impl Owner {
         if !self.probes.open(probes::Stage::Commands) {
             return (None, None);
         }
-        p.next_draw(Instant::now())
+        if p.video_in_flight {
+            return (None, None);
+        }
+        let (mut f, deadline) = p.next_draw(Instant::now());
+        if let Some(f) = &mut f
+            && (f.value.scene.has_video || self.videos.installed.load(Ordering::Acquire))
+        {
+            p.video_in_flight = true;
+            if f.value.scene.has_video {
+                f.value.scene.video = Some(self.videos.snapshot());
+            }
+        }
+        (f, deadline)
     }
     pub(super) fn completed(&self, frame: Frame<Completed>) -> Result<(), String> {
         #[cfg(feature = "stage-probes")]
@@ -156,6 +171,7 @@ impl Owner {
     }
     fn set_view(&self, view: Option<((u32, u32), f32)>) -> Result<(), String> {
         let mut pipe = lock(&self.pipe)?;
+        pipe.video_in_flight = false;
         pipe.generation += 1;
         let generation = pipe.generation;
         self.admission.geometry(view);
@@ -208,6 +224,9 @@ impl Owner {
         {
             let mut p = lock(&self.pipe)?;
             if p.generation == id.generation {
+                if p.last_drawn == id.serial {
+                    p.video_in_flight = false;
+                }
                 let successor = p.last_drawn > id.serial;
                 p.cadence.advance(successor);
             }
@@ -343,6 +362,43 @@ fn run_tree(owner: &Owner, wake: &Wake) -> Result<(), String> {
             }
             needs_pack = true;
         }
+        // A media wake borrows the current installed drawing, never a cached
+        // predecessor of an edit already in flight. All paths use the ordinary
+        // latest-frame selector and output cadence, without re-running layout.
+        if !needs_pack && installed == serial && owner.videos.dirty.load(Ordering::Acquire) {
+            if let Some(at) = lock(&owner.pipe)?
+                .cadence
+                .next_media(period)
+                .filter(|at| *at > started)
+            {
+                deadline = Some(deadline.map_or(at, |d| d.min(at)));
+                continue;
+            }
+            let front = lock(&owner.front)?.clone();
+            if let Some(i) = front
+                && i.bundle.id.generation == view.generation
+                && i.bundle.revision == c.revision
+                && i.bundle.scene.has_video
+            {
+                let mut b = i.bundle;
+                serial += 1;
+                b.id = Id { generation, serial };
+                b.scene.video = None;
+                b.media_only = true;
+                b.accepted = None;
+                b.queued = owner.stats.now();
+                b.started = started;
+                b.sample = None;
+                let f = Frame {
+                    id: b.id,
+                    earliest: 0,
+                    value: b,
+                };
+                drop(lock(&owner.pipe)?.commands.offer(f));
+                owner.render.notify();
+                wake.notify();
+            }
+        }
         if !needs_pack
             || !owner
                 .stats
@@ -374,6 +430,7 @@ fn run_tree(owner: &Owner, wake: &Wake) -> Result<(), String> {
             owner.stats.constructed(&c.tree, &scene, start, end);
         }
         let bundle = Bundle {
+            media_only: false,
             accepted: accepted.take(),
             slider_receipt_window,
             queued,

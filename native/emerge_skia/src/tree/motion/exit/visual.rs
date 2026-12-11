@@ -164,10 +164,11 @@ impl Visual {
             }
         }
         if let Some(v) = value {
-            a.text = decoration::Bytes {
+            a.leaf = decoration::Bytes {
                 start: raw.len() as u32,
                 len: v.len() as u32,
-            };
+            }
+            .into();
             raw.extend_from_slice(v);
         }
         if let Some((axis, px)) = self.resolved {

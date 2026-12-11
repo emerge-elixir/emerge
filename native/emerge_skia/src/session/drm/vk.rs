@@ -36,6 +36,7 @@ impl Drop for Registered {
     }
 }
 pub(super) struct Vk {
+    pub video: Option<crate::session::video::prime::Worker>,
     fb: [Registered; 2],
     renderer: Renderer,
 }
@@ -78,7 +79,15 @@ impl Vk {
                 .map_err(err)
         };
         let fb = [register(&renderer.slots[0])?, register(&renderer.slots[1])?];
-        Ok((Self { fb, renderer }, report))
+        let video = crate::session::video::prime::Worker::vk(renderer.device.clone(), path.into());
+        Ok((
+            Self {
+                video,
+                fb,
+                renderer,
+            },
+            report,
+        ))
     }
     pub fn quiesce(&self) -> Result<(), String> {
         self.renderer.device.wait_idle("DRM scanout retirement")
@@ -255,8 +264,12 @@ mod tests {
         let (mut r, report) =
             Renderer::allocate(&card, (64, 32), &path, vec![u64::from(Modifier::Linear)]).unwrap();
         assert_eq!(report.drm_node.unwrap().path, path);
+        let reader =
+            crate::session::video::prime::Worker::vk(r.device.clone(), path.clone().into())
+                .expect("linear host-readable Vulkan import");
+        let imported = reader.port.check_on(&path);
         for rgb in [[53, 79, 201], [97, 59, 17], [99, 101, 103]] {
-            let scene = crate::tree::drm_scene(rgb);
+            let scene = crate::tree::drm_scene(rgb, Some(&imported));
             let (slot, fence) = r.render(&scene, &pointer).unwrap();
             let mut fd = [libc::pollfd {
                 fd: fence.as_raw_fd(),

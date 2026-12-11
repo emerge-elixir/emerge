@@ -1,5 +1,6 @@
 use super::*;
 use crate::raster_assets::{BitmapRef, Source};
+use skia_safe::QuickReject;
 use skia_safe::{
     Canvas, FilterMode, MipmapMode, PathBuilder, RRect, Rect as SkRect, SamplingOptions,
     canvas::SrcRectConstraint, paint::Style,
@@ -62,6 +63,7 @@ impl ImageFit {
 pub(super) enum Pixels {
     Direct(fits::Bound),
     Fitted(fits::Slot),
+    Video(Arc<str>, Attachment, bool),
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Bleed {
@@ -86,6 +88,32 @@ pub(super) struct Sample {
     pub tint: Option<Brush>,
 }
 impl Sample {
+    pub fn video(e: &Elements, k: Key, ctx: PaintContext) -> Option<Self> {
+        let a = &e.attrs[k];
+        let [t, r, b, l] = a.sizing.padding.map(|n| scale::pixels(n, ctx.scale));
+        let f = ctx.frame;
+        let dst = SkRect::from_xywh(f.x + l, f.y + t, f.width - l - r, f.height - t - b);
+        let clip = sk(ctx.clip);
+        if dst.is_empty() || !dst.intersects(clip) {
+            return None;
+        }
+        Some(Self {
+            pixels: Pixels::Video(
+                a.leaf.video_target(e.raw(k)).into(),
+                Attachment(k, e.slots[k].attachment),
+                e.slots[k].private(),
+            ),
+            fit: a.image_fit,
+            dst,
+            clip,
+            relaxed_masks: 0,
+            antialias: ctx.transformed,
+            host_clip: ctx.clip,
+            bleed: Bleed::None,
+            alpha: 255,
+            tint: None,
+        })
+    }
     pub fn new(
         e: &Elements,
         k: Key,
@@ -231,7 +259,7 @@ impl Sample {
     // Pending/failed indicators draw multiple primitives, unlike a bitmap.
     pub(super) fn is_bitmap(&self) -> bool {
         match &self.pixels {
-            Pixels::Fitted(_) => true,
+            Pixels::Fitted(_) | Pixels::Video(..) => true,
             Pixels::Direct(b) => matches!(b.source, Source::Ready(_) | Source::Sized(_)),
         }
     }
@@ -242,6 +270,7 @@ impl Sample {
         mask: Mask,
         plane: Option<Plane>,
         materials: &Materials,
+        video: Option<&crate::video_frames::Pose>,
     ) {
         canvas.save();
         // Rasterize the AA mask inside the rectangular device clip. Reversing
@@ -255,6 +284,40 @@ impl Sample {
             pose::allowance(canvas.local_to_device_as_3x3(), 0.5),
         );
         let b = match &self.pixels {
+            Pixels::Video(name, key, private) => {
+                if !canvas.quick_reject(&self.dst)
+                    && let Some((im, crop, filter)) =
+                        video.and_then(|v| v.sample(name, *key, *private))
+                {
+                    let place = self.fit.place(
+                        Rect {
+                            x: self.dst.left,
+                            y: self.dst.top,
+                            width: self.dst.width(),
+                            height: self.dst.height(),
+                        },
+                        crop.width(),
+                        crop.height(),
+                    );
+                    let mut paint = Paint::default();
+                    paint
+                        .set_alpha(self.alpha)
+                        .set_anti_alias(self.antialias)
+                        .set_color_filter(filter);
+                    canvas.draw_image_rect_with_sampling_options(
+                        &im,
+                        Some((
+                            &sk(place.src).with_offset((crop.left, crop.top)),
+                            SrcRectConstraint::Strict,
+                        )),
+                        place.dst,
+                        SamplingOptions::from(FilterMode::Linear),
+                        &paint,
+                    );
+                }
+                canvas.restore();
+                return;
+            }
             Pixels::Direct(b) => b,
             Pixels::Fitted(slot) => slot.get().expect("sealed image binding"),
         };

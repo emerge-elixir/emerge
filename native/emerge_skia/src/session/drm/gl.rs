@@ -45,6 +45,7 @@ impl Drop for Current {
     }
 }
 pub(super) struct Gl {
+    pub video: Option<crate::session::video::prime::Worker>,
     surface: Surface,
     finish: bool,
     canvas: Option<CanvasTarget>,
@@ -145,7 +146,11 @@ impl Gl {
         let canvas = (!upload)
             .then(|| CanvasTarget::new(&mut ctx, (w, h)))
             .transpose()?;
+        let video = (!upload)
+            .then(|| crate::session::video::prime::Worker::egl(display, &config))
+            .flatten();
         Ok(Self {
+            video,
             surface,
             finish,
             ctx,
@@ -255,11 +260,12 @@ mod tests {
     #[test]
     #[ignore = "requires explicit GBM render node; no master, lease or modeset"]
     fn render_node_gl_buffers_match_retained_scenes() {
-        let (card, _, pointer) = super::super::tests::render_node();
+        let (card, node, pointer) = super::super::tests::render_node();
         for upload in [false, true] {
             let mut g = Gl::allocate(card.clone(), (64, 32), upload, false).unwrap();
+            let imported = (!upload).then(|| g.video.as_ref().unwrap().port.check_on(&node));
             for rgb in [[53, 79, 201], [97, 59, 17], [99, 101, 103]] {
-                let scene = crate::tree::drm_scene(rgb);
+                let scene = crate::tree::drm_scene(rgb, imported.as_ref());
                 let (bo, _) = g.swap(&scene, &pointer).unwrap();
                 super::super::tests::check_bo(&bo, &scene);
                 if !upload {

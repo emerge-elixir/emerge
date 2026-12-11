@@ -13,6 +13,7 @@ pub(super) use linear::{ColumnGroups, column_demand, column_height, column_width
 mod payload;
 pub(super) use fill::FillShares;
 pub(super) use image::width_at_height as image_width_at_height;
+pub(super) use payload::LeafRefs;
 use payload::{Children, NoData, OnlyChild, Payload, Utf8};
 
 trait ShapeMeta {
@@ -142,6 +143,7 @@ define_shapes!(
     paragraph::Paragraph,
     text_column::TextColumn,
     image::Image,
+    video::Video,
     empty::Empty
 );
 
@@ -212,7 +214,10 @@ impl Shape {
             return false;
         }
         matches!(style.height, Length::Px(_))
-            || matches!(self, Self::TextInput | Self::Text | Self::Empty)
+            || matches!(
+                self,
+                Self::TextInput | Self::Text | Self::Empty | Self::Video
+            )
             || (self == Self::Image && !style.height_from_width())
     }
     /// A child's packed intrinsic width is an input to this Column's width,

@@ -353,7 +353,7 @@ pub(super) fn project<'a>(
         }
         for (k, r) in &b.members {
             let a = &r.block.attrs;
-            t.count(r.shape, a, r.block.raw.len(), &r.stats, true);
+            t.count(r.shape, a, &r.block.raw, &r.stats, true);
 
             for n in a.declared_font_sizes() {
                 t.sizes.add(n)?;

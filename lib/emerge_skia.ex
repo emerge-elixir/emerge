@@ -425,8 +425,20 @@ defmodule EmergeSkia do
   Submits one VideoInterop frame to a renderer-local video target.
 
   The target is the atom passed to `Emerge.UI.video/2` in the renderer's tree.
-  Hidden targets consume and drop frames immediately. Visible targets retain
-  only the latest submitted frame.
+  On the retained renderer, `binary_video` in `renderer_info/1` reports owned
+  binary input. A target becomes active when its video draw is installed.
+  Hidden targets drop supported frames without buffering them for a later mount;
+  active targets display the latest supported frame. For borrowed DMA-BUF
+  input, check `prime_video` and `prime_video_formats` on the actual session.
+  Wayland/DRM OpenGL and DRM Vulkan take an owned snapshot before releasing the
+  lease. They accept one explicitly linear object with a matching stream format
+  and implicit sync or a sync-file. NV12 requires even coded dimensions and
+  explicit centered BT.709 colorimetry.
+  Each installed target has one pending DMA-BUF slot. A newer ready submission
+  supersedes the older pending frame without an import; that holder is released
+  normally. Other targets keep their turn. Duplicate elements showing the same
+  target share the result. Temporarily pinned media credit returns
+  `{:error, {:caller_owned, :video_reader_busy}}`; a stopped reader is a separate error.
 
   This low-level function exposes ownership on errors:
 
@@ -479,6 +491,8 @@ defmodule EmergeSkia do
       {:error, reason} ->
         {:error, {:caller_owned, reason}}
     end
+  catch
+    :error, :nif_not_loaded -> {:error, {:caller_owned, :video_submission_unsupported}}
   end
 
   @doc """
@@ -856,9 +870,9 @@ defmodule EmergeSkia do
   finish on backends with GPU timer queries; retry the same command to complete
   the closed window. Retained Wayland and binary headless measure host calls,
   not GPU execution. Their `renderer_stats` logs also describe edit preparation,
-  retained scene sizes and asset memory without changing the v25 snapshot shape.
+  retained scene sizes and asset memory alongside retained video submissions, drops, copies and media-only handoffs.
   A timing field with `count: 0` has no samples; its duration fields are not
-  measurements. The stats schema version is `25`. The macOS host returns `{:error, :not_supported}` for this API;
+  measurements. The stats schema version is `26`. The macOS host returns `{:error, :not_supported}` for this API;
   use `diagnostics: [logs: [:stats]]` for its periodic summaries instead.
   """
   @spec stats(renderer(), Native.stats_command()) ::

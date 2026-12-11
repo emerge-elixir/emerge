@@ -64,7 +64,7 @@ impl<'a> Reader<'a> {
             v => return Err(format!("invalid {name} {v}")),
         })
     }
-    fn number(&mut self) -> Result<f64> {
+    pub(super) fn number(&mut self) -> Result<f64> {
         let n = f64::from_be_bytes(self.array()?);
         if n.is_finite() && n >= 0. {
             Ok(n)
@@ -1322,6 +1322,16 @@ fn decode_funded(
     a.pose_declared = layout_angle || paint_angle || paint_scale;
     if layout_angle && paint_angle || a.layout_scale.is_some() && paint_scale {
         return Err("conflicting layout and paint transforms".into());
+    }
+    if shape == Shape::Video {
+        if a.leaf.0[0] == 0 {
+            return Err("video requires a nonempty target".into());
+        }
+        largest_px[0] = a
+            .leaf
+            .video_hint(raw)
+            .into_iter()
+            .fold(largest_px[0], f64::max);
     }
     if shape == Shape::Image {
         if a.image_src.len == 0 {

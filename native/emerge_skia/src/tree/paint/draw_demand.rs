@@ -6,6 +6,7 @@ const LEAF: u8 = 1;
 const ROW: u8 = 2;
 const COLUMN: u8 = 4;
 const OTHER: u8 = 8;
+const VIDEO: u8 = 16;
 mod framed;
 pub(in crate::tree) use framed::{HEADER_GLYPHS, HEADER_NODES};
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,6 +19,9 @@ pub(in crate::tree) struct DrawTopology {
     flow: framed::Flow,
 }
 impl DrawTopology {
+    pub(in crate::tree) fn has_video(self) -> bool {
+        self.kind & VIDEO != 0
+    }
     pub(in crate::tree) fn child(&mut self, c: Subtree) {
         self.flow.child(c.draw.flow);
         self.children |= c.draw.kind;
@@ -61,7 +65,8 @@ impl DrawTopology {
                 COLUMN
             }
             _ => OTHER,
-        };
+        } | (self.children & VIDEO)
+            | if shape == Shape::Video { VIDEO } else { 0 };
     }
 }
 impl Subtree {

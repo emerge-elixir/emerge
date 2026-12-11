@@ -587,7 +587,7 @@ struct Attrs {
     actions: interaction::Actions,
     autofocus: bool,
     // Relative to the pooled wire block. No retained String or second copy of UTF-8.
-    text: decoration::Bytes,
+    leaf: shapes::LeafRefs,
     glyph_count: u16,
     words: u16,
     multiline: bool,
@@ -896,7 +896,8 @@ impl Elements {
         }
     }
     fn text(&self, key: Key) -> &str {
-        std::str::from_utf8(self.attrs[key].text.get(self.raw(key))).expect("validated UTF-8")
+        std::str::from_utf8(self.attrs[key].leaf.text().get(self.raw(key)))
+            .expect("validated UTF-8")
     }
 }
 

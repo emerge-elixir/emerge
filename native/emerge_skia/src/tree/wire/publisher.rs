@@ -18,6 +18,7 @@ struct Totals {
     styled: usize,
     animations: usize,
     distribution: usize,
+    video_room: usize,
     exits: usize,
     exit_members: usize,
     dynamic: usize,
@@ -42,7 +43,7 @@ struct Totals {
     sizes: text::Sizes,
 }
 impl Totals {
-    fn count(&mut self, shape: Shape, a: &Attrs, raw: usize, stats: &Subtree, add: bool) {
+    fn count(&mut self, shape: Shape, a: &Attrs, raw: &[u8], stats: &Subtree, add: bool) {
         let count = |n: &mut usize, v: usize| if add { *n += v } else { *n -= v };
         count(&mut self.nodes, 1);
         count(
@@ -81,7 +82,11 @@ impl Totals {
             &mut self.distribution,
             2 * usize::from(matches!(a.motion_effect, MotionEffect::NaturalParent(_))),
         );
-        count(&mut self.raw, raw);
+        count(&mut self.raw, raw.len());
+        if shape == Shape::Video {
+            // Per reader: target string, occurrence and hash-table entries.
+            count(&mut self.video_room, a.leaf.video_target(raw).len() + 512);
+        }
         count(
             &mut self.bound,
             usize::from(
@@ -100,7 +105,10 @@ impl Totals {
             count(&mut self.glyphs, usize::from(a.glyph_count));
         }
         count(&mut self.texts, usize::from(shape.uses_glyphs()));
-        count(&mut self.images, usize::from(a.possible_art()));
+        count(
+            &mut self.images,
+            usize::from(a.possible_art()) + usize::from(shape == Shape::Video),
+        );
         count(&mut self.hosts, usize::from(shape.has_prose_sites()));
         count(&mut self.clip_nearby, usize::from(a.clip_nearby));
         count(&mut self.scrolls, usize::from(a.scroll.tracked()));
@@ -128,7 +136,7 @@ impl Totals {
 // A workspace is sent only on growth. Its arrays are provisioned against the
 // declaration, not borrowed from a computing tree. In steady state a turn
 // carries no computed stores. Two glyph generations can overlap in measure.
-const DIMENSIONS: usize = 35;
+const DIMENSIONS: usize = 36;
 #[derive(Clone, Copy)]
 struct Capacity {
     // Already reserved by the writer for old and staged generational keys.
@@ -226,6 +234,7 @@ impl Capacity {
                 t.dynamic.min(t.exit_members),
                 tree.text_readers.sampled() as usize,
                 t.distribution,
+                t.video_room,
             ],
             window,
         })
@@ -295,6 +304,7 @@ impl Capacity {
             dynamic,
             sampled_texts,
             distribution,
+            _video_room,
         ] = self.dimensions;
         let editors = single + multi;
         let hits = paint::HitDemand {
@@ -348,6 +358,7 @@ impl Capacity {
             0,    // dynamic visual receipts
             0,    // sampled text metrics, charged below
             0,    // passive allocation fields, charged below
+            SESSION_READERS + 3, // draw builders, pinned poses and installed membership
         ];
         let legacy = std::iter::once(keys)
             .chain(self.dimensions)
@@ -745,7 +756,7 @@ impl Publisher {
         for s in &b.entries {
             if let Some(k) = e.live(s.id) {
                 let a = &e.attrs[k];
-                t.count(s.shape, a, e.raw(k).len(), &e.slots[k].stats, false);
+                t.count(s.shape, a, e.raw(k), &e.slots[k].stats, false);
                 for n in a.declared_font_sizes() {
                     t.sizes.remove(n);
                 }
@@ -779,7 +790,7 @@ impl Publisher {
                     e.attrs[k].svg_expected != a.svg_expected
                         || e.attrs[k].image_src.differs(e.raw(k), a.image_src, raw)
                 });
-            t.count(s.shape, a, raw.len(), &s.stats, true);
+            t.count(s.shape, a, raw, &s.stats, true);
             for n in a.declared_font_sizes() {
                 t.sizes.add(n)?;
             }
@@ -980,7 +991,7 @@ impl Publisher {
                 .filter(|s| s.attached && s.shape.editor())
                 .filter_map(|s| {
                     let d = blocks[s.attrs?].as_ref().unwrap();
-                    let value = d.attrs.text.get(&d.raw);
+                    let value = d.attrs.leaf.text().get(&d.raw);
                     if e.live(s.id).is_some_and(|k| e.text(k).as_bytes() == value) {
                         return None;
                     }
@@ -1835,7 +1846,7 @@ mod hit_pricing {
         let mut t = Totals::default();
         for s in &batch.entries {
             let d = &batch.definitions[s.attrs.unwrap()];
-            t.count(s.shape, &d.attrs, d.range.len(), &s.stats, true);
+            t.count(s.shape, &d.attrs, &wire[d.range.clone()], &s.stats, true);
         }
         assert_eq!((t.nodes, t.scrolls, t.hosts), (60_001, 1, 0));
         let sites = paint::Sites::new(t.nodes, t.scrolls, t.images, root.escapes);
