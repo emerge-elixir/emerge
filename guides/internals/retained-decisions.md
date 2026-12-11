@@ -502,7 +502,7 @@ Test new examples as witnesses to this rule, not as new permissions.
 
 A backend or renderer supplies an explicit period when it knows one. Headless uses its configured rate; do not infer a monitor frequency from binary delivery. On a window, the rate limit is a **draw ceiling**, not the display period. A backend can supply a monotonic phase observation and, if the period is unknown, an observed interval. Do not mix clock epochs, learn refresh from idle or capped submissions, or carry phase across output changes.
 
-Use the shared [`FrameIntervalEstimator`](../../native/emerge_skia/src/frame_interval.rs) to select the next useful time at or after the consumer's deadline. The session owns preparation lead, credit, retries and animation opportunity IDs; neither a timing hint nor a prediction advances them. Only an installation acknowledges the displayed scene. Counting missed presentations needs separate compositor or hardware evidence.
+Use the shared [`FrameIntervalEstimator`](../../native/emerge_skia/src/frame_interval.rs) to select the next useful time at or after the consumer's deadline. The session owns preparation lead, credit, retries and animation opportunity IDs; neither a timing hint nor a prediction advances them. Only an installation acknowledges the displayed scene. A phase update must not postpone an already armed opportunity by an extra refresh. When the rate is unknown, missed callback slots are not evidence of a slower output. Count misses with [separate presentation feedback](../../plans/checkpoints/animation/paced-output.md), not callback, render or install times.
 
 ### D31. Sample effective attributes before ordinary layout
 

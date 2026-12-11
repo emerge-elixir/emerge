@@ -68,9 +68,12 @@ impl Clock {
         )
     )]
     pub fn feedback(&mut self, at: Instant, observed_interval: Option<Duration>) {
-        if self.output.observe_phase(at, observed_interval) {
-            self.pending = None;
-        }
+        // A callback refines the next prediction. An already armed sample
+        // still represents a useful slot: postponing it by a whole refresh
+        // here misses the compositor's repaint window and biases the next
+        // callback interval upward. Caps, output changes and retries continue
+        // to use the normal poll/reset rules.
+        self.output.observe_phase(at, observed_interval);
     }
     /// Failure returns draw credit, not output progress. Rearm only that
     /// unobserved opportunity, without delaying an independent edit.
@@ -147,6 +150,19 @@ impl Clock {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_callback_at_the_armed_deadline_does_not_defer_work_another_refresh() {
+        let t = Instant::now();
+        let p = HEADLESS_PERIOD;
+        let mut c = Clock::default();
+        c.reset(1);
+        c.report_period(Some(p));
+        c.progress(t, None);
+        assert_eq!(c.poll(true, t, Some(t)).1, Some(t + p));
+        c.feedback(t + p, None);
+        assert_eq!(c.poll(true, t + p, Some(t + p)).0.unwrap().sample_at, t + p);
+        assert_eq!(c.poll(true, t + p, Some(t + p)), (None, None));
+    }
     #[test]
     fn a_refresh_estimate_selects_a_sample_not_another_opportunity() {
         let t = Instant::now();

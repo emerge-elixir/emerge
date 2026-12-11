@@ -15,6 +15,7 @@ pub struct FrameIntervalEstimator {
     reported: Option<Duration>,
     measured: Option<Duration>,
     phase: Option<Instant>,
+    previous_interval: Option<Duration>,
 }
 
 impl FrameIntervalEstimator {
@@ -25,6 +26,7 @@ impl FrameIntervalEstimator {
             reported: None,
             measured: None,
             phase: None,
+            previous_interval: None,
         }
     }
 
@@ -38,6 +40,7 @@ impl FrameIntervalEstimator {
 
     pub fn reset_observations(&mut self) {
         self.measured = None;
+        self.previous_interval = None;
         self.phase = None;
     }
 
@@ -54,9 +57,16 @@ impl FrameIntervalEstimator {
         if self.phase.is_some_and(|p| at <= p) {
             return false;
         }
-        if let Some(d) = interval {
-            self.observe_interval(d);
+        // Callback spacing includes missed repaint slots. Without a mode, use
+        // the shortest corroborated interval on this output, not the last
+        // client/compositor stall. One anomalously short callback cannot latch
+        // a new rate. A cap, idle spell or skipped opportunity breaks the pair.
+        let next = interval.filter(|d| self.reported.is_none() && plausible_frame_interval(*d));
+        if let (Some(a), Some(b)) = (self.previous_interval, next) {
+            let period = a.max(b);
+            self.observe_interval(self.measured.map_or(period, |seen| seen.min(period)));
         }
+        self.previous_interval = next;
         self.phase = Some(at);
         true
     }
@@ -66,7 +76,7 @@ impl FrameIntervalEstimator {
     }
 
     pub fn known_period(&self) -> Option<Duration> {
-        self.reported.or(self.measured)
+        self.reported.or(self.measured).or(self.previous_interval)
     }
     pub fn estimated_frame_interval(&self) -> Duration {
         self.known_period().unwrap_or(self.fallback)
@@ -130,6 +140,24 @@ mod tests {
         assert_eq!(clock.next_frame_time(t, t), t + DEFAULT_PERIOD);
     }
 
+    #[test]
+    fn missed_callback_slots_do_not_teach_a_slower_output_mode() {
+        let mut c = FrameIntervalEstimator::default();
+        let mut t = Instant::now();
+        for ms in [17, 17, 34, 51, 5, 17] {
+            let d = Duration::from_millis(ms);
+            t += d;
+            c.observe_phase(t, Some(d));
+            assert_eq!(c.known_period(), Some(Duration::from_millis(17)));
+        }
+        c.report_period(None);
+        for _ in 0..2 {
+            let d = Duration::from_millis(33);
+            t += d;
+            c.observe_phase(t, Some(d));
+            assert_eq!(c.known_period(), Some(d));
+        }
+    }
     #[test]
     fn a_fixed_rate_never_learns_from_delivery_latency() {
         let start = Instant::now();
