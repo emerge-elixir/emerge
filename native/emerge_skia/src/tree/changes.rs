@@ -28,6 +28,13 @@ impl Prior {
         matches!(self, Self::None)
     }
 }
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub(super) enum WrapFit {
+    #[default]
+    Clean,
+    Forecast,
+    Partition,
+}
 #[derive(Default, Debug)]
 pub(super) struct Change {
     listed: Option<usize>,
@@ -35,7 +42,7 @@ pub(super) struct Change {
     unpublished: bool,
     pub reattached: bool,
     pub membership: bool,
-    pub wrap_operand: bool,
+    pub wrap_operand: WrapFit,
     pub old_parent: Option<(Option<Key>, Option<Slot>)>,
     pub image: Option<crate::raster_assets::Source>,
     pub style_before: u8,
@@ -212,7 +219,7 @@ impl Layers {
             self.exits.visual_changed(k);
             out.prepare_material(e, k);
             let depth = e.depth(k);
-            if e.slots[k].change.wrap_operand {
+            if e.slots[k].change.wrap_operand != WrapFit::Clean {
                 self.enqueue(Pass::Measure, k, e);
             }
             let m = &mut e.slots[k];
@@ -327,7 +334,7 @@ impl Layers {
             if old_layout.is_some_and(|old| {
                 old.reflows_height != new_layout.reflows_height
                     || old.fit_after_share != new_layout.fit_after_share
-                    || old.width_sensitive_fit != new_layout.width_sensitive_fit
+                    || old.width_sensitive_fit() != new_layout.width_sensitive_fit()
                     || old.width_sensitive_slot() != new_layout.width_sensitive_slot()
             }) && let Some(p) = e.layout_parent(k)
                 && e.slots[p].stats.own.constrained_measure()

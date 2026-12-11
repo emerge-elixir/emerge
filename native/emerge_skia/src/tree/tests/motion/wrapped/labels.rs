@@ -30,7 +30,7 @@ fn with_tail(word: &str, tail: Option<&str>, font: f64, widths: [Bytes; 2], runs
         )
     };
     let order: &[u64] = if tail.is_some() {
-        &[2, 3, 4, 5]
+        &[2, 7, 4, 5]
     } else {
         &[2, 3, 4]
     };
@@ -38,10 +38,23 @@ fn with_tail(word: &str, tail: Option<&str>, font: f64, widths: [Bytes; 2], runs
         &[
             node(1, 2, row(font), order),
             owner(2, a, 80., 1000., [255, 0, 0]),
-            node(3, 5, text(word), &[]),
+            if tail.is_some() {
+                node(
+                    7,
+                    4,
+                    block(&[
+                        vec![1, 1],
+                        [vec![3, 0], 2f64.to_be_bytes().to_vec()].concat(),
+                    ]),
+                    &[3],
+                )
+            } else {
+                node(3, 5, text(word), &[])
+            },
             owner(4, b, 4., 2000., [0, 0, 255]),
         ]
         .into_iter()
+        .chain(tail.map(|_| node(3, 5, text(word), &[])))
         .chain(tail.map(|s| node(5, 5, text(s), &[])))
         .collect::<Vec<_>>(),
     )

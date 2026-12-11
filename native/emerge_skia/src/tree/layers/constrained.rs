@@ -279,7 +279,7 @@ impl Layers {
         }
         // Only the wrapper's height is requested. Its outside width may
         // change, but all contributing child heights are independent of it.
-        (!e.slots[c].stats.own.width_sensitive_fit
+        (!e.slots[c].stats.own.width_sensitive_fit()
             && b.height.weight().is_none()
             && !e.slots[c].shape.has_prose_sites())
         .then_some(Constraint::Natural)

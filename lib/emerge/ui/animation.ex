@@ -156,12 +156,16 @@ defmodule Emerge.UI.Animation do
   its allocation until their group can release together. Loops are not finite
   waiters. Text, images, scroll clipping and hit regions follow the real layout.
 
-  In a fixed-width wrapped Row, empty cells with once-only `px → fill()` width
-  keyframes divide the space on their destination line. Other empty cells may
-  have fixed widths or plain fill. A fixed-height image with content width
+  In a wrapped Row with an independent pixel or fill width, once-only width
+  tracks on empty cells can go from pixels to plain or weighted fill. They divide
+  the destination line after paying gaps, passive widths, minima and caps. A sole
+  pixel-to-fill track may loop beside passive siblings or finite width tracks.
+  When fitting the loop, freeze the finite widths; when fitting the finite
+  tracks, freeze the loop width. Those destinations need not wrap on the same
+  line. Ordinary layout places the actual sampled widths. A fixed-height image with content width
   contributes its current width, including padding. Requesting a replacement
   doesn't change its share until a different width is bound. A single-line
-  `text/1` directly in the Row contributes its measured width. Editing the label
+  `text/1` or a content-width box around it contributes its measured outer width. Editing the label
   or its inherited font can move a sibling to another line without restarting
   either animation. An equal-width edit changes the ink, not the fill targets.
 
@@ -234,7 +238,9 @@ defmodule Emerge.UI.Animation do
   For a fill-width Column of paragraphs, declare the height policy on the Column
   at mount. Its target includes the wrapped paragraphs, padding and spacing;
   the next sibling follows the installed height. This form needs an ordinary
-  independently sized parent Column, and each paragraph must be fill-width
+  independently sized parent Column (which may receive a width share in a fixed-size Row).
+  Bounded stationary Rows, Columns and wrappers can supply heights at their settled
+  widths; their heights must not depend on the reveal. Each paragraph must be fill-width
   with one text child. The Column can also contain naturally tall images with
   a fill or literal pixel width. Replacing an image retargets the Column when
   the bound dimensions change its fitted height, not when the file is requested.
@@ -249,7 +255,8 @@ defmodule Emerge.UI.Animation do
       ])
 
   In a Row or wrapped Row, a fixed-height Row can animate the combined width
-  of single-line text and fixed-height images. Declare the policy at mount.
+  of single-line text, padded intrinsic boxes and images. An image may use either
+  its own pixel height or the fixed Row’s inner height. Declare the policy at mount.
   A changed label or bound image aspect moves the following sibling; in a
   wrapped Row it can move that sibling onto the next line.
 

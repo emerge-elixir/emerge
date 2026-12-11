@@ -95,31 +95,37 @@ defmodule EmergeSkia.ContentAccordionChangeTest do
   end
 
   defp paragraphs(words, policy) do
-    column([width(fill())], [
-      column(
-        [key(:body), width(fill()), padding(3), spacing(5), policy, Background.color(:red)],
-        [
-          paragraph([width(fill())], [text(words)]),
-          paragraph([width(fill())], [text("Second")])
-        ]
-      ),
-      el(
-        [
-          key(:follower),
-          width(fill()),
-          height(px(10)),
-          Background.color(:blue),
-          Event.on_click(:follower)
-        ],
-        none()
-      )
-    ])
+    parent =
+      column([width(fill())], [
+        column(
+          [key(:body), width(fill()), padding(3), spacing(5), policy, Background.color(:red)],
+          [
+            row([width(fill())], [
+              paragraph([width(fill())], [text(words)]),
+              el([width(px(5)), height(px(5))], none())
+            ]),
+            paragraph([width(fill())], [text("Second")])
+          ]
+        ),
+        el(
+          [
+            key(:follower),
+            width(fill()),
+            height(px(10)),
+            Background.color(:blue),
+            Event.on_click(:follower)
+          ],
+          none()
+        )
+      ])
+
+    row([width(px(128)), height(px(180))], [parent, el([width(px(8)), height(px(4))], none())])
   end
 
   for policy <- [:reject, :warn_and_skip] do
     test "#{policy} reflows the second paragraph and moves the following click target" do
       h = Animation.change([height(content())], 500, :linear)
-      new = "One paragraph can rewrap across several lines while the other stays short."
+      new = "Several words wrap at the width left by the chip."
       long = paragraphs(new, h)
       opts = [otp_app: :emerge, width: 128, height: 180]
       ordinary = paragraphs(new, height(content()))
@@ -145,7 +151,7 @@ defmodule EmergeSkia.ContentAccordionChangeTest do
       from = follower.(Headless.pixels())
       pixels = EmergeSkia.TreeRenderer.render_to_pixels(ordinary, opts, 5000)
       to = follower.(pixels)
-      assert is_integer(from) and is_integer(to) and from < to
+      assert is_integer(from) and is_integer(to) and from < to, inspect({from, to})
       send(pid, {:scene, fn -> paragraphs(new, h) end})
       Headless.pixels_matching(&(follower.(&1) in (from + 1)..(to - 1)))
       Headless.pixels_matching(&(&1 == pixels))

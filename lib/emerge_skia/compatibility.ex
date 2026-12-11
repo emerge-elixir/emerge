@@ -45,6 +45,9 @@ defmodule EmergeSkia.Compatibility do
   @wrapped_forward_family 131_072
   @wrapped_image_family 262_144
   @wrapped_text_family 524_288
+  @intrinsic_tree_family 1_048_576
+  @measured_pool_family 2_097_152
+  @mixed_wrap_family 8_388_608
   @mixed_row_family 8192
   @mixed_pool_family 16384
   @translation_handoff_family 32768
@@ -213,6 +216,11 @@ defmodule EmergeSkia.Compatibility do
         wide? ->
           :wide_metrics
 
+        e.type == :row and (ctx.families &&& @intrinsic_tree_family) != 0 and
+          offer_host?(e) and match?({:px, _}, e.attrs[:width]) and
+            match?({:px, _}, e.attrs[:height]) ->
+          :fixed_row
+
         ctx.accordion? ->
           height_site(e, site, ctx.extensions)
 
@@ -377,7 +385,10 @@ defmodule EmergeSkia.Compatibility do
       (a[:width] == :fill or match?({:px, w} when w <= @max_change_width, a[:width]))
   end
 
-  defp column_member?(child, _families), do: accordion_body?(child)
+  defp column_member?(child, families),
+    do:
+      accordion_body?(child) or
+        ((families &&& @intrinsic_tree_family) != 0 and intrinsic_member?(child, :height))
 
   defp content_row?(%{type: :row, attrs: a, children: kids}, site, %{width: _} = fields, families)
        when site in [:row, :wrapped_row] and map_size(fields) == 1 do
@@ -389,19 +400,61 @@ defmodule EmergeSkia.Compatibility do
       Enum.all?(kids, fn
         %{type: :image, attrs: t} ->
           (families &&& @mixed_row_family) != 0 and t[:width] in [nil, :content] and
-            match?({:px, h} when h <= @max_change_width, t[:height]) and
+            (pixel_operand?(t[:height]) or
+               ((families &&& @intrinsic_tree_family) != 0 and t[:height] == :fill)) and
             natural_body?(Map.delete(t, :height)) and is_nil(t[:animate_enter]) and
             is_nil(t[:animate_exit])
 
         %{type: :text, attrs: t} ->
           natural_text?(t)
 
-        _ ->
-          false
+        child ->
+          (families &&& @intrinsic_tree_family) != 0 and
+            intrinsic_member?(child, :width_at_height)
       end)
   end
 
   defp content_row?(_, _, _, _), do: false
+
+  # Width is read before division; height may use an ordinary, settled width
+  # but must not depend on the sampled height. No new layout path on either side.
+  defp intrinsic_member?(%{nearby: [_ | _]}, _), do: false
+  defp intrinsic_member?(%{type: :text, attrs: a}, _), do: natural_text?(a)
+  defp intrinsic_member?(%{type: :paragraph} = e, :height), do: accordion_body?(e)
+
+  defp intrinsic_member?(%{type: :image, attrs: a}, axis) do
+    natural_geometry?(a) and natural_body?(Map.delete(a, :height)) and
+      case axis do
+        which when which in [:width, :width_at_height] ->
+          a[:width] in [nil, :content] and
+            (pixel_operand?(a[:height]) or (which == :width_at_height and a[:height] == :fill))
+
+        :height ->
+          a[:height] in [nil, :content] and (a[:width] == :fill or pixel_operand?(a[:width]))
+      end
+  end
+
+  defp intrinsic_member?(%{type: kind, attrs: a, children: kids, nearby: []}, axis)
+       when kind in [:none, :el, :row, :column, :wrapped_row] do
+    cross? =
+      kind in [:el, :row] and
+        (pixel_operand?(a[:height]) or (axis == :width_at_height and a[:height] == :fill))
+
+    child_axis =
+      if axis == :height, do: :height, else: if(cross?, do: :width_at_height, else: :width)
+
+    (kind != :wrapped_row or axis == :height) and
+      (a[:width] in [nil, :content] or pixel_operand?(a[:width]) or
+         (axis == :height and a[:width] == :fill)) and
+      (a[:height] in [nil, :content] or pixel_operand?(a[:height]) or
+         (cross? and axis == :width_at_height)) and
+      natural_geometry?(a) and natural_body?(Map.delete(a, :height)) and
+      Enum.all?(kids, &intrinsic_member?(&1, child_axis))
+  end
+
+  defp intrinsic_member?(_, _), do: false
+  defp pixel_operand?({:px, v}), do: v <= @max_change_width
+  defp pixel_operand?(_), do: false
 
   defp natural_text?(a),
     do:
@@ -452,6 +505,8 @@ defmodule EmergeSkia.Compatibility do
     if a[:animate] && fill_length?(a[axis]), do: nil, else: change
   end
 
+  defp projected_site(:fixed_row, %{type: :column}), do: :fixed_height_host
+  defp projected_site(:fixed_row, _), do: :row
   defp projected_site(site, _), do: site
 
   defp wrap_role(%{type: :image, attrs: a, nearby: []}, families) do
@@ -466,24 +521,44 @@ defmodule EmergeSkia.Compatibility do
     if (families &&& @wrapped_text_family) != 0 and natural_text?(a), do: :content
   end
 
-  defp wrap_role(c, _families), do: c.attrs[:width] && upward_role(c, :width)
+  defp wrap_role(c, families) do
+    measured? = (families &&& @measured_pool_family) != 0
+    role = c.attrs[:width] && upward_role(c, :width, measured?)
+
+    cond do
+      role in [:fill, :pixel, :finite] ->
+        role
+
+      measured? and role == :loop ->
+        :loop
+
+      (families &&& @intrinsic_tree_family) != 0 and intrinsic_member?(c, :width) ->
+        :content
+
+      measured? and not match?({:px, _}, c.attrs[:width]) and independent_bound?(c.attrs[:width]) and
+          intrinsic_member?(%{c | attrs: Map.put(c.attrs, :width, :content)}, :width) ->
+        :fill
+
+      true ->
+        nil
+    end
+  end
 
   defp allocation_site(
-         %{type: :wrapped_row, attrs: a, children: kids, nearby: []} = e,
+         %{type: :wrapped_row, attrs: a, nearby: []} = e,
          _ext,
          families,
-         _site
+         {_host, incoming}
        )
        when (families &&& @wrapped_forward_family) != 0 do
-    if match?({:px, v} when v <= @max_change_width, a[:width]) and offer_host?(e) and
+    definite? =
+      pixel_operand?(a[:width]) or
+        ((families &&& @measured_pool_family) != 0 and a[:width] == :fill and
+           (incoming &&& 1) != 0)
+
+    if definite? and offer_host?(e) and
          natural_geometry?(a) and a[:space_evenly] != true and
-         Enum.reduce_while(kids, false, fn c, active ->
-           case wrap_role(c, families) do
-             :finite -> {:cont, true}
-             role when role in [:fill, :pixel, :content] -> {:cont, active}
-             _ -> {:halt, false}
-           end
-         end),
+         wrap_owners?(e, families),
        do: :keyframe_row
   end
 
@@ -626,6 +701,40 @@ defmodule EmergeSkia.Compatibility do
 
   defp allocation_site(_, _, _, _), do: nil
 
+  # The current renderer streams each goal line. Older forecasts need the
+  # bounded single-line proof; neither case permits competing loops.
+  defp wrap_owners?(%{children: kids} = row, families) do
+    roles =
+      Enum.reduce_while(kids, 0, fn c, mask ->
+        case wrap_role(c, families) do
+          :finite -> {:cont, mask ||| 2}
+          :loop when (mask &&& 1) == 0 -> {:cont, mask ||| 1}
+          role when role in [:fill, :pixel, :content] -> {:cont, mask}
+          _ -> {:halt, :invalid}
+        end
+      end)
+
+    case roles do
+      3 when (families &&& @mixed_wrap_family) != 0 -> true
+      3 -> one_forecast_line?(row, families)
+      n -> n in [1, 2]
+    end
+  end
+
+  defp one_forecast_line?(%{attrs: a, children: kids}, families) do
+    {horizontal, _} = a[:spacing_xy] || {a[:spacing] || 0, 0}
+
+    (families &&& @measured_pool_family) != 0 and horizontal == 0 and
+      Enum.count_until(kids, 34) in 2..33 and
+      Enum.reduce_while(kids, 0, fn c, owners ->
+        case c.attrs[:width] && upward_role(c, :width) do
+          :loop when (owners &&& 1) == 0 -> {:cont, owners ||| 1}
+          :finite -> {:cont, owners ||| 2}
+          _ -> {:halt, :invalid}
+        end
+      end) == 3
+  end
+
   defp allocation_leaf?(%{type: :el, nearby: [], children: children, attrs: attrs}) do
     Enum.all?(children, fn c ->
       c.type == :none and c.children == [] and c.nearby == [] and
@@ -754,7 +863,7 @@ defmodule EmergeSkia.Compatibility do
   defp upward_roles(left, right, axis),
     do: Enum.sort([upward_role(left, axis), upward_role(right, axis)])
 
-  defp upward_role(%{attrs: a} = e, axis) do
+  defp upward_role(%{attrs: a} = e, axis, weighted? \\ false) do
     if allocation_leaf?(e) and natural_geometry?(a) and zero_insets?(a[:padding]) and
          zero_insets?(a[:border_width]) and a[:align_x] in [nil, :left] and
          a[:align_y] in [nil, :top] do
@@ -766,8 +875,10 @@ defmodule EmergeSkia.Compatibility do
             _ -> nil
           end
 
-        %{repeat: rep, keyframes: [%{^axis => {:px, v}} = first, %{^axis => :fill} = last]}
-        when rep in [:loop, :once, 1] and map_size(first) == 1 and map_size(last) == 1 and
+        %{repeat: rep, keyframes: [%{^axis => {:px, v}} = first, %{^axis => goal} = last]}
+        when (goal == :fill or
+                (weighted? and rep != :loop and is_tuple(goal) and elem(goal, 0) == :fill)) and
+               rep in [:loop, :once, 1] and map_size(first) == 1 and map_size(last) == 1 and
                v <= @max_change_width ->
           if is_nil(a[axis]) or fill_length?(a[axis]) or match?({:px, _}, a[axis]),
             do: if(rep == :loop, do: :loop, else: :finite)

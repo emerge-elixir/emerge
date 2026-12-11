@@ -491,6 +491,7 @@ impl Spec {
                 None if n == 2 && simple => LOOP_FORWARD,
                 Some(1) if simple && n == 3 => FILL_TURN,
                 Some(1) if simple => PIXEL_TO_FILL,
+                Some(1) if joint && pixel_start => PIXEL_TO_WEIGHT,
                 Some(1) if reverse => FILL_TO_PIXEL,
                 Some(n) if joint && n > 1 && !pixel_start => RESTART_FILL,
                 Some(_) if joint => 1,

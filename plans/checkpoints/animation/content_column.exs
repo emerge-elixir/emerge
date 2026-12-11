@@ -5,10 +5,11 @@ defmodule ContentColumnProbe do
   import Bitwise
   alias EmergeSkia.Native
 
-  def check!(version) when version in ["row", "image", "column", "older"] do
+  def check!(version) when version in ["measured", "row", "image", "column", "older"] do
     paragraphs = version != "older"
-    images = version in ["row", "image"]
-    rows = version == "row"
+    images = version in ["measured", "row", "image"]
+    rows = version in ["measured", "row"]
+    measured = version == "measured"
 
     config = %Emerge.Config{
       assets: [otp_app: :emerge],
@@ -20,6 +21,7 @@ defmodule ContentColumnProbe do
 
     try do
       {:ok, %{capabilities: caps}} = Native.renderer_info(r)
+      ^measured = match?({1, flags} when (flags &&& 1_048_576) != 0, caps[:animation_families])
       ^rows = match?({1, flags} when (flags &&& 4096) != 0, caps[:animation_families])
       ^images = match?({1, flags} when (flags &&& 2048) != 0, caps[:animation_families])
       ^paragraphs = match?({1, flags} when (flags &&& 1024) != 0, caps[:animation_families])
@@ -42,12 +44,26 @@ defmodule ContentColumnProbe do
                 Event.on_click(:titles)
               ],
               [text(words), text("tail")]
+            ),
+            row(
+              [
+                height(px(30)),
+                Animation.change([width(content())], 400, :linear),
+                Event.on_click(:measured)
+              ],
+              [el([width(content()), padding(2)], text(words)), image([height(fill())], file)]
             )
           ])
         ])
       end
 
-      verify = fn %{children: [col, gallery, el, %{children: [row]}]}, words, file ->
+      verify = fn %{children: [col, gallery, el, %{children: [row, nested]}]}, words, file ->
+        ^measured = Map.has_key?(nested.attrs, :animate_change)
+        %{width: :content, on_click: {_, :measured}} = nested.attrs
+
+        [%{children: [%{attrs: %{content: ^words}}]}, %{attrs: %{image_src: ^file}}] =
+          nested.children
+
         ^rows = Map.has_key?(row.attrs, :animate_change)
         %{width: :content, on_click: {_, :titles}} = row.attrs
         [%{attrs: %{content: ^words}}, %{attrs: %{content: "tail"}}] = row.children
@@ -76,6 +92,7 @@ defmodule ContentColumnProbe do
 
       try do
         host = List.last(tree.(words, grid).children)
+        host = %{host | children: [hd(host.children)]}
 
         accepted =
           try do

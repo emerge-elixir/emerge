@@ -1031,7 +1031,9 @@ impl Layers {
             match pass {
                 Context => self.context(e, k),
                 Measure => {
-                    if e.slots[k].change.wrap_operand && e.refit_wrap(k, self) {
+                    if e.slots[k].change.wrap_operand != changes::WrapFit::Clean
+                        && e.refit_wrap(k, self)
+                    {
                         // Changed widths must be measured before consuming the row.
                         continue;
                     }
@@ -1561,8 +1563,9 @@ impl Layers {
             self.constrained.discard(p);
         }
     }
-    pub(super) fn measured_wrap_width(&self, c: Key) -> f32 {
-        self.measures[c].occupied.w
+    pub(super) fn measured_wrap_width(&self, c: Key) -> (f32, f32) {
+        let measure = self.measures[c];
+        (measure.occupied.w, measure.local.min_w)
     }
     fn measure(&mut self, e: &mut Elements, k: Key) {
         let c = self.context[k].inputs;
@@ -1706,17 +1709,19 @@ impl Layers {
             .bind(k, e.slots[k].index, Pair { local, occupied: m });
         if old != Some(m) {
             self.parent(Measure, k, e);
+            if let Some(p) = e.layout_parent(k)
+                && e.partitions_wrap(p)
+                && e.attrs.version.is_some()
+                && e.attrs.authored(k).motion_effect.keyframe_axis().is_none()
+                && old
+                    .is_none_or(|s| s.w != m.w || s.min_w != m.min_w && b.width.weight().is_some())
+            {
+                e.slots[p].change.wrap_operand = changes::WrapFit::Partition;
+            }
             if old.is_none_or(|s| s.w != m.w) {
                 self.enqueue(Flow, k, e);
                 if let Some(p) = e.layout_parent(k) {
                     let parent = e.slots[p].shape;
-                    if parent == Shape::WrappedRow
-                        && e.slots[p].stats.children.regular_width()
-                        && e.attrs.version.is_some()
-                        && e.attrs.authored(k).sizing.width.weight().is_none()
-                    {
-                        e.slots[p].change.wrap_operand = true;
-                    }
                     if parent == Shape::Row
                         && e.attrs[p].motion_effect == MotionEffect::ContentWidth
                     {

@@ -214,6 +214,15 @@ impl Inputs {
             && a.sizing.width == Length::Fill
             && a.sizing.height == Length::Fill;
         next.height_site = match shape {
+            // The Row fixes both axes before allocating the parent Column's
+            // width. The descendant reveal cannot feed either offer back.
+            Shape::Row
+                if plain
+                    && matches!(a.sizing.width, Length::Px(_))
+                    && matches!(a.sizing.height, Length::Px(_)) =>
+            {
+                HeightSite::FixedHost
+            }
             Shape::El
                 if viewport_host || plain_width && matches!(a.sizing.height, Length::Px(_)) =>
             {

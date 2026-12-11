@@ -40,7 +40,18 @@ fn doc(width: Option<f64>, policy: bool, word: &str, gap: f64, second: bool) -> 
     upload(
         &rows
             .into_iter()
-            .chain(second.then(|| node(5, 5, text("tail"), &[])))
+            .chain(second.then(|| {
+                node(
+                    5,
+                    4,
+                    block(&[
+                        vec![1, 1],
+                        [vec![3, 0], 2f64.to_be_bytes().to_vec()].concat(),
+                    ]),
+                    &[9],
+                )
+            }))
+            .chain(second.then(|| node(9, 5, text("tail"), &[])))
             .collect::<Vec<_>>(),
     )
 }
@@ -252,8 +263,14 @@ fn a_bound_image_retargets_width_and_ordinary_wrap_redistributes_each_line() {
     const INVERSE: &str = "test_assets/alpha_inverse.png";
     let epoch = Instant::now();
     let at = |ms| epoch + Duration::from_millis(ms);
-    let art = |file| block(&[path(file), px(2, 30.), vec![40, 1]]);
-    for root in [1, 2] {
+    for (root, offered) in [(1, false), (2, false), (1, true), (2, true)] {
+        let art = |file| {
+            block(&[
+                path(file),
+                if offered { vec![2, 0] } else { px(2, 30.) },
+                vec![40, 1],
+            ])
+        };
         let s = 1.5;
         let doc = |file, w, policy| {
             upload(&[
@@ -283,8 +300,8 @@ fn a_bound_image_retargets_width_and_ordinary_wrap_redistributes_each_line() {
         };
         let a = width(GRID);
         let b = width(WIDE);
-        assert_eq!(b - a, 10.);
-        let room = (a as f32 + 29.) * s;
+        assert_eq!(b - a, if offered { 8. } else { 10. });
+        let room = (a as f32 + 28.) * s;
         let (mut p, mut t) = (Publisher::new(0), Tree::for_session(0));
         p.apply(&doc(GRID, None, true), s)
             .unwrap()

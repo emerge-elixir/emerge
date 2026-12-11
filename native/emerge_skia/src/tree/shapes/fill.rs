@@ -6,6 +6,7 @@ use super::*;
 mod restarts;
 #[cfg(test)]
 mod tests;
+mod wrapped;
 #[cfg(test)]
 thread_local! {
     static ENDPOINT_GROUPS: std::cell::Cell<usize> = const {std::cell::Cell::new(0)};
@@ -217,18 +218,19 @@ impl FillShares {
                     })
                 })
                 .unwrap()
-                .offer(unit)
-                .unwrap()
             };
             e.attrs.motion.forecast(
-                &finite,
+                finite.iter().copied(),
                 peer,
                 basis,
-                room,
-                |debit| {
-                    debit.map_or_else(|| split(None), |v| Self::remaining(inner, fixed + v, gaps))
+                motion::allocation::Site::Linear(room),
+                |_, debit| {
+                    debit.map_or_else(
+                        || split(None).share(1.),
+                        |v| Self::remaining(inner, fixed + v, gaps),
+                    )
                 },
-                |v| split(Some(v)),
+                |m, v, forecast| forecast.divide(m, finite.iter().copied(), split(Some(v)), None),
             );
             return;
         }
@@ -426,70 +428,6 @@ impl FillShares {
     pub(in crate::tree) fn take_wrap_edges() -> usize {
         WRAP_EDGES.replace(0)
     }
-    /// Fit the goal, not the current line. Ordinary Flow still breaks and splits
-    /// each sampled line. Reuse its greedy grouping and allocation arithmetic.
-    pub(in crate::tree) fn wrapped_forward(
-        e: &mut Elements,
-        p: Key,
-        inner: f32,
-        basis: motion::allocation::Basis,
-        measured: impl Fn(Key) -> f32,
-    ) {
-        #[cfg(test)]
-        Self::count_endpoint_group();
-        let gap = scale::pixels(e.attrs[p].sizing.spacing[0], e.layout_scale(p));
-        fn goal_slot<'a>(e: &'a Elements, c: Key, measured: &impl Fn(Key) -> f32) -> Slot<'a> {
-            #[cfg(test)]
-            WRAP_EDGES.set(WRAP_EDGES.get() + 1);
-            let length = e.attrs.authored(c).sizing.width;
-            let demand = match length {
-                Length::Fill => 0.,
-                Length::Px(_) | Length::Auto | Length::Content => measured(c),
-                _ => unreachable!("qualified wrap endpoint"),
-            };
-            Slot::new(e, c, length, demand)
-        }
-        let owner = |e: &Elements, c| {
-            #[cfg(test)]
-            WRAP_EDGES.set(WRAP_EDGES.get() + 1);
-            e.attrs.authored(c).motion_effect.keyframe_axis() == Some(0)
-        };
-        let mut start = 0;
-        while start < e.children(p).len() {
-            let tail = &e.children(p)[start..];
-            let line = linear::Groups(tail)
-                .measured(true, inner, gap, |c| goal_slot(e, c, &measured).content)
-                .unwrap();
-            let end = start + line.len();
-            // Use the latest finite deadline on this goal line for an early finisher.
-            let deadline = line
-                .iter()
-                .copied()
-                .filter(|&c| owner(e, c))
-                .max_by(|a, b| {
-                    e.attrs
-                        .motion
-                        .remaining(*a)
-                        .total_cmp(&e.attrs.motion.remaining(*b))
-                });
-            if let Some(peer) = deadline {
-                // All fill participants have unit weight and zero floor.
-                let goal = Self::group(Some(inner), gap, line, |c| goal_slot(e, c, &measured))
-                    .unwrap()
-                    .share(1.);
-                for i in start..end {
-                    let c = e.children(p)[i];
-                    if owner(e, c) {
-                        let from = e.attrs.motion.first_pixel(c, e.layout_scale(c));
-                        e.attrs
-                            .motion
-                            .continue_segment(c, peer, basis, from, goal, true);
-                    }
-                }
-            }
-            start = end;
-        }
-    }
     pub(in crate::tree) fn prepare_change(e: &mut Elements, k: Key, inner: f32, axis: usize) {
         let effect = [MotionEffect::ShareWidth, MotionEffect::ShareHeight][axis];
         let scale = e.layout_scale(k);
@@ -640,7 +578,7 @@ impl FillShares {
     pub(in crate::tree) fn assigned_height(self, e: &Elements, c: Key) -> Option<f32> {
         self.offer(Self::declared_slot(e, c))
     }
-    fn share(self, w: f64) -> f32 {
+    pub(in crate::tree) fn share(self, w: f64) -> f32 {
         match self {
             Self::Device(unit) => {
                 if (w as f32).is_normal() {

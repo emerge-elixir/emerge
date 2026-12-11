@@ -1,6 +1,7 @@
 //! Fit independently offered dimensions into effective attributes before
 //! invalidation. The endpoint solver owns sibling division, never placement.
 use super::*;
+use changes::WrapFit;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Request {
@@ -209,29 +210,43 @@ impl Elements {
     // Only on a publication: inspect its existing journal, not every child of
     // every wrapping pool. Membership, gaps and authored charges can change a
     // goal line; a paint edit or a child's sampled width cannot.
+    // A qualified mixed forecast has zero gaps and zero goal minima: its
+    // allocation is exactly one linear pool even when the displayed cells wrap.
+    pub(in crate::tree) fn partitions_wrap(&self, p: Key) -> bool {
+        let m = &self.slots[p];
+        m.shape == Shape::WrappedRow
+            && m.stats.children.regular_width()
+            && !(m.stats.mixed_wrap() && m.stats.single_forecast_line(self.attrs.authored(p)))
+    }
     fn invalidate_wrap_operands(&mut self) {
         let Some(v) = &self.attrs.version else { return };
         for &k in &self.touched {
             let m = &self.slots[k];
-            if m.shape == Shape::WrappedRow && m.stats.children.regular_width() {
+            if self.partitions_wrap(k) {
                 let changed = m.change.cold
                     || m.change.before.as_ref().is_some_and(|old| {
                         let r = v.get(k).unwrap();
                         !Arc::ptr_eq(&old.children, &r.children)
                             || old.block.attrs.sizing.spacing[0] != r.block.attrs.sizing.spacing[0]
                     });
-                self.slots[k].change.wrap_operand |= changed;
+                if changed {
+                    self.slots[k].change.wrap_operand = WrapFit::Partition;
+                }
             } else if let Some(p) = self.layout_parent(k)
-                && self.slots[p].shape == Shape::WrappedRow
-                && self.slots[p].stats.children.regular_width()
+                && self.partitions_wrap(p)
             {
                 let changed = m.change.before.as_ref().is_some_and(|old| {
                     let a = self.attrs.authored(k);
-                    old.block.attrs.sizing.width != a.sizing.width
-                        || old.block.attrs.motion_effect.keyframe_axis()
-                            != a.motion_effect.keyframe_axis()
+                    !old.block.attrs.sizing.width.same_split(
+                        &old.block.raw,
+                        a.sizing.width,
+                        &v.get(k).unwrap().block.raw,
+                    ) || old.block.attrs.motion_effect.keyframe_axis()
+                        != a.motion_effect.keyframe_axis()
                 });
-                self.slots[p].change.wrap_operand |= changed;
+                if changed {
+                    self.slots[p].change.wrap_operand = WrapFit::Partition;
+                }
             }
         }
     }
@@ -241,18 +256,24 @@ impl Elements {
             inner.to_bits(),
             self.layout_scale(p).to_bits(),
         );
-        if self.slots[p].shape == Shape::WrappedRow {
-            if self.slots[p].change.wrap_operand
+        if self.partitions_wrap(p) {
+            if self.slots[p].change.wrap_operand == WrapFit::Partition
                 || members.iter().any(|&(_, c)| {
                     self.attrs
                         .motion
-                        .allocation(c)
+                        .wrap_basis(c)
                         .is_none_or(|b| (b.1, b.2) != (basis.1, basis.2))
                 })
             {
                 // Refit once at parent Measure, after *all* independent content
                 // charges (including new labels or a new binding) are available.
-                self.slots[p].change.wrap_operand = true;
+                self.slots[p].change.wrap_operand = WrapFit::Partition;
+                self.touch(p);
+            } else if members.iter().any(|&(_, c)| {
+                self.attrs.motion.forecast_region(c).is_some()
+                    && self.attrs.motion.allocation(c).is_none()
+            }) {
+                self.slots[p].change.wrap_operand = WrapFit::Forecast;
                 self.touch(p);
             } else {
                 self.write_wrap_samples(members, |e, c, old| e.prior_length(c, 0, old));
@@ -292,11 +313,11 @@ impl Elements {
         // At joint release return actual fill minima, not rounded pixel shares.
         let release = members.iter().all(|&(_, c)| {
             let t = &m.tracks[&c];
-            t.terminal && !t.holding_at(m.sampled_at)
+            t.source.attrs.loop_axis() == Some(0) || t.terminal && !t.holding_at(m.sampled_at)
         });
         for &(_, c) in members {
-            let width = if release {
-                Length::Fill
+            let width = if release && self.attrs.authored(c).loop_axis() != Some(0) {
+                self.attrs.motion.pool_lengths(c)[1]
             } else {
                 let scale = self.layout_scale(c);
                 let charge = self
@@ -314,7 +335,10 @@ impl Elements {
         }
     }
     pub(in crate::tree) fn refit_wrap(&mut self, p: Key, layers: &mut Layers) -> bool {
-        self.slots[p].change.wrap_operand = false;
+        let work = std::mem::take(&mut self.slots[p].change.wrap_operand);
+        if !self.partitions_wrap(p) {
+            return false;
+        }
         let jobs = std::mem::take(&mut self.attrs.motion.fits);
         let request = Request::Pool(p, 0);
         let start = jobs.partition_point(|j| j.0 < request);
@@ -331,9 +355,27 @@ impl Elements {
                 inner.to_bits(),
                 self.layout_scale(p).to_bits(),
             );
-            shapes::FillShares::wrapped_forward(self, p, inner, basis, |c| {
-                layers.measured_wrap_width(c)
-            });
+            let measured = |c| layers.measured_wrap_width(c);
+            if self.slots[p].stats.mixed_wrap() {
+                let owners = members.iter().map(|&(_, c)| c);
+                let peer = owners
+                    .clone()
+                    .find(|&c| self.attrs.authored(c).loop_axis() == Some(0))
+                    .expect("one loop in a mixed pool");
+                let region = (work == WrapFit::Forecast)
+                    .then(|| self.attrs.motion.forecast_region(peer).unwrap());
+                shapes::FillShares::wrapped_forecast(
+                    self,
+                    p,
+                    peer,
+                    owners.filter(|&c| c != peer),
+                    basis,
+                    region,
+                    measured,
+                );
+            } else {
+                shapes::FillShares::wrapped_forward(self, p, basis, measured);
+            }
             self.write_wrap_samples(members, |e, c, _| {
                 // Only empty El owners change width here. Flow reads the
                 // split even when releasing to fill leaves measured width zero.
@@ -367,9 +409,9 @@ impl Elements {
         if rebuild {
             self.retire_distributed_fields();
             self.index_length_curves(&mut jobs);
-            let has_wrap_pool = jobs.iter().any(|(request, _)| {
-                matches!(request, Request::Pool(p, 0) if self.slots[*p].shape == Shape::WrappedRow)
-            });
+            let has_wrap_pool = jobs.iter().any(
+                |(request, _)| matches!(request, Request::Pool(p, 0) if self.partitions_wrap(*p)),
+            );
             if has_wrap_pool {
                 self.invalidate_wrap_operands();
             }

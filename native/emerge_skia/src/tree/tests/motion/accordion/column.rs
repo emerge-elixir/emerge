@@ -27,8 +27,10 @@ fn doc(h: Option<f64>, animated: bool, words: &str, gap: f64, second: bool) -> B
             attrs(h, animated, gap),
             if second { &[4, 6] } else { &[4] },
         ),
-        node(4, 7, body.clone(), &[5]),
+        node(4, 1, block(&[vec![1, 0]]), &[14, 15]),
+        node(14, 7, body.clone(), &[5]),
         node(5, 5, text(words), &[]),
+        node(15, 4, block(&[px(1, 8.), px(2, 8.)]), &[]),
     ];
     if second {
         nodes.extend([
@@ -206,7 +208,7 @@ fn a_sparse_edit_cannot_introduce_a_height_dependency_or_unbounded_reader() {
     let pixels = pin.rasterize().unwrap();
     let bad_text = block(&[number(78, 2.), text("short")[2..].to_vec()]);
     for edit in [
-        set(4, 7, block(&[vec![1, 0], vec![2, 0]])),
+        set(14, 7, block(&[vec![1, 0], vec![2, 0]])),
         table(5, 5, &[(5, bad_text.clone())], &[record(5, 0, 5, &[])]),
         set(5, 5, bad_text),
         patch(5, 0, &[]),

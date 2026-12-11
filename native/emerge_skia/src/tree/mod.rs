@@ -388,6 +388,7 @@ const FILL_TURN: u32 = 4;
 // pixel-to-fill sibling. No other symbolic loop can share a distributing axis.
 const LOOP_FORWARD: u32 = 5;
 const FILL_TO_PIXEL: u32 = 6;
+const PIXEL_TO_WEIGHT: u32 = 7;
 impl Attrs {
     fn starts_at_natural(&self) -> bool {
         matches!(self.motion_effect, MotionEffect::NaturalParent(_)) && self.shape_at[3] == 2

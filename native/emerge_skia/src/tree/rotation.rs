@@ -1,6 +1,8 @@
 //! Layout reserves the AABB of the unrotated border box. The coefficients
 //! apply to lengths only; paint uses the signed angle about the same center.
 use super::*;
+mod operands;
+use operands::Operands;
 
 /// Declaration-only facts on the edge. A natural paragraph height needs its
 /// local width first; that width need not depend on its parent's split.
@@ -17,11 +19,14 @@ pub(super) struct Dependencies {
     // needs to rescan a closed order to decide if a moving pool is bounded.
     pool: u8,
     roles: u8, // four direct leaf classes on each linear axis
-    pub width_sensitive_fit: bool,
+    operands: Operands,
     edge: u8, // late nonfill and ordinary finite literal width/height peers
     cell: u8, // constraint path, fixed inner leaf and non-natural-fill edges
 }
 impl Dependencies {
+    pub fn width_sensitive_fit(self) -> bool {
+        self.operands.width_sensitive()
+    }
     pub fn constrained_measure(self) -> bool {
         self.cell & 1 != 0
     }
@@ -140,7 +145,7 @@ impl Dependencies {
                 | child.pool
                 | (u8::from(self.pool & child.pool & Self::PASSIVE != 0) * Self::MANY_PASSIVE),
             roles: self.roles | child.roles,
-            width_sensitive_fit: self.width_sensitive_fit || child.width_sensitive_fit,
+            operands: self.operands.union(child.operands),
             edge: self.edge
                 | child.edge
                 | if self.edge & child.edge & Self::PIXEL_GOAL != 0 {
@@ -162,6 +167,12 @@ impl Subtree {
             && self.mounts == 0
             && self.children.cell & 16 == 0
             && matches!(self.children.roles(axis), 1 | 4)
+    }
+    pub fn mixed_wrap(&self) -> bool {
+        self.children.regular_width() && self.children.multiple(0) && self.children.has_loop_leaf()
+    }
+    pub fn single_forecast_line(&self, a: &Attrs) -> bool {
+        self.direct <= 33 && a.sizing.spacing[0] == 0. && self.children.roles(0) == 9
     }
     pub fn finite_pool(&self, axis: usize) -> bool {
         (3..=33).contains(&self.direct)
@@ -242,6 +253,20 @@ impl Subtree {
                 0
             };
         let kids = self.children;
+        if shape == Shape::Row
+            && a.motion_effect == MotionEffect::ContentWidth
+            && !kids.operands.measures_at_height()
+        {
+            return Err("content width Row requires independent measured children".into());
+        }
+        if shape == Shape::Column
+            && a.motion_effect == MotionEffect::ContentHeight
+            && !kids.operands.fits()
+        {
+            return Err(
+                "content height Column requires children fitted at an independent width".into(),
+            );
+        }
         let upward = matches!(a.motion_effect,MotionEffect::NaturalParent(i) if a.shape_at[3]==1 && (kids.upward(i as usize) || self.loop_children(i as usize) || self.unary_natural(i as usize) && kids.roles(i as usize)==1));
         if let MotionEffect::NaturalParent(axis) = a.motion_effect
             && (self.mounts != 0
@@ -300,7 +325,15 @@ impl Subtree {
             plain_pair && matches!(pair_length,Length::Px(v) if v<=wire::CHANGE_WIDTH_LIMIT);
         // A fill pair still requires an independent offer at this site. Inputs
         // propagates no such offer along an ordinary distributing axis.
-        let forecast_pair = (plain_pair || multi_forward)
+        let wrap_forecast = shape == Shape::WrappedRow
+            && stationary
+            && !a.space_evenly
+            && self.mounts == 0
+            && self.mixed_wrap()
+            && kids.row_widths & Dependencies::INVALID_WRAP_PEER == 0
+            && kids.cell & Dependencies::MULTIPLE_LOOPS == 0;
+        let forecast_pair = (wrap_forecast
+            || matches!(shape, Shape::Row | Shape::Column) && (plain_pair || multi_forward))
             && (matches!(pair_length,Length::Px(v) if v<=wire::CHANGE_WIDTH_LIMIT)
                 || pair_length == Length::Fill);
         if kids.cell & 16 != 0
@@ -380,16 +413,19 @@ impl Subtree {
         let width_pool = kids.regular_width() && shape != Shape::Column;
         if width_pool
             && (kids.changes_fill()
-                || kids.competing(0) && !upward && !(forecast_pair && kids.feedback(0)))
+                || kids.competing(0)
+                    && !upward
+                    && !(forecast_pair && (kids.feedback(0) || wrap_forecast)))
         {
             return Err("regular fill width requires passive allocation peers".into());
         }
-        // Fill cells have zero intrinsic minima. Passive content charges must
-        // be independent of the line's offer.
+        // Active cells have zero minima. Passive minima and charges must
+        // be available before ordinary line assignment.
         let wrapped_forward = shape == Shape::WrappedRow
             && stationary
             && !a.space_evenly
-            && matches!(b.width,Length::Px(v) if v <= wire::CHANGE_WIDTH_LIMIT)
+            && (matches!(b.width,Length::Px(v) if v <= wire::CHANGE_WIDTH_LIMIT)
+                || b.width == Length::Fill)
             && kids.row_widths & Dependencies::INVALID_WRAP_PEER == 0
             && self.mounts == 0;
         if !upward
@@ -455,9 +491,9 @@ impl Subtree {
         let slot_reads_width = match shape {
             Shape::Multiline => true,
             Shape::Paragraph | Shape::TextColumn => self.direct != 0,
-            Shape::WrappedRow => self.direct > 1 || kids.width_sensitive_fit,
+            Shape::WrappedRow => self.direct > 1 || kids.width_sensitive_fit(),
             Shape::Slider => kids.reflows_height, // either rail may reflow at its imposed width
-            Shape::El | Shape::Row | Shape::WrappedColumn => kids.width_sensitive_fit,
+            Shape::El | Shape::Row | Shape::WrappedColumn => kids.width_sensitive_fit(),
             Shape::Column => kids.width_sensitive_slot(),
             Shape::Image => b.height_from_width(),
             Shape::TextInput | Shape::Empty | Shape::Text => false,
@@ -577,23 +613,13 @@ impl Subtree {
             }
             _ => 15,
         };
-        let wrap_image = stationary_slot
-            && shape == Shape::Image
-            && !a.animation.has_exit()
-            && a.declared_axes == [DeclaredAxis::Content, DeclaredAxis::Pixel]
-            && matches!(b.height, Length::Px(v) if v <= wire::CHANGE_WIDTH_LIMIT)
-            && a.decor.border == [0.; 4]
-            && b.padding.iter().all(|&v| v <= wire::ENTER_OFFSET_LIMIT);
-        let wrap_text = shape == Shape::Text
-            && stationary_slot
-            && !a.animation.has_exit()
-            && !a.multiline
-            && !a.wide_label_metrics()
-            && b.spacing.iter().all(|&v| v <= scale::LABEL_METRIC_LIMIT)
-            && no_inset
-            && a.declared_axes == [DeclaredAxis::Content; 2];
+        let operands = Operands::edge(shape, a, &self, width_sensitive_fit);
         let width_role = role(0);
-        let wrap_peer = matches!(width_role, 2 | 4 | 8) || wrap_image || wrap_text;
+        let wrap_peer = matches!(width_role, 2 | 4 | 8)
+            || operands.wrap_slot()
+            || empty_slot
+                && a.motion_effect.keyframe_axis() == Some(0)
+                && matches!(a.shape_at[2], LOOP_FORWARD | PIXEL_TO_WEIGHT);
         self.own = Dependencies {
             row_widths: (u8::from(fill_enter) * (Dependencies::REGULAR | Dependencies::SOLO))
                 | (u8::from(!wrap_peer) * Dependencies::INVALID_WRAP_PEER)
@@ -632,7 +658,7 @@ impl Subtree {
                 | (u8::from(!simple_cell) * Dependencies::COMPLEX_CELL)
                 | (u8::from(packed_share) * Dependencies::PACKED_SHARE)
                 | (u8::from(a.motion_effect.keyframe_axis().is_none()) * Dependencies::PASSIVE),
-            width_sensitive_fit,
+            operands,
             roles: width_role | (role(1) << 4),
             edge: u8::from(late_turn && b.width.weight().is_none() && !fit_after_share)
                 | (u8::from(a.shared_paint_axis().is_some()) * Dependencies::OPACITY_SHARE)

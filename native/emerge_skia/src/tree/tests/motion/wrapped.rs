@@ -1,6 +1,7 @@
 //! The ordinary wrapped layout at each pixel pose is the placement oracle.
 use super::*;
 mod labels;
+mod shares;
 
 fn cell(width: Bytes, rgb: [u8; 3], run: Option<Bytes>) -> Bytes {
     block(
@@ -195,7 +196,7 @@ fn a_sparse_edit_cannot_add_a_dependent_or_unfunded_participant() {
     ));
     t.motion_endpoints().observe(at);
     assert!(
-        p.apply(&set(3, 4, cell(vec![1, 1], [0, 255, 0], None)), 1.)
+        p.apply(&set(3, 4, block(&[vec![1, 1], vec![2, 0]])), 1.)
             .is_err()
     );
     let third = keyframes(

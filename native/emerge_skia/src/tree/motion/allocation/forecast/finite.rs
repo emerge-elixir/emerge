@@ -16,7 +16,6 @@ pub(super) struct Inputs {
     pub changed: bool,
     pub running: bool,
     pub waiting: bool,
-    pub latest: Option<Remaining>,
 }
 impl Group<'_> {
     fn prior(&self, t: &Track) -> f32 {
@@ -46,25 +45,26 @@ impl Group<'_> {
         group.changed |= !self.same(t);
         group.waiting |=
             t.end.as_ref().is_none_or(|p| p.get().is_none()) || t.holding_at(Some(self.now));
-        if !t.terminal {
-            group.running = true;
-            let remaining = t
-                .property
-                .spec()
-                .unwrap()
-                .remaining_seconds(t.current.value().unwrap());
-            if group
-                .latest
-                .as_ref()
-                .is_none_or(|(sec, _)| remaining >= *sec)
-            {
-                group.latest = Some((
-                    remaining,
-                    t.first.as_ref().filter(|p| p.get().is_none()).cloned(),
-                ));
-            }
-        }
+        group.running |= !t.terminal;
         group
+    }
+    pub fn deadline(&self, left: Option<Remaining>, t: &Track) -> Option<Remaining> {
+        if t.terminal {
+            return left;
+        }
+        let remaining = t
+            .property
+            .spec()
+            .unwrap()
+            .remaining_seconds(t.current.value().unwrap());
+        if left.as_ref().is_none_or(|(sec, _)| remaining >= *sec) {
+            Some((
+                remaining,
+                t.first.as_ref().filter(|p| p.get().is_none()).cloned(),
+            ))
+        } else {
+            left
+        }
     }
     pub fn resolve(&self, t: &mut Track, dest: f32, stays: bool, pending: Option<&Remaining>) {
         let pos = t.current.value().unwrap();

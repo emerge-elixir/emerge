@@ -182,10 +182,12 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
         end
 
         run = fn w, ms, color ->
+          repeat = if match?({:mixed, _}, divider) and color == :white, do: :loop, else: :once
+
           attrs =
             if route == :terminal,
               do: [],
-              else: [Animation.animate([[width(px(w))], [width(fill())]], ms, :linear)]
+              else: [Animation.animate([[width(px(w))], [width(fill())]], ms, :linear, repeat)]
 
           cell.(fill(), color, route, attrs)
         end
@@ -194,7 +196,8 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
           run.(48, 200, :blue),
           case divider do
             nil -> cell.(px(26), :green, :divider, [])
-            {:label, word} -> text(word)
+            {:mixed, n} -> cell.(px(n), :green, :divider, [])
+            {:label, word} -> el([width(content()), padding(1)], text(word))
             file -> image([height(px(18)), Event.on_click(:photo)], file)
           end,
           run.(2, 400, :white),
@@ -902,6 +905,39 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
         await_pixel(r, 4, {63, 3, 1, 1}, <<255, 255, 255, 255>>)
         click_point(r, point)
         assert_receive {:routed, {:divider, %{x: 15.0, y: 3.0}}}
+        refute_received {:routed, {:discarded, _}}
+      end
+
+      test "an unseen mixed wrap forecast neither starts the loop nor moves the pick", %{
+        v: v,
+        r: r
+      } do
+        gate(r, :opportunity, true)
+        send(v, {:pose, {:wrap_pool, {:mixed, 26}, :discarded}})
+        stage(:ready, 3)
+        send(v, {:pose, {:wrap_pool, {:mixed, 64}, :latest}})
+        stage(:ready, 4)
+        Process.sleep(450)
+        click_point(r, {34.0, 3.0})
+        assert_receive {:routed, {:a, %{x: 34.0, y: 3.0}}}
+        gate(r, :commands, true)
+        gate(r, :opportunity, false)
+        stage(:installed, 4)
+        # Finite width 48, divider occupies line two, looping width 2. Compare
+        # both boundaries before the first receipt has had a chance to advance.
+        for {x, y, rgba} <- [
+              {47, 3, <<0, 0, 255, 255>>},
+              {48, 3, <<0, 0, 0, 0>>},
+              {1, 26, <<255, 255, 255, 255>>},
+              {2, 26, <<0, 0, 0, 0>>}
+            ] do
+          assert {:ok, ^rgba} = EmergeSkia.render_to_pixels(r, region: {x, y, 1, 1})
+        end
+
+        click_point(r, {1.0, 26.0})
+        assert_receive {:routed, {:latest, %{x: 1.0, y: 2.0}}}
+        gate(r, :commands, false)
+        await_pixel(r, 4, {63, 3, 1, 1}, <<0, 0, 255, 255>>)
         refute_received {:routed, {:discarded, _}}
       end
 

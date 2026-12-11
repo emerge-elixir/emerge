@@ -1,17 +1,21 @@
 //! A finite sibling group and one looping sibling share the same parent offer.
 use super::*;
 mod finite;
+pub(in crate::tree) enum Site {
+    Linear(f32),
+    Wrapped { region: [u32; 2], repartition: bool },
+}
 impl Motion {
     pub(in crate::tree) fn forecast(
         &mut self,
-        finite: &[Key],
+        finite: impl Iterator<Item = Key> + Clone,
         peer: Key,
         basis: Basis,
-        room: f32,
-        goal: impl Fn(Option<f32>) -> f32,
-        finite_goal: impl Fn(f32) -> f32,
+        site: Site,
+        goal: impl Fn(&Motion, Option<f32>) -> f32,
+        fit: impl FnOnce(&mut Motion, f32, Forecast),
     ) {
-        let a = &self.tracks[&finite[0]];
+        let a = &self.tracks[&finite.clone().next().expect("finite forecast owner")];
         let b = &self.tracks[&peer];
         let now = self.sampled_at.unwrap_or(a.start.max(b.start));
         let scale = f32::from_bits(basis.2);
@@ -21,25 +25,33 @@ impl Motion {
         let old = b
             .allocation
             .filter(|_| b.forecast_cycle().is_none_or(|old| old == cycle));
+        let (room, region, renew) = match site {
+            Site::Linear(room) => (room.to_bits(), None, false),
+            Site::Wrapped {
+                region,
+                repartition,
+            } => (0, Some(region), repartition),
+        };
         let group = finite::Group {
             now,
             basis,
             stamp: Peers::Feedback {
                 cycle,
-                room: room.to_bits(),
-                count: finite.len() as u8,
+                room,
+                count: finite.clone().count(),
             },
             foreign: &first,
             loop_valid: old.is_some(),
         };
-        let inputs = finite.iter().fold(finite::Inputs::default(), |inputs, k| {
-            group.inspect(inputs, &self.tracks[k])
+        let inputs = finite.clone().fold(finite::Inputs::default(), |inputs, k| {
+            group.inspect(inputs, &self.tracks[&k])
         });
-        let same = !inputs.changed;
+        let same = !renew && (region.is_some() || !inputs.changed);
         let released = !inputs.waiting;
         let stamp = Peers::LoopForecast {
             cycle,
             native: released,
+            region,
         };
         if same && old.is_some_and(|p| !p.dirty && p.basis == basis && p.peers == stamp) {
             return;
@@ -55,7 +67,7 @@ impl Motion {
         let target = if released && same && old.is_some_and(|p| p.peers == stamp) {
             ends[1]
         } else {
-            goal((!released).then_some(inputs.charge))
+            goal(self, (!released).then_some(inputs.charge))
         };
         let (ends, anchor) = if old.is_some() && ends[1] == target {
             (ends, anchor)
@@ -66,17 +78,53 @@ impl Motion {
             .get_mut(&peer)
             .unwrap()
             .cache_interval(basis, ends, anchor, 0., stamp);
-        let dest = finite_goal(if !inputs.running {
+        let px = if !inputs.running {
             s.pool_sample_since(phase, ends, anchor)
         } else {
             frozen
-        });
+        };
+        fit(
+            self,
+            px,
+            Forecast {
+                group,
+                renew,
+                cycle,
+            },
+        );
+    }
+}
+
+pub(in crate::tree) struct Forecast<'a> {
+    group: finite::Group<'a>,
+    renew: bool,
+    cycle: u64,
+}
+impl Forecast<'_> {
+    pub(in crate::tree) fn divide(
+        &self,
+        m: &mut Motion,
+        finite: impl Iterator<Item = Key> + Clone,
+        shares: shapes::FillShares,
+        line: Option<[u32; 2]>,
+    ) {
+        let group = finite::Group {
+            stamp: line.map_or(self.group.stamp, |line| Peers::WrapFeedback {
+                cycle: self.cycle,
+                line,
+            }),
+            ..self.group
+        };
+        let latest = finite
+            .clone()
+            .fold(None, |left, k| group.deadline(left, &m.tracks[&k]));
         for k in finite {
-            let t = self.tracks.get_mut(k).unwrap();
-            group.resolve(t, dest, group.same(t), inputs.latest.as_ref());
-            if t.slot.is_none() && t.holding_at(Some(now)) {
-                t.slot = Some(self.active.len());
-                self.active.push(*k);
+            let dest = shares.share(m.pool_lengths(k)[1].weight().unwrap());
+            let t = m.tracks.get_mut(&k).unwrap();
+            group.resolve(t, dest, !self.renew && group.same(t), latest.as_ref());
+            if t.slot.is_none() && t.holding_at(Some(group.now)) {
+                t.slot = Some(m.active.len());
+                m.active.push(k);
             }
         }
     }

@@ -307,6 +307,12 @@ Family bit 18 extends bit 17 to passive fixed-pixel-height, content-width Image 
 
 Family bit 19 admits a direct passive, unpadded single-line Text with natural axes in the bit-17 pool. Use ordinary measured widths, not character counts or raster bounds. A font or display change can reoffer the line without a text edit. No new tag, clock, reservation on the label, or implied support for a container around it. Bit 18 alone still admits the Image case, not the Text case.
 
+Family bit 20 extends intrinsic operands to stationary layout subtrees: independent measured width (including a padded label on a wrap line), width at a known cross-height in a fixed-height content Row, and fitted height after ordinary width allocation in a content-height Column. An independently fixed Row may supply the containing Column's share. The negative edge facts fold over ordinary children during admission, including resident ancestors on sparse edits; they carry no geometry or timing.
+
+Family bit 21 admits a wrap host with an independently offered fill width, finite weighted destinations, passive measured fill minima and static cap redistribution, and a sole looping pixel-to-fill owner. A bounded group of empty forward owners with one loop, no horizontal gap and zero goal minima has exactly one destination line: use the linear finite/loop forecast even if the sampled pixel row wraps. The loop retains its authored period on reoffer; on crossing periods only the current interval matters. At finite joint release restore each terminal key, not unit fill. No EMRG record or new NIF export.
+
+Family bit 23 admits one looping pixel-to-fill width beside finite pixel-to-fill widths across changing WrappedRow lines. Partition separately for the loop goal (frozen finite charges) and the finite goals (frozen loop charge). Use ordinary measured slots, minima, caps and gaps in each partition; ordinary layout places the sampled widths. Earlier libraries retain their own live admission rules. No wire change.
+
 Extension bits 50–51 keep their opacity-only meanings. A missing field or unknown family version
 grants nothing beyond the historical extension mask. EMRG v10/v11 are unchanged.
 

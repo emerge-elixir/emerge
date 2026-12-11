@@ -10,7 +10,12 @@ defmodule WrappedPoolProbe do
           width(fill()),
           height(px(10)),
           Event.on_click(:moving),
-          Animation.animate([[width(px(x))], [width(fill())]], 600, :linear)
+          Animation.animate(
+            [[width(px(x))], [width(fill())]],
+            600,
+            :linear,
+            if(kind == :mixed and x == 4, do: :loop, else: :once)
+          )
         ],
         none()
       )
@@ -19,11 +24,17 @@ defmodule WrappedPoolProbe do
     wrapped_row([width(px(100)), spacing(2)], [
       run.(80),
       case kind do
-        :pixel ->
+        mode when mode in [:pixel, :mixed] ->
           el([width(px(n)), height(px(10)), Event.on_click(:divider)], none())
 
         :text ->
           text("label #{n}")
+
+        :box ->
+          el([width(content()), padding(2), Event.on_click(:divider)], text("label #{n}"))
+
+        :cap ->
+          el([width(min(px(n), fill(2))), Event.on_click(:divider)], text("charge"))
 
         :image ->
           image(
@@ -35,14 +46,30 @@ defmodule WrappedPoolProbe do
     ])
   end
 
-  def check!(version) when version in ["text", "image", "wrap", "prior"] do
-    for policy <- [:reject, :warn_and_skip], kind <- [:pixel, :image, :text] do
-      bits = %{pixel: 131_072, image: 262_144, text: 524_288}
+  def check!(version) when version in ["mixed", "measured", "text", "image", "wrap", "prior"] do
+    for policy <- [:reject, :warn_and_skip],
+        kind <- [:pixel, :image, :text, :box, :cap, :mixed] do
+      bits = %{
+        pixel: 131_072,
+        image: 262_144,
+        text: 524_288,
+        box: 1_048_576,
+        cap: 2_097_152,
+        mixed: 8_388_608
+      }
+
       bit = bits[kind]
 
       supports =
         bit <=
-          %{"text" => bits.text, "image" => bits.image, "wrap" => bits.pixel, "prior" => 0}[
+          %{
+            "mixed" => bits.mixed,
+            "measured" => bits.cap,
+            "text" => bits.text,
+            "image" => bits.image,
+            "wrap" => bits.pixel,
+            "prior" => 0
+          }[
             version
           ]
 
@@ -64,7 +91,10 @@ defmodule WrappedPoolProbe do
               false
             rescue
               e in RuntimeError ->
-                String.contains?(Exception.message(e), "fill-width change requires")
+                String.contains?(Exception.message(e), [
+                  "fill-width change requires",
+                  "regular fill width requires passive allocation peers"
+                ])
             end
 
           true = failed
@@ -76,9 +106,20 @@ defmodule WrappedPoolProbe do
             end
 
             case kind do
-              :pixel -> %{width: {:px, ^n}, on_click: {_, :divider}} = b.attrs
-              :image -> %{width: :content, height: {:px, ^n}, on_click: {_, :divider}} = b.attrs
-              :text -> true = b.attrs.content == "label #{n}"
+              mode when mode in [:pixel, :mixed] ->
+                %{width: {:px, ^n}, on_click: {_, :divider}} = b.attrs
+
+              :image ->
+                %{width: :content, height: {:px, ^n}, on_click: {_, :divider}} = b.attrs
+
+              :text ->
+                true = b.attrs.content == "label #{n}"
+
+              :box ->
+                %{width: :content, on_click: {_, :divider}} = b.attrs
+
+              :cap ->
+                %{width: {:min, {:px, ^n}, {:fill, 2}}, on_click: {_, :divider}} = b.attrs
             end
           end
 
@@ -95,7 +136,8 @@ defmodule WrappedPoolProbe do
               photo.type == :image &&
                 Enum.all?(
                   [a, c],
-                  &(Map.has_key?(&1.attrs, :animate) == version in ["image", "text"])
+                  &(Map.has_key?(&1.attrs, :animate) ==
+                      version in ["image", "text", "measured", "mixed"])
                 )
 
             {_, again} = EmergeSkia.patch_tree(r, s, tree(:pixel, 26))

@@ -113,21 +113,12 @@ impl Batch {
                 .chain(a.sizing.spacing)
                 .all(|n| n <= scale::LABEL_METRIC_LIMIT)
     }
-    fn natural_height_child(&self, e: &Elements, c: u64, allow_image: bool) -> bool {
+    fn natural_height_child(&self, e: &Elements, c: u64) -> bool {
         let (shape, a) = self.declaration(e, c);
         if !Self::natural_body(a) {
             return false;
         }
         match shape {
-            // Only the Column change proof admits an image. Neither its
-            // settled inner width nor its source ratio reads the sampled height.
-            Shape::Image if allow_image => {
-                !a.animation.has_exit()
-                    && a.declared_axes[1] == DeclaredAxis::Content
-                    && (a.sizing.width == Length::Fill
-                        || a.declared_axes[0] == DeclaredAxis::Pixel
-                            && matches!(a.sizing.width,Length::Px(w) if w<=CHANGE_WIDTH_LIMIT))
-            }
             Shape::Empty => a.sizing.padding == [0.; 4],
             Shape::Paragraph if a.sizing.width == Length::Fill => {
                 let mut kids = self.layout_children(e, c);
@@ -143,37 +134,6 @@ impl Batch {
             }
             _ => false,
         }
-    }
-    // Recheck the edited ordinary edge, not its retained siblings. A Nearby
-    // child does not contribute to either linear intrinsic operand.
-    fn check_content_member(&self, e: &Elements, p: u64, c: u64) -> Result<()> {
-        let (shape, a) = self.declaration(e, p);
-        if shape == Shape::Row && a.motion_effect == MotionEffect::ContentWidth {
-            let (shape, t) = self.declaration(e, c);
-            let independent = match shape {
-                Shape::Text => Self::natural_body(t) && !t.multiline && t.sizing.padding == [0.; 4],
-                Shape::Image => {
-                    Self::plain_body(t)
-                        && t.declared_axes[1] == DeclaredAxis::Pixel
-                        && matches!(t.sizing.height,Length::Px(h) if h<=CHANGE_WIDTH_LIMIT)
-                }
-                _ => false,
-            };
-            if !independent || t.animation.has_exit() || t.declared_axes[0] != DeclaredAxis::Content
-            {
-                return Err("content width Row requires independent single-line Text or fixed-height Image children".into());
-            }
-        }
-        if shape == Shape::Column
-            && a.motion_effect == MotionEffect::ContentHeight
-            && !self.natural_height_child(e, c, true)
-        {
-            return Err(
-                "content height Column requires independent paragraph, image or empty children"
-                    .into(),
-            );
-        }
-        Ok(())
     }
     fn check_exit_site(&self, e: &Elements, id: u64) -> Result<()> {
         let (_, a) = self.declaration(e, id);
@@ -211,7 +171,7 @@ impl Batch {
                 || !self.layout_children(e, id).all(|c| {
                     let (kind, a) = self.declaration(e, c);
                     let l = [a.sizing.width, a.sizing.height][i];
-                    if i == 1 && self.natural_height_child(e, c, false) {
+                    if i == 1 && self.natural_height_child(e, c) {
                         return true;
                     }
                     !a.animation.sampled()
@@ -257,7 +217,10 @@ impl Batch {
                         Shape::Row => true,
                         Shape::WrappedRow => {
                             owner.motion_effect.keyframe_axis() == Some(0)
-                                && owner.shape_at[2] == PIXEL_TO_FILL
+                                && matches!(
+                                    owner.shape_at[2],
+                                    PIXEL_TO_FILL | PIXEL_TO_WEIGHT | LOOP_FORWARD
+                                )
                         }
                         _ => false,
                     })
@@ -298,7 +261,7 @@ impl Batch {
                 let body = self.layout_children(e, id).next();
                 if owner.sizing.padding != [0.; 4]
                     || !ordinary
-                    || !body.is_some_and(|c| self.natural_height_child(e, c, false))
+                    || !body.is_some_and(|c| self.natural_height_child(e, c))
                 {
                     return Err("content height change requires an unpadded El in an ordinary Column, with none or a fill-width single-text paragraph".into());
                 }
@@ -348,7 +311,6 @@ impl Batch {
         if let Some(c) = outside.filter(|&p| e.slots[p].shape == Shape::Paragraph)
             && let Some(p) = e.layout_parent(c)
         {
-            self.check_content_member(e, e.slots[p].id, e.slots[c].id)?;
             self.check_content_site(e, e.slots[p].id)?;
         }
         // An inline El owns its panel(s); its ordinary Text only supplies
@@ -382,9 +344,6 @@ impl Batch {
             }
             if s.shape == Shape::Text {
                 self.check_text_site(e, s.id)?;
-            }
-            if let Some(p) = s.parent.filter(|_| s.slot.is_none()) {
-                self.check_content_member(e, p, s.id)?;
             }
             if s.shape == Shape::El
                 || s.shape == Shape::Row

@@ -2,6 +2,7 @@
 //! declaration or participating cycle changes. No passive slot owns a clock.
 use super::*;
 mod forecast;
+pub(in crate::tree) use forecast::{Forecast, Site};
 
 pub(in crate::tree) type Basis = (u64, u32, u32);
 #[derive(Clone, Copy, PartialEq)]
@@ -9,9 +10,25 @@ enum Peers {
     Independent,
     JointOnce,
     Continuing,
-    LiteralLoop { cycle: u64, gap: u32 },
-    Feedback { cycle: u64, room: u32, count: u8 }, // finite owner, borrowing a symbolic loop
-    LoopForecast { cycle: u64, native: bool },
+    WrappedLoop(u64),
+    LiteralLoop {
+        cycle: u64,
+        gap: u32,
+    },
+    Feedback {
+        cycle: u64,
+        room: u32,
+        count: usize,
+    }, // finite owner, borrowing a symbolic loop
+    WrapFeedback {
+        cycle: u64,
+        line: [u32; 2],
+    },
+    LoopForecast {
+        cycle: u64,
+        native: bool,
+        region: Option<[u32; 2]>,
+    },
     ReleasedLoop(u64), // keep the anchor only to the end of this interval
 }
 #[derive(Clone, Copy)]
@@ -95,7 +112,9 @@ impl Track {
 
     fn forecast_cycle(&self) -> Option<u64> {
         match self.allocation?.peers {
-            Peers::LoopForecast { cycle, .. } | Peers::ReleasedLoop(cycle) => Some(cycle),
+            Peers::LoopForecast { cycle, .. }
+            | Peers::ReleasedLoop(cycle)
+            | Peers::WrappedLoop(cycle) => Some(cycle),
             _ => None,
         }
     }
@@ -103,6 +122,26 @@ impl Track {
     // moving either box. A second layout pass within that pulse must not.
     pub(super) fn begin_forecast(&mut self, at: Instant) -> bool {
         match self.allocation.map(|a| a.peers) {
+            Some(Peers::WrappedLoop(old)) => {
+                let cycle = self
+                    .property
+                    .spec()
+                    .unwrap()
+                    .loop_cycle(self.elapsed(at))
+                    .unwrap();
+                if cycle == old {
+                    return false;
+                }
+                let a = self.allocation.unwrap();
+                self.cache_interval(
+                    a.basis,
+                    [self.first_pixel(f32::from_bits(a.basis.2)), a.ends[1]],
+                    0.,
+                    0.,
+                    Peers::WrappedLoop(cycle),
+                );
+                true
+            }
             Some(Peers::LoopForecast { .. }) => {
                 self.allocation.as_mut().unwrap().dirty = true;
                 true
@@ -255,6 +294,15 @@ impl Motion {
             .filter(|a| !a.dirty)
             .map(|v| v.basis)
     }
+    pub(in crate::tree) fn forecast_region(&self, k: Key) -> Option<[u32; 2]> {
+        match self.tracks.get(&k)?.allocation?.peers {
+            Peers::LoopForecast { region, .. } => region,
+            _ => None,
+        }
+    }
+    pub(in crate::tree) fn wrap_basis(&self, k: Key) -> Option<Basis> {
+        Some(self.tracks.get(&k)?.allocation?.basis)
+    }
     pub(in crate::tree) fn loop_cycle(&self, k: Key) -> Option<u64> {
         let t = &self.tracks[&k];
         t.property
@@ -361,7 +409,10 @@ impl Motion {
         // Removing the foreign loop restores ordinary joint goals, not a
         // license to jump a finite owner's still-running terminal hold.
         if let Some(old) = t.allocation.filter(|a| {
-            matches!(a.peers, Peers::Feedback { .. } | Peers::Continuing) && a.hold_end > 0.
+            matches!(
+                a.peers,
+                Peers::Feedback { .. } | Peers::WrapFeedback { .. } | Peers::Continuing
+            ) && a.hold_end > 0.
         }) {
             let now = self.sampled_at.unwrap_or(t.start);
             let elapsed = t.hold_elapsed(old, now);
@@ -389,7 +440,10 @@ impl Motion {
                     && t.allocation.is_some_and(|a| {
                         matches!(
                             a.peers,
-                            Peers::Continuing | Peers::LiteralLoop { .. } | Peers::Feedback { .. }
+                            Peers::Continuing
+                                | Peers::LiteralLoop { .. }
+                                | Peers::Feedback { .. }
+                                | Peers::WrapFeedback { .. }
                         ) || t
                             .forecast_cycle()
                             .is_some_and(|cycle| self.loop_cycle(k) == Some(cycle))
@@ -447,6 +501,32 @@ impl Motion {
             Peers::Independent,
         );
     }
+    pub(in crate::tree) fn continue_wrap(
+        &mut self,
+        k: Key,
+        peer: Key,
+        basis: Basis,
+        initial: f32,
+        end: f32,
+    ) {
+        if let Some(cycle) = self.loop_cycle(k)
+            && self.tracks[&k]
+                .forecast_cycle()
+                .is_some_and(|old| old != cycle)
+        {
+            self.tracks.get_mut(&k).unwrap().allocation = None;
+        }
+        self.continue_segment(k, peer, basis, initial, end, true);
+        if let Some(cycle) = self.loop_cycle(k) {
+            self.tracks
+                .get_mut(&k)
+                .unwrap()
+                .allocation
+                .as_mut()
+                .unwrap()
+                .peers = Peers::WrappedLoop(cycle);
+        }
+    }
     pub(in crate::tree) fn continue_segment(
         &mut self,
         k: Key,
@@ -499,7 +579,7 @@ impl Motion {
                                 clock = pending();
                             }
                             elapsed + (old.hold_end - previous)
-                        } else if !p.terminal {
+                        } else if old.hold_end == 0. && !p.terminal {
                             // An unshown replacement has no deadline yet. Its first
                             // installed scene anchors this newly admitted hold.
                             if paired {

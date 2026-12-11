@@ -7,7 +7,7 @@ defmodule EmergeSkia.ContentWidthRowTest do
     row([width(fill()), height(px(30))], [
       row([w, height(px(30)), padding(3), spacing(5), Background.color(:red)], [
         text(title),
-        text("tail")
+        el([width(content()), padding(2)], text("tail"))
       ]),
       el(
         [
@@ -69,7 +69,7 @@ defmodule EmergeSkia.ContentWidthRowTest do
 
       make = fn file, w ->
         wrapped_row([width(fill())], [
-          row([height(px(30)), w], [text("i"), image([height(px(30))], file)]),
+          row([height(px(30)), w], [text("i"), image([height(fill())], file)]),
           el(
             [width(px(25)), height(px(20)), Background.color(:blue), Event.on_click(:next)],
             none()

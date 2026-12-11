@@ -1037,17 +1037,39 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     end
   end
 
-  test "a wrapped fill clock admits direct Text but not an El around it" do
+  test "a loop and finite owners keep their clocks in a wrap with one guaranteed goal line" do
+    children =
+      for {ms, repeat} <- [{600, :once}, {1000, :once}, {800, :loop}] do
+        el(
+          [
+            width(fill()),
+            height(px(10)),
+            Event.on_click(ms),
+            Animation.animate([[width(px(40))], [width(fill())]], ms, :linear, repeat)
+          ],
+          none()
+        )
+      end
+
+    tree = wrapped_row([width(px(90)), spacing_xy(0, 4)], children)
+
+    for policy <- [:warn_and_skip, :reject] do
+      {_, accepted} = EmergeSkia.upload_tree(start(config(policy)), tree)
+      assert Enum.all?(accepted.children, &Map.has_key?(&1.attrs, :animate))
+    end
+  end
+
+  test "a wrapped fill clock admits a measured label wrapper but not a width-dependent child" do
     run = Animation.animate([[width(px(10))], [width(fill())]], 600, :linear)
     width_owner = el([width(fill()), height(px(10)), run, Event.on_click(:moving)], none())
 
     tree =
       wrapped_row([width(px(90))], [
         width_owner,
-        el([width(content()), Event.on_click(:label)], text("label"))
+        el([width(content()), Event.on_click(:label)], el([width(fill())], text("label")))
       ])
 
-    direct = wrapped_row([width(px(90))], [width_owner, text("label")])
+    direct = wrapped_row([width(px(90))], [width_owner, el([width(content())], text("label"))])
     strict = start(config(:reject))
     {s, _} = EmergeSkia.upload_tree(strict, direct)
 
@@ -1066,7 +1088,8 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     assert %{width: :fill, on_click: {_, :moving}} = moving.attrs
     assert %{width: :content, on_click: {_, :label}} = label.attrs
     assert [child] = label.children
-    assert child.attrs.content == "label"
+    assert child.attrs.width == :fill
+    assert hd(child.children).attrs.content == "label"
     {_, %{children: [again, _]}} = EmergeSkia.patch_tree(skip, s, direct)
     assert Map.has_key?(again.attrs, :animate)
   end
