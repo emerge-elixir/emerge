@@ -39,7 +39,7 @@ pub(crate) use wire::{
 use layers::{Layers, Pass};
 #[cfg(all(
     target_os = "linux",
-    feature = "wayland",
+    any(feature = "drm", feature = "wayland"),
     any(feature = "opengl", feature = "vulkan")
 ))]
 pub(crate) use paint::GeometryPainter;
@@ -1012,5 +1012,12 @@ impl Tree {
 }
 #[cfg(test)]
 mod tests;
+#[cfg(all(
+    test,
+    target_os = "linux",
+    feature = "drm",
+    any(feature = "opengl", feature = "vulkan")
+))]
+pub(crate) use tests::drm_scene;
 #[cfg(test)]
 pub(crate) use tests::image_fixture;

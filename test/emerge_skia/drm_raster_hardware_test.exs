@@ -13,7 +13,7 @@ defmodule EmergeSkia.DrmRasterHardwareTest do
 
     apis =
       if :drm in EmergeSkia.BuildConfig.compiled_opengl_backends() do
-        explicit_apis
+        [[api: :raster, raster_present: :gpu_upload] | explicit_apis]
       else
         [[api: :auto] | explicit_apis]
       end
@@ -44,7 +44,7 @@ defmodule EmergeSkia.DrmRasterHardwareTest do
         Process.sleep(100)
         assert {:ok, %{frames: %{frame_count: 0}}} = EmergeSkia.stats(renderer, :peek)
 
-        Enum.each([{10, 20, 30}, {170, 60, 90}, {20, 160, 50}], fn {r, g, b} ->
+        Enum.reduce([{10, 20, 30}, {170, 60, 90}, {20, 160, 50}], nil, fn {r, g, b}, previous ->
           tree =
             el(
               [
@@ -55,11 +55,17 @@ defmodule EmergeSkia.DrmRasterHardwareTest do
               none()
             )
 
-          EmergeSkia.upload_tree(renderer, tree)
+          {next, _} =
+            if previous,
+              do: EmergeSkia.patch_tree(renderer, previous, tree),
+              else: EmergeSkia.upload_tree(renderer, tree)
+
           expected = :binary.copy(<<r, g, b, 255>>, mode.width * mode.height)
 
           assert eventually(fn -> EmergeSkia.render_to_pixels(renderer) == {:ok, expected} end),
                  "last capture: #{inspect(EmergeSkia.render_to_pixels(renderer), limit: 8, printable_limit: 32)}"
+
+          next
         end)
 
         refute_receive {:emerge_skia_frame, _}, 50

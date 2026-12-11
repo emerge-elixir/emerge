@@ -29,13 +29,13 @@ defmodule Emerge.Config.Renderer do
     normal backend pacing. It limits drawing, not physical display refresh or
     application timers. It does not make an idle scene redraw continuously.
   - `unsupported_features` — `:reject` (default), or `:warn_and_skip` on retained
-    Wayland and binary headless. Skip known unimplemented UI attributes or entire
+    Wayland, DRM and binary headless. Skip known unimplemented UI attributes or entire
     unsupported controls, and warn once per feature per renderer. Registered fonts
     work under either policy. Invalid input and admission failures still
     reject the update. This is a startup-only policy, not a Mix environment switch.
   - `workspace_limit_bytes` — startup credit limit for one retained layout/render
     workspace, in bytes (1–1,073,741,824; default 536,870,912, or 512 MiB).
-    Retained Wayland and binary headless allow twice this amount across overlapping
+    Retained Wayland, DRM and binary headless allow twice this amount across overlapping
     workspaces. This is admission credit, not an upfront allocation or an RSS cap.
     Document and media limits are separate.
   - `tree_headroom_percent` — spare capacity reserved when tree storage grows

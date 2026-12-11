@@ -34,14 +34,20 @@ impl Envelope {
             cmd: Command::Pin(to),
         }
     }
-    fn apply(self, s: &mut Display, owner: &Owner, env: &mut OwnedEnv) {
+    fn apply(
+        self,
+        s: &mut Display,
+        owner: &Owner,
+        env: &mut OwnedEnv,
+        pin: &mut impl FnMut(&Installed) -> Result<capture::Snapshot, String>,
+    ) {
         let Some((pid, id)) = self.reply else {
             if let Command::Pin(to) = self.cmd {
                 let _ = to.try_send(
                     s.installed
                         .as_ref()
-                        .map(capture::Snapshot::from)
-                        .ok_or_else(|| "no presented frame is available yet".into()),
+                        .ok_or_else(|| "no presented frame is available yet".to_string())
+                        .and_then(pin),
                 );
             }
             return;
@@ -89,19 +95,27 @@ impl Envelope {
 }
 impl Display {
     pub fn controls(&mut self, owner: &Owner, env: &mut OwnedEnv) {
+        self.controls_with(owner, env, |i| Ok(capture::Snapshot::from(i)))
+    }
+    pub fn controls_with(
+        &mut self,
+        owner: &Owner,
+        env: &mut OwnedEnv,
+        mut pin: impl FnMut(&Installed) -> Result<capture::Snapshot, String>,
+    ) {
         for command in owner.controls.1.try_iter().take(32) {
-            command.apply(self, owner, env);
+            command.apply(self, owner, env, &mut pin);
         }
     }
     fn frame_rate(&self, owner: &Owner, limit: Option<Duration>) -> Result<(), String> {
+        if owner.backend == "drm" && limit.is_some() {
+            return Err("DRM frame-rate controls are unsupported".into());
+        }
         let mut p = lock(&owner.pipe)?;
         p.cadence.set(limit);
         // Headless predicts from its own cadence. A window retains the actual
         // output refresh period; the clock also considers the next capped draw.
-        #[cfg(all(target_os = "linux", feature = "wayland"))]
-        let headless = self.toplevel.is_none();
-        #[cfg(not(all(target_os = "linux", feature = "wayland")))]
-        let headless = true;
+        let headless = owner.backend == "headless";
         if headless {
             p.clock
                 .report_period(Some(limit.unwrap_or(super::timing::HEADLESS_PERIOD)));
@@ -121,6 +135,13 @@ impl Display {
         e: Env,
         observer: LocalPid,
     ) -> Result<(u64, u64), String> {
+        if c.drm_power.is_some() && owner.backend != "drm" {
+            return Err("DRM power controls require a DRM owner".into());
+        }
+        #[cfg(all(target_os = "linux", feature = "drm"))]
+        if let Some(power) = c.drm_power {
+            power.check()?
+        }
         let limit = interval(c.target_fps)?;
         if let Some(title) = c.title {
             self.title(title)?;
@@ -174,8 +195,7 @@ fn renderer_control_nif(
     };
     let cmd = match op {
         Op::Input => {
-            #[cfg(all(target_os = "linux", feature = "wayland"))]
-            if !matches!(r.wake, Wake::Binary(_)) {
+            if r.owner.backend != "headless" {
                 return Err(rustler::Error::Term(Box::new(
                     "send_input is only available for binary headless output",
                 )));

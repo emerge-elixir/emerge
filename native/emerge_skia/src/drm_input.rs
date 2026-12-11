@@ -1,9 +1,7 @@
 //! DRM input uses a statically bundled libinput path context. No udev daemon.
 mod touch_wake;
-use crate::runtime::touch_wake::{TouchWakeControl, monotonic_usec};
+use crate::touch_control::{TouchWakeControl, monotonic_usec};
 use crate::{
-    actors::EventMsg,
-    backend::wake::BackendWakeHandle,
     cursor::{CursorState, SharedCursorState},
     input::{
         ACTION_PRESS, ACTION_RELEASE, InputEvent, MOD_ALT, MOD_CTRL, MOD_META, MOD_SHIFT,
@@ -30,6 +28,49 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Only physical input crosses this bounded channel; scene and lifecycle
+/// messages stay with the retained session.
+#[derive(Debug)]
+pub(crate) enum EventMsg {
+    InputEvent(InputEvent),
+    TimedButton {
+        event: InputEvent,
+        occurred_at: Instant,
+    },
+}
+impl EventMsg {
+    fn input_event(event: InputEvent) -> Self {
+        if event.is_pointer_edge() {
+            Self::TimedButton {
+                event,
+                occurred_at: Instant::now(),
+            }
+        } else {
+            Self::InputEvent(event)
+        }
+    }
+    pub(crate) fn parts(self) -> (InputEvent, Instant) {
+        match self {
+            Self::InputEvent(e) => (e, Instant::now()),
+            Self::TimedButton { event, occurred_at } => (event, occurred_at),
+        }
+    }
+}
+pub(crate) struct InputGate {
+    enabled: Arc<AtomicBool>,
+    wake: Sender<()>,
+}
+impl InputGate {
+    pub fn new(enabled: Arc<AtomicBool>, wake: Sender<()>) -> Self {
+        Self { enabled, wake }
+    }
+    fn input_enabled(&self) -> bool {
+        self.enabled.load(Ordering::Acquire)
+    }
+    fn request_redraw(&self) {
+        let _ = self.wake.try_send(());
+    }
+}
 #[derive(Clone, Copy, Debug, Default)]
 struct Modifiers {
     shift: bool,
@@ -143,7 +184,7 @@ pub struct DrmInput {
     event_tx: Sender<EventMsg>,
     cursor_state: Arc<SharedCursorState>,
     stop: Arc<AtomicBool>,
-    backend_wake: BackendWakeHandle,
+    backend_wake: InputGate,
     input_wake: EventFd,
     pending_cursor_pos: Option<(f32, f32)>,
     pending_pointer_buttons: Vec<(String, u8, u8)>,
@@ -159,7 +200,7 @@ impl DrmInput {
         event_tx: Sender<EventMsg>,
         cursor_state: Arc<SharedCursorState>,
         stop: Arc<AtomicBool>,
-        backend_wake: BackendWakeHandle,
+        backend_wake: InputGate,
         input_wake: EventFd,
         log_enabled: bool,
         wake_control: Arc<TouchWakeControl>,
@@ -568,7 +609,11 @@ impl DrmInput {
         let mut msg = EventMsg::input_event(event);
         loop {
             match self.event_tx.try_send(msg) {
-                Ok(()) | Err(TrySendError::Disconnected(_)) => break,
+                Ok(()) => {
+                    self.backend_wake.request_redraw();
+                    break;
+                }
+                Err(TrySendError::Disconnected(_)) => break,
                 Err(TrySendError::Full(returned_msg)) => {
                     msg = returned_msg;
                 }
@@ -583,7 +628,10 @@ impl DrmInput {
             }
 
             match self.event_tx.send_timeout(msg, Duration::from_millis(10)) {
-                Ok(()) => break,
+                Ok(()) => {
+                    self.backend_wake.request_redraw();
+                    break;
+                }
                 Err(SendTimeoutError::Timeout(returned_msg)) => {
                     msg = returned_msg;
                 }
@@ -604,7 +652,9 @@ impl DrmInput {
         }
 
         let msg = EventMsg::input_event(event);
-        self.event_tx.try_send(msg)
+        self.event_tx
+            .try_send(msg)
+            .inspect(|_| self.backend_wake.request_redraw())
     }
 }
 
@@ -925,7 +975,7 @@ mod tests {
             event_tx,
             cursor_state: cursor.clone(),
             stop: Arc::new(AtomicBool::new(false)),
-            backend_wake: BackendWakeHandle::noop(),
+            backend_wake: InputGate::new(Arc::new(AtomicBool::new(true)), bounded(1).0),
             input_wake: EventFd::new().unwrap(),
             pending_cursor_pos: None,
             pending_pointer_buttons: vec![],
@@ -935,23 +985,16 @@ mod tests {
         };
         (input, event_rx, cursor)
     }
-    struct Gate(Arc<AtomicBool>);
-    impl crate::backend::wake::BackendWake for Gate {
-        fn input_enabled(&self) -> bool {
-            self.0.load(Ordering::Acquire)
-        }
-        fn request_stop(&self) {}
-        fn request_redraw(&self) {}
-        fn notify_video_frame(&self) {}
-    }
-
     #[test]
     fn wake_is_independent_of_ui_backpressure_and_never_forwards_the_consumed_sequence() {
-        use crate::runtime::touch_wake::WakeGesture;
+        use crate::touch_control::WakeGesture;
         let (mut input, rx, _) = test_input(1);
         let gate = Arc::new(AtomicBool::new(false));
-        input.backend_wake = BackendWakeHandle::new(Gate(gate.clone()));
-        input.event_tx.try_send(EventMsg::SetInputMask(0)).unwrap();
+        input.backend_wake = InputGate::new(gate.clone(), bounded(1).0);
+        input
+            .event_tx
+            .try_send(EventMsg::InputEvent(InputEvent::CursorPos { x: 0., y: 0. }))
+            .unwrap();
         input.wake_control.arm(0, WakeGesture::SingleTap);
         for kind in [8, 10] {
             input.dispatch_event(Event {
@@ -1015,7 +1058,7 @@ mod tests {
     #[test]
     fn pointer_keyboard_and_unarmed_touch_do_not_request_wake() {
         let (mut input, rx, _) = test_input(8);
-        input.backend_wake = BackendWakeHandle::new(Gate(Arc::new(AtomicBool::new(false))));
+        input.backend_wake = InputGate::new(Arc::new(AtomicBool::new(false)), bounded(1).0);
         for kind in [2, 3, 4, 5, 6, 7, 8, 10] {
             input.dispatch_event(Event {
                 kind,

@@ -15,7 +15,7 @@ rendering API choices or build settings, see the
 It explains compile-time support versus runtime selection, target defaults,
 configuration examples, and inspecting/rebuilding native support.
 
-During development on retained Wayland or binary headless, a viewport can opt
+During development on retained Wayland, DRM or binary headless, a viewport can opt
 into a partial UI instead of rejecting a known missing feature:
 
 ```elixir

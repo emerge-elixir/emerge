@@ -1,6 +1,39 @@
 //! Native tree boundary for the clean slice. No legacy producer or paint engine
 //! is linked into this library. See plans/README.md for the supported wire subset.
+#[path = "runtime/backlight.rs"]
+#[allow(dead_code)]
+mod backlight;
+#[cfg(all(target_os = "linux", feature = "drm"))]
+mod cursor;
+mod display;
+#[cfg(all(target_os = "linux", feature = "drm"))]
+mod drm_input;
 mod frame_interval;
+#[cfg(all(target_os = "linux", feature = "drm"))]
+mod linux_wait;
+#[cfg(all(target_os = "linux", feature = "drm"))]
+#[path = "runtime/touch_wake.rs"]
+#[allow(dead_code)] // The retained input path does not arm off-state gestures.
+mod touch_control;
+#[rustler::nif]
+fn new_backlight_state() -> rustler::ResourceArc<backlight::BacklightState> {
+    rustler::ResourceArc::new(Default::default())
+}
+#[rustler::nif(schedule = "DirtyIo")]
+fn drm_outputs(card_path: String) -> Result<Vec<display::DrmOutput>, String> {
+    #[cfg(all(target_os = "linux", feature = "drm"))]
+    {
+        session::drm::outputs(&card_path)
+    }
+    #[cfg(not(all(target_os = "linux", feature = "drm")))]
+    {
+        let _ = card_path;
+        Err(
+            "DRM backend is not compiled; add :drm to config :emerge, compiled_backends: [...]"
+                .into(),
+        )
+    }
+}
 pub mod input;
 pub mod keys;
 #[path = "runtime/lifecycle.rs"]
@@ -9,7 +42,11 @@ mod raster_assets;
 mod services;
 mod session;
 pub mod tree;
-#[cfg(all(target_os = "linux", feature = "wayland", feature = "vulkan"))]
+#[cfg(all(
+    target_os = "linux",
+    any(feature = "wayland", feature = "drm"),
+    feature = "vulkan"
+))]
 #[path = "backend/vulkan/window.rs"]
 mod vk_window;
 use rustler::{Atom, Binary, Env, NewBinary, ResourceArc, Term};

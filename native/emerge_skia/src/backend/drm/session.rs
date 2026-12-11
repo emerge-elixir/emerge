@@ -26,7 +26,7 @@ pub(super) struct Lease {
     // Keep the lessee alive until Drop explicitly revokes it, even after the presenter fd closes.
     _fd: std::os::fd::OwnedFd,
     lessee_id: control::LeaseId,
-    lifecycle: Option<Arc<crate::runtime::lifecycle::Lifecycle>>,
+    lifecycle: Option<Arc<crate::lifecycle::Lifecycle>>,
     objects: Vec<u32>,
     pub(super) connector: connector::Handle,
     pub(super) crtc: crtc::Handle,
@@ -35,6 +35,7 @@ pub(super) struct Lease {
 }
 
 impl Lease {
+    #[allow(dead_code)] // Used by the power/backlight owner.
     pub(super) fn device_number(&self) -> std::io::Result<u64> {
         use std::os::unix::fs::MetadataExt;
         self.master
@@ -115,7 +116,7 @@ pub(super) fn open_output(
     mode_id: Option<&str>,
     requested: Option<(u32, u32)>,
     _cursor: bool,
-    lifecycle: Option<Arc<crate::runtime::lifecycle::Lifecycle>>,
+    lifecycle: Option<Arc<crate::lifecycle::Lifecycle>>,
 ) -> Result<Card, String> {
     let master = master(path)?;
     let card = &master.card;

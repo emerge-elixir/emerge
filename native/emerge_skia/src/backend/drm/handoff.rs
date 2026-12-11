@@ -1,17 +1,11 @@
 //! Read-only inherited scanout inspection and the first application transaction.
 //! No inherited framebuffer is owned, copied, restored or destroyed here.
-use super::{
-    core::{Card, is_cursor_plane, mode_id, prop_handle},
-    power::PresenterControl,
-};
-use crate::native_log::NativeLogRelay;
+use super::core::{Card, is_cursor_plane, mode_id, prop_handle};
+
 use drm::control::{
     self, AtomicCommitFlags, Device as _, ResourceHandle, atomic, connector, crtc, plane, property,
 };
-use std::{
-    io,
-    sync::atomic::{AtomicBool, Ordering},
-};
+use std::io;
 
 type Assignment = (control::RawResourceHandle, property::Handle, u64);
 
@@ -122,44 +116,17 @@ impl Handoff {
         }
     }
 
-    /// Call only with an Emerge-owned, rendered application frame. The initial
-    /// real commit is blocking; event-driven presenters still wait for their flip.
-    /// `Ok(false)` means cancellation before the real ioctl, not uncertain failure.
-    pub(super) fn commit(
-        &self,
-        card: &Card,
-        request: atomic::AtomicModeReq,
-        completion: AtomicCommitFlags,
-        stop: &AtomicBool,
-        native_log: &NativeLogRelay,
-        presenter: Option<&PresenterControl>,
-    ) -> io::Result<bool> {
-        self.commit_with(request, completion, |flags, req| card.atomic_commit(flags, req), || {
-            if stop.load(Ordering::Acquire) {
-                return Ok(false);
-            }
-            if self.modeset {
-                native_log.info("drm_handoff", "replacement application frame ready; modeset required (not a seamless handoff)");
-                if let Some(presenter) = presenter
-                    && presenter.before_modeset(stop).is_err()
-                {
-                    return Ok(false);
-                }
-            } else {
-                native_log.info("drm_handoff", "replacing inherited scanout without modeset");
-            }
-            Ok(!stop.load(Ordering::Acquire))
-        })
+    pub(super) fn modeset(&self) -> bool {
+        self.modeset
     }
-
-    fn commit_with(
+    pub(super) fn commit_with(
         &self,
         request: atomic::AtomicModeReq,
         completion: AtomicCommitFlags,
         mut commit: impl FnMut(AtomicCommitFlags, atomic::AtomicModeReq) -> io::Result<()>,
         before_commit: impl FnOnce() -> io::Result<bool>,
     ) -> io::Result<bool> {
-        let flags = if self.modeset {
+        let flags = if self.modeset() {
             AtomicCommitFlags::ALLOW_MODESET
         } else {
             AtomicCommitFlags::empty()

@@ -12,5 +12,12 @@ pub(crate) mod ganesh;
 #[allow(dead_code)]
 #[path = "instance.rs"]
 pub(crate) mod instance;
+#[cfg_attr(not(feature = "wayland"), allow(dead_code))]
 #[path = "raw.rs"]
 pub(crate) mod raw;
+
+#[cfg(feature = "drm")]
+use device::VulkanDevice;
+#[cfg(feature = "drm")]
+#[path = "sync/export.rs"]
+pub(crate) mod export;

@@ -150,7 +150,7 @@ impl Owner {
     pub(super) fn geometry(&self, size: (u32, u32), scale: f32) -> Result<(), String> {
         self.set_view(Some((size, scale)))
     }
-    #[cfg(all(target_os = "linux", feature = "wayland"))]
+    #[cfg(all(target_os = "linux", any(feature = "wayland", feature = "drm")))]
     pub(super) fn invalidate_view(&self) -> Result<(), String> {
         self.set_view(None)
     }
@@ -302,8 +302,8 @@ fn run_tree(owner: &Owner, wake: &Wake) -> Result<(), String> {
         if generation != view.generation {
             generation = view.generation;
             visual_gate = 0;
-            // Binary headless has no drawable until the first accepted edit.
-            c.request |= !matches!(wake, Wake::Binary(_)) || serial != 0;
+            // DRM and binary headless have no drawable until the first accepted edit.
+            c.request |= owner.backend == "wayland" || serial != 0;
         }
         if !visual_sample && visual_gate <= installed {
             let (changed, next) = c.tree.sample_scroll(started, period);
@@ -338,7 +338,7 @@ fn run_tree(owner: &Owner, wake: &Wake) -> Result<(), String> {
                 {
                     deadline = Some(deadline.map_or(retry, |d| d.min(retry)));
                 }
-                owner.frame_error(&mut env, wake, e);
+                owner.frame_error(&mut env, e);
                 continue;
             }
             needs_pack = true;
@@ -470,7 +470,7 @@ fn run_cpu(owner: &Owner, wake: &Wake, mut cpu: Cpu) -> Result<(), String> {
                     lock(&owner.pipe)?
                         .clock
                         .failed(frame.value.sample, Instant::now());
-                    owner.frame_error(&mut env, wake, e);
+                    owner.frame_error(&mut env, e);
                     owner.return_draw_credit(frame.id)?;
                     continue;
                 }

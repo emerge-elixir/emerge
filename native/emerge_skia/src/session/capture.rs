@@ -59,6 +59,17 @@ pub(super) struct Snapshot {
     #[cfg(feature = "stage-probes")]
     stamp: (u64, u64),
 }
+#[cfg(all(
+    target_os = "linux",
+    feature = "drm",
+    any(feature = "opengl", feature = "vulkan")
+))]
+impl Snapshot {
+    pub fn with_pixels(mut self, pixels: Pixels) -> Self {
+        self.pixels = pixels;
+        self
+    }
+}
 impl From<&Installed> for Snapshot {
     fn from(i: &Installed) -> Self {
         Self {

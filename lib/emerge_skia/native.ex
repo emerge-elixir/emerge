@@ -375,21 +375,32 @@ defmodule EmergeSkia.Native do
     observer = self()
 
     with true <- bounded_start?(opts) || {:error, "invalid renderer startup fields"},
-         opts = Map.put_new(opts, :warn_and_skip, false),
+         opts =
+           opts
+           |> Map.put_new(:warn_and_skip, false)
+           |> Map.put(:drm_custom_cursor, Map.get(opts, :drm_cursor, []) != []),
          {:ok, renderer} <-
            await(6_000, "renderer startup timed out", &start_with_limit(opts, observer, &1)),
          do: renderer
   end
 
-  defp bounded_start?(%{
-         backend: backend,
-         title: title,
-         rendering_api: %{kind: api, raster_present: present},
-         headless: %{mode: mode, frame_message: msg, pixel_format: format}
-       }),
+  defp bounded_start?(
+         %{
+           backend: backend,
+           title: title,
+           rendering_api: %{kind: api, raster_present: present},
+           headless: %{mode: mode, frame_message: msg, pixel_format: format}
+         } = opts
+       ),
        do:
          bounded_binary?(title, 4096) and bounded_binary?(msg, 255) and
-           Enum.all?([backend, api, present, mode, format], &bounded_binary?(&1, 32))
+           Enum.all?([backend, api, present, mode, format], &bounded_binary?(&1, 32)) and
+           Enum.all?(
+             [:drm_card, :drm_output, :drm_mode, :vulkan_drm_node, :drm_backlight],
+             fn key ->
+               is_nil(opts[key]) or bounded_binary?(opts[key], 4096)
+             end
+           )
 
   defp bounded_start?(_), do: false
   defp bounded_binary?(b, n), do: is_binary(b) and byte_size(b) <= n

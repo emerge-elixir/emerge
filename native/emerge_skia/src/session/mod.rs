@@ -10,6 +10,8 @@ use tree_actor::{Bundle, Completed, Cpu, Pipeline, Signal, Target};
 mod capture;
 mod control;
 mod dispatch;
+#[cfg(all(target_os = "linux", feature = "drm"))]
+pub(crate) mod drm;
 mod frame;
 mod images;
 mod mailbox;
@@ -53,7 +55,27 @@ struct Api {
 }
 #[derive(rustler::NifMap)]
 struct Start {
+    #[cfg(all(target_os = "linux", feature = "drm"))]
+    input_log: bool,
+    #[cfg(all(target_os = "linux", feature = "drm"))]
+    drm_custom_cursor: bool,
+    #[cfg(all(target_os = "linux", feature = "drm"))]
+    drm_hotplug_interval_ms: Option<u32>,
+    #[cfg(all(target_os = "linux", feature = "drm", feature = "opengl"))]
+    drm_force_gpu_finish: bool,
     backend: String,
+    #[cfg(all(target_os = "linux", feature = "drm"))]
+    drm_card: Option<String>,
+    #[cfg(all(target_os = "linux", feature = "drm"))]
+    drm_output: Option<String>,
+    #[cfg(all(target_os = "linux", feature = "drm"))]
+    drm_mode: Option<String>,
+    #[cfg(all(target_os = "linux", feature = "drm", feature = "vulkan"))]
+    vulkan_drm_node: Option<String>,
+    #[cfg(all(target_os = "linux", feature = "drm"))]
+    drm_power: Option<DrmPower>,
+    #[cfg(all(target_os = "linux", feature = "drm"))]
+    drm_backlight: Option<String>,
     #[cfg(all(target_os = "linux", feature = "wayland"))]
     title: String,
     rendering_api: Api,
@@ -70,6 +92,12 @@ struct Start {
 }
 #[derive(Clone)]
 enum Pixels {
+    #[cfg(all(
+        target_os = "linux",
+        feature = "drm",
+        any(feature = "opengl", feature = "vulkan")
+    ))]
+    DrmTarget,
     Cpu(Arc<Vec<u8>>),
     #[cfg(all(
         target_os = "linux",
@@ -82,6 +110,12 @@ impl Pixels {
     fn cpu(&self) -> Option<&Arc<Vec<u8>>> {
         match self {
             Self::Cpu(p) => Some(p),
+            #[cfg(all(
+                target_os = "linux",
+                feature = "drm",
+                any(feature = "opengl", feature = "vulkan")
+            ))]
+            Self::DrmTarget => None,
             #[cfg(all(
                 target_os = "linux",
                 feature = "wayland",
@@ -100,6 +134,9 @@ struct Display {
     #[cfg(all(target_os = "linux", feature = "wayland"))]
     toplevel: Option<wayland::Toplevel>,
     installed: Option<Installed>,
+    // Preserve only the relay retirement obligation while KMS has no scanout.
+    #[cfg(all(target_os = "linux", feature = "drm"))]
+    detached_route: Option<Arc<admission::Route>>,
     input: Dispatcher,
     next_report: Option<Instant>,
     #[cfg(all(target_os = "linux", feature = "wayland"))]
@@ -147,10 +184,12 @@ impl Display {
             self.input
                 .after_draw(owner, e, new, previous.as_ref().map(|i| &i.bundle))
         });
-        new.route.installed_after(
-            previous.as_ref().map(|i| i.bundle.route.as_ref()),
-            owner.lifecycle.id,
-        );
+        let predecessor = previous.as_ref().map(|i| i.bundle.route.as_ref());
+        #[cfg(all(target_os = "linux", feature = "drm"))]
+        let detached = self.detached_route.take();
+        #[cfg(all(target_os = "linux", feature = "drm"))]
+        let predecessor = predecessor.or(detached.as_deref());
+        new.route.installed_after(predecessor, owner.lifecycle.id);
         env.clear();
         drop(previous);
         drop(old);
@@ -193,7 +232,7 @@ struct Owner {
     warnings: std::sync::atomic::AtomicU32,
     #[cfg(feature = "stage-probes")]
     probes: probes::Probes,
-    lifecycle: Lifecycle,
+    lifecycle: Arc<Lifecycle>,
     admission: admission::Admission,
     scroll: scroll::Inbox,
     styles: crate::tree::interaction::styles::Inbox,
@@ -238,14 +277,10 @@ impl Owner {
             open
         }
     }
-    fn frame_error(&self, env: &mut OwnedEnv, wake: &Wake, why: String) {
+    fn frame_error(&self, env: &mut OwnedEnv, why: String) {
         let log = self.log.lock().ok().and_then(|l| *l);
         if let Some(pid) = log {
-            let backend = match wake {
-                Wake::Binary(_) => "headless",
-                #[cfg(all(target_os = "linux", feature = "wayland"))]
-                Wake::Window(_) => "wayland",
-            };
+            let backend = self.backend;
             let _ = env.send_and_clear(&pid, |_| (emerge_skia_log(), error(), backend, why));
         }
     }
@@ -254,9 +289,17 @@ impl Owner {
 enum Selected {
     #[default]
     Raster,
-    #[cfg(all(target_os = "linux", feature = "wayland", feature = "opengl"))]
+    #[cfg(all(
+        target_os = "linux",
+        any(feature = "drm", feature = "wayland"),
+        feature = "opengl"
+    ))]
     Gl,
-    #[cfg(all(target_os = "linux", feature = "wayland", feature = "vulkan"))]
+    #[cfg(all(
+        target_os = "linux",
+        any(feature = "drm", feature = "wayland"),
+        feature = "vulkan"
+    ))]
     Vk(DeviceReport),
 }
 #[derive(Clone, rustler::NifMap)]
@@ -278,15 +321,27 @@ impl Selected {
     fn name(&self) -> &'static str {
         match self {
             Self::Raster => "raster",
-            #[cfg(all(target_os = "linux", feature = "wayland", feature = "opengl"))]
+            #[cfg(all(
+                target_os = "linux",
+                any(feature = "drm", feature = "wayland"),
+                feature = "opengl"
+            ))]
             Self::Gl => "opengl",
-            #[cfg(all(target_os = "linux", feature = "wayland", feature = "vulkan"))]
+            #[cfg(all(
+                target_os = "linux",
+                any(feature = "drm", feature = "wayland"),
+                feature = "vulkan"
+            ))]
             Self::Vk(_) => "vulkan",
         }
     }
     fn device(&self) -> Option<DeviceReport> {
         match self {
-            #[cfg(all(target_os = "linux", feature = "wayland", feature = "vulkan"))]
+            #[cfg(all(
+                target_os = "linux",
+                any(feature = "drm", feature = "wayland"),
+                feature = "vulkan"
+            ))]
             Self::Vk(d) => Some(d.clone()),
             _ => None,
         }
@@ -294,14 +349,14 @@ impl Selected {
 }
 #[derive(Clone)]
 enum Wake {
-    Binary(Sender<()>),
+    Channel(Sender<()>),
     #[cfg(all(target_os = "linux", feature = "wayland"))]
     Window(wayland::Ping),
 }
 impl Wake {
     fn notify(&self) {
         match self {
-            Self::Binary(tx) => {
+            Self::Channel(tx) => {
                 let _ = tx.try_send(());
             }
             #[cfg(all(target_os = "linux", feature = "wayland"))]
@@ -448,7 +503,7 @@ fn start(
     let admission = admission::Admission::new(
         opts.tree_headroom_percent,
         workspace_limit,
-        opts.backend == "wayland" && opts.rendering_api.kind != "raster",
+        matches!(opts.backend.as_str(), "wayland" | "drm") && opts.rendering_api.kind != "raster",
     )?;
     let driver = Driver::select(&opts)?;
     // Interrupt a compositor that accepts a connection but never answers the
@@ -465,7 +520,7 @@ fn start(
         warnings: Default::default(),
         #[cfg(feature = "stage-probes")]
         probes: Default::default(),
-        lifecycle: Lifecycle::default(),
+        lifecycle: Default::default(),
         admission,
         scroll: Default::default(),
         styles: Default::default(),
@@ -478,7 +533,11 @@ fn start(
         actor: Signal::default(),
         render: Signal::default(),
         revision: AtomicU64::new(0),
-        backend: if headless { "headless" } else { "wayland" },
+        backend: match opts.backend.as_str() {
+            "drm" => "drm",
+            "wayland" => "wayland",
+            _ => "headless",
+        },
         line_pixels: opts.scroll_line_pixels,
         api: opts.rendering_api.kind,
         stats: stats::Collector::new(
@@ -504,6 +563,8 @@ fn start(
         #[cfg(all(target_os = "linux", feature = "wayland"))]
         toplevel: None,
         installed: None,
+        #[cfg(all(target_os = "linux", feature = "drm"))]
+        detached_route: None,
         input: Default::default(),
         next_report: Display::next_report(opts.renderer_stats_log),
         #[cfg(all(target_os = "linux", feature = "wayland"))]
@@ -571,6 +632,8 @@ fn start(
 type Ready = Sender<Result<Wake, String>>;
 enum Driver {
     Binary(BinarySink),
+    #[cfg(all(target_os = "linux", feature = "drm"))]
+    Drm(drm::Config),
     #[cfg(all(target_os = "linux", feature = "wayland"))]
     Wayland {
         conn: wayland_client::Connection,
@@ -581,6 +644,17 @@ enum Driver {
 }
 impl Driver {
     fn select(s: &Start) -> Result<Self, String> {
+        if s.backend == "drm" {
+            #[cfg(all(target_os = "linux", feature = "drm"))]
+            {
+                return drm::Config::new(s).map(Self::Drm);
+            }
+            #[cfg(not(all(target_os = "linux", feature = "drm")))]
+            return Err(
+                "DRM backend is not compiled; add :drm to config :emerge, compiled_backends: [...]"
+                    .into(),
+            );
+        }
         if !matches!(s.rendering_api.raster_present.as_str(), "cpu" | "auto") {
             return Err("GPU presentation is not supported in this build".into());
         }
@@ -616,9 +690,11 @@ impl Driver {
     }
     fn run(self, owner: &Arc<Owner>, ready: &Ready, display: Display) -> Result<(), String> {
         match self {
+            #[cfg(all(target_os = "linux", feature = "drm"))]
+            Self::Drm(c) => drm::run(owner, ready, display, c),
             Self::Binary(sink) => {
                 let (tx, rx) = bounded(1);
-                let wake = Wake::Binary(tx);
+                let wake = Wake::Channel(tx);
                 tree_actor::run(owner, &wake, Some(Cpu::Binary(sink.channels)), || {
                     ready
                         .send(Ok(wake.clone()))
@@ -783,7 +859,31 @@ fn renderer_status(r: ResourceArc<Session>) -> Result<Status, String> {
     r.owner.lifecycle.status()
 }
 #[derive(rustler::NifMap)]
+#[cfg_attr(not(all(target_os = "linux", feature = "drm")), allow(dead_code))]
+struct DrmPower {
+    display_on: bool,
+    brightness: Option<f64>,
+    wake_on_touch: Atom,
+}
+#[cfg(all(target_os = "linux", feature = "drm"))]
+impl DrmPower {
+    pub fn check(&self) -> Result<(), String> {
+        if self.display_on
+            && self.brightness.is_none()
+            && self.wake_on_touch == rustler::types::atom::nil()
+        {
+            Ok(())
+        } else {
+            Err(
+                "DRM power, brightness and touch wake are not supported by the retained presenter"
+                    .into(),
+            )
+        }
+    }
+}
+#[derive(rustler::NifMap)]
 struct Control {
+    drm_power: Option<DrmPower>,
     title: Option<String>,
     input_mask: u32,
     target_fps: Option<u32>,
@@ -836,12 +936,7 @@ fn renderer_info(r: ResourceArc<Session>) -> Result<RendererInfo, String> {
     let selected = r.owner.selected.get().unwrap_or(&Selected::Raster);
     let gpu = !matches!(selected, Selected::Raster);
     Ok(RendererInfo {
-        backend: match r.wake {
-            Wake::Binary(_) => "headless",
-            #[cfg(all(target_os = "linux", feature = "wayland"))]
-            Wake::Window(_) => "wayland",
-        }
-        .into(),
+        backend: r.owner.backend.into(),
         rendering_api: RenderingApi {
             requested: r.owner.api.clone(),
             selected: selected.name().into(),
@@ -851,7 +946,17 @@ fn renderer_info(r: ResourceArc<Session>) -> Result<RendererInfo, String> {
             gpu,
             renderer_cache: false,
             screenshot: true,
-            raster_present: if gpu { vec![] } else { vec!["cpu".into()] },
+            raster_present: if r.owner.backend == "drm" {
+                if cfg!(feature = "opengl") {
+                    vec!["gpu_upload".into(), "cpu".into()]
+                } else {
+                    vec!["cpu".into()]
+                }
+            } else if gpu {
+                vec![]
+            } else {
+                vec!["cpu".into()]
+            },
             prime_video: false,
             prime_video_formats: vec![],
         },

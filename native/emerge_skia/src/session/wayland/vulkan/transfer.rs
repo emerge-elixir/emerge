@@ -50,7 +50,10 @@ impl Buffer {
             rgba.copy_from_slice(std::slice::from_raw_parts(p.cast(), self.len));
             self.device.raw().unmap_memory(self.allocation);
         }
-        rgba.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
+        rgba.as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .for_each(|p| p.swap(0, 2));
         Ok(rgba)
     }
 }

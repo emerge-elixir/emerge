@@ -632,3 +632,24 @@ fn soft_text(text: &str) -> Bytes {
         .chain(payload)
         .collect()
 }
+
+#[cfg(all(
+    target_os = "linux",
+    feature = "drm",
+    any(feature = "opengl", feature = "vulkan")
+))]
+pub(crate) fn drm_scene(rgb: [u8; 3]) -> Scene {
+    let mut t = Tree::default();
+    t.upload(&upload(&[
+        node(1, 4, block(&[px(1, 64.), px(2, 32.), color(rgb)]), &[2]),
+        node(
+            2,
+            4,
+            block(&[px(1, 16.), px(2, 12.), color([19, 37, 83])]),
+            &[],
+        ),
+    ]))
+    .unwrap();
+    t.refresh(64., 32., 1.).unwrap();
+    t.seal().unwrap()
+}

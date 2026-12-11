@@ -38,7 +38,7 @@ defmodule EmergeSkia.DrmHardwareTest do
 
       config = %Emerge.Config{
         output: %Emerge.Config.DRM{card: card, connector: output.name, mode: mode},
-        renderer: [api: api, device: card],
+        renderer: [api: api, device: System.get_env("EMERGE_DRM_TEST_RENDER_NODE", card)],
         assets: [otp_app: :emerge],
         diagnostics: [stats: true],
         runtime: [startup_retries: 0, health_check_interval_ms: 50]
@@ -111,7 +111,7 @@ defmodule EmergeSkia.DrmHardwareTest do
     renderer_config =
       case System.get_env("EMERGE_DRM_TEST_API", "opengl") do
         "opengl" -> [api: :opengl]
-        "vulkan" -> [api: :vulkan, device: card]
+        "vulkan" -> [api: :vulkan, device: System.get_env("EMERGE_DRM_TEST_RENDER_NODE", card)]
         "raster" -> [api: :raster]
       end
 
@@ -132,8 +132,20 @@ defmodule EmergeSkia.DrmHardwareTest do
         assert frames(renderer) == 0
 
         if upload? do
-          EmergeSkia.upload_tree(renderer, Emerge.UI.text("first application frame"))
+          selected = Keyword.fetch!(renderer_config, :api)
+
+          assert {:ok, %{backend: :drm, rendering_api: %{selected: ^selected}}} =
+                   EmergeSkia.renderer_info(renderer)
+
+          {state, _} = EmergeSkia.upload_tree(renderer, Emerge.UI.text("first application frame"))
           assert eventually(fn -> frames(renderer) > 0 end)
+          {:ok, first} = EmergeSkia.render_to_pixels(renderer)
+          assert byte_size(first) == mode.width * mode.height * 4
+          EmergeSkia.patch_tree(renderer, state, Emerge.UI.text("second application frame"))
+
+          assert eventually(fn ->
+                   match?({:ok, next} when next != first, EmergeSkia.render_to_pixels(renderer))
+                 end)
         end
       after
         assert :ok = EmergeSkia.stop(renderer, timeout: 5_000)

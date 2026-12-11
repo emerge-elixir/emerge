@@ -3016,13 +3016,13 @@ fn replay_inner(
 }
 #[cfg(all(
     target_os = "linux",
-    feature = "wayland",
+    any(feature = "drm", feature = "wayland"),
     any(feature = "opengl", feature = "vulkan")
 ))]
 mod gpu;
 #[cfg(all(
     target_os = "linux",
-    feature = "wayland",
+    any(feature = "drm", feature = "wayland"),
     any(feature = "opengl", feature = "vulkan")
 ))]
 pub(crate) use gpu::GeometryPainter;

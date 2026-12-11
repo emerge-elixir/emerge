@@ -32,6 +32,7 @@ vulkan-probe = []
 # Shared Linux OpenGL dependency bundle. Vulkan-only presenter features do not
 # enable this bundle.
 opengl = [
+    "dep:raw-window-handle",
     "dep:lyon_tessellation",
     "video-interop-support",
     "dep:gbm",

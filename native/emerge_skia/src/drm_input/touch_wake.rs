@@ -1,5 +1,5 @@
 //! Touch wake recognition and contact-lifetime swallowing, independent of UI input.
-use crate::runtime::touch_wake::{Armed, WakeGesture};
+use crate::touch_control::{Armed, WakeGesture};
 use emerge_input::Event;
 use std::collections::HashMap;
 

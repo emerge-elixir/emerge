@@ -267,3 +267,39 @@ mod power_admission_tests {
         }
     }
 }
+
+impl handoff::Handoff {
+    /// Call only with an Emerge-owned, rendered application frame. The initial
+    /// real commit is blocking; event-driven presenters still wait for their flip.
+    /// `Ok(false)` means cancellation before the real ioctl, not uncertain failure.
+    fn commit(
+        &self,
+        card: &core::Card,
+        request: drm::control::atomic::AtomicModeReq,
+        completion: drm::control::AtomicCommitFlags,
+        stop: &AtomicBool,
+        native_log: &NativeLogRelay,
+        presenter: Option<&power::PresenterControl>,
+    ) -> std::io::Result<bool> {
+        use drm::control::Device as _;
+        self.commit_with(request, completion, |flags, req| card.atomic_commit(flags, req), || {
+            if stop.load(Ordering::Acquire) {
+                return Ok(false);
+            }
+            if self.modeset() {
+                native_log.info("drm_handoff", "replacement application frame ready; modeset required (not a seamless handoff)");
+                if let Some(presenter) = presenter
+                    && presenter.before_modeset(stop).is_err()
+                {
+                    return Ok(false);
+                }
+            } else {
+                native_log.info("drm_handoff", "replacing inherited scanout without modeset");
+            }
+            Ok(!stop.load(Ordering::Acquire))
+        })
+    }
+}
+
+#[cfg(feature = "vulkan")]
+mod modifiers;

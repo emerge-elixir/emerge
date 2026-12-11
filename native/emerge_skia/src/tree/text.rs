@@ -83,7 +83,7 @@ pub(super) struct Strike {
     #[cfg_attr(
         not(all(
             target_os = "linux",
-            feature = "wayland",
+            any(feature = "wayland", feature = "drm"),
             any(feature = "opengl", feature = "vulkan")
         )),
         allow(dead_code)
@@ -285,7 +285,7 @@ impl Strike {
     #[cfg(all(
         target_os = "linux",
         any(feature = "opengl", feature = "vulkan"),
-        feature = "wayland"
+        any(feature = "wayland", feature = "drm")
     ))]
     pub(super) fn outlines(
         &self,
@@ -298,7 +298,7 @@ impl Strike {
     #[cfg(all(
         target_os = "linux",
         any(feature = "opengl", feature = "vulkan"),
-        feature = "wayland"
+        any(feature = "wayland", feature = "drm")
     ))]
     pub(super) fn sampled_custom_font(&self) -> Option<skia_safe::Font> {
         (self._workspace.is_some() && self.source.custom()).then(|| self.font())

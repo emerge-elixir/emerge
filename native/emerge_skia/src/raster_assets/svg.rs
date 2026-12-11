@@ -295,6 +295,15 @@ fn options() -> usvg::Options<'static> {
         ..Default::default()
     }
 }
+#[cfg(all(feature = "drm", target_os = "linux"))]
+pub(crate) fn default_cursor() -> Option<Picture> {
+    let tree = usvg::Tree::from_data(
+        include_bytes!("../backend/drm/cursors/mocu_black_right/default.svg"),
+        &options(),
+    )
+    .ok()?;
+    record(&tree)
+}
 fn record(tree: &usvg::Tree) -> Option<Picture> {
     // Live and one-shot workers each own one lazy painter cache. In particular
     // a CoreText cache never has to be Send. Only the finished picture travels.

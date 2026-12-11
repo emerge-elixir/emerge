@@ -1,5 +1,4 @@
 //! Presenter-neutral DRM/KMS discovery and atomic error classification.
-#![cfg_attr(not(all(feature = "drm", feature = "opengl")), allow(dead_code))]
 //!
 //! This module contains no EGL, OpenGL, Vulkan, or Wayland objects. Concrete render owners use
 //! the selected connector/mode/plane handles while KMS page-flip events remain presentation
@@ -24,7 +23,7 @@ use drm::{
 };
 
 #[cfg(all(feature = "drm", feature = "vulkan"))]
-use crate::backend::vulkan::capabilities::{DrmMatchField, DrmNodeId, SelectionNode};
+use crate::vk_window::capabilities::{DrmMatchField, DrmNodeId, SelectionNode};
 #[cfg(all(feature = "drm", feature = "vulkan"))]
 use drm::node::NodeType;
 #[cfg(all(feature = "drm", feature = "vulkan"))]

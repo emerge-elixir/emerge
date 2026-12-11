@@ -27,6 +27,8 @@ use input::AssetKey;
 pub(crate) use input::{Digest, Input, InputBudget, Media, digest};
 pub(crate) use sized::{Record, covers};
 pub(crate) use svg::Pictures;
+#[cfg(all(feature = "drm", target_os = "linux"))]
+pub(crate) use svg::default_cursor;
 pub(crate) use usage::Usage;
 #[cfg(test)]
 mod tests;
