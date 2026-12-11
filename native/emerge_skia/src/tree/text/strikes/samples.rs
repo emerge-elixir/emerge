@@ -18,6 +18,9 @@ impl ReaderDemand {
         self.reader = reader;
         self.scales = scales;
     }
+    pub(in crate::tree) fn any(self) -> bool {
+        self.reader || self.children != 0
+    }
     fn total(self) -> u32 {
         self.children + u32::from(self.reader)
     }

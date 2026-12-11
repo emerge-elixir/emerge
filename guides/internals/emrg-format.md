@@ -317,6 +317,8 @@ Family bit 23 admits one looping pixel-to-fill width beside finite pixel-to-fill
 
 Family bit 24 extends tag 66 paint entrances to layout containers, and bounded literal dimension exits (tag 67) to non-root layout containers. Installation still controls clock origins and terminal retirement. This does not grant arbitrary symbolic size exits or cross-field handoffs.
 
+Family bit 25 admits a live regular table of font size and/or letter and word spacing (tags 16, 49, 50) on eligible text, editor and layout container owners. Sampled strike demand is priced for affected readers before publication; key zero remains the detached regular output.
+
 Extension bits 50–51 keep their opacity-only meanings. A missing field or unknown family version
 grants nothing beyond the historical extension mask. EMRG v10/v11 are unchanged.
 

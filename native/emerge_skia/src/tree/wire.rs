@@ -567,7 +567,7 @@ fn decode_funded(
             65 if !a.animation.sampled() => {
                 a.animation.set_offset(raw.len() - r.0.len());
                 let data = r.block()?;
-                match regular::Spec::decode(raw, data, !live) {
+                match regular::Spec::decode(raw, data) {
                     Ok(s) => regular = Some(s),
                     Err(e) if live && matches!(shape, Shape::El | Shape::Row | Shape::Column) => {
                         let (effect, mask, joint) =
@@ -590,7 +590,7 @@ fn decode_funded(
             {
                 let offset = raw.len() - r.0.len();
                 let data = r.block()?;
-                let (spec, reach) = match regular::Spec::decode(raw, data, !live) {
+                let (spec, reach) = match regular::Spec::decode(raw, data) {
                     Ok(s) => s,
                     Err(_)
                         if live
@@ -1033,6 +1033,12 @@ fn decode_funded(
     }
     let sampled_padding = regular.as_ref().is_some_and(|(_, r)| r.has(3) || r.has(14));
     if let Some((spec, reach)) = regular {
+        if live && reach.has(16) {
+            if !reach.only(&[16, 49, 50]) {
+                return Err("a live font size table requires compatible typography fields".into());
+            }
+            a.motion_effect = MotionEffect::FontMetrics;
+        }
         let main_pixels = match shape {
             Shape::Row => reach.only(&[1]),
             Shape::Column => reach.only(&[2]),
@@ -1077,6 +1083,8 @@ fn decode_funded(
                 Shape::Text
                     | Shape::Paragraph
                     | Shape::TextColumn
+                    | Shape::TextInput
+                    | Shape::Multiline
                     | Shape::El
                     | Shape::Row
                     | Shape::Column
@@ -1178,7 +1186,7 @@ fn decode_funded(
                 if f64::from(h) < hi { h.next_up() } else { h },
             ];
         }
-        if reach.wide_gap {
+        if reach.wide_gap || reach.max_font > scale::LABEL_METRIC_LIMIT {
             a.animation.0 |= AnimationDecl::WIDE_GAP;
         }
         largest_px[0] = largest_px[0]

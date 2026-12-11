@@ -416,11 +416,10 @@ impl Layers {
             if moved || change.reattached {
                 self.outer_window_changed(e, k);
             }
-            if change
-                .before
-                .as_ref()
-                .is_some_and(|old| old.inputs.upper_scale != e.slots[k].admitted.upper_scale)
-            {
+            if change.before.as_ref().is_some_and(|old| {
+                old.inputs.upper_scale != e.slots[k].admitted.upper_scale
+                    || (!old.stats.text_readers.any() && e.slots[k].stats.text_readers.any())
+            }) {
                 // Adding or withdrawing a scale clock at its current value can
                 // change metric readership even though geometry is unchanged.
                 self.enqueue(Pass::Context, k, e);

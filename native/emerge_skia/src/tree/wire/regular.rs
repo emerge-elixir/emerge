@@ -128,7 +128,7 @@ enum Mode {
     Exit,
     StillLengths,
 }
-fn rows(r: &mut Reader, mode: Mode, raw: &[u8], still: bool) -> Result<Reach> {
+fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
     let exit = mode == Mode::Exit;
     let mut reach = Reach::default();
     let mut schema = None;
@@ -248,11 +248,10 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8], still: bool) -> Result<Reach> {
                     k.color()?;
                     continue;
                 }
-                16 if still => {
+                16 => {
                     reach.max_font = reach.max_font.max(k.number()?);
                     continue;
                 }
-                16 => return Err("font size keyframes require detached output".into()),
                 13 | 14 => {
                     format[2 + usize::from(tag - 13)] = k.0.first().copied();
                     let max = if tag == 13 {
@@ -348,7 +347,7 @@ fn check_duration(ms: f64, cycles: Option<u32>) -> Result<()> {
 }
 pub(super) fn validate_exit(data: &[u8]) -> Result<Option<u8>> {
     let mut r = Reader(data);
-    let reach = rows(&mut r, Mode::Exit, data, false)?;
+    let reach = rows(&mut r, Mode::Exit, data)?;
     let (ms, _, cycles) = timing(&mut r, true)?;
     check_duration(ms, cycles)?;
     let axes = u8::from(reach.has(1)) | (u8::from(reach.has(2)) << 1);
@@ -366,7 +365,7 @@ pub(super) struct StillLengths {
 impl StillLengths {
     pub fn read(data: &[u8], owner: Shape) -> Result<Self> {
         let mut r = Reader(data);
-        let reach = rows(&mut r, Mode::StillLengths, data, false)?;
+        let reach = rows(&mut r, Mode::StillLengths, data)?;
         let (ms, _, cycles) = timing(&mut r, false)?;
         check_duration(ms, cycles)?;
         let mut r = Reader(data);
@@ -514,11 +513,11 @@ impl Spec {
         ))
     }
 
-    pub(super) fn decode(raw: &[u8], data: &[u8], still: bool) -> Result<(Self, Reach)> {
+    pub(super) fn decode(raw: &[u8], data: &[u8]) -> Result<(Self, Reach)> {
         let mut r = Reader(data);
-        let reach = rows(&mut r, Mode::Run, raw, still)?;
+        let reach = rows(&mut r, Mode::Run, raw)?;
         if reach.has(16) && !reach.only(&[16, 49, 50]) {
-            return Err("unsupported one-shot font-size composition".into());
+            return Err("font size keyframes require a metric table".into());
         }
         let spec = Self::read(raw, data)?;
         check_duration(spec.ms, spec.cycles)?;

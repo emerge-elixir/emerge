@@ -25,7 +25,7 @@ enum HeightSite {
 pub(super) struct Inputs {
     pub face: Face,
     pub scale: f32,
-    // Nonzero only beneath a sampled layout scale. Propagated by admission,
+    // Nonzero beneath a sampled scale or font size. Propagated by admission,
     // including across sparse edits and display rebases, never used for layout.
     pub upper_scale: f32,
     // Descendants inherit a declaration's device size, not a resolved fallback.
@@ -96,6 +96,13 @@ impl Inputs {
             offers: 3,
             ..Self::default()
         }
+    }
+    pub(super) fn same_layout_inputs(self, other: Self) -> bool {
+        Self {
+            declared_size: other.declared_size,
+            face: other.face,
+            ..self
+        } == other
     }
     pub fn font_size(self) -> f32 {
         self.declared_size
@@ -258,7 +265,7 @@ impl Inputs {
             }
             next.upper_scale = hi.max(scale);
             next.upper_scale
-        } else if self.upper_scale > 0. {
+        } else if self.upper_scale > 0. || a.motion_effect == MotionEffect::FontMetrics {
             next.upper_scale = factor(parent_max, local, nested);
             next.upper_scale
         } else {

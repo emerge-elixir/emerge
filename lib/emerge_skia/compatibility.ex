@@ -48,6 +48,7 @@ defmodule EmergeSkia.Compatibility do
   @intrinsic_tree_family 1_048_576
   @measured_pool_family 2_097_152
   @lifecycle_family 16_777_216
+  @typography_family 33_554_432
   @containers [:el, :row, :column, :wrapped_row, :wrapped_column, :paragraph, :text_column]
   @mixed_wrap_family 8_388_608
   @paint_handoff_family 4_194_304
@@ -2013,6 +2014,10 @@ defmodule EmergeSkia.Compatibility do
               is_nil(attrs[:animate_exit]) and :border_color not in fields
           ) ->
         false
+
+      (families &&& @typography_family) != 0 and fields -- [:font_size | gaps] == [] and
+          kind in (@containers ++ [:text, :text_input, :multiline]) ->
+        true
 
       (extensions &&& 1 <<< 42) != 0 and kind == :el and
         match?({:image, _, _}, first[:background]) and

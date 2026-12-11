@@ -360,6 +360,7 @@ enum MotionEffect {
     PaintOnly(bool), // scalar paint transforms; bool prices the opacity group
     Material,
     FontMaterial,
+    FontMetrics, // sampled strike demand, not a local layout scale
     Enter,
     FillEnter,
     ChangeWidth,

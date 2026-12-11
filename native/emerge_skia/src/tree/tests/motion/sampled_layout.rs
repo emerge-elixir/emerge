@@ -130,76 +130,82 @@ fn a_scaled_paragraph_rewraps_and_editor_picks_follow_the_selected_run() {
 
 #[test]
 fn fractional_samples_bound_custom_metrics_while_earlier_scenes_are_pinned() {
-    let at = Instant::now();
-    let storage = storage::Storage::default();
-    let mut p = Publisher::with_storage(0, storage.clone());
-    let mut t = Tree::for_session(0);
-    let wire = upload(&[
-        node(
-            1,
-            3,
-            block(&[
-                scalar_spec(78, &[0.8, 1.8, 0.8], 991., "linear", &[1]),
-                b"\x12\x01\x00\x05local".to_vec(),
-            ]),
-            &[2],
-        ),
-        node(
-            2,
-            10,
-            block(&[
-                px(1, 96.),
-                px(2, 20.),
-                number(16, 14.),
-                text("Quarter turns")[2..].to_vec(),
-            ]),
-            &[],
-        ),
-    ]);
-    p.apply(&wire, 1.).unwrap().install_at(&mut t, at);
-    let mut catalog = p.fonts().clone();
-    catalog
-        .register(
-            "local",
-            400,
-            false,
-            include_bytes!("../../../../../../priv/test_assets/Lobster-Regular.ttf"),
-            &storage.media,
-        )
-        .unwrap();
-    let mut draft = p.prepare_fonts(catalog, 1., Some(60.)).unwrap();
-    while !draft.apply_slice() {}
-    draft.check_extent().unwrap();
-    let publication = draft.publish();
-    p.release(draft, true);
-    publication.install_at(&mut t, at);
-    present_initial(&mut t, at, 200., 60., 1.);
-    let key = Attachment(
-        t.elements.ids[&2],
-        t.elements.slots[t.elements.ids[&2]].attachment,
-    );
-    let frame = |t: &mut Tree, ms| {
-        t.sample_motion(at + Duration::from_millis(ms));
-        t.refresh(200., 60., 1.).unwrap();
-        t.seal().unwrap()
-    };
-    let pins = [7, 13, 31, 43].map(|ms| {
-        let s = frame(&mut t, ms);
-        let ink = s.rasterize().unwrap();
-        let stops = carets(&s, key);
-        (s, ink, stops)
-    });
-    let grants = (storage.workspace.bytes(), storage.media.bytes());
-    let base = t.layers.text.strikes.resident();
-    for i in 0..192 {
-        drop(frame(&mut t, 100 + i * 37));
-        assert!(t.layers.text.samples.resident() <= 1);
-        assert_eq!(t.layers.text.strikes.resident(), base);
-    }
-    assert_eq!((storage.workspace.bytes(), storage.media.bytes()), grants);
-    for (s, ink, stops) in pins {
-        assert!(s.rasterize().unwrap() == ink);
-        assert_eq!(carets(&s, key), stops);
+    for (tag, values) in [(78, [0.8, 1.8, 0.8]), (16, [11.2, 25.2, 11.2])] {
+        let at = Instant::now();
+        let storage = storage::Storage::default();
+        let mut p = Publisher::with_storage(0, storage.clone());
+        let mut t = Tree::for_session(0);
+        let wire = upload(&[
+            node(
+                1,
+                3,
+                block(&[
+                    scalar_spec(tag, &values, 991., "linear", &[1]),
+                    b"\x12\x01\x00\x05local".to_vec(),
+                ]),
+                &[2],
+            ),
+            node(
+                2,
+                10,
+                block(&[
+                    px(1, 96.),
+                    px(2, 20.),
+                    if tag == 78 {
+                        number(16, 14.)
+                    } else {
+                        number(49, -0.5)
+                    },
+                    text("Quarter turns")[2..].to_vec(),
+                ]),
+                &[],
+            ),
+        ]);
+        p.apply(&wire, 1.).unwrap().install_at(&mut t, at);
+        let mut catalog = p.fonts().clone();
+        catalog
+            .register(
+                "local",
+                400,
+                false,
+                include_bytes!("../../../../../../priv/test_assets/Lobster-Regular.ttf"),
+                &storage.media,
+            )
+            .unwrap();
+        let mut draft = p.prepare_fonts(catalog, 1., Some(60.)).unwrap();
+        while !draft.apply_slice() {}
+        draft.check_extent().unwrap();
+        let publication = draft.publish();
+        p.release(draft, true);
+        publication.install_at(&mut t, at);
+        present_initial(&mut t, at, 200., 60., 1.);
+        let key = Attachment(
+            t.elements.ids[&2],
+            t.elements.slots[t.elements.ids[&2]].attachment,
+        );
+        let frame = |t: &mut Tree, ms| {
+            t.sample_motion(at + Duration::from_millis(ms));
+            t.refresh(200., 60., 1.).unwrap();
+            t.seal().unwrap()
+        };
+        let pins = [7, 13, 31, 43].map(|ms| {
+            let s = frame(&mut t, ms);
+            let ink = s.rasterize().unwrap();
+            let stops = carets(&s, key);
+            (s, ink, stops)
+        });
+        let grants = (storage.workspace.bytes(), storage.media.bytes());
+        let base = t.layers.text.strikes.resident();
+        for i in 0..192 {
+            drop(frame(&mut t, 100 + i * 37));
+            assert!(t.layers.text.samples.resident() <= 1);
+            assert_eq!(t.layers.text.strikes.resident(), base);
+        }
+        assert_eq!((storage.workspace.bytes(), storage.media.bytes()), grants);
+        for (s, ink, stops) in pins {
+            assert!(s.rasterize().unwrap() == ink);
+            assert_eq!(carets(&s, key), stops);
+        }
     }
 }
 
@@ -750,4 +756,119 @@ fn exact_device_metrics_cross_the_path_boundary_without_rounding_or_querying_his
             t.seal().unwrap().rasterize().unwrap() == plain.seal().unwrap().rasterize().unwrap()
         );
     }
+}
+
+#[test]
+fn inherited_type_curves_rewrap_and_move_installed_carets() {
+    let at = Instant::now();
+    let scale = 1.25;
+    let metric = |size, gap| [number(16, size), number(49, gap), number(50, 2. * gap)];
+    let doc = |fields: &[Bytes]| {
+        upload(&[
+            node(
+                1,
+                3,
+                block(&[vec![px(1, 78.)], fields.to_vec()].concat()),
+                &[3, 6, 7],
+            ),
+            node(3, 7, block(&[vec![1, 0]]), &[4]),
+            node(4, 5, text("Alpha bravo"), &[]),
+            node(
+                6,
+                10,
+                block(&[px(1, 76.), px(2, 26.), text("Measure me")[2..].to_vec()]),
+                &[],
+            ),
+            node(
+                7,
+                4,
+                block(&[px(1, 12.), px(2, 5.), color([0, 0, 255]), vec![40, 1]]),
+                &[],
+            ),
+        ])
+    };
+    let mut t = Tree::for_session(0);
+    let run = keyframes(
+        &[block(&metric(10., -0.5)), block(&metric(22., 1.5))],
+        800.,
+        "linear",
+        &[1],
+    );
+    Publisher::new(0)
+        .apply(&doc(&[run]), scale)
+        .unwrap()
+        .install_at(&mut t, at);
+    let key = select(&mut t);
+    present_initial(&mut t, at, 160., 160., scale);
+    let pin = t.seal().unwrap();
+    let ink = pin.rasterize().unwrap();
+    let start = carets(&pin, key);
+    let y = t.layers.frames[t.elements.ids[&7]].y;
+    for (ms, size, gap) in [(200, 13., 0.), (600, 19., 1.), (800, 10., -0.5)] {
+        let mut d = Tree::for_session(0);
+        Publisher::new(0)
+            .apply(&doc(&metric(size, gap)), scale)
+            .unwrap()
+            .install(&mut d);
+        let other = select(&mut d);
+        t.sample_motion(at + Duration::from_millis(ms));
+        for tr in [&mut t, &mut d] {
+            tr.refresh(160., 160., scale).unwrap();
+        }
+        let (s, r) = (t.seal().unwrap(), d.seal().unwrap());
+        assert!(s.rasterize().unwrap() == r.rasterize().unwrap());
+        assert_eq!(carets(&s, key), carets(&r, other));
+        if ms == 600 {
+            assert!(t.layers.frames[t.elements.ids[&7]].y > y);
+            assert_ne!(carets(&s, key), start);
+        }
+    }
+    assert!(pin.rasterize().unwrap() == ink);
+    assert_eq!(carets(&pin, key), start);
+}
+
+#[test]
+fn a_sparse_first_reader_inherits_the_current_sample_without_ticking_an_empty_branch() {
+    let at = Instant::now();
+    let mid = at + Duration::from_millis(500);
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    let docs = |font: Bytes, added: bool| {
+        let mut nodes = vec![
+            node(1, 3, block(&[font]), &[2, 3]),
+            node(2, 5, text("visible"), &[]),
+            node(3, 3, block(&[]), &[4]),
+            node(4, 4, block(&[]), if added { &[5] } else { &[] }),
+        ];
+        if added {
+            nodes.push(node(5, 5, text("new"), &[]))
+        }
+        upload(&nodes)
+    };
+    p.apply(
+        &docs(scalar_spec(16, &[10., 26.], 1000., "linear", &[0]), false),
+        1.,
+    )
+    .unwrap()
+    .install_at(&mut t, at);
+    present_initial(&mut t, at, 150., 80., 1.);
+    t.sample_motion(mid);
+    t.refresh(150., 80., 1.).unwrap();
+    assert!(
+        !t.layers
+            .trace
+            .iter()
+            .any(|&(p, id, _)| p == Pass::Context && matches!(id, 3 | 4))
+    );
+    p.apply(
+        &patch(4, 4, &[edges(4, 4, &[5]), node(5, 5, text("new"), &[])]),
+        1.,
+    )
+    .unwrap()
+    .install_at(&mut t, mid);
+    t.refresh(150., 80., 1.).unwrap();
+    let mut d = Tree::default();
+    d.upload(&docs(number(16, 18.), true)).unwrap();
+    d.refresh(150., 80., 1.).unwrap();
+    assert!(t.seal().unwrap().rasterize().unwrap() == d.seal().unwrap().rasterize().unwrap());
 }

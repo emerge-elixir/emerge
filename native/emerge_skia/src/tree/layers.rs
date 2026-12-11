@@ -1252,6 +1252,8 @@ impl Layers {
             ctx.scale,
         );
         let inputs_changed = old.is_none_or(|c| c.inputs != ctx || c.spacing != spacing);
+        let metrics_only =
+            e.attrs.version.is_some() && old.is_some_and(|c| c.inputs.same_layout_inputs(ctx));
         let height_changed = old.and_then(|c| c.inner_offer) != inner;
         let site_changed = old.is_some_and(|c| c.inline_host != inline_host);
         let next = LayoutContext {
@@ -1354,7 +1356,7 @@ impl Layers {
                 }
             }
             for &c in e.owned(k) {
-                if inputs_changed
+                if inputs_changed && (!metrics_only || e.slots[c].stats.text_readers.any())
                     || (site_changed && shape == Shape::El && e.slots[c].shape == Shape::Text)
                     || (old.is_none_or(|p| p.text_align != text_align)
                         && e.attrs[c].text_align.is_none())

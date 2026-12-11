@@ -1038,7 +1038,7 @@ fn a_constant_file_backdrop_uses_ordinary_artwork_while_alpha_changes() {
 }
 
 #[test]
-fn one_shot_type_sizes_validate_unseen_rows_without_admitting_live_strikes() {
+fn detached_type_sizes_validate_unseen_rows_and_only_regular_tables_admit_a_live_clock() {
     use super::super::attribute_table::{record, table};
     let seal = |t: &mut Tree| {
         t.refresh(160., 64., 2.).unwrap();
@@ -1075,7 +1075,10 @@ fn one_shot_type_sizes_validate_unseen_rows_without_admitting_live_strikes() {
             )
             .unwrap();
         assert!(seal(&mut plain).rasterize().unwrap() == want);
-        assert!(Publisher::new(0).apply(&doc(fields(36.)), 2.).is_err());
+        assert_eq!(
+            Publisher::new(0).apply(&doc(fields(36.)), 2.).is_ok(),
+            tag == 65
+        );
         let saved = t.encode();
         for bad in [-1., f64::NAN, f64::MAX] {
             assert!(t.patch(&set(1, 4, fields(bad))).is_err());

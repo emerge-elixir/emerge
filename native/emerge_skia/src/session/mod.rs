@@ -847,7 +847,7 @@ fn renderer_info(r: ResourceArc<Session>) -> Result<RendererInfo, String> {
             selected: selected.name().into(),
         },
         capabilities: Capabilities {
-            animation_families: (1, 33554431), // captured transforms and container lifecycle
+            animation_families: (1, 67108863), // live typography
             gpu,
             renderer_cache: false,
             screenshot: true,
