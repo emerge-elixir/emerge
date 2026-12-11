@@ -229,6 +229,10 @@ impl Output<'_> {
 }
 impl Drop for Output<'_> {
     fn drop(&mut self) {
+        #[cfg(feature = "opengl")]
+        if let Some(Device::Gl(g)) = &mut self.device {
+            g.stop_video(self.owner);
+        }
         let detached = self.kms.detach();
         #[cfg(feature = "vulkan")]
         if let Some(Device::Vk(v)) = &self.device
@@ -272,11 +276,11 @@ pub(super) fn run(
     };
     // Independent of scanout ownership. Join before even a quarantined
     // display can be detached or retired.
-    #[cfg(any(feature = "opengl", feature = "vulkan"))]
+    #[cfg(feature = "vulkan")]
     let _reader = {
         let reader = match output.device.as_mut().unwrap() {
             #[cfg(feature = "opengl")]
-            Device::Gl(g) => g.video.take(),
+            Device::Gl(_) => None,
             #[cfg(feature = "vulkan")]
             Device::Vk(v) => v.video.take(),
             Device::Raster(_) => None,
@@ -298,6 +302,10 @@ pub(super) fn run(
     };
     let mut pointer = Pointer::new(hidden)?;
     let wake = Wake::Channel(tx.clone());
+    #[cfg(feature = "opengl")]
+    if let Some(Device::Gl(g)) = &mut output.device {
+        g.start_video(owner, wake.clone())?;
+    }
     let mut env = OwnedEnv::new();
     let mut monitor = hotplug::Monitor::new(c.monitor, Instant::now());
     tree_actor::run(owner, &wake, None, || {
@@ -319,10 +327,18 @@ pub(super) fn run(
                 None => {}
             }
             display.controls_with(owner, &mut env, |i| output.pin(i));
+            #[cfg(feature = "opengl")]
+            let media = match &mut output.device {
+                Some(Device::Gl(g)) => g.service_video(owner)?,
+                _ => None,
+            };
+            #[cfg(not(feature = "opengl"))]
+            let media = None;
             let control_deadline = display
                 .report_due(owner)
                 .into_iter()
                 .chain(display.input_deadline(owner, &mut env))
+                .chain(media)
                 .min();
             if monitor.suspended() {
                 // Stop and control requests still wake the worker during an indefinite absence.

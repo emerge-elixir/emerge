@@ -45,7 +45,7 @@ impl Drop for Current {
     }
 }
 pub(super) struct Gl {
-    pub video: Option<crate::session::video::prime::Worker>,
+    video: Option<crate::session::video::prime::direct::Reader>,
     surface: Surface,
     finish: bool,
     canvas: Option<CanvasTarget>,
@@ -63,6 +63,31 @@ fn err(e: impl std::fmt::Display) -> String {
     format!("DRM EGL/GBM: {e}")
 }
 impl Gl {
+    pub fn start_video(&mut self, owner: &super::Owner, wake: super::Wake) -> Result<(), String> {
+        if self.canvas.is_some() {
+            self.video = crate::session::video::prime::direct::Reader::gl(
+                &self._display.0,
+                &mut self.ctx,
+                owner,
+                Some(wake),
+            )?;
+        }
+        Ok(())
+    }
+    pub fn service_video(
+        &mut self,
+        owner: &super::Owner,
+    ) -> Result<Option<std::time::Instant>, String> {
+        match &mut self.video {
+            Some(r) => r.service(&mut self.ctx, owner),
+            None => Ok(None),
+        }
+    }
+    pub fn stop_video(&mut self, owner: &super::Owner) {
+        if let Some(mut r) = self.video.take() {
+            r.stop(&mut self.ctx, owner)
+        }
+    }
     pub fn new(kms: &Kms, upload: bool, finish: bool) -> Result<Self, String> {
         Self::allocate(kms.card.clone(), kms.dimensions(), upload, finish)
     }
@@ -146,11 +171,8 @@ impl Gl {
         let canvas = (!upload)
             .then(|| CanvasTarget::new(&mut ctx, (w, h)))
             .transpose()?;
-        let video = (!upload)
-            .then(|| crate::session::video::prime::Worker::egl(display, &config))
-            .flatten();
         Ok(Self {
-            video,
+            video: None,
             surface,
             finish,
             ctx,
@@ -263,10 +285,20 @@ mod tests {
         let (card, node, pointer) = super::super::tests::render_node();
         for upload in [false, true] {
             let mut g = Gl::allocate(card.clone(), (64, 32), upload, false).unwrap();
-            let imported = (!upload).then(|| g.video.as_ref().unwrap().port.check_on(&node));
+            let fixture = (!upload).then(|| {
+                crate::session::video::prime::direct::Reader::check_gl(
+                    &g._display.0,
+                    &mut g.ctx,
+                    &node,
+                )
+            });
             for rgb in [[53, 79, 201], [97, 59, 17], [99, 101, 103]] {
-                let scene = crate::tree::drm_scene(rgb, imported.as_ref());
-                let (bo, _) = g.swap(&scene, &pointer).unwrap();
+                let scene = crate::tree::drm_scene(rgb, fixture.as_ref().map(|f| &f.0));
+                let mut draw = scene.clone();
+                if let Some((_, pose, _)) = &fixture {
+                    draw.video = Some(pose.clone());
+                }
+                let (bo, _) = g.swap(&draw, &pointer).unwrap();
                 super::super::tests::check_bo(&bo, &scene);
                 if !upload {
                     assert_eq!(*g.read().unwrap(), scene.rasterize().unwrap())

@@ -64,7 +64,13 @@ fn full_reader_is_a_subset_of_refusals_not_a_native_lease_release() {
     assert_eq!(stats.reading(StatsCommandNif::Peek).counts.reader_busy, 0);
 }
 
-#[cfg(all(target_os = "linux", feature = "wayland", feature = "vulkan"))]
+#[cfg(all(
+    target_os = "linux",
+    any(
+        all(feature = "wayland", feature = "vulkan"),
+        all(feature = "opengl", any(feature = "wayland", feature = "drm"))
+    )
+))]
 #[test]
 fn direct_import_and_eventual_lease_retirement_can_land_in_different_windows() {
     let s = Collector::new(true, false, None);

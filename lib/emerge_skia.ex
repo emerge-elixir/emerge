@@ -430,18 +430,20 @@ defmodule EmergeSkia do
   Hidden targets drop supported frames without buffering them for a later mount;
   active targets display the latest supported frame. For borrowed DMA-BUF
   input, check `prime_video` and `prime_video_formats` on the actual session.
-  Wayland/DRM OpenGL and DRM Vulkan take an owned snapshot before releasing the
-  lease. They accept one explicitly linear object with a matching stream format
-  and implicit sync or a sync-file. NV12 requires even coded dimensions and
-  explicit centered BT.709 colorimetry. On Wayland Vulkan, check
-  `direct_gpu_video_formats`: a qualified NV12 decoder allocation or linear
-  ABGR8888 allocation is sampled directly in the UI draw, without a host
-  snapshot. NV12 chroma reconstruction and color conversion run on the GPU.
+  Input requires one object and implicit sync or a matching sync-file.
+  On Wayland and DRM OpenGL, and on Wayland Vulkan, check
+  `direct_gpu_video_formats` for inputs sampled directly in the UI draw.
+  Qualified packed frames use a linear DMA-BUF. NV12 requires even coded
+  dimensions, explicit BT.709 colorimetry and a device-qualified modifier.
+  Chroma reconstruction and color conversion run on the GPU. An unsupported
+  layout is refused rather than silently copied on the CPU. DRM Vulkan uses
+  a separate, staged path for qualified linear allocations.
+
   Emerge holds the producer’s lease until GPU use completes. To return a scarce
   producer buffer while keeping a last picture for redraw or exit, the renderer
   can retain the picture in a GPU-owned texture. Stats count these retention
-  copies separately from direct imports. An unqualified Wayland Vulkan layout
-  is refused, not silently mapped on the CPU.
+  copies separately from direct imports.
+
   Each installed target has one pending DMA-BUF slot. A newer ready submission
   supersedes the older pending frame without an import; that holder is released
   normally. Other targets keep their turn. Duplicate elements showing the same

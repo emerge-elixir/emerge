@@ -54,7 +54,7 @@ impl<J: Skip> Mailboxes<J> {
             p.ordered.remove(&turn).unwrap().1.skip();
         }
     }
-    #[cfg(all(feature = "wayland", feature = "vulkan"))]
+    #[cfg(any(feature = "opengl", all(feature = "wayland", feature = "vulkan")))]
     pub fn pop(&self) -> Option<J> {
         let mut state = self.state.lock().unwrap();
         let p = state.as_mut()?;
@@ -62,7 +62,7 @@ impl<J: Skip> Mailboxes<J> {
         p.turns.remove(&name);
         Some(job)
     }
-    #[cfg(any(test, feature = "opengl", feature = "drm"))]
+    #[cfg(any(test, all(feature = "drm", feature = "vulkan")))]
     pub fn next(&self) -> Option<J> {
         let mut state = self.state.lock().unwrap();
         loop {

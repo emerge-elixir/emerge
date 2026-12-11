@@ -1,0 +1,17 @@
+uniform shader luma;
+uniform shader chroma;
+uniform float4 bounds;
+uniform float4 params;
+// The two child shaders read producer storage. Coordinates are coded-pixel
+// centers, not normalized UVs. Clamp each plane to its visible texels.
+half4 main(float2 p) {
+    p = clamp(p, bounds.xy, bounds.zw);
+    float y = (luma.eval(p).r - params.x) * params.y;
+    float4 uvBounds = floor(bounds * 0.5) + 0.5;
+    float2 q = clamp(p * 0.5 + float2(params.w, 0), uvBounds.xy, uvBounds.zw);
+    float2 uv = (chroma.eval(q).rg - 128.0/255.0) * params.z;
+    float3 c = clamp(float3(y + 1.5748*uv.y, y - 0.187324*uv.x - 0.468124*uv.y, y + 1.8556*uv.x), 0.0, 1.0);
+    float3 linear = mix(c / 4.5, pow((c+0.099)/1.099, float3(1.0/0.45)), step(0.081,c));
+    float3 rgb = mix(linear * 12.92, 1.055 * pow(linear,float3(1.0/2.4)) - 0.055, step(0.0031308,linear));
+    return half4(rgb,1);
+}

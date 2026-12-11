@@ -28,13 +28,25 @@ pub(super) fn release(env: Env, lease: Lease) -> Result<(), String> {
     .map_err(|_| "video lease owner is gone".into())
 }
 
-#[cfg(all(target_os = "linux", feature = "wayland", feature = "vulkan"))]
+#[cfg(all(
+    target_os = "linux",
+    any(
+        all(feature = "wayland", feature = "vulkan"),
+        all(feature = "opengl", any(feature = "wayland", feature = "drm"))
+    )
+))]
 pub(super) struct Holder {
     env: rustler::OwnedEnv,
     owner: rustler::LocalPid,
     msg: rustler::env::SavedTerm,
 }
-#[cfg(all(target_os = "linux", feature = "wayland", feature = "vulkan"))]
+#[cfg(all(
+    target_os = "linux",
+    any(
+        all(feature = "wayland", feature = "vulkan"),
+        all(feature = "opengl", any(feature = "wayland", feature = "drm"))
+    )
+))]
 impl Holder {
     pub fn new(lease: &Lease) -> Self {
         let env = rustler::OwnedEnv::new();

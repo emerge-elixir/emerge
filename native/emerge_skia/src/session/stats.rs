@@ -394,14 +394,26 @@ pub(super) fn snapshot(owner: &Owner, cmd: StatsCommandNif) -> Result<StatsSnaps
     Ok(snap)
 }
 impl Collector {
-    #[cfg(all(target_os = "linux", feature = "wayland", feature = "vulkan"))]
+    #[cfg(all(
+        target_os = "linux",
+        any(
+            all(feature = "wayland", feature = "vulkan"),
+            all(feature = "opengl", any(feature = "wayland", feature = "drm"))
+        )
+    ))]
     pub(super) fn gpu_video_draws(&self, direct: u64, retained: u64) {
         self.update(|w| {
             w.counts.media.direct_gpu_draws += direct;
             w.counts.media.retained_gpu_draws += retained;
         });
     }
-    #[cfg(all(target_os = "linux", feature = "wayland", feature = "vulkan"))]
+    #[cfg(all(
+        target_os = "linux",
+        any(
+            all(feature = "wayland", feature = "vulkan"),
+            all(feature = "opengl", any(feature = "wayland", feature = "drm"))
+        )
+    ))]
     pub(super) fn gpu_retired(&self, released: bool, retained: bool) {
         self.update(|w| {
             w.counts.media.leases_released += u64::from(released);
@@ -419,7 +431,13 @@ impl Collector {
             if borrowed {
                 v.dmabuf_submitted += 1;
                 match outcome {
-                    #[cfg(all(target_os = "linux", feature = "wayland", feature = "vulkan"))]
+                    #[cfg(all(
+                        target_os = "linux",
+                        any(
+                            all(feature = "wayland", feature = "vulkan"),
+                            all(feature = "opengl", any(feature = "wayland", feature = "drm"))
+                        )
+                    ))]
                     Ok(video::Outcome::Direct) => {
                         if let Some(d) = copy {
                             v.direct_gpu_import.add(d)
@@ -440,7 +458,13 @@ impl Collector {
             }
             match outcome {
                 Ok(video::Outcome::Published) => v.published += 1,
-                #[cfg(all(target_os = "linux", feature = "wayland", feature = "vulkan"))]
+                #[cfg(all(
+                    target_os = "linux",
+                    any(
+                        all(feature = "wayland", feature = "vulkan"),
+                        all(feature = "opengl", any(feature = "wayland", feature = "drm"))
+                    )
+                ))]
                 Ok(video::Outcome::Direct) => {
                     v.published += 1;
                     v.direct_gpu_imports += 1;

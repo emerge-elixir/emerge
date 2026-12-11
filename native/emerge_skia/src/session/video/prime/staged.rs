@@ -1,27 +1,23 @@
 //! Synchronous, renderer-local DMA-BUF ingestion. Only an owned, funded crop
 //! crosses into the scene registry. Pending reads are coalesced per installed feed.
-use crate::{session::frame::input::bitmap, tree::storage::Quota};
-use crossbeam_channel::{Sender, bounded};
-use skia_safe::Image;
-#[cfg(any(feature = "opengl", feature = "drm"))]
-use std::path::Path;
-use std::thread::JoinHandle;
-use video_interop::{Format, OwnedFrame};
-#[cfg(feature = "opengl")]
-#[path = "egl.rs"]
-pub(in crate::session) mod egl;
-#[cfg(feature = "opengl")]
-#[path = "egl_reader.rs"]
-mod egl_reader;
+#[cfg(any(
+    all(feature = "drm", feature = "vulkan"),
+    all(test, feature = "opengl")
+))]
+use super::probe;
 use super::{layout, mailboxes};
 use crate::session::video::Refusal;
 use crate::video_frames::Registry;
+use crate::{session::frame::input::bitmap, tree::storage::Quota};
+use crossbeam_channel::{Sender, bounded};
 use mailboxes::Mailboxes;
 use mailboxes::Skip as _;
+use skia_safe::Image;
+#[cfg(all(feature = "drm", feature = "vulkan"))]
+use std::path::Path;
 use std::sync::{Arc, Mutex};
-#[cfg(any(feature = "opengl", feature = "drm"))]
-#[path = "probe.rs"]
-mod probe;
+use std::thread::JoinHandle;
+use video_interop::{Format, OwnedFrame};
 #[cfg(all(feature = "drm", feature = "vulkan"))]
 #[path = "vulkan.rs"]
 mod vulkan;
@@ -132,7 +128,7 @@ impl Drop for Lane {
     }
 }
 impl Lane {
-    #[cfg(any(feature = "opengl", feature = "drm"))]
+    #[cfg(all(feature = "drm", feature = "vulkan"))]
     fn run(self, node: &Path, read: impl Fn(Acquired) -> Reply) {
         let formats = probe::probe(node, &read);
         self.serve(formats, read)

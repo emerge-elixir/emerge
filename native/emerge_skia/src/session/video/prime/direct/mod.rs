@@ -2,6 +2,8 @@
 //! NIF threads wait for producer readiness, never operate the graphics context.
 #[cfg(all(feature = "wayland", feature = "vulkan"))]
 mod contract;
+#[cfg(feature = "opengl")]
+mod egl;
 #[cfg(all(feature = "wayland", feature = "vulkan"))]
 mod image;
 #[cfg(all(feature = "wayland", feature = "vulkan"))]
@@ -29,12 +31,16 @@ use video_interop::{Format, OwnedFrame};
 enum Recipe {
     #[cfg(all(feature = "wayland", feature = "vulkan"))]
     Vk(contract::Recipe),
+    #[cfg(feature = "opengl")]
+    Gl(egl::Recipe),
 }
 impl Recipe {
     fn accepts(self, p: &Input) -> bool {
         match self {
             #[cfg(all(feature = "wayland", feature = "vulkan"))]
             Self::Vk(r) => r.accepts(p),
+            #[cfg(feature = "opengl")]
+            Self::Gl(r) => r.accepts(p),
         }
     }
 }
@@ -44,6 +50,8 @@ enum Backend {
         Arc<crate::vk_window::device::VulkanDevice>,
         contract::RetentionSizes,
     ),
+    #[cfg(feature = "opengl")]
+    Gl(Box<egl::Device>),
 }
 struct Source {
     picture: Picture,
@@ -52,6 +60,8 @@ struct Source {
 enum Backing {
     #[cfg(all(feature = "wayland", feature = "vulkan"))]
     Vk(gpu::BackendTexture, u32, image::Allocation),
+    #[cfg(feature = "opengl")]
+    Gl(egl::Texture),
 }
 impl Source {
     fn return_ownership(&self, ctx: &mut gpu::DirectContext) -> bool {
@@ -64,6 +74,8 @@ impl Source {
                     *family,
                 ),
             ),
+            #[cfg(feature = "opengl")]
+            Backing::Gl(_texture) => !ctx.abandoned(),
         }
     }
 }
@@ -281,6 +293,13 @@ impl Reader {
                 fund(owner, prices.bytes(dev, size)?)?,
                 image::bind(dev, ctx, &pixels, r)?,
             ),
+            #[cfg(feature = "opengl")]
+            (Backend::Gl(dev), Recipe::Gl(r)) => (
+                fund(owner, egl::retention_bytes(size)?)?,
+                dev.bind(ctx, &pixels, r)?,
+            ),
+            #[cfg(all(feature = "wayland", feature = "vulkan", feature = "opengl"))]
+            _ => return Err("wrong video device".into()),
         };
 
         let cell = Arc::new(GpuFrame {

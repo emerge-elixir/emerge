@@ -3,17 +3,16 @@
 mod abi;
 mod probe;
 use super::layout::{Acquired, Chroma, NV12};
+#[cfg(all(feature = "wayland", feature = "vulkan"))]
 use crate::vk_window::capabilities::DrmNodeId;
 use abi::*;
 use std::{
     fs::{File, OpenOptions},
-    os::{
-        fd::AsRawFd,
-        unix::fs::{FileTypeExt, MetadataExt},
-    },
+    os::fd::AsRawFd,
     ptr,
 };
 use video_interop::Rect;
+#[cfg(all(feature = "wayland", feature = "vulkan"))]
 pub(super) fn qualify_node(
     node: DrmNodeId,
     read: impl FnOnce(Acquired) -> Result<Vec<u8>, String>,
@@ -23,6 +22,7 @@ pub(super) fn qualify_node(
         .write(true)
         .open(format!("/dev/dri/renderD{}", node.minor))
         .map_err(|e| e.to_string())?;
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
     let m = file.metadata().map_err(|e| e.to_string())?;
     if !m.file_type().is_char_device()
         || (libc::major(m.rdev()), libc::minor(m.rdev())) != (node.major, node.minor)
@@ -30,6 +30,20 @@ pub(super) fn qualify_node(
         return Err("wrong VA probe device".into());
     }
     Reader::open(file)
+        .ok_or("cannot open VA probe device")?
+        .probe(read)
+}
+#[cfg(feature = "opengl")]
+pub(super) fn qualify_path(
+    node: &std::path::Path,
+    read: impl FnOnce(Acquired) -> Result<Vec<u8>, String>,
+) -> Result<u64, String> {
+    let f = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(node)
+        .map_err(|e| e.to_string())?;
+    Reader::open(f)
         .ok_or("cannot open VA probe device")?
         .probe(read)
 }

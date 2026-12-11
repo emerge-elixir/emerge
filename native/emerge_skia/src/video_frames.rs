@@ -10,10 +10,22 @@ use std::{
 #[derive(Clone)]
 pub(crate) enum Frame {
     Bitmap(Image),
-    #[cfg(all(target_os = "linux", feature = "wayland", feature = "vulkan"))]
+    #[cfg(all(
+        target_os = "linux",
+        any(
+            all(feature = "wayland", feature = "vulkan"),
+            all(feature = "opengl", any(feature = "wayland", feature = "drm"))
+        )
+    ))]
     External(Arc<GpuFrame>),
 }
-#[cfg(all(target_os = "linux", feature = "wayland", feature = "vulkan"))]
+#[cfg(all(
+    target_os = "linux",
+    any(
+        all(feature = "wayland", feature = "vulkan"),
+        all(feature = "opengl", any(feature = "wayland", feature = "drm"))
+    )
+))]
 pub(crate) struct GpuFrame {
     pub picture: Mutex<Option<Picture>>,
     pub draws: std::sync::atomic::AtomicU64,
@@ -27,12 +39,29 @@ pub(crate) struct Picture {
 #[derive(Clone)]
 enum Source {
     Rgba(Image, Option<skia_safe::ColorFilter>),
+    #[cfg(all(
+        target_os = "linux",
+        feature = "opengl",
+        any(feature = "wayland", feature = "drm")
+    ))]
+    Planes(skia_safe::Shader),
 }
 impl Picture {
     pub fn image(i: Image, crop: skia_safe::Rect, filter: Option<skia_safe::ColorFilter>) -> Self {
         Self {
             crop,
             source: Source::Rgba(i, filter),
+        }
+    }
+    #[cfg(all(
+        target_os = "linux",
+        feature = "opengl",
+        any(feature = "wayland", feature = "drm")
+    ))]
+    pub fn planes(shader: skia_safe::Shader, crop: skia_safe::Rect) -> Self {
+        Self {
+            crop,
+            source: Source::Planes(shader),
         }
     }
     pub fn draw(
@@ -53,6 +82,17 @@ impl Picture {
                     &paint,
                 );
             }
+            #[cfg(all(
+                target_os = "linux",
+                feature = "opengl",
+                any(feature = "wayland", feature = "drm")
+            ))]
+            Source::Planes(shader) => {
+                if let Some(m) = skia_safe::Matrix::rect_2_rect(src, dst, None) {
+                    paint.set_shader(shader.with_local_matrix(&m));
+                    canvas.draw_rect(dst, &paint);
+                }
+            }
         }
     }
 }
@@ -69,7 +109,13 @@ impl Frame {
                 skia_safe::Rect::from_wh(i.width() as f32, i.height() as f32),
                 None,
             )),
-            #[cfg(all(target_os = "linux", feature = "wayland", feature = "vulkan"))]
+            #[cfg(all(
+                target_os = "linux",
+                any(
+                    all(feature = "wayland", feature = "vulkan"),
+                    all(feature = "opengl", any(feature = "wayland", feature = "drm"))
+                )
+            ))]
             Self::External(f) => {
                 f.draws.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 f.picture.lock().unwrap().clone()
@@ -159,7 +205,13 @@ impl Registry {
         self.sequence += 1;
         Some(self.sequence)
     }
-    #[cfg(all(target_os = "linux", feature = "wayland", feature = "vulkan"))]
+    #[cfg(all(
+        target_os = "linux",
+        any(
+            all(feature = "wayland", feature = "vulkan"),
+            all(feature = "opengl", any(feature = "wayland", feature = "drm"))
+        )
+    ))]
     pub fn accepts(&self, name: &str, ticket: u64) -> bool {
         self.active
             .get(name)

@@ -31,7 +31,6 @@ use std::{
 use wayland_client::Connection;
 type Size = (u32, u32);
 pub(super) struct Gl {
-    _video: Option<crate::session::video::prime::Worker>,
     // Drop in this order, with the EGL context still current.
     surface: Surface,
     context: gpu::DirectContext,
@@ -82,10 +81,22 @@ fn ganesh(display: &Display) -> Result<gpu::DirectContext, String> {
     direct_contexts::make_gl(interface, None).ok_or_else(|| "failed to initialize Ganesh GL".into())
 }
 struct Offscreen {
+    video: Option<crate::session::video::prime::direct::Reader>,
     context: gpu::DirectContext,
     _egl: PossiblyCurrentContext,
 }
 impl Renderer for Offscreen {
+    fn media(&mut self, owner: &Owner) -> Result<Option<std::time::Instant>, String> {
+        match &mut self.video {
+            Some(reader) => reader.service(&mut self.context, owner),
+            None => Ok(None),
+        }
+    }
+    fn stop_media(&mut self, owner: &Owner) {
+        if let Some(reader) = &mut self.video {
+            reader.stop(&mut self.context, owner)
+        }
+    }
     type Storage = ();
     fn allocate(&mut self, (w, h): Size) -> Result<(Surface, ()), String> {
         let info = ImageInfo::new(
@@ -234,11 +245,19 @@ impl Gl {
                 "RGBA8 4x hardware multisampling is unavailable".into(),
             ));
         }
-        let video = crate::session::video::prime::Worker::egl(&display, &config);
+        let draw_owner = owner.clone();
         let producer = Producer::start(owner.clone(), ping.clone(), move || {
             let egl = draw.make_current_surfaceless().map_err(driver_error)?;
+            let mut context = ganesh(&display)?;
+            let video = crate::session::video::prime::direct::Reader::gl(
+                &display,
+                &mut context,
+                &draw_owner,
+                None,
+            )?;
             Ok(Offscreen {
-                context: ganesh(&display)?,
+                context,
+                video,
                 _egl: egl,
             })
         })?;
@@ -252,12 +271,8 @@ impl Gl {
         let samples = config.num_samples() as usize;
         let stencil = config.stencil_size() as usize;
         let surface = wrap(&mut context, fb, samples, stencil, size)?;
-        if let Some(worker) = &video {
-            let _ = owner.videos.prime.set(worker.port.clone());
-        }
         Ok((
             Self {
-                _video: video,
                 surface,
                 context,
                 drawable,

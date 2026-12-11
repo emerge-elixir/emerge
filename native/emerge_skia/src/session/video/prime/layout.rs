@@ -8,7 +8,7 @@ pub(super) const FORMATS: [(u32, &str); 5] = [
     (u32::from_le_bytes(*b"XR24"), "XRGB8888"),
     (NV12, "NV12"),
 ];
-#[cfg(any(test, feature = "drm", feature = "opengl"))]
+#[cfg(any(test, all(feature = "drm", feature = "vulkan")))]
 pub(super) fn name(f: u32) -> &'static str {
     FORMATS.iter().find(|x| x.0 == f).unwrap().1
 }
@@ -17,7 +17,7 @@ pub(super) struct Chroma {
     pub offset: i32,
     pub pitch: i32,
     pub limited: bool,
-    #[cfg(all(feature = "wayland", feature = "vulkan"))]
+    #[cfg(any(feature = "opengl", all(feature = "wayland", feature = "vulkan")))]
     pub left: bool,
 }
 /// A descriptor whose acquire dependency has completed. Only these enter a device mailbox.
@@ -30,7 +30,7 @@ impl std::ops::Deref for Acquired {
 }
 pub(super) struct Input {
     pub fd: OwnedFd,
-    #[cfg(all(feature = "wayland", feature = "vulkan"))]
+    #[cfg(any(feature = "opengl", all(feature = "wayland", feature = "vulkan")))]
     pub modifier: u64,
     pub width: i32,
     pub height: i32,
@@ -122,7 +122,7 @@ impl Input {
             Some(Chroma {
                 offset: uv.offset.try_into().map_err(|_| "UV offset too large")?,
                 pitch: uv.pitch.try_into().map_err(|_| "UV pitch too large")?,
-                #[cfg(all(feature = "wayland", feature = "vulkan"))]
+                #[cfg(any(feature = "opengl", all(feature = "wayland", feature = "vulkan")))]
                 left: c.chroma_location == ChromaLocation::Left,
                 limited: c.range == ColorRange::Limited,
             })
@@ -153,7 +153,7 @@ impl Input {
         let crop = f.visible_rect;
         Ok(Self {
             fd: obj.fd,
-            #[cfg(all(feature = "wayland", feature = "vulkan"))]
+            #[cfg(any(feature = "opengl", all(feature = "wayland", feature = "vulkan")))]
             modifier,
             width: int(fmt.width.into())?,
             height: int(fmt.height.into())?,
@@ -276,7 +276,7 @@ impl Chroma {
     }
 }
 impl Input {
-    #[cfg(any(feature = "drm", feature = "opengl"))]
+    #[cfg(all(feature = "drm", feature = "vulkan"))]
     pub fn finish_rgb(&self, bytes: &mut [u8], bgra: bool) {
         if !bgra && self.alpha == AlphaMode::Premultiplied {
             return;
@@ -297,7 +297,7 @@ impl Input {
             }
         }
     }
-    #[cfg(any(test, feature = "drm", feature = "opengl"))]
+    #[cfg(any(test, all(feature = "drm", feature = "vulkan")))]
     pub fn uv_crop(&self) -> Rect {
         let r = &self.crop;
         Rect {

@@ -1,5 +1,5 @@
 use super::*;
-#[cfg(feature = "drm")]
+#[cfg(all(feature = "drm", feature = "vulkan"))]
 impl Port {
     pub(in crate::session) fn check_on(&self, node: &str) -> Image {
         use crate::tree::storage::Storage;
@@ -236,7 +236,7 @@ fn private_wayland_dmabuf_session() {
     };
     assert!(cmd.status().unwrap().success());
 }
-#[cfg(all(feature = "wayland", feature = "vulkan"))]
+#[cfg(any(feature = "opengl", all(feature = "wayland", feature = "vulkan")))]
 #[test]
 fn decoder_layout_accepts_left_siting_but_never_infers_modifier() {
     use video_interop::*;

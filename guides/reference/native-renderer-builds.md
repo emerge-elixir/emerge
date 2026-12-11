@@ -294,12 +294,15 @@ pairs; the native compatibility aliases `drm-vulkan`, `wayland-vulkan`,
 Use build-info to see the full Cargo feature list for a matrix. `drm` and
 `wayland` alone no longer imply OpenGL.
 
-## Wayland Vulkan validation
-Decoder DMA-BUF input is optional. The Wayland Vulkan NIF dynamically loads
-`libva.so.2` and `libva-drm.so.2` and probes NV12 on the Vulkan render node.
+## Decoder input qualification
+Decoder DMA-BUF input is optional. Wayland Vulkan and Wayland/DRM OpenGL dynamically load
+`libva.so.2` and `libva-drm.so.2` and probe NV12 on the selected render node.
 No VA headers, loader or driver are required to build the NIF or present
-ordinary Vulkan scenes. Libva produces the startup fixture, not runtime RGB readbacks. Check the running session’s `direct_gpu_video_formats`
+ordinary scenes. Libva produces the startup fixture, not runtime RGB readbacks.
+Check the running session’s `direct_gpu_video_formats`
 before selecting decoder DMA-BUF input.
+
+## Wayland Vulkan validation
 
 Only with permission to open a real window on a running compositor, select
 `compiled_backends: [wayland: [:vulkan]]` and run:

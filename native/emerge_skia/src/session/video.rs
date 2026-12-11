@@ -39,14 +39,20 @@ impl Encoder for Refusal {
 }
 #[derive(Default)]
 pub(super) struct Inbox {
-    #[cfg(all(target_os = "linux", feature = "wayland", feature = "vulkan"))]
+    #[cfg(all(
+        target_os = "linux",
+        any(
+            all(feature = "wayland", feature = "vulkan"),
+            all(feature = "opengl", any(feature = "wayland", feature = "drm"))
+        )
+    ))]
     direct: std::sync::OnceLock<Arc<prime::direct::Port>>,
     registry: Mutex<Registry>,
     #[cfg(all(
         target_os = "linux",
         any(feature = "opengl", feature = "vulkan"),
         any(feature = "wayland", feature = "drm"),
-        any(test, feature = "opengl", feature = "drm")
+        any(test, all(feature = "drm", feature = "vulkan"))
     ))]
     pub prime: std::sync::OnceLock<prime::Port>,
     pub dirty: AtomicBool,
@@ -54,14 +60,26 @@ pub(super) struct Inbox {
 }
 impl Inbox {
     pub fn direct_formats(&self) -> Vec<String> {
-        #[cfg(all(target_os = "linux", feature = "wayland", feature = "vulkan"))]
+        #[cfg(all(
+            target_os = "linux",
+            any(
+                all(feature = "wayland", feature = "vulkan"),
+                all(feature = "opengl", any(feature = "wayland", feature = "drm"))
+            )
+        ))]
         if let Some(p) = self.direct.get() {
             return p.names();
         }
         vec![]
     }
     pub fn formats(&self) -> Vec<String> {
-        #[cfg(all(target_os = "linux", feature = "wayland", feature = "vulkan"))]
+        #[cfg(all(
+            target_os = "linux",
+            any(
+                all(feature = "wayland", feature = "vulkan"),
+                all(feature = "opengl", any(feature = "wayland", feature = "drm"))
+            )
+        ))]
         if let Some(p) = self.direct.get() {
             return p.names();
         }
@@ -69,7 +87,7 @@ impl Inbox {
             target_os = "linux",
             any(feature = "opengl", feature = "vulkan"),
             any(feature = "wayland", feature = "drm"),
-            any(test, feature = "opengl", feature = "drm")
+            any(test, all(feature = "drm", feature = "vulkan"))
         ))]
         if let Some(port) = self.prime.get() {
             return port.names();
@@ -95,7 +113,13 @@ impl Inbox {
     }
     pub fn install(&self, r: &mut Registry, pose: Option<&Pose>) {
         r.install(pose, |_name| {
-            #[cfg(all(target_os = "linux", feature = "wayland", feature = "vulkan"))]
+            #[cfg(all(
+                target_os = "linux",
+                any(
+                    all(feature = "wayland", feature = "vulkan"),
+                    all(feature = "opengl", any(feature = "wayland", feature = "drm"))
+                )
+            ))]
             if let Some(p) = self.direct.get() {
                 p.retire(_name)
             }
@@ -103,7 +127,7 @@ impl Inbox {
                 target_os = "linux",
                 any(feature = "opengl", feature = "vulkan"),
                 any(feature = "wayland", feature = "drm"),
-                any(test, feature = "opengl", feature = "drm")
+                any(test, all(feature = "drm", feature = "vulkan"))
             ))]
             if let Some(p) = self.prime.get() {
                 p.retire(_name)
@@ -131,7 +155,13 @@ fn target_name<'a>(s: &Session, target: &'a Binary) -> Result<&'a str, String> {
 }
 pub(super) enum Outcome {
     Published,
-    #[cfg(all(target_os = "linux", feature = "wayland", feature = "vulkan"))]
+    #[cfg(all(
+        target_os = "linux",
+        any(
+            all(feature = "wayland", feature = "vulkan"),
+            all(feature = "opengl", any(feature = "wayland", feature = "drm"))
+        )
+    ))]
     Direct,
     Hidden,
     Stale,
@@ -140,7 +170,13 @@ impl Outcome {
     fn receipt(self) -> Atom {
         match self {
             Self::Published => transferred(),
-            #[cfg(all(target_os = "linux", feature = "wayland", feature = "vulkan"))]
+            #[cfg(all(
+                target_os = "linux",
+                any(
+                    all(feature = "wayland", feature = "vulkan"),
+                    all(feature = "opengl", any(feature = "wayland", feature = "drm"))
+                )
+            ))]
             Self::Direct => transferred(),
             _ => released(),
         }
@@ -240,7 +276,13 @@ fn borrowed_video_frame_submit(
             let ticket = lock(&reg.registry)?.ticket(target);
             let (lease, fmt, owned) = borrowed::prepare(f)?;
             if let Some(ticket) = ticket {
-                #[cfg(all(target_os = "linux", feature = "wayland", feature = "vulkan"))]
+                #[cfg(all(
+                    target_os = "linux",
+                    any(
+                        all(feature = "wayland", feature = "vulkan"),
+                        all(feature = "opengl", any(feature = "wayland", feature = "drm"))
+                    )
+                ))]
                 if let Some(port) = reg.direct.get() {
                     let at = s.owner.stats.now();
                     if port.import(
@@ -261,7 +303,7 @@ fn borrowed_video_frame_submit(
                     target_os = "linux",
                     any(feature = "opengl", feature = "vulkan"),
                     any(feature = "wayland", feature = "drm"),
-                    any(test, feature = "opengl", feature = "drm")
+                    any(test, all(feature = "drm", feature = "vulkan"))
                 ))]
                 if let Some(port) = reg.prime.get() {
                     let at = s.owner.stats.now();

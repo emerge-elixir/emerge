@@ -10,11 +10,12 @@ defmodule BorrowedWayland do
       EmergeSkia.start(%Emerge.Config{
         output: %Emerge.Config.Window{backend: :wayland, size: {80, 60}},
         renderer: [api: :opengl],
+        diagnostics: [stats: true],
         assets: [otp_app: :emerge]
       })
 
     try do
-      {:ok, %{capabilities: %{prime_video: true, prime_video_formats: formats}}} =
+      {:ok, %{capabilities: %{prime_video: true, direct_gpu_video_formats: formats}}} =
         EmergeSkia.renderer_info(r)
 
       true = "NV12" in formats
@@ -61,6 +62,17 @@ defmodule BorrowedWayland do
       await(r, blue)
       :ok = EmergeSkia.submit_video_frame(r, :preview, frame)
       released(frame.lease)
+
+      {:ok,
+       %{
+         counters: %{
+           video: %{
+             retained: %{direct_gpu_imports: 1, direct_gpu_draws: d, dmabuf_snapshot: %{count: 0}}
+           }
+         }
+       }} = EmergeSkia.stats(r, :peek)
+
+      true = d >= 1
       expected = <<255, 2, 0, 255, 255, 255, 255, 255>>
       await(r, expected)
 
