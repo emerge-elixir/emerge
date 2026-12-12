@@ -62,8 +62,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T1057, T1058 (partial) | [Borrowed bitmap borders (§32)](partial-coverage.md): Cover and both touching contain edges match the original two-background limits; letterboxing, scroll clipping, vector insets, fit size and local clicks remain independent. |
 | T0288 (partial) | [Fractional inner edge (§33)](partial-coverage.md): A 24×16 green PNG in a 51×35 inset hides the dark and bright backdrops inside a 1.5 px stroke, at both 1× and 1.5× rendering scale. |
 | T0266, T0267, T0268, T0269, T0270, T0272 (partial) | [Centered fits and adjacent texels (§34)](partial-coverage.md): Check the source, destination and uncut footprint independently for wide, tall and square slots; hostile colors stay out of both axes of a fractional cover crop. |
+| T0249, T0250, T0251, T0257, T1119, T1120, T1121 (partial) | [Following sibling scopes (§35)](partial-coverage.md): Oversized clip, movement, alpha and a clipped translucent quarter-turn leave every blue sibling pixel and inverse coordinate unchanged, including on undo. |
 
-These 207 cases move to **Witness**: 636 witnessed, 382 partial, 0 gaps, 50 changed, 119 retired.
+These 214 cases move to **Witness**: 643 witnessed, 375 partial, 0 gaps, 50 changed, 119 retired.
 
 ## Findings at the audited revision
 

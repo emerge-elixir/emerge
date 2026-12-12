@@ -352,3 +352,77 @@ fn a_block_fill_covers_outer_shadow_but_not_inset_ink() {
     assert_eq!(pixel(&both, 111, 30), rim);
     assert_eq!(pixel(&both, 60, 30), [255; 4]);
 }
+
+#[test]
+fn a_following_sibling_inherits_no_clip_transform_or_group_alpha() {
+    let red = |width, dx, angle, opacity| {
+        block(&[
+            px(1, width),
+            px(2, 10.),
+            number(31, dx),
+            number(33, angle),
+            number(35, opacity),
+            color([255, 0, 0]),
+            vec![40, 1],
+        ])
+    };
+    let mut r = Raster::default();
+    r.tree
+        .upload(&upload(&[
+            node(
+                1,
+                1,
+                block(&[px(1, 60.), px(2, 10.), number(4, 10.)]),
+                &[2, 4],
+            ),
+            node(2, 3, block(&[px(1, 20.), px(2, 10.)]), &[3]),
+            node(3, 4, red(30., 0., 0., 1.), &[]),
+            node(
+                4,
+                4,
+                block(&[px(1, 10.), px(2, 10.), color([0, 0, 255]), vec![40, 1]]),
+                &[],
+            ),
+        ]))
+        .unwrap();
+    // The Column cuts off the last ten red pixels. In the combined case
+    // it instead clips two rows above and below a 14x10 quarter-turn.
+    for (width, dx, angle, alpha, left, right) in [
+        (30., 0., 0., 255, 0, 20),
+        (10., 10., 0., 255, 10, 20),
+        (10., 0., 0., 128, 0, 10),
+        (14., 8., 90., 128, 10, 20),
+        (30., 0., 0., 255, 0, 20),
+    ] {
+        let opacity = if alpha == 255 { 1. } else { 0.5 };
+        r.tree
+            .patch(&set(3, 4, red(width, dx, angle, opacity)))
+            .unwrap();
+        draw(&mut r);
+        check_fresh(&r);
+        let pixels = r.pixels().as_chunks::<4>().0;
+        for y in 0..14 {
+            for x in 0..60 {
+                let (u, v) = (x as f64 + 0.5, y as f64 + 0.5);
+                let (ink, hit) = if y < 10 && (30..40).contains(&x) {
+                    ([0, 0, 255, 255], Some((4, u - 30., v)))
+                } else if y < 10 && (left..right).contains(&x) {
+                    let local = if angle == 90. {
+                        (v + 2., 20. - u)
+                    } else {
+                        (u - dx, v)
+                    };
+                    ([alpha, 0, 0, alpha], Some((3, local.0, local.1)))
+                } else {
+                    ([0; 4], None)
+                };
+                assert_eq!(pixels[y * 180 + x], ink, "at {x},{y} with {angle} degrees");
+                assert_eq!(
+                    r.hit_at(u as f32, v as f32),
+                    hit,
+                    "at {x},{y} with {angle} degrees"
+                );
+            }
+        }
+    }
+}
