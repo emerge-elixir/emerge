@@ -134,6 +134,75 @@ defmodule Emerge.AnimationChangeTest do
     refute Map.has_key?(node.attrs, :spacing)
   end
 
+  test "canonical policy collisions reject either owner order and late fields" do
+    timing = %{duration: 500, curve: :linear}
+
+    for {left, right} <- [
+          {spacing(4), spacing_xy(8, 12)},
+          {scale(2), Transform.scale(1.5)},
+          {rotate(45), Transform.rotate(15)}
+        ],
+        [{a, _} = from, {b, _} = to] <- [[left, right], [right, left]] do
+      # An already normalized map cannot contain two owners, even though
+      # the builder resolves successive spacing declarations by list order.
+      competing = Map.new([from, to]) |> Map.put(:animate_change, %{a => timing, b => timing})
+
+      assert_raise ArgumentError, ~r/transform aliases/, fn ->
+        AttrCodec.encode_attrs(competing)
+      end
+
+      regular = Animation.animate([[from], [from]], 1000, :linear)
+      change = Animation.change([to], 500, :linear)
+
+      for attrs <- [[regular, change], [change, regular]] do
+        assert_raise ArgumentError, ~r/animate and change cannot own the same field/, fn ->
+          el(attrs, none())
+        end
+      end
+
+      late =
+        Animation.animate([[Transform.alpha(1.0)], [Transform.alpha(0.5), from]], 1000, :linear)
+
+      assert_raise ArgumentError, ~r/keyframe 2 must use the same attribute set/, fn ->
+        el([change, late], none())
+      end
+    end
+  end
+
+  test "spacing aliases replace one policy while opacity and fill keep separate owners" do
+    for [first, {field, value} = last] <- [
+          [spacing(4), spacing_xy(8, 12)],
+          [spacing_xy(8, 12), spacing(4)]
+        ] do
+      node =
+        el(
+          [Animation.change([first], 100, :linear), Animation.change([last], 200, :ease_in)],
+          none()
+        )
+
+      assert Map.take(node.attrs, [:spacing, :spacing_xy]) == %{field => value}
+      assert node.attrs.animate_change == %{field => %{duration: 200, curve: :ease_in}}
+    end
+
+    ink = Animation.animate([[Transform.alpha(0.0)], [Transform.alpha(1.0)]], 1000, :linear)
+    width = Animation.change([width(fill())], 500, :linear)
+
+    [a, b] =
+      for attrs <- [[ink, width], [width, ink]] do
+        node = el(attrs, none())
+
+        assert %{
+                 animate: %{duration: 1000},
+                 animate_change: %{width: %{duration: 500}},
+                 width: :fill
+               } = node.attrs
+
+        AttrCodec.encode_attrs(node.attrs)
+      end
+
+    assert a == b
+  end
+
   test "invalid policies and conflicting owners fail before encoding" do
     for attr <- [nil, {:width, nil}, {:on_change, :event}],
         do: assert_raise(ArgumentError, fn -> Animation.change([attr], 1000, :linear) end)

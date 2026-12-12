@@ -221,16 +221,20 @@ fn a_regular_opacity_and_fill_change_use_the_ordinary_joint_goal_and_displayed_s
     };
     let start = Instant::now();
     let at = |ms| start + Duration::from_millis(ms);
-    for axis in [1, 2] {
+    for (axis, reverse) in [(1, false), (2, false), (1, true), (2, true)] {
         let attrs = |length| {
-            block(&[
+            let mut fields = [
                 length,
                 px(3 - axis, 8.),
                 color([255, 0, 0]),
                 vec![40, 1],
                 sidebar::policy(if axis == 1 { "width" } else { "height" }, 800., "linear"),
                 scalar_spec(35, &[0., 1.], 1000., "linear", &[0]),
-            ])
+            ];
+            if reverse {
+                fields.reverse();
+            }
+            block(&fields)
         };
         let mut p = Publisher::new(0);
         let mut t = Tree::for_session(0);

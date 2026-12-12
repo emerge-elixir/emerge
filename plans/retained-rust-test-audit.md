@@ -34,8 +34,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0351, T0359, T0360 (partial) | [Concurrent transient clocks](partial-coverage.md): [Nine simultaneous owners](../native/emerge_skia/src/tree/tests/motion/exit/cohorts.rs) wait for one installation, ignore duplicate receipts and retire reused names separately. Two workspace refusals preserve a survivor’s original entrance through retry. |
 | T0364, T0365 (partial) | [Sparse transient work](partial-coverage.md): [One versus 1,000 static tiles](../native/emerge_skia/src/tree/tests/motion/enter.rs) add no sampled owners or layer jobs across entrance and successor; ten idle refreshes pack neither side. Changed ordinary output can still traverse visible edges. |
 | T0403, T0404 (partial) | [Bounded length admission](partial-coverage.md): [Both axes and native ingresses](../native/emerge_skia/src/tree/tests/motion/sidebar.rs) and [both live policies](../test/emerge_skia/bounded_fill_test.exs) preserve legal static caps and floors, reject implicit sources and every keyframe order and leave the accepted revision usable. |
+| T0371, T0372, T0373, T0374 (partial) | [Animation field ownership](partial-coverage.md): [Alias validation](../test/emerge/animation_change_test.exs) checks both directions and later rows. [Layout and paint transforms](../native/emerge_skia/src/tree/tests/motion/transforms.rs) reserve different space after refusal; [opacity plus fill](../native/emerge_skia/src/tree/tests/motion/disjoint.rs) works in both orders. |
 
-These 101 cases move to **Witness**: 530 witnessed, 488 partial, 0 gaps, 50 changed, 119 retired.
+These 105 cases move to **Witness**: 534 witnessed, 484 partial, 0 gaps, 50 changed, 119 retired.
 
 ## Findings at the audited revision
 

@@ -530,3 +530,69 @@ fn a_stationary_point_beyond_the_host_stays_highlighted_until_the_target_wraps()
     }
     assert!(entered.is_some());
 }
+
+#[test]
+fn layout_and_paint_transforms_conflict_but_only_layout_moves_the_peer() {
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    for (layout, paint, field, from, to, occupied) in [
+        (78, 34, "scale", 1., 2., 60.),
+        (79, 33, "rotate", 0., 180., 20.),
+    ] {
+        let regular = |tag| scalar_spec(tag, &[from, to], 1000., "linear", &[0]);
+        for tag in [layout, paint] {
+            let wire = scene(owner(&[regular(tag)]));
+            let mut t = Tree::for_session(0);
+            let mut p = Publisher::new(0);
+            p.apply(&wire, 1.).unwrap().install_at(&mut t, start);
+            present_initial(&mut t, start, 160., 90., 1.);
+            let accepted = t.encode();
+            // Competing writes cannot replace the mounted clock. Also try a
+            // second row which alone introduces the conflicting field.
+            let change = sidebar::policy(field, 500., "linear");
+            let late = keyframes(
+                &[
+                    block(&[number(35, 1.)]),
+                    block(&[number(35, 0.5), number(layout, to)]),
+                ],
+                1000.,
+                "linear",
+                &[0],
+            );
+            for run in [regular(layout), regular(paint), late] {
+                let mut fields = [run, number(paint, to), change.clone()];
+                for _ in 0..2 {
+                    assert!(p.apply(&set(2, 4, owner(&fields)), 1.).is_err());
+                    fields.reverse();
+                }
+            }
+            assert!(t.encode() == accepted);
+            t.sample_motion(at(500));
+            t.refresh(160., 90., 1.).unwrap();
+            let x = if tag == layout { occupied } else { 40. };
+            assert_eq!(t.layers.frames[t.elements.ids[&3]].x, x);
+            let half = t.seal().unwrap();
+            assert_eq!(hit(&half, x + 2., 3.), Some((3, 2., 3.)));
+            let mut plain = Tree::default();
+            plain
+                .upload(&scene(owner(&[number(tag, (from + to) / 2.)])))
+                .unwrap();
+            plain.refresh(160., 90., 1.).unwrap();
+            let cold = plain.seal().unwrap();
+            assert!(half.rasterize().unwrap() == cold.rasterize().unwrap());
+            for y in (1..61).step_by(3) {
+                for x in 0..76 {
+                    assert_eq!(
+                        hit(&half, x as f32, y as f32),
+                        hit(&cold, x as f32, y as f32)
+                    );
+                }
+            }
+            t.sample_motion(at(1000));
+            t.refresh(160., 90., 1.).unwrap();
+            let _end = t.seal().unwrap();
+            t.motion_endpoints().observe(at(1000));
+            assert!(!t.motion_active());
+        }
+    }
+}
