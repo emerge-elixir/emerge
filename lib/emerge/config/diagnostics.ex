@@ -59,9 +59,25 @@ defmodule Emerge.Config.Diagnostics do
   Wayland frame-callback timings require a matched handoff; neither callbacks
   nor time in the graphics API measure physical scanout or device execution.
 
-  The report also includes sealed scene sizes, target reuse, and renderer-local
-  raster and SVG accounting. The legacy paint-layer cache, DRM and video metrics
-  are not available on these paths. Slow draw or present operations (at least
+  `snapshot.gpu.render_elapsed` measures the draw on the device timeline for
+  supported OpenGL and Vulkan contexts on Wayland and DRM, and for headless
+  Vulkan PRIME output. OpenGL times the surface flush and resolve. Vulkan
+  timestamps bracket the flush and submission on the drawing queue. Both
+  intervals can include stalls and gaps between commands. They do not measure
+  shader busy time, video decode, compositor time or end-to-end latency.
+  Queries add overhead and can affect scheduling. Raster output and target
+  reuse don't produce GPU samples. A draw can be measured even if its frame
+  never reaches the display.
+
+  Check `snapshot.gpu.available`, `render_elapsed.count` and `pending_samples`.
+  Query results arrive asynchronously, even when drawing stops. A full query
+  pool skips measurement, not drawing. Disjoint (invalidated clock), failed,
+  skipped and stale results have separate counters. `:take` can return a
+  draining error; retry to collect that window. `:peek` already reads the new
+  window. `:reset` discards both. See `EmergeSkia.stats/2`.
+
+  The report also includes sealed scene sizes, target reuse, video counters and
+  renderer-local raster and SVG accounting. Slow draw or present operations (at least
   4 ms) can emit an info-level `renderer_slow_frame` message, at most once per
   stage per second when stats logging is enabled.
 

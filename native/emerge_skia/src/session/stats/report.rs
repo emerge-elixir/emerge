@@ -61,6 +61,24 @@ pub(super) fn format(owner: &Owner, r: &Reading) -> String {
             line(&mut out, name, value);
         }
     }
+    let g = r.counts.gpu;
+    if g.available || g.render_elapsed.count != 0 {
+        line(&mut out, "GPU render elapsed", g.render_elapsed);
+    } else {
+        out.push_str("    GPU render elapsed: unavailable\n");
+    }
+    if g.available || g.failed_samples != 0 {
+        writeln!(
+            out,
+            "    GPU queries: pending={} disjoint={} saturated={} failed={} stale={}",
+            g.pending_samples,
+            g.disjoint_discarded_samples,
+            g.pool_saturated_sample_skips,
+            g.failed_samples,
+            g.stale_epoch_samples
+        )
+        .unwrap();
+    }
     for (label, sample) in ["edit decode", "edit prepare", "edit apply"]
         .into_iter()
         .zip(r.counts.edits)

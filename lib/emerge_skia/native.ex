@@ -701,7 +701,7 @@ defmodule EmergeSkia.Native do
         }
 
   @typedoc """
-  Native stats payload. Current schema version: 27.
+  Native stats payload. Current schema version: 28.
   """
   @type stats_snapshot :: %{
           required(:version) => pos_integer(),
@@ -735,6 +735,15 @@ defmodule EmergeSkia.Native do
             required(:refresh) => duration_stats(),
             required(:event_resolve) => duration_stats(),
             required(:patch_tree_process) => duration_stats()
+          },
+          required(:gpu) => %{
+            required(:available) => boolean(),
+            required(:render_elapsed) => duration_stats(),
+            required(:pending_samples) => non_neg_integer(),
+            required(:disjoint_discarded_samples) => non_neg_integer(),
+            required(:pool_saturated_sample_skips) => non_neg_integer(),
+            required(:failed_samples) => non_neg_integer(),
+            required(:stale_epoch_samples) => non_neg_integer()
           },
           required(:drm) => %{
             required(:forced_gpu_finish_before_swap) => duration_stats(),

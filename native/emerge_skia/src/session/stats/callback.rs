@@ -90,6 +90,7 @@ mod tests {
         );
         assert_eq!(
             s.reading(StatsCommandNif::Peek)
+                .unwrap()
                 .counts
                 .timings
                 .pipeline
@@ -98,7 +99,7 @@ mod tests {
         );
         Callback::handed(&mut c, id, at(7), &s);
         assert!(c.is_none());
-        let t = s.reading(StatsCommandNif::Take).counts.timings;
+        let t = s.reading(StatsCommandNif::Take).unwrap().counts.timings;
         assert_eq!(
             (
                 t.pipeline.count,
@@ -113,6 +114,7 @@ mod tests {
         assert!(c.is_none());
         assert_eq!(
             s.reading(StatsCommandNif::Peek)
+                .unwrap()
                 .counts
                 .timings
                 .pipeline_swap_to_frame_callback

@@ -1,6 +1,7 @@
 //! Render directly to a linear Vulkan image, release to EXTERNAL and export
 //! its sync file. Each exported allocation is immutable: no producer reuse
 //! can race a late holder. Only file descriptors leave the device thread.
+use crate::session::stats::gpu::VkTimer;
 use crate::vk_window::selection_node::open_selection_node;
 use crate::{
     session::{DeviceReport, DrmReport},
@@ -43,6 +44,7 @@ struct Context {
     signal: ExportableSyncFdSemaphore,
 }
 pub(in crate::session) struct Device {
+    pub(super) timer: VkTimer,
     gpu: Option<Box<Context>>,
     first: Option<ExportedDmaBufImage>,
     pub bytes: usize,
@@ -89,6 +91,7 @@ impl Device {
         let signal = ExportableSyncFdSemaphore::new(dev.clone())?;
         Ok((
             Self {
+                timer: VkTimer::disabled(),
                 gpu: Some(Box::new(Context { ctx, signal })),
                 first: Some(first),
                 bytes,
@@ -139,13 +142,15 @@ impl Device {
             };
             unsafe { info.set_signal_semaphores(std::slice::from_mut(&mut sem)) };
             let ctx = gpu.ctx.direct_context_mut()?;
-            if ctx
-                .flush_surface_with_texture_state(s, &info, Some(&state))
-                .map_err(|e| format!("PRIME flush: {e:?}"))?
-                != gpu::SemaphoresSubmitted::Yes
-                || !ctx.submit(gpu::SyncCpu::No)
-                || ctx.abandoned()
-            {
+            let submitted = self.timer.flush(|_| {
+                Ok::<_, String>(
+                    ctx.flush_surface_with_texture_state(s, &info, Some(&state))
+                        .map_err(|e| format!("PRIME flush: {e:?}"))?
+                        == gpu::SemaphoresSubmitted::Yes
+                        && ctx.submit(gpu::SyncCpu::No),
+                )
+            })?;
+            if !submitted || ctx.abandoned() {
                 return Err("PRIME GPU submission failed".into());
             }
             let fence = gpu.signal.export_submitted_sync_fd()?;

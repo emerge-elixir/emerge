@@ -81,16 +81,18 @@ fn ganesh(display: &Display) -> Result<gpu::DirectContext, String> {
     direct_contexts::make_gl(interface, None).ok_or_else(|| "failed to initialize Ganesh GL".into())
 }
 struct Offscreen {
+    timer: crate::session::stats::gpu::GlTimer,
     video: Option<crate::session::video::prime::direct::Reader>,
     context: gpu::DirectContext,
     _egl: PossiblyCurrentContext,
 }
 impl Renderer for Offscreen {
-    fn media(&mut self, owner: &Owner) -> Result<Option<std::time::Instant>, String> {
-        match &mut self.video {
-            Some(reader) => reader.service(&mut self.context, owner),
-            None => Ok(None),
-        }
+    fn service(&mut self, owner: &Owner) -> Result<Option<std::time::Instant>, String> {
+        let media = match &mut self.video {
+            Some(reader) => reader.service(&mut self.context, owner)?,
+            None => None,
+        };
+        Ok(media.into_iter().chain(self.timer.poll()).min())
     }
     fn stop_media(&mut self, owner: &Owner) {
         if let Some(reader) = &mut self.video {
@@ -124,14 +126,17 @@ impl Renderer for Offscreen {
         _: &(),
         times: &mut crate::session::stats::DrawTimes,
     ) -> Result<textures::Image, String> {
-        let mut t = gpu::surfaces::get_backend_texture(
-            s,
-            skia_safe::surface::BackendHandleAccess::FlushRead,
-        )
-        .ok_or("unshareable GL render target")?;
-        // Same two calls and order as flush_and_submit_surface, including
-        // submission on a flush error. Time the host calls, not GPU execution.
-        let flushed = times.time(|p| &mut p.gpu_flush, || self.context.flush_surface(s));
+        let (mut t, flushed) = self.timer.flush(|| {
+            let t = gpu::surfaces::get_backend_texture(
+                s,
+                skia_safe::surface::BackendHandleAccess::FlushRead,
+            )
+            .ok_or("unshareable GL render target")?;
+            // Same two calls and order as flush_and_submit_surface, including
+            // submission on a flush error. Time the host calls, not GPU execution.
+            let flushed = times.time(|p| &mut p.gpu_flush, || self.context.flush_surface(s));
+            Ok::<_, String>((t, flushed))
+        })?;
         let submitted = times.time(|p| &mut p.submit, || self.context.submit(gpu::SyncCpu::Yes));
         flushed.map_err(driver_error)?;
         if !submitted || self.context.abandoned() {
@@ -256,6 +261,7 @@ impl Gl {
                 None,
             )?;
             Ok(Offscreen {
+                timer: crate::session::stats::gpu::GlTimer::new(&draw_owner.stats, &display),
                 context,
                 video,
                 _egl: egl,

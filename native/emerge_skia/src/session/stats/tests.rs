@@ -12,12 +12,12 @@ fn closing_a_window_resets_samples_but_keeps_gauges() {
     }
     let end = w.start + Duration::from_millis(500);
     for cmd in [StatsCommandNif::Peek, StatsCommandNif::Take] {
-        let r = w.close(cmd, end);
+        let r = w.close(cmd, end).unwrap();
         let t = r.counts.timings.present_submit;
         assert_eq!((t.count, t.min_ms, t.avg_ms, t.max_ms), (3, 1., 4., 7.));
         assert_eq!(r.frames().fps, 6.);
     }
-    let idle = w.close(StatsCommandNif::Take, end + PERIOD);
+    let idle = w.close(StatsCommandNif::Take, end + PERIOD).unwrap();
     assert_eq!(idle.frames().frame_count, 0);
     assert_eq!(idle.frames().display_fps, 100.);
     assert_eq!((idle.layout, idle.packed), ([5, 2, 4], [6, 12, 3]));
@@ -44,7 +44,7 @@ fn full_reader_is_a_subset_of_refusals_not_a_native_lease_release() {
         Err(&video::Refusal::Failed("reader stopped".into())),
         None,
     );
-    let counts = stats.reading(StatsCommandNif::Take).counts;
+    let counts = stats.reading(StatsCommandNif::Take).unwrap().counts;
     assert_eq!(
         (
             counts.media.dmabuf_submitted,
@@ -61,7 +61,14 @@ fn full_reader_is_a_subset_of_refusals_not_a_native_lease_release() {
         ),
         (0, 0, 0)
     );
-    assert_eq!(stats.reading(StatsCommandNif::Peek).counts.reader_busy, 0);
+    assert_eq!(
+        stats
+            .reading(StatsCommandNif::Peek)
+            .unwrap()
+            .counts
+            .reader_busy,
+        0
+    );
 }
 
 #[cfg(all(
@@ -79,7 +86,7 @@ fn direct_import_and_eventual_lease_retirement_can_land_in_different_windows() {
         Ok(&video::Outcome::Direct),
         Some(Duration::from_micros(80)),
     );
-    let v = s.reading(StatsCommandNif::Take).counts.media;
+    let v = s.reading(StatsCommandNif::Take).unwrap().counts.media;
     assert_eq!(
         (
             v.direct_gpu_imports,
@@ -92,7 +99,7 @@ fn direct_import_and_eventual_lease_retirement_can_land_in_different_windows() {
     );
     s.gpu_retired(true, true);
     s.gpu_video_draws(3, 2);
-    let v = s.reading(StatsCommandNif::Peek).counts.media;
+    let v = s.reading(StatsCommandNif::Peek).unwrap().counts.media;
     assert_eq!(
         (
             v.dmabuf_submitted,

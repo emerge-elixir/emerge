@@ -5,6 +5,7 @@ use super::{
     core::{Card, duplicate_card},
     gpu::CanvasTarget,
 };
+use crate::session::stats::gpu::GlTimer;
 use drm::control::{Device as _, FbCmd2Flags, framebuffer};
 use gbm::{AsRaw, BufferObject, BufferObjectFlags, Device, Format, Modifier};
 use glutin::{
@@ -45,6 +46,7 @@ impl Drop for Current {
     }
 }
 pub(super) struct Gl {
+    timer: Option<GlTimer>,
     video: Option<crate::session::video::prime::direct::Reader>,
     surface: Surface,
     finish: bool,
@@ -63,8 +65,13 @@ fn err(e: impl std::fmt::Display) -> String {
     format!("DRM EGL/GBM: {e}")
 }
 impl Gl {
-    pub fn start_video(&mut self, owner: &super::Owner, wake: super::Wake) -> Result<(), String> {
+    pub fn start_services(
+        &mut self,
+        owner: &super::Owner,
+        wake: super::Wake,
+    ) -> Result<(), String> {
         if self.canvas.is_some() {
+            self.timer = Some(GlTimer::new(&owner.stats, &self._display.0));
             self.video = crate::session::video::prime::direct::Reader::gl(
                 &self._display.0,
                 &mut self.ctx,
@@ -74,14 +81,15 @@ impl Gl {
         }
         Ok(())
     }
-    pub fn service_video(
-        &mut self,
-        owner: &super::Owner,
-    ) -> Result<Option<std::time::Instant>, String> {
-        match &mut self.video {
-            Some(r) => r.service(&mut self.ctx, owner),
-            None => Ok(None),
-        }
+    pub fn service(&mut self, owner: &super::Owner) -> Result<Option<std::time::Instant>, String> {
+        let media = match &mut self.video {
+            Some(r) => r.service(&mut self.ctx, owner)?,
+            None => None,
+        };
+        Ok(media
+            .into_iter()
+            .chain(self.timer.as_mut().and_then(GlTimer::poll))
+            .min())
     }
     pub fn stop_video(&mut self, owner: &super::Owner) {
         if let Some(mut r) = self.video.take() {
@@ -173,6 +181,7 @@ impl Gl {
             .transpose()?;
         Ok(Self {
             video: None,
+            timer: None,
             surface,
             finish,
             ctx,
@@ -247,16 +256,23 @@ impl Gl {
             self.surface.canvas().draw_image(image, (0, 0), None);
             super::Pixels::Cpu(Arc::new(rgba))
         };
-        self.ctx
-            .flush_and_submit_surface(
-                &mut self.surface,
-                if self.finish {
-                    gpu::SyncCpu::Yes
-                } else {
-                    gpu::SyncCpu::No
-                },
-            )
-            .map_err(err)?;
+        let sync = if self.finish {
+            gpu::SyncCpu::Yes
+        } else {
+            gpu::SyncCpu::No
+        };
+        if let Some(timer) = &mut self.timer {
+            let flushed = timer.flush(|| self.ctx.flush_surface(&mut self.surface));
+            let submitted = self.ctx.submit(sync);
+            flushed.map_err(err)?;
+            if !submitted {
+                return Err("DRM GL submit failed".into());
+            }
+        } else {
+            self.ctx
+                .flush_and_submit_surface(&mut self.surface, sync)
+                .map_err(err)?;
+        }
         self.drawable.swap_buffers(&self.egl.0).map_err(err)?;
         // Exactly once per successful swap. FB metadata is attached to the BO, not
         // recreated every time GBM returns the same front buffer.
@@ -285,6 +301,10 @@ mod tests {
         let (card, node, pointer) = super::super::tests::render_node();
         for upload in [false, true] {
             let mut g = Gl::allocate(card.clone(), (64, 32), upload, false).unwrap();
+            let stats = crate::session::stats::Collector::new(true, false, None);
+            if !upload {
+                g.timer = Some(GlTimer::new(&stats, &g._display.0));
+            }
             let fixture = (!upload).then(|| {
                 crate::session::video::prime::direct::Reader::check_gl(
                     &g._display.0,
@@ -313,6 +333,12 @@ mod tests {
                 } else {
                     g.installed();
                 }
+                while let Some(next) = g.timer.as_mut().and_then(GlTimer::poll) {
+                    std::thread::sleep(next.saturating_duration_since(std::time::Instant::now()));
+                }
+            }
+            if !upload {
+                stats.check_device_timer(3);
             }
         }
     }

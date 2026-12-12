@@ -282,7 +282,10 @@ pub(super) fn run(
             #[cfg(feature = "opengl")]
             Device::Gl(_) => None,
             #[cfg(feature = "vulkan")]
-            Device::Vk(v) => v.video.take(),
+            Device::Vk(v) => {
+                v.start_timer(&owner.stats);
+                v.video.take()
+            }
             Device::Raster(_) => None,
         };
         if let Some(r) = &reader {
@@ -304,7 +307,7 @@ pub(super) fn run(
     let wake = Wake::Channel(tx.clone());
     #[cfg(feature = "opengl")]
     if let Some(Device::Gl(g)) = &mut output.device {
-        g.start_video(owner, wake.clone())?;
+        g.start_services(owner, wake.clone())?;
     }
     let mut env = OwnedEnv::new();
     let mut monitor = hotplug::Monitor::new(c.monitor, Instant::now());
@@ -327,18 +330,18 @@ pub(super) fn run(
                 None => {}
             }
             display.controls_with(owner, &mut env, |i| output.pin(i));
-            #[cfg(feature = "opengl")]
-            let media = match &mut output.device {
-                Some(Device::Gl(g)) => g.service_video(owner)?,
+            let service = match &mut output.device {
+                #[cfg(feature = "vulkan")]
+                Some(Device::Vk(v)) => v.poll_timer(),
+                #[cfg(feature = "opengl")]
+                Some(Device::Gl(g)) => g.service(owner)?,
                 _ => None,
             };
-            #[cfg(not(feature = "opengl"))]
-            let media = None;
             let control_deadline = display
                 .report_due(owner)
                 .into_iter()
                 .chain(display.input_deadline(owner, &mut env))
-                .chain(media)
+                .chain(service)
                 .min();
             if monitor.suspended() {
                 // Stop and control requests still wake the worker during an indefinite absence.

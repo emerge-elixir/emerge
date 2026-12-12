@@ -53,6 +53,7 @@ impl Sink {
         let quota = owner.admission.media_quota();
         let preflight = quota.reserve_reader(self.size.0 as usize * self.size.1 as usize * 4)?;
         let (mut device, report) = device::Device::new(self.opts.drm_node.as_deref(), self.size)?;
+        device.timer = stats::gpu::VkTimer::primary(&owner.stats, &device.dev);
         drop(preflight);
         let mut first_grant = Some(quota.reserve_reader(device.bytes)?);
         let _ = owner.selected.set(Selected::Vk(report));
@@ -66,11 +67,13 @@ impl Sink {
                 .send(Ok(wake.clone()))
                 .map_err(|_| "PRIME startup cancelled")?;
             while !owner.lifecycle.stop.load(Ordering::Acquire) {
+                let timer = device.timer.poll();
                 display.controls(owner, &mut env);
                 let control = display
                     .report_due(owner)
                     .into_iter()
                     .chain(display.input_deadline(owner, &mut env))
+                    .chain(timer)
                     .min();
                 let (frame, deadline) = if holders.load(Ordering::Acquire) < self.opts.max_in_flight
                 {

@@ -1,5 +1,5 @@
 /// Bump whenever the public `EmergeSkia.stats/2` payload shape changes.
-const STATS_SCHEMA_VERSION: u64 = 27;
+const STATS_SCHEMA_VERSION: u64 = 28;
 
 #[derive(Clone, Copy, Debug, Default, rustler::NifMap)]
 pub(super) struct StatsConfigureNif {
@@ -23,6 +23,7 @@ pub(super) struct StatsSnapshotNif {
     window: StatsWindowNif,
     frames: StatsFrameSnapshotNif,
     timings: StatsTimingSnapshotNif,
+    gpu: GpuStats,
     drm: StatsDrmSnapshotNif,
     counters: StatsCounterSnapshotNif,
 }
@@ -67,6 +68,17 @@ struct DurationStatsNif {
     avg_ms: f64,
     min_ms: f64,
     max_ms: f64,
+}
+
+#[derive(Clone, Copy, Debug, Default, rustler::NifMap)]
+struct GpuStats {
+    available: bool,
+    render_elapsed: DurationStatsNif,
+    pending_samples: u64,
+    disjoint_discarded_samples: u64,
+    pool_saturated_sample_skips: u64,
+    failed_samples: u64,
+    stale_epoch_samples: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default, rustler::NifMap)]

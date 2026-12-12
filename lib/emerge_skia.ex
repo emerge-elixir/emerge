@@ -874,13 +874,17 @@ defmodule EmergeSkia do
   counters. Renderer collection is startup-only; `{:configure, %{enabled: boolean}}`
   is not supported for renderer handles.
 
-  `:take` and `:reset` may return a draining error while asynchronous GPU samples
-  finish on backends with GPU timer queries; retry the same command to complete
-  the closed window. Retained Wayland and binary headless measure host calls,
-  not GPU execution. Their `renderer_stats` logs also describe edit preparation,
-  retained scene sizes and asset memory alongside retained video submissions, drops, copies and media-only handoffs.
-  A timing field with `count: 0` has no samples; its duration fields are not
-  measurements. The stats schema version is `27`. The macOS host returns `{:error, :not_supported}` for this API;
+  `snapshot.gpu.render_elapsed` reports device time in milliseconds on supported
+  OpenGL and Vulkan renderers. Check `snapshot.gpu.available` and sample count;
+  a timing with `count: 0` is not a measurement. `timings.render_gpu_flush` and
+  `timings.render_submit` measure host calls, not GPU execution.
+
+  If GPU queries are outstanding, `:take` freezes that window and returns a
+  draining error. Retry `:take` to collect it. Meanwhile `:peek` reads the new
+  active window. `:reset` discards both windows immediately. Periodic summaries
+  use the same `:take` operation; avoid mixing them with manual window closure.
+
+  The stats schema version is `28`. The macOS host returns `{:error, :not_supported}` for this API;
   use `diagnostics: [logs: [:stats]]` for its periodic summaries instead.
   """
   @spec stats(renderer(), Native.stats_command()) ::

@@ -1,11 +1,21 @@
-//! Session-local, opt-in wall-clock measurements. Only fixed-size samples cross
+//! Session-local, opt-in host and device measurements. Only fixed-size samples cross
 //! the stats lock. No tree walks, driver queries or waiting for another stage.
 use super::*;
 use std::ops::Range;
 include!("stats/schema.rs");
 #[cfg(all(target_os = "linux", feature = "wayland"))]
 mod callback;
+#[cfg(any(
+    test,
+    all(
+        target_os = "linux",
+        any(feature = "wayland", feature = "drm"),
+        any(feature = "opengl", feature = "vulkan")
+    )
+))]
+pub(super) mod gpu;
 mod report;
+
 #[cfg(test)]
 mod tests;
 #[cfg(all(target_os = "linux", feature = "wayland"))]
@@ -61,6 +71,7 @@ impl DurationStatsNif {
 }
 #[derive(Clone, Copy, Default)]
 struct Counts {
+    gpu: GpuStats,
     media: MediaStats,
     // Log-only subset of the v26 rejected count; not a publication or release.
     reader_busy: u64,
@@ -80,7 +91,7 @@ pub(super) struct EditTimes {
 }
 
 // Profile one producer turn locally, then record it once. No stats locks
-// between Skia flush and submit and no additional GPU synchronization.
+// between Skia flush and submit. Timer queries are accounted separately.
 #[derive(Default)]
 pub(super) struct DrawTimes {
     pub began: Option<Instant>,
@@ -105,6 +116,8 @@ impl DrawTimes {
     }
 }
 struct Window {
+    epoch: u64,
+    draining: Option<Box<Reading>>,
     start: Instant,
     counts: Counts,
     // Gauges survive :take/:reset. They aren't samples from the new window.
@@ -116,6 +129,8 @@ struct Window {
 impl Window {
     fn new(interval: Option<Duration>) -> Self {
         Self {
+            epoch: 0,
+            draining: None,
             start: Instant::now(),
             counts: Counts::default(),
             interval,
@@ -124,10 +139,22 @@ impl Window {
             last_slow: [None; 2],
         }
     }
-    fn close(&mut self, cmd: StatsCommandNif, now: Instant) -> Reading {
+    fn close(&mut self, cmd: StatsCommandNif, now: Instant) -> Result<Reading, u64> {
+        // Take freezes the window once, even when more frames keep arriving.
+        // A reset explicitly discards both windows; old results cannot enter the new one.
+        if matches!(cmd, StatsCommandNif::Take)
+            && let Some(r) = &self.draining
+        {
+            let pending = r.counts.gpu.pending_samples;
+            if pending != 0 {
+                return Err(pending);
+            }
+            return Ok(*self.draining.take().unwrap());
+        }
+
         let discard = matches!(cmd, StatsCommandNif::Reset);
         let reset = discard || matches!(cmd, StatsCommandNif::Take);
-        let reading = Reading {
+        let mut reading = Reading {
             elapsed: if discard {
                 Duration::ZERO
             } else {
@@ -143,10 +170,21 @@ impl Window {
             packed: self.packed,
         };
         if reset {
+            self.epoch = self.epoch.wrapping_add(1);
             self.start = now;
+            let available = self.counts.gpu.available;
             self.counts = Counts::default();
+            self.counts.gpu.available = available;
+            if discard {
+                self.draining = None;
+                reading.counts.gpu.available = available;
+            } else if reading.counts.gpu.pending_samples != 0 {
+                let pending = reading.counts.gpu.pending_samples;
+                self.draining = Some(Box::new(reading));
+                return Err(pending);
+            }
         }
-        reading
+        Ok(reading)
     }
 }
 #[derive(Default)]
@@ -180,11 +218,12 @@ struct Enabled {
     logging: bool,
     assets: Mutex<Option<crate::raster_assets::Usage>>,
 }
-pub(super) struct Collector(Option<Box<Enabled>>);
+#[derive(Clone)]
+pub(super) struct Collector(Option<Arc<Enabled>>);
 impl Collector {
     pub(super) fn new(enabled: bool, logging: bool, interval: Option<Duration>) -> Self {
         Self((enabled || logging).then(|| {
-            Box::new(Enabled {
+            Arc::new(Enabled {
                 window: Mutex::new(Window::new(interval)),
                 logging,
                 assets: Default::default(),
@@ -257,9 +296,23 @@ impl Collector {
             w.layout = tree.layout_entries();
         });
     }
-    fn reading(&self, cmd: StatsCommandNif) -> Reading {
+    fn reading(&self, cmd: StatsCommandNif) -> Result<Reading, u64> {
         self.update(|w| w.close(cmd, Instant::now()))
-            .unwrap_or_default()
+            .unwrap_or_else(|| Ok(Reading::default()))
+    }
+    // Leave the closing window intact and reschedule only the report, not a draw.
+    fn log_window(&self, due: &mut Instant, now: Instant) -> Option<Reading> {
+        if now < *due {
+            return None;
+        }
+        let ready = self.reading(StatsCommandNif::Take).ok();
+        *due = now
+            + if ready.is_some() {
+                PERIOD
+            } else {
+                Duration::from_millis(10)
+            };
+        ready
     }
     fn log_slow(&self, stage: usize, d: Duration) -> bool {
         self.0.as_ref().is_some_and(|s| s.logging)
@@ -347,10 +400,7 @@ impl Display {
     // drawable targets or frame callbacks. It does not grant draw credit.
     pub(super) fn report_due(&mut self, owner: &Owner) -> Option<Instant> {
         let due = self.next_report.as_mut()?;
-        let now = Instant::now();
-        if now >= *due {
-            *due = now + PERIOD;
-            let r = owner.stats.reading(StatsCommandNif::Take);
+        if let Some(r) = owner.stats.log_window(due, Instant::now()) {
             owner.info("renderer_stats", || report::format(owner, &r));
         }
         Some(*due)
@@ -436,7 +486,9 @@ pub(super) fn snapshot(owner: &Owner, cmd: StatsCommandNif) -> Result<StatsSnaps
     if matches!(cmd, StatsCommandNif::Configure(_)) {
         return Err("renderer stats are configured when the renderer starts".into());
     }
-    let r = owner.stats.reading(cmd);
+    let r = owner.stats.reading(cmd).map_err(|n| {
+        format!("renderer stats window is draining {n} asynchronous GPU sample(s); retry :take")
+    })?;
     let enabled = owner.stats.0.is_some();
     let mut snap = StatsSnapshotNif {
         version: STATS_SCHEMA_VERSION,
@@ -456,7 +508,17 @@ pub(super) fn snapshot(owner: &Owner, cmd: StatsCommandNif) -> Result<StatsSnaps
         timings: r.counts.timings,
         ..Default::default()
     };
+    snap.gpu = r.counts.gpu;
+    if owner.backend == "drm" {
+        snap.drm.gpu_render_elapsed = snap.gpu.render_elapsed;
+        snap.drm.gpu_render_elapsed_disjoint_discarded_samples =
+            snap.gpu.disjoint_discarded_samples;
+        snap.drm.gpu_render_elapsed_pool_saturated_sample_skips =
+            snap.gpu.pool_saturated_sample_skips;
+        snap.drm.gpu_render_elapsed_stale_epoch_samples = snap.gpu.stale_epoch_samples;
+    }
     snap.counters.pipeline = r.counts.pipeline;
+
     let v = r.counts.media;
     snap.counters.video.retained = v;
     snap.counters.video.submitted = v.binary_submitted + v.dmabuf_submitted;
@@ -563,5 +625,23 @@ impl Collector {
             w.counts.media.prime_exports += 1;
             w.counts.media.prime_export_bytes += bytes as u64;
         });
+    }
+}
+
+#[cfg(all(
+    test,
+    target_os = "linux",
+    feature = "drm",
+    any(feature = "opengl", feature = "vulkan")
+))]
+impl Collector {
+    pub(super) fn check_device_timer(&self, expected: u64) {
+        let stats = self.reading(StatsCommandNif::Take).unwrap().counts.gpu;
+        eprintln!("{stats:?}");
+        assert!(stats.available);
+        assert_eq!(stats.render_elapsed.count, expected);
+        assert!(stats.render_elapsed.max_ms > 0.);
+        assert_eq!(stats.failed_samples, 0);
+        assert_eq!(stats.disjoint_discarded_samples, 0);
     }
 }

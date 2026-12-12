@@ -96,7 +96,8 @@ defmodule EmergeSkia.DiagnosticsTest do
       assert_receive {:emerge_skia_frame, _}, 2_000
       assert :ok = EmergeSkia.send_input(renderer, {:pointer_move, {1, 1}})
       assert {:ok, s} = EmergeSkia.stats(renderer, :peek)
-      assert s.version == 27
+      assert s.version == 28
+      assert %{available: false, pending_samples: 0, render_elapsed: %{count: 0}} = s.gpu
       assert s.frames.frame_count == 2
       assert s.counters.pipeline.scenes_constructed == 2
       assert s.timings.patch_tree_process.count == 2
@@ -148,6 +149,7 @@ defmodule EmergeSkia.DiagnosticsTest do
       end
 
       assert report =~ "\n    render gpu flush: unavailable (raster output)"
+      assert report =~ "\n    GPU render elapsed: unavailable"
       assert report =~ "reused installed drawing targets=1"
 
       for section <- [

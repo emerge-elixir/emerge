@@ -144,7 +144,7 @@ defmodule EmergeSkia.TreeTest do
 
       {:ok, disabled_stats} = Native.stats(tree, :peek)
       refute disabled_stats.enabled
-      assert disabled_stats.version == 27
+      assert disabled_stats.version == 28
       assert disabled_stats.rendering_api == nil
       assert disabled_stats.drm.missed_vblanks == 0
       assert disabled_stats.drm.gpu_render_elapsed.count == 0

@@ -2,6 +2,7 @@
 //! changes their layout. The second queue reads TRANSFER_SRC_OPTIMAL; it
 //! never executes graphics commands or borrows the drawing context.
 use super::*;
+use crate::session::stats::gpu::VkTimer;
 use crate::session::wayland::textures::{self, Renderer};
 use skia_safe::{
     ColorType,
@@ -75,6 +76,7 @@ impl Drawing {
     }
 }
 pub(super) struct DrawContext {
+    timer: VkTimer,
     reader: Option<crate::session::video::prime::direct::Reader>,
     ctx: GaneshContext,
     device: Arc<VulkanDevice>,
@@ -100,6 +102,7 @@ impl DrawContext {
             return Err("Vulkan qualification did not complete".into());
         }
         Ok(Self {
+            timer: VkTimer::new(&owner.stats, &device, queue, family),
             ctx,
             reader,
             device,
@@ -108,12 +111,13 @@ impl DrawContext {
     }
 }
 impl Renderer for DrawContext {
-    fn media(&mut self, owner: &Owner) -> Result<Option<std::time::Instant>, String> {
-        if let Some(r) = &mut self.reader {
-            r.service(self.ctx.direct_context_mut()?, owner)
+    fn service(&mut self, owner: &Owner) -> Result<Option<std::time::Instant>, String> {
+        let media = if let Some(r) = &mut self.reader {
+            r.service(self.ctx.direct_context_mut()?, owner)?
         } else {
-            Ok(None)
-        }
+            None
+        };
+        Ok(media.into_iter().chain(self.timer.poll()).min())
     }
     fn stop_media(&mut self, owner: &Owner) {
         if let Some(r) = &mut self.reader
@@ -215,13 +219,20 @@ impl Renderer for DrawContext {
         let mut info = gpu::FlushInfo::default();
         unsafe { info.set_signal_semaphores(std::slice::from_mut(&mut sem)) };
         let ctx = self.ctx.direct_context_mut()?;
-        if times.time(
-            |p| &mut p.gpu_flush,
-            || ctx.flush_surface_with_texture_state(s, &info, Some(&state)),
-        ) != Ok(gpu::SemaphoresSubmitted::Yes)
-            || !times.time(|p| &mut p.submit, || ctx.submit(gpu::SyncCpu::Yes))
-            || ctx.abandoned()
-        {
+        let mut submit_start = None;
+        let submitted = self.timer.flush(|timed| {
+            let flushed = times.time(
+                |p| &mut p.gpu_flush,
+                || ctx.flush_surface_with_texture_state(s, &info, Some(&state)),
+            );
+            submit_start = times.mark();
+            flushed == Ok(gpu::SemaphoresSubmitted::Yes) && (!timed || ctx.submit(gpu::SyncCpu::No))
+        });
+        // The existing completion proof still runs once, after the end marker.
+        // When timed, the semaphore went out with the asynchronous draw above.
+        let done = submitted && ctx.submit(gpu::SyncCpu::Yes);
+        times.submit = submit_start.map(|start| start.elapsed());
+        if !done || ctx.abandoned() {
             return Err("Vulkan draw/resolve failed".into());
         }
         Ok(textures::Image::Vk(Drawing {

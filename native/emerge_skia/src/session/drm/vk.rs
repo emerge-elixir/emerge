@@ -6,6 +6,7 @@ use super::{
     gpu::CanvasTarget,
     modifiers::parse_in_formats_modifiers,
 };
+use crate::session::stats::gpu::VkTimer;
 use crate::{
     session::{DeviceReport, DrmReport},
     vk_window::{
@@ -41,6 +42,7 @@ pub(super) struct Vk {
     renderer: Renderer,
 }
 struct Renderer {
+    timer: VkTimer,
     slots: [Slot; 2],
     next: usize,
     pub(super) canvas: CanvasTarget,
@@ -88,6 +90,12 @@ impl Vk {
             },
             report,
         ))
+    }
+    pub fn start_timer(&mut self, stats: &crate::session::stats::Collector) {
+        self.renderer.timer = VkTimer::primary(stats, &self.renderer.device);
+    }
+    pub fn poll_timer(&mut self) -> Option<std::time::Instant> {
+        self.renderer.timer.poll()
     }
     pub fn quiesce(&self) -> Result<(), String> {
         self.renderer.device.wait_idle("DRM scanout retirement")
@@ -208,6 +216,7 @@ impl Renderer {
         Ok((
             Self {
                 slots,
+                timer: VkTimer::disabled(),
                 next: 0,
                 canvas,
                 ctx,
@@ -240,13 +249,15 @@ impl Renderer {
             gpu::backend_semaphores::make_vk(crate::vk_window::raw::semaphore_to_skia(signal))
         };
         unsafe { info.set_signal_semaphores(std::slice::from_mut(&mut sem)) };
-        let submitted = ctx
-            .flush_surface_with_texture_state(s, &info, Some(&state))
-            .map_err(err)?;
-        if submitted != gpu::SemaphoresSubmitted::Yes
-            || !ctx.submit(gpu::SyncCpu::No)
-            || ctx.abandoned()
-        {
+        let submitted = self.timer.flush(|_| {
+            let submitted = ctx
+                .flush_surface_with_texture_state(s, &info, Some(&state))
+                .map_err(err)?;
+            Ok::<_, String>(
+                submitted == gpu::SemaphoresSubmitted::Yes && ctx.submit(gpu::SyncCpu::No),
+            )
+        })?;
+        if !submitted || ctx.abandoned() {
             return Err("Vulkan scanout buffer release failed".into());
         }
         self.next ^= 1;
@@ -264,6 +275,8 @@ mod tests {
         let (mut r, report) =
             Renderer::allocate(&card, (64, 32), &path, vec![u64::from(Modifier::Linear)]).unwrap();
         assert_eq!(report.drm_node.unwrap().path, path);
+        let stats = crate::session::stats::Collector::new(true, false, None);
+        r.timer = VkTimer::primary(&stats, &r.device);
         let reader =
             crate::session::video::prime::Worker::vk(r.device.clone(), path.clone().into())
                 .expect("linear host-readable Vulkan import");
@@ -284,6 +297,10 @@ mod tests {
             assert_eq!(fd[0].revents, libc::POLLIN);
             super::super::tests::check_bo(&r.slots[slot].bo, &scene);
             assert_eq!(*r.canvas.read().unwrap(), scene.rasterize().unwrap());
+            while let Some(next) = r.timer.poll() {
+                std::thread::sleep(next.saturating_duration_since(std::time::Instant::now()));
+            }
         }
+        stats.check_device_timer(3);
     }
 }

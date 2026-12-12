@@ -30,7 +30,7 @@ impl Drop for Lease {
 
 pub(super) trait Renderer {
     type Storage;
-    fn media(&mut self, _owner: &Owner) -> Result<Option<Instant>, String> {
+    fn service(&mut self, _owner: &Owner) -> Result<Option<Instant>, String> {
         Ok(None)
     }
     fn stop_media(&mut self, _owner: &Owner) {}
@@ -147,7 +147,7 @@ impl Producer {
                         while !stop.load(Ordering::Acquire)
                             && !owner.lifecycle.stop.load(Ordering::Acquire)
                         {
-                            let media = device.media(&owner)?;
+                            let service = device.service(&owner)?;
                             let (next, t) = {
                                 let mut p = lock(&owner.pipe)?;
                                 match p.view.and_then(|v| slots.free(v.size)) {
@@ -159,7 +159,7 @@ impl Producer {
                                 }
                             };
                             let Some((i, f)) = next else {
-                                owner.render.wait(media.into_iter().chain(t).min());
+                                owner.render.wait(service.into_iter().chain(t).min());
                                 continue;
                             };
                             let mut times = owner.stats.draw_times();
