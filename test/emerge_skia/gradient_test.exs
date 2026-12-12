@@ -58,6 +58,47 @@ defmodule EmergeSkia.GradientTest do
     refute render(panel(gradient(rgb, 90))) == pixels
   end
 
+  test "rounded block masks crop the gradient without moving its middle stop" do
+    rounded = fn radius, ink ->
+      render(el([width(px(100)), height(px(50)), radius, Background.color(ink)], none()))
+    end
+
+    corners = Border.rounded_each(10, 5, 10, 5)
+    rgb = [:red, :green, :blue]
+
+    for angle <- [0, 90, 135, -450, 1.0e300] do
+      ink = gradient(rgb, angle)
+      flat = render(panel(ink))
+      assert {_, _, _, 255} = pixel(flat, 0, 0)
+
+      for radius <- [Border.rounded(10), corners] do
+        image = rounded.(radius, ink)
+        solid = rounded.(radius, :white)
+        assert image == rounded.(radius, gradient(rgb, :math.fmod(angle, 360)))
+        assert {0, 0, 0, 0} = pixel(image, 0, 0)
+        assert {r, g, b, 255} = pixel(image, 50, 25)
+        assert g > 245 and r < 10 and b < 10
+
+        for y <- 0..49, x <- 0..99 do
+          {_, _, _, alpha} = pixel(solid, x, y)
+          actual = pixel(image, x, y)
+          assert elem(actual, 3) == alpha
+          if alpha == 255, do: assert(actual == pixel(flat, x, y))
+        end
+      end
+    end
+
+    horizontal = rounded.(corners, gradient(rgb))
+    for {x, y} <- [{1, 1}, {98, 48}], do: assert(pixel(horizontal, x, y) == {0, 0, 0, 0})
+    for {x, y} <- [{98, 1}, {1, 48}], do: assert(elem(pixel(horizontal, x, y), 3) > 0)
+    assert {r, _, 0, 255} = pixel(horizontal, 0, 25)
+    assert {0, _, b, 255} = pixel(horizontal, 99, 25)
+    assert r > 220 and b > 220
+    changed = rounded.(corners, gradient([:red, :white, :blue]))
+    assert {r, g, b, 255} = pixel(changed, 50, 25)
+    assert r > 245 and g > 245 and b > 245
+  end
+
   test "two-stop output retains the original diagonal-axis geometry" do
     pixels = render(panel(gradient([:black, :white])))
 
