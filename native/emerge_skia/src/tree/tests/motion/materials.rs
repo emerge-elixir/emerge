@@ -256,26 +256,37 @@ fn scrolling_a_shadow_loop_keeps_the_scroll_and_shadow_on_the_same_frame() {
         .unwrap()
         .install_at(&mut t, now);
     present_initial(&mut t, now, 800., 600., 1.);
-    let mut d = Tree::for_session(0);
-    Publisher::new(0)
-        .apply(&doc(field(0.25)), 1.)
-        .unwrap()
-        .install_at(&mut d, now);
-    for t in [&mut t, &mut d] {
-        t.refresh(800., 600., 1.).unwrap();
-        assert_eq!(t.layers.scroll.view(t.elements.ids[&1]).range[1], 136.);
-        assert!(set_input(t, 1, [0., 24. / 136.], 1, None));
+    let mut previous = None;
+    for (serial, ms, offset) in [(1, 25, 24.), (2, 50, 51.), (3, 100, 0.)] {
+        let mut d = Tree::for_session(0);
+        Publisher::new(0)
+            .apply(&doc(field((ms % 100) as f64 / 100.)), 1.)
+            .unwrap()
+            .install_at(&mut d, now);
+        d.refresh(800., 600., 1.).unwrap();
+        for tree in [&mut t, &mut d] {
+            assert_eq!(
+                tree.layers.scroll.view(tree.elements.ids[&1]).range[1],
+                136.
+            );
+            let moved = set_input(tree, 1, [0., offset / 136.], serial, None);
+            assert!(moved || offset == 0.);
+        }
+        let got = frame(&mut t, now + Duration::from_millis(ms), 800., 600.);
+        assert!(t.motion_active());
+        assert_paint_only(&t);
+        assert_eq!(
+            t.layers.scroll.view(t.elements.ids[&1]).offset()[1],
+            offset as f32
+        );
+        let (_, id, x, y) = got.hits.target_at(got.viewport, 12., 8.).unwrap();
+        assert_eq!((id, x, y), (2, 12., 8. + offset));
+        let pixels = got.rasterize().unwrap();
+        assert!(pixels == frame(&mut d, now, 800., 600.).rasterize().unwrap());
+        if let Some((old, bytes)) = previous.replace((got, pixels)) {
+            assert!(old.rasterize().unwrap() == bytes);
+        }
     }
-    let got = frame(&mut t, now + Duration::from_millis(25), 800., 600.);
-    assert!(t.motion_active());
-    assert!(
-        !t.layers
-            .trace
-            .iter()
-            .any(|(pass, _, _)| matches!(pass, Measure | Flow | Place | Reflow))
-    );
-    assert_eq!(t.layers.scroll.view(t.elements.ids[&1]).offset()[1], 24.);
-    assert!(got.rasterize().unwrap() == frame(&mut d, now, 800., 600.).rasterize().unwrap());
 }
 
 #[test]
@@ -349,46 +360,63 @@ fn a_text_shadow_patch_during_a_shadow_pulse_matches_both_ordinary_edits() {
                 .collect::<Vec<_>>(),
         )
     };
-    let doc = |f, a| {
-        upload(&[
-            node(1, 4, block(&[px(1, 120.), px(2, 64.), f]), &[2]),
-            node(2, 5, a, &[]),
-        ])
-    };
-    // First-time shadow storage may require a new workspace. Also exercise the fitting edit.
-    for before in [None, Some(0.)] {
-        let start = Instant::now();
-        let mut t = Tree::for_session(0);
-        let mut p = Publisher::new(80);
-        p.apply(
-            &doc(spec(&[field(0.), field(1.)], 100., &[1]), child(before)),
-            1.,
-        )
-        .unwrap()
-        .install_at(&mut t, start);
-        present_initial(&mut t, start, 800., 600., 1.);
-        let initial = frame(&mut t, start, 800., 600.);
-        let id = t.elements.ids[&2];
-        let r = t.layers.frames[id];
-        let now = start + Duration::from_millis(25);
-        p.apply(&set(2, 5, child(Some(7.))), 1.)
+    for pulse in [false, true] {
+        let doc = |f, a| {
+            let parent = if pulse {
+                node(1, 4, block(&[px(1, 120.), px(2, 64.), f]), &[2])
+            } else {
+                node(1, 3, block(&[]), &[2])
+            };
+            upload(&[parent, node(2, 5, a, &[])])
+        };
+        let offset = if pulse { 7. } else { 5. };
+        for before in [None, Some(0.)] {
+            let start = Instant::now();
+            let mut t = Tree::for_session(0);
+            let mut p = Publisher::new(80);
+            p.apply(
+                &doc(spec(&[field(0.), field(1.)], 100., &[1]), child(before)),
+                1.,
+            )
             .unwrap()
-            .install_at(&mut t, now);
-        let after = frame(&mut t, now, 800., 600.);
-        assert_eq!(t.layers.frames[id], r);
-        if before.is_some() {
-            assert!(
-                !t.layers
-                    .trace
-                    .iter()
-                    .any(|(pass, _, _)| matches!(pass, Measure | Flow | Place | Reflow))
-            );
+            .install_at(&mut t, start);
+            present_initial(&mut t, start, 800., 600., 1.);
+            let initial = frame(&mut t, start, 800., 600.);
+            let id = t.elements.ids[&2];
+            let r = t.layers.frames[id];
+            let now = start + Duration::from_millis(25);
+            p.apply(&set(2, 5, child(Some(offset))), 1.)
+                .unwrap()
+                .install_at(&mut t, now);
+            let after = frame(&mut t, now, 800., 600.);
+            assert_eq!(t.layers.frames[id], r);
+            assert_eq!(t.motion_active(), pulse);
+            // First-time shadow storage may require a new workspace.
+            if before.is_some() {
+                assert_paint_only(&t);
+            }
+            let literal = |u, x| {
+                let mut fresh = Tree::default();
+                fresh.upload(&doc(field(u), child(x))).unwrap();
+                frame(&mut fresh, now, 800., 600.).rasterize().unwrap()
+            };
+            let pixels = after.rasterize().unwrap();
+            assert!(pixels == literal(0.25, Some(offset)));
+            assert!(pixels != literal(0.25, before));
+            assert!(pixels != initial.rasterize().unwrap());
+            // Withdrawal and re-addition both fit the already funded storage.
+            for (ms, next) in [(50, None), (125, Some(offset))] {
+                let now = start + Duration::from_millis(ms);
+                p.apply(&set(2, 5, child(next)), 1.)
+                    .unwrap()
+                    .install_at(&mut t, now);
+                let update = frame(&mut t, now, 800., 600.);
+                assert_paint_only(&t);
+                assert_eq!(t.layers.frames[id], r);
+                assert!(update.rasterize().unwrap() == literal((ms % 100) as f64 / 100., next));
+            }
+            assert!(after.rasterize().unwrap() == pixels);
         }
-        let mut fresh = Tree::default();
-        fresh.upload(&doc(field(0.25), child(Some(7.)))).unwrap();
-        let pixels = after.rasterize().unwrap();
-        assert!(pixels == frame(&mut fresh, now, 800., 600.).rasterize().unwrap());
-        assert!(pixels != initial.rasterize().unwrap());
     }
 }
 

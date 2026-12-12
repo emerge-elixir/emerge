@@ -69,17 +69,6 @@ fn a_bad_name_cannot_replace_the_installed_sky_swatch() {
     assert_eq!(r.draw(2., 2., 1.).unwrap(), [0; 16]);
 }
 
-fn assert_paint_only(t: &Tree) {
-    assert!(
-        !t.layers
-            .trace
-            .iter()
-            .any(|(pass, _, _)| matches!(pass, Measure | Flow | Place | Reflow)),
-        "{:?}",
-        t.layers.trace
-    );
-}
-
 #[test]
 fn ordinary_nearby_and_wrapped_labels_inherit_each_color_without_new_layout() {
     use std::time::{Duration, Instant};

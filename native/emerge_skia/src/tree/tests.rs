@@ -169,6 +169,17 @@ fn check_fresh(r: &Raster) {
         assert_eq!(frame, bounds(r, id));
     }
 }
+fn assert_paint_only(t: &Tree) {
+    assert!(
+        !t.layers
+            .trace
+            .iter()
+            .any(|(pass, _, _)| matches!(pass, Measure | Flow | Place | Reflow)),
+        "{:?}",
+        t.layers.trace
+    );
+}
+
 fn ran(r: &Raster, pass: Pass, id: u64) -> bool {
     r.tree
         .layers
