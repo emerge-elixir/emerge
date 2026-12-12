@@ -609,3 +609,97 @@ fn a_shrinking_row_moves_its_follower_without_restoring_child_routes() {
     t.motion_endpoints().observe(ms(1100));
     assert!(p.has_finished_exit());
 }
+
+#[test]
+fn a_front_menu_is_scaled_once_even_when_a_live_sibling_changes_scale_at_removal() {
+    let start = Instant::now();
+    let ms = |m| start + Duration::from_millis(m);
+    let sibling = |scale| {
+        block(&[
+            px(1, 20.),
+            px(2, 20.),
+            number(78, scale),
+            vec![5, 2],
+            vec![6, 2],
+            vec![40, 1],
+        ])
+    };
+    let sample = |t: &mut Tree, at: Instant, alpha: u8| {
+        t.sample_motion(at);
+        t.refresh(480., 320., 1.).unwrap();
+        let s = t.seal().unwrap();
+        let pixels = s.rasterize().unwrap();
+        for (i, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
+            let inside = i % 480 < 245 && i / 480 < 100;
+            assert_eq!(
+                *pixel,
+                if inside { [alpha, 0, 0, alpha] } else { [0; 4] },
+                "at {},{}",
+                i % 480,
+                i / 480
+            );
+        }
+        s
+    };
+    for scaled in [false, true] {
+        let mut p = Publisher::new(0);
+        let mut t = Tree::for_session(0);
+        let host = block(&[vec![1, 0], vec![2, 0], number(78, 1.25)]);
+        let menu = block(&[
+            px(1, 196.),
+            px(2, 80.),
+            color([255, 0, 0]),
+            vec![40, 1],
+            fade(),
+        ]);
+        let kids: &[u64] = if scaled { &[4] } else { &[] };
+        let doc = upload(
+            &[
+                nearby::mounted(node(1, 4, host, kids), &[(6, 2)]),
+                node(2, 3, menu, &[3]),
+                node(3, 4, block(&[px(1, 40.), px(2, 40.), vec![40, 1]]), &[]),
+            ]
+            .into_iter()
+            .chain(scaled.then(|| node(4, 4, sibling(1.1), &[])))
+            .collect::<Vec<_>>(),
+        );
+        p.apply(&doc, 1.).unwrap().install_at(&mut t, start);
+        let old = sample(&mut t, start, 255);
+        let listeners = [(5., 5., 3), (244., 99., 2)].map(|(x, y, id)| {
+            let (key, target, ..) = old.hits.target_at(old.viewport, x, y).unwrap();
+            assert_eq!(target, id);
+            (key, x, y)
+        });
+        if scaled {
+            assert_eq!(t.layers.frames[t.elements.ids[&4]].width, 27.5);
+        }
+        let cut = patch(
+            1,
+            1,
+            &std::iter::once(edges(1, 4, kids))
+                .chain(scaled.then(|| attr_record(4, 4, sibling(1.2))))
+                .collect::<Vec<_>>(),
+        );
+        p.apply_with_frame(&cut, 1., None, old.exit_frame.clone())
+            .unwrap()
+            .install_at(&mut t, ms(1));
+        for (time, alpha) in [(1, 255), (91, 128), (181, 0)] {
+            let gone = sample(&mut t, ms(time), alpha);
+            for (key, x, y) in listeners {
+                assert!(!gone.hits.has_target(key));
+                assert!(gone.hits.captured(key, x, y).is_none());
+                assert!(gone.hits.target_at(gone.viewport, x, y).is_none());
+                assert!(old.hits.has_target(key));
+            }
+            if scaled {
+                assert_eq!(t.layers.frames[t.elements.ids[&4]].width, 30.);
+                assert_eq!(gone.hits.target_at(gone.viewport, 451., 291.).unwrap().1, 4);
+            }
+            assert!(!p.has_finished_exit());
+            t.motion_endpoints().observe(ms(time));
+            assert_eq!(p.has_finished_exit(), time == 181);
+            assert_eq!(t.motion_active(), time < 181);
+        }
+        assert_eq!(&old.rasterize().unwrap()[..4], &[255, 0, 0, 255]);
+    }
+}

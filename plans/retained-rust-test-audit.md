@@ -36,8 +36,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0403, T0404 (partial) | [Bounded length admission](partial-coverage.md): [Both axes and native ingresses](../native/emerge_skia/src/tree/tests/motion/sidebar.rs) and [both live policies](../test/emerge_skia/bounded_fill_test.exs) preserve legal static caps and floors, reject implicit sources and every keyframe order and leave the accepted revision usable. |
 | T0371, T0372, T0373, T0374 (partial) | [Animation field ownership](partial-coverage.md): [Alias validation](../test/emerge/animation_change_test.exs) checks both directions and later rows. [Layout and paint transforms](../native/emerge_skia/src/tree/tests/motion/transforms.rs) reserve different space after refusal; [opacity plus fill](../native/emerge_skia/src/tree/tests/motion/disjoint.rs) works in both orders. |
 | T0683, T0684, T0685, T0686, T0687, T0688, T0689, T0690 (partial) | [Inner clip geometry](partial-coverage.md): [Linear host overdraw](../native/emerge_skia/src/tree/tests/boundaries.rs) checks default masks, border versus padding, four different radii, consumed corners and offset through full pixels and inverse picks. |
+| T0837, T0838, T0842 (partial) | [Nearby on transformed roots](partial-coverage.md): [Scaled departure](../native/emerge_skia/src/tree/tests/motion/exit/list_row.rs) stays 245×100 without routes through a sibling scale edit. [Quarter turns](../native/emerge_skia/src/tree/tests/transforms.rs) check panel edges, pixels and local picks in both directions. |
 
-These 113 cases move to **Witness**: 542 witnessed, 476 partial, 0 gaps, 50 changed, 119 retired.
+These 116 cases move to **Witness**: 545 witnessed, 473 partial, 0 gaps, 50 changed, 119 retired.
 
 ## Findings at the audited revision
 

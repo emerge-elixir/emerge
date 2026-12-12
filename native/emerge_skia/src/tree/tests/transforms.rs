@@ -708,3 +708,46 @@ fn snap_flags_roundtrip_without_changing_fractional_geometry_ink_or_pass_inputs(
         assert_eq!(r.tree.encode(), bytes);
     }
 }
+
+#[test]
+fn a_quarter_turned_root_places_its_front_panel_in_the_logical_frame() {
+    let host = |angle| block(&[vec![1, 0], vec![2, 0], number(79, angle), vec![77, 1]]);
+    for h in [40, 24] {
+        let mut r = Raster::default();
+        r.tree
+            .upload(&upload(&[
+                nearby::mounted(node(1, 4, host(90.), &[]), &[(6, 2)]),
+                node(2, 4, nearby::chip(40., h as f64, [255, 0, 0], true), &[]),
+            ]))
+            .unwrap();
+        for angle in [90., -90., 90.] {
+            r.tree.patch(&set(1, 4, host(angle))).unwrap();
+            r.draw(480., 320., 1.).unwrap();
+            let root = r.tree.elements.ids[&1];
+            assert_eq!(r.tree.layers.paint[root].frame, rect(80., -80., 320., 480.));
+            assert_eq!(bounds(&r, 2), rect(80., -80., 40., h as f32));
+            for (i, pixel) in r.pixels().as_chunks::<4>().0.iter().enumerate() {
+                let (x, y) = (i % 480, i / 480);
+                let (u, v) = if angle > 0. {
+                    (y, 479 - x)
+                } else {
+                    (319 - y, x)
+                };
+                let inside = u < 40 && v < h;
+                assert_eq!(
+                    *pixel,
+                    if inside { [255, 0, 0, 255] } else { [0; 4] },
+                    "{angle} at {x},{y}"
+                );
+                if u <= 40 && v <= h {
+                    let point = [x as f32 + 0.5, y as f32 + 0.5];
+                    if inside {
+                        hit(&r, point, 2, [u as f64 + 0.5, v as f64 + 0.5]);
+                    } else {
+                        assert!(r.hit_at(point[0], point[1]).is_none());
+                    }
+                }
+            }
+        }
+    }
+}
