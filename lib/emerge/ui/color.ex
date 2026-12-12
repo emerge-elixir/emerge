@@ -512,8 +512,10 @@ defmodule Emerge.UI.Color do
   Animated gradients require matching stop counts across keyframes. A solid
   endpoint is interpolated as identical stops at the other endpoint's angle.
 
-  Named atoms keep the renderer's existing named-color meaning; for Tailwind
-  palette colors use `color/1`, `color/2`, or `color/3` instead of bare atoms.
+  Bare atoms such as `:red` and `:cyan` keep their renderer colors. Names
+  found only in the Tailwind palette, such as `:sky`, use shade 400.
+  `:transparent` is clear; unknown names are rejected. Use `color/1`,
+  `color/2`, or `color/3` to request the Tailwind value unambiguously.
 
   ## Examples
 

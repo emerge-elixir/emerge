@@ -55,8 +55,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T1018, T1019, T1026, T1027, T1028, T1029 (partial) | [Controlled editor publication](partial-coverage.md): [Prepared versus installed values](../native/emerge_skia/src/tree/tests/publication/proposals.rs) preserve old ink and endpoints until replacement, distinguish omitted attributes from an empty default and protect predictions through [late echoes after blur](../test/emerge_skia/single_line_edit_test.exs). |
 | T0002, T0009, T0010, T0011, T0012, T0013, T0014 (partial) | [Visible Borders fixture](partial-coverage.md): [The showcase probe](../native/emerge_skia/src/tree/tests/motion/borders.rs) follows the moved cards, isolates each shadow at its own loop reset and rejects frozen, offscreen, changing or blank controls. |
 | T1051 (partial) | [Native color bytes](partial-coverage.md): [Swatches](../native/emerge_skia/src/tree/tests/colors.rs) distinguish straight authored RGBA from premultiplied pixels. T1050 remains partial: the [matched public probe](checkpoints/named-colors.exs) found different behavior for unknown names and `:transparent`. |
+| T1050 (partial) | [Named color policy](partial-coverage.md): [Native swatches and atomic refusal](../native/emerge_skia/src/tree/tests/colors.rs) and [palette values](../test/emerge_skia/gradient_test.exs) cover all historical names and shade 400 for palette-only names. Unknown names reject by decision, not white fallback. |
 
-These 182 cases move to **Witness**: 611 witnessed, 407 partial, 0 gaps, 50 changed, 119 retired.
+These 183 cases move to **Witness**: 612 witnessed, 406 partial, 0 gaps, 50 changed, 119 retired.
 
 ## Findings at the audited revision
 

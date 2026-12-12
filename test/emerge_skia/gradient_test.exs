@@ -18,6 +18,28 @@ defmodule EmergeSkia.GradientTest do
     {r, g, b, a}
   end
 
+  test "palette-only names use shade 400 without changing established renderer colors" do
+    for name <-
+          ~w(slate zinc neutral stone amber lime emerald sky indigo violet fuchsia rose taupe mauve mist olive)a do
+      assert render(panel(name)) == render(panel(color(name, 400))), inspect(name)
+    end
+
+    assert pixel(render(panel(:sky)), 0, 0) == {0, 188, 255, 255}
+    assert pixel(render(panel(:cyan)), 0, 0) == {0, 255, 255, 255}
+    assert pixel(render(panel(:transparent)), 0, 0) == {0, 0, 0, 0}
+
+    stops = gradient([:cyan, :sky, :transparent])
+    assert render(panel(stops)) == render(panel(gradient([:cyan, color(:sky), :transparent])))
+
+    {bytes, _} = Serialization.encode(panel(stops))
+    assert {:ok, roundtrip} = Native.tree_upload_roundtrip(Native.tree_new(), bytes)
+    assert Serialization.decode(roundtrip).attrs.background == stops
+
+    assert_raise RuntimeError, ~r/unsupported named color unknown/, fn ->
+      render(panel(:unknown))
+    end
+  end
+
   test "native rendering includes interior stops, alpha, duplicates, and large angles" do
     rgb = [:red, :green, :blue]
     pixels = render(panel(gradient(rgb)))
