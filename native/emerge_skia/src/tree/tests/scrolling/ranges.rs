@@ -308,3 +308,52 @@ fn a_rounded_interaction_panel_keeps_its_top_and_right_edges_through_scrolling()
         assert_eq!(view(&r, 2).offset(), [0., 132. * pos as f32]);
     }
 }
+
+#[test]
+fn pixel_and_fraction_proposals_have_distinct_units_and_invalid_fractions_are_atomic() {
+    let attrs = |x, y| block(&[px(1, 100.), px(2, 100.), vec![7, 1], vec![8, 1], x, y]);
+    let bytes = upload(&[
+        node(1, 4, attrs(number(38, 12.), number(39, 34.)), &[2]),
+        node(2, 4, box_attrs(180., 170.), &[]),
+    ]);
+    let mut t = Tree::for_session(0);
+    let mut p = Publisher::new(0);
+    let mut d = Tree::default();
+    p.apply(&bytes, 1.).unwrap().install(&mut t);
+    d.upload(&bytes).unwrap();
+    let check = |t: &mut Tree, offset: [f32; 2]| {
+        t.refresh(100., 100., 1.).unwrap();
+        let v = t.layers.scroll.view(t.elements.ids[&1]);
+        assert_eq!(v.range, [80., 70.]);
+        assert_eq!(v.offset(), offset);
+        let s = t.seal().unwrap();
+        let (_, id, x, y) = s.hits.target_at(s.viewport, 5., 6.).unwrap();
+        assert_eq!(
+            (id, x, y),
+            (2, 5. + f64::from(offset[0]), 6. + f64::from(offset[1]))
+        );
+    };
+    for t in [&mut t, &mut d] {
+        check(t, [12., 34.]);
+    }
+    let update = |x, y| set(1, 4, attrs(fraction(85, x), fraction(86, y)));
+    for v in [-0.01, 1.01, 12., 34.] {
+        for edit in [update(v, 0.5), update(0.25, v)] {
+            assert_eq!(d.patch(&edit).unwrap_err(), "invalid scroll fraction");
+            assert_eq!(
+                p.apply(&edit, 1.).err().as_deref(),
+                Some("invalid scroll fraction")
+            );
+            for t in [&mut t, &mut d] {
+                assert_eq!(t.encode(), bytes);
+                check(t, [12., 34.]);
+            }
+        }
+    }
+    let valid = update(0.25, 0.5);
+    p.apply(&valid, 1.).unwrap().install(&mut t);
+    d.patch(&valid).unwrap();
+    for t in [&mut t, &mut d] {
+        check(t, [20., 35.]);
+    }
+}

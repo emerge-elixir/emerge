@@ -27,6 +27,116 @@ defmodule EmergeSkia.ScrollingTest do
     )
   end
 
+  test "each wheel component goes to the first ancestor able to move in that direction" do
+    port = fn name, size, {x, y}, child ->
+      el(
+        [
+          width(px(size)),
+          height(px(size)),
+          scrollbar_x(),
+          scrollbar_y(),
+          scroll_x(x / 100),
+          scroll_y(y / 100),
+          Event.on_scroll(name)
+        ],
+        child
+      )
+    end
+
+    board = fn outer, inner ->
+      body = card(:page, 300, 300, gradient([:red, :green, :blue], 30))
+      port.(:outer, 100, outer, port.(:inner, 200, inner, body))
+    end
+
+    {_, r} = Headless.mount({100, 100}, fn -> board.({10, 10}, {100, 20}) end, [:pointer_button])
+    Headless.pixels()
+
+    for {dx, dy, outer, inner, updates} <- [
+          {0, -6, {10, 10}, {100, 26}, [:inner]},
+          {-3, -2, {13, 10}, {100, 28}, [:outer, :inner]},
+          {10, 28, {13, 10}, {90, 0}, [:inner]},
+          {3, 6, {13, 4}, {87, 0}, [:inner, :outer]},
+          {87, -100, {13, 4}, {0, 100}, [:inner]},
+          {6, -6, {7, 10}, {0, 100}, [:outer]}
+        ] do
+      :ok = wheel(r, dx, dy, 10, 10)
+
+      for name <- updates do
+        {x, y} = if name == :inner, do: inner, else: outer
+        assert_receive {:application, {^name, %{x: fx, y: fy}}}
+        assert_in_delta fx, x / 100, 1.0e-12
+        assert_in_delta fy, y / 100, 1.0e-12
+      end
+
+      expected =
+        EmergeSkia.TreeRenderer.render_to_pixels(
+          board.(outer, inner),
+          [otp_app: :emerge, width: 100, height: 100],
+          5000
+        )
+
+      assert Headless.pixels_matching(&(&1 == expected))
+      {ox, oy} = outer
+      {ix, iy} = inner
+      BoxAssertions.click(r, {10.0, 10.0}, :page, {10.0 + ox + ix, 10.0 + oy + iy})
+      refute_received {:application, _}
+    end
+  end
+
+  test "the active thumb switches axes and disabled tracks return their clicks" do
+    scene = fn axes ->
+      fn ->
+        el(
+          [
+            width(px(100)),
+            height(px(100)),
+            Event.on_scroll(:pane),
+            Scroll.config(thumb: [visibility: :always, color: :green], track: :never) | axes
+          ],
+          card(:body, 180, 170, :red)
+        )
+      end
+    end
+
+    {pid, r} =
+      Headless.mount({100, 100}, scene.([scrollbar_x(), scrollbar_y()]), [:pointer_button])
+
+    plain = Headless.pixels()
+    green = <<0, 255, 0, 255>>
+    red = <<255, 0, 0, 255>>
+
+    for {x, y, bottom, right} <- [{25, 97, green, red}, {97, 25, red, green}, {10, 10, red, red}] do
+      :ok = Headless.move(r, x, y)
+      pixels = Headless.pixels()
+      assert pixel(pixels, 100, 25, 94) == bottom
+      assert pixel(pixels, 100, 94, 25) == right
+    end
+
+    for {dx, dy, x, y} <- [{-30, -25, 30, 25}, {-500, -500, 80, 70}, {500, 500, 0, 0}] do
+      :ok = wheel(r, dx, dy, 10, 10)
+      assert_receive {:application, {:pane, %{x: fx, y: fy}}}
+      assert_in_delta fx, x / 80, 1.0e-12
+      assert_in_delta fy, y / 70, 1.0e-12
+      pixels = Headless.pixels()
+      assert pixels == plain == (x == 0)
+      BoxAssertions.click(r, {10.0, 10.0}, :body, {10.0 + x, 10.0 + y})
+      :ok = wheel(r, 0, 0, 10, 10)
+      refute_receive {:application, _}, 20
+    end
+
+    :ok = Headless.move(r, 25, 97)
+    assert pixel(Headless.pixels(), 100, 25, 94) == green
+    send(pid, {:scene, scene.([])})
+    assert Headless.pixels() == :binary.copy(red, 10000)
+
+    for {x, y} = point <- [{97.0, 25.0}, {25.0, 97.0}] do
+      :ok = Headless.move(r, x, y)
+      BoxAssertions.click(r, point, :body, point)
+    end
+
+    refute_receive {:emerge_skia_frame, _}, 50
+  end
+
   test "both wheel components use the installed port; echoes, releases and resizes do not rewind it" do
     {pid, r} = Headless.mount({110, 70}, fn -> board(0.0, 100) end, [:pointer_button])
     p = Headless.pixels()

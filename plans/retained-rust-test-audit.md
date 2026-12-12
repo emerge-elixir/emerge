@@ -82,8 +82,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0625, T0626, T0627, T0628, T0630, T0647 (partial) | [Selected decorative patches (§52)](partial-coverage.md): Compare live sparse changes to ordinary paint for typography, inset and outer shadow, asymmetric rim, focused opacity, pressed translation and SVG tint. |
 | T0454, T0621 (partial) | [Length policy bytes (§53)](partial-coverage.md): Refuse malformed durations and repeat counts on both ingresses without disturbing the current phase; exercise two identical bounded keys as well as mixed keys and change. |
 | T0656 (partial) | [All kind tags (§54)](partial-coverage.md): Verify the fourteen current element tags and atomic refusal of every remaining byte at both native boundaries. |
+| T0126, T0127, T0128, T0129, T0612, T0661, T0662, T0663, T0664 (partial) | [Directional wheels and chrome (§55)](partial-coverage.md): Native pixel versus fraction proposals, live hover switches and withdrawal, clamped no-op edges, child priority and independent directional fallback with installed inverse clicks. |
 
-These 280 cases move to **Witness**: 709 witnessed, 309 partial, 0 gaps, 50 changed, 119 retired.
+These 289 cases move to **Witness**: 718 witnessed, 300 partial, 0 gaps, 50 changed, 119 retired.
 
 ## Findings at the audited revision
 
