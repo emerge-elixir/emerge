@@ -77,8 +77,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0303, T0811 (partial) | [Warm inline materials (§47)](partial-coverage.md): Compare cold fragments and pixels on edits and loop samples, verify clean pixel reuse and isolate width-driven reflow from paint-only changes. |
 | T0764, T0765, T0810 (partial) | [Inherited and edited text ink (§48)](partial-coverage.md): Compare ordinary, front-mounted and wrapped text under inherited color samples, plus reversible middle-stop edits and failed replacements without layout visits. |
 | T0762, T0763, T0766, T0776 (partial) | [Warm shadow work (§49)](partial-coverage.md): Verify literal clock samples and scroll picks, plus isolated and concurrent text shadow additions without layout when storage fits. First-time storage growth can still run layout. |
+| T0734, T0735, T0736, T0737, T0738, T0740 (partial) | [Border-box offers (§50)](partial-coverage.md): Check all four scaled inset charges, measured intrinsic text boxes and the sibling boundary beside an overflowing fixed child through label edits and clean repeats. |
 
-These 262 cases move to **Witness**: 691 witnessed, 327 partial, 0 gaps, 50 changed, 119 retired.
+These 268 cases move to **Witness**: 697 witnessed, 321 partial, 0 gaps, 50 changed, 119 retired.
 
 ## Findings at the audited revision
 
