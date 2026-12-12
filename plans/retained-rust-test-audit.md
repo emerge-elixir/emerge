@@ -66,8 +66,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0262, T0263, T0264, T0265, T1113, T1114, T1115, T1116 (partial) | [Transparent shadow centers and stacking (§36)](partial-coverage.md): Check actual premultiplied order, gradient alpha, opaque centers through clear bodies, four halo edges, group opacity and non-nearest rounded clipping. |
 | T1146, T1147, T1148, T1149 (partial) | [Ordinary shadow reach (§37)](partial-coverage.md): A translated cast matches its standalone pixels beyond one and two ordinary clips. Four-pixel shadows occupy actual left, top, right and bottom padding on transparent and opaque parents. |
 | T1071, T1179, T1180, T1181, T1182 (partial) | [Scroll chrome and panel edges (§38)](partial-coverage.md): Both default track and thumb widths, hover expansion, minimum length, clamped signed keys and true zero travel; verify top and right edges during a 132 px panel scroll. |
+| T1072, T1073 (partial) | [Wrapped glow grids (§39)](partial-coverage.md): Toggle each outer shadow independently against opaque padding, retain the dotted inset, scroll the trailing glow and check both hit exclusion and full-frame restoration. |
 
-These 231 cases move to **Witness**: 660 witnessed, 358 partial, 0 gaps, 50 changed, 119 retired.
+These 233 cases move to **Witness**: 662 witnessed, 356 partial, 0 gaps, 50 changed, 119 retired.
 
 ## Findings at the audited revision
 

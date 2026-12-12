@@ -248,3 +248,128 @@ fn a_wholly_offscreen_paragraph_can_still_cast_ink_into_the_port() {
         }
     }
 }
+
+#[test]
+fn wrapped_card_glows_reach_padding_and_trailing_space_without_extending_hits() {
+    use super::super::boundaries::{shadow as cast, uniform};
+    let card = |id, glow| {
+        let fields = [px(1, 300.), px(2, 110.), color([45, 45, 68]), vec![40, 1]];
+        let (size, ink) = match id {
+            10 => (2., [0, 0, 255, 255]),
+            11 => (4., [0, 0, 255, 255]),
+            12 => (7., [0, 255, 192, 203]),
+            13 => (5., [0, 0, 0, 255]),
+            25 => (3., [0, 255, 0, 255]),
+            _ => (0., [0; 4]),
+        };
+        let outer = || cast([0., 0., size * 2., size], &ink, false);
+        let decor = if id == 25 {
+            let inset = cast([2., 2., 8., 0.], &[0, 128, 0, 128], true);
+            let shadows = if glow {
+                [vec![52, 2], outer(), inset].concat()
+            } else {
+                [vec![52, 1], inset].concat()
+            };
+            vec![
+                uniform(13, 10.),
+                uniform(14, 2.),
+                vec![15, 0, 0, 255, 255],
+                vec![51, 2],
+                shadows,
+            ]
+        } else if glow && size > 0. {
+            vec![uniform(13, 8.), [vec![52, 1], outer()].concat()]
+        } else {
+            vec![uniform(13, 8.)]
+        };
+        block(&[&fields[..], &decor].concat())
+    };
+    for nested in [false, true] {
+        let (pad, h, first) = if nested {
+            (16., 760., 84.)
+        } else {
+            (20., 360., 0.)
+        };
+        let width = 980. - 2. * pad;
+        let panel = block(&[
+            px(1, 980.),
+            px(2, h),
+            number(31, 20.),
+            number(32, 20.),
+            uniform(13, 12.),
+            uniform(3, pad),
+            color([35, 35, 55]),
+            vec![7, 1],
+        ]);
+        let row = block(&[px(1, width), number(4, 12.)]);
+        let gap = |id, height| node(id, 4, block(&[px(1, width), px(2, height)]), &[]);
+        let ids = if nested { vec![3, 4, 5, 6] } else { vec![3, 4] };
+        let top = [10, 11, 12, 13, 14, if nested { 15 } else { 25 }];
+        let bottom = &[20, 21, 22, 23, 24, 25];
+        let nodes = [
+            node(1, 3, panel, &[2]),
+            node(
+                2,
+                3,
+                block(&[px(1, width), px(2, h + 160. - 2. * pad)]),
+                &ids,
+            ),
+            gap(3, first),
+            node(4, 2, row.clone(), &top),
+        ];
+        let second = nested.then(|| [gap(5, 168.), node(6, 2, row, bottom)]);
+        let cards = top
+            .into_iter()
+            .chain(nested.then_some(*bottom).into_iter().flatten());
+        let bytes = upload(
+            &nodes
+                .into_iter()
+                .chain(second.into_iter().flatten())
+                .chain(cards.map(|id| node(id, 4, card(id, true), &[])))
+                .collect::<Vec<_>>(),
+        );
+        let mut r = Raster::default();
+        r.tree.upload(&bytes).unwrap();
+        let draw = |r: &mut Raster| {
+            r.draw(1040., (h + 60.) as f32, 1.).unwrap();
+        };
+        let at = |r: &Raster, x: usize, y: usize| r.pixels().as_chunks::<4>().0[y * 1040 + x];
+        draw(&mut r);
+        assert_eq!(view(&r, 1).range, [0., 160.]);
+        let original = r.pixels().to_vec();
+        let probes = if nested {
+            [(10, 32, 175), (13, 32, 297), (25, 966, 697)]
+        } else {
+            [(10, 36, 95), (13, 36, 217), (25, 968, 217)]
+        };
+        for (id, x, y) in probes {
+            let lit = at(&r, x, y);
+            let inside = if id == 25 { x - 16 } else { x + 16 };
+            assert_eq!(r.hit_at(x as f32, y as f32), None);
+            assert_eq!(r.hit_at(inside as f32, y as f32).unwrap().0, id);
+            for glow in [false, true] {
+                r.tree.patch(&set(id, 4, card(id, glow))).unwrap();
+                draw(&mut r);
+                let sample = at(&r, x, y);
+                if glow {
+                    assert_eq!(sample, lit);
+                } else {
+                    assert_eq!(sample, [35, 35, 55, 255]);
+                    assert!(
+                        sample.into_iter().zip(lit).any(|(a, b)| a.abs_diff(b) > 6),
+                        "{id} {lit:?}"
+                    );
+                }
+            }
+        }
+        let (_, x, y) = probes[2];
+        let glow = at(&r, x, y);
+        assert!(set_input(&mut r.tree, 1, [0., 1.], 1, None));
+        draw(&mut r);
+        assert_eq!(at(&r, x, y - 160), glow);
+        assert_eq!(r.hit_at(x as f32, (y - 160) as f32), None);
+        assert!(set_input(&mut r.tree, 1, [0., 0.], 2, None));
+        draw(&mut r);
+        assert!(r.pixels() == original);
+    }
+}
