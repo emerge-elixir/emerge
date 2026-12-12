@@ -174,6 +174,43 @@ mod tests {
         assert!(lifecycle.status().unwrap().cleanup_complete);
     }
     #[test]
+    fn stopped_health_and_waiter_timeouts_never_stand_in_for_cleanup() {
+        let lifecycle = Lifecycle::default();
+        lifecycle.fail("setup failed");
+        assert!(!lifecycle.running.load(Ordering::Acquire));
+        assert!(lifecycle.begin_cleanup());
+        let status = lifecycle.status().unwrap();
+        assert_eq!(status.state, "stopping");
+        assert!(!status.cleanup_complete);
+        let ready = std::sync::Barrier::new(5);
+        std::thread::scope(|scope| {
+            let waiters = (0..4)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let timed_out = lifecycle.wait(Duration::ZERO);
+                        ready.wait();
+                        let result = lifecycle.wait(Duration::from_secs(5));
+                        (timed_out, result)
+                    })
+                })
+                .collect::<Vec<_>>();
+            ready.wait();
+            assert!(!lifecycle.begin_cleanup());
+            lifecycle.complete(Ok(()));
+            for waiter in waiters {
+                let (early, late) = waiter.join().unwrap();
+                assert_eq!(
+                    early.unwrap_err(),
+                    "renderer cleanup is still pending (timeout)"
+                );
+                assert_eq!(late, Ok(()));
+            }
+        });
+        let status = lifecycle.status().unwrap();
+        assert!(status.cleanup_complete);
+        assert_eq!(status.failure.unwrap().reason, "setup failed");
+    }
+    #[test]
     fn failure_survives_clean_teardown_and_quarantine_is_sticky() {
         let lifecycle = Lifecycle::default();
         lifecycle.fail("tree stopped");

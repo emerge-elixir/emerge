@@ -1,6 +1,6 @@
 # Retained renderer: deleted Rust test audit
 
-**Priorities 1 and 2 complete.** The [follow-ups](#follow-ups-since-the-audit) cover all 16 priority-one and 18 priority-two gaps. The only remaining Gap is T0132, deferred until asynchronous GPU timing is available. [Partial coverage](#partial-coverage-with-high-regression-risk) is tracked separately.
+**Priorities 1 and 2 complete.** The [follow-ups](#follow-ups-since-the-audit) cover all 16 priority-one and 18 priority-two gaps. The only remaining Gap is T0132, deferred until asynchronous GPU timing is available. The first [five high-risk passes](high-risk-partials.md) added witnesses for 47 previously partial cases; the [risk list](#partial-coverage-with-high-regression-risk) is not an all-clear for the remaining partial cases.
 
 This is a test inventory, not a proposal to bring back the old renderer. [Retained decisions](../guides/internals/retained-decisions.md) define the replacement contracts. [API parity](api-parity.md) tracks feature work. The guide compares `aef5e42f`; this audit uses the next `main` commit, `18078280c270906390fa91f5fdf8f328a730ba52`, against retained `3cfc54b1987f939c7790b32d1812bafc39329827`.
 
@@ -26,8 +26,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0409, T0410, T0413, T0414 (partial) | [Sibling clocks and moving goals](high-risk-partials.md): Both axes reprice a finite fill at a peer reset and container edit. Late inherited font and image dimensions change the ordinary split and image height at release without changing pinned drawings. |
 | T0050, T0115, T0116, T0117, T0118, T0119, T0120, T0331, T1030, T1031, T1183, T1184, T1185 (partial) | [Stationary input and late echoes](high-risk-partials.md): Installed front and overflow moves, blocked-edge pan and swipe arbitration, stable Slider predictions, and every unit-advance multiline prefix with scalar hit inversion. |
 | T0230, T0231, T0233, T0235, T0236, T0238, T1043, T1044 (partial) | [Warm panel invalidation](high-risk-partials.md): Actual pixel reuse and retry, rounded clip and visible vs distant asset refresh, and fresh video below moving Nearby with static surroundings and pinned replay. |
+| T0138, T0139, T0140, T0141, T0144, T0149, T0150, T0153, T0154, T0155, T0156, T0158, T0159, T0161, T0162, T0171 (partial) | [Shutdown and feature combinations](high-risk-partials.md): Capture timeout and stop, bounded backpressure, joined asset cleanup, shared waiters, hardware-free Wayland/DRM API selection and real headless raster output. |
 
-These 68 cases move to **Witness**: 497 witnessed, 520 partial, 1 gap, 50 changed, 119 retired. T0322's separate single-axis sizing comparison remains open.
+These 84 cases move to **Witness**: 513 witnessed, 504 partial, 1 gap, 50 changed, 119 retired. T0322's separate single-axis sizing comparison remains open.
 
 ## Findings at the audited revision
 

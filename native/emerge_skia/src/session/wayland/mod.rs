@@ -61,6 +61,17 @@ fn wayland_raster_accepts_cpu_but_refuses_gpu_upload_before_connecting() {
     );
 }
 #[test]
+fn explicit_opengl_is_selected_or_rejected_before_connecting() {
+    let requested = Requested::parse("opengl", "auto");
+    #[cfg(feature = "opengl")]
+    assert!(matches!(requested, Ok(Requested::Gl)));
+    #[cfg(not(feature = "opengl"))]
+    assert!(
+        matches!(requested, Err(e) if e.starts_with("unsupported Wayland renderer opengl/auto"))
+    );
+    assert!(Requested::parse("opengl", "gpu_upload").is_err());
+}
+#[test]
 fn explicit_vulkan_is_selected_or_rejected_before_connecting() {
     let requested = Requested::parse("vulkan", "auto");
     #[cfg(feature = "vulkan")]

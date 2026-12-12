@@ -127,3 +127,38 @@ fn a_reply_ready_at_the_indicator_deadline_wins_over_the_loading_wake() {
         );
     }
 }
+
+#[test]
+fn asset_shutdown_cancels_the_acknowledgement_but_joins_the_loader_before_returning() {
+    let mut tree = Tree::default();
+    tree.upload(&crate::tree::image_fixture(
+        "test_assets/single_axis_wide.png",
+    ))
+    .unwrap();
+    let (closing, cancelled) = bounded(1);
+    let (release, stalled) = bounded(1);
+    let (done, stopped) = bounded(1);
+    let limit = Duration::from_secs(5);
+    let worker = Worker::start(Signal::default(), move |_, _, publish| {
+        assert!(!publish(Source::Failed));
+        closing.send(()).unwrap();
+        stalled.recv_timeout(limit).unwrap();
+    })
+    .unwrap();
+    worker
+        .jobs
+        .try_send((tree.next_image().unwrap(), false))
+        .ok()
+        .unwrap();
+    assert!(worker.results.recv_timeout(limit).is_ok());
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            worker.stop();
+            done.send(()).unwrap();
+        });
+        cancelled.recv_timeout(limit).unwrap();
+        assert!(stopped.is_empty());
+        release.send(()).unwrap();
+        stopped.recv_timeout(limit).unwrap();
+    });
+}

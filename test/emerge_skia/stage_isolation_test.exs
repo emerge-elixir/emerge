@@ -692,6 +692,8 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
       send(v, {:pose, {:red, :a}})
       stage(:installed, 2)
       output(r, :red)
+      # Consume the setup capture before any test holds the next pin.
+      stage(:pinned, 2)
       %{v: v, r: r}
     end
 
@@ -1970,6 +1972,69 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
         stage(:installed, 3)
         output(r, :red)
         click(r, :a)
+      end
+
+      test "a timed-out pinned capture retains its slot until release, not its old frame", %{
+        v: v,
+        r: r
+      } do
+        gate(r, :pinned, true)
+        read = Task.async(fn -> EmergeSkia.render_to_pixels(r, timeout: 250) end)
+        stage(:pinned, 2)
+        assert {:error, :busy} = EmergeSkia.render_to_png(r)
+        send(v, {:pose, {:blue, :b}})
+        stage(:installed, 3)
+        click(r, :b)
+        assert {:error, "screenshot timed out"} = Task.await(read)
+        assert {:error, :busy} = EmergeSkia.render_to_pixels(r)
+        gate(r, :pinned, false)
+
+        assert {:ok, <<0, 0, 255, 255>>} =
+                 capture_after_release(r, System.monotonic_time(:millisecond) + 1500)
+
+        stage(:pinned, 3)
+        refute_received {:emerge_stage, :pinned, _, _}
+      end
+
+      defp capture_after_release(r, deadline) do
+        case EmergeSkia.render_to_pixels(r, region: {5, 5, 1, 1}) do
+          {:error, :busy} ->
+            assert System.monotonic_time(:millisecond) < deadline
+            Process.sleep(1)
+            capture_after_release(r, deadline)
+
+          result ->
+            result
+        end
+      end
+
+      test "stop wakes a pinned reader and every waiter while both successor slots are full", %{
+        r: r,
+        v: v
+      } do
+        assert {:ok, %{session_id: id}} = EmergeSkia.renderer_status(r)
+        gate(r, :pinned, true)
+        read = Task.async(fn -> EmergeSkia.render_to_pixels(r) end)
+        stage(:pinned, 2)
+        gate(r, :layout, true)
+        send(v, {:pose, {:green, :b}})
+        stage(:layout, 3)
+
+        for {color, msg, revision} <- [{:red, :c, 4}, {:blue, :d, 5}] do
+          send(v, {:pose, {color, msg}})
+          stage(:applied, revision)
+        end
+
+        assert {:error, :busy} = Native.renderer_patch(r, <<255>>)
+        tasks = for _ <- 1..4, do: Task.async(fn -> EmergeSkia.stop(r, timeout: 2000) end)
+        assert {:error, "renderer is stopped"} = Task.await(read)
+        assert [:ok, :ok, :ok, :ok] = Task.await_many(tasks)
+
+        assert {:ok, %{session_id: ^id, state: :stopped, cleanup_complete: true, failure: nil}} =
+                 EmergeSkia.renderer_status(r)
+
+        assert :ok = EmergeSkia.stop(r)
+        for rev <- 3..5, do: refute_received({:emerge_stage, :installed, _, ^rev})
       end
 
       test "stop cancels an incomplete draft and a restarted session rejects its base", %{r: r} do

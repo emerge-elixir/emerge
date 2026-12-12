@@ -42,6 +42,41 @@ defmodule EmergeSkia.DiagnosticsTest do
     end
   end
 
+  test "headless binary auto displays raster, but explicit GPU requests never fall back" do
+    config = fn api ->
+      %Config{
+        output: %Config.Headless{target: self(), size: {2, 2}},
+        renderer: [api: api],
+        assets: [otp_app: :emerge]
+      }
+    end
+
+    for api <- [:opengl, :vulkan] do
+      assert {:error, {:error, "unsupported output: expected binary headless raster"}} =
+               EmergeSkia.start(config.(api))
+    end
+
+    assert_raise ArgumentError, ~r/:metal is only supported with backend: :macos/, fn ->
+      EmergeSkia.start(config.(:metal))
+    end
+
+    assert {:ok, renderer} = EmergeSkia.start(config.(:auto))
+    on_exit(fn -> EmergeSkia.stop(renderer) end)
+
+    EmergeSkia.upload_tree(
+      renderer,
+      el([width(fill()), height(fill()), Background.color(:blue)], none())
+    )
+
+    assert_receive {:emerge_skia_frame, _}, 2_000
+
+    assert {:ok,
+            %{rendering_api: %{requested: :auto, selected: :raster}, capabilities: %{gpu: false}}} =
+             EmergeSkia.renderer_info(renderer)
+
+    assert {:ok, <<0, 0, 255, 255>>} = EmergeSkia.render_to_pixels(renderer, region: {1, 1, 1, 1})
+  end
+
   test "renderer collection cannot be configured after startup" do
     with_renderer(%Config.Diagnostics{}, fn renderer ->
       assert {:error, "renderer stats are configured when the renderer starts"} =

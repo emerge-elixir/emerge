@@ -465,22 +465,28 @@ mod tests {
     fn explicit_api_never_becomes_a_different_renderer() {
         assert_eq!(Api::parse("raster", "auto"), Ok(Api::Cpu));
         assert_eq!(Api::parse("raster", "cpu"), Ok(Api::Cpu));
-        assert_eq!(
-            Api::parse("opengl", "auto").is_ok(),
-            cfg!(feature = "opengl")
-        );
-        assert_eq!(
-            Api::parse("raster", "gpu_upload").is_ok(),
-            cfg!(feature = "opengl")
-        );
-        assert_eq!(
-            Api::parse("vulkan", "auto").is_ok(),
-            cfg!(feature = "vulkan")
-        );
-        assert_eq!(
-            matches!(Api::parse("auto", "auto"), Ok(Api::Cpu)),
-            !cfg!(feature = "opengl")
-        );
+        #[cfg(feature = "opengl")]
+        {
+            for kind in ["auto", "opengl"] {
+                assert_eq!(Api::parse(kind, "auto"), Ok(Api::Gl { upload: false }));
+            }
+            assert_eq!(
+                Api::parse("raster", "gpu_upload"),
+                Ok(Api::Gl { upload: true })
+            );
+        }
+        #[cfg(not(feature = "opengl"))]
+        {
+            assert_eq!(Api::parse("auto", "auto"), Ok(Api::Cpu));
+            for (kind, present) in [("opengl", "auto"), ("raster", "gpu_upload")] {
+                assert!(Api::parse(kind, present).unwrap_err().contains("OpenGL"));
+            }
+        }
+        #[cfg(feature = "vulkan")]
+        assert_eq!(Api::parse("vulkan", "auto"), Ok(Api::Vulkan));
+        #[cfg(not(feature = "vulkan"))]
+        assert!(Api::parse("vulkan", "auto").unwrap_err().contains("Vulkan"));
+        assert!(Api::parse("vulkan", "gpu_upload").is_err());
         assert!(Api::parse("metal", "auto").is_err());
     }
     #[cfg(any(feature = "opengl", feature = "vulkan"))]
