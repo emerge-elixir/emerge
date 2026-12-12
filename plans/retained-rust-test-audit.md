@@ -40,8 +40,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0891, T0892, T0893, T0896, T0897, T1089 (partial) | [Empty prose and span ink](partial-coverage.md): [Paragraph controls](../native/emerge_skia/src/tree/tests/prose/boundaries.rs) separate intrinsic height from fragment membership, remove the last span and verify black and locally recolored glyphs through undo. Seven detached scenes matched main. |
 | T0904, T0906, T0907 (partial) | [Inline box boundaries](partial-coverage.md): [Border and float tests](../native/emerge_skia/src/tree/tests/prose/inline_boxes.rs) distinguish empty and oversized spans, exact closing-space fit, local vs shared exclusions and clipped vs visible border picks. |
 | T0874, T0875, T0877, T0878, T0880 (partial) | [Aligned lines and float expiry](partial-coverage.md): [Measured-advance checks](../native/emerge_skia/src/tree/tests/prose/alignment.rs) cover empty and oversized lines, mixed spans around a separator threshold, two-sided expiry, mid-line float insertion and the final centered box in a shared exclusion. |
+| T1084, T1085, T1086, T1088, T1090 (partial) | [Paragraph ink and order](partial-coverage.md): [Aligned paint checks](../native/emerge_skia/src/tree/tests/prose/ink.rs) verify each rule and glyph against paragraph-relative color, isolate two weights and overlap earlier float and paragraph paint with later glyphs. |
 
-These 130 cases move to **Witness**: 559 witnessed, 459 partial, 0 gaps, 50 changed, 119 retired.
+These 135 cases move to **Witness**: 564 witnessed, 454 partial, 0 gaps, 50 changed, 119 retired.
 
 ## Findings at the audited revision
 
