@@ -1799,6 +1799,10 @@ fn static_caps_and_floors_are_neither_clock_sources_nor_animation_keys() {
             refuse(card(px(axis, 80.), Some(change())));
             for tag in [65, 66, 67] {
                 let mut rows = [block(&[px(axis, 40.)]), block(std::slice::from_ref(&bound))];
+                let bounded = block(&[vec![axis, bound[1], 0, 1]]);
+                let mut both = keyframes(&[bounded.clone(), bounded], 1000., "linear", &[0]);
+                both[0] = tag;
+                refuse(card(px(axis, 80.), Some(both)));
                 for _ in 0..2 {
                     let mut keys = keyframes(&rows, 1000., "linear", &[0]);
                     keys[0] = tag;
@@ -1823,4 +1827,71 @@ fn static_caps_and_floors_are_neither_clock_sources_nor_animation_keys() {
             }
         }
     }
+}
+
+#[test]
+fn malformed_timing_neither_starts_a_length_track_nor_interrupts_an_installed_one() {
+    let run = |ms, repeat: &[u8]| {
+        block(&[
+            vec![1, 0],
+            px(2, 20.),
+            color([255, 0, 0]),
+            vec![40, 1],
+            keyframes(
+                &[block(&[px(1, 40.)]), block(&[vec![1, 0]])],
+                ms,
+                "linear",
+                repeat,
+            ),
+        ])
+    };
+    let times = |n: u32| [vec![2], n.to_be_bytes().to_vec()].concat();
+    let mut t = Tree::for_session(0);
+    let mut p = Publisher::new(0);
+    let mut d = Tree::default();
+    let start = Instant::now();
+    let valid = row(run(1000., &[0]));
+    p.apply(&valid, 1.).unwrap().install_at(&mut t, start);
+    d.upload(&valid).unwrap();
+    let first = frame(&mut t, start);
+    first.size_frame.observe(start);
+    t.motion_endpoints().observe(start);
+    let mut reject = |bad: Bytes| {
+        let wire = row(bad.clone());
+        assert!(Publisher::new(0).apply(&wire, 1.).is_err());
+        assert!(Tree::default().upload(&wire).is_err());
+        let edit = set(2, 4, bad);
+        assert!(p.apply(&edit, 1.).is_err());
+        assert!(d.patch(&edit).is_err());
+        assert_eq!(d.encode(), valid);
+        assert_eq!(t.encode(), valid);
+    };
+    for repeat in [vec![0], times(2), vec![1]] {
+        for ms in [
+            0.,
+            -1.,
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::MAX,
+        ] {
+            reject(run(ms, &repeat));
+        }
+    }
+    for repeat in [vec![], vec![3], vec![2, 0, 0, 1], times(0), vec![1, 0]] {
+        reject(run(1000., &repeat));
+    }
+    for repeat in [times(1), times(2), times(u32::MAX), vec![1]] {
+        let wire = row(run(1000., &repeat));
+        Publisher::new(0).apply(&wire, 1.).unwrap();
+        Tree::default().upload(&wire).unwrap();
+    }
+    verify(&first, 40);
+    verify(&frame(&mut t, start + Duration::from_millis(500)), 170);
+    let end = start + Duration::from_secs(1);
+    let terminal = frame(&mut t, end);
+    verify(&terminal, 300);
+    terminal.size_frame.observe(end);
+    t.motion_endpoints().observe(end);
+    assert!(!t.motion_active());
 }

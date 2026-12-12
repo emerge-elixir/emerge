@@ -80,8 +80,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0734, T0735, T0736, T0737, T0738, T0740 (partial) | [Border-box offers (§50)](partial-coverage.md): Check all four scaled inset charges, measured intrinsic text boxes and the sibling boundary beside an overflowing fixed child through label edits and clean repeats. |
 | T0648, T0649, T0650 (partial) | [Native color ingress (§51)](partial-coverage.md): Exercise mixed stops, inactive styles, every field prefix and invalid nested colors across five paint slots with atomic live and detached refusal. |
 | T0625, T0626, T0627, T0628, T0630, T0647 (partial) | [Selected decorative patches (§52)](partial-coverage.md): Compare live sparse changes to ordinary paint for typography, inset and outer shadow, asymmetric rim, focused opacity, pressed translation and SVG tint. |
+| T0454, T0621 (partial) | [Length policy bytes (§53)](partial-coverage.md): Refuse malformed durations and repeat counts on both ingresses without disturbing the current phase; exercise two identical bounded keys as well as mixed keys and change. |
 
-These 277 cases move to **Witness**: 706 witnessed, 312 partial, 0 gaps, 50 changed, 119 retired.
+These 279 cases move to **Witness**: 708 witnessed, 310 partial, 0 gaps, 50 changed, 119 retired.
 
 ## Findings at the audited revision
 
