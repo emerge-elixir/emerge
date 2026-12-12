@@ -4,6 +4,7 @@ mod allocations;
 pub(in crate::tree) use allocations::heap_test;
 mod assets_panel;
 mod attribute_table;
+mod boundaries;
 mod bounded;
 mod column;
 mod column_width;

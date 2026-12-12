@@ -1,0 +1,137 @@
+use super::*;
+
+fn clipped(radius: f64, nested: bool) -> Raster {
+    let clip = |id, child, x, y| {
+        node(
+            id,
+            3,
+            block(&[
+                px(1, 18.),
+                px(2, 9.),
+                number(31, x),
+                number(32, y),
+                [vec![13, 0], radius.to_be_bytes().to_vec()].concat(),
+            ]),
+            &[child],
+        )
+    };
+    let fill = node(
+        3,
+        4,
+        block(&[
+            px(1, 24.),
+            px(2, 16.),
+            number(31, -2.),
+            number(32, -2.5),
+            color([51, 102, 204]),
+            vec![40, 1],
+        ]),
+        &[],
+    );
+    let doc = if nested {
+        upload(&[clip(1, 2, 2., 2.5), clip(2, 3, 0., 0.), fill])
+    } else {
+        upload(&[clip(1, 3, 2., 2.5), fill])
+    };
+    let mut r = Raster::default();
+    r.tree.upload(&doc).unwrap();
+    r.draw(24., 16., 1.).unwrap();
+    r
+}
+
+#[test]
+fn repeating_a_fractional_rectangular_clip_preserves_every_pixel() {
+    let once = clipped(0., false);
+    let twice = clipped(0., true);
+    for r in [&once, &twice] {
+        let pixels = r.pixels().as_chunks::<4>().0;
+        assert_eq!(pixels[6 * 24 + 10], [51, 102, 204, 255]);
+        assert_eq!(pixels[24 + 10], [0; 4]);
+    }
+    assert!(once.pixels() == twice.pixels());
+}
+
+#[test]
+fn nested_clips_keep_the_same_pick_boundary_including_rounded_corners() {
+    for radius in [0., 4.] {
+        for nested in [false, true] {
+            let r = clipped(radius, nested);
+            assert_eq!(r.hit_at(10., 6.), Some((3, 10., 6.)));
+            assert_eq!(r.hit_at(10., 2.), None);
+            assert_eq!(r.hit_at(2.5, 3.).is_none(), radius > 0.);
+        }
+    }
+}
+
+fn border(widths: [f64; 4], style: Option<u8>) -> Raster {
+    let stroke = [14, 1]
+        .into_iter()
+        .chain(widths.into_iter().flat_map(f64::to_be_bytes))
+        .collect();
+    let attrs = [px(1, 100.), px(2, 50.), stroke]
+        .into_iter()
+        .chain(
+            style
+                .into_iter()
+                .flat_map(|s| [vec![15, 1, 0, 0, 255, 128], vec![51, s]]),
+        )
+        .collect::<Vec<_>>();
+    let mut r = Raster::default();
+    r.tree
+        .upload(&upload(&[
+            node(1, 4, block(&attrs), &[2]),
+            node(2, 4, block(&[vec![1, 0], vec![2, 0], vec![40, 1]]), &[]),
+        ]))
+        .unwrap();
+    r.draw(102., 52., 1.).unwrap();
+    r
+}
+
+#[test]
+fn asymmetric_and_bottom_only_edges_cover_the_ring_exactly_once() {
+    for widths in [[4., 1., 4., 1.], [4., 1., 3., 2.], [0., 0., 3., 0.]] {
+        let [t, r, b, l] = widths.map(|v| v as usize);
+        for style in 0..=2 {
+            let image = border(widths, Some(style));
+            let pixels = image.pixels().as_chunks::<4>().0;
+            for (i, p) in pixels.iter().enumerate() {
+                let (x, y) = (i % 102, i / 102);
+                let edge = x < 100 && y < 50 && (x < l || x >= 100 - r || y < t || y >= 50 - b);
+                if !edge {
+                    assert_eq!(p, &[0; 4], "{widths:?} {style} outside at {x},{y}");
+                } else if style == 0 {
+                    assert_eq!(p, &[0, 0, 128, 128], "{widths:?} at {x},{y}");
+                } else {
+                    assert!(p[3] <= 128, "{widths:?} double blend at {x},{y}");
+                }
+            }
+            for (size, from, step, count) in [
+                (t, 0, 1, 100),
+                (r, 99, 102, 50),
+                (b, 49 * 102, 1, 100),
+                (l, 0, 102, 50),
+            ] {
+                if size != 0 {
+                    assert!((0..count).any(|i| pixels[from + i * step][3] == 128));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn uncolored_widths_inset_the_child_without_adding_ink() {
+    let r = border([4., 1., 3., 2.], None);
+    assert!(r.pixels().iter().all(|&b| b == 0));
+    assert_eq!(
+        bounds(&r, 2),
+        Rect {
+            x: 2.,
+            y: 4.,
+            width: 97.,
+            height: 43.
+        }
+    );
+    assert_eq!(r.hit_at(1., 4.), None);
+    assert_eq!(r.hit_at(3., 5.), Some((2, 1., 1.)));
+}
