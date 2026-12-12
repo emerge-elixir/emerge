@@ -1,5 +1,6 @@
 use super::*;
 mod boundaries;
+mod inline_boxes;
 
 pub(super) fn host(width: f64, align: u8) -> Bytes {
     block(&[
