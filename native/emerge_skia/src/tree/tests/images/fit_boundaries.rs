@@ -1,0 +1,133 @@
+use super::*;
+
+// A fixed slot keeps the neighboring strip stationary even if the Image collapses.
+fn scene(art: Bytes, marker: [u8; 3]) -> Bytes {
+    upload(&[
+        node(1, 3, block(&[px(1, 40.), px(2, 24.)]), &[2, 4]),
+        node(2, 3, block(&[px(1, 40.), px(2, 20.)]), &[3]),
+        node(3, 9, art, &[]),
+        node(
+            4,
+            4,
+            block(&[px(1, 40.), px(2, 4.), color(marker), vec![40, 1]]),
+            &[],
+        ),
+    ])
+}
+const STRIP: [u8; 3] = [0, 0, 255];
+fn paint(r: &mut Raster) -> &[u8] {
+    let pixels = r.draw(40., 24., 1.).unwrap();
+    let (art, marker) = pixels.split_at(40 * 20 * 4);
+    assert!(
+        marker
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| *p == [0, 0, 255, 255])
+    );
+    art
+}
+
+#[test]
+fn invalid_bitmap_extents_fail_before_fitting_and_keep_the_neighbor_intact() {
+    let bmp = include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../priv/test_assets/media.bmp"
+    ));
+    for sized in [false, true] {
+        let mut l = image_loader(sized, 0);
+        for (w, h) in [(9i32, 8i32), (0, 8), (9, 0), (-9, 8)] {
+            // BITMAPINFOHEADER uses signed dimensions. Negative height is legal (top-down).
+            let mut input = *bmp;
+            input[18..22].copy_from_slice(&w.to_le_bytes());
+            input[22..26].copy_from_slice(&h.to_le_bytes());
+            let art = block(&[inline_source(&input, true), px(1, 40.), px(2, 20.)]);
+            let mut r = Raster::default();
+            r.tree.upload(&scene(art, STRIP)).unwrap();
+            let (ticket, req) = r.tree.next_image().unwrap();
+            let valid = w > 0 && h > 0;
+            assert!(l.fulfill(req, |s| {
+                assert_eq!(s.dimensions(), valid.then_some((9., 8.)));
+                assert_eq!(s == Source::Failed, !valid);
+                r.tree.complete_image(&ticket, s)
+            }));
+            if valid && sized {
+                r.settle(40., 24., 1.).unwrap();
+                fit(&mut r.tree, &mut l, (9, 8));
+            }
+            let pixels = paint(&mut r).as_chunks::<4>().0;
+            if valid {
+                assert_eq!(pixels[10 * 40 + 20][3], 255);
+            } else {
+                assert_eq!(pixels[10 * 40 + 2], [254, 242, 242, 255]);
+            }
+            assert!(r.tree.next_image().is_none());
+        }
+    }
+}
+
+#[test]
+fn zero_inner_extent_neither_draws_nor_requests_a_minimum_sized_fit() {
+    for mode in [0, 1] {
+        let attr = |w, h, pad: f64| {
+            block(&[
+                path(WIDE),
+                px(1, w),
+                px(2, h),
+                vec![54, mode],
+                [vec![3, 0], pad.to_be_bytes().to_vec()].concat(),
+            ])
+        };
+        let mut r = Raster::default();
+        let mut l = image_loader(true, 0);
+        r.tree.upload(&scene(attr(0., 20., 0.), STRIP)).unwrap();
+        load(&mut r.tree, &mut l);
+        for (w, h, pad) in [(0., 20., 0.), (40., 0., 0.), (40., 20., 10.)] {
+            r.tree.patch(&set(3, 9, attr(w, h, pad))).unwrap();
+            assert!(paint(&mut r).iter().all(|b| *b == 0));
+            assert!(r.tree.next_image().is_none());
+        }
+        r.tree.patch(&set(3, 9, attr(40., 20., 0.))).unwrap();
+        r.settle(40., 24., 1.).unwrap();
+        fit(&mut r.tree, &mut l, (40, 20));
+        assert_eq!(paint(&mut r).as_chunks::<4>().0[10 * 40 + 20][3], 255);
+        r.tree.patch(&set(3, 9, attr(40., 0., 0.))).unwrap();
+        assert!(paint(&mut r).iter().all(|b| *b == 0));
+    }
+}
+
+#[test]
+fn invalid_fit_geometry_rejects_the_whole_replacement() {
+    let art = block(&[path(WIDE), px(1, 40.), px(2, 20.), vec![40, 1]]);
+    let mut r = Raster::default();
+    r.tree.upload(&scene(art, STRIP)).unwrap();
+    load(&mut r.tree, &mut loader());
+    let before = paint(&mut r).to_vec();
+    let accepted = r.tree.encode();
+    let replacement = |field| {
+        at(
+            scene(block(&[path(GRID), vec![54, 1], field]), [255, 0, 0]),
+            1,
+        )
+    };
+    for bad in [
+        px(1, -1.),
+        px(2, -1.),
+        px(1, f64::INFINITY),
+        px(2, f64::NAN),
+        number(31, f64::NAN),
+        number(32, f64::NEG_INFINITY),
+    ] {
+        assert!(r.tree.patch(&replacement(bad)).is_err());
+        assert_eq!(r.tree.encode(), accepted);
+        assert!(paint(&mut r) == before);
+        assert_eq!(r.hit_at(2., 2.), Some((3, 2., 2.)));
+        assert_eq!(r.hit_at(2., 22.), Some((4, 2., 2.)));
+        assert!(r.tree.next_image().is_none());
+    }
+    // The same replacement with valid geometry must reach the new source and marker.
+    r.tree.patch(&replacement(px(1, 40.))).unwrap();
+    load(&mut r.tree, &mut loader());
+    let pixels = r.draw(40., 24., 1.).unwrap();
+    assert_eq!(pixels.as_chunks::<4>().0[22 * 40 + 2], [255, 0, 0, 255]);
+}

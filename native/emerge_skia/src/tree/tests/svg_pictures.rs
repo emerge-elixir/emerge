@@ -1,14 +1,7 @@
+use super::images::inline_source as source;
 use super::*;
-use crate::raster_assets::{Loader, Request, Source, digest};
+use crate::raster_assets::{Loader, Request, Source};
 
-fn source(xml: &[u8], define: bool) -> Bytes {
-    let id = digest(xml);
-    if define {
-        [&[53, 3][..], &id, &(xml.len() as u32).to_be_bytes(), xml].concat()
-    } else {
-        [&[53, 4][..], &id].concat()
-    }
-}
 fn svg(i: u64) -> String {
     format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 8"><rect width="16" height="8" fill="rgb({i},0,255)"/></svg>"#

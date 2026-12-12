@@ -1,7 +1,23 @@
 use super::*;
+use crate::raster_assets::{Loader, Request, Settings, Source};
+mod fit_boundaries;
 mod indicators;
 mod sizing;
-use crate::raster_assets::{Loader, Request, Settings, Source};
+
+pub(super) fn inline_source(bytes: &[u8], define: bool) -> Bytes {
+    let id = crate::raster_assets::digest(bytes);
+    if define {
+        [
+            &[53, 3][..],
+            &id,
+            &(bytes.len() as u32).to_be_bytes(),
+            bytes,
+        ]
+        .concat()
+    } else {
+        [&[53, 4][..], &id].concat()
+    }
+}
 pub(super) const WIDE: &str = "test_assets/single_axis_wide.png";
 pub(super) const GRID: &str = "test_assets/alpha_grid.png";
 const BLUE: &str = "test_assets/alpha_inverse.png";

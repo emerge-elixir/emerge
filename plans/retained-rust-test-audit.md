@@ -1,6 +1,6 @@
 # Retained renderer: deleted Rust test audit
 
-**Priority 1 complete.** The [follow-ups](#follow-ups-since-the-audit) cover all 16 priority-one and 15 of 18 priority-two gaps, including the [rounded clip fix](fractional-clips-and-borders.md). The remaining three priority-two checks and deferred GPU timing are open.
+**Priority 1 complete.** The [follow-ups](#follow-ups-since-the-audit) cover all 16 priority-one and 16 of 18 priority-two gaps, including the [rounded clip fix](fractional-clips-and-borders.md). The remaining two priority-two checks and deferred GPU timing are open.
 
 This is a test inventory, not a proposal to bring back the old renderer. [Retained decisions](../guides/internals/retained-decisions.md) define the replacement contracts. [API parity](api-parity.md) tracks feature work. The guide compares `aef5e42f`; this audit uses the next `main` commit, `18078280c270906390fa91f5fdf8f328a730ba52`, against retained `3cfc54b1987f939c7790b32d1812bafc39329827`.
 
@@ -20,8 +20,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0871–T0872, T0900, T1015, T1164 (gaps) | [Paragraph boundaries](paragraph-boundaries.md): [Native geometry and pixel controls](../native/emerge_skia/src/tree/tests/prose/boundaries.rs) cover U+200B, leading spaces, strike and default ink. |
 | T0064, T0089, T0122 (gaps) | [Input boundaries](input-boundaries.md): [Public and rejected-handoff probes](../test/emerge_skia/input_boundaries_test.exs) check actual click, scroll, focus and edit messages. |
 | T0192–T0193, T0289–T0292, T1074 (gaps) | [Fractional clips and borders](fractional-clips-and-borders.md): [Native controls](../native/emerge_skia/src/tree/tests/boundaries.rs) cover rectangular and rounded clip equality, translucent edge coverage and the uncolored inset. The [public comparison](checkpoints/fractional-clips.exs) confirms the repeated rounded clip now preserves every pixel. |
+| T0271 (gap) | [Image fit boundaries](image-fit-boundaries.md): [Native controls](../native/emerge_skia/src/tree/tests/images/fit_boundaries.rs) distinguish invalid encoded dimensions, empty destination geometry and refused edits. |
 
-These 34 cases move to **Witness**: 463 witnessed, 551 partial, 4 gaps, 50 changed, 119 retired. T0322's separate single-axis sizing comparison remains open.
+These 35 cases move to **Witness**: 464 witnessed, 551 partial, 3 gaps, 50 changed, 119 retired. T0322's separate single-axis sizing comparison remains open.
 
 ## Findings at the audited revision
 
@@ -55,7 +56,7 @@ All 35 tests marked **Gap** at the audited revision are represented here. Rows m
 | 2 · [T0064, T0089, T0122](input-boundaries.md) | Cross drag slop with no eligible scroller then return; mount two autofocus candidates together; press Backspace at scalar zero without selection. [D5] [D28] | **Covered since audit:** Mouse return survives without a pan target. The first new editor wins a tie, and Backspace at zero leaves the caret and text untouched. |
 | 2 · [T0871–T0872, T0900, T1015, T1164](paragraph-boundaries.md) | Split runs at leading spaces, use U+200B around spaces and alone, and toggle inherited strike on a wrapped paragraph. Leave a control label unstyled. [D13] [D14] | **Covered since audit:** Anchors preserve the indent and blank line. Split and joined phrases wrap alike. All three continuations gain and lose a rule; default text has black interior pixels. |
 | 2 · [T0192–T0193, T0289–T0292, T1074](fractional-clips-and-borders.md) | Compare one fractional clip with the same clip twice, rectangular and rounded. Draw translucent asymmetric borders, bottom-only and width-without-color. [D25] | **Covered since audit:** Repeated clips preserve coverage without merging different radii, planes or image padding. Border alpha and child insets pass. |
-| 2 · T0271 | Try zero source or destination extent, negative values and nonfinite coordinates at the lowest supported boundary. [D23] | No invalid draw or neighboring pixel damage; if inadmissible, no partial replacement. Main's private helper returning `None` is not required. |
+| 2 · [T0271](image-fit-boundaries.md) | Try zero source or destination extent, negative values and nonfinite coordinates at the lowest supported boundary. [D23] | **Covered since audit:** Invalid sources fail before fitting. Empty slots draw nothing. Rejected geometry preserves the accepted pixels, picks and neighbor. |
 | 2 · T0135, T0165 | Check renderer info on non-Vulkan sessions and raster presentation capabilities in a Vulkan-only Wayland build. [D8] | No selected Vulkan device on the former; no GL upload advertised on the latter. Keep feature errors independent of a working display. |
 | Deferred · T0132 | If asynchronous GPU elapsed samples return, close a reporting interval with a pending sample, then drain it. | Do not log a spurious zero or count a sample twice. Host submission/import timing cannot prove this. |
 
