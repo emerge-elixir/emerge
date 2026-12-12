@@ -230,3 +230,96 @@ fn a_refused_compact_fork_can_retry_without_mutating_the_pinned_generation() {
     drop((one, pin, first, t, writer));
     assert_eq!(q.bytes().0, 0);
 }
+
+#[test]
+fn a_moved_label_selects_its_new_parents_200_or_400_face_unless_overridden() {
+    let weight = |name: &str| {
+        [19].into_iter()
+            .chain((name.len() as u16).to_be_bytes())
+            .chain(name.bytes())
+            .collect::<Bytes>()
+    };
+    let label = |local: Option<&str>| {
+        block(
+            &[text("iiii WW")[2..].to_vec(), vec![40, 1]]
+                .into_iter()
+                .chain(local.map(weight))
+                .collect::<Vec<_>>(),
+        )
+    };
+    let family = block(&[b"\x12\x01\x00\x05local".to_vec(), number(16, 22.)]);
+    let storage = storage::Storage::default();
+    let mount = |faces: &[(u32, &[u8])], wire: Bytes| {
+        let mut p = Publisher::with_storage(0, storage.clone());
+        let mut fonts = p.fonts().clone();
+        for &(number, bytes) in faces {
+            fonts
+                .register("local", number, false, bytes, &storage.media)
+                .unwrap();
+        }
+        p.set_fonts(fonts);
+        let mut t = Tree::for_session(0);
+        p.apply(&wire, 1.).unwrap().install(&mut t);
+        (p, t)
+    };
+    // Cold controls register only a regular face. They never decode a weight name.
+    let mono = text::BUNDLED_FONTS[4];
+    let [light, regular] = [LOBSTER, mono].map(|bytes| {
+        let (_, mut t) = mount(
+            &[(400, bytes)],
+            upload(&[
+                node(1, 4, family.clone(), &[4]),
+                node(4, 5, label(None), &[]),
+            ]),
+        );
+        let pixels = frame(&mut t).rasterize().unwrap();
+        (pixels, t.layers.frames[t.elements.ids[&4]])
+    });
+    assert!(light.0 != regular.0);
+    assert_ne!(light.1.width, regular.1.width);
+    let (mut p, mut t) = mount(
+        &[(200, LOBSTER), (400, mono)],
+        upload(&[
+            node(1, 1, family, &[2, 3]),
+            node(2, 4, block(&[weight("regular")]), &[4]),
+            node(3, 4, block(&[weight("extra_light")]), &[]),
+            node(4, 5, label(None), &[]),
+        ]),
+    );
+    let old = frame(&mut t);
+    assert!(old.rasterize().unwrap() == regular.0);
+    let key = old.hits.target_at(old.viewport, 2., 2.).unwrap().0;
+    let transfer = |left: &[u64], right: &[u64]| {
+        patch(
+            1,
+            1,
+            &[edges(1, 1, &[2, 3]), edges(2, 4, left), edges(3, 4, right)],
+        )
+    };
+    for (wire, expected, weight) in [
+        (transfer(&[], &[4]), &light, text::Weight::ExtraLight),
+        (
+            set(4, 5, label(Some("regular"))),
+            &regular,
+            text::Weight::Regular,
+        ),
+        (set(4, 5, label(None)), &light, text::Weight::ExtraLight),
+        (transfer(&[4], &[]), &regular, text::Weight::Regular),
+    ] {
+        p.apply(&wire, 1.).unwrap().install(&mut t);
+        let s = frame(&mut t);
+        assert_eq!(
+            t.layers.runs[t.elements.ids[&4]].metrics.face.weight,
+            weight
+        );
+        assert_eq!(t.layers.frames[t.elements.ids[&4]], expected.1);
+        assert!(s.rasterize().unwrap() == expected.0);
+        let x = expected.1.width - 1.;
+        assert_eq!(
+            s.hits.target_at(s.viewport, x, 2.),
+            Some((key, 4, x.into(), 2.))
+        );
+        assert!(s.hits.target_at(s.viewport, x + 2., 2.).is_none());
+        assert!(old.rasterize().unwrap() == regular.0);
+    }
+}

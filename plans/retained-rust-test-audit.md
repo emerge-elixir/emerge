@@ -48,8 +48,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0931, T0932 (partial) | [Adjacent departures](partial-coverage.md): [Column slots](../native/emerge_skia/src/tree/tests/motion/exit/cohorts.rs) keep three neighboring departures in place without parent or child routes until each terminal receipt, then release in middle/upper/lower order. |
 | T0053, T0055, T0987 (partial) | [Front-panel winner matrix](partial-coverage.md): [Installed movement and click probes](../native/emerge_skia/src/tree/tests/motion/transforms/public_hover.rs) cover the exact 0/500/1000 ms positions and all competing winners across lost handoffs. T0054/56 retain a distinct cursor assertion. |
 | T0926, T0927 (partial) | [Hover sizing](partial-coverage.md): [Live label and content border](../test/emerge_skia/text_alignment_test.exs) grow to the offer or by twice the rim. Clicks in the new area, pointer retreat, recovery and ordinary pixels agree. |
+| T0828 (partial) | [Inherited numeric weights](partial-coverage.md): [A moved label](../native/emerge_skia/src/tree/tests/font_publication.rs) selects distinct 200 and 400 registrations through inheritance, local override and removal. Compare cold regular-only controls, width, full pixels and inverse picks. |
 
-These 159 cases move to **Witness**: 588 witnessed, 430 partial, 0 gaps, 50 changed, 119 retired.
+These 160 cases move to **Witness**: 589 witnessed, 429 partial, 0 gaps, 50 changed, 119 retired.
 
 ## Findings at the audited revision
 
