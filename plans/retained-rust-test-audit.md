@@ -23,8 +23,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0271 (gap) | [Image fit boundaries](image-fit-boundaries.md): [Native controls](../native/emerge_skia/src/tree/tests/images/fit_boundaries.rs) distinguish invalid encoded dimensions, empty destination geometry and refused edits. |
 | T0135, T0165 (gaps) | [Raster renderer info](raster-renderer-info.md): [headless diagnostics](../test/emerge_skia/diagnostics_test.exs) with stats on and off and [Wayland shm](../test/emerge_skia/wayland_input_protocol_test.exs) with Vulkan compiled but no OpenGL report no selected device and CPU-only raster presentation. |
 | T0327, T0328, T0366, T0367, T0423, T0425 (partial) | [Installed interruptions](high-risk-partials.md): [Nearby release](../native/emerge_skia/src/tree/tests/motion/enter.rs), [fixed-time reversals](../native/emerge_skia/src/tree/tests/motion/disjoint/detours.rs) and [stalled claims](../test/emerge_skia/stage_isolation_test.exs) separate displayed pixels, callback and edit authority from accepted targets. |
+| T0409, T0410, T0413, T0414 (partial) | [Sibling clocks and moving goals](high-risk-partials.md): Both axes reprice a finite fill at a peer reset and container edit. Late inherited font and image dimensions change the ordinary split and image height at release without changing pinned drawings. |
 
-These 43 cases move to **Witness**: 472 witnessed, 545 partial, 1 gap, 50 changed, 119 retired. T0322's separate single-axis sizing comparison remains open.
+These 47 cases move to **Witness**: 476 witnessed, 541 partial, 1 gap, 50 changed, 119 retired. T0322's separate single-axis sizing comparison remains open.
 
 ## Findings at the audited revision
 

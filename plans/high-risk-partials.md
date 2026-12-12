@@ -14,3 +14,15 @@ Next passes: joint clocks and moving goals; stationary input and echoes; warm in
 Promote T0327–328, T0366–367 and T0423/425 for their observable outcomes. Keep T0421/422/424 partial: the tests distinguish admission refusal, accepted edits and lost handoffs, not `main`'s failed computation or single-batch generation/clock restoration. A new accepted goal after an unshown edit still takes its own duration from installed pixels, consistent with the existing sidebar control. No renderer change.
 
 Native 834 passed / 8 ignored; CPU-only 806 / 7. Public controls 31 passed. Matched headless stages 63 passed, including four new combinations also passing six consecutive runs.
+
+## 2. Sibling clocks and moving goals (D6, D30, D31)
+
+- Coincide the end of a finite eased pixel-to-fill run with a literal peer's loop reset. Check both axes, dense and skipped samples, passive residual, a change of parent extent at release, a dropped boundary, immutable old readers and withdrawal. Compare resolved geometry and inverse hits to ordinary controls.
+- In a second pool, replace an image with equal-size artwork at half time. At the deadline bind a renderer-local font and/or different-aspect image, discard the first terminal drawing and retry. Compare every frame box, pixels and sample hits with a fresh nonanimated layout with the same assets. Pin old pixels; require the terminal receipt and subsequent idle.
+- Simultaneously edit the parent and bind a new image ratio one microsecond after the last pre-release sample. Verify cross-axis height, adjacent picks, retry and the next idle frame. Use a regular length key like T0414. A fixed Row width edit changing a `change` goal is a real retarget from installed pixels, not the viewport-only resize in T0335. A fill-width Row is not admitted for that `change` pool.
+
+**Results.** [The loop reset](../native/emerge_skia/src/tree/tests/motion/literal_peer/foreign/boundary.rs) produced 760/40 at the 800px boundary and 700/100 on withdrawal on both axes. Skipping the boundary and losing its drawing agree at 1001 ms. [The wrapped pool](../native/emerge_skia/src/tree/tests/font_publication/deadline.rs) preserved the midpoint through equal-size artwork replacement and repriced both fills at release with new metrics. [The image in the growing panel](../native/emerge_skia/src/tree/tests/motion/viewport.rs) moved from just under 300×180 to 400×200. No renderer change.
+
+Promote T0409/410/413/414. Keep T0335 (different change site), T0484 (parent segment vs literal sibling reset) and T0555/556 (the replaced asset here is a peer, not the animated owner) partial. No claim about historical hold intervals.
+
+Native 837 passed / 8 ignored; CPU-only 809 / 7. Public length, font and image controls 120 passed.

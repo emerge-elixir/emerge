@@ -591,3 +591,88 @@ fn detached_content_parent_remeasures_row_zero_after_a_sparse_child_edit() {
 pub(in crate::tree::tests) mod distribution;
 pub(in crate::tree::tests) mod natural;
 pub(in crate::tree::tests) mod upward;
+
+#[test]
+fn a_parent_and_image_swap_at_regular_completion_reflow_the_cross_axis_before_release() {
+    use crate::tree::tests::images::{GRID, WIDE, load, loader, path};
+    let art = |file| block(&[path(file), vec![1, 0], vec![2, 1], vec![40, 1]]);
+    let panel = |animated| {
+        if animated {
+            block(&[
+                vec![1, 0],
+                vec![2, 0],
+                keyframes(
+                    &[block(&[px(1, 40.)]), block(&[vec![1, 0]])],
+                    1000.,
+                    "linear",
+                    &[0],
+                ),
+            ])
+        } else {
+            block(&[vec![1, 0], vec![2, 0]])
+        }
+    };
+    let parent = |w| block(&[px(1, w), vec![2, 0]]);
+    let doc = |w, animated, file| {
+        upload(&[
+            node(1, 1, parent(w), &[2, 4]),
+            node(2, 4, panel(animated), &[3]),
+            node(3, 9, art(file), &[]),
+            node(
+                4,
+                4,
+                block(&[vec![1, 0], vec![2, 0], color([0, 0, 255]), vec![40, 1]]),
+                &[],
+            ),
+        ])
+    };
+    let mut t = Tree::for_session(0);
+    let mut p = Publisher::new(0);
+    let mut l = loader();
+    let start = Instant::now();
+    let end = start + Duration::from_secs(1);
+    let sample = |t: &mut Tree, now, w| {
+        t.sample_motion(now);
+        t.refresh(w, 240., 1.).unwrap();
+        t.seal().unwrap()
+    };
+    p.apply(&doc(600., true, GRID), 1.)
+        .unwrap()
+        .install_at(&mut t, start);
+    load(&mut t, &mut l);
+    sample(&mut t, start, 600.);
+    t.motion_endpoints().observe(start);
+    let old = sample(&mut t, end - Duration::from_micros(1), 600.);
+    let pixels = old.rasterize().unwrap();
+    let before = t.layers.frames[t.elements.ids[&3]];
+    assert!((before.width - 300.).abs() < 0.001 && (before.height - 180.).abs() < 0.001);
+    p.apply(&set(1, 1, parent(800.)), 1.)
+        .unwrap()
+        .install_at(&mut t, end);
+    p.apply(&set(3, 9, art(WIDE)), 1.)
+        .unwrap()
+        .install_at(&mut t, end);
+    load(&mut t, &mut l);
+    let mut plain = Tree::default();
+    plain.upload(&doc(800., false, WIDE)).unwrap();
+    load(&mut plain, &mut loader());
+    plain.refresh(800., 240., 1.).unwrap();
+    let expected = plain.seal().unwrap().rasterize().unwrap();
+    for ms in [0, 1, 2] {
+        let now = end + Duration::from_millis(ms);
+        let s = sample(&mut t, now, 800.);
+        let after = t.layers.frames[t.elements.ids[&3]];
+        assert_eq!((after.width, after.height), (400., 200.));
+        assert!(s.rasterize().unwrap() == expected);
+        for (x, id) in [(399., 3), (401., 4)] {
+            assert_eq!(s.hits.target_at(s.viewport, x, 2.).unwrap().1, id);
+        }
+        if ms == 0 {
+            assert!(t.motion_active());
+        } else {
+            t.motion_endpoints().observe(now);
+            assert!(!t.motion_active());
+        }
+    }
+    assert!(old.rasterize().unwrap() == pixels);
+}

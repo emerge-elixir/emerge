@@ -1,4 +1,5 @@
 use super::*;
+mod boundary;
 
 fn looping(axis: u8, from: f64, to: f64, ms: f64, curve: &str) -> Bytes {
     block(&[

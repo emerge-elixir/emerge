@@ -1,4 +1,5 @@
 use super::*;
+mod deadline;
 use std::sync::Arc;
 const LOBSTER: &[u8] = include_bytes!("../../../../../priv/test_assets/Lobster-Regular.ttf");
 
