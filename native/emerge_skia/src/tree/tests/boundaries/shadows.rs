@@ -162,3 +162,104 @@ fn a_half_alpha_body_shares_opacity_but_not_its_clip_or_picks_with_the_halo() {
     assert_eq!(r.hit_at(50., 50.), Some((3, 50., 50.)));
     assert_eq!(r.hit_at(110., 50.), None);
 }
+
+#[test]
+fn ordinary_ancestors_clip_the_white_body_but_never_cut_off_its_outer_shadow() {
+    for nested in [false, true] {
+        let (frame, offset, visible, hidden) = if nested {
+            ([84., 20., 24., 20.], 0., (90, 30), (104, 30))
+        } else {
+            ([10., 12., 30., 15.], 2., (20, 18), (36, 18))
+        };
+        let halo = cast([offset, offset, 8., 4.], BLACK);
+        let plain = surface(&[node(3, 4, tile(frame, std::slice::from_ref(&halo)), &[])]);
+        let [x, y, w, h] = frame;
+        let white = |origin| {
+            node(
+                3,
+                4,
+                tile(
+                    [x - origin, y - origin, w, h],
+                    &[color([255; 3]), halo.clone()],
+                ),
+                &[],
+            )
+        };
+        let clipped = if nested {
+            // Right boundaries x=100 and x=96 both lie inside the tile.
+            surface(&[
+                node(1, 3, block(&[px(1, 100.), px(2, 80.)]), &[2]),
+                node(
+                    2,
+                    3,
+                    block(&[number(31, 16.), number(32, 16.), px(1, 80.), px(2, 40.)]),
+                    &[3],
+                ),
+                white(16.),
+            ])
+        } else {
+            surface(&[
+                node(1, 3, block(&[px(1, 32.), px(2, 50.)]), &[3]),
+                white(0.),
+            ])
+        };
+        assert_eq!(at(&clipped, visible.0, visible.1), [255; 4]);
+        assert_eq!(
+            clipped.hit_at(visible.0 as f32, visible.1 as f32),
+            Some((3, visible.0 as f64 - x, visible.1 as f64 - y))
+        );
+        let (u, v) = hidden;
+        assert_eq!(clipped.hit_at(u as f32, v as f32), None);
+        assert!(at(&plain, u, v)[3] > 128);
+        for col in u..180 {
+            assert_eq!(at(&clipped, col, v), at(&plain, col, v));
+        }
+        assert!(at(&clipped, (x + w) as usize + 3, v)[3] > 0);
+    }
+}
+
+#[test]
+fn a_shadow_reaches_each_padded_edge_without_covering_the_entire_inset() {
+    let child = |align| {
+        block(&[
+            px(1, 20.),
+            px(2, 10.),
+            vec![5, align],
+            color([255; 3]),
+            cast([0., 0., 0., 4.], BLACK),
+        ])
+    };
+    for (fill, bg) in [
+        (CLEAR.to_vec(), [0; 4]),
+        (color([24, 120, 240]), [24, 120, 240, 255]),
+    ] {
+        let parent = block(&[px(1, 60.), px(2, 30.), uniform(3, 10.), fill]);
+        let mut r = surface(&[node(1, 3, parent, &[2]), node(2, 4, child(0), &[])]);
+        for (align, left) in [(0, 10), (2, 30), (0, 10)] {
+            r.tree.patch(&set(2, 4, child(align))).unwrap();
+            draw(&mut r);
+            check_fresh(&r);
+            // Probe across both straight bands. A 4 px spread also rounds
+            // the four outer corners, so those are not square black pixels.
+            for x in 0..60 {
+                let expected = if (left..left + 20).contains(&x) {
+                    [255; 4]
+                } else if (left - 4..left + 24).contains(&x) {
+                    [0, 0, 0, 255]
+                } else {
+                    bg
+                };
+                assert_eq!(at(&r, x, 14), expected, "x={x}, left={left}");
+            }
+            for y in 0..30 {
+                let expected = match y {
+                    10..20 => [255; 4],
+                    6..10 | 20..24 => [0, 0, 0, 255],
+                    _ => bg,
+                };
+                assert_eq!(at(&r, left + 10, y), expected, "y={y}, left={left}");
+            }
+            assert_eq!(at(&r, left - 4, 6), bg);
+        }
+    }
+}
