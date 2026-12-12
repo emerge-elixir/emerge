@@ -1,0 +1,397 @@
+//! An accepted move changes the offer, not the occurrence or its timeline.
+use super::*;
+use crate::tree::tests::{images, scrolling};
+
+fn run(axis: u8, from: f64, to: f64, ms: f64) -> Bytes {
+    keyframes(
+        &[block(&[px(axis, from)]), block(&[px(axis, to)])],
+        ms,
+        "linear",
+        &[0],
+    )
+}
+fn draw(t: &mut Tree, at: Instant, scale: f32) -> paint::Scene {
+    t.sample_motion(at);
+    t.refresh(200. * scale, 240. * scale, scale).unwrap();
+    t.seal().unwrap()
+}
+fn install(t: &Tree, s: &paint::Scene, at: Instant) {
+    s.size_frame.observe(at);
+    t.motion_endpoints().observe(at);
+}
+fn start(wire: Bytes, at: Instant, scale: f32) -> (Tree, Publisher) {
+    let (mut t, mut p) = (Tree::for_session(0), Publisher::new(0));
+    p.apply(&wire, scale).unwrap().install_at(&mut t, at);
+    let first = draw(&mut t, at, scale);
+    install(&t, &first, at);
+    (t, p)
+}
+fn ordinary(wire: Bytes, scale: f32) -> paint::Scene {
+    let mut plain = Tree::default();
+    plain.upload(&wire).unwrap();
+    draw(&mut plain, Instant::now(), scale)
+}
+fn compare(actual: &paint::Scene, expected: &paint::Scene, scale: f32, removed: &[u64]) {
+    let pixels = actual.rasterize().unwrap();
+    let plain = expected.rasterize().unwrap();
+    assert_eq!(pixels.len(), plain.len());
+    if let Some(i) = pixels.iter().zip(&plain).position(|(a, b)| a != b) {
+        panic!(
+            "first pixel difference at byte {i}, scale {scale}: {} rather than {}",
+            pixels[i], plain[i]
+        );
+    }
+    for y in 0..(240. * scale) as usize {
+        for x in 0..(200. * scale) as usize {
+            let pick = |s: &paint::Scene| {
+                s.hits
+                    .target_at(s.viewport, x as f32 + 0.5, y as f32 + 0.5)
+                    .map(|(_, i, u, v)| (i, u, v))
+            };
+            assert_eq!(
+                pick(actual),
+                pick(expected).filter(|(id, ..)| !removed.contains(id)),
+                "at {x},{y}"
+            );
+        }
+    }
+}
+fn marker(id: u64) -> Bytes {
+    node(
+        id,
+        4,
+        block(&[px(1, 32.), px(2, 8.), color([0, 0, 255]), vec![40, 1]]),
+        &[],
+    )
+}
+
+#[test]
+fn a_running_box_becomes_a_float_or_switches_documents_at_its_deadline() {
+    for axis in [1, 2] {
+        for due in [false, true] {
+            let card = |length, left: bool| {
+                let a = [length, px(3 - axis, 40.), color([255, 0, 0]), vec![40, 1]];
+                block(
+                    &a.into_iter()
+                        .chain(left.then_some(vec![5, 0]))
+                        .collect::<Vec<_>>(),
+                )
+            };
+            let doc = |length, edited: bool| {
+                let (before, after): (&[u64], &[u64]) = match (due, edited) {
+                    (false, _) => (&[2, 3, 5], &[]),
+                    (true, false) => (&[2], &[3, 5]),
+                    (true, true) => (&[], &[2, 3, 5]),
+                };
+                let paper = block(&[px(1, 128.), number(16, 12.)]);
+                upload(&[
+                    node(1, 3, block(&[]), &[10, 20]),
+                    node(10, 8, paper.clone(), before),
+                    node(2, 4, card(length, due || edited), &[]),
+                    node(20, 8, paper, after),
+                    node(3, 7, block(&[vec![1, 0], vec![40, 1]]), &[4]),
+                    node(4, 5, text("AA BB CC DD EE FF GG HH II JJ KK"), &[]),
+                    marker(5),
+                ])
+            };
+            let at = Instant::now();
+            let ms = |m| at + Duration::from_millis(m);
+            let motion = run(axis, 20., 60., 1000.);
+            let (mut t, mut p) = start(doc(motion.clone(), false), at, 1.);
+
+            let shown = draw(&mut t, ms(500), 1.);
+            install(&t, &shown, ms(500));
+            let edit = if due {
+                patch(
+                    1,
+                    1,
+                    &[
+                        edges(1, 3, &[10, 20]),
+                        edges(10, 8, &[]),
+                        edges(20, 8, &[2, 3, 5]),
+                    ],
+                )
+            } else {
+                set(2, 4, card(motion, true))
+            };
+            let when = if due { 1000 } else { 600 };
+            p.apply(&edit, 1.).unwrap().install_at(&mut t, ms(when));
+            drop(draw(&mut t, ms(when), 1.));
+            drop(t.motion_endpoints());
+            assert!(t.motion_active());
+            compare(&shown, &ordinary(doc(px(axis, 40.), false), 1.), 1., &[]);
+            let samples: &[(u64, f64)] = if due {
+                &[(1050, 60.)]
+            } else {
+                &[(650, 46.), (1000, 60.)]
+            };
+            for &(m, length) in samples {
+                let s = draw(&mut t, ms(m), 1.);
+                compare(&s, &ordinary(doc(px(axis, length), true), 1.), 1., &[]);
+                install(&t, &s, ms(m));
+
+                assert_eq!(t.motion_active(), m < 1000);
+            }
+        }
+    }
+}
+
+fn reparent() -> Bytes {
+    patch(
+        1,
+        1,
+        &[
+            edges(1, 3, &[10, 20]),
+            edges(10, 3, &[]),
+            edges(20, 3, &[2, 5]),
+        ],
+    )
+}
+fn parents(moved: bool, align: u8) -> [Bytes; 3] {
+    [
+        node(1, 3, block(&[]), &[10, 20]),
+        node(
+            10,
+            3,
+            block(&[
+                px(1, 190.),
+                [vec![3, 0], 4f64.to_be_bytes().to_vec()].concat(),
+                vec![30, align],
+            ]),
+            if moved { &[] } else { &[2] },
+        ),
+        node(
+            20,
+            3,
+            block(&[px(1, 190.), vec![30, 2]]),
+            if moved { &[2, 5] } else { &[5] },
+        ),
+    ]
+}
+fn inline(moved: bool, align: u8, width: Option<f64>) -> Bytes {
+    let [root, left, right] = parents(moved, align);
+    let paragraph = match width {
+        None => block(&[
+            px(1, 160.),
+            run(1, 80., 160., 1000.),
+            exit(run(1, 160., 80., 250.)),
+            vec![40, 1],
+        ]),
+        Some(w) => block(&[px(1, w), vec![40, 1]]),
+    };
+    let uniform = |tag, v: f64| [vec![tag, 0], v.to_be_bytes().to_vec()].concat();
+    let decoration = block(&[
+        uniform(3, 3.),
+        uniform(14, 2.),
+        vec![15, 0, 0, 0, 255],
+        uniform(13, 5.),
+        color([255, 255, 255]),
+        materials::shadow(3., 2., [255, 0, 0, 160]),
+        vec![40, 1],
+    ]);
+    upload(&[
+        root,
+        left,
+        right,
+        node(2, 4, paragraph, &[6]),
+        node(6, 7, block(&[vec![1, 0]]), &[3]),
+        node(3, 4, decoration, &[4]),
+        node(4, 5, text("AA BB CC DD EE FF GG HH II JJ KK LL"), &[]),
+        marker(5),
+    ])
+}
+
+#[test]
+fn moving_a_decorated_paragraph_realigns_every_continuation_through_exit() {
+    for (scale, align) in [(0.5, 0), (2., 1)] {
+        let at = Instant::now();
+        let ms = |m| at + Duration::from_millis(m);
+        let (mut t, mut p) = start(inline(false, align, None), at, scale);
+        let old = draw(&mut t, ms(500), scale);
+        // A Paragraph cannot itself own this regular width. A refused edit
+        // must not interrupt the enclosing El or replace the inline routes.
+        install(&t, &old, ms(500));
+        assert!(
+            p.apply(&set(6, 7, block(&[run(1, 80., 160., 1000.)])), scale)
+                .err()
+                .unwrap()
+                .contains("unsupported regular animation owner")
+        );
+        p.apply(&reparent(), scale)
+            .unwrap()
+            .install_at(&mut t, ms(600));
+        drop(draw(&mut t, ms(600), scale));
+        let plain = |moved, w| ordinary(inline(moved, align, Some(w)), scale);
+        compare(&old, &plain(false, 120.), scale, &[]);
+        let retry = draw(&mut t, ms(650), scale);
+        compare(&retry, &plain(true, 132.), scale, &[]);
+        let pixels = retry.rasterize().unwrap();
+        assert!(pixels.as_chunks::<4>().0.contains(&[255, 255, 255, 255]));
+        // A real continuation, not a single box stretched across the lines.
+        let span_at = |y: usize| {
+            (0..(160. * scale) as usize).any(|x| {
+                retry
+                    .hits
+                    .target_at(retry.viewport, x as f32 + 0.5, y as f32 + 0.5)
+                    .is_some_and(|h| h.1 == 3)
+            })
+        };
+        assert!(span_at((12. * scale) as usize) && span_at((72. * scale) as usize));
+
+        install(&t, &retry, ms(650));
+        drop(retry);
+        let end = draw(&mut t, ms(1000), scale);
+        compare(&end, &plain(true, 160.), scale, &[]);
+        install(&t, &end, ms(1000));
+        assert!(!t.motion_active());
+        p.apply_with_frame(&patch(2, 0, &[]), scale, None, end.exit_frame.clone())
+            .unwrap()
+            .install_at(&mut t, ms(1100));
+        for (m, w) in [(1100, 160.), (1225, 120.), (1350, 80.), (1360, 80.)] {
+            let ghost = draw(&mut t, ms(m), scale);
+            compare(&ghost, &plain(true, w), scale, &[2, 3]);
+            assert!(!p.has_finished_exit());
+            if m == 1350 {
+                drop(t.motion_endpoints());
+            } else {
+                install(&t, &ghost, ms(m));
+            }
+        }
+        assert!(p.has_finished_exit());
+        let mut d = p.cleanup(scale, None).unwrap();
+        while !d.apply_slice() {}
+        d.check_extent().unwrap();
+        let next = d.publish();
+        p.release(d, true);
+        next.install_at(&mut t, ms(1361));
+        let clean = draw(&mut t, ms(1361), scale);
+        assert_eq!(
+            clean
+                .hits
+                .target_at(clean.viewport, scale * 2., scale * 10.)
+                .unwrap()
+                .1,
+            5
+        );
+        compare(&old, &plain(false, 120.), scale, &[]);
+    }
+}
+
+fn pane(moved: bool, width: Option<f64>, value: &str) -> Bytes {
+    let [root, left, right] = parents(moved, 0);
+    let owner = match width {
+        None => block(&[px(1, 160.), run(1, 80., 160., 1000.), fade()]),
+        Some(w) => block(&[px(1, w)]),
+    };
+    upload(&[
+        root,
+        left,
+        right,
+        node(2, 4, owner, &[6]),
+        node(
+            6,
+            3,
+            block(&[vec![1, 0], px(2, 64.), vec![7, 1]]),
+            &[3, 4, 7],
+        ),
+        node(
+            3,
+            9,
+            block(&[
+                images::path(images::GRID),
+                vec![1, 0],
+                px(2, 40.),
+                vec![40, 1],
+            ]),
+            &[],
+        ),
+        node(
+            4,
+            10,
+            block(&[vec![1, 0], px(2, 24.), text(value)[2..].to_vec()]),
+            &[],
+        ),
+        node(
+            7,
+            4,
+            block(&[vec![1, 0], px(2, 60.), color([0, 255, 0]), vec![40, 1]]),
+            &[],
+        ),
+        marker(5),
+    ])
+}
+
+#[test]
+fn a_moved_pane_retries_with_current_image_editor_scroll_and_scale() {
+    for scale in [0.5, 2.] {
+        let at = Instant::now();
+        let ms = |m| at + Duration::from_millis(m);
+        let (mut t, mut p) = start(pane(false, None, "abc"), at, 1.);
+        let old = draw(&mut t, ms(500), 1.);
+        install(&t, &old, ms(500));
+        let key = t.elements.ids[&4];
+        let editor = Attachment(key, t.elements.slots[key].attachment);
+        let endpoint = old.navigation.as_ref().unwrap().editor(editor).unwrap();
+        let inbox = editor::Inbox::default();
+        assert!(
+            inbox
+                .append(editor, endpoint, "!", ms(550), true, |_| ())
+                .unwrap()
+        );
+        let (job, request) = t.next_image().unwrap();
+        p.apply(&reparent(), scale)
+            .unwrap()
+            .install_at(&mut t, ms(600));
+        assert!(inbox.collect(&mut t));
+        assert_eq!(t.elements.editors[&key].value, "abc!");
+        let mut loader = images::loader();
+        assert!(loader.fulfill(request, |source| {
+            assert!(source.dimensions().is_some());
+            t.complete_image(&job, source)
+        }));
+        let scroll = |t: &mut Tree| assert!(scrolling::set_input(t, 6, [0., 0.2], 1, None));
+        scroll(&mut t);
+        drop(draw(&mut t, ms(600), scale));
+        let before = ordinary(pane(false, Some(120.), "abc"), 1.);
+        compare(&old, &before, 1., &[]);
+        let retry = draw(&mut t, ms(750), scale);
+        let mut cold = Tree::for_session(0);
+        let mut writer = Publisher::new(0);
+        writer
+            .apply(&pane(true, Some(140.), "abc!"), scale)
+            .unwrap()
+            .install_at(&mut cold, at);
+        images::load(&mut cold, &mut loader);
+        drop(draw(&mut cold, at, scale));
+        scroll(&mut cold);
+        let expected = draw(&mut cold, at, scale);
+        compare(&retry, &expected, scale, &[]);
+        let nav = retry.navigation.as_ref().unwrap();
+        assert!(std::sync::Arc::ptr_eq(
+            endpoint,
+            nav.editor(editor).unwrap()
+        ));
+        assert!(matches!(
+            nav.pick(editor, [155., 5.], false, false),
+            Some(editor::Pick::Caret(4, false))
+        ));
+        assert_eq!(
+            t.layers.scroll.view(t.elements.ids[&6]).offset()[1],
+            12. * scale
+        );
+        install(&t, &retry, ms(750));
+        p.apply_with_frame(&patch(2, 0, &[]), scale, None, retry.exit_frame.clone())
+            .unwrap()
+            .install_at(&mut t, ms(760));
+        let ghost = draw(&mut t, ms(760), scale);
+        compare(&ghost, &expected, scale, &[3, 7]);
+        assert!(
+            ghost
+                .navigation
+                .as_ref()
+                .is_none_or(|n| n.editor(editor).is_none())
+        );
+        assert!(ghost.hits.captured(editor, 0., 0.).is_none());
+        compare(&old, &before, 1., &[]);
+    }
+}

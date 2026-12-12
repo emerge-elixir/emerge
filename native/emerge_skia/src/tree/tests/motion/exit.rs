@@ -3,6 +3,7 @@
 use super::*;
 mod identity;
 mod list_row;
+mod moves;
 mod policy;
 
 fn exit(mut spec: Bytes) -> Bytes {
