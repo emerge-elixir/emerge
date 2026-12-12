@@ -159,3 +159,116 @@ fn retrying_a_refused_batch_preserves_the_survivors_captured_entrance() {
         assert_eq!(t.motion_active(), n < 280);
     }
 }
+
+#[test]
+fn adjacent_fades_release_individual_column_slots_in_receipt_order() {
+    let start = Instant::now();
+    let ms = |m| start + Duration::from_millis(m);
+    let ids = [2, 3, 4, 5, 6, 7, 8, 9];
+    let root = node(1, 3, block(&[px(1, 100.), vec![2, 1]]), &ids);
+    let rows = ids.map(|id| {
+        let duration = match id {
+            3 => 200.,
+            4 => 100.,
+            5 => 400.,
+            _ => 1000.,
+        };
+        let policy = exit(scalar_spec(35, &[1., 0.], duration, "linear", &[0]));
+        let owner = block(&[px(1, 100.), px(2, 20.), vec![40, 1], policy]);
+        let rgb = match id {
+            3 => [255, 0, 0],
+            4 => [0, 255, 0],
+            5 => [0, 0, 255],
+            _ => [id as u8; 3],
+        };
+        [
+            node(id, 4, owner, &[100 + id]),
+            node(100 + id, 4, nearby::chip(80., 20., rgb, true), &[]),
+        ]
+    });
+    let wire = upload(
+        &std::iter::once(root)
+            .chain(rows.into_iter().flatten())
+            .collect::<Vec<_>>(),
+    );
+    let mut t = Tree::for_session(0);
+    let mut p = Publisher::new(0);
+    p.apply(&wire, 1.).unwrap().install_at(&mut t, start);
+    let frame = |t: &mut Tree, at| {
+        t.sample_motion(at);
+        t.refresh(100., 180., 1.).unwrap();
+        t.seal().unwrap()
+    };
+    let shown = frame(&mut t, start);
+    t.motion_endpoints().observe(start);
+    let pin = shown.rasterize().unwrap();
+    let survivors = [2, 6, 7, 8, 9];
+    p.apply_with_frame(&order(1, 3, &survivors), 1., None, shown.exit_frame.clone())
+        .unwrap()
+        .install_at(&mut t, start);
+    let check = |t: &Tree, s: &paint::Scene, departures: &[[u8; 4]]| {
+        let live = |id: u64| ([id as u8, id as u8, id as u8, 255], Some(id));
+        let slots = std::iter::once(live(2))
+            .chain(departures.iter().map(|&ink| (ink, None)))
+            .chain((6..=9).map(live))
+            .chain(std::iter::repeat(([0; 4], None)));
+        let pixels = s.rasterize().unwrap();
+        assert_eq!(
+            t.layers.frames[t.elements.ids[&1]].height,
+            20. * (5 + departures.len()) as f32
+        );
+        for (i, (ink, id)) in slots.take(9).enumerate() {
+            let y = 20 * i + 5;
+            assert_eq!(pixels.as_chunks::<4>().0[y * 100 + 5], ink, "row {i}");
+            if let Some(id) = id {
+                assert_eq!(t.layers.frames[t.elements.ids[&id]].y, (20 * i) as f32);
+            }
+            for (x, delta) in [(5., 100), (95., 0)] {
+                let hit = s
+                    .hits
+                    .target_at(s.viewport, x, y as f32)
+                    .map(|(_, n, u, v)| (n, u, v));
+                assert_eq!(hit, id.map(|n| (n + delta, x.into(), 5.)), "row {i}");
+            }
+        }
+        for y in [25., 45., 65.] {
+            for x in [5., 95.] {
+                let key = shown.hits.target_at(shown.viewport, x, y).unwrap().0;
+                assert!(!s.hits.has_target(key));
+                assert!(s.hits.captured(key, x, y).is_none());
+            }
+        }
+    };
+    let parked = frame(&mut t, start);
+    assert!(parked.rasterize().unwrap() == pin);
+    check(
+        &t,
+        &parked,
+        &[[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]],
+    );
+    t.motion_endpoints().observe(start);
+    let red = [128, 0, 0, 128];
+    let blue = [0, 0, 191, 191];
+    let half = [0, 0, 128, 128];
+    let gone = [0; 4];
+    for (time, before, after) in [
+        (100, &[red, gone, blue][..], &[red, blue][..]),
+        (200, &[gone, half][..], &[half][..]),
+        (400, &[gone][..], &[][..]),
+    ] {
+        let lost = frame(&mut t, ms(time));
+        drop(t.motion_endpoints());
+        check(&t, &lost, before);
+        assert!(!p.has_finished_exit());
+        let retry = frame(&mut t, ms(time));
+        check(&t, &retry, before);
+        t.motion_endpoints().observe(ms(time));
+        cleanup(&mut p, &mut t, ms(time));
+        let released = frame(&mut t, ms(time));
+        check(&t, &released, after);
+        assert_eq!(t.motion_active(), !after.is_empty());
+        assert!(lost.rasterize().unwrap() == retry.rasterize().unwrap());
+    }
+    assert!(shown.rasterize().unwrap() == pin);
+    assert!(parked.rasterize().unwrap() == pin);
+}
