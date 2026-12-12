@@ -21,6 +21,68 @@ defmodule EmergeSkia.RasterImagesTest do
 
   defp pixel(bytes, width, x, y), do: binary_part(bytes, 4 * (y * width + x), 4)
 
+  defp nested_pair(w, h, fit) do
+    source =
+      el([width(px(24)), height(px(16)), Background.color(color_rgb(36, 216, 72))], none())
+      |> EmergeSkia.TreeRenderer.render_to_png([otp_app: :emerge, width: 24, height: 16], 3000)
+      |> binary()
+
+    for bg <- [color_rgb(24, 24, 36), color_rgb(245, 232, 122)] do
+      frame = [
+        width(px(w)),
+        height(px(h)),
+        Border.rounded(8),
+        Border.width(1),
+        Border.color({:color_rgba, {214, 220, 236, 220}}),
+        Background.color(bg)
+      ]
+
+      box = el(frame, image([width(fill()), height(fill()), image_fit(fit)], source))
+      bytes = render(el([padding_xy(12, 8)], box), {w + 40, h + 40})
+      assert pixel(bytes, w + 40, 12 + div(w, 2), 8 + div(h, 2)) == <<36, 216, 72, 255>>
+      fn x, y -> pixel(bytes, w + 40, x + 12, y + 8) end
+    end
+  end
+
+  defp delta(<<r, g, b, _>>, <<u, v, w, _>>), do: Enum.max([abs(r - u), abs(g - v), abs(b - w)])
+
+  test "nested cover reaches under the translucent stroke, including all four corner arcs" do
+    [dark, bright] = nested_pair(280, 120, :cover)
+    # Sample the 1 px stroke outside the outermost antialias fringe.
+    band =
+      for x <- 0..279,
+          y <- 0..119,
+          dx = Kernel.max(abs(x + 0.5 - 140) - 132, 0),
+          dy = Kernel.max(abs(y + 0.5 - 60) - 52, 0),
+          depth = 8 - :math.sqrt(dx * dx + dy * dy),
+          depth >= 0.15 and depth < 1.15 do
+        {delta(dark.(x, y), bright.(x, y)), x, y}
+      end
+
+    assert length(band) == 780
+    leaks = Enum.filter(band, fn {change, _, _} -> change > 8 end)
+    assert length(leaks) <= 2
+
+    for {change, x, y} <- leaks do
+      assert change <= 24
+      refute x in 14..266 or y in 14..106
+    end
+  end
+
+  test "nested contain hides both touching edges but exposes the letterbox backdrop" do
+    for {w, h} <- [{140, 240}, {180, 180}] do
+      [dark, bright] = nested_pair(w, h, :contain)
+      assert dark.(div(w, 2), 4) == <<24, 24, 36, 255>>
+      assert bright.(div(w, 2), 4) == <<245, 232, 122, 255>>
+      # Both sides touch. Stay 8 px inside the vertical extent of the 3:2 image.
+      half_height = (w - 2) / 3
+
+      for y <- 0..(h - 1), abs(y + 0.5 - h / 2) <= half_height - 8, x <- [0, w - 1] do
+        assert delta(dark.(x, y), bright.(x, y)) <= 8
+      end
+    end
+  end
+
   test "a fractional cover border hides the backdrop along the JPEG's inner edge" do
     [dark, bright] =
       for bg <- [color_rgb(5, 7, 11), color_rgb(245, 232, 122)] do

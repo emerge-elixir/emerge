@@ -131,3 +131,80 @@ fn invalid_fit_geometry_rejects_the_whole_replacement() {
     let pixels = r.draw(40., 24., 1.).unwrap();
     assert_eq!(pixels.as_chunks::<4>().0[22 * 40 + 2], [255, 0, 0, 255]);
 }
+
+#[test]
+fn a_borrowed_bitmap_edge_is_paint_only_even_inside_a_recorded_port() {
+    use super::super::{boundaries::uniform, scrolling::set_input};
+    let card = |inset: f64, bg| {
+        block(&[
+            px(1, 42.),
+            px(2, 22.),
+            uniform(13, 6.),
+            uniform(14, 1.),
+            uniform(3, inset),
+            color(bg),
+            vec![40, 1],
+        ])
+    };
+    let art = |name| block(&[path(name), vec![1, 0], vec![2, 0], vec![54, 1], vec![40, 1]]);
+    let doc = upload(&[
+        node(1, 3, block(&[px(1, 52.), px(2, 18.), vec![7, 1]]), &[2]),
+        node(2, 4, card(0., STRIP), &[3]),
+        node(3, 9, art(WIDE), &[]),
+    ]);
+    for exhaustive in [false, true] {
+        let mut r = Raster::default();
+        r.tree.layers.scroll.exhaustive = exhaustive;
+        let mut l = image_loader(true, 0);
+        r.tree.upload(&doc).unwrap();
+        load(&mut r.tree, &mut l);
+        r.settle(52., 24., 1.).unwrap();
+        fit(&mut r.tree, &mut l, (40, 20));
+        let draw = |r: &mut Raster| {
+            r.draw(52., 24., 1.).unwrap();
+        };
+        let pixel = |r: &Raster, x: usize, y: usize| r.pixels().as_chunks::<4>().0[y * 52 + x];
+        draw(&mut r);
+        let first = r.pixels().to_vec();
+        let ink = pixel(&r, 20, 10);
+        assert_eq!(ink[3], 255);
+        assert_ne!(ink, [0, 0, 255, 255]);
+        for (i, pos) in [0., 1., 0.].into_iter().enumerate() {
+            if i != 0 {
+                assert!(set_input(&mut r.tree, 1, [0., pos], i as u64, None));
+                draw(&mut r);
+            }
+            assert_eq!(pixel(&r, 0, 10), ink);
+            assert_eq!(pixel(&r, 41, 10), ink);
+            assert_eq!(pixel(&r, 42, 10), [0; 4]);
+            assert_eq!(pixel(&r, 20, 18), [0; 4]);
+            assert_eq!(r.hit_at(20., 18.5), None);
+            let y = 10. + 4. * pos;
+            assert_eq!(r.hit_at(0.5, 10.), Some((2, 0.5, y)));
+            assert_eq!(r.hit_at(1.5, 10.), Some((3, 0.5, y - 1.)));
+        }
+        assert_eq!(r.pixels(), first);
+        assert_eq!(pixel(&r, 0, 0), [0; 4]);
+        r.tree.patch(&set(2, 4, card(0., [255, 255, 255]))).unwrap();
+        draw(&mut r);
+        assert_eq!(pixel(&r, 0, 10), ink);
+        // A genuine gap remains visible; undo restores the same fitted bitmap.
+        for inset in [3., 0.] {
+            r.tree.patch(&set(2, 4, card(inset, STRIP))).unwrap();
+            draw(&mut r);
+            assert_eq!(
+                pixel(&r, 0, 10),
+                if inset == 0. { ink } else { [0, 0, 255, 255] }
+            );
+        }
+        assert_eq!(r.pixels(), first);
+        // A vector uses the exact inset, even under the same retained host.
+        r.tree
+            .patch(&set(3, 9, art("test_assets/single_axis_wide.svg")))
+            .unwrap();
+        load(&mut r.tree, &mut l);
+        draw(&mut r);
+        assert_eq!(pixel(&r, 0, 10), [0, 0, 255, 255]);
+        assert_eq!(pixel(&r, 1, 10), [255, 0, 0, 255]);
+    }
+}

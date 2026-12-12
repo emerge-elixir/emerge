@@ -6,6 +6,31 @@ use skia_safe::{
     canvas::SrcRectConstraint, paint::Style,
 };
 
+#[derive(Clone, Copy, Default)]
+pub(super) struct Host {
+    pub rounded: bool,
+    pub outer: Option<Mask>,
+}
+
+// The fitted bitmap overlaps the border by one device pixel. Clipping it
+// against the ordinary inner edge would cut that overlap in half. Substitute
+// the outer edge only for this draw, never for layout, hits or earlier clips.
+pub(super) fn borrowed_border(e: &Elements, layers: &Layers, k: Key) -> Option<(Rect, bool)> {
+    let a = &e.attrs[k];
+    if a.image_host_clip || !matches!(e.images.source(k), Source::Ready(_) | Source::Sized(_)) {
+        return None;
+    }
+    let parent = e.layout_parent(k)?;
+    let host = layers.painted(parent);
+    let clip = if a.posed() {
+        // Sample::new applies the device allowance in the image's plane.
+        host.frame
+    } else {
+        host.frame.media_clip(Some(host))
+    };
+    Some((clip, e.attrs[parent].decor.radius != [0.; 4]))
+}
+
 /// Source crop, destination and full fitted extent (before any bitmap bleed).
 /// A cover crop can require more texels than the slot; a repeated tile never does
 /// more decode work just because the slot is large.

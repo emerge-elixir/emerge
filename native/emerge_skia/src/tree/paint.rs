@@ -942,16 +942,17 @@ pub(super) struct Output {
 #[derive(Clone, Copy)]
 enum Visit {
     Node {
-        rounded_parent: bool,
+        host: image::Host,
         branch: Branch,
     },
     Leaf {
         bleed: u8,
+        outer: Option<Mask>,
     },
     Inline(inline::Span, Branch),
     Ink(inline::Span, u32),
     Float {
-        rounded_parent: bool,
+        host: image::Host,
         branch: Branch,
         release: usize,
     },
@@ -1356,7 +1357,7 @@ impl Output {
                 k,
                 self.inline_base.map_or(
                     Visit::Node {
-                        rounded_parent: false,
+                        host: image::Host::default(),
                         branch: Branch::default(),
                     },
                     |(span, _)| Visit::Inline(span, Branch::default()),
@@ -1378,7 +1379,7 @@ impl Output {
                 (
                     k,
                     Visit::Node {
-                        rounded_parent: false,
+                        host: image::Host::default(),
                         branch,
                     },
                     Scope {
@@ -1400,9 +1401,9 @@ impl Output {
             if side == 1 && e.slots[k].private() {
                 continue;
             }
-            let (rounded_parent, mut branch) = match visit {
-                Visit::Leaf { bleed } => {
-                    self.leaf(e, k, layers, scope, bleed);
+            let (host, mut branch) = match visit {
+                Visit::Leaf { bleed, outer } => {
+                    self.leaf(e, k, layers, scope, bleed, outer);
                     continue;
                 }
                 Visit::Chrome => {
@@ -1427,14 +1428,14 @@ impl Output {
                     continue;
                 }
                 Visit::Float {
-                    rounded_parent,
+                    host,
                     branch,
                     release,
                 } => {
                     let enclosing = self.bands.begin_float();
                     self.stack
                         .push((k, Visit::EndFloat(release, enclosing), scope));
-                    (rounded_parent, branch)
+                    (host, branch)
                 }
                 Visit::EndFloat(release, enclosing) => {
                     self.stack[release].1 = Visit::ReleaseFloat(self.bands.end_float(enclosing));
@@ -1532,10 +1533,7 @@ impl Output {
                     self.draw.build.end_group(start);
                     continue;
                 }
-                Visit::Node {
-                    rounded_parent,
-                    branch,
-                } => (rounded_parent, branch),
+                Visit::Node { host, branch } => (host, branch),
             };
             if self.reference(e, layers, k, side, scope, branch) {
                 continue;
@@ -1560,7 +1558,7 @@ impl Output {
             };
             let stop = if e.slots[k].shape == Shape::Image
                 && a.posed()
-                && rounded_parent
+                && host.rounded
                 && !a.image_host_clip
             {
                 clips.parent(mask)
@@ -1590,6 +1588,7 @@ impl Output {
             {
                 continue;
             }
+            let mut outer = None;
             if side == 0 {
                 let draw = &mut self.draw.build;
                 draw.scope = scope;
@@ -1605,6 +1604,17 @@ impl Output {
                 }
                 let material = paint.decorated.then(|| self.index.get(draw, e, k));
                 let backdrop = a.has_art() && e.slots[k].shape != Shape::Image;
+                // The two funded masks are the outer box (shared by the backdrop
+                // and borrowed bitmap edges) and the ordinary inner content clip.
+                let outer_mask = |clips: &mut Clips| {
+                    clips.add(mask, Rounded::new(ctx.frame, decor.radii(ctx.scale)))
+                };
+                if !ctx.scrollport
+                    && decor.border != [0.; 4]
+                    && e.slots[k].stats.draw.has_image_child()
+                {
+                    outer = Some(outer_mask(&mut draw.clips));
+                }
                 if backdrop {
                     if let Some(material) = material.filter(|_| decor.shadows.len != 0) {
                         draw.push(Command::Box {
@@ -1623,9 +1633,7 @@ impl Output {
                         None,
                         &mut self.fits,
                     ) {
-                        draw.scope.mask = draw
-                            .clips
-                            .add(mask, Rounded::new(ctx.frame, decor.radii(ctx.scale)));
+                        draw.scope.mask = outer.unwrap_or_else(|| outer_mask(&mut draw.clips));
                         draw.push(Command::Image(sample));
                         draw.scope.mask = mask;
                     }
@@ -1710,16 +1718,23 @@ impl Output {
             if side == 0
                 && (paint.text.is_some() || matches!(e.slots[k].shape, Shape::Image | Shape::Video))
             {
-                let bleed = u8::from(rounded_parent) + u8::from(inner.is_some());
+                let bleed = u8::from(host.rounded) + u8::from(inner.is_some());
                 let scope = if matches!(e.slots[k].shape, Shape::Image | Shape::Video) {
                     Scope { mask, ..scope }
                 } else {
                     scope
                 };
                 if e.order(k).tags.contains(&Slot::Behind) {
-                    self.stack.push((k, Visit::Leaf { bleed }, scope));
+                    self.stack.push((
+                        k,
+                        Visit::Leaf {
+                            bleed,
+                            outer: host.outer,
+                        },
+                        scope,
+                    ));
                 } else {
-                    self.leaf(e, k, layers, scope, bleed);
+                    self.leaf(e, k, layers, scope, bleed, host.outer);
                 }
             }
             let scope = Scope { mask, ..scope };
@@ -1764,7 +1779,11 @@ impl Output {
                 self.behinds(e, k, layers, side, scope, branch);
                 continue;
             }
-            let rounded_parent = inner.is_some() && !ctx.scrollport;
+            let host = image::Host {
+                rounded: inner.is_some() && !ctx.scrollport,
+                outer,
+            };
+
             if !self.packing_local
                 && let Some(port) = scroll::order_port(e, k)
                 && let Some(w) = layers.scroll.recorded(port).filter(|w| w.banded)
@@ -1772,14 +1791,7 @@ impl Output {
                 if k != port {
                     self.local.maps.enable_rows(w, side);
                 }
-                self.band_children(
-                    e,
-                    layers,
-                    (k, port),
-                    side,
-                    (content, child_branch),
-                    rounded_parent,
-                );
+                self.band_children(e, layers, (k, port), side, (content, child_branch), host);
                 self.behinds(e, k, layers, side, scope, branch);
                 continue;
             }
@@ -1840,13 +1852,13 @@ impl Output {
                     let release = ordinal;
                     ordinal += 1;
                     Visit::Float {
-                        rounded_parent,
+                        host,
                         branch: child_branch,
                         release,
                     }
                 } else {
                     Visit::Node {
-                        rounded_parent,
+                        host,
                         branch: child_branch,
                     }
                 };
@@ -1868,7 +1880,7 @@ impl Output {
         (k, port): (Key, Key),
         side: usize,
         (scope, branch): (Scope, Branch),
-        rounded_parent: bool,
+        host: image::Host,
     ) {
         let paragraph = e.slots[k].shape == Shape::Paragraph;
         let park = paragraph && l.parts.at(k).side(side).port.exports;
@@ -1913,19 +1925,13 @@ impl Output {
                             (
                                 c,
                                 Visit::Float {
-                                    rounded_parent,
+                                    host,
                                     branch,
                                     release,
                                 },
                             )
                         } else {
-                            (
-                                c,
-                                Visit::Node {
-                                    rounded_parent,
-                                    branch,
-                                },
-                            )
+                            (c, Visit::Node { host, branch })
                         }
                     }
                 };
@@ -1975,7 +1981,7 @@ impl Output {
                     (
                         c,
                         Visit::Node {
-                            rounded_parent: false,
+                            host: image::Host::default(),
                             branch,
                         },
                         scope,
@@ -1983,8 +1989,16 @@ impl Output {
                 }),
         );
     }
-    fn leaf(&mut self, e: &Elements, k: Key, layers: &Layers, scope: Scope, bleed: u8) {
-        let ctx = layers.painted(k);
+    fn leaf(
+        &mut self,
+        e: &Elements,
+        k: Key,
+        layers: &Layers,
+        scope: Scope,
+        mut bleed: u8,
+        outer: Option<Mask>,
+    ) {
+        let mut ctx = layers.painted(k);
         let draw = &mut self.draw.build;
         draw.scope = scope;
         if let Some(mut glyphs) = layers.parts.at(k).paint_at(layers.projection(k)).text {
@@ -2105,16 +2119,25 @@ impl Output {
             if let Some(sample) = image::Sample::video(e, k, ctx) {
                 draw.push(Command::Image(sample));
             }
-        } else if let Some(sample) = image::Sample::new(
-            e,
-            k,
-            ctx,
-            (draw.planes.get(scope.plane), layers.paint[k].transformed),
-            bleed,
-            (e.attrs[k].svg_gradient.len != 0).then(|| self.index.get(draw, e, k)),
-            &mut self.fits,
-        ) {
-            draw.push(Command::Image(sample));
+        } else {
+            if let Some(outer) = outer
+                && let Some((clip, rounded)) = image::borrowed_border(e, layers, k)
+            {
+                ctx.child_clip = clip;
+                draw.scope.mask = outer;
+                bleed = u8::from(rounded);
+            }
+            if let Some(sample) = image::Sample::new(
+                e,
+                k,
+                ctx,
+                (draw.planes.get(scope.plane), layers.paint[k].transformed),
+                bleed,
+                (e.attrs[k].svg_gradient.len != 0).then(|| self.index.get(draw, e, k)),
+                &mut self.fits,
+            ) {
+                draw.push(Command::Image(sample));
+            }
         }
     }
     fn drawing(&self) -> &Drawing {
