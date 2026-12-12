@@ -153,3 +153,99 @@ fn uncolored_widths_inset_the_child_without_adding_ink() {
     assert_eq!(r.hit_at(1., 4.), None);
     assert_eq!(r.hit_at(3., 5.), Some((2, 1., 1.)));
 }
+
+// Deliberately larger than every host, with its painted origin at the viewport
+// origin. Local picks can then be checked independently of border and padding.
+fn overdraw([x, y, w, h]: [f64; 4], sides: [f64; 4], corners: [f64; 4], pad: f64) -> Raster {
+    let quad = |tag, u: [f64; 4]| {
+        if u == [u[0]; 4] {
+            [vec![tag, 0], u[0].to_be_bytes().to_vec()].concat()
+        } else {
+            [tag, 1]
+                .into_iter()
+                .chain(u.into_iter().flat_map(f64::to_be_bytes))
+                .collect()
+        }
+    };
+    let style = [px(1, w), px(2, h), number(31, x), number(32, y)]
+        .into_iter()
+        .chain((sides != [0.; 4]).then(|| quad(14, sides)))
+        .chain((corners != [0.; 4]).then(|| quad(13, corners)))
+        .chain((pad > 0.).then(|| quad(3, [pad; 4])))
+        .collect::<Vec<_>>();
+    let child = block(&[
+        px(1, 120.),
+        px(2, 80.),
+        number(31, -x - sides[3] - pad),
+        number(32, -y - sides[0] - pad),
+        color([255, 0, 0]),
+        vec![40, 1],
+    ]);
+    let mut r = Raster::default();
+    r.tree
+        .upload(&upload(&[
+            node(1, 3, block(&style), &[2]),
+            node(2, 4, child, &[]),
+        ]))
+        .unwrap();
+    r.draw(120., 80., 1.).unwrap();
+    r
+}
+
+#[test]
+fn linear_host_masks_subtract_the_border_but_not_padding_and_move_as_one_shape() {
+    let zero = [0.; 4];
+    for (sides, corners, pad, inner, radii) in [
+        (zero, zero, 0., [0., 0., 100., 50.], zero),
+        (zero, zero, 10., [0., 0., 100., 50.], zero),
+        ([1., 2., 3., 4.], zero, 0., [4., 1., 94., 46.], zero),
+        ([2.; 4], [10.; 4], 0., [2., 2., 96., 46.], [8.; 4]),
+        (
+            [3.; 4],
+            [12., 8., 4., 16.],
+            10.,
+            [3., 3., 94., 44.],
+            [9., 5., 1., 13.],
+        ),
+        ([5.; 4], [3.; 4], 0., [5., 5., 90., 40.], zero),
+        (zero, [8.; 4], 0., [0., 0., 100., 50.], [8.; 4]),
+        (zero, [4.; 4], 0., [0., 0., 30., 40.], [4.; 4]),
+    ] {
+        let [dx, dy, w, h] = inner;
+        let width = w + sides[1] + sides[3];
+        let height = h + sides[0] + sides[2];
+        let draw = |x, y| overdraw([x, y, width, height], sides, corners, pad);
+        let before = draw(10., 20.);
+        let moved = draw(7., 15.);
+        let (left, top) = (7. + dx, 15. + dy);
+        let plain = overdraw([left, top, w, h], zero, radii, 0.);
+        assert!(moved.pixels() == plain.pixels(), "{inner:?} {radii:?}");
+        let old = before.pixels().as_chunks::<4>().0;
+        let new = moved.pixels().as_chunks::<4>().0;
+        for y in 0..75 {
+            for x in 0..117 {
+                let pixel = new[120 * y + x];
+                assert_eq!(pixel, old[120 * (y + 5) + x + 3]);
+                let (u, v) = (x as f64 + 0.5, y as f64 + 0.5);
+                let (a, b) = (u - left, v - top);
+                let r = radii[match (a < w / 2., b < h / 2.) {
+                    (true, true) => 0,
+                    (false, true) => 1,
+                    (false, false) => 2,
+                    (true, false) => 3,
+                }];
+                let distance = (r - a.min(w - a)).max(0.).hypot((r - b.min(h - b)).max(0.));
+                let inside = distance <= r;
+                assert_eq!(
+                    moved.hit_at(u as f32, v as f32),
+                    inside.then_some((2, u, v)),
+                    "{inner:?} {radii:?} at {u},{v}"
+                );
+                // The ordinary control above checks exact antialiasing on the arc.
+                if r == 0. || (distance - r).abs() > 1. {
+                    assert_eq!(pixel, if inside { [255, 0, 0, 255] } else { [0; 4] });
+                }
+            }
+        }
+    }
+}
