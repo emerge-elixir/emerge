@@ -709,6 +709,21 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
       stop(p)
     end
 
+    test "a Wayland shm session advertises only CPU raster presentation" do
+      {p, _, renderer} = start("keyboard")
+      reported(p, "FRAME")
+
+      assert {:ok,
+              %{
+                backend: :wayland,
+                rendering_api: %{requested: :raster, selected: :raster},
+                capabilities: %{gpu: false, raster_present: [:cpu]},
+                vulkan_device: nil
+              }} = EmergeSkia.renderer_info(renderer)
+
+      stop(p)
+    end
+
     test "wl_keyboard UTF-8 fallback without text-input-v3, including intercepted down" do
       {p, _, _} = start("keyboard")
       reported(p, "FRAME")

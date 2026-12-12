@@ -51,6 +51,16 @@ impl Requested {
     }
 }
 #[test]
+fn wayland_raster_accepts_cpu_but_refuses_gpu_upload_before_connecting() {
+    assert!(matches!(
+        Requested::parse("raster", "cpu"),
+        Ok(Requested::Raster)
+    ));
+    assert!(
+        matches!(Requested::parse("raster", "gpu_upload"), Err(e) if e.starts_with("unsupported Wayland renderer"))
+    );
+}
+#[test]
 fn explicit_vulkan_is_selected_or_rejected_before_connecting() {
     let requested = Requested::parse("vulkan", "auto");
     #[cfg(feature = "vulkan")]

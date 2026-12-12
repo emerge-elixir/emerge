@@ -20,6 +20,28 @@ defmodule EmergeSkia.DiagnosticsTest do
     end
   end
 
+  test "headless raster reports no Vulkan device with or without stats" do
+    for enabled <- [false, true] do
+      with_renderer(%Config.Diagnostics{stats: enabled}, fn renderer ->
+        EmergeSkia.upload_tree(
+          renderer,
+          el([width(fill()), height(fill()), Background.color(:red)], none())
+        )
+
+        assert_receive {:emerge_skia_frame, _}, 2_000
+        assert {:ok, %{enabled: ^enabled}} = EmergeSkia.stats(renderer, :peek)
+
+        assert {:ok,
+                %{
+                  backend: :headless,
+                  rendering_api: %{requested: :raster, selected: :raster},
+                  capabilities: %{gpu: false, raster_present: [:cpu]},
+                  vulkan_device: nil
+                }} = EmergeSkia.renderer_info(renderer)
+      end)
+    end
+  end
+
   test "renderer collection cannot be configured after startup" do
     with_renderer(%Config.Diagnostics{}, fn renderer ->
       assert {:error, "renderer stats are configured when the renderer starts"} =
