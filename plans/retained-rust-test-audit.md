@@ -1,6 +1,6 @@
 # Retained renderer: deleted Rust test audit
 
-**Priority 1 complete.** The [follow-ups](#follow-ups-since-the-audit) cover all 16 priority-one gaps, including the restored transparent image grace period. Of the 19 remaining gaps, 18 are [priority two](#regression-queue) and one concerns deferred GPU timing. These are missing checks, not a list of known renderer bugs.
+**Priority 1 complete.** The [follow-ups](#follow-ups-since-the-audit) cover all 16 priority-one gaps, including the restored transparent image grace period. Of the 16 remaining gaps, 15 are [priority two](#regression-queue) and one concerns deferred GPU timing. These are missing checks, not a list of known renderer bugs.
 
 This is a test inventory, not a proposal to bring back the old renderer. [Retained decisions](../guides/internals/retained-decisions.md) define the replacement contracts. [API parity](api-parity.md) tracks feature work. The guide compares `aef5e42f`; this audit uses the next `main` commit, `18078280c270906390fa91f5fdf8f328a730ba52`, against retained `3cfc54b1987f939c7790b32d1812bafc39329827`.
 
@@ -17,8 +17,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0953–T0955 (gaps) | [Assets resize](assets-wrap-resize.md): The [two-section fixture](../native/emerge_skia/src/tree/tests/assets_panel.rs) checks cold and warm geometry, inset arithmetic, SVG pixels and scrolled last-card hits through resize and undo. |
 | T1117–T1118, T1135, T1150–T1151 (gaps) | [Slider overflow](slider-overflow.md): [Glow and SVG probes](../native/emerge_skia/src/tree/tests/slider/overflow.rs) check replay and scroll. A [public drag](../test/emerge_skia/slider_input_test.exs#L54) verifies both track edges at the installed position. |
 | T1127 (gap) | [Todo placeholder](todo-placeholder.md): The [headless editor tests](../test/emerge_skia/todo_placeholder_test.exs) compare cold and live ink in both ordinary and front slots, click a real dark glyph pixel, edit, clear, scroll away and back, then type again. |
+| T0064, T0089, T0122 (gaps) | [Input boundaries](input-boundaries.md): [Public and rejected-handoff probes](../test/emerge_skia/input_boundaries_test.exs) check actual click, scroll, focus and edit messages. |
 
-These 19 cases move to **Witness**: 448 witnessed, 551 partial, 19 gaps, 50 changed, 119 retired. T0322's separate single-axis sizing comparison remains open.
+These 22 cases move to **Witness**: 451 witnessed, 551 partial, 16 gaps, 50 changed, 119 retired. T0322's separate single-axis sizing comparison remains open.
 
 ## Findings at the audited revision
 
@@ -49,7 +50,7 @@ All 35 tests marked **Gap** at the audited revision are represented here. Rows m
 | 1 · [T1117–T1118, T1135, T1150–T1151](slider-overflow.md) | Focus a Slider inside nested padding and a scrollport. Move it while its SVG thumb resolves. Compare first draw, replay and scroll. [D20] [D25] [D27] | **Covered since audit:** Thumb and focus glows escape the ordinary slot, not the port. The ready SVG covers both tracks through a drag. |
 | 1 · [T1127](todo-placeholder.md) | Put the Todo placeholder behind an empty editor. Focus, enter text, clear and scroll away/back. [D26] [D28] | **Covered since audit:** The hint returns with identical ink; the transparent editor wins clicks and keeps focus. |
 | 1 · T1054, T1059–T1060 | Gate the file worker. Compare fast success, stalled pending, failure and replacement for an Image and a rounded file background. [D16] [D21] | **Covered since audit:** check before/at 100 ms, cancel on completion/removal and inspect transparent corners. Never wait for a real slow disk to choose the phase. |
-| 2 · T0064, T0089, T0122 | Cross drag slop with no eligible scroller then return; mount two autofocus candidates together; press Backspace at scalar zero without selection. [D5] [D28] | Observe actual click versus cancellation, first-in-revision focus versus a later mount, and absence of change/caret movement. Exercise the same cases across a rejected frame. |
+| 2 · [T0064, T0089, T0122](input-boundaries.md) | Cross drag slop with no eligible scroller then return; mount two autofocus candidates together; press Backspace at scalar zero without selection. [D5] [D28] | **Covered since audit:** Mouse return survives without a pan target. The first new editor wins a tie, and Backspace at zero leaves the caret and text untouched. |
 | 2 · T0871–T0872, T0900, T1015, T1164 | Split runs at leading spaces, use U+200B around spaces and alone, and toggle inherited strike on a wrapped paragraph. Leave a control label unstyled. [D13] [D14] | Compare line starts around the wrap boundary and a following marker's y. Every continuation gains/loses its rule without a stale fragment. Default ink is black. |
 | 2 · T0192–T0193, T0289–T0292, T1074 | Compare one fractional clip with the same clip twice, rectangular and rounded. Draw translucent asymmetric borders, bottom-only and width-without-color. [D25] | Sample AA edges, top-right seam, all midpoints and child inset. No second darkening, double alpha, missing side or implicit outline. |
 | 2 · T0271 | Try zero source or destination extent, negative values and nonfinite coordinates at the lowest supported boundary. [D23] | No invalid draw or neighboring pixel damage; if inadmissible, no partial replacement. Main's private helper returning `None` is not required. |
