@@ -160,3 +160,107 @@ fn inherited_strike_reaches_every_continuation_and_default_ink_stays_black() {
     assert!(draw(&mut r) == plain);
     check_fresh(&r);
 }
+
+#[test]
+fn bare_empty_text_adds_no_glyphs_or_indent_and_removing_all_spans_clears_the_line() {
+    let mut r = words(&["", "Hello"]);
+    let mut plain = words(&["Hello"]);
+    for width in [200., 40., 200.] {
+        layout(&mut r, width);
+        layout(&mut plain, width);
+        assert!(r.pixels() == plain.pixels());
+        assert_eq!(bounds(&r, 3), bounds(&plain, 3));
+        let fragments = r.tree.layers.paragraphs.fragments(r.tree.elements.ids[&2]);
+        assert_eq!(fragments.len(), 1);
+        assert_eq!(fragments[0].baseline[0], 0.);
+        assert_eq!(fragments[0].source, r.tree.elements.ids[&11]);
+    }
+    let line = bounds(&r, 3).y;
+    assert!(line > 0.);
+    // Empty Text still supplies the minimum line height, unlike an absent run.
+    for (ids, parts, y) in [(&[10][..], &[""][..], line), (&[][..], &[][..], 0.)] {
+        r.tree.patch(&order(2, 7, ids)).unwrap();
+        layout(&mut r, 200.);
+        let mut cold = words(parts);
+        layout(&mut cold, 200.);
+        assert!(r.pixels() == cold.pixels());
+        assert!(
+            r.tree
+                .layers
+                .paragraphs
+                .fragments(r.tree.elements.ids[&2])
+                .is_empty()
+        );
+        assert!(r.pixels().as_chunks::<4>().0.iter().all(|p| p[2] == p[3]));
+        assert_eq!(bounds(&r, 3).y, y);
+        assert_eq!(r.hit_at(2., y + 1.), Some((3, 2., 1.)));
+    }
+}
+
+#[test]
+fn a_nonfloating_row_has_a_height_floor_but_no_inline_ink_or_hit() {
+    let mut r = words(&["Hi", "There"]);
+    layout(&mut r, 200.);
+    let ink = r.pixels().to_vec();
+    let positions = origins(&r);
+    assert_eq!(positions.len(), 2);
+    let marker = bounds(&r, 3);
+    let row = |height| nearby::chip(50., height, [255, 0, 0], true);
+    r.tree
+        .patch(&patch(
+            2,
+            2,
+            &[edges(2, 7, &[10, 12, 11]), node(12, 1, row(20.), &[])],
+        ))
+        .unwrap();
+    for height in [20., 50., 10.] {
+        r.tree.patch(&set(12, 1, row(height))).unwrap();
+        layout(&mut r, 200.);
+        assert_eq!(origins(&r), positions);
+        assert_eq!(bounds(&r, 3).y, marker.y.max(height as f32));
+        let body = marker.y.floor() as usize * 200 * 4;
+        assert!(r.pixels()[..body] == ink[..body]);
+        assert_eq!(bounds(&r, 12), Rect::default());
+        assert_eq!(r.hit_at(2., 2.), None);
+        assert_eq!(r.hit_at(2., bounds(&r, 3).y + 1.), Some((3, 2., 1.)));
+    }
+    r.tree.patch(&order(2, 7, &[10, 11])).unwrap();
+    layout(&mut r, 200.);
+    assert!(r.pixels() == ink);
+}
+
+#[test]
+fn color_only_edits_repaint_just_the_selected_span_and_preserve_black_by_default() {
+    let mut r = words(&["Red", " Default"]);
+    layout(&mut r, 200.);
+    let initial = r.pixels().to_vec();
+    let marker = bounds(&r, 3);
+    let positions = origins(&r);
+    let split = positions[1][0].floor() as usize;
+    let recolor = |name, red| block(&[text(name)[2..].to_vec(), vec![17, 0, red, 0, 0]]);
+    for (id, name, left) in [(10, "Red", true), (11, " Default", false)] {
+        r.tree.patch(&set(id, 5, recolor(name, 255))).unwrap();
+        layout(&mut r, 200.);
+        assert_eq!(positions, origins(&r));
+        assert_eq!(bounds(&r, 3), marker);
+        assert!(!ran(&r, Reflow, 2));
+        let count = 200 * marker.y.floor() as usize;
+        let old = &initial.as_chunks::<4>().0[..count];
+        let changed = &r.pixels().as_chunks::<4>().0[..count];
+        assert!(changed.contains(&[255, 0, 0, 255]));
+        assert!(changed.contains(&[0, 0, 0, 255]));
+        for (i, (&[rr, g, b, a], &pixel)) in old.iter().zip(changed).enumerate() {
+            assert_eq!([rr, g, b], [0, 0, 0]);
+            if (i % 200 < split) == left {
+                // Glyph antialiasing can depend on foreground color.
+                assert_eq!(pixel, [pixel[3], 0, 0, pixel[3]], "pixel {i}");
+            } else {
+                assert_eq!(pixel, [0, 0, 0, a], "pixel {i}");
+            }
+        }
+        r.tree.patch(&set(id, 5, text(name))).unwrap();
+        layout(&mut r, 200.);
+        assert!(!ran(&r, Reflow, 2));
+        assert!(r.pixels() == initial);
+    }
+}
