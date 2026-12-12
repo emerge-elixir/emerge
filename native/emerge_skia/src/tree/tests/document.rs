@@ -363,3 +363,78 @@ fn document_display_scale_is_a_layout_input_and_inverse_hit_transform() {
         assert_eq!(bounds(&r, 8).y, 70. * s);
     }
 }
+
+#[test]
+fn scrolling_preserves_both_label_strips_with_or_without_a_shared_float() {
+    let port = block(&[
+        px(1, 240.),
+        px(2, 140.),
+        vec![7, 1],
+        color([45, 45, 65]),
+        boundaries::uniform(3, 10.),
+        number(16, 12.),
+        vec![17, 0, 255, 255, 255],
+    ]);
+    let rows = block(&[px(1, 220.), px(2, 160.), number(4, 6.)]);
+    let line = block(&[vec![1, 0], px(2, 20.)]);
+    for floated in [false, true] {
+        let (kind, wrapper, children) = if floated {
+            (8, 7, vec![7, 3, 5])
+        } else {
+            (3, 4, vec![3, 5])
+        };
+        let mut r = Raster::default();
+        let nodes = [
+            node(1, 4, port.clone(), &[2]),
+            node(2, kind, rows.clone(), &children),
+            node(3, wrapper, line.clone(), &[4]),
+            node(4, 5, text("Scrollable item 1"), &[]),
+            node(5, wrapper, line.clone(), &[6]),
+            node(6, 5, text("Scrollable item 2"), &[]),
+        ];
+        let float = floated.then(|| node(7, 4, margin(0, 30., 64.), &[]));
+        r.tree
+            .upload(&upload(&nodes.into_iter().chain(float).collect::<Vec<_>>()))
+            .unwrap();
+        let draw = |r: &mut Raster| {
+            r.draw(240., 140., 1.).unwrap();
+        };
+        draw(&mut r);
+        let first = r.pixels().to_vec();
+        let a = bounds(&r, 4);
+        let b = bounds(&r, 6);
+        assert_eq!(a.x, if floated { 40. } else { 10. });
+        assert_eq!(a.x, b.x);
+        assert_eq!(b.y - a.y, 26.);
+        let ink = |pixels: &[u8], start: usize| {
+            (start..start + 20)
+                .flat_map(|y| {
+                    let x = y * 240 + a.x as usize;
+                    pixels.as_chunks::<4>().0[x..x + 150].iter().copied()
+                })
+                .collect::<Vec<_>>()
+        };
+        let top = ink(&first, 10);
+        let bottom = ink(&first, 36);
+        assert!(top != bottom);
+        for band in [&top, &bottom] {
+            assert!(band.iter().filter(|p| p[0] > 180 && p[1] > 180).count() > 50);
+        }
+        assert!(scrolling::set_input(
+            &mut r.tree,
+            1,
+            [0., 26. / 40.],
+            1,
+            None
+        ));
+        draw(&mut r);
+        assert!(ink(r.pixels(), 10) == bottom);
+        assert!(ink(r.pixels(), 36).iter().all(|p| *p == [45, 45, 65, 255]));
+        if floated {
+            assert_eq!(r.hit_at(15., 14.), Some((7, 5., 30.)));
+        }
+        assert!(scrolling::set_input(&mut r.tree, 1, [0., 0.], 2, None));
+        draw(&mut r);
+        assert!(r.pixels() == first);
+    }
+}

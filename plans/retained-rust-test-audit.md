@@ -68,8 +68,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T1071, T1179, T1180, T1181, T1182 (partial) | [Scroll chrome and panel edges (§38)](partial-coverage.md): Both default track and thumb widths, hover expansion, minimum length, clamped signed keys and true zero travel; verify top and right edges during a 132 px panel scroll. |
 | T1072, T1073 (partial) | [Wrapped glow grids (§39)](partial-coverage.md): Toggle each outer shadow independently against opaque padding, retain the dotted inset, scroll the trailing glow and check both hit exclusion and full-frame restoration. |
 | T1158, T1159, T1160, T1174 (partial) | [Border and local behind masks (§40)](partial-coverage.md): Square and rounded scroll frames retain their outer stroke. Check a single antialiased background and the complete asymmetric behind mask against ordinary pixels and picks. |
+| T1171, T1172 (partial) | [Scroll and Nearby labels (§41)](partial-coverage.md): Verify both scrolled glyph strips in Column and beside a shared TextColumn float. Host-only font edits restyle an in-front label exactly like explicit declarations. |
 
-These 237 cases move to **Witness**: 666 witnessed, 352 partial, 0 gaps, 50 changed, 119 retired.
+These 239 cases move to **Witness**: 668 witnessed, 350 partial, 0 gaps, 50 changed, 119 retired.
 
 ## Findings at the audited revision
 

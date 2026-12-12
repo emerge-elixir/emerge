@@ -418,3 +418,58 @@ fn a_nested_row_label_moves_the_peer_only_when_its_advance_changes() {
         check_fresh(&r);
     }
 }
+
+#[test]
+fn a_bare_front_label_reads_each_new_host_font_without_resizing_the_host() {
+    let box_fields = [px(1, 100.), px(2, 50.), color([0; 3])];
+    let white = vec![17, 0, 255, 255, 255];
+    let mono = b"\x12\x00\x00\x09monospace".to_vec();
+    let style = |size, spacing, fixed: bool| {
+        [white.clone(), number(16, size), number(49, spacing)]
+            .into_iter()
+            .chain(fixed.then(|| mono.clone()))
+            .collect::<Vec<_>>()
+    };
+    let host = |fields: &[Bytes]| block(&[&box_fields[..], fields].concat());
+    let mut r = Raster::default();
+    r.tree
+        .upload(&upload(&[
+            nearby::mounted(node(1, 4, host(&style(24., 0., false)), &[]), &[(6, 2)]),
+            node(2, 5, text("Hi"), &[]),
+        ]))
+        .unwrap();
+    draw(&mut r);
+    let frame = bounds(&r, 1);
+    let first = r.pixels().to_vec();
+    for (size, spacing, fixed) in [
+        (16., 0., false),
+        (16., 0., true),
+        (16., 4., true),
+        (24., 4., true),
+        (24., 0., false),
+    ] {
+        let fields = style(size, spacing, fixed);
+        let previous = r.pixels().to_vec();
+        r.tree.patch(&set(1, 4, host(&fields))).unwrap();
+        draw(&mut r);
+        let mut plain = Raster::default();
+        let label = block(&[&fields[..], &[text("Hi")[2..].to_vec()]].concat());
+        plain
+            .tree
+            .upload(&upload(&[
+                node(1, 4, host(&[]), &[2]),
+                node(2, 5, label, &[]),
+            ]))
+            .unwrap();
+        assert!(draw(&mut plain) == r.pixels());
+        assert!(previous != r.pixels());
+        assert_eq!(bounds(&r, 1), frame);
+        assert_eq!(bounds(&r, 2), bounds(&plain, 2));
+        assert_eq!(
+            r.tree.layers.runs[r.tree.elements.ids[&2]].metrics.size,
+            size as f32
+        );
+        assert!(r.pixels().as_chunks::<4>().0.iter().any(|p| p[0] > 200));
+    }
+    assert!(r.pixels() == first);
+}
