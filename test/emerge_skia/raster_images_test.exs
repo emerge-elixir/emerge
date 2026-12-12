@@ -21,11 +21,14 @@ defmodule EmergeSkia.RasterImagesTest do
 
   defp pixel(bytes, width, x, y), do: binary_part(bytes, 4 * (y * width + x), 4)
 
+  defp green_bitmap do
+    el([width(px(24)), height(px(16)), Background.color(color_rgb(36, 216, 72))], none())
+    |> EmergeSkia.TreeRenderer.render_to_png([otp_app: :emerge, width: 24, height: 16], 3000)
+    |> binary()
+  end
+
   defp nested_pair(w, h, fit) do
-    source =
-      el([width(px(24)), height(px(16)), Background.color(color_rgb(36, 216, 72))], none())
-      |> EmergeSkia.TreeRenderer.render_to_png([otp_app: :emerge, width: 24, height: 16], 3000)
-      |> binary()
+    source = green_bitmap()
 
     for bg <- [color_rgb(24, 24, 36), color_rgb(245, 232, 122)] do
       frame = [
@@ -105,6 +108,51 @@ defmodule EmergeSkia.RasterImagesTest do
 
     assert pixel(dark, 80, 39, 27) == pixel(bright, 80, 39, 27)
     refute pixel(dark, 80, 39, 27) == pixel(dark, 80, 20, 20)
+    {change, x, y} = inner_edge_delta(dark, bright)
+    assert change <= 8, "backdrop changed the inner edge at #{x},#{y} by #{change}"
+  end
+
+  test "a nested opaque bitmap covers the half-pixel inner arc at 1.5x scale" do
+    photo = image([width(fill()), height(fill()), image_fit(:cover)], green_bitmap())
+
+    for scale <- [1, 1.5] do
+      pair = fn child ->
+        for bg <- [color_rgb(5, 7, 11), color_rgb(245, 232, 122)] do
+          frame =
+            el(
+              [
+                width(px(54 / scale)),
+                height(px(38 / scale)),
+                Border.width(1.5 / scale),
+                Border.rounded(9 / scale),
+                Border.color({:color_rgba, {214, 220, 236, 221}}),
+                Background.color(bg)
+              ],
+              child
+            )
+
+          render(el([padding_xy(12 / scale, 8 / scale)], frame), {80, 60}, scale: scale)
+        end
+      end
+
+      [empty_a, empty_b] = pair.(none())
+      assert elem(inner_edge_delta(empty_a, empty_b), 0) >= 200
+      [dark, bright] = pair.(photo)
+
+      for pixels <- [dark, bright] do
+        assert pixel(pixels, 80, 39, 27) == <<36, 216, 72, 255>>
+        assert pixel(pixels, 80, 11, 27) == <<0, 0, 0, 0>>
+        assert pixel(pixels, 80, 66, 27) == <<0, 0, 0, 0>>
+        assert <<r, _, b, 255>> = pixel(pixels, 80, 12, 27)
+        assert r > 160 and b > 180
+      end
+
+      {change, x, y} = inner_edge_delta(dark, bright)
+      assert change <= 8, "#{scale}x backdrop changed the inner edge at #{x},#{y} by #{change}"
+    end
+  end
+
+  defp inner_edge_delta(dark, bright) do
     # Sample 0.05..1.25 pixels inward from the 1.5 px stroke's inner arc.
     band =
       for x <- 12..65,
@@ -113,14 +161,11 @@ defmodule EmergeSkia.RasterImagesTest do
           dy = Kernel.max(abs(y + 0.5 - 27) - 10, 0),
           depth = 9 - :math.sqrt(dx * dx + dy * dy),
           depth >= 1.55 and depth < 2.75 do
-        <<r, g, b, _>> = pixel(dark, 80, x, y)
-        <<u, v, w, _>> = pixel(bright, 80, x, y)
-        {Enum.max([abs(r - u), abs(g - v), abs(b - w)]), x, y}
+        {delta(pixel(dark, 80, x, y), pixel(bright, 80, x, y)), x, y}
       end
 
     assert band != []
-    {delta, x, y} = Enum.max(band)
-    assert delta <= 8, "backdrop changed the inner edge at #{x},#{y} by #{delta}"
+    Enum.max(band)
   end
 
   defp scene(w, src, opacity) do
