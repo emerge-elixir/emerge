@@ -172,6 +172,107 @@ defmodule EmergeSkia.InteractionStylesTest do
     assert Headless.pixels_matching(&(&1 == base))
   end
 
+  test "hover patches select every text, rim and shadow field and clear on retreat" do
+    panel = fn attrs ->
+      el([width(px(120)), height(px(48)) | attrs], text("Hi Lo"))
+    end
+
+    base = [Background.color(:white)]
+
+    type = [
+      Font.family(:monospace),
+      Font.bold(),
+      Font.italic(),
+      Font.center(),
+      Font.color(color_rgb(1, 2, 3)),
+      Font.underline(),
+      Font.strike(),
+      Font.letter_spacing(2),
+      Font.word_spacing(4)
+    ]
+
+    rim = [Border.rounded(6), Border.width_each(1, 2, 3, 4), Border.dashed(), Border.color(:blue)]
+    inset = Border.inner_shadow(offset: {1, -2}, blur: 3, size: 4, color: :red)
+    outer = Border.shadow(offset: {4, 4}, blur: 2, size: 1, color: :cyan)
+    {pid, r} = Headless.mount({144, 64}, fn -> panel.([Interactive.mouse_over(base)]) end)
+    idle = Headless.pixels()
+    :ok = Headless.move(r, 14, 10)
+    first = raster(panel.(base), 144, 64)
+    assert Headless.pixels_matching(&(&1 == first))
+
+    additions = [type, rim, [inset], [outer], [Transform.alpha(0.5)]]
+
+    Enum.reduce(additions, {base, first}, fn more, {attrs, old} ->
+      active = more ++ attrs
+      expected = raster(panel.(active), 144, 64)
+      refute expected == old
+      send(pid, {:scene, fn -> panel.([Interactive.mouse_over(active)]) end})
+      assert Headless.pixels_matching(&(&1 == expected))
+      {active, expected}
+    end)
+
+    :ok = Headless.move(r, 135, 60)
+    assert Headless.pixels_matching(&(&1 == idle))
+  end
+
+  test "press adds a translated cyan shadow without replacing focused opacity" do
+    panel = fn attrs ->
+      el(
+        [width(px(40)), height(px(24)), Background.color(:red), Event.on_focus(:focus) | attrs],
+        none()
+      )
+    end
+
+    focus = [Transform.alpha(0.25)]
+
+    down = [
+      Transform.move_x(4),
+      Border.shadow(offset: {0.5, 0.5}, blur: 2, size: 1, color: :cyan)
+    ]
+
+    pressed = fn attrs ->
+      fn -> panel.([Interactive.focused(focus), Interactive.mouse_down(attrs)]) end
+    end
+
+    {pid, r} = Headless.mount({56, 32}, pressed.([Transform.move_x(1)]))
+    base = Headless.pixels()
+    :ok = tab(r)
+    assert_receive {:application, :focus}
+    focused = raster(panel.(focus), 56, 32)
+    assert Headless.pixels_matching(&(&1 == focused))
+    assert sample(focused, 10) == 0x40000040
+    :ok = Headless.button(r, :press, 10, 8)
+
+    assert sample(color_at(0, 0), 10) == 0x40000040
+    send(pid, {:scene, pressed.(down)})
+
+    both = raster(panel.(focus ++ down), 56, 32)
+    refute both == focused
+    assert Headless.pixels_matching(&(&1 == both))
+    :ok = Headless.button(r, :release, 10, 8)
+    assert Headless.pixels_matching(&(&1 == focused))
+    :ok = EmergeSkia.send_input(r, {:focus, false})
+    assert Headless.pixels_matching(&(&1 == base))
+  end
+
+  test "an idle gradient override does not retain the old background" do
+    tile = fn attrs ->
+      el([width(px(32)), height(px(81)), Event.on_click(:tile) | attrs], none())
+    end
+
+    paint =
+      Background.color(gradient([color_rgb(1, 2, 3), {:color_rgba, {4, 5, 6, 128}}, :red], -450))
+
+    {pid, r} = Headless.mount({32, 81}, fn -> tile.([paint]) end)
+    colored = Headless.pixels()
+    send(pid, {:scene, fn -> tile.([Interactive.mouse_over([paint])]) end})
+    blank = :binary.copy(<<0>>, 32 * 81 * 4)
+    refute colored == blank
+    assert Headless.pixels_matching(&(&1 == blank))
+    :ok = Headless.move(r, 16, 40)
+    assert Headless.pixels_matching(&(&1 == colored))
+  end
+
   test "SVG tint, rotation and opacity match static paint" do
     source =
       binary(
@@ -182,12 +283,17 @@ defmodule EmergeSkia.InteractionStylesTest do
     style = [Svg.color(:green), Transform.alpha(0.5), Transform.rotate(15)]
     expected = raster(svg(size ++ style, source), 20, 10)
 
-    {_, r} =
+    {pid, r} =
       Headless.mount({20, 10}, fn -> svg([Interactive.mouse_over(style) | size], source) end)
 
     color_at(1, 0xFF0000FF)
     :ok = Headless.move(r, 10, 5)
     assert Headless.pixels_matching(&(&1 == expected))
+    tint = Svg.color(color_rgb(1, 2, 3))
+    send(pid, {:scene, fn -> svg([Interactive.mouse_over([tint]) | size], source) end})
+    color_at(1, 0x010203FF)
+    :ok = EmergeSkia.send_input(r, {:pointer_enter, false})
+    color_at(1, 0xFF0000FF)
   end
 
   test "touch feedback belongs to the primary contact, not a hover or mouse callback" do
