@@ -73,10 +73,10 @@ pub(super) enum Channels {
     Rgba,
     Bgra,
     Rgb,
-    Gray { format: Gray },
+    Gray { format: Gray, dither: bool },
 }
 impl Channels {
-    pub fn parse(format: &str, polarity: &str) -> Result<Self, String> {
+    pub fn parse(format: &str, polarity: &str, dither: bool) -> Result<Self, String> {
         let one_black = match polarity {
             "one_is_black" => true,
             "one_is_white" => false,
@@ -91,15 +91,20 @@ impl Channels {
             "bw1" => Gray::Bw1 { one_black },
             _ => return Err(format!("unsupported headless pixel format: {format}")),
         };
-        Ok(Self::Gray { format })
+        Ok(Self::Gray { format, dither })
     }
     pub fn gray_target(self) -> bool {
-        matches!(self, Self::Gray { format } if format != Gray::Gray8)
+        matches!(self, Self::Gray { format, .. } if format != Gray::Gray8)
     }
-    pub fn prepare(self, (w, h): (u32, u32), pixels: &[u8]) -> Result<OwnedBinary, String> {
+    pub fn prepare(
+        self,
+        (w, h): (u32, u32),
+        pixels: &[u8],
+        scene: &crate::tree::Scene,
+    ) -> Result<OwnedBinary, String> {
         let (w, h) = (w as usize, h as usize);
         let stride = match self {
-            Self::Gray { format } => format.stride(w),
+            Self::Gray { format, .. } => format.stride(w),
             Self::Rgb => w.checked_mul(3).ok_or("RGB stride overflow")?,
             _ => w.checked_mul(4).ok_or("RGBA stride overflow")?,
         };
@@ -107,7 +112,8 @@ impl Channels {
         let mut data = OwnedBinary::new(len).ok_or("could not allocate headless frame")?;
         let out = data.as_mut_slice();
         match self {
-            Self::Gray { format } => {
+            Self::Gray { format, dither } => {
+                let mask = if dither { scene.dither_policy()? } else { None };
                 // Gray8 uses premultiplied RGBA; packed targets already contain
                 // one gray byte per pixel, composited by Skia over white.
                 let luma = |i: usize| {
@@ -118,7 +124,7 @@ impl Channels {
                         pixels[i]
                     }
                 };
-                format.write(w, h, luma, None, out)?;
+                format.write(w, h, luma, mask.as_deref(), out)?;
             }
             Self::Rgba => out.copy_from_slice(pixels),
             Self::Bgra => {
@@ -168,7 +174,7 @@ impl Channels {
                         Self::Rgba => rgba8888(),
                         Self::Bgra => bgra8888(),
                         Self::Rgb => rgb888(),
-                        Self::Gray { format } => match format {
+                        Self::Gray { format, .. } => match format {
                             Gray::Gray8 => gray8(),
                             Gray::Gray2 => gray2(),
                             Gray::Bw1 { .. } => bw1(),
@@ -177,6 +183,7 @@ impl Channels {
                     bw1_polarity: match self {
                         Self::Gray {
                             format: Gray::Bw1 { one_black },
+                            ..
                         } => Some(if one_black {
                             one_is_black()
                         } else {

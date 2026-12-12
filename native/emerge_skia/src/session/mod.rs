@@ -703,8 +703,16 @@ enum Driver {
 }
 impl Driver {
     fn select(s: &Start) -> Result<Self, String> {
-        if s.headless.dither {
-            return Err("dithered output is not in the first slice".into());
+        if s.headless.dither
+            && !(s.backend == "headless"
+                && s.headless.mode == "binary"
+                && s.rendering_api.kind == "raster"
+                && matches!(s.headless.pixel_format.as_str(), "bw1" | "gray2"))
+        {
+            return Err(
+                "headless dithering requires binary BW1 or Gray2 output with rendering_api :raster"
+                    .into(),
+            );
         }
         if s.backend == "headless" && s.headless.mode == "prime" {
             #[cfg(all(
@@ -742,7 +750,11 @@ impl Driver {
                 Ok(Self::Binary(BinarySink {
                     output: s.headless.target.ok_or("missing headless target")?,
                     message: s.headless.frame_message.clone(),
-                    channels: Channels::parse(&s.headless.pixel_format, &s.headless.bw1_polarity)?,
+                    channels: Channels::parse(
+                        &s.headless.pixel_format,
+                        &s.headless.bw1_polarity,
+                        s.headless.dither,
+                    )?,
                 }))
             }
             #[cfg(all(target_os = "linux", feature = "wayland"))]

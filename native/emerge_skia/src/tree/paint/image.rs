@@ -270,7 +270,7 @@ impl Sample {
         mask: Mask,
         plane: Option<Plane>,
         materials: &Materials,
-        video: Option<&crate::video_frames::Pose>,
+        replay: recording::Replay<'_>,
     ) {
         canvas.save();
         // Rasterize the AA mask inside the rectangular device clip. Reversing
@@ -283,10 +283,15 @@ impl Sample {
             self.relaxed_masks,
             pose::allowance(canvas.local_to_device_as_3x3(), 0.5),
         );
+        let pass = replay.pass;
         let b = match &self.pixels {
             Pixels::Video(name, key, private) => {
-                if !canvas.quick_reject(&self.dst)
-                    && let Some(pic) = video.and_then(|v| v.sample(name, *key, *private))
+                if pass != Pass::Color {
+                    let mut paint = Paint::default();
+                    paint.set_alpha(self.alpha);
+                    canvas.draw_rect(self.dst, &pass.paint(paint, Ink::Picture));
+                } else if !canvas.quick_reject(&self.dst)
+                    && let Some(pic) = replay.video.and_then(|v| v.sample(name, *key, *private))
                 {
                     let crop = pic.crop;
                     let place = self.fit.place(
@@ -315,7 +320,7 @@ impl Sample {
             Pixels::Fitted(slot) => slot.get().expect("sealed image binding"),
         };
         let (source, src) = (&b.source, b.src);
-        if self.fit.tiled() && self.draw_tiles(canvas, source, src) {
+        if self.fit.tiled() && self.draw_tiles(canvas, source, src, pass) {
             canvas.restore();
             return;
         }
@@ -325,6 +330,7 @@ impl Sample {
                 opacity::bitmap_drawn();
                 let mut p = Paint::default();
                 p.set_alpha(self.alpha).set_anti_alias(self.antialias);
+                let p = pass.paint(p, Ink::Picture);
                 canvas.draw_image_rect_with_sampling_options(
                     b.image(),
                     Some((&sk(src), SrcRectConstraint::Strict)),
@@ -337,7 +343,10 @@ impl Sample {
                 canvas.clip_rect(self.dst, None, false);
                 // Tint replaces the RGB of the *composited* source, not each
                 // component path. The gradient's coordinates are the content box.
-                if self.tint.is_some() {
+                let tint = self
+                    .tint
+                    .or_else(|| (pass != Pass::Color).then_some(Brush::Solid(0xffffffff)));
+                if tint.is_some() {
                     canvas.save_layer_alpha(self.dst, 255);
                 }
                 canvas.save();
@@ -346,14 +355,19 @@ impl Sample {
                 canvas.translate((-src.x, -src.y));
                 canvas.draw_picture(art.picture(), None, None);
                 canvas.restore();
-                if let Some(brush) = self.tint {
-                    let mut p = materials.paint(brush);
+                if let Some(brush) = tint {
+                    let mut p = pass.paint(materials.paint(brush), Ink::Protected);
                     p.set_blend_mode(skia_safe::BlendMode::SrcIn);
                     canvas.draw_paint(&p);
                     canvas.restore();
                 }
             }
             Source::Sized(_) => unreachable!("fitted samples must be bound before sealing"),
+            Source::Pending | Source::Failed if pass != Pass::Color => {
+                let mut paint = Paint::default();
+                paint.set_anti_alias(true);
+                canvas.draw_rect(self.dst, &pass.paint(paint, Ink::Protected));
+            }
             Source::Pending => {
                 let r = self.dst;
                 let size = r.width().min(r.height()).min(24.);
@@ -372,7 +386,7 @@ impl Sample {
     }
     // One shader operation even for a one-pixel tile in a large box. A
     // picture shader references the existing recording, never the SVG bytes.
-    fn draw_tiles(&self, canvas: &Canvas, source: &Source, src: Rect) -> bool {
+    fn draw_tiles(&self, canvas: &Canvas, source: &Source, src: Rect, pass: Pass) -> bool {
         use skia_safe::{
             Matrix,
             TileMode::{Decal, Repeat},
@@ -400,9 +414,19 @@ impl Sample {
         if let Some(shader) = shader {
             let mut paint = Paint::default();
             paint.set_shader(shader).set_alpha(self.alpha);
+            let paint = pass.paint(
+                paint,
+                if matches!(source, Source::Ready(_)) {
+                    Ink::Picture
+                } else {
+                    Ink::Protected
+                },
+            );
             canvas.draw_rect(self.dst, &paint);
-        } else {
+        } else if pass == Pass::Color {
             failed(canvas, self.dst);
+        } else {
+            canvas.draw_rect(self.dst, &pass.paint(Paint::default(), Ink::Protected));
         }
         true
     }

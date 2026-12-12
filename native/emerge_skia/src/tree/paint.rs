@@ -33,6 +33,7 @@ pub(super) use hit_demand::ROW_HIT_READS;
 pub(super) use hit_demand::{HitDemand, HitTopology};
 use std::sync::Arc;
 mod grayscale;
+use grayscale::{Ink, Pass};
 mod image;
 mod inline;
 mod opacity;
@@ -2817,7 +2818,13 @@ fn replay_inner(
 ) -> Result<(), String> {
     let _scope = skia_safe::AutoCanvasRestore::guard(canvas, false);
     let mut i = 0;
+    // Group ends are nested. The outermost translucent end covers all inner
+    // commands; child recording calls inherit the effective pass.
+    let inherited = replay.pass;
+    let mut replay = replay;
+    let mut faded_until = 0;
     while i < draw.commands.len() {
+        let pass = replay.pass;
         let (scope, cmd) = &draw.commands[i];
         i += 1;
         match cmd {
@@ -2841,10 +2848,16 @@ fn replay_inner(
                     .map_or(bounds, |p| p.matrix.map_rect(bounds).0);
                 if !opacity::open(canvas, bounds, *alpha) {
                     i = end + 1;
+                } else if *alpha < 255 && matches!(pass, Pass::Dither { faded: false }) {
+                    replay.pass = Pass::Dither { faded: true };
+                    faded_until = *end + 1;
                 }
                 continue;
             }
             Command::Restore => {
+                if i == faded_until {
+                    replay.pass = inherited;
+                }
                 canvas.restore(); // layer
                 canvas.restore(); // establishing matrix
                 continue;
@@ -2870,7 +2883,7 @@ fn replay_inner(
                 }
                 restore
             });
-            draw.materials.outer_shadow(canvas, material, rect);
+            draw.materials.outer_shadow(canvas, material, rect, pass);
             if matches!(
                 cmd,
                 Command::Box {
@@ -2909,7 +2922,7 @@ fn replay_inner(
                 scope.mask,
                 plane,
                 &draw.materials,
-                replay.video,
+                replay,
             );
             continue;
         }
@@ -2923,7 +2936,8 @@ fn replay_inner(
                         clip,
                         phase,
                     } => {
-                        draw.materials.draw(canvas, *material, *rect, *clip, *phase);
+                        draw.materials
+                            .draw(canvas, *material, *rect, *clip, *phase, pass);
                     }
                     Command::Order { .. } => unreachable!(),
                     Command::Thumb(..) | Command::ScrollThumb(..) => {
@@ -2938,7 +2952,7 @@ fn replay_inner(
                                 sk(r),
                                 radius,
                                 radius,
-                                &draw.materials.paint(Brush::Solid(color)),
+                                &pass.fill(&draw.materials, Brush::Solid(color)),
                             );
                         };
                         match cmd {
@@ -2966,7 +2980,7 @@ fn replay_inner(
                             canvas,
                             draw,
                             points.clone(),
-                            *brush,
+                            pass.fill(&draw.materials, *brush),
                             snap_clip(canvas, *clip),
                         );
                     }
@@ -2982,7 +2996,7 @@ fn replay_inner(
                         }) else {
                             return Ok(());
                         };
-                        let paint = draw.materials.paint(*brush);
+                        let paint = pass.fill(&draw.materials, *brush);
                         canvas.draw_rect(
                             skia_safe::Rect::from_xywh(r.x, r.y, r.width, r.height),
                             &paint,
@@ -3000,7 +3014,7 @@ fn replay_inner(
                         color,
                         ..
                     } => {
-                        let paint = draw.materials.paint(*color);
+                        let paint = pass.paint(draw.materials.paint(*color), Ink::Protected);
                         let clip = if *snap_owner {
                             clip.map(|c| snap_clip(canvas, c))
                                 .filter(|r| r.intersection(*bounds) != Some(*bounds))

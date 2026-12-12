@@ -7,6 +7,7 @@ use super::*;
 use skia_safe::{Canvas, M44};
 #[derive(Clone, Copy)]
 pub(in crate::tree::paint) struct Replay<'a> {
+    pub pass: Pass,
     pub tables: &'a Tables,
     pub video: Option<&'a crate::video_frames::Pose>,
     pub children: Option<Children<'a>>,
@@ -53,6 +54,7 @@ impl<'a> Replay<'a> {
             tables,
             children: None,
             video: None,
+            pass: Pass::Color,
             outer: None,
             limit: None,
         }

@@ -130,7 +130,7 @@ impl Materials {
             }
         }
     }
-    pub fn outer_shadow(&self, canvas: &Canvas, i: u32, r: Rect) {
+    pub fn outer_shadow(&self, canvas: &Canvas, i: u32, r: Rect, pass: Pass) {
         let (m, raw) = self.parts(i);
         draw_shadows(
             canvas,
@@ -139,9 +139,10 @@ impl Materials {
             r,
             m.decor.radii(m.scale),
             false,
+            pass,
         );
     }
-    pub fn draw(&self, canvas: &Canvas, i: u32, r: Rect, clip: Rect, phase: Phase) {
+    pub fn draw(&self, canvas: &Canvas, i: u32, r: Rect, clip: Rect, phase: Phase, pass: Pass) {
         let (m, raw) = self.parts(i);
         let d = m.decor;
         let corners = d.radius.map(|v| scale::pixels(v, m.scale));
@@ -153,7 +154,12 @@ impl Materials {
         canvas.clip_rect(sk(clip), ClipOp::Intersect, false);
         if phase != Phase::Border {
             if m.background.is_some() || d.background_gradient.len != 0 {
-                let p = ink(m.background, d.background_gradient, raw, r);
+                let p = pass.paint(
+                    ink(m.background, d.background_gradient, raw, r),
+                    Ink::Fill {
+                        gradient: d.background_gradient.len != 0,
+                    },
+                );
                 if corners == [0.; 4] {
                     canvas.draw_rect(sk(r), &p);
                 } else {
@@ -163,7 +169,7 @@ impl Materials {
                     canvas.restore();
                 }
             }
-            draw_shadows(canvas, shadows, m.scale, r, corners, true);
+            draw_shadows(canvas, shadows, m.scale, r, corners, true, pass);
         }
         if phase == Phase::Border
             && (d.border_color.is_some() || d.border_gradient.len != 0)
@@ -176,7 +182,10 @@ impl Materials {
                 corners,
                 d.border.map(|v| scale::pixels(v, m.scale)),
                 d.style,
-                ink(d.border_color, d.border_gradient, raw, r),
+                pass.paint(
+                    ink(d.border_color, d.border_gradient, raw, r),
+                    Ink::Protected,
+                ),
             );
         }
         canvas.restore();
@@ -299,7 +308,15 @@ fn rounded(r: Rect, c: [f32; 4]) -> RRect {
         }),
     )
 }
-fn draw_shadows(canvas: &Canvas, raw: &[u8], scale: f32, r: Rect, c: [f32; 4], inset: bool) {
+fn draw_shadows(
+    canvas: &Canvas,
+    raw: &[u8],
+    scale: f32,
+    r: Rect,
+    c: [f32; 4],
+    inset: bool,
+    pass: Pass,
+) {
     if raw.is_empty() {
         return;
     }
@@ -311,7 +328,7 @@ fn draw_shadows(canvas: &Canvas, raw: &[u8], scale: f32, r: Rect, c: [f32; 4], i
         if (s.byte().unwrap() != 0) != inset {
             continue;
         }
-        let mut p = ink(v, g, raw, r);
+        let mut p = pass.paint(ink(v, g, raw, r), Ink::Picture);
         if blur > 0. {
             p.set_mask_filter(MaskFilter::blur(BlurStyle::Normal, blur * 0.5, false));
         }

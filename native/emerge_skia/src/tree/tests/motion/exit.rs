@@ -288,6 +288,11 @@ fn interrupted_exit_fades_from_installed_alpha_and_releases_only_after_terminal_
         t.sample_motion(ms(260));
         let start = draw(&mut t);
         assert_eq!(start.rasterize().unwrap(), first);
+        // The departed card still contributes its installed translucent ink,
+        // not the opaque fill from the last accepted edit or the adjacent peer.
+        let coverage = shown.dither_policy().unwrap().unwrap();
+        assert_eq!(coverage[..4], [0xff, 0xff, 0xf0, 0]);
+        assert_eq!(start.dither_policy().unwrap().unwrap(), coverage);
         assert!(!start.hits.has_target(old));
         assert!(shown.hits.has_target(old));
         t.motion_endpoints().observe(ms(260));
@@ -298,6 +303,8 @@ fn interrupted_exit_fades_from_installed_alpha_and_releases_only_after_terminal_
         t.sample_motion(ms(440));
         let clear = draw(&mut t);
         assert_eq!(&clear.rasterize().unwrap()[..4], &[0; 4]);
+        assert!(clear.dither_policy().unwrap().is_none());
+        assert_eq!(start.dither_policy().unwrap().unwrap(), coverage);
         let discarded_end = t.motion_endpoints();
         drop(discarded_end);
         assert!(!p.has_finished_exit());

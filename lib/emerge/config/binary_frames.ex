@@ -22,10 +22,22 @@ defmodule Emerge.Config.BinaryFrames do
     most-significant pixel first in each row. BGRA uses premultiplied alpha.
   - `bw1_polarity` — `:one_is_black` (default) or `:one_is_white`. This chooses
     what a set bit means in BW1 output; it does not affect other formats.
-  - `dither` — `false` by default. Set `true` to improve grayscale approximation
-    in raster BW1/Gray2 output. Other formats and GPU renderers do not support it.
+  - `dither` — `false` by default. Set `true` with `api: :raster` and `:bw1` or
+    `:gray2` to diffuse quantization error in photos, gradients, shadows,
+    translucent fills and video. Text, borders and SVG ink keep their nearest
+    gray level, including antialiased edges. For example, a photo behind an
+    “O” is dithered through the hole but not on the letter itself. No per-element
+    settings are needed.
 
-  Read the frame's stride rather than assuming tightly packed rows.
+  Gray8 is computed from premultiplied color channels. Gray2 and BW1 instead
+  draw on an opaque white background. Each packed row starts at a byte boundary;
+  unused low bits are zero. Read the frame's stride rather than assuming tightly
+  packed rows.
+
+  Screenshots capture the installed image before output conversion: original
+  color for Gray8, or unquantized grayscale for Gray2 and BW1. To inspect the
+  actual dither pattern, read the delivered frame's `storage.data`.
+
   All fields require a new viewport to change.
   """
   defstruct pixel_format: :rgba8888,

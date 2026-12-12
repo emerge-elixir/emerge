@@ -478,9 +478,14 @@ impl Cpu {
             Self::Shm(_, slots) => slots.available(_size).is_some(),
         }
     }
-    fn finish(&mut self, size: (u32, u32), pixels: Arc<Vec<u8>>) -> Result<Target, String> {
+    fn finish(
+        &mut self,
+        size: (u32, u32),
+        pixels: Arc<Vec<u8>>,
+        scene: &Scene,
+    ) -> Result<Target, String> {
         match self {
-            Self::Binary(channels) => channels.prepare(size, &pixels).map(|data| {
+            Self::Binary(channels) => channels.prepare(size, &pixels, scene).map(|data| {
                 Target::Binary(
                     data,
                     if channels.gray_target() {
@@ -568,8 +573,8 @@ fn run_cpu(owner: &Owner, wake: &Wake, mut cpu: Cpu) -> Result<(), String> {
             frame.value.revision,
             owner,
         );
-        let target = match cpu.finish(frame.value.view.size, pixels) {
-            // A failed binary conversion is a failed draw. Never
+        let target = match cpu.finish(frame.value.view.size, pixels, scene) {
+            // A failed policy pass or conversion is a failed draw. Never
             // install unconverted pixels or strand the pipeline credit.
             Err(e) if gray => {
                 failed(e)?;

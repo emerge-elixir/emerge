@@ -23,10 +23,9 @@ impl Style {
         canvas: &skia_safe::Canvas,
         draw: &Drawing,
         points: Range<usize>,
-        brush: Brush,
+        paint: Paint,
         clip: Rect,
     ) {
-        let paint = draw.materials.paint(brush);
         let fill = |r: Rect| {
             if let Some(r) = r.intersection(clip) {
                 canvas.draw_rect(sk(r), &paint);
