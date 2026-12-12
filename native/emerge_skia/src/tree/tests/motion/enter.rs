@@ -604,3 +604,127 @@ fn a_pixel_successor_uses_its_own_displayed_zero_after_a_geometry_entrance() {
     check(&mut t, 380, 16, 8);
     assert_eq!(pin.hits.target_at(pin.viewport, 12.5, 2.).unwrap().2, 0.5);
 }
+
+#[test]
+fn static_tiles_need_no_new_layout_during_entrance_handoff_and_no_packing_at_idle() {
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let run = |n: u64, animated: bool| {
+        let ids = (10..10 + n).collect::<Vec<_>>();
+        let card = [px(1, 8.), px(2, 8.), color([255, 0, 0]), vec![40, 1]];
+        let owner = if animated {
+            block(
+                &card
+                    .into_iter()
+                    .chain([
+                        enter(scalar_spec(35, &[0., 1.], 100., "linear", &[0])),
+                        scalar_spec(31, &[10., 30.], 200., "linear", &[0]),
+                    ])
+                    .collect::<Vec<_>>(),
+            )
+        } else {
+            block(&card)
+        };
+        let tile = nearby::chip(1., 8., [0, 255, 0], true);
+        let doc = upload(
+            &[
+                node(1, 3, block(&[px(1, 1000.), px(2, 16.)]), &[2, 3]),
+                node(2, 4, owner, &[]),
+                node(3, 1, block(&[px(1, 1000.), px(2, 8.)]), &ids),
+            ]
+            .into_iter()
+            .chain(ids.iter().map(|&id| node(id, 4, tile.clone(), &[])))
+            .collect::<Vec<_>>(),
+        );
+        let mut p = Publisher::new(0);
+        let mut t = Tree::for_session(0);
+        p.apply(&doc, 1.).unwrap().install_at(&mut t, start);
+        present_initial(&mut t, start, 1000., 16., 1.);
+        assert_eq!(t.motion_active(), animated);
+        let sample =
+            |t: &mut Tree, ms, x: usize, a: u8| {
+                let tick = animated && ms <= 300;
+                assert_eq!(t.sample_motion(at(ms)), tick);
+                assert_eq!(t.elements.touched.len(), usize::from(tick));
+                t.refresh(1000., 16., 1.).unwrap();
+                assert!(t.layers.trace.iter().all(
+                    |(pass, id, _)| *id < 3 && !matches!(pass, Measure | Flow | Place | Reflow)
+                ));
+                let s = t.seal().unwrap();
+                let pixels = s.rasterize().unwrap();
+                assert_eq!(pixels.as_chunks::<4>().0[x + 2], [a, 0, 0, a]);
+                assert_eq!(
+                    s.hits.target_at(s.viewport, x as f32 + 2., 3.).unwrap().1,
+                    2
+                );
+                assert_eq!(
+                    pixels.as_chunks::<4>().0[8000 + n as usize - 1],
+                    [0, 255, 0, 255]
+                );
+                assert_eq!(
+                    s.hits.target_at(s.viewport, n as f32 - 0.5, 10.).unwrap().1,
+                    n + 9
+                );
+                t.motion_endpoints().observe(at(ms));
+                s
+            };
+        let work = [
+            (10, 0, 26),
+            (20, 0, 51),
+            (70, 0, 179),
+            (99, 0, 252),
+            (100, 10, 255),
+            (200, 20, 255),
+            (300, 30, 255),
+        ]
+        .map(|(ms, x, a)| {
+            if animated {
+                sample(&mut t, ms, x, a);
+                assert_eq!(t.motion_active(), ms < 300);
+                // A changed non-windowed port can still pack its visible edges.
+                // Alpha alone must not repack the pointer side.
+                let [draw, hits] = t.output.packed_children;
+                assert!(draw <= ids.len() + 2 && hits <= ids.len() + 2);
+                if ms < 100 {
+                    assert_eq!(hits, 0);
+                }
+            }
+            (
+                t.layers.trace.len(),
+                t.output.recorded(),
+                t.output.mounted_visits,
+            )
+        });
+        let x = if animated { 30 } else { 0 };
+        let held = sample(&mut t, 301, x, 255);
+        for ms in 302..312 {
+            assert!(!t.motion_active());
+            let idle = sample(&mut t, ms, x, 255);
+            assert!(held.same_drawing(&idle));
+            assert!(t.layers.trace.is_empty() && t.layers.worksets_empty());
+            assert_eq!(t.output.recorded(), [0; 2]);
+            assert_eq!(t.output.packed_children, [0; 2]);
+            assert_eq!(t.output.mounted_visits, [0; 2]);
+        }
+        // A new root still needs its own projection and routes after idle.
+        p.apply(
+            &patch(
+                1,
+                4,
+                &[node(4, 4, nearby::chip(8., 8., [0, 0, 255], true), &[])],
+            ),
+            1.,
+        )
+        .unwrap()
+        .install_at(&mut t, at(312));
+        t.refresh(1000., 16., 1.).unwrap();
+        let fresh = t.seal().unwrap();
+        assert_eq!(fresh.hits.target_at(fresh.viewport, 2., 2.).unwrap().1, 4);
+        assert_eq!(&fresh.rasterize().unwrap()[..4], &[0, 0, 255, 255]);
+        assert!(fresh.hits.target_at(fresh.viewport, 0.5, 10.).is_none());
+        assert_eq!(held.hits.target_at(held.viewport, 0.5, 10.).unwrap().1, 10);
+        work
+    };
+    run(1000, false);
+    assert_eq!(run(1, true), run(1000, true));
+}
