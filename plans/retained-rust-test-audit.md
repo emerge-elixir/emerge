@@ -58,8 +58,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T1050 (partial) | [Named color policy](partial-coverage.md): [Native swatches and atomic refusal](../native/emerge_skia/src/tree/tests/colors.rs) and [palette values](../test/emerge_skia/gradient_test.exs) cover all historical names and shade 400 for palette-only names. Unknown names reject by decision, not white fallback. |
 | T1075, T1076, T1077, T1078, T1083 (partial) | [Clipped block gradients](partial-coverage.md): [Block masks](../test/emerge_skia/gradient_test.exs) keep all interior stop colors and positions across uniform, asymmetric and square corners, negative and large angles. |
 | T1066, T1067, T1068, T1069, T1070, T1079, T1080, T1081, T1082 (partial) | [Ordinary stroke and shadow pixels](partial-coverage.md): [Pill clamp, asymmetric edge matrix, pattern and shadow checks](../native/emerge_skia/src/tree/tests/boundaries.rs) distinguish actual layer order and enabled edge coverage on standalone blocks. |
+| T1056 (partial) | [Fitted bitmap boundary](partial-coverage.md): [Direct fractional JPEG cover](../test/emerge_skia/raster_images_test.exs) passes the original inner-band limit. Nested cover and contain remain partial: [the matched probe](checkpoints/image-border-bands.exs) shows background leakage. |
 
-These 197 cases move to **Witness**: 626 witnessed, 392 partial, 0 gaps, 50 changed, 119 retired.
+These 198 cases move to **Witness**: 627 witnessed, 391 partial, 0 gaps, 50 changed, 119 retired.
 
 ## Findings at the audited revision
 

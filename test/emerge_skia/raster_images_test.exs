@@ -21,6 +21,46 @@ defmodule EmergeSkia.RasterImagesTest do
 
   defp pixel(bytes, width, x, y), do: binary_part(bytes, 4 * (y * width + x), 4)
 
+  test "a fractional cover border hides the backdrop along the JPEG's inner edge" do
+    [dark, bright] =
+      for bg <- [color_rgb(5, 7, 11), color_rgb(245, 232, 122)] do
+        photo =
+          image(
+            [
+              width(px(54)),
+              height(px(38)),
+              image_fit(:cover),
+              Background.color(bg),
+              Border.width(1.5),
+              Border.rounded(9),
+              Border.color({:color_rgba, {214, 220, 236, 221}})
+            ],
+            @photo
+          )
+
+        render(el([padding_xy(12, 8)], photo), {80, 60})
+      end
+
+    assert pixel(dark, 80, 39, 27) == pixel(bright, 80, 39, 27)
+    refute pixel(dark, 80, 39, 27) == pixel(dark, 80, 20, 20)
+    # Sample 0.05..1.25 pixels inward from the 1.5 px stroke's inner arc.
+    band =
+      for x <- 12..65,
+          y <- 8..45,
+          dx = Kernel.max(abs(x + 0.5 - 39) - 18, 0),
+          dy = Kernel.max(abs(y + 0.5 - 27) - 10, 0),
+          depth = 9 - :math.sqrt(dx * dx + dy * dy),
+          depth >= 1.55 and depth < 2.75 do
+        <<r, g, b, _>> = pixel(dark, 80, x, y)
+        <<u, v, w, _>> = pixel(bright, 80, x, y)
+        {Enum.max([abs(r - u), abs(g - v), abs(b - w)]), x, y}
+      end
+
+    assert band != []
+    {delta, x, y} = Enum.max(band)
+    assert delta <= 8, "backdrop changed the inner edge at #{x},#{y} by #{delta}"
+  end
+
   defp scene(w, src, opacity) do
     column([width(px(w))], [
       image([key(:media), width(fill()), Transform.alpha(opacity), Event.on_click(:image)], src),
