@@ -177,12 +177,21 @@ impl Session {
 #[rustler::nif(schedule = "DirtyCpu")]
 fn renderer_control_nif(
     env: Env,
-    r: ResourceArc<Session>,
+    resource: Term,
     op: Op,
     payload: Term,
     observer: LocalPid,
     id: u64,
 ) -> NifResult<Atom> {
+    if matches!(op, Op::Stats)
+        && let Ok(r) = resource.decode::<ResourceArc<crate::TreeResource>>()
+    {
+        let cmd = payload.decode()?;
+        let result = lock(&r.detached).map(|mut t| t.stats.snapshot(cmd));
+        let _ = env.send(&env.pid(), (control::emerge_skia_reply(), id, result));
+        return Ok(atoms::ok());
+    }
+    let r: ResourceArc<Session> = resource.decode()?;
     if r.owner.controls.1.is_full() {
         return Err(rustler::Error::Term(Box::new(control::busy())));
     }

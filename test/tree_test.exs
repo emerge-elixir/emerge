@@ -254,6 +254,57 @@ defmodule EmergeSkia.TreeTest do
       assert reset_snapshot.timings.layout.count == 0
       assert reset_snapshot.counters.layout_cache.resolve_hits == 0
     end
+
+    test "stats track completed work, isolate trees and reset without invalidating layout" do
+      tree = Native.tree_new()
+      other = Native.tree_new()
+      enable = {:configure, %{enabled: true}}
+      assert {:ok, %{enabled: true, kind: "tree"}} = Native.stats(tree, enable)
+      assert {:ok, []} = Native.tree_layout(tree, 100.0, 100.0, 1.0)
+      assert {:ok, empty} = Native.stats(tree, :take)
+      assert empty.timings.layout.count == 1
+      assert empty.counters.layout_cache.resolve_hits == 0
+      assert empty.counters.layout_cache.subtree_measure_hits == 0
+
+      data =
+        make_header(1, 2) <>
+          encode_node(1, 3, empty_attrs(), [2]) <> encode_node(2, 4, attrs_with_size(20.0, 10.0))
+
+      assert {:ok, true} = Native.tree_upload(tree, data)
+      assert {:ok, _} = Native.tree_layout(tree, 100.0, 100.0, 1.0)
+      assert {:ok, cold} = Native.stats(tree, :take)
+      cache = cold.counters.layout_cache
+      assert cache.subtree_measure_hits == 0
+      assert cache.subtree_measure_stores == 2
+      assert cache.resolve_hits == 0
+      assert cache.resolve_misses == 2
+      assert cache.resolve_stores == 2
+      assert {:ok, %{enabled: false}} = Native.stats(other, :peek)
+
+      attrs = attrs_with_size(30.0, 15.0)
+
+      patch =
+        <<"EMRG", 10, 2::64, 2::64, 1::32, 2::64, 4, 1, byte_size(attrs)::32, attrs::binary>>
+
+      assert {:ok, true} = Native.tree_patch(tree, patch)
+      assert {:ok, _} = Native.tree_layout(tree, 100.0, 100.0, 1.0)
+      assert {:ok, changed} = Native.stats(tree, :take)
+      assert changed.counters.layout_cache.subtree_measure_misses > 0
+      assert changed.counters.layout_cache.resolve_stores > 0
+      assert {:ok, _} = Native.tree_layout(tree, 200.0, 200.0, 2.0)
+      assert {:ok, scaled} = Native.stats(tree, :peek)
+      assert scaled.counters.layout_cache.resolve_misses > 0
+      assert {:ok, reset} = Native.stats(tree, :reset)
+      assert reset.timings.layout.count == 0
+      assert {:ok, %{enabled: false}} = Native.stats(tree, {:configure, %{enabled: false}})
+      assert {:ok, _} = Native.tree_layout(tree, 200.0, 200.0, 2.0)
+      assert {:ok, fresh} = Native.stats(tree, enable)
+      assert fresh.timings.layout.count == 0
+      assert {:ok, _} = Native.tree_layout(tree, 200.0, 200.0, 2.0)
+      assert {:ok, warm} = Native.stats(tree, :peek)
+      assert warm.counters.layout_cache.resolve_hits == 1
+      assert warm.counters.layout_cache.subtree_measure_hits == 1
+    end
   end
 
   # Helper to create attrs with width, height, and uniform padding

@@ -61,7 +61,12 @@ mod atoms {
 #[derive(Default)]
 struct TreeResource {
     input_budget: raster_assets::InputBudget,
-    tree: Mutex<Tree>,
+    detached: Mutex<Detached>,
+}
+#[derive(Default)]
+struct Detached {
+    tree: Tree,
+    stats: session::TreeStats,
 }
 #[rustler::resource_impl]
 impl rustler::Resource for TreeResource {}
@@ -86,13 +91,13 @@ fn tree_new() -> ResourceArc<TreeResource> {
 #[rustler::nif(schedule = "DirtyCpu")]
 fn tree_upload(r: ResourceArc<TreeResource>, data: Binary) -> Result<bool, String> {
     let edit = tree::Staged::new(data.as_slice(), &r.input_budget)?;
-    lock(&r.tree)?.patch_staged(&edit)?;
+    lock(&r.detached)?.tree.patch_staged(&edit)?;
     Ok(true)
 }
 #[rustler::nif(schedule = "DirtyCpu")]
 fn tree_patch(r: ResourceArc<TreeResource>, data: Binary) -> Result<bool, String> {
     let edit = tree::Staged::new(data.as_slice(), &r.input_budget)?;
-    lock(&r.tree)?.patch_staged(&edit)?;
+    lock(&r.detached)?.tree.patch_staged(&edit)?;
     Ok(true)
 }
 // The regular Elixir TreeRenderer transport expects bare :ok, whereas the
@@ -115,7 +120,7 @@ fn tree_upload_roundtrip<'a>(
     data: Binary,
 ) -> Result<Binary<'a>, String> {
     let edit = tree::Staged::new(data.as_slice(), &r.input_budget)?;
-    let mut tree = lock(&r.tree)?;
+    let tree = &mut lock(&r.detached)?.tree;
     tree.patch_staged(&edit)?;
     Ok(binary(env, &tree.encode()))
 }
@@ -126,7 +131,7 @@ fn tree_patch_roundtrip<'a>(
     data: Binary,
 ) -> Result<Binary<'a>, String> {
     let edit = tree::Staged::new(data.as_slice(), &r.input_budget)?;
-    let mut tree = lock(&r.tree)?;
+    let tree = &mut lock(&r.detached)?.tree;
     tree.patch_staged(&edit)?;
     Ok(binary(env, &tree.encode()))
 }
@@ -140,8 +145,9 @@ fn tree_layout<'a>(
     height: f64,
     scale: f64,
 ) -> Result<Frames<'a>, String> {
-    let mut t = lock(&r.tree)?;
-    t.refresh(width as f32, height as f32, scale as f32)?;
+    let Detached { tree: t, stats } = &mut *lock(&r.detached)?;
+    stats.layout(t, width as f32, height as f32, scale as f32)?;
+    t.collect_output();
     Ok(t.frames()
         .map(|(id, f)| (binary(env, &id.to_be_bytes()), f.x, f.y, f.width, f.height))
         .collect())

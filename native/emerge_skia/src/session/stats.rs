@@ -356,6 +356,82 @@ impl Display {
         Some(*due)
     }
 }
+// Detached layout has no display, pipeline, or periodic logger. The tree lock
+// serializes both the sample and window changes; no separate stats lock.
+#[derive(Default)]
+pub(crate) struct TreeStats(Option<TreeWindow>);
+struct TreeWindow {
+    start: Instant,
+    layout: DurationStatsNif,
+    cache: LayoutCacheStatsNif,
+}
+impl TreeWindow {
+    fn new() -> Self {
+        Self {
+            start: Instant::now(),
+            layout: Default::default(),
+            cache: Default::default(),
+        }
+    }
+}
+impl TreeStats {
+    pub(crate) fn layout(
+        &mut self,
+        tree: &mut Tree,
+        width: f32,
+        height: f32,
+        scale: f32,
+    ) -> Result<(), String> {
+        let Some(window) = &mut self.0 else {
+            return tree.layout(width, height, scale);
+        };
+        let mut work = crate::tree::LayoutWork::default();
+        let start = Instant::now();
+        tree.layout_with_work(width, height, scale, Some(&mut work))?;
+        window.layout.add(start.elapsed());
+        // Each completed Measure binds one demand and each Place writes one
+        // frame. Hits count retained root results, not hypothetical subtree visits.
+        let c = &mut window.cache;
+        c.subtree_measure_hits += u64::from(work.reused_measure);
+        c.subtree_measure_misses += work.measures;
+        c.subtree_measure_stores += work.measures;
+        c.resolve_hits += u64::from(work.reused_placement);
+        c.resolve_misses += work.placements;
+        c.resolve_stores += work.placements;
+        Ok(())
+    }
+    pub(super) fn snapshot(&mut self, cmd: StatsCommandNif) -> StatsSnapshotNif {
+        if let StatsCommandNif::Configure(opts) = cmd {
+            self.0 = opts.enabled.then(TreeWindow::new);
+        }
+        let mut snap = StatsSnapshotNif {
+            version: STATS_SCHEMA_VERSION,
+            kind: "tree".into(),
+            enabled: self.0.is_some(),
+            ..Default::default()
+        };
+        snap.counters.renderer_cache.disabled_reason = Some("tree_resource".into());
+        if let Some(window) = &mut self.0 {
+            if !matches!(cmd, StatsCommandNif::Reset) {
+                snap.window = StatsWindowNif::new(window.start.elapsed(), true, cmd);
+                snap.timings.layout = window.layout;
+                snap.counters.layout_cache = window.cache;
+            }
+            if matches!(cmd, StatsCommandNif::Take | StatsCommandNif::Reset) {
+                *window = TreeWindow::new();
+            }
+        }
+        snap
+    }
+}
+impl StatsWindowNif {
+    fn new(elapsed: Duration, enabled: bool, cmd: StatsCommandNif) -> Self {
+        Self {
+            elapsed_ms: elapsed.as_millis() as u64,
+            reset_on_read: enabled && matches!(cmd, StatsCommandNif::Take),
+        }
+    }
+}
 pub(super) fn snapshot(owner: &Owner, cmd: StatsCommandNif) -> Result<StatsSnapshotNif, String> {
     if matches!(cmd, StatsCommandNif::Configure(_)) {
         return Err("renderer stats are configured when the renderer starts".into());
@@ -375,10 +451,7 @@ pub(super) fn snapshot(owner: &Owner, cmd: StatsCommandNif) -> Result<StatsSnaps
                 .name()
                 .into(),
         }),
-        window: StatsWindowNif {
-            elapsed_ms: r.elapsed.as_millis() as u64,
-            reset_on_read: enabled && matches!(cmd, StatsCommandNif::Take),
-        },
+        window: StatsWindowNif::new(r.elapsed, enabled, cmd),
         frames: r.frames(),
         timings: r.counts.timings,
         ..Default::default()

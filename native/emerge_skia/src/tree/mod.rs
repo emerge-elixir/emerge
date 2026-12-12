@@ -931,6 +931,14 @@ impl Rect {
         })
     }
 }
+/// Completed retained passes, not estimates of work beneath a clean root.
+#[derive(Default)]
+pub(crate) struct LayoutWork {
+    pub measures: u64,
+    pub placements: u64,
+    pub reused_measure: bool,
+    pub reused_placement: bool,
+}
 #[derive(Default)]
 pub struct Tree {
     hover_epoch: u64,
@@ -970,6 +978,15 @@ impl Tree {
         Ok(())
     }
     pub(crate) fn layout(&mut self, width: f32, height: f32, scale: f32) -> Result<(), String> {
+        self.layout_with_work(width, height, scale, None)
+    }
+    pub(crate) fn layout_with_work(
+        &mut self,
+        width: f32,
+        height: f32,
+        scale: f32,
+        work: Option<&mut LayoutWork>,
+    ) -> Result<(), String> {
         if ![width, height, scale].into_iter().all(f32::is_finite)
             || width < 0.
             || height < 0.
@@ -1006,6 +1023,7 @@ impl Tree {
             width,
             height,
             &mut self.output,
+            work,
         )?;
         self.layers.bounds.context_dirty = false;
         Ok(())

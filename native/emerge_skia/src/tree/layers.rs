@@ -895,6 +895,7 @@ impl Layers {
         w: f32,
         h: f32,
         out: &mut paint::Output,
+        mut work: Option<&mut LayoutWork>,
     ) -> Result<(), String> {
         #[cfg(test)]
         {
@@ -912,6 +913,11 @@ impl Layers {
             self.viewport = vp;
             return self.text.samples.prepare(&self.text.strikes, e);
         };
+        // Only a previously bound result that survives every rank is a hit.
+        if let Some(w) = &mut work {
+            w.reused_measure = self.measures.get(root).is_some();
+            w.reused_placement = self.local_frames.contains_key(root);
+        }
         if self.context.get(root).map(|c| c.inputs) != Some(self.effective_inputs(e, root)) {
             self.enqueue(Context, root, e);
         }
@@ -952,7 +958,7 @@ impl Layers {
         // and composition still run once in ordinary ownership-depth order.
         loop {
             for &pass in &PASSES[..PaintContext as usize] {
-                self.drain(e, pass, out);
+                self.drain(e, pass, out, work.as_deref_mut());
                 if pass == Context {
                     self.text.samples.prepare(&self.text.strikes, e)?;
                 }
@@ -970,7 +976,7 @@ impl Layers {
                 }
             }
         }
-        self.drain(e, PaintContext, out);
+        self.drain(e, PaintContext, out, None);
         self.compose_and_project(e, out);
         self.rank = 0;
         Ok(())
@@ -985,12 +991,12 @@ impl Layers {
         } else {
             self.children_incomplete = true;
         }
-        self.drain(e, Compose, out);
+        self.drain(e, Compose, out, None);
         if !self.children_incomplete {
             self.changed_children
                 .sort_unstable_by_key(|&c| e.slots[c].parent);
         }
-        self.drain(e, Project, out);
+        self.drain(e, Project, out, None);
         self.changed_children.clear();
         if loan {
             debug_assert!(e.touched.is_empty());
@@ -998,7 +1004,13 @@ impl Layers {
         }
         self.children_incomplete = false;
     }
-    pub(super) fn drain(&mut self, e: &mut Elements, pass: Pass, out: &mut paint::Output) {
+    fn drain(
+        &mut self,
+        e: &mut Elements,
+        pass: Pass,
+        out: &mut paint::Output,
+        mut work: Option<&mut LayoutWork>,
+    ) {
         #[cfg(test)]
         assert!(
             self.jobs[..pass as usize].iter().all(WorkSet::is_empty),
@@ -1038,7 +1050,11 @@ impl Layers {
                         continue;
                     }
                     self.refresh_length_operand(e, k, 0);
-                    self.measure(e, k)
+                    self.measure(e, k);
+                    if let Some(w) = &mut work {
+                        w.measures += 1;
+                        w.reused_measure &= e.slots[k].parent.is_some();
+                    }
                 }
                 Flow => self.flow(e, k),
                 Reflow => {
@@ -1050,6 +1066,10 @@ impl Layers {
                         .parent
                         .map_or(self.viewport, |p| self.local_frames[p]);
                     self.place(e, k, [base.x, base.y]);
+                    if let Some(w) = &mut work {
+                        w.placements += 1;
+                        w.reused_placement &= e.slots[k].parent.is_some();
+                    }
                 }
                 PaintContext => self.paint_context(e, k),
                 Compose => {

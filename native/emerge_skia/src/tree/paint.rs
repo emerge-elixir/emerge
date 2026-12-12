@@ -2502,7 +2502,7 @@ impl Tree {
         self.output.hits.reclaim();
         self.output.local.maps.reclaim();
     }
-    pub(super) fn collect_output(&mut self) {
+    pub(crate) fn collect_output(&mut self) {
         let (e, l, o) = (&mut self.elements, &mut self.layers, &mut self.output);
         o.collect(e, self.root, l);
         // Growing a shared fitted bitmap changes the ink of thumbnails already

@@ -25,6 +25,7 @@ mod images;
 mod mailbox;
 mod scroll;
 mod stats;
+pub(crate) use stats::TreeStats;
 mod video;
 #[cfg(all(target_os = "linux", feature = "wayland"))]
 mod wayland;
