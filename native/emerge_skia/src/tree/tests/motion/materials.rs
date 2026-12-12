@@ -122,13 +122,15 @@ fn dense_nearby_tint_is_periodic_after_days_and_never_reappears_after_removal() 
         })
         .collect::<Vec<_>>();
     let xml=br##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32"><path d="M0 0H64L32 32Z" fill="#804020"/></svg>"##;
-    let id = crate::raster_assets::digest(xml);
-    let src = |define| {
-        if define {
-            [&[53, 3][..], &id, &(xml.len() as u32).to_be_bytes(), xml].concat()
-        } else {
-            [&[53, 4][..], &id].concat()
-        }
+    let src = |define| images::inline_source(xml, define);
+    let overlay = |art| {
+        block(&[
+            art,
+            vec![64, 1],
+            px(1, 64.),
+            px(2, 32.),
+            spec(&rows, PERIOD as f64, &[1]),
+        ])
     };
     let root = |children: &[u64]| {
         node(
@@ -156,18 +158,7 @@ fn dense_nearby_tint_is_periodic_after_days_and_never_reappears_after_removal() 
             &[(6, 4)],
         ),
         node(3, 9, block(&[src(true), px(1, 64.), px(2, 32.)]), &[]),
-        node(
-            4,
-            9,
-            block(&[
-                src(false),
-                vec![64, 1],
-                px(1, 64.),
-                px(2, 32.),
-                spec(&rows, PERIOD as f64, &[1]),
-            ]),
-            &[],
-        ),
+        node(4, 9, overlay(src(false)), &[]),
         marker.clone(),
     ]);
     let start = Instant::now();
@@ -195,9 +186,28 @@ fn dense_nearby_tint_is_periodic_after_days_and_never_reappears_after_removal() 
         }
     }
     let end = 72 * 3600000 + PERIOD;
+    let last = frame(&mut t, at(end - 1), 64., 64.);
+    let pinned = last.rasterize().unwrap();
+    assert!(pinned == expected.last().unwrap().as_slice());
+    // The title is still on screen when the replacement starts loading.
+    let replacement = overlay(images::path("test_assets/single_axis_wide.svg"));
+    p.apply(&set(4, 9, replacement), 1.)
+        .unwrap()
+        .install_at(&mut t, at(end - 1));
+    let (ticket, request) = t.next_image().unwrap();
+
     p.apply(&order(1, 3, &[5]), 1.)
         .unwrap()
         .install_at(&mut t, at(end));
+    for id in [2, 3, 4] {
+        assert!(!t.elements.ids.contains_key(&id));
+    }
+    assert!(!l.fulfill(request, |s| {
+        assert!(s.dimensions().is_some());
+        t.complete_image(&ticket, s)
+    }));
+    assert!(!t.needs_images());
+    assert!(t.motion_active());
     let mut clean = Tree::for_session(0);
     Publisher::new(0)
         .apply(&upload(&[root(&[5]), marker]), 1.)
@@ -207,6 +217,21 @@ fn dense_nearby_tint_is_periodic_after_days_and_never_reappears_after_removal() 
     for ms in (0..2 * PERIOD).step_by(300) {
         assert!(pixels(&mut t, end + ms) == pixels(&mut clean, end + ms));
     }
+    let stop = end + 2 * PERIOD;
+    p.apply(&order(1, 3, &[]), 1.)
+        .unwrap()
+        .install_at(&mut t, at(stop));
+    assert!(
+        pixels(&mut t, stop)
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| *p == [0, 0, 0, 255])
+    );
+    assert!(!t.motion_active());
+    assert!(!t.sample_motion(at(stop + PERIOD)));
+    assert_eq!(t.sample_indicators(at(stop + PERIOD)), (false, None));
+    assert!(last.rasterize().unwrap() == pinned);
 }
 
 #[test]
@@ -1332,4 +1357,118 @@ fn a_variable_material_directory_is_shared_but_larger_blends_still_need_room() {
     );
     assert!(t.encode() == accepted);
     assert!(pin.rasterize().unwrap() == pixels);
+}
+
+#[test]
+fn replacing_an_svg_backdrop_changes_ink_without_restarting_the_owners_width() {
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    for moving in [false, true] {
+        let first = if moving { px(1, 100.) } else { vec![1, 0] };
+        let run = spec(&[first, vec![1, 0]], 1000., &[0]);
+        let complete = |t: &mut Tree| {
+            use crate::raster_assets::{Input, Request, digest};
+            let (ticket, Request::Open(Input::Logical(name), _)) = t.next_image().unwrap() else {
+                panic!("expected a file open")
+            };
+            // Supply the requested file through the real SVG decoder.
+            let fill = name.strip_suffix(".svg").unwrap();
+            let xml = format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="20"><rect width="80" height="20" fill="{fill}"/></svg>"#
+            );
+            let data = xml.as_bytes();
+            let bytes = Input::Bytes(digest(data), t.input_budget.copy(data).unwrap());
+            assert!(
+                images::loader()
+                    .fulfill(Request::Open(bytes, true), |s| t.complete_image(&ticket, s))
+            );
+        };
+        let art = |file: &str, width, policy: Option<Bytes>| {
+            block(
+                &[
+                    [vec![12, 2], images::path(file)[1..].to_vec(), vec![0]].concat(),
+                    width,
+                    vec![2, 0],
+                    vec![40, 1],
+                ]
+                .into_iter()
+                .chain(policy)
+                .collect::<Vec<_>>(),
+            )
+        };
+        let wire = |kind, raw| {
+            upload(&[
+                node(1, 1, block(&[px(1, 600.), px(2, 60.)]), &[2, 3]),
+                node(2, kind, raw, &[]),
+                node(
+                    3,
+                    4,
+                    block(&[vec![1, 0], vec![2, 0], color([0, 0, 255]), vec![40, 1]]),
+                    &[],
+                ),
+            ])
+        };
+        let mut p = Publisher::new(0);
+        let mut t = Tree::for_session(0);
+        // A regular fill width cannot be owned by a bare Image. Use an El
+        // that owns BOTH the SVG source and the width, not an animated peer.
+        let bare = block(&[images::path("red.svg"), vec![1, 0], vec![2, 0], run.clone()]);
+        assert_eq!(
+            p.apply(&wire(9, bare), 1.).err().as_deref(),
+            Some("unsupported animation keyframe field: expected pixel length")
+        );
+        let live = |file| art(file, vec![1, 0], Some(run.clone()));
+        p.apply(&wire(4, live("red.svg")), 1.)
+            .unwrap()
+            .install_at(&mut t, start);
+        complete(&mut t);
+        present_initial(&mut t, start, 600., 60., 1.);
+        let check = |t: &mut Tree, ms, ink: [u8; 4]| {
+            let s = frame(t, at(ms), 600., 60.);
+            let edge = if moving {
+                100. + ms.min(1000) as f32 / 5.
+            } else {
+                300.
+            };
+            assert_eq!(t.layers.frames[t.elements.ids[&2]].width, edge);
+            assert_eq!(t.layers.frames[t.elements.ids[&3]].x, edge);
+            let (_, id, x, y) = s.hits.target_at(s.viewport, edge + 1., 30.).unwrap();
+            assert_eq!((id, x, y), (3, 1., 30.));
+            let (_, id, x, y) = s.hits.target_at(s.viewport, edge / 2., 30.).unwrap();
+            assert_eq!((id, x, y), (2, f64::from(edge / 2.), 30.));
+            let pixels = s.rasterize().unwrap();
+            let scan = &pixels.as_chunks::<4>().0[30 * 600..31 * 600];
+            assert_eq!(scan[edge as usize / 2], ink);
+            assert!(scan[edge as usize..].iter().all(|p| *p == [0, 0, 255, 255]));
+            (s, pixels)
+        };
+        let red = [255, 0, 0, 255];
+        let green = [0, 255, 0, 255];
+        let (old, original) = check(&mut t, 250, red);
+        t.motion_endpoints().observe(at(250));
+        p.apply(&set(2, 4, live("lime.svg")), 1.)
+            .unwrap()
+            .install_at(&mut t, at(500));
+        let (_, pending) = check(&mut t, 500, red);
+        complete(&mut t);
+        let (changed, replacement) = check(&mut t, 500, green);
+        assert!(pending != replacement);
+        let mut cold = Tree::default();
+        let width = if moving { 200. } else { 300. };
+        cold.upload(&wire(4, art("lime.svg", px(1, width), None)))
+            .unwrap();
+        complete(&mut cold);
+        assert!(replacement == frame(&mut cold, start, 600., 60.).rasterize().unwrap());
+        t.motion_endpoints().observe(at(500));
+        check(&mut t, 750, green);
+        assert!(t.motion_active());
+        check(&mut t, 1000, green); // lost terminal handoff
+        assert!(t.motion_active());
+        check(&mut t, 1000, green);
+        t.motion_endpoints().observe(at(1000));
+        assert!(!t.motion_active());
+        check(&mut t, 1200, green);
+        assert!(old.rasterize().unwrap() == original);
+        assert!(changed.rasterize().unwrap() == replacement);
+    }
 }
