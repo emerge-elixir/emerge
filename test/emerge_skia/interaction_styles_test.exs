@@ -217,6 +217,44 @@ defmodule EmergeSkia.InteractionStylesTest do
     refute_receive {:application, _}
   end
 
+  test "withdrawing and restoring the hover style does not manufacture boundary events" do
+    build = fn styles ->
+      el(
+        [
+          width(px(32)),
+          height(px(20)),
+          Background.color(:red),
+          Event.on_mouse_enter(:enter),
+          Event.on_mouse_leave(:leave),
+          Event.on_mouse_move(:move) | styles
+        ],
+        none()
+      )
+    end
+
+    style = [Interactive.mouse_over([Background.color(:blue)])]
+    {pid, r} = Headless.mount({64, 20}, fn -> build.(style) end)
+    plain = color_at(4, 0xFF0000FF)
+    :ok = Headless.move(r, 4, 5)
+    active = color_at(4, 0x0000FFFF)
+    assert_receive {:application, {:move, %{x: 4.0, y: 5.0}}}
+    assert_receive {:application, {:enter, %{x: 4.0, y: 5.0}}}
+
+    for {styles, expected} <- [{[], plain}, {style, active}, {[], plain}] do
+      send(pid, {:scene, fn -> build.(styles) end})
+      # A newly installed style joins the stationary pointer path at handoff.
+      if styles == [],
+        do: assert(Headless.pixels() == expected),
+        else: assert(Headless.pixels_matching(&(&1 == expected)))
+
+      refute_received {:application, _}
+    end
+
+    :ok = Headless.move(r, 40, 5)
+    assert_receive {:application, {:leave, %{x: 40.0, y: 5.0}}}
+    refute_receive {:application, _}
+  end
+
   test "a style that displaces its own hover target settles without another motion" do
     {_, r} =
       Headless.mount({60, 20}, fn ->

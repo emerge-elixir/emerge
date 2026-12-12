@@ -110,6 +110,55 @@ defmodule EmergeSkia.ScrollingTest do
     refute_receive {:application, {:first, _}}, 30
   end
 
+  test "a retained thumb stays hovered across edits and only a withdrawn axis loses progress" do
+    build = fn axes, fill ->
+      el(
+        [
+          width(px(100)),
+          height(px(60)),
+          Background.color(fill),
+          Event.on_scroll(:pane),
+          Scroll.config(thumb: [visibility: :always, color: :green], track: :never) | axes
+        ],
+        card(:body, 150, 120, fill)
+      )
+    end
+
+    both = [scrollbar_x(), scrollbar_y()]
+    {pid, r} = Headless.mount({100, 60}, fn -> build.(both, :red) end, [:pointer_button])
+    green = <<0, 255, 0, 255>>
+    red = <<255, 0, 0, 255>>
+    blue = <<0, 0, 255, 255>>
+    Headless.pixels()
+    :ok = wheel(r, -12, -34, 8, 8)
+    assert_receive {:application, {:pane, %{x: x, y: y}}}
+    assert_in_delta x, 12 / 50, 0.0001
+    assert_in_delta y, 34 / 60, 0.0001
+    shifted = Headless.pixels_matching(&(pixel(&1, 100, 97, 40) == green))
+    assert pixel(shifted, 100, 94, 40) == red
+    BoxAssertions.click(r, {8.0, 8.0}, :body, {20.0, 42.0})
+    :ok = Headless.move(r, 97, 40)
+    assert pixel(Headless.pixels(), 100, 94, 40) == green
+
+    for {axes, fill, ink} <- [{both, :blue, blue}, {[scrollbar_y()], :red, red}] do
+      send(pid, {:scene, fn -> build.(axes, fill) end})
+      pixels = Headless.pixels_matching(&(pixel(&1, 100, 8, 8) == ink))
+      assert pixel(pixels, 100, 94, 40) == green
+      assert pixel(pixels, 100, 30, 58) == if(axes == both, do: green, else: ink)
+      :ok = Headless.move(r, 8, 8)
+      BoxAssertions.click(r, {8.0, 8.0}, :body, {if(axes == both, do: 20.0, else: 8.0), 42.0})
+      Headless.pixels_matching(&(pixel(&1, 100, 94, 40) == ink))
+      :ok = Headless.move(r, 97, 40)
+      Headless.pixels_matching(&(pixel(&1, 100, 94, 40) == green))
+    end
+
+    send(pid, {:scene, fn -> build.([], :blue) end})
+    plain = Headless.pixels_matching(&(pixel(&1, 100, 8, 8) == blue))
+    assert pixel(plain, 100, 97, 40) == blue
+    BoxAssertions.click(r, {97.0, 40.0}, :body, {97.0, 40.0})
+    refute_receive {:application, _}
+  end
+
   test "hover thickens only the thumb and removing a captured port cannot drag its replacement" do
     scene = fn key ->
       el(
