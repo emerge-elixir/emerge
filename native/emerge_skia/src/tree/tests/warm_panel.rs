@@ -149,6 +149,16 @@ fn feed(reg: &mut Registry, rgba: [u8; 4]) {
     let ticket = reg.ticket("v").unwrap();
     assert!(reg.replace("v", ticket, image));
 }
+fn sample(scene: &Scene, reg: &mut Registry, rgba: [u8; 4]) -> (Scene, Vec<u8>) {
+    feed(reg, rgba);
+    let mut draw = scene.clone();
+    draw.video = Some(reg.snapshot());
+    assert!(!draw.same_drawing(scene));
+    let pixels = draw.rasterize().unwrap();
+    reg.install(draw.video.as_deref(), |_| panic!("target lost"));
+    draw.video = Some(reg.pinned());
+    (draw, pixels)
+}
 #[test]
 fn a_moving_nearby_camera_reads_new_frames_without_relaying_out_static_ink() {
     use std::time::{Duration, Instant};
@@ -181,18 +191,8 @@ fn a_moving_nearby_camera_reads_new_frames_without_relaying_out_static_ink() {
         scene.rasterize().unwrap();
         reg.install(scene.video.as_deref(), |_| panic!("target lost"));
         t.motion_endpoints().observe(now);
-        let render = |reg: &mut Registry, rgba| {
-            feed(reg, rgba);
-            let mut draw = scene.clone();
-            draw.video = Some(reg.snapshot());
-            assert!(!draw.same_drawing(&scene));
-            let pixels = draw.rasterize().unwrap();
-            reg.install(draw.video.as_deref(), |_| panic!("target lost"));
-            draw.video = Some(reg.pinned());
-            (draw, pixels)
-        };
-        let (red, a) = render(&mut reg, [255, 0, 0, 255]);
-        let (blue, b) = render(&mut reg, [0, 0, 255, 255]);
+        let (red, a) = sample(&scene, &mut reg, [255, 0, 0, 255]);
+        let (blue, b) = sample(&scene, &mut reg, [0, 0, 255, 255]);
         plain.video = Some(reg.snapshot());
         assert!(b == plain.rasterize().unwrap());
         let x = x as usize;
@@ -230,4 +230,167 @@ fn a_moving_nearby_camera_reads_new_frames_without_relaying_out_static_ink() {
     let (old, pixels) = pinned.unwrap();
     assert!(pixels == old.rasterize().unwrap());
     assert!(!t.motion_active());
+}
+
+fn camera_slider(width: f64, fill: f64) -> Bytes {
+    block(&[
+        px(1, width),
+        px(2, 24.),
+        number(80, 0.),
+        number(81, width - 20.),
+        number(82, fill),
+        number(83, 1.),
+    ])
+}
+
+fn camera_console() -> Bytes {
+    let band =
+        |w, h, x, y, ink| block(&[px(1, w), px(2, h), number(31, x), number(32, y), color(ink)]);
+    let rack = block(&[
+        px(1, 800.),
+        px(2, 240.),
+        vec![6, 2],
+        number(4, 6.),
+        boundaries::corners(3, [20., 0., 0., 40.]),
+        color([20, 28, 38]),
+    ]);
+    let sliders = [10, 20, 30, 40, 50, 60];
+    let nodes = [
+        nearby::mounted(
+            node(1, 4, nearby::chip(800., 600., [8, 12, 18], false), &[2]),
+            &[(6, 3), (6, 4)],
+        ),
+        node(
+            2,
+            11,
+            block(&[vec![1, 0], vec![2, 0], vec![62, 0, 1, b'v'], vec![54, 1]]),
+            &[],
+        ),
+        node(3, 4, nearby::chip(800., 80., [16, 24, 34], false), &[]),
+        nearby::mounted(node(4, 3, rack, &sliders), &[(6, 5), (6, 6), (6, 7)]),
+        node(5, 4, band(120., 18., 360., 12., [160, 32, 32]), &[]),
+        node(6, 4, band(90., 28., 500., 80., [32, 160, 32]), &[]),
+        node(7, 4, band(120., 18., 620., 210., [32, 32, 160]), &[]),
+    ];
+    let controls = sliders.into_iter().enumerate().flat_map(|(i, id)| {
+        let n = i as u8;
+        let rail = |id, ink| node(id, 4, block(&[px(2, 8.), color(ink)]), &[]);
+        [
+            node(id, 13, camera_slider(300., 170.), &[id + 1, id + 2, id + 3]),
+            rail(id + 1, [32, n, 0]),
+            rail(id + 2, [0, 32, n]),
+            node(
+                id + 3,
+                4,
+                nearby::chip(20., 20., [0, 0, 32 + n], false),
+                &[],
+            ),
+        ]
+    });
+    upload(&nodes.into_iter().chain(controls).collect::<Vec<_>>())
+}
+
+#[test]
+fn camera_only_redraws_share_the_console_and_a_slider_edit_leaves_five_peers_alone() {
+    use std::sync::Arc;
+    let mut t = Tree::for_session(0);
+    let mut w = Publisher::new(0);
+    let mut reg = Registry::default();
+    w.apply(&camera_console(), 1.).unwrap().install(&mut t);
+    let seal = |t: &mut Tree| {
+        t.refresh(800., 600., 1.).unwrap();
+        t.seal().unwrap()
+    };
+    let mut cold = seal(&mut t);
+    cold.video = Some(reg.snapshot());
+    cold.rasterize().unwrap();
+    reg.install(cold.video.as_deref(), |_| panic!("target lost"));
+    let warm = seal(&mut t);
+    assert!(t.layers.trace.is_empty());
+    assert!(Arc::ptr_eq(&cold.drawing, &warm.drawing));
+    let red = [255, 0, 0, 255];
+    let blue = [0, 0, 255, 255];
+    let (old, a) = sample(&warm, &mut reg, red);
+    let (_, b) = sample(&warm, &mut reg, blue);
+    let at = |p: &[u8], x: usize, y: usize| p.as_chunks::<4>().0[y * 800 + x];
+    let changed_feed = |a: &[u8], b: &[u8], before, after| {
+        for (i, (x, y)) in a
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(b.as_chunks::<4>().0)
+            .enumerate()
+        {
+            if (80..360).contains(&(i / 800)) {
+                assert_eq!((*x, *y), (before, after));
+            } else {
+                assert_eq!(x, y);
+            }
+        }
+    };
+    changed_feed(&a, &b, red, blue);
+    assert_eq!(at(&a, 400, 40), [16, 24, 34, 255]);
+    assert_eq!(at(&a, 400, 380), [160, 32, 32, 255]);
+    assert_eq!(at(&a, 540, 450), [32, 160, 32, 255]);
+    assert_eq!(at(&a, 660, 580), [32, 32, 160, 255]);
+    for i in 0..6 {
+        let y = 392 + 30 * i;
+        assert_eq!(at(&b, 80, y), [0, 32, i as u8, 255]);
+        assert_eq!(at(&b, 220, y), [0, 0, 32 + i as u8, 255]);
+        assert_eq!(at(&b, 300, y), [32, i as u8, 0, 255]);
+    }
+    w.apply(&set(30, 13, camera_slider(295., 177.)), 1.)
+        .unwrap()
+        .install(&mut t);
+    let changed = seal(&mut t);
+    // Only the affected subtree and its two ancestors may run passes.
+    assert!(
+        t.layers
+            .trace
+            .iter()
+            .all(|&(_, id, _)| matches!(id, 1 | 4 | 30..=33)),
+        "{:?}",
+        t.layers.trace
+    );
+    for (scene, track, fill) in [(&warm, 280., 170.), (&changed, 275., 177.)] {
+        let nav = scene.navigation.as_ref().unwrap();
+        let key = scene
+            .hits
+            .listener_at(scene.viewport, 220., 452.)
+            .unwrap()
+            .key;
+        assert_eq!(nav.slider(key).unwrap().1, [10., track]);
+        assert_eq!(
+            scene
+                .hits
+                .listener_at(scene.viewport, 50. + fill, 452.)
+                .unwrap()
+                .local,
+            [10. + f64::from(fill), 12.]
+        );
+    }
+
+    let (_, c) = sample(&changed, &mut reg, blue);
+    for (i, (x, y)) in b
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(c.as_chunks::<4>().0)
+        .enumerate()
+    {
+        if !(40..340).contains(&(i % 800)) || !(440..464).contains(&(i / 800)) {
+            assert_eq!(x, y);
+        }
+    }
+    assert_eq!(at(&b, 211, 452), [0, 0, 34, 255]);
+    assert_eq!(at(&b, 329, 452), [32, 2, 0, 255]);
+    assert_eq!(at(&c, 211, 452), [0, 32, 2, 255]);
+    assert_eq!(at(&c, 236, 452), [0, 0, 34, 255]);
+    assert_eq!(at(&c, 329, 452), [20, 28, 38, 255]);
+    let pick = |s: &Scene| s.hits.listener_at(s.viewport, 338., 452.).map(|l| l.local);
+    assert_eq!(pick(&old), Some([298., 12.]));
+    assert_eq!(pick(&changed), None);
+    let (_, d) = sample(&changed, &mut reg, red);
+    changed_feed(&c, &d, blue, red);
+    assert!(old.rasterize().unwrap() == a);
 }
