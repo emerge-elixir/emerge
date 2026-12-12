@@ -75,8 +75,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0293, T0294, T0295, T0296, T0297 (partial) | [Asymmetric rings (§45)](partial-coverage.md): Check all four single-edge strokes, translucent corners, asymmetric arc coverage, both shadow paths and inner and outer limits for all patterns. |
 | T0301, T0302 (partial) | [Gradient alpha and admission (§46)](partial-coverage.md): Check the white and black Gray8 policy planes at every stop and reject malformed updates before paint while preserving installed pixels and picks. |
 | T0303, T0811 (partial) | [Warm inline materials (§47)](partial-coverage.md): Compare cold fragments and pixels on edits and loop samples, verify clean pixel reuse and isolate width-driven reflow from paint-only changes. |
+| T0764, T0765, T0810 (partial) | [Inherited and edited text ink (§48)](partial-coverage.md): Compare ordinary, front-mounted and wrapped text under inherited color samples, plus reversible middle-stop edits and failed replacements without layout visits. |
 
-These 255 cases move to **Witness**: 684 witnessed, 334 partial, 0 gaps, 50 changed, 119 retired.
+These 258 cases move to **Witness**: 687 witnessed, 331 partial, 0 gaps, 50 changed, 119 retired.
 
 ## Findings at the audited revision
 
