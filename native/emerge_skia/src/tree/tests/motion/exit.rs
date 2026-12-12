@@ -1,6 +1,7 @@
 //! An exit is a declaration, not a regular track with a different tag. A
 //! detached tree has no presented removal from which to start a clock.
 use super::*;
+mod cohorts;
 mod identity;
 mod list_row;
 mod moves;

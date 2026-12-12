@@ -31,8 +31,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0322, T0858, T0859, T0864, T0868 (partial) | [Media dimensions](partial-coverage.md): [Native controls](../native/emerge_skia/src/tree/tests/images/media_dimensions.rs) check same-path SVG remeasurement and rejected handoff, invalid and unknown sizes, bounded and fill axes versus video hints, and changing overflow, ink and local picks on Row, Column and El. |
 | T0341, T0342 (partial) | [Idle background completion](partial-coverage.md): [Gated worker](../native/emerge_skia/src/session/images/tests.rs) delivers a runtime PNG or failure before and after the indicator deadline, preserving prior scenes and picks. [Live headless](../test/emerge_skia/image_backgrounds_test.exs) receives cold-equivalent pixels with one upload and no subsequent frames. |
 | T0344, T0556 (partial) | [SVG replacement and removal](partial-coverage.md): [Material controls](../native/emerge_skia/src/tree/tests/motion/materials.rs) reject a late reply after 72 simulated hours, keep the other loop live, then drain. An El owning both SVG background and fill-width clock changes artwork at 500 ms without restarting. Bare Image fill-width keyframes remain unsupported. |
+| T0351, T0359, T0360 (partial) | [Concurrent transient clocks](partial-coverage.md): [Nine simultaneous owners](../native/emerge_skia/src/tree/tests/motion/exit/cohorts.rs) wait for one installation, ignore duplicate receipts and retire reused names separately. Two workspace refusals preserve a survivor’s original entrance through retry. |
 
-These 94 cases move to **Witness**: 523 witnessed, 495 partial, 0 gaps, 50 changed, 119 retired.
+These 97 cases move to **Witness**: 526 witnessed, 492 partial, 0 gaps, 50 changed, 119 retired.
 
 ## Findings at the audited revision
 
