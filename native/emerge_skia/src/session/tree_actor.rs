@@ -54,7 +54,7 @@ pub(super) struct Completed {
     pub target: Target,
 }
 pub(super) enum Target {
-    Binary(rustler::OwnedBinary, Arc<Vec<u8>>),
+    Binary(rustler::OwnedBinary, Pixels),
     #[cfg(all(target_os = "linux", feature = "wayland"))]
     Shm(Arc<smithay_client_toolkit::shm::slot::Buffer>, Arc<Vec<u8>>),
     #[cfg(all(
@@ -478,17 +478,24 @@ impl Cpu {
             Self::Shm(_, slots) => slots.available(_size).is_some(),
         }
     }
-    fn finish(&mut self, _size: (u32, u32), rgba: Arc<Vec<u8>>) -> Result<Target, String> {
+    fn finish(&mut self, size: (u32, u32), pixels: Arc<Vec<u8>>) -> Result<Target, String> {
         match self {
-            Self::Binary(channels) => channels
-                .prepare(_size, &rgba)
-                .map(|data| Target::Binary(data, rgba)),
+            Self::Binary(channels) => channels.prepare(size, &pixels).map(|data| {
+                Target::Binary(
+                    data,
+                    if channels.gray_target() {
+                        Pixels::Gray(pixels)
+                    } else {
+                        Pixels::Cpu(pixels)
+                    },
+                )
+            }),
             #[cfg(all(target_os = "linux", feature = "wayland"))]
             Self::Shm(shm, slots) => {
-                let i = slots.available(_size).ok_or("writable shm slot lost")?;
+                let i = slots.available(size).ok_or("writable shm slot lost")?;
                 slots
-                    .write(i, shm, _size, &rgba)
-                    .map(|buf| Target::Shm(buf, rgba))
+                    .write(i, shm, size, &pixels)
+                    .map(|buf| Target::Shm(buf, pixels))
             }
         }
     }
@@ -517,23 +524,43 @@ fn run_cpu(owner: &Owner, wake: &Wake, mut cpu: Cpu) -> Result<(), String> {
             i.bundle.view.generation == frame.id.generation
                 && i.bundle.scene.same_drawing(&frame.value.scene)
         });
-        let reused = same.and_then(|i| i.pixels.cpu()).cloned();
+        let gray = matches!(cpu, Cpu::Binary(c) if c.gray_target());
+        let reused = same.and_then(|i| match (gray, &i.pixels) {
+            (true, Pixels::Gray(p)) | (false, Pixels::Cpu(p)) => Some(p.clone()),
+            _ => None,
+        });
         let reuse = reused.is_some();
-        let rgba = match reused {
-            Some(p) => p,
-            None => match times.time(|t| &mut t.draw, || frame.value.scene.rasterize()) {
-                Ok(v) => Arc::new(v),
-                Err(e) => {
-                    lock(&owner.pipe)?
-                        .clock
-                        .failed(frame.value.sample, Instant::now());
-                    owner.frame_error(&mut env, e);
-                    owner.return_draw_credit(frame.id)?;
-                    continue;
-                }
-            },
-        };
         drop(installed);
+        let scene = &frame.value.scene;
+        let raster = match reused {
+            Some(p) => Ok(p),
+            None => times
+                .time(
+                    |t| &mut t.draw,
+                    || {
+                        if gray {
+                            scene.rasterize_gray()
+                        } else {
+                            scene.rasterize()
+                        }
+                    },
+                )
+                .map(Arc::new),
+        };
+        let mut failed = |e| {
+            lock(&owner.pipe)?
+                .clock
+                .failed(frame.value.sample, Instant::now());
+            owner.frame_error(&mut env, e);
+            owner.return_draw_credit(frame.id)
+        };
+        let pixels = match raster {
+            Ok(pixels) => pixels,
+            Err(e) => {
+                failed(e)?;
+                continue;
+            }
+        };
         #[cfg(feature = "stage-probes")]
         owner.probes.pause(
             probes::Stage::Drawing,
@@ -541,7 +568,15 @@ fn run_cpu(owner: &Owner, wake: &Wake, mut cpu: Cpu) -> Result<(), String> {
             frame.value.revision,
             owner,
         );
-        let target = cpu.finish(frame.value.view.size, rgba)?;
+        let target = match cpu.finish(frame.value.view.size, pixels) {
+            // A failed binary conversion is a failed draw. Never
+            // install unconverted pixels or strand the pipeline credit.
+            Err(e) if gray => {
+                failed(e)?;
+                continue;
+            }
+            result => result?,
+        };
         owner.drawn(&frame.value, times, reuse);
         let image = frame.map(|bundle| Completed { bundle, target });
         owner.completed(image)?;

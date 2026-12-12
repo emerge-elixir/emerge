@@ -32,6 +32,7 @@ pub(super) use draw_demand::{DrawDemand, DrawTopology, HEADER_GLYPHS, HEADER_NOD
 pub(super) use hit_demand::ROW_HIT_READS;
 pub(super) use hit_demand::{HitDemand, HitTopology};
 use std::sync::Arc;
+mod grayscale;
 mod image;
 mod inline;
 mod opacity;
@@ -2771,26 +2772,34 @@ fn rasterize(
         let props = SurfaceProps::new(SurfacePropsFlags::default(), PixelGeometry::RGBH);
         let mut surface = surfaces::wrap_pixels(&info, &mut pixels, w * 4, Some(&props))
             .ok_or("invalid raster surface")?;
-        replay_inner(
+        raster_replay(
             surface.canvas(),
             draw,
             recording::Replay::root(tables).video(video),
-            &mut |canvas, run, paint| {
-                canvas.draw_glyphs_at(
-                    run.ids,
-                    run.positions,
-                    (run.origin[0], run.origin[1]),
-                    &fonts.map_or_else(
-                        || run.face.font(run.size),
-                        |f| f.get(text::StrikeKey::new(run.face, run.size)).font(),
-                    ),
-                    paint,
-                );
-                Ok(())
-            },
+            fonts,
         )?;
     }
     Ok(pixels)
+}
+fn raster_replay(
+    canvas: &skia_safe::Canvas,
+    draw: &Drawing,
+    replay: recording::Replay<'_>,
+    fonts: Option<&text::SceneFonts>,
+) -> Result<(), String> {
+    replay_inner(canvas, draw, replay, &mut |canvas, run, paint| {
+        canvas.draw_glyphs_at(
+            run.ids,
+            run.positions,
+            (run.origin[0], run.origin[1]),
+            &fonts.map_or_else(
+                || run.face.font(run.size),
+                |f| f.get(text::StrikeKey::new(run.face, run.size)).font(),
+            ),
+            paint,
+        );
+        Ok(())
+    })
 }
 
 struct GlyphPaintRun<'a> {

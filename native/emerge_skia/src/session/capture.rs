@@ -178,10 +178,24 @@ fn capture(
             .map_err(|_| "GPU capture is unavailable or timed out")??;
         return opts.encode(pixels);
     }
-    let pixels = installed.pixels.cpu().ok_or("no installed CPU pixels")?;
     let size = installed.size;
     let (x, y, w, h) = region.bounds(size)?;
     let mut rgba = vec![0; w as usize * h as usize * 4];
+    if let Pixels::Gray(gray) = &installed.pixels {
+        for (dy, row) in rgba.chunks_exact_mut(w as usize * 4).enumerate() {
+            let off = (dy + y as usize) * size.0 as usize + x as usize;
+            for (dst, &v) in row
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(&gray[off..off + w as usize])
+            {
+                *dst = [v, v, v, 255];
+            }
+        }
+        return opts.encode((w, h, rgba));
+    }
+    let pixels = installed.pixels.cpu().ok_or("no installed CPU pixels")?;
     for (dy, row) in rgba.chunks_exact_mut(w as usize * 4).enumerate() {
         let off = ((dy + y as usize) * size.0 as usize + x as usize) * 4;
         row.copy_from_slice(&pixels[off..off + row.len()]);

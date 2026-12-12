@@ -61,6 +61,7 @@ struct Output {
     target: Option<LocalPid>,
     frame_message: String,
     pixel_format: String,
+    bw1_polarity: String,
     dither: bool,
 }
 #[derive(rustler::NifMap)]
@@ -120,6 +121,7 @@ enum Pixels {
     ))]
     DrmTarget,
     Cpu(Arc<Vec<u8>>),
+    Gray(Arc<Vec<u8>>),
     #[cfg(all(
         target_os = "linux",
         feature = "wayland",
@@ -131,6 +133,7 @@ impl Pixels {
     fn cpu(&self) -> Option<&Arc<Vec<u8>>> {
         match self {
             Self::Cpu(p) => Some(p),
+            Self::Gray(_) => None,
             #[cfg(all(
                 target_os = "linux",
                 feature = "vulkan",
@@ -493,7 +496,7 @@ fn run_binary(
                 continue;
             }
             let Completed { bundle, target } = frame.value;
-            let (data, rgba) = match target {
+            let (data, pixels) = match target {
                 Target::Binary(b, r) => (b, r),
                 #[cfg(all(target_os = "linux", feature = "wayland"))]
                 _ => return Err("unexpected headless target".into()),
@@ -515,7 +518,7 @@ fn run_binary(
                 owner,
                 &mut env,
                 bundle,
-                Pixels::Cpu(rgba),
+                pixels,
                 Some(started..Instant::now()),
             )?;
         } else if !wait(deadline) {
@@ -700,6 +703,9 @@ enum Driver {
 }
 impl Driver {
     fn select(s: &Start) -> Result<Self, String> {
+        if s.headless.dither {
+            return Err("dithered output is not in the first slice".into());
+        }
         if s.backend == "headless" && s.headless.mode == "prime" {
             #[cfg(all(
                 target_os = "linux",
@@ -733,13 +739,10 @@ impl Driver {
                 if s.headless.mode == "binary"
                     && matches!(s.rendering_api.kind.as_str(), "auto" | "raster") =>
             {
-                if s.headless.dither {
-                    return Err("dithered output is not in the first slice".into());
-                }
                 Ok(Self::Binary(BinarySink {
                     output: s.headless.target.ok_or("missing headless target")?,
                     message: s.headless.frame_message.clone(),
-                    channels: Channels::parse(&s.headless.pixel_format)?,
+                    channels: Channels::parse(&s.headless.pixel_format, &s.headless.bw1_polarity)?,
                 }))
             }
             #[cfg(all(target_os = "linux", feature = "wayland"))]

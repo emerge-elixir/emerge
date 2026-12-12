@@ -76,15 +76,25 @@ pub(super) enum Channels {
     Gray { format: Gray },
 }
 impl Channels {
-    pub fn parse(format: &str) -> Result<Self, String> {
+    pub fn parse(format: &str, polarity: &str) -> Result<Self, String> {
+        let one_black = match polarity {
+            "one_is_black" => true,
+            "one_is_white" => false,
+            _ => return Err("invalid BW1 polarity".into()),
+        };
         let format = match format {
             "rgba8888" => return Ok(Self::Rgba),
             "bgra8888" => return Ok(Self::Bgra),
             "rgb888" => return Ok(Self::Rgb),
             "gray8" => Gray::Gray8,
+            "gray2" => Gray::Gray2,
+            "bw1" => Gray::Bw1 { one_black },
             _ => return Err(format!("unsupported headless pixel format: {format}")),
         };
         Ok(Self::Gray { format })
+    }
+    pub fn gray_target(self) -> bool {
+        matches!(self, Self::Gray { format } if format != Gray::Gray8)
     }
     pub fn prepare(self, (w, h): (u32, u32), pixels: &[u8]) -> Result<OwnedBinary, String> {
         let (w, h) = (w as usize, h as usize);
@@ -98,9 +108,15 @@ impl Channels {
         let out = data.as_mut_slice();
         match self {
             Self::Gray { format } => {
+                // Gray8 uses premultiplied RGBA; packed targets already contain
+                // one gray byte per pixel, composited by Skia over white.
                 let luma = |i: usize| {
-                    let [r, g, b, _] = pixels.as_chunks::<4>().0[i];
-                    ((u16::from(r) * 77 + u16::from(g) * 150 + u16::from(b) * 29) >> 8) as u8
+                    if format == Gray::Gray8 {
+                        let [r, g, b, _] = pixels.as_chunks::<4>().0[i];
+                        ((u16::from(r) * 77 + u16::from(g) * 150 + u16::from(b) * 29) >> 8) as u8
+                    } else {
+                        pixels[i]
+                    }
                 };
                 format.write(w, h, luma, None, out)?;
             }
