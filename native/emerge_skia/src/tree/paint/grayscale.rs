@@ -119,3 +119,15 @@ impl Scene {
         Ok(Some(mask))
     }
 }
+
+#[cfg(test)]
+impl Scene {
+    pub(in crate::tree) fn policy_planes(&self) -> [Vec<u8>; 2] {
+        let size = self.gray_size().unwrap();
+        [Pass::Dither { faded: false }, Pass::Protect].map(|pass| {
+            let mut plane = vec![0; size.0 * size.1];
+            self.gray_pass(size, &mut plane, pass).unwrap();
+            plane
+        })
+    }
+}

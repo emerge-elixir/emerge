@@ -195,3 +195,86 @@ fn rounded_background_protects_only_its_own_shape_after_the_grace_period() {
     images::load(&mut t, &mut images::loader());
     assert_eq!(mask(&scene(&mut t)), pending);
 }
+
+fn background(stops: &[[u8; 4]], angle: f64) -> Bytes {
+    let mut ink = gradient(stops, angle);
+    ink[0] = 12;
+    ink.insert(1, 0);
+    ink
+}
+
+#[test]
+fn both_policy_planes_keep_each_stop_alpha_after_recoloring() {
+    let render = |stops: &[[u8; 4]], protected| {
+        let mut t = Tree::default();
+        let attrs = block(&[px(1, 1.), px(2, 301.), background(stops, 90.)]);
+        let front = node(2, 4, attrs, &[]);
+        let bytes = if protected {
+            // One fully covering left border: black in Dither and white in Protect.
+            let stroke = block(&[
+                px(1, 1.),
+                px(2, 301.),
+                boundaries::corners(14, [0., 0., 0., 1.]),
+                vec![15, 0, 255, 255, 255],
+            ]);
+            upload(&[nearby::mounted(node(1, 4, stroke, &[]), &[(6, 2)]), front])
+        } else {
+            upload(&[front])
+        };
+        t.upload(&bytes).unwrap();
+        t.refresh(1., 301., 1.).unwrap();
+        t.seal().unwrap()
+    };
+    for alphas in [[0, 128, 255, 255], [255, 32, 192, 0]] {
+        let [a, b, c, d] = alphas;
+        let stops = [
+            [255, 0, 0, a],
+            [0, 255, 0, b],
+            [0, 0, 255, c],
+            [255, 255, 255, d],
+        ];
+        let pixels = render(&stops, false).rasterize().unwrap();
+        let [eligible, protected] = render(&stops, true).policy_planes();
+        for (i, p) in pixels.as_chunks::<4>().0.iter().enumerate() {
+            assert!(eligible[i].abs_diff(p[3]) <= 1, "eligible {i}");
+            assert!(protected[i].abs_diff(255 - p[3]) <= 1, "protected {i}");
+        }
+        for (i, alpha) in alphas.into_iter().enumerate() {
+            assert!(eligible[100 * i].abs_diff(alpha) <= 2);
+            assert!(protected[100 * i].abs_diff(255 - alpha) <= 2);
+        }
+    }
+}
+
+#[test]
+fn malformed_gradient_stops_and_angles_never_replace_the_installed_swatch() {
+    let colors = [[255, 0, 0, 255], [0, 0, 255, 255]];
+    let attrs = |ink| block(&[px(1, 10.), px(2, 10.), vec![40, 1], ink]);
+    let full = |ink| upload(&[node(1, 4, attrs(ink), &[])]);
+    let mut r = Raster::default();
+    r.tree.upload(&full(background(&colors, 0.))).unwrap();
+    let accepted = r.tree.encode();
+    let pixels = r.draw(10., 10., 1.).unwrap().to_vec();
+    assert_ne!(pixels[..4], pixels[36..40]);
+    let mut truncated = background(&colors, 90.);
+    truncated.truncate(truncated.len() - 9);
+    for (ink, reason) in [
+        (background(&[], 0.), "invalid gradient stop count"),
+        (background(&colors[..1], 0.), "invalid gradient stop count"),
+        (background(&colors, f64::NAN), "expected finite number"),
+        (background(&colors, f64::INFINITY), "expected finite number"),
+        (truncated, "truncated EMRG data"),
+    ] {
+        let mut vacant = Tree::default();
+        assert_eq!(vacant.upload(&full(ink.clone())).unwrap_err(), reason);
+        assert!(vacant.root.is_none());
+        assert_eq!(r.tree.patch(&set(1, 4, attrs(ink))).unwrap_err(), reason);
+        assert_eq!(r.tree.encode(), accepted);
+        assert_eq!(r.draw(10., 10., 1.).unwrap(), pixels);
+        assert_eq!(r.hit_at(5., 5.), Some((1, 5., 5.)));
+    }
+    r.tree
+        .patch(&set(1, 4, attrs(background(&colors, 90.))))
+        .unwrap();
+    assert_ne!(r.draw(10., 10., 1.).unwrap(), pixels);
+}
