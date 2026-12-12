@@ -51,8 +51,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0828 (partial) | [Inherited numeric weights](partial-coverage.md): [A moved label](../native/emerge_skia/src/tree/tests/font_publication.rs) selects distinct 200 and 400 registrations through inheritance, local override and removal. Compare cold regular-only controls, width, full pixels and inverse picks. |
 | T0983, T0984, T0985 (partial) | [Effective device units](partial-coverage.md): [Scaled controls](../native/emerge_skia/src/tree/tests/scale/units.rs) compare nested lengths, scroll proposals, styled border, shadow and font fields and finite/loop keyframes to ordinary device-pixel declarations including inverse picks. |
 | T1009, T1010, T1011 (partial) | [Runtime state across patches](partial-coverage.md): [Live thumb, wheel and click probes](../test/emerge_skia/scrolling_test.exs) verify retained and disabled axes. [Stationary hover](../test/emerge_skia/interaction_styles_test.exs) clears and returns without false boundary notifications. |
+| T1021, T1022 (partial) | [Label content patches](partial-coverage.md): [Nested text changes](../native/emerge_skia/src/tree/tests/text_align.rs) recenter the overflowing slide label, displace the Row peer on actual growth and preserve its slot for equal advances. |
 
-These 166 cases move to **Witness**: 595 witnessed, 423 partial, 0 gaps, 50 changed, 119 retired.
+These 168 cases move to **Witness**: 597 witnessed, 421 partial, 0 gaps, 50 changed, 119 retired.
 
 ## Findings at the audited revision
 

@@ -302,3 +302,119 @@ fn five_revealed_carets_pick_their_own_installed_row_without_reshaping() {
         );
     }
 }
+
+#[test]
+fn a_content_only_patch_recenters_the_whole_slide_label_inside_its_column() {
+    let slide = |s| {
+        upload(&[
+            node(
+                1,
+                3,
+                block(&[
+                    px(1, 400.),
+                    px(2, 200.),
+                    [vec![3, 0], 48f64.to_be_bytes().to_vec()].concat(),
+                ]),
+                &[2],
+            ),
+            node(
+                2,
+                4,
+                block(&[vec![5, 1], number(16, 48.), vec![40, 1]]),
+                &[3],
+            ),
+            node(3, 5, text(s), &[]),
+        ])
+    };
+    let mut r = Raster::default();
+    r.tree.upload(&slide("Say")).unwrap();
+    let initial = r.draw(400., 200., 1.).unwrap().to_vec();
+    let first = bounds(&r, 2);
+    for value in [
+        "Say intro",
+        "Say intro here",
+        "Second slide notes",
+        "Say intro",
+        "Say",
+    ] {
+        let previous = bounds(&r, 2);
+        r.tree.patch(&set(3, 5, text(value))).unwrap();
+        r.draw(400., 200., 1.).unwrap();
+        let frame = bounds(&r, 2);
+        assert_eq!(frame.x + frame.width / 2., 200.);
+        assert_eq!(frame.y, 48.);
+        if value == "Second slide notes" {
+            assert!(frame.width > previous.width && frame.x < previous.x);
+        }
+        if value != "Say" {
+            assert!(frame.width > first.width && frame.x < first.x);
+            assert!(r.pixels() != initial);
+        } else {
+            assert_eq!(frame, first);
+            assert!(r.pixels() == initial);
+        }
+        let mut cold = Raster::default();
+        cold.tree.upload(&slide(value)).unwrap();
+        assert!(cold.draw(400., 200., 1.).unwrap() == r.pixels());
+        assert_eq!(bounds(&cold, 2), frame);
+        for x in [
+            frame.x - 1.,
+            frame.x + 1.,
+            1.,
+            200.,
+            399.,
+            frame.x + frame.width - 1.,
+        ] {
+            let pick = r.hit_at(x, 54.);
+            assert_eq!(pick, cold.hit_at(x, 54.));
+            let inside = (0.0..400.).contains(&x) && (frame.x..=frame.x + frame.width).contains(&x);
+            assert_eq!(pick, inside.then_some((2, (x - frame.x).into(), 6.)));
+        }
+    }
+}
+
+#[test]
+fn a_nested_row_label_moves_the_peer_only_when_its_advance_changes() {
+    let row = |value| {
+        upload(&[
+            node(
+                1,
+                1,
+                block(&[
+                    px(1, 180.),
+                    number(4, 4.),
+                    b"\x12\x00\x00\x09monospace".to_vec(),
+                ]),
+                &[2, 4],
+            ),
+            node(2, 4, block(&[vec![40, 1]]), &[3]),
+            node(3, 5, text(value), &[]),
+            node(4, 4, nearby::chip(20., 20., [255, 0, 0], true), &[]),
+        ])
+    };
+    let mut r = Raster::default();
+    r.tree.upload(&row("Value: a")).unwrap();
+    let original = draw(&mut r).to_vec();
+    let start = bounds(&r, 4).x;
+    for value in ["Value: ab", "Value: ac", "Value: a"] {
+        let previous = r.pixels().to_vec();
+        let old = bounds(&r, 4).x;
+        r.tree.patch(&set(3, 5, text(value))).unwrap();
+        draw(&mut r);
+        assert!(r.pixels() != previous);
+        let x = bounds(&r, 4).x;
+        assert_eq!(x, bounds(&r, 2).width + 4.);
+        assert_eq!(r.hit_at(x - 1., 5.), None);
+        assert_eq!(r.hit_at(x + 1., 5.), Some((4, 1., 5.)));
+        assert_eq!(
+            r.pixels().as_chunks::<4>().0[5 * 180 + x.ceil() as usize],
+            [255, 0, 0, 255]
+        );
+        match value {
+            "Value: ab" => assert!(x > start && ran(&r, Measure, 2)),
+            "Value: ac" => assert_eq!(x, old),
+            _ => assert!(x == start && r.pixels() == original),
+        }
+        check_fresh(&r);
+    }
+}
