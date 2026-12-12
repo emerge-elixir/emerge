@@ -53,8 +53,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T1009, T1010, T1011 (partial) | [Runtime state across patches](partial-coverage.md): [Live thumb, wheel and click probes](../test/emerge_skia/scrolling_test.exs) verify retained and disabled axes. [Stationary hover](../test/emerge_skia/interaction_styles_test.exs) clears and returns without false boundary notifications. |
 | T1021, T1022 (partial) | [Label content patches](partial-coverage.md): [Nested text changes](../native/emerge_skia/src/tree/tests/text_align.rs) recenter the overflowing slide label, displace the Row peer on actual growth and preserve its slot for equal advances. |
 | T1018, T1019, T1026, T1027, T1028, T1029 (partial) | [Controlled editor publication](partial-coverage.md): [Prepared versus installed values](../native/emerge_skia/src/tree/tests/publication/proposals.rs) preserve old ink and endpoints until replacement, distinguish omitted attributes from an empty default and protect predictions through [late echoes after blur](../test/emerge_skia/single_line_edit_test.exs). |
+| T0002, T0009, T0010, T0011, T0012, T0013, T0014 (partial) | [Visible Borders fixture](partial-coverage.md): [The showcase probe](../native/emerge_skia/src/tree/tests/motion/borders.rs) follows the moved cards, isolates each shadow at its own loop reset and rejects frozen, offscreen, changing or blank controls. |
 
-These 174 cases move to **Witness**: 603 witnessed, 415 partial, 0 gaps, 50 changed, 119 retired.
+These 181 cases move to **Witness**: 610 witnessed, 408 partial, 0 gaps, 50 changed, 119 retired.
 
 ## Findings at the audited revision
 

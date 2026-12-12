@@ -145,25 +145,19 @@ cargo bench --manifest-path native/emerge_skia/Cargo.toml --bench renderer --fea
 cargo bench --manifest-path native/emerge_skia/Cargo.toml --bench renderer --features bench-diagnostics -- --baseline drawing_opt_before
 ```
 
-### Rich borders cache workload
+### Borders fixture visibility
 
-`rich_borders_showcase/cache_steady_hits` selects its viewport from the three
-animated fixture cards' layout geometry, with a static recipe also visible.
-Setup checks pixel changes around every animated card and unchanged painted
-static detail, using both forced-direct and warmed-cache rendering. A finite
-budget-derived warm-up requires a full consecutive steady animation cycle,
-followed by another strictly checked cycle; it does not increase the production
-payload budget or relax the two-miss/two-store limits. Setup and pixel readbacks
-are outside timing; timed iterations include GPU completion.
+The [retained CPU regression](../native/emerge_skia/src/tree/tests/motion/borders.rs)
+scrolls the v11 showcase fixture to the three animated cards by layout geometry.
+It checks each shadow independently, including at the other cards’ loop
+boundaries, and requires unchanged, nonblank detail in a static recipe.
 
 ```bash
-scripts/performance-lock.sh exclusive cargo bench --manifest-path native/emerge_skia/Cargo.toml --bench renderer --features bench-diagnostics -- rich_borders_showcase/cache_steady_hits --test
+cargo test --manifest-path native/emerge_skia/Cargo.toml motion::borders
 ```
 
-CPU contract and raster coverage regressions run in `cargo test` through
-`tests/borders_cache_benchmark.rs`. Re-baseline this corrected workload: historical
-results could sample an offscreen-animation/static viewport and only enqueue GPU
-work. The separate large screenshot benchmark assertion remains unresolved.
+This checks visible work, not GPU timings or cache convergence. The old
+`rich_borders_showcase/cache_steady_hits` renderer benchmark was removed.
 
 ## Naming
 
