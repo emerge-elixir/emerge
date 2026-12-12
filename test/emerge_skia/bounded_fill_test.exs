@@ -55,6 +55,59 @@ defmodule EmergeSkia.BoundedFillTest do
     :binary.copy(band, rows)
   end
 
+  test "neither policy turns static min/max into animation sources or endpoints" do
+    for {axis, field} <- [row: :width, column: :height],
+        mode <- [:reject, :warn_and_skip],
+        bound <- [min(px(50), fill()), max(content(), px(50))] do
+      {:ok, r} =
+        EmergeSkia.start(%Emerge.Config{
+          assets: [otp_app: :emerge],
+          output: %Emerge.Config.Headless{target: self(), size: size(axis, 120)},
+          renderer: [api: :raster, unsupported_features: mode]
+        })
+
+      try do
+        {state, _} = EmergeSkia.upload_tree(r, view(axis, bound))
+        previous = bands(axis, [50, 70, 0])
+        assert Headless.pixels() == previous
+        edit = view(axis, px(80), color: :white)
+        [owner, peer] = edit.children
+
+        patch = fn key, spec ->
+          child = %{owner | attrs: Map.put(owner.attrs, key, spec)}
+          EmergeSkia.patch_tree(r, state, %{edit | children: [child, peer]})
+        end
+
+        timing = %{duration: 1000, curve: :linear}
+
+        assert_raise ArgumentError, ~r/cannot animate min\/max/, fn ->
+          patch.(:animate_change, %{field => timing})
+        end
+
+        for key <- [:animate, :animate_enter, :animate_exit],
+            keys <- [[bound, px(40)], [px(40), bound]] do
+          spec = Map.merge(timing, %{repeat: :once, keyframes: Enum.map(keys, &%{field => &1})})
+          assert_raise ArgumentError, ~r/cannot animate min\/max/, fn -> patch.(key, spec) end
+        end
+
+        assert {:ok, ^previous} = EmergeSkia.render_to_pixels(r)
+        {next, _} = EmergeSkia.patch_tree(r, state, edit)
+        assert elem(next.accepted, 1) == 2
+        plain = bands(axis, [80, 40, 0], :white)
+        assert Headless.pixels() == plain
+
+        assert_raise ArgumentError, ~r/cannot animate min\/max/, fn ->
+          attrs = Map.merge(owner.attrs, %{field => bound, :animate_change => %{field => timing}})
+          EmergeSkia.patch_tree(r, next, %{edit | children: [%{owner | attrs: attrs}, peer]})
+        end
+
+        assert {:ok, ^plain} = EmergeSkia.render_to_pixels(r)
+      after
+        EmergeSkia.stop(r)
+      end
+    end
+  end
+
   for axis <- [:row, :column] do
     test "#{axis}: B receives all space A cannot use, with clicks following the submitted split" do
       axis = unquote(axis)

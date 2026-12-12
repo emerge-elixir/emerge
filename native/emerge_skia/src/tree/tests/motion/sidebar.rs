@@ -1712,3 +1712,115 @@ fn detached_disjoint_policy_validates_both_orders_without_a_change_clock() {
         }
     }
 }
+
+#[test]
+fn static_caps_and_floors_are_neither_clock_sources_nor_animation_keys() {
+    for (axis, shape, field) in [(1, 1, "width"), (2, 3, "height")] {
+        let dim = |w, h| if axis == 1 { (w, h) } else { (h, w) };
+        let (w, h) = dim(120., 16.);
+        let cap = [vec![axis, 4], number(2, 50.), vec![0]].concat();
+        let floor = [vec![axis, 5, 1], number(2, 50.)].concat();
+        let card = |length, run: Option<Bytes>| {
+            block(
+                &[length, px(3 - axis, 16.), color([255, 0, 0]), vec![40, 1]]
+                    .into_iter()
+                    .chain(run)
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let change = || policy(field, 1000., "linear");
+        let check = |t: &mut Tree, edge: f32| {
+            t.refresh(w, h, 1.).unwrap();
+            let s = t.seal().unwrap();
+            s.size_frame.observe(Instant::now());
+            assert!(!t.motion_active());
+            let pixels = s.rasterize().unwrap();
+            for i in 0..120 {
+                let (x, y) = dim(i as f32, 3.);
+                let (id, ink) = if (i as f32) < edge {
+                    (2, [255, 0, 0, 255])
+                } else {
+                    (3, [0, 0, 255, 255])
+                };
+                assert_eq!(pixels.as_chunks::<4>().0[(y * w + x) as usize], ink);
+                assert_eq!(
+                    s.hits.target_at(s.viewport, x + 0.5, y + 0.5).unwrap().1,
+                    id
+                );
+            }
+        };
+        for bound in [cap, floor] {
+            let wire = upload(&[
+                node(
+                    1,
+                    shape,
+                    block(&[px(axis, 120.), px(3 - axis, 16.)]),
+                    &[2, 3],
+                ),
+                node(2, 4, card(bound.clone(), None), &[]),
+                node(
+                    3,
+                    4,
+                    block(&[
+                        vec![axis, 0],
+                        px(3 - axis, 16.),
+                        color([0, 0, 255]),
+                        vec![40, 1],
+                    ]),
+                    &[],
+                ),
+            ]);
+            let mut p = Publisher::new(0);
+            let mut t = Tree::for_session(0);
+            let mut detached = Tree::default();
+            p.apply(&wire, 1.).unwrap().install(&mut t);
+            detached.upload(&wire).unwrap();
+            for tree in [&mut t, &mut detached] {
+                check(tree, 50.);
+            }
+            let mut refuse = |attrs| {
+                let edit = set(2, 4, attrs);
+                let reason = p.apply(&edit, 1.).err().unwrap();
+                assert!(
+                    reason.contains("unchanged plain")
+                        || reason.contains("expected pixel length")
+                        || reason.starts_with("unsupported length"),
+                    "{reason}"
+                );
+                assert_eq!(detached.patch(&edit).unwrap_err(), reason);
+                for tree in [&mut t, &mut detached] {
+                    assert!(tree.encode() == wire);
+                    check(tree, 50.);
+                }
+            };
+            // Also refuse the same resolved size: only a plain unchanged
+            // literal is a valid source when first attaching a pixel change.
+            refuse(card(px(axis, 50.), Some(change())));
+            refuse(card(px(axis, 80.), Some(change())));
+            for tag in [65, 66, 67] {
+                let mut rows = [block(&[px(axis, 40.)]), block(std::slice::from_ref(&bound))];
+                for _ in 0..2 {
+                    let mut keys = keyframes(&rows, 1000., "linear", &[0]);
+                    keys[0] = tag;
+                    refuse(card(px(axis, 80.), Some(keys)));
+                    rows.reverse();
+                }
+            }
+            let plain = set(2, 4, card(px(axis, 80.), None));
+            p.apply(&plain, 1.).unwrap().install(&mut t);
+            detached.patch(&plain).unwrap();
+            let reverse = set(2, 4, card(bound, Some(change())));
+            assert!(p.apply(&reverse, 1.).is_err());
+            assert!(detached.patch(&reverse).is_err());
+            for tree in [&mut t, &mut detached] {
+                check(tree, 80.);
+            }
+            let attach = set(2, 4, card(px(axis, 80.), Some(change())));
+            p.apply(&attach, 1.).unwrap().install(&mut t);
+            detached.patch(&attach).unwrap();
+            for tree in [&mut t, &mut detached] {
+                check(tree, 80.);
+            }
+        }
+    }
+}
