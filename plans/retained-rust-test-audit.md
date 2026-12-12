@@ -29,8 +29,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0138, T0139, T0140, T0141, T0144, T0149, T0150, T0153, T0154, T0155, T0156, T0158, T0159, T0161, T0162, T0171 (partial) | [Shutdown and feature combinations](high-risk-partials.md): Capture timeout and stop, bounded backpressure, joined asset cleanup, shared waiters, hardware-free Wayland/DRM API selection and real headless raster output. |
 | T0132 (gap) | [GPU elapsed timing](gpu-timers.md): the [native reporting deadline](../native/emerge_skia/src/session/stats/gpu/tests.rs) yields no log window until pending GPU work completes or is cancelled. It returns the original frame count once and assigns later work to the new window. [Device probe](checkpoints/gpu-timers.exs) compares light and layered drawings, reuse and idle. |
 | T0322, T0858, T0859, T0864, T0868 (partial) | [Media dimensions](partial-coverage.md): [Native controls](../native/emerge_skia/src/tree/tests/images/media_dimensions.rs) check same-path SVG remeasurement and rejected handoff, invalid and unknown sizes, bounded and fill axes versus video hints, and changing overflow, ink and local picks on Row, Column and El. |
+| T0341, T0342 (partial) | [Idle background completion](partial-coverage.md): [Gated worker](../native/emerge_skia/src/session/images/tests.rs) delivers a runtime PNG or failure before and after the indicator deadline, preserving prior scenes and picks. [Live headless](../test/emerge_skia/image_backgrounds_test.exs) receives cold-equivalent pixels with one upload and no subsequent frames. |
 
-These 90 cases move to **Witness**: 519 witnessed, 499 partial, 0 gaps, 50 changed, 119 retired.
+These 92 cases move to **Witness**: 521 witnessed, 497 partial, 0 gaps, 50 changed, 119 retired.
 
 ## Findings at the audited revision
 

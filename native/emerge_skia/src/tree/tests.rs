@@ -695,3 +695,23 @@ pub(crate) fn drm_scene(rgb: [u8; 3], imported: Option<&skia_safe::Image>) -> Sc
     assert_eq!(&scene.rasterize().unwrap()[..8], &data);
     scene
 }
+
+pub(crate) fn background_fixture(path: &str) -> Bytes {
+    let art = [
+        &[12, 2, 2][..],
+        &(path.len() as u16).to_be_bytes(),
+        path.as_bytes(),
+        &[0],
+    ]
+    .concat();
+    upload(&[
+        node(1, 4, nearby::chip(48., 24., [0, 0, 255], false), &[2]),
+        node(2, 1, block(&[]), &[3]),
+        node(
+            3,
+            4,
+            block(&[px(1, 48.), px(2, 24.), art, vec![40, 1]]),
+            &[],
+        ),
+    ])
+}

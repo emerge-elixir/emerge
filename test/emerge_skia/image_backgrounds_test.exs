@@ -170,6 +170,43 @@ defmodule EmergeSkia.ImageBackgroundsTest do
   end
 
   @tag :tmp_dir
+  test "an idle nested background presents an absolute file or its failure after one upload",
+       %{tmp_dir: dir} do
+    name = "test_assets/single_axis_wide.png"
+    File.cp!(Application.app_dir(:emerge, "priv/" <> name), Path.join(dir, "ready.png"))
+
+    for {file, logical} <- [{"ready.png", name}, {"absent.png", "missing.png"}] do
+      build = fn src -> el([Background.color(:white)], scene(Background.image(src))) end
+      expected = frame(build.(logical), 60, 48, assets: [decode_at_size: false])
+      refute expected == frame(build.(logical), 60, 48, asset_mode: :snapshot)
+      assert px(expected, 60, 20, 16) == <<0, 255, 0, 255>>
+      assert px(expected, 60, 41, 3) == <<0, 0, 255, 255>>
+
+      {:ok, r} =
+        EmergeSkia.start(%Emerge.Config{
+          output: %Emerge.Config.Headless{target: self(), size: {60, 48}},
+          renderer: [api: :raster],
+          diagnostics: [stats: true],
+          assets: [
+            otp_app: :emerge,
+            decode_at_size: false,
+            runtime_paths: [enabled: true, allowlist: [dir], extensions: [".png"]]
+          ]
+        })
+
+      try do
+        EmergeSkia.upload_tree(r, build.(path(Path.expand(file, dir))))
+        # Do not wake the backend with a capture, stats request or input.
+        assert Headless.pixels_matching(&(&1 == expected)) == expected
+        refute_receive {:emerge_skia_frame, _}, 150
+        assert {:ok, %{timings: %{patch_tree_process: %{count: 1}}}} = EmergeSkia.stats(r, :peek)
+      after
+        :ok = EmergeSkia.stop(r)
+      end
+    end
+  end
+
+  @tag :tmp_dir
   test "a warm picture does not authorize a background path; snapshot and await remain distinct",
        %{tmp_dir: dir} do
     name = "test_assets/single_axis_wide.svg"

@@ -99,16 +99,7 @@ fn a_reply_ready_at_the_indicator_deadline_wins_over_the_loading_wake() {
         })
         .unwrap();
         let signal = Signal::default();
-        let (release, gate) = bounded(1);
-        let mut assets = Assets::new(loader);
-        let mut loader = assets.loader.take().unwrap();
-        assets.worker = Some(
-            Worker::start(signal.clone(), move |req, _, publish| {
-                gate.recv_timeout(Duration::from_secs(5)).unwrap();
-                loader.fulfill(req, publish);
-            })
-            .unwrap(),
-        );
+        let (mut assets, release) = gated(loader, &signal);
         let start = Instant::now();
         assert!(!assets.drive(&mut tree, &signal).unwrap());
         let deadline = start + Duration::from_millis(100);
@@ -161,4 +152,93 @@ fn asset_shutdown_cancels_the_acknowledgement_but_joins_the_loader_before_return
         release.send(()).unwrap();
         stopped.recv_timeout(limit).unwrap();
     });
+}
+
+#[test]
+fn a_runtime_background_worker_wakes_the_idle_tree_once_from_blank_or_loading() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../priv/test_assets")
+        .canonicalize()
+        .unwrap();
+    let scene = |tree: &mut Tree| {
+        tree.refresh(48., 24., 1.).unwrap();
+        tree.seal().unwrap()
+    };
+    for (name, expected) in [
+        ("single_axis_wide.png", [255, 0, 0, 255]),
+        ("missing.png", [254, 242, 242, 255]),
+    ] {
+        for slow in [false, true] {
+            let mut tree = Tree::for_session(0);
+            tree.upload(&crate::tree::background_fixture(
+                root.join(name).to_str().unwrap(),
+            ))
+            .unwrap();
+            let signal = Signal::default();
+            let loader = Loader::new(Settings {
+                sources: vec![root.parent().unwrap().display().to_string()],
+                runtime_enabled: true,
+                allowlist: vec![root.display().to_string()],
+                extensions: vec![".png".into()],
+                max_file_size: 1 << 20,
+                ..Default::default()
+            })
+            .unwrap();
+            let (mut assets, release) = gated(loader, &signal);
+            let start = Instant::now();
+            assert!(!assets.drive(&mut tree, &signal).unwrap());
+            let (false, Some(deadline)) = tree.sample_indicators(start) else {
+                panic!("no pending background")
+            };
+            let blank = scene(&mut tree);
+            let pick = |s: &crate::tree::Scene| s.hits.target_at(s.viewport, 2., 10.).unwrap();
+            let hit = pick(&blank);
+            assert_eq!((hit.1, hit.2, hit.3), (3, 2., 10.));
+            let blue = [0, 0, 255, 255].repeat(48 * 24);
+            assert_eq!(blank.rasterize().unwrap(), blue);
+            let loading = slow.then(|| {
+                assert_eq!(tree.sample_indicators(deadline), (true, None));
+                let dots = scene(&mut tree);
+                assert_eq!(pick(&dots), hit);
+                let pixels = dots.rasterize().unwrap();
+                assert_ne!(pixels, blue);
+                (dots, pixels)
+            });
+            let until = Instant::now() + Duration::from_secs(5);
+            release.send(()).unwrap();
+            signal.wait(Some(until));
+            assert!(Instant::now() < until, "worker did not wake the actor");
+            assert!(assets.drive(&mut tree, &signal).unwrap());
+            assert_eq!(tree.sample_indicators(deadline), (false, None));
+            let ready = scene(&mut tree);
+            assert_eq!(pick(&ready), hit);
+            let pixels = ready.rasterize().unwrap();
+            assert_eq!(pixels.as_chunks::<4>().0[10 * 48 + 2], expected);
+            assert_eq!(blank.rasterize().unwrap(), blue);
+            if let Some((dots, old)) = loading {
+                assert_ne!(pixels, old);
+                assert_eq!(dots.rasterize().unwrap(), old);
+            }
+            assert!(!assets.drive(&mut tree, &signal).unwrap());
+            assert!(!tree.motion_active() && !tree.needs_images());
+            assert_eq!(
+                tree.sample_indicators(deadline + Duration::from_secs(1)),
+                (false, None)
+            );
+        }
+    }
+}
+
+fn gated(loader: Loader, signal: &Signal) -> (Assets, Sender<()>) {
+    let (release, gate) = bounded(1);
+    let mut assets = Assets::new(loader);
+    let mut loader = assets.loader.take().unwrap();
+    assets.worker = Some(
+        Worker::start(signal.clone(), move |req, _, publish| {
+            gate.recv_timeout(Duration::from_secs(5)).unwrap();
+            loader.fulfill(req, publish);
+        })
+        .unwrap(),
+    );
+    (assets, release)
 }

@@ -1039,4 +1039,4 @@ mod tests;
 ))]
 pub(crate) use tests::drm_scene;
 #[cfg(test)]
-pub(crate) use tests::image_fixture;
+pub(crate) use tests::{background_fixture, image_fixture};
