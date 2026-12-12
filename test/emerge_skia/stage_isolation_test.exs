@@ -427,6 +427,22 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
         )
       end
 
+      def render(%{pose: {:detour, color, route}}) do
+        column([width(fill()), height(fill())], [
+          el(
+            [
+              key(:marker),
+              width(fill()),
+              height(px(24)),
+              Background.color(color),
+              Event.on_click(route)
+            ],
+            none()
+          ),
+          Input.text([key(route), width(fill()), height(fill()), Event.on_change(route)], "")
+        ])
+      end
+
       def render(%{pose: {:editor, route, value}}),
         do:
           Input.text([key(:query), width(fill()), height(fill()), Event.on_change(route)], value)
@@ -790,6 +806,44 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
     end
 
     if @api == :headless do
+      defp check_detour(r, color, route, expected) do
+        output(r, color)
+        click(r, route)
+        click_point(r, {48.0, 40.0})
+        assert :ok = EmergeSkia.send_input(r, {:text_commit, {"!", []}})
+        assert_receive {:routed, {^route, ^expected}}, 2000
+        refute_received {:routed, _}
+      end
+
+      for final <- [:red, :blue], middle <- [:reject, :installed] do
+        test "stalled B (#{middle}) before #{final}: pixels, clicks and editor change only on install",
+             %{v: v, r: r} do
+          send(v, {:pose, {:detour, :red, :original}})
+          stage(:installed, 3)
+          gate(r, :claimed, true)
+          send(v, {:pose, {:detour, :green, :middle}})
+          claim = stage(:claimed, 4)
+          gate(r, :opportunity, true)
+          send(v, {:pose, {:detour, unquote(final), :last}})
+          stage(:ready, 5)
+          check_detour(r, :red, :original, "!")
+
+          if unquote(middle == :reject), do: gate(r, :reject, true)
+          gate(r, :claimed, false)
+          assert stage(unquote(middle), 4) == claim
+
+          if unquote(middle == :reject) do
+            check_detour(r, :red, :original, "!!")
+          else
+            check_detour(r, :green, :middle, "!")
+          end
+
+          gate(r, :opportunity, false)
+          stage(:installed, 5)
+          check_detour(r, unquote(final), :last, "!")
+        end
+      end
+
       test "a ready exit still leaves clicks on the installed card; its visible ghost does not",
            %{v: v, r: r} do
         send(v, {:pose, {:depart, true}})

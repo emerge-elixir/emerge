@@ -1,5 +1,6 @@
 use super::*;
 mod box_handoff;
+mod detours;
 mod opacity_handoff;
 
 fn owner(axis: u8, goal: f64, ink: Option<Bytes>, change: bool, reverse: bool) -> Bytes {

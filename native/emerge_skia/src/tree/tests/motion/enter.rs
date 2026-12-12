@@ -140,6 +140,10 @@ fn a_nearby_sidepane_starts_offscreen_and_returns_to_base_on_completion() {
     )
     .unwrap()
     .install_at(&mut t, now);
+    t.refresh(360., 240., 1.).unwrap();
+    let host = t.seal().unwrap();
+    let empty = host.rasterize().unwrap();
+    assert!(empty.iter().all(|&b| b == 0));
     let expected = [32, 64, 96, 255];
     let a = block(&[
         px(1, 120.),
@@ -158,10 +162,15 @@ fn a_nearby_sidepane_starts_offscreen_and_returns_to_base_on_completion() {
     )
     .unwrap()
     .install_at(&mut t, now);
+    // A discarded insertion is still offscreen a second later at first display.
+    t.refresh(360., 240., 1.).unwrap();
+    assert!(t.seal().unwrap().rasterize().unwrap() == empty);
+    assert!(t.motion_active());
     for (ms, range) in [
         (0, 499.0..501.0),
         (64, 300.0..500.0),
         (96, 200.0..350.0),
+        (125, -0.01..0.01),
         (150, -0.01..0.01),
     ] {
         let at = first + Duration::from_millis(ms);
@@ -182,9 +191,15 @@ fn a_nearby_sidepane_starts_offscreen_and_returns_to_base_on_completion() {
                 visible
             );
         }
+        if ms == 125 {
+            // Drop this terminal candidate. The installed run still needs a release.
+            assert!(t.motion_active());
+            continue;
+        }
         t.motion_endpoints().observe(at);
     }
     assert!(!t.motion_active());
+    assert!(host.rasterize().unwrap() == empty);
 }
 #[test]
 fn unqualified_enter_specs_leave_the_run_and_the_detached_tree_alone() {
