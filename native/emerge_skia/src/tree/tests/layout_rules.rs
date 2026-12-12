@@ -133,3 +133,94 @@ fn packed_cross_extent_charges_only_between_group_maxima_in_device_order() {
         }
     }
 }
+
+fn gaps(x: f64, y: f64) -> Bytes {
+    [36].into_iter()
+        .chain([x, y].into_iter().flat_map(f64::to_be_bytes))
+        .collect()
+}
+fn pair(kind: u8, host: Bytes, width: Bytes, heights: [f64; 2]) -> Raster {
+    let item = |height, rgb| block(&[width.clone(), px(2, height), color(rgb), vec![40, 1]]);
+    let mut r = Raster::default();
+    r.tree
+        .upload(&upload(&[
+            node(1, kind, host, &[2, 3]),
+            node(2, 4, item(heights[0], [255, 0, 0]), &[]),
+            node(3, 4, item(heights[1], [0, 0, 255]), &[]),
+        ]))
+        .unwrap();
+    r
+}
+fn check_gap(r: &Raster, x: f32, y: f32) {
+    let first = bounds(r, 2);
+    let second = bounds(r, 3);
+    assert_eq!((first.x, first.y, second.x, second.y), (0., 0., x, y));
+    let pixel = |u: f32, v: f32| r.pixels().as_chunks::<4>().0[v as usize * 180 + u as usize];
+    assert_eq!(r.hit_at(x + 1., y + 2.), Some((3, 1., 2.)));
+    assert_eq!(pixel(x + 1., y + 2.), [0, 0, 255, 255]);
+    let (u, v) = if x > 0. { (x - 1., 2.) } else { (1., y - 1.) };
+    assert_eq!(pixel(u, v), [0; 4]);
+    assert_eq!(r.hit_at(u, v), None);
+    check_fresh(r);
+}
+
+#[test]
+fn unequal_gaps_select_the_occupied_axis_and_switch_with_the_line_break() {
+    for (kind, gx, gy) in [(1, 12., 30.), (3, 5., 14.)] {
+        let host = |x, y| block(&[vec![1, 1], vec![2, 1], gaps(x, y)]);
+        let mut r = pair(kind, host(gx, gy), px(1, 10.), [10.; 2]);
+        for (x, y) in [(gx, gy), (gy, gx), (gx, gy)] {
+            r.tree.patch(&set(1, kind, host(x, y))).unwrap();
+            draw(&mut r);
+            let (dx, dy) = if kind == 1 {
+                (10. + x as f32, 0.)
+            } else {
+                (0., 10. + y as f32)
+            };
+            check_gap(&r, dx, dy);
+            assert_eq!(
+                (bounds(&r, 1).width, bounds(&r, 1).height),
+                (dx + 10., dy + 10.)
+            );
+        }
+    }
+    let host = |w, x, y| block(&[px(1, w), vec![2, 1], gaps(x, y)]);
+    let mut r = pair(2, host(50., 5., 7.), px(1, 40.), [10.; 2]);
+    for (w, x, y, dx, dy) in [
+        (50., 5., 7., 0., 17.),
+        (85., 5., 7., 45., 0.),
+        (84., 5., 7., 0., 17.),
+        (85., 7., 5., 0., 15.),
+        (87., 7., 5., 47., 0.),
+        (50., 5., 7., 0., 17.),
+    ] {
+        r.tree.patch(&set(1, 2, host(w, x, y))).unwrap();
+        draw(&mut r);
+        check_gap(&r, dx, dy);
+        assert_eq!(bounds(&r, 1).height, dy + 10.);
+    }
+}
+
+#[test]
+fn text_column_stacks_fill_width_blocks_with_only_the_vertical_gap() {
+    let host = |gap| block(&[px(1, 100.), gap]);
+    let build = |kind| pair(kind, host(number(4, 12.)), vec![1, 0], [20., 30.]);
+    let (mut column, mut document) = (build(3), build(8));
+    for (gap, y) in [
+        (number(4, 12.), 32.),
+        (gaps(3., 12.), 32.),
+        (gaps(12., 3.), 23.),
+        (number(4, 12.), 32.),
+    ] {
+        for (kind, r) in [(3, &mut column), (8, &mut document)] {
+            r.tree.patch(&set(1, kind, host(gap.clone()))).unwrap();
+            draw(r);
+            check_gap(r, 0., y);
+            assert_eq!(bounds(r, 1).height, y + 30.);
+            assert_eq!(bounds(r, 2).width, 100.);
+            assert_eq!(bounds(r, 3).width, 100.);
+            assert_eq!(r.hit_at(99., y + 29.), Some((3, 99., 29.)));
+        }
+        assert!(column.pixels() == document.pixels());
+    }
+}

@@ -43,8 +43,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T1084, T1085, T1086, T1088, T1090 (partial) | [Paragraph ink and order](partial-coverage.md): [Aligned paint checks](../native/emerge_skia/src/tree/tests/prose/ink.rs) verify each rule and glyph against paragraph-relative color, isolate two weights and overlap earlier float and paragraph paint with later glyphs. |
 | T1092, T1093 (partial) | [Inline shadow overflow](partial-coverage.md): [Scroll scope checks](../native/emerge_skia/src/tree/tests/scrolling/scopes.rs) verify shadow-only visibility against exhaustive selection, underlying picks, offset changes and all four enabled-axis combinations. |
 | T1091, T1094, T1095, T1096 (partial) | [Continuation decoration](partial-coverage.md): [Inline vs ordinary decoration](../native/emerge_skia/src/tree/tests/prose/decoration.rs) checks the style, corners and paint matrix, absence of inherited fill, per-line gradient bounds and a border covering shifted glyphs above both shadows. |
+| T0935, T0936, T0937, T0938 (partial) | [Unequal spacing](partial-coverage.md): [Axis-specific gaps](../native/emerge_skia/src/tree/tests/layout_rules.rs) check fixed and fill-width tiles, line breaks at exact fit, content sizes, gap misses and local picks on Row, Column, WrappedRow and TextColumn. |
 
-These 141 cases move to **Witness**: 570 witnessed, 448 partial, 0 gaps, 50 changed, 119 retired.
+These 145 cases move to **Witness**: 574 witnessed, 444 partial, 0 gaps, 50 changed, 119 retired.
 
 ## Findings at the audited revision
 
