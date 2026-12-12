@@ -427,3 +427,116 @@ fn a_following_sibling_inherits_no_clip_transform_or_group_alpha() {
         }
     }
 }
+
+#[test]
+fn a_bare_rounded_background_has_one_antialiased_silhouette() {
+    let mut r = Raster::default();
+    let fill = block(&[px(1, 100.), px(2, 50.), uniform(13, 8.), color([255, 0, 0])]);
+    r.tree.upload(&upload(&[node(1, 4, fill, &[])])).unwrap();
+    let once = overdraw([0., 0., 100., 50.], [0.; 4], [8.; 4], 0.);
+    let actual = r.draw(120., 80., 1.).unwrap();
+    assert!(
+        actual
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| (1..255).contains(&p[3]))
+    );
+    assert!(actual == once.pixels());
+}
+
+#[test]
+fn the_scroll_frame_stroke_is_outside_the_content_clip() {
+    for radius in [0., 8.] {
+        let attrs = block(&[
+            px(1, 100.),
+            px(2, 50.),
+            uniform(13, radius),
+            uniform(14, 2.),
+            vec![15, 0, 255, 0, 0],
+            vec![7, 1],
+        ]);
+        let mut r = Raster::default();
+        let child = |h| block(&[px(1, 96.), px(2, h), color([0, 0, 255]), vec![40, 1]]);
+        r.tree
+            .upload(&upload(&[
+                node(1, 3, attrs.clone(), &[2]),
+                node(2, 4, child(46.), &[]),
+            ]))
+            .unwrap();
+        let mut stroke = Raster::default();
+        stroke
+            .tree
+            .upload(&upload(&[node(1, 3, attrs, &[])]))
+            .unwrap();
+        let ring = stroke.draw(100., 50., 1.).unwrap().as_chunks::<4>().0;
+        let red = [255, 0, 0, 255];
+        assert_eq!(ring[0], if radius == 0. { red } else { [0; 4] });
+        for (height, progress) in [(46., 0.), (146., 0.), (146., 1.), (46., 0.)] {
+            r.tree.patch(&set(2, 4, child(height))).unwrap();
+            if progress > 0. {
+                assert!(scrolling::set_input(
+                    &mut r.tree,
+                    1,
+                    [0., progress],
+                    1,
+                    None
+                ));
+            }
+            let ink = r.draw(100., 50., 1.).unwrap().as_chunks::<4>().0;
+            for (p, s) in ink.iter().zip(ring) {
+                // Only the stroke contributes red until overflow adds the thumb.
+                if height == 46. {
+                    assert_eq!(p[0], s[0]);
+                }
+                if *s == red {
+                    assert_eq!(*p, red);
+                }
+            }
+            for i in [50, 150, 4850, 4950, 2500, 2501, 2598, 2599] {
+                assert_eq!(ink[i], red);
+            }
+            assert_eq!(ink[2502], [0, 0, 255, 255]);
+            assert_eq!(r.hit_at(1.5, 25.), None);
+            assert_eq!(r.hit_at(2.5, 25.), Some((2, 0.5, 23. + 100. * progress)));
+            assert_eq!(r.hit_at(2.5, 2.5).is_some(), radius == 0.);
+        }
+    }
+}
+
+#[test]
+fn behind_content_inherits_the_asymmetric_inner_mask_of_its_scroll_host() {
+    let host = block(&[
+        px(1, 100.),
+        px(2, 50.),
+        number(31, 10.),
+        number(32, 20.),
+        vec![7, 1],
+        corners(14, [2., 3., 4., 5.]),
+        corners(13, [15., 11., 10., 17.]),
+    ]);
+    // The local behind starts at the outer box, not the inner slot.
+    let panel = block(&[
+        px(1, 120.),
+        px(2, 80.),
+        number(31, -10.),
+        number(32, -20.),
+        color([255, 0, 0]),
+        vec![40, 1],
+    ]);
+    let mut r = Raster::default();
+    r.tree
+        .upload(&upload(&[
+            nearby::mounted(node(1, 3, host, &[]), &[(1, 2)]),
+            node(2, 4, panel, &[]),
+        ]))
+        .unwrap();
+    let reference = overdraw([15., 22., 92., 44.], [0.; 4], [10., 8., 6., 12.], 0.);
+    assert!(r.draw(120., 80., 1.).unwrap() == reference.pixels());
+    for x in 0..120 {
+        for y in 0..80 {
+            let (u, v) = (x as f32 + 0.5, y as f32 + 0.5);
+            assert_eq!(r.hit_at(u, v), reference.hit_at(u, v), "{x},{y}");
+        }
+    }
+}
