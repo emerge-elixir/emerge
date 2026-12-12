@@ -1,6 +1,7 @@
 defmodule EmergeSkia.SliderInputTest do
   use ExUnit.Case, async: true
   use Emerge.UI
+  use Emerge.Assets.Path, otp_app: :emerge
   alias Emerge.TestSupport.Headless
 
   # In a 120px host the 20px thumb leaves exactly 100px of travel (x=10..110).
@@ -48,6 +49,59 @@ defmodule EmergeSkia.SliderInputTest do
     assert_receive {:application, {:continuous, 10.0}}
     assert :ok = Headless.button(r, :release, 140, 15)
     refute_receive {:application, _}, 40
+  end
+
+  test "dragging the installed SVG thumb in a scrolled port keeps it above both tracks" do
+    {_, r} =
+      Headless.mount({120, 60}, fn ->
+        thumb = svg([width(px(20)), height(px(20))], ~m"test_assets/single_axis_square.svg")
+        rail = fn ink -> el([height(px(8)), Background.color(ink)], none()) end
+
+        # 120px of content, scrolled by 30px: the slider center is y=25, not y=55.
+        column(
+          [
+            width(fill()),
+            height(fill()),
+            scrollbar_y(),
+            scroll_y(0.5),
+            Scroll.config(thumb: :never)
+          ],
+          [
+            el([height(px(40))], none()),
+            Input.slider(
+              [
+                width(px(120)),
+                height(px(30)),
+                Event.on_change(:volume),
+                Slider.config(
+                  max: 100,
+                  track: rail.(:blue),
+                  filled_track: rail.(color_rgb(0, 255, 0)),
+                  thumb: thumb
+                )
+              ],
+              50
+            ),
+            el([height(px(50))], none())
+          ]
+        )
+      end)
+
+    check = fn x ->
+      red = <<255, 0, 0, 255>>
+      pixels = Headless.pixels_matching(&(pixel(&1, 120, x, 25) == red))
+      assert pixel(pixels, 120, x - 12, 25) == <<0, 255, 0, 255>>
+      assert pixel(pixels, 120, x - 6, 25) == red
+      assert pixel(pixels, 120, x + 6, 25) == red
+      assert pixel(pixels, 120, x + 12, 25) == <<0, 0, 255, 255>>
+    end
+
+    check.(60)
+    :ok = Headless.button(r, :press, 60, 25)
+    :ok = Headless.move(r, 85, 25)
+    assert_receive {:application, {:volume, 75.0}}
+    check.(85)
+    :ok = Headless.button(r, :release, 85, 25)
   end
 
   test "old echo keeps a held prediction; range edit and remount cancel the grab" do
