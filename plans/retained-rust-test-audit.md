@@ -12,8 +12,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | --- | --- |
 | T1054 (gap), T0247–T0248 and T0321 (partial) | [Pending image display](images-and-svg.md#pending-image-display): full transparent [PNG](../test/emerge_skia/raster_images_test.exs) and [SVG](../test/emerge_skia/svg_pictures_test.exs) snapshots. [Scheduled and queued opens](../native/emerge_skia/src/tree/tests/images/indicators.rs) test 100 ms minus 1 ns, the deadline, static centered dots, failure colors, fixed/fill geometry and hits, cancellation, retained replacements and exits. [Gated worker](../native/emerge_skia/src/session/images/tests.rs) checks that a ready reply wins at the deadline. The nine detached comparisons below now all match `main` byte-for-byte. |
 | T1059–T1060 (gaps) | [Rounded file background](../test/emerge_skia/image_backgrounds_test.exs) leaves the backdrop and child visible. [Sealed grayscale coverage](../native/emerge_skia/src/tree/tests/grayscale.rs) checks the full loading and failure rectangles against the same rounded clip, including all four corners. |
+| T0418 (gap) | [Exit policy at removal](exit-policy-at-removal.md): [fixed-clock width tests](../native/emerge_skia/src/tree/tests/motion/exit/policy.rs) distinguish the latest accepted policy from the installed picture, with a discarded or undrawn edit, delayed start and retried terminal handoff. The [nested editor](../native/emerge_skia/src/tree/tests/motion/exit/list_row.rs#L157) loses pointer, focus and editor routes even while its ink is visible. |
 
-These six cases move to **Witness**: 435 witnessed, 551 partial, 32 gaps, 50 changed, 119 retired. T0322's separate single-axis sizing comparison remains open.
+These seven cases move to **Witness**: 436 witnessed, 551 partial, 31 gaps, 50 changed, 119 retired. T0322's separate single-axis sizing comparison remains open.
 
 ## Findings at the audited revision
 
@@ -38,7 +39,7 @@ All 35 tests marked **Gap** are represented here. Start with a small determinist
 
 | Priority and old IDs | Test to add | How to tell it failed |
 | --- | --- | --- |
-| 1 · [T0418 plan](exit-policy-at-removal.md) | Remove after changing a 1 s exit to 2 s, and again after clearing the policy, while the newest paint is held back. [D5] [D29] | Distinguish *which policy* runs from *which picture* departs. Main used the incoming policy or none. Check presence between deadlines and no pointer, focus or editor route anywhere in a ghost. |
+| 1 · [T0418](exit-policy-at-removal.md) | Remove after changing a 1 s exit to 2 s, and again after clearing the policy, while the newest paint is held back. [D5] [D29] | **Covered since audit:** the installed card shrinks over the new duration or disappears immediately. No ghost pointer, focus or editor route. |
 | 1 · T0565, T0573, T0584 | Move a running float or decorated inline across its deadline. Separately combine reparenting with a file completion, editor prediction, scroll, viewport and scale. Fail one handoff, retry, then cut. [D2] [D5] [D14] [D15] [D29] [D31] | Compare old and newly installed line positions, decoration, inverse clicks and follower to ordinary effective layouts. No double scale, lost remaining time, partial move or stale live ghost. Test supported subsets before combining. |
 | 1 · T0953–T0955 | Rebuild the demo Assets fixture with weather and SVG cards. Compare fresh narrow, wide, wide→narrow and undo. [D6] [D7] | The last card in **each** section changes lines; no hidden wide ancestor. Check actual row widths, insets and last-card hits, not just row count. |
 | 1 · T1117–T1118, T1135, T1150–T1151 | Focus a Slider inside nested padding and a scrollport. Move it while its SVG thumb resolves. Compare first draw, replay and scroll. [D20] [D25] [D27] | Probe the glow **above and right** of the rail, inside and outside the real port clip. The thumb must cover the moving track, not disappear below it. Pair with a drag at the installed position. |
@@ -916,7 +917,7 @@ Within a source, each bold finding applies to the indented tests beneath it. The
   - T0417 L1606 `exit_dimension_animation_starts_from_the_published_mixed_footprint`
   - T0420 L1702 `direct_pixel_and_paint_exits_do_not_retain_dimension_sources`
 - **Gap · Behavior** — [D29]\
-  Change the exit duration from 1 to 2 seconds or clear it, then cut before the edit displays. Main chose the incoming policy. Test that choice separately from the installed visual source.
+  Change the exit duration from 1 to 2 seconds or clear it, then cut before the edit displays. Main chose the incoming policy. [Tested since audit](#follow-ups-since-the-audit) separately from the installed visual source.
   - T0418 L1652 `removal_uses_incoming_exit_policy_not_deferred_visual_policy`
 - **Witness · Behavior** — [D4] · [D29] · [exit.rs:102][w571] · [exit.rs:120][w572] · [unsupported_features_test.exs:975][we1003]\
   Capturing a pose must not legalize an invalid exit declaration.

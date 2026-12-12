@@ -115,9 +115,7 @@ fn a_departing_flat_row_keeps_its_labels_and_releases_the_next_rows_slot_on_disp
     assert!(!t.motion_active());
 }
 
-#[test]
-fn a_sparse_editor_replacement_leaves_its_displayed_value_but_no_input_endpoint() {
-    let at = Instant::now();
+fn editor_row(at: Instant) -> (Publisher, Tree) {
     let mut p = Publisher::new(0);
     let mut t = Tree::for_session(0);
     p.apply(&list(surface(&[fade()])), 1.)
@@ -136,6 +134,13 @@ fn a_sparse_editor_replacement_leaves_its_displayed_value_but_no_input_endpoint(
     )
     .unwrap()
     .install_at(&mut t, at);
+    (p, t)
+}
+
+#[test]
+fn a_sparse_editor_replacement_leaves_its_displayed_value_but_no_input_endpoint() {
+    let at = Instant::now();
+    let (mut p, mut t) = editor_row(at);
     let k = t.elements.ids[&9];
     let shown = draw(&mut t, at);
     assert!(t.elements.editors.contains_key(&k));
@@ -146,6 +151,88 @@ fn a_sparse_editor_replacement_leaves_its_displayed_value_but_no_input_endpoint(
     assert!(gone.rasterize().unwrap() == shown.rasterize().unwrap());
     assert!(!t.elements.editors.contains_key(&k));
     assert!(gone.hits.target_at(gone.viewport, 78., 8.).is_none());
+}
+
+#[test]
+fn replacing_or_clearing_an_unshown_exit_never_keeps_the_nested_editor_live() {
+    let at = Instant::now();
+    let ms = |n| at + Duration::from_millis(n);
+    for clear in [false, true] {
+        let (mut p, mut t) = editor_row(at);
+        let shown = draw(&mut t, at);
+        let ink = shown.rasterize().unwrap();
+        let editor = shown.hits.listener_at(shown.viewport, 2., 8.).unwrap();
+        let key = editor.key;
+        assert_eq!(editor.id, 9);
+        assert!(shown.hits.target_at(shown.viewport, 78., 8.).is_some());
+        let nav = shown.navigation.as_ref().unwrap();
+        assert_eq!(nav.tab(None, false).unwrap().key, key);
+        assert!(nav.editor(key).is_some());
+        // Locate actual editor ink, not just the red background of its row.
+        let glyph = ink
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .enumerate()
+            .position(|(i, rgba)| {
+                rgba[0] < 128
+                    && rgba[3] == 255
+                    && shown
+                        .hits
+                        .listener_at(shown.viewport, (i % 96) as f32 + 0.5, (i / 96) as f32 + 0.5)
+                        .is_some_and(|hit| hit.key == key)
+            })
+            .unwrap();
+
+        let edit = if clear {
+            surface(&[])
+        } else {
+            surface(&[exit(scalar_spec(35, &[1., 0.], 360., "linear", &[0]))])
+        };
+        p.apply(&set(2, 1, edit), 1.)
+            .unwrap()
+            .install_at(&mut t, ms(1));
+        p.apply_with_frame(&patch(2, 0, &[]), 1., None, shown.exit_frame.clone())
+            .unwrap()
+            .install_at(&mut t, ms(2));
+        assert!(!t.elements.editors.contains_key(&key.0));
+        // At the original 180 ms deadline the replacement is still half visible.
+        for elapsed in [0, 180] {
+            let time = ms(2 + elapsed);
+            let s = draw(&mut t, time);
+            let data = s.rasterize().unwrap();
+            let pixels = data.as_chunks::<4>().0;
+            if clear {
+                let (peer, rest) = pixels.split_at(96 * 20);
+                assert!(peer.iter().all(|&p| p == [0, 0, 255, 255]));
+                assert!(rest.iter().all(|&p| p == [0; 4]));
+            } else {
+                if elapsed == 0 {
+                    assert!(data == ink);
+                } else {
+                    let [red, _, _, alpha] = pixels[glyph];
+                    assert!((127..=128).contains(&alpha));
+                    assert!(red < 65, "editor ink lost in the fade");
+                }
+                assert!(
+                    (0..96).all(|x| s.hits.listener_at(s.viewport, x as f32 + 0.5, 8.).is_none())
+                );
+            }
+            assert!(s.hits.captured(key, 2., 8.).is_none());
+            if let Some(n) = &s.navigation {
+                assert!(n.get(key).is_none());
+                assert!(n.editor(key).is_none());
+                assert!(n.tab(None, false).is_none_or(|stop| stop.id == 5));
+            }
+            let y = if clear { 2. } else { 22. };
+            let (_, id, u, v) = s.hits.target_at(s.viewport, 2., y).unwrap();
+            assert_eq!((id, u, v), (5, 2., 2.));
+            t.motion_endpoints().observe(time);
+        }
+        assert!(shown.hits.captured(key, 2., 8.).is_some());
+        assert!(nav.editor(key).is_some());
+        assert!(shown.rasterize().unwrap() == ink);
+    }
 }
 
 #[test]
