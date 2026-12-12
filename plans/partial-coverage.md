@@ -342,3 +342,9 @@ Patch actual headless declarations while selected; compare full output against o
 Extend the existing cap/floor checks to the original two identical bounded keyframes as well as either order against a literal. For a 40 px→fill animation beside a fill peer, refuse invalid once, finite and looping durations, bad repeat counts and incomplete payloads on full and sparse live/detached paths. Include legal repeat controls and prove an installed clock continues to allocate the right pixels after the refusals.
 
 **Results.** [The sidebar controls](../native/emerge_skia/src/tree/tests/motion/sidebar.rs) rejected all 12 double-bound rows in addition to the prior mixed-row and change checks. The 23 invalid timing combinations could neither start nor displace a length track. Counts 1, 2 and `u32::MAX` and a legal loop passed; the original single cycle kept the exact 40→170→300 px split and retired after observation. Default Rust 936 passed / 8 ignored; CPU-only 907 / 7; 62 public controls passed. Promote T0454/621. No renderer changes.
+
+## 54. All element-kind bytes (T0656, D3)
+
+Mount all fourteen independently numbered kinds, including a properly formed Slider and actual Image/Video declarations. Require live and detached shape agreement and exact roundtrip. Check the other 242 byte values on both full input and sparse replacement without changing the prior target.
+
+**Results.** [The tag sweep](../native/emerge_skia/src/tree/tests/attribute_table.rs) verified 14 live/detached roundtrips and rejected 242 unassigned tags on both mount and sparse edit without replacing a WrappedColumn. Default Rust 937 passed / 8 ignored; CPU-only 908 / 7; 57 public controls passed. Promote T0656. No renderer changes.

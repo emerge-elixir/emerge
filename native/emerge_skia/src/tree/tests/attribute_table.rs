@@ -440,3 +440,60 @@ fn invalid_virtual_key_descriptors_refuse_the_whole_patch_on_both_ingresses() {
         assert_eq!(detached.encode(), full);
     }
 }
+
+#[test]
+fn every_kind_byte_has_one_meaning_on_both_ingresses() {
+    use Shape::*;
+    for (tag, shape) in [
+        (1, Row),
+        (2, WrappedRow),
+        (3, Column),
+        (4, El),
+        (5, Text),
+        (6, Empty),
+        (7, Paragraph),
+        (8, TextColumn),
+        (9, Image),
+        (10, TextInput),
+        (11, Video),
+        (12, Multiline),
+        (13, Slider),
+        (14, WrappedColumn),
+    ] {
+        let wire = match shape {
+            Slider => slider::tree(25.),
+            Image => upload(&[node(1, tag, block(&[images::path(images::GRID)]), &[])]),
+            Video => upload(&[node(1, tag, block(&[vec![62, 0, 1, b'v']]), &[])]),
+            _ => upload(&[node(1, tag, block(&[]), &[])]),
+        };
+        let mut d = Tree::default();
+        let mut live = Tree::for_session(0);
+        d.upload(&wire).unwrap();
+        Publisher::new(0)
+            .apply(&wire, 1.)
+            .unwrap()
+            .install(&mut live);
+        for tree in [&live, &d] {
+            assert_eq!(tree.elements.slots[tree.root.unwrap()].shape, shape);
+            assert_eq!(tree.encode(), wire);
+        }
+    }
+    let mut p = Publisher::new(0);
+    let mut d = Tree::default();
+    let mut live = Tree::for_session(0);
+    let old = upload(&[node(1, 14, block(&[]), &[])]);
+    for tag in [0].into_iter().chain(15..=255) {
+        let bad = upload(&[node(1, tag, block(&[]), &[])]);
+        assert!(p.apply(&bad, 1.).is_err());
+        assert!(d.upload(&bad).is_err());
+    }
+    p.apply(&old, 1.).unwrap().install(&mut live);
+    d.upload(&old).unwrap();
+    for tag in [0].into_iter().chain(15..=255) {
+        let bad = set(1, tag, block(&[]));
+        assert!(p.apply(&bad, 1.).is_err());
+        assert!(d.patch(&bad).is_err());
+        assert_eq!(d.encode(), old);
+        assert_eq!(live.encode(), old);
+    }
+}
