@@ -1,6 +1,7 @@
 use super::*;
 mod alignment;
 mod boundaries;
+mod decoration;
 mod ink;
 mod inline_boxes;
 
