@@ -132,3 +132,119 @@ fn an_offscreen_anchor_hides_its_menu_but_ordinary_shadow_reach_is_unchanged() {
         }
     }
 }
+
+fn link_shadows(offsets: &[(f64, f64)]) -> Bytes {
+    let effects = offsets.iter().flat_map(|&(x, y)| {
+        [x, y, 2., 2.]
+            .into_iter()
+            .flat_map(f64::to_be_bytes)
+            .chain([0, 0, 0, 255, 0])
+    });
+    block(&[
+        vec![40, 1],
+        [52, offsets.len() as u8]
+            .into_iter()
+            .chain(effects)
+            .collect(),
+    ])
+}
+
+#[test]
+fn inline_shadow_exports_respect_only_enabled_scroll_axes() {
+    let port = |x: bool, y: bool| {
+        block(&[
+            px(1, 120.),
+            px(2, 80.),
+            vec![8, x.into()],
+            vec![7, y.into()],
+        ])
+    };
+    let mut r = Raster::default();
+    r.tree
+        .upload(&upload(&[
+            node(1, 4, port(false, false), &[2]),
+            node(2, 7, block(&[px(1, 70.), number(16, 20.)]), &[3]),
+            node(3, 4, link_shadows(&[(110., 0.), (0., 70.)]), &[4]),
+            node(4, 5, text("AA BB CC DD"), &[]),
+        ]))
+        .unwrap();
+    for (x, y) in [
+        (false, false),
+        (true, false),
+        (true, true),
+        (false, true),
+        (false, false),
+    ] {
+        r.tree.patch(&set(1, 4, port(x, y))).unwrap();
+        draw(&mut r);
+        let fragments = r.tree.layers.paragraphs.fragments(r.tree.elements.ids[&2]);
+        assert_eq!(fragments.len(), 4);
+        assert!(fragments[2].bounds.y > fragments[0].bounds.y);
+        let pixels = r.pixels().as_chunks::<4>().0;
+        let blue = |x: usize, y: usize| pixels[y * 180 + x] == [0, 0, 255, 255];
+        assert!(blue(115, 10));
+        assert!(blue(10, 75));
+        for (u, v, visible) in [(130, 10, !x), (130, 35, !x), (10, 85, !y), (10, 105, !y)] {
+            assert_eq!(blue(u, v), visible, "axes {x}/{y} at {u},{v}");
+            if !visible {
+                assert_eq!(pixels[v * 180 + u], [0; 4]);
+            }
+            assert_eq!(r.hit_at(u as f32, v as f32), None);
+        }
+        assert_eq!(r.hit_at(2., 2.), Some((3, 2., 2.)));
+        check_fresh(&r);
+    }
+}
+
+#[test]
+fn a_wholly_offscreen_paragraph_can_still_cast_ink_into_the_port() {
+    let port = |pos| block(&[px(1, 80.), px(2, 40.), vec![7, 1], fraction(86, pos)]);
+    let doc = upload(&[
+        node(1, 3, port(0.), &[2, 3]),
+        node(2, 4, box_attrs(80., 160.), &[]),
+        node(3, 7, block(&[px(1, 45.), number(16, 20.)]), &[4]),
+        node(4, 4, link_shadows(&[(0., -180.)]), &[5]),
+        node(5, 5, text("AA BB"), &[]),
+    ]);
+    let mut r = Raster::default();
+    let mut all = Raster::default();
+    all.tree.layers.scroll.exhaustive = true;
+    for t in [&mut r, &mut all] {
+        t.tree.upload(&doc).unwrap();
+    }
+    for (pos, offset, visible) in [
+        (0., -180., true),
+        (0., -60., false),
+        (0., -180., true),
+        (1., -180., false),
+        (0., -180., true),
+    ] {
+        for t in [&mut r, &mut all] {
+            t.tree.patch(&set(1, 3, port(pos))).unwrap();
+            t.tree
+                .patch(&set(4, 4, link_shadows(&[(0., offset)])))
+                .unwrap();
+            t.draw(80., 40., 1.).unwrap();
+        }
+        assert!(r.pixels() == all.pixels());
+        assert_eq!(r.hit_at(8., 12.), all.hit_at(8., 12.));
+        assert_eq!(
+            r.pixels().as_chunks::<4>().0.contains(&[0, 0, 255, 255]),
+            visible
+        );
+        if pos == 0. {
+            assert!(bounds(&r, 3).y > 40.);
+            let words = r.tree.layers.paragraphs.fragments(r.tree.elements.ids[&3]);
+            assert!(words[1].bounds.y > words[0].bounds.y);
+            let expected = if visible {
+                [0, 0, 255, 255]
+            } else {
+                [1, 2, 3, 255]
+            };
+            assert_eq!(r.pixels().as_chunks::<4>().0[12 * 80 + 8], expected);
+            assert_eq!(r.hit_at(8., 12.), Some((2, 8., 12.)));
+        } else {
+            assert_eq!(r.hit_at(8., 12.).unwrap().0, 4);
+        }
+    }
+}
