@@ -39,8 +39,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0837, T0838, T0842 (partial) | [Nearby on transformed roots](partial-coverage.md): [Scaled departure](../native/emerge_skia/src/tree/tests/motion/exit/list_row.rs) stays 245×100 without routes through a sibling scale edit. [Quarter turns](../native/emerge_skia/src/tree/tests/transforms.rs) check panel edges, pixels and local picks in both directions. |
 | T0891, T0892, T0893, T0896, T0897, T1089 (partial) | [Empty prose and span ink](partial-coverage.md): [Paragraph controls](../native/emerge_skia/src/tree/tests/prose/boundaries.rs) separate intrinsic height from fragment membership, remove the last span and verify black and locally recolored glyphs through undo. Seven detached scenes matched main. |
 | T0904, T0906, T0907 (partial) | [Inline box boundaries](partial-coverage.md): [Border and float tests](../native/emerge_skia/src/tree/tests/prose/inline_boxes.rs) distinguish empty and oversized spans, exact closing-space fit, local vs shared exclusions and clipped vs visible border picks. |
+| T0874, T0875, T0877, T0878, T0880 (partial) | [Aligned lines and float expiry](partial-coverage.md): [Measured-advance checks](../native/emerge_skia/src/tree/tests/prose/alignment.rs) cover empty and oversized lines, mixed spans around a separator threshold, two-sided expiry, mid-line float insertion and the final centered box in a shared exclusion. |
 
-These 125 cases move to **Witness**: 554 witnessed, 464 partial, 0 gaps, 50 changed, 119 retired.
+These 130 cases move to **Witness**: 559 witnessed, 459 partial, 0 gaps, 50 changed, 119 retired.
 
 ## Findings at the audited revision
 

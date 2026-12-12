@@ -1,4 +1,5 @@
 use super::*;
+mod alignment;
 mod boundaries;
 mod inline_boxes;
 
