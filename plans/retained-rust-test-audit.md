@@ -46,8 +46,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0935, T0936, T0937, T0938 (partial) | [Unequal spacing](partial-coverage.md): [Axis-specific gaps](../native/emerge_skia/src/tree/tests/layout_rules.rs) check fixed and fill-width tiles, line breaks at exact fit, content sizes, gap misses and local picks on Row, Column, WrappedRow and TextColumn. |
 | T0976, T0988, T0989, T0990, T0991, T0992, T0993 (partial) | [Port ranges and withdrawal](partial-coverage.md): [Scroll tests](../native/emerge_skia/src/tree/tests/scrolling/ranges.rs) cover legacy pixel proposals through fitting and growth, independent bar and pick withdrawal, direct child extent and a content-capped entries lane before a footer. |
 | T0931, T0932 (partial) | [Adjacent departures](partial-coverage.md): [Column slots](../native/emerge_skia/src/tree/tests/motion/exit/cohorts.rs) keep three neighboring departures in place without parent or child routes until each terminal receipt, then release in middle/upper/lower order. |
+| T0053, T0055, T0987 (partial) | [Front-panel winner matrix](partial-coverage.md): [Installed movement and click probes](../native/emerge_skia/src/tree/tests/motion/transforms/public_hover.rs) cover the exact 0/500/1000 ms positions and all competing winners across lost handoffs. T0054/56 retain a distinct cursor assertion. |
 
-These 154 cases move to **Witness**: 583 witnessed, 435 partial, 0 gaps, 50 changed, 119 retired.
+These 157 cases move to **Witness**: 586 witnessed, 432 partial, 0 gaps, 50 changed, 119 retired.
 
 ## Findings at the audited revision
 

@@ -2632,6 +2632,15 @@ impl Tree {
 }
 impl Raster {
     #[cfg(test)]
+    pub(super) fn mouse_move_at(&self, x: f32, y: f32) -> Option<(u64, f64, f64)> {
+        self.tree
+            .output
+            .hit_frame()
+            .match_at(self.viewport, x, y, !Actions::STYLE)
+            .filter(|l| l.actions.has(Actions::MOUSE_MOVE))
+            .map(|l| (l.id, l.local[0], l.local[1]))
+    }
+    #[cfg(test)]
     pub(super) fn hit_at(&self, x: f32, y: f32) -> Option<(u64, f64, f64)> {
         self.target_at(x, y).map(|(_, id, x, y)| (id, x, y))
     }

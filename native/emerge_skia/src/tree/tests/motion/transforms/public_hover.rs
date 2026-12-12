@@ -129,3 +129,105 @@ fn public_hover_wires() {
         );
     }
 }
+
+#[test]
+fn centered_front_panel_moves_both_installed_edges_and_pointer_winners_on_retry() {
+    use crate::tree::tests::nearby::mounted;
+    let target = block(&[
+        px(1, 128.),
+        px(2, 82.),
+        vec![5, 1],
+        vec![6, 1],
+        vec![40, 1],
+        vec![45, 1],
+        color([255, 0, 0]),
+        state(46, &[color([0, 255, 0])]),
+        keyframes(
+            &[
+                block(&[px(1, 96.), number(31, -16.)]),
+                block(&[px(1, 156.), number(31, 26.)]),
+            ],
+            1000.,
+            "linear",
+            &[0],
+        ),
+    ]);
+    for competing in [false, true] {
+        let base = block(&[
+            px(1, 128.),
+            px(2, 82.),
+            vec![40, 1],
+            vec![45, 1],
+            color([0, 0, 255]),
+        ]);
+        let host = mounted(
+            node(
+                210,
+                4,
+                block(&[px(1, 128.), px(2, 82.)]),
+                if competing { &[211] } else { &[] },
+            ),
+            &[(6, 212)],
+        );
+        let wire = upload(
+            &std::iter::once(host)
+                .chain(competing.then(|| node(211, 4, base, &[])))
+                .chain([node(212, 4, target.clone(), &[])])
+                .collect::<Vec<_>>(),
+        );
+        let start = Instant::now();
+        let mut r = Raster::with_tree(Tree::for_session(0));
+        let mut p = Publisher::new(0);
+        p.apply(&wire, 1.).unwrap().install_at(&mut r.tree, start);
+        let check = |r: &Raster, left: usize, right: usize| {
+            for x in 0..180 {
+                let ink = if (left..right).contains(&x) {
+                    [255, 0, 0, 255]
+                } else if competing && x < 128 {
+                    [0, 0, 255, 255]
+                } else {
+                    [0; 4]
+                };
+                assert_eq!(r.pixels().as_chunks::<4>().0[41 * 180 + x], ink, "x={x}");
+                // Screen points include the exact outer edge; pixel centers do not.
+                for u in [x as f32, x as f32 + 0.5] {
+                    let hit = if (left as f32..=right as f32).contains(&u) {
+                        Some((212, (u - left as f32).into(), 41.))
+                    } else if competing && u <= 128. {
+                        Some((211, u.into(), 41.))
+                    } else {
+                        None
+                    };
+                    assert_eq!(r.mouse_move_at(u, 41.), hit, "move x={u}");
+                    assert_eq!(r.hit_at(u, 41.), hit, "click x={u}");
+                }
+            }
+        };
+        let mut previous = None;
+        for (ms, x, width, left, right) in [
+            (0, 16., 96., 0, 96),
+            (500, 1., 126., 6, 132),
+            (1000, -14., 156., 12, 168),
+        ] {
+            let at = start + Duration::from_millis(ms);
+            r.tree.sample_motion(at);
+            if let Some((a, b)) = previous {
+                let result = r.prepare(180., 82., 1.).unwrap().submit(|_, reuse| {
+                    assert!(!reuse);
+                    Err("lost handoff".into())
+                });
+                assert_eq!(result.unwrap_err(), "lost handoff");
+                drop(r.tree.motion_endpoints());
+                check(&r, a, b);
+                assert!(r.tree.motion_active());
+            }
+            r.draw(180., 82., 1.).unwrap();
+            let frame = bounds(&r, 212);
+            assert_eq!((frame.x, frame.width), (x, width));
+            check(&r, left, right);
+            r.tree.motion_endpoints().observe(at);
+            assert_eq!(r.tree.motion_active(), ms < 1000);
+            previous = Some((left, right));
+        }
+    }
+}
