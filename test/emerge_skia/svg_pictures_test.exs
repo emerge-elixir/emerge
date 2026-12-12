@@ -210,6 +210,41 @@ defmodule EmergeSkia.SvgPicturesTest do
     assert rgba(pixels(invalid, 20, 10, asset_mode: :await), 20, 0, 0) == <<254, 242, 242, 255>>
   end
 
+  test "cover crops the middle of a two-color picture" do
+    source =
+      binary("""
+      <svg xmlns="http://www.w3.org/2000/svg" width="8" height="4">
+        <rect width="4" height="4" fill="#ff0000"/>
+        <rect x="4" width="4" height="4" fill="#00ff00"/>
+      </svg>
+      """)
+
+    picture = svg([image_fit(:cover) | axes(4, 4)], source)
+    line = <<255, 0, 0, 255, 255, 0, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255>>
+    assert pixels(picture, 4, 4) == :binary.copy(line, 4)
+  end
+
+  test "a white cover template leaves the same picture's tiles and original quadrants intact" do
+    source = ~m"sample_assets/tile_quad.svg"
+    cover = [image_fit(:cover) | axes(8, 8)]
+
+    scene =
+      row([], [
+        el([Background.tiled(source) | axes(8, 8)], none()),
+        svg([Svg.color(:white) | cover], source),
+        svg(cover, source)
+      ])
+
+    colors = {<<255, 0, 0, 255>>, <<0, 255, 0, 255>>, <<0, 0, 255, 255>>, <<255, 255, 0, 255>>}
+    actual = pixels(scene, 24, 8)
+
+    for y <- 0..7, x <- 0..7 do
+      assert rgba(actual, 24, x, y) == elem(colors, rem(x, 2) + 2 * rem(y, 2))
+      assert rgba(actual, 24, x + 8, y) == <<255, 255, 255, 255>>
+      assert rgba(actual, 24, x + 16, y) == elem(colors, div(x, 4) + 2 * div(y, 4))
+    end
+  end
+
   test "template tint and group opacity apply once to overlapping translucent ink" do
     xml =
       ~S|<svg xmlns="http://www.w3.org/2000/svg" width="8" height="4"><rect width="6" height="4" fill="red" opacity="0.5"/><rect x="2" width="6" height="4" fill="blue" opacity="0.5"/></svg>|

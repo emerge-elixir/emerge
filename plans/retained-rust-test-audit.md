@@ -71,8 +71,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T1171, T1172 (partial) | [Scroll and Nearby labels (§41)](partial-coverage.md): Verify both scrolled glyph strips in Column and beside a shared TextColumn float. Host-only font edits restyle an in-front label exactly like explicit declarations. |
 | T1132, T1133, T1134 (partial) | [Turned roots and rails (§42)](partial-coverage.md): Check front panel, header, scrolling nested fill, slider rails and endpoints against independently mapped pixels and local coordinates in the same frame. |
 | T1041 (partial) | [Six-slider camera (§43)](partial-coverage.md): Keep exposed video live under two Nearby panels; check clean drawing reuse, pinned replay and pass locality when one slider changes, not GPU cache counters. |
+| T0276, T0277, T0278 (partial) | [Four-color SVG (§44)](partial-coverage.md): Check all pixels of cropped, repeated and template-covered artwork against literal colors. Neither raster tint nor tinted tiling is implied. |
 
-These 243 cases move to **Witness**: 672 witnessed, 346 partial, 0 gaps, 50 changed, 119 retired.
+These 246 cases move to **Witness**: 675 witnessed, 343 partial, 0 gaps, 50 changed, 119 retired.
 
 ## Findings at the audited revision
 
