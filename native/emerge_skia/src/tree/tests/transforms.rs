@@ -712,12 +712,17 @@ fn snap_flags_roundtrip_without_changing_fractional_geometry_ink_or_pass_inputs(
 #[test]
 fn a_quarter_turned_root_places_its_front_panel_in_the_logical_frame() {
     let host = |angle| block(&[vec![1, 0], vec![2, 0], number(79, angle), vec![77, 1]]);
-    for h in [40, 24] {
+    for (w, h) in [(40, 40), (40, 24), (72, 72)] {
         let mut r = Raster::default();
         r.tree
             .upload(&upload(&[
                 nearby::mounted(node(1, 4, host(90.), &[]), &[(6, 2)]),
-                node(2, 4, nearby::chip(40., h as f64, [255, 0, 0], true), &[]),
+                node(
+                    2,
+                    4,
+                    nearby::chip(w as f64, h as f64, [255, 0, 0], true),
+                    &[],
+                ),
             ]))
             .unwrap();
         for angle in [90., -90., 90.] {
@@ -725,7 +730,7 @@ fn a_quarter_turned_root_places_its_front_panel_in_the_logical_frame() {
             r.draw(480., 320., 1.).unwrap();
             let root = r.tree.elements.ids[&1];
             assert_eq!(r.tree.layers.paint[root].frame, rect(80., -80., 320., 480.));
-            assert_eq!(bounds(&r, 2), rect(80., -80., 40., h as f32));
+            assert_eq!(bounds(&r, 2), rect(80., -80., w as f32, h as f32));
             for (i, pixel) in r.pixels().as_chunks::<4>().0.iter().enumerate() {
                 let (x, y) = (i % 480, i / 480);
                 let (u, v) = if angle > 0. {
@@ -733,13 +738,13 @@ fn a_quarter_turned_root_places_its_front_panel_in_the_logical_frame() {
                 } else {
                     (319 - y, x)
                 };
-                let inside = u < 40 && v < h;
+                let inside = u < w && v < h;
                 assert_eq!(
                     *pixel,
                     if inside { [255, 0, 0, 255] } else { [0; 4] },
                     "{angle} at {x},{y}"
                 );
-                if u <= 40 && v <= h {
+                if u <= w && v <= h {
                     let point = [x as f32 + 0.5, y as f32 + 0.5];
                     if inside {
                         hit(&r, point, 2, [u as f64 + 0.5, v as f64 + 0.5]);
@@ -749,5 +754,52 @@ fn a_quarter_turned_root_places_its_front_panel_in_the_logical_frame() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn a_quarter_turned_fill_screen_keeps_its_header_fixed_over_scrolling_content() {
+    use super::boundaries::{shadow, uniform};
+    let fill = |extra: &[Bytes]| block(&[&[vec![1, 0], vec![2, 0]][..], extra].concat());
+    let header = block(&[vec![1, 0], px(2, 96.), color([255, 0, 0]), vec![40, 1]]);
+    let shade = shadow([0., 16., 40., 0.], &[1, 0, 0, 0, 20], false);
+    let panel = fill(&[
+        uniform(3, 24.),
+        uniform(13, 24.),
+        vec![7, 1],
+        color([255; 3]),
+        [vec![52, 1], shade].concat(),
+    ]);
+    let content = block(&[vec![1, 0], px(2, 1600.), color([0, 255, 0]), vec![40, 1]]);
+    let mut r = Raster::default();
+    r.tree
+        .upload(&upload(&[
+            node(1, 4, fill(&[number(79, 90.)]), &[2]),
+            node(2, 4, fill(&[color([243, 244, 247])]), &[3]),
+            node(3, 3, fill(&[]), &[4, 5]),
+            node(4, 4, header, &[]),
+            node(5, 4, fill(&[uniform(3, 16.)]), &[6]),
+            node(6, 4, panel, &[7]),
+            node(7, 4, content, &[]),
+        ]))
+        .unwrap();
+    for (serial, pos) in [0., 1., 0.].into_iter().enumerate() {
+        if serial != 0 {
+            assert!(scrolling::set_input(
+                &mut r.tree,
+                6,
+                [0., pos],
+                serial as u64,
+                None
+            ));
+        }
+        let ink = r.draw(480., 320., 1.).unwrap().as_chunks::<4>().0;
+        assert_eq!(ink[24 * 480 + 440], [255, 0, 0, 255]);
+        assert_eq!(ink[160 * 480 + 180], [0, 255, 0, 255]);
+        assert_eq!(ink[24 * 480 + 180], [255; 4]);
+        // Local (u,v) maps to (480-v,u); content starts at (40,136).
+        hit(&r, [440., 24.], 4, [24., 40.]);
+        hit(&r, [180., 160.], 7, [120., 164. + 1296. * pos]);
+        assert!(r.hit_at(180., 24.).is_none());
     }
 }

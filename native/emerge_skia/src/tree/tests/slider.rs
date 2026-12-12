@@ -248,3 +248,73 @@ fn imposed_rail_travel_wins_over_the_current_width_sample_after_a_resize() {
             .is_err()
     );
 }
+
+#[test]
+fn a_turned_slider_paints_and_picks_the_same_travel_at_both_ends() {
+    let slider = |value| {
+        block(&[
+            px(1, 180.),
+            px(2, 38.),
+            vec![5, 1],
+            vec![6, 1],
+            number(79, -90.),
+            number(80, 0.),
+            number(81, 100.),
+            number(82, value),
+            number(83, 1.),
+        ])
+    };
+    let rail = |id, rgb| node(id, 4, block(&[px(2, 8.), color(rgb)]), &[]);
+    let root = block(&[
+        px(1, 96.),
+        px(2, 228.),
+        boundaries::uniform(3, 14.),
+        color([10; 3]),
+    ]);
+    let wire = upload(&[
+        node(1, 4, root, &[2]),
+        node(2, 13, slider(0.), &[3, 4, 5]),
+        rail(3, [68, 84, 92]),
+        rail(4, [126, 204, 176]),
+        node(5, 4, nearby::chip(24., 24., [228, 252, 242], false), &[]),
+    ]);
+    let mut t = Tree::for_session(0);
+    let mut w = Publisher::new(0);
+    w.apply(&wire, 1.).unwrap().install(&mut t);
+    for (value, center) in [(0., 192), (50., 114), (100., 36), (0., 192)] {
+        w.apply(&set(2, 13, slider(value)), 1.)
+            .unwrap()
+            .install(&mut t);
+        t.refresh(96., 228., 1.).unwrap();
+        let s = t.seal().unwrap();
+        let pixels = s.rasterize().unwrap();
+        let nav = s.navigation.as_ref().unwrap();
+        let key = nav.tab(None, false).unwrap().key;
+        assert_eq!(nav.slider(key).unwrap().1, [12., 156.]);
+        // The 180 px logical x axis runs upward from y=204 to y=24.
+        for y in 0..228 {
+            let expected = if (center - 12..center + 12).contains(&y) {
+                [228, 252, 242, 255]
+            } else if !(36..192).contains(&y) {
+                [10, 10, 10, 255]
+            } else if y > center {
+                [126, 204, 176, 255]
+            } else {
+                [68, 84, 92, 255]
+            };
+            assert_eq!(
+                pixels.as_chunks::<4>().0[y * 96 + 48],
+                expected,
+                "value {value}, y={y}"
+            );
+            let point = y as f32 + 0.5;
+            let listener = s.hits.listener_at(s.viewport, 48., point);
+            if (24..204).contains(&y) {
+                let l = listener.unwrap();
+                assert_eq!((l.key, l.local), (key, [204. - f64::from(point), 19.]));
+            } else {
+                assert!(listener.is_none());
+            }
+        }
+    }
+}
