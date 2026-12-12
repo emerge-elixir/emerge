@@ -148,6 +148,27 @@ defmodule EmergeSkia.ImageBackgroundsTest do
     assert px(art, 60, 8, 8) == px(solid, 60, 8, 8)
   end
 
+  test "a pending rounded background leaves the backdrop, child and following slot intact" do
+    backdrop = fn attrs ->
+      el([width(px(52)), height(px(36)), Background.color(:white)], scene(attrs))
+    end
+
+    clear = backdrop.(Background.color(color_rgba(0, 0, 0, 0))) |> frame(52, 36)
+    assert px(clear, 52, 20, 16) == <<0, 255, 0, 255>>
+    assert px(clear, 52, 41, 3) == <<0, 0, 255, 255>>
+
+    for fit <- [:contain, :cover, :repeat],
+        name <- ["missing.png", "test_assets/single_axis_wide.svg"] do
+      tree = backdrop.(Background.image(name, fit: fit))
+      assert frame(tree, 52, 36, asset_mode: :snapshot) == clear
+    end
+
+    failed = backdrop.(Background.image("missing.png")) |> frame(52, 36)
+    assert px(failed, 52, 0, 0) == <<255, 255, 255, 255>>
+    assert px(failed, 52, 20, 3) == <<254, 242, 242, 255>>
+    assert px(failed, 52, 20, 16) == px(clear, 52, 20, 16)
+  end
+
   @tag :tmp_dir
   test "a warm picture does not authorize a background path; snapshot and await remain distinct",
        %{tmp_dir: dir} do

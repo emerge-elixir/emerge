@@ -205,7 +205,7 @@ defmodule EmergeSkia.SvgPicturesTest do
     invalid = svg(axes(20, 10), binary("not an SVG"))
     snapshot = pixels(ready, 20, 10, asset_mode: :snapshot)
     assert snapshot == pixels(invalid, 20, 10, asset_mode: :snapshot)
-    assert rgba(snapshot, 20, 0, 0) == <<0, 0, 0, 0>>
+    assert snapshot == :binary.copy(<<0>>, 20 * 10 * 4)
     assert rgba(pixels(ready, 20, 10, asset_mode: :await), 20, 0, 0) == <<255, 0, 0, 255>>
     assert rgba(pixels(invalid, 20, 10, asset_mode: :await), 20, 0, 0) == <<254, 242, 242, 255>>
   end

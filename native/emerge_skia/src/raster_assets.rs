@@ -111,6 +111,7 @@ impl BitmapRef {
 pub(crate) enum Source {
     #[default]
     Pending,
+    Loading,
     Ready(BitmapRef),
     Sized(Record),
     Picture(svg::Art),

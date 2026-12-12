@@ -1,4 +1,5 @@
 use super::*;
+mod indicators;
 mod sizing;
 use crate::raster_assets::{Loader, Request, Settings, Source};
 pub(super) const WIDE: &str = "test_assets/single_axis_wide.png";

@@ -83,3 +83,47 @@ fn refresh_supersedes_completed_opens_and_fits_before_acknowledgement() {
         assert!(!tree.needs_images());
     }
 }
+
+#[test]
+fn a_reply_ready_at_the_indicator_deadline_wins_over_the_loading_wake() {
+    for (name, slow) in [
+        ("test_assets/single_axis_wide.png", false),
+        ("test_assets/single_axis_wide.svg", true),
+        ("missing.png", false),
+    ] {
+        let mut tree = Tree::default();
+        tree.upload(&crate::tree::image_fixture(name)).unwrap();
+        let loader = Loader::new(Settings {
+            sources: vec![format!("{}/../../priv", env!("CARGO_MANIFEST_DIR"))],
+            ..Default::default()
+        })
+        .unwrap();
+        let signal = Signal::default();
+        let (release, gate) = bounded(1);
+        let mut assets = Assets::new(loader);
+        let mut loader = assets.loader.take().unwrap();
+        assets.worker = Some(
+            Worker::start(signal.clone(), move |req, _, publish| {
+                gate.recv_timeout(Duration::from_secs(5)).unwrap();
+                loader.fulfill(req, publish);
+            })
+            .unwrap(),
+        );
+        let start = Instant::now();
+        assert!(!assets.drive(&mut tree, &signal).unwrap());
+        let deadline = start + Duration::from_millis(100);
+        assert_eq!(tree.sample_indicators(start), (false, Some(deadline)));
+        if slow {
+            assert!(!assets.drive(&mut tree, &signal).unwrap());
+            assert_eq!(tree.sample_indicators(deadline), (true, None));
+        }
+        release.send(()).unwrap();
+        signal.wait(Some(Instant::now() + Duration::from_secs(5)));
+        assert!(assets.drive(&mut tree, &signal).unwrap());
+        assert_eq!(tree.sample_indicators(deadline), (false, None));
+        assert_eq!(
+            tree.sample_indicators(deadline + Duration::from_secs(1)),
+            (false, None)
+        );
+    }
+}

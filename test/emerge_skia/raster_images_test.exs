@@ -523,6 +523,7 @@ defmodule EmergeSkia.RasterImagesTest do
     missing = image(axes, "test_assets/missing.png")
     ready = image(axes, @wide)
     pending = render(ready, {40, 24}, asset_mode: :snapshot)
+    assert pending == :binary.copy(<<0>>, 40 * 24 * 4)
     assert render(missing, {40, 24}, asset_mode: :snapshot) == pending
     failure = render(missing, {40, 24})
     assert pixel(failure, 40, 0, 0) == <<254, 242, 242, 255>>

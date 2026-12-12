@@ -88,7 +88,11 @@ fn pinned_bitmap_and_tinted_vector_replacement_keep_separate_coverage() {
         node(2, 9, image, &[]),
     ]))
     .unwrap();
-    assert!(!mask(&scene(&mut t))[20 * 81 + 40]); // pending indicator
+    let (_, deadline) = t.sample_indicators(std::time::Instant::now());
+    let silent = scene(&mut t);
+    assert_eq!(t.sample_indicators(deadline.unwrap()), (true, None));
+    assert!(!mask(&scene(&mut t))[20 * 81 + 40]); // visible indicator
+    assert!(mask(&silent)[20 * 81 + 40]); // the gradient was still exposed
     images::load(&mut t, &mut loader);
     let old = scene(&mut t);
     t.patch(&set(2, 9, svg)).unwrap();
@@ -159,4 +163,35 @@ fn group_opacity_is_inherited_but_not_leaked_to_an_opaque_sibling() {
     for (x, expected) in [(10, true), (30, true), (50, false), (70, true)] {
         assert_eq!(bits[10 * 81 + x], expected);
     }
+}
+
+#[test]
+fn rounded_background_protects_only_its_own_shape_after_the_grace_period() {
+    let mut t = Tree::for_session(0);
+    let file = [&[12, 2][..], &images::path("missing.png")[1..], &[0]].concat();
+    t.upload(&upload(&[
+        node(1, 4, block(&[px(1, 81.), px(2, 40.), ramp(12, 128)]), &[2]),
+        node(
+            2,
+            4,
+            block(&[
+                px(1, 80.),
+                px(2, 40.),
+                file,
+                [vec![13, 0], 12f64.to_be_bytes().to_vec()].concat(),
+            ]),
+            &[],
+        ),
+    ]))
+    .unwrap();
+    let (_, due) = t.sample_indicators(std::time::Instant::now());
+    assert!(mask(&scene(&mut t)).into_iter().all(|v| v));
+    assert_eq!(t.sample_indicators(due.unwrap()), (true, None));
+    // The policy draws the full indicator rectangle, so the transparent
+    // corners here prove the clip even though the three dots are centered.
+    let pending = mask(&scene(&mut t));
+    assert!(pending[0] && pending[79] && pending[39 * 81] && pending[39 * 81 + 79]);
+    assert!(!pending[40] && !pending[20 * 81 + 40]);
+    images::load(&mut t, &mut images::loader());
+    assert_eq!(mask(&scene(&mut t)), pending);
 }

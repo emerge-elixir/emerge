@@ -2,6 +2,25 @@
 //! A completion publishes a whole immutable source (pixels *and* dimensions).
 use super::*;
 use crate::raster_assets::{Input, Pictures, Request, Source};
+use std::time::{Duration, Instant};
+
+// The live actor arms each subscription once, even if it is queued behind a
+// slow open. Neither a detached snapshot nor a sealed drawing reads a clock.
+const INDICATOR_DELAY: Duration = Duration::from_millis(100);
+
+#[derive(Clone, Copy)]
+struct Open {
+    key: Key,
+    show_at: Option<Instant>,
+}
+
+// Animation, input and media turns don't re-scan stalled opens.
+#[derive(Default)]
+enum Indicators {
+    #[default]
+    Changed,
+    Scheduled(Option<Instant>),
+}
 
 #[derive(Default)]
 struct Binding {
@@ -12,7 +31,9 @@ struct Binding {
 #[derive(Default)]
 pub(super) struct Images {
     slots: SecondaryMap<Key, Binding>,
-    queue: Vec<Key>,
+    queue: Vec<Open>,
+    opening: Option<Open>,
+    indicators: Indicators,
     generation: u64,
     pub active: usize,
 }
@@ -26,9 +47,11 @@ impl Images {
             if r.block.attrs.has_art()
                 && let Some(mut b) = old.slots.remove(k)
             {
-                if b.queued.is_some() {
+                if let Some(i) = b.queued {
                     b.queued = Some(self.queue.len());
-                    self.queue.push(k);
+                    self.queue.push(old.queue[i]);
+                } else if old.opening.is_some_and(|job| job.key == k) {
+                    self.opening = old.opening;
                 }
                 self.slots.insert(k, b);
             }
@@ -65,21 +88,38 @@ impl Images {
         old
     }
     pub fn request(&mut self, k: Key) {
+        self.cancel_open(k);
         self.generation += 1;
         let b = self.slots.entry(k).unwrap().or_default();
         b.generation = self.generation;
-        if b.queued.is_none() {
+        let job = Open {
+            key: k,
+            show_at: None,
+        };
+        if let Some(i) = b.queued {
+            self.queue[i] = job;
+        } else {
             b.queued = Some(self.queue.len());
-            self.queue.push(k);
+            self.queue.push(job);
+        }
+    }
+    fn cancel_open(&mut self, k: Key) {
+        self.indicators = Indicators::Changed;
+        if self.opening.is_some_and(|job| job.key == k) {
+            self.opening = None;
+        }
+    }
+    fn dequeue(&mut self, i: usize) {
+        self.queue.swap_remove(i);
+        if let Some(moved) = self.queue.get(i) {
+            self.slots[moved.key].queued = Some(i);
         }
     }
     pub fn remove(&mut self, k: Key) -> Option<Source> {
         let binding = self.slots.remove(k)?;
+        self.cancel_open(k);
         if let Some(i) = binding.queued {
-            self.queue.swap_remove(i);
-            if let Some(&moved) = self.queue.get(i) {
-                self.slots[moved].queued = Some(i);
-            }
+            self.dequeue(i);
         }
         Some(binding.source)
     }
@@ -101,6 +141,46 @@ pub(crate) enum Ticket {
     Fit(paint::fits::Job),
 }
 impl Tree {
+    /// Drain ready replies before this call: completion wins on the deadline.
+    /// Visit only outstanding opens, never the tree or resident pictures.
+    pub(crate) fn sample_indicators(&mut self, now: Instant) -> (bool, Option<Instant>) {
+        let e = &mut self.elements;
+        if let Indicators::Scheduled(next) = e.images.indicators
+            && next.is_none_or(|at| at > now)
+        {
+            return (false, next);
+        }
+        let mut next = None;
+        let mut changed = false;
+        // The single worker may have popped one more open from the queue.
+        for i in 0..=e.images.queue.len() {
+            let Some(job) = e.images.queue.get_mut(i).or(e.images.opening.as_mut()) else {
+                continue;
+            };
+            let k = job.key;
+            let source = &mut e.images.slots[k].source;
+            if !matches!(source, Source::Pending | Source::Loading) {
+                continue; // keep the bound picture during replacement
+            }
+            let deadline = *job.show_at.get_or_insert(now + INDICATOR_DELAY);
+            let target = if now < deadline {
+                next = Some(next.map_or(deadline, |at: Instant| at.min(deadline)));
+                Source::Pending
+            } else {
+                Source::Loading
+            };
+            if *source != target {
+                e.slots[k]
+                    .change
+                    .image
+                    .get_or_insert(std::mem::replace(source, target));
+                e.touch(k);
+                changed = true;
+            }
+        }
+        e.images.indicators = Indicators::Scheduled(next);
+        (changed, next)
+    }
     // A settings refresh is not a declaration edit. Reissue file tickets
     // without unbinding their current sources or touching frozen readers.
     pub(crate) fn refresh_images(&mut self) -> bool {
@@ -135,7 +215,7 @@ impl Tree {
         let mut changed = false;
         for i in (0..self.elements.images.queue.len()).rev() {
             let e = &mut self.elements;
-            let k = e.images.queue[i];
+            let k = e.images.queue[i].key;
             let raw = e.attrs[k].image_src.get(e.raw(k));
             let art = match raw[0] {
                 1 => {
@@ -146,10 +226,7 @@ impl Tree {
                 _ => None,
             };
             if let Some(art) = art {
-                e.images.queue.swap_remove(i);
-                if let Some(&moved) = e.images.queue.get(i) {
-                    e.images.slots[moved].queued = Some(i);
-                }
+                e.images.dequeue(i);
                 let b = &mut e.images.slots[k];
                 b.queued = None;
                 let ticket = Ticket::Open(k, b.generation);
@@ -163,13 +240,15 @@ impl Tree {
     }
     pub(crate) fn next_image(&mut self) -> Option<(Ticket, Request)> {
         let e = &mut self.elements;
-        let Some(k) = e.images.queue.pop() else {
+        let Some(job) = e.images.queue.pop() else {
             return self
                 .output
                 .fits
                 .next()
                 .map(|(job, r)| (Ticket::Fit(job), r));
         };
+        let k = job.key;
+        e.images.opening = Some(job);
         let b = &mut e.images.slots[k];
         b.queued = None;
         let ticket = Ticket::Open(k, b.generation);
@@ -228,10 +307,16 @@ impl Tree {
                 };
             }
         };
-        let Some(b) = e.images.slots.get_mut(k) else {
+        if e.images
+            .slots
+            .get(k)
+            .is_none_or(|b| b.generation != generation)
+        {
             return false;
-        };
-        if b.generation != generation || b.source == source {
+        }
+        e.images.cancel_open(k);
+        let b = &mut e.images.slots[k];
+        if b.source == source {
             return false;
         }
         // Keep the actual bound image during a replacement. Never infer the
@@ -249,7 +334,7 @@ impl Images {
             0
         } else {
             base_price::secondary::<FUNDED, Binding>(keys)
-                + base_price::array::<FUNDED, Key>(images)
+                + base_price::array::<FUNDED, Open>(images)
         }
     }
 }

@@ -39,6 +39,14 @@ The unturned rounded frames already differed across renderers (196 PNG pixels, 6
 
 The Image foundation rejected unresolved Column shares or wrap-dependent heights before publication. The [current Size rules](size.md) also allow independent post-wrap charges and nested height offers; neither implementation consults the last frame as a size estimate. The [Row regression](../test/emerge_skia/raster_images_test.exs) and [native controls](../native/emerge_skia/src/tree/tests/images.rs) cover changing the parent's height, viewport resize, invalid moves, pending → ready, explicit content width and an oriented JPEG with insets. With 200×100 art and Row height **40 → 60 → 40**, the next sibling starts at **x=80 → 120 → 80** on both pinned `main` and retained. At height 40 `(84,3)` hits the sibling at `(4,3)`; at height 60 it hits the image. Before the port the fill-height declarations were refused.
 
+## Pending image display
+
+A detached `:snapshot` paints no ink for unresolved artwork. It neither opens the source nor waits for a timer. The backdrop, other decorations, children and layout slots remain. `:await` continues to resolve artwork or report failure.
+
+For live Images and file backgrounds, the [tree actor](../native/emerge_skia/src/session/tree_actor.rs) gives each new unresolved subscription **100 ms** of transparency, including time queued behind a slow open. It drains available replies before sampling the deadline. A still-pending image then displays three static dots, not an animation. Ready or failed artwork replaces them immediately on the next drawing. A replacement keeps a previously bound picture while loading. Superseding an unresolved request restarts its delay; removal cancels it. Sealed scenes and departing visuals keep the state they captured.
+
+[Fixed-clock pixels, input and exits](../native/emerge_skia/src/tree/tests/images/indicators.rs) · [gated worker](../native/emerge_skia/src/session/images/tests.rs) · [rounded indicator coverage](../native/emerge_skia/src/tree/tests/grayscale.rs) · [background snapshots](../test/emerge_skia/image_backgrounds_test.exs).
+
 ## Static raster profiles
 
 The [extension allowlist](../lib/emerge/config/runtime_paths.ex) grants permission; it does not select a decoder. For the original 16×8 swatch, BMP/GIF logical files matched PNG on pinned `main`; the tested lossless WebP matched **missing**. Before the port all three settled to failed art on retained, file and inline. Additional pinned controls used these [9×8 fixtures](../priv/test_assets/SOURCES.md).

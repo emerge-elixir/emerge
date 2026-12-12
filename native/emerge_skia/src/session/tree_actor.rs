@@ -315,6 +315,9 @@ fn run_tree(owner: &Owner, wake: &Wake) -> Result<(), String> {
             c.request = true;
         }
         c.request |= c.drive_images(&owner.actor)?;
+        let (changed, next) = c.tree.sample_indicators(started);
+        c.request |= changed;
+        deadline = deadline.into_iter().chain(next).min();
         let Some(view) = view else { continue };
         if generation != view.generation {
             generation = view.generation;

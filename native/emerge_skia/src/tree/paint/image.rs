@@ -144,6 +144,9 @@ impl Sample {
         };
         let rect = sk(slot);
         let source = e.images.source(k);
+        if matches!(source, Source::Pending) {
+            return None;
+        }
         let own_clip = leaf && a.image_host_clip;
         // The half-pixel clip relaxation and extra texel at a fitted edge are
         // bitmap sampling rules. They must not enlarge vector geometry.
@@ -363,12 +366,13 @@ impl Sample {
                 }
             }
             Source::Sized(_) => unreachable!("fitted samples must be bound before sealing"),
-            Source::Pending | Source::Failed if pass != Pass::Color => {
+            Source::Pending => unreachable!("silent opens are not recorded"),
+            Source::Loading | Source::Failed if pass != Pass::Color => {
                 let mut paint = Paint::default();
                 paint.set_anti_alias(true);
                 canvas.draw_rect(self.dst, &pass.paint(paint, Ink::Protected));
             }
-            Source::Pending => {
+            Source::Loading => {
                 let r = self.dst;
                 let size = r.width().min(r.height()).min(24.);
                 let paint = indicator(220, 148, 163, 184);
