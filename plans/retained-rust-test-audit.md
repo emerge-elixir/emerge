@@ -83,8 +83,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0454, T0621 (partial) | [Length policy bytes (§53)](partial-coverage.md): Refuse malformed durations and repeat counts on both ingresses without disturbing the current phase; exercise two identical bounded keys as well as mixed keys and change. |
 | T0656 (partial) | [All kind tags (§54)](partial-coverage.md): Verify the fourteen current element tags and atomic refusal of every remaining byte at both native boundaries. |
 | T0126, T0127, T0128, T0129, T0612, T0661, T0662, T0663, T0664 (partial) | [Directional wheels and chrome (§55)](partial-coverage.md): Native pixel versus fraction proposals, live hover switches and withdrawal, clamped no-op edges, child priority and independent directional fallback with installed inverse clicks. |
+| T0037, T0038, T0039, T0040, T0041, T0060, T0061, T0062, T0063 (partial) | [Pressed ink and release (§56)](partial-coverage.md): Ordered down, up, click and press; clear on leave, outside release and blur; a new mount or active pan cannot inherit a click. Independent style and press controls. |
 
-These 289 cases move to **Witness**: 718 witnessed, 300 partial, 0 gaps, 50 changed, 119 retired.
+These 298 cases move to **Witness**: 727 witnessed, 291 partial, 0 gaps, 50 changed, 119 retired.
 
 ## Findings at the audited revision
 

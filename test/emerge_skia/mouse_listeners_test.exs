@@ -20,6 +20,133 @@ defmodule EmergeSkia.MouseListenersTest do
     )
   end
 
+  defp next_event(expected) do
+    assert_receive {:application, event}
+    assert event == expected
+  end
+
+  test "pressed ink clears independently of mouse-up, click and button activation" do
+    scene = fn id ->
+      fn ->
+        Input.button(
+          [
+            key(id),
+            width(px(40)),
+            height(px(24)),
+            Background.color(:red),
+            Interactive.mouse_down([Background.color(:blue)]),
+            Event.on_mouse_down({:down, id}),
+            Event.on_mouse_up({:up, id}),
+            Event.on_click({:click, id}),
+            Event.on_press({:press, id})
+          ],
+          none()
+        )
+      end
+    end
+
+    {pid, r} = Headless.mount({64, 24}, scene.(:a))
+    plain = Headless.pixels()
+
+    down = fn id ->
+      :ok = Headless.button(r, :press, 10, 5)
+      next_event({:down, id, %{x: 10.0, y: 5.0}})
+      assert <<0, 0, 255, 255, _::binary>> = Headless.pixels()
+      refute_received {:application, _}
+    end
+
+    click = fn id ->
+      down.(id)
+      :ok = Headless.button(r, :release, 12, 6)
+      at = %{x: 12.0, y: 6.0}
+      next_event({:up, id, at})
+      next_event({:click, id, at})
+      next_event({:press, id})
+      assert Headless.pixels() == plain
+      refute_received {:application, _}
+    end
+
+    assert <<255, 0, 0, 255, _::binary>> = plain
+    click.(:a)
+    down.(:a)
+    :ok = Headless.button(r, :release, 55, 5)
+    assert Headless.pixels() == plain
+    down.(:a)
+    :ok = Headless.move(r, 55, 5)
+    assert Headless.pixels() == plain
+    :ok = Headless.button(r, :release, 55, 5)
+    down.(:a)
+    :ok = EmergeSkia.send_input(r, {:focus, false})
+    assert Headless.pixels() == plain
+    :ok = EmergeSkia.send_input(r, {:focus, true})
+    down.(:a)
+    send(pid, {:scene, scene.(:b)})
+    assert Headless.pixels() == plain
+    :ok = Headless.button(r, :release, 12, 6)
+    next_event({:up, :b, %{x: 12.0, y: 6.0}})
+    click.(:b)
+    refute_receive {:application, _}
+  end
+
+  test "a listener-free down style and a press-only button both return to rest" do
+    attrs = [
+      width(px(24)),
+      height(px(24)),
+      Background.color(:red),
+      Interactive.mouse_down([Background.color(:blue)])
+    ]
+
+    {_, r} =
+      Headless.mount({48, 24}, fn ->
+        row([], [el(attrs, none()), Input.button([Event.on_press(:ok) | attrs], none())])
+      end)
+
+    plain = Headless.pixels()
+
+    for x <- [12, 36] do
+      :ok = Headless.button(r, :press, x, 5)
+      pixels = Headless.pixels()
+      assert binary_part(pixels, x * 4, 4) == <<0, 0, 255, 255>>
+      assert binary_part(pixels, (48 - x) * 4, 4) == <<255, 0, 0, 255>>
+      refute_received {:application, _}
+      :ok = Headless.button(r, :release, x, 5)
+      assert Headless.pixels() == plain
+      if x == 36, do: next_event(:ok)
+      refute_receive {:application, _}, 30
+    end
+  end
+
+  test "a horizontal pan suppresses activation but not the one targeted up" do
+    {_, r} =
+      Headless.mount({100, 40}, fn ->
+        el(
+          [
+            width(px(100)),
+            height(px(40)),
+            scrollbar_x(),
+            Event.on_scroll(:pan),
+            Event.on_click(:click),
+            Event.on_mouse_up(:up)
+          ],
+          el([width(px(130)), height(px(40)), Background.color(:blue)], none())
+        )
+      end)
+
+    Headless.pixels()
+    :ok = Headless.button(r, :press, 60, 10)
+    :ok = Headless.move(r, 30, 10)
+    next_event({:pan, %{x: 1.0, y: 0.0}})
+    Headless.pixels()
+    :ok = Headless.button(r, :release, 30, 10)
+    at = %{x: 30.0, y: 10.0}
+    next_event({:up, at})
+    :ok = Headless.button(r, :press, 30, 10)
+    :ok = Headless.button(r, :release, 30, 10)
+    next_event({:up, at})
+    next_event({:click, at})
+    refute_receive {:application, _}
+  end
+
   test "release targets B, not pressed A; window leave uses the last position" do
     {_, r} = Headless.mount({64, 32}, fn -> row([], [pad(:a), pad(:b)]) end)
     Headless.pixels()
