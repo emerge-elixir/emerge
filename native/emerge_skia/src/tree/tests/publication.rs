@@ -1,4 +1,5 @@
 use super::*;
+mod proposals;
 use std::sync::Arc;
 
 #[test]

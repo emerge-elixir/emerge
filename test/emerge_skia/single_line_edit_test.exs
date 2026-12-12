@@ -61,6 +61,40 @@ defmodule EmergeSkia.SingleLineEditTest do
     refute_received {:application, {:edited, _}}
   end
 
+  test "a blurred field accepts a replacement without replaying older native edits" do
+    edited = reference("abc", :white, false)
+    same = reference("abc", :blue, false)
+    replaced = reference("X", :white, false)
+    late = reference("X", :blue, false)
+    scene = fn value, color -> fn -> field(value, [Event.on_change(:edited)], color) end end
+    {pid, r} = Headless.mount({120, 32}, scene.("a", :white))
+    Headless.pixels()
+    click(r)
+    commit(r, "b")
+    assert_receive {:application, {:edited, "ab"}}
+    commit(r, "c")
+    assert_receive {:application, {:edited, "abc"}}
+    :ok = EmergeSkia.send_input(r, {:focus, false})
+    Headless.pixels_matching(&(&1 == edited))
+
+    for {value, color, expected} <- [
+          {"a", :blue, same},
+          {"X", :white, replaced},
+          {"ab", :blue, late},
+          {"abc", :white, replaced}
+        ] do
+      send(pid, {:scene, scene.(value, color)})
+      Headless.pixels_matching(&(&1 == expected))
+    end
+
+    commit(r, "ignored")
+    :ok = EmergeSkia.send_input(r, {:focus, true})
+    click(r)
+    commit(r, "!")
+    assert_receive {:application, {:edited, "X!"}}
+    refute_receive {:application, {:edited, _}}
+  end
+
   test "an empty field without listeners takes Tab focus and edits without any subscription" do
     expected = reference("é 猫", :white, false)
     {_, r} = Headless.mount({120, 32}, fn -> field("", []) end)
