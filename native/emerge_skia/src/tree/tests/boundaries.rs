@@ -1,7 +1,7 @@
 use super::*;
 
-fn clipped(radius: f64, nested: bool) -> Raster {
-    let clip = |id, child, x, y| {
+fn clipped(radius: f64, inner: Option<(f64, f64)>) -> Raster {
+    let clip = |id, child, x, y, radius: f64, zoom| {
         node(
             id,
             3,
@@ -11,6 +11,7 @@ fn clipped(radius: f64, nested: bool) -> Raster {
                 number(31, x),
                 number(32, y),
                 [vec![13, 0], radius.to_be_bytes().to_vec()].concat(),
+                number(34, zoom),
             ]),
             &[child],
         )
@@ -28,10 +29,14 @@ fn clipped(radius: f64, nested: bool) -> Raster {
         ]),
         &[],
     );
-    let doc = if nested {
-        upload(&[clip(1, 2, 2., 2.5), clip(2, 3, 0., 0.), fill])
+    let doc = if let Some((inner_radius, zoom)) = inner {
+        upload(&[
+            clip(1, 2, 2., 2.5, radius, 1.),
+            clip(2, 3, 0., 0., inner_radius, zoom),
+            fill,
+        ])
     } else {
-        upload(&[clip(1, 3, 2., 2.5), fill])
+        upload(&[clip(1, 3, 2., 2.5, radius, 1.), fill])
     };
     let mut r = Raster::default();
     r.tree.upload(&doc).unwrap();
@@ -40,27 +45,40 @@ fn clipped(radius: f64, nested: bool) -> Raster {
 }
 
 #[test]
-fn repeating_a_fractional_rectangular_clip_preserves_every_pixel() {
-    let once = clipped(0., false);
-    let twice = clipped(0., true);
-    for r in [&once, &twice] {
-        let pixels = r.pixels().as_chunks::<4>().0;
-        assert_eq!(pixels[6 * 24 + 10], [51, 102, 204, 255]);
-        assert_eq!(pixels[24 + 10], [0; 4]);
-    }
-    assert!(once.pixels() == twice.pixels());
-}
-
-#[test]
-fn nested_clips_keep_the_same_pick_boundary_including_rounded_corners() {
+fn repeating_a_fractional_clip_preserves_every_pixel_and_pick() {
     for radius in [0., 4.] {
-        for nested in [false, true] {
-            let r = clipped(radius, nested);
+        let once = clipped(radius, None);
+        let twice = clipped(radius, Some((radius, 1.)));
+        for r in [&once, &twice] {
+            let pixels = r.pixels().as_chunks::<4>().0;
+            assert_eq!(pixels[6 * 24 + 10], [51, 102, 204, 255]);
+            assert_eq!(pixels[24 + 10], [0; 4]);
+            if radius > 0. {
+                assert!((1..255).contains(&pixels[11 * 24 + 6][3]));
+            }
             assert_eq!(r.hit_at(10., 6.), Some((3, 10., 6.)));
             assert_eq!(r.hit_at(10., 2.), None);
             assert_eq!(r.hit_at(2.5, 3.).is_none(), radius > 0.);
         }
+        assert!(once.pixels() == twice.pixels(), "radius {radius}");
     }
+}
+
+#[test]
+fn equal_local_boxes_still_clip_with_different_radii_or_across_a_scale() {
+    let alpha = |r: &Raster, x: usize, y: usize| r.pixels()[(y * 24 + x) * 4 + 3];
+    let outer = clipped(1., None);
+    let rounder = clipped(1., Some((4., 1.)));
+    assert!(alpha(&rounder, 2, 3) < alpha(&outer, 2, 3));
+    assert!(outer.hit_at(2.5, 3.).is_some());
+    assert!(rounder.hit_at(2.5, 3.).is_none());
+
+    // At half scale the inner top-left corner is at (6.5,4.75), well
+    // inside the stationary outer mask. Its own arc must still cut the ink.
+    let scaled = clipped(4., Some((4., 0.5)));
+    assert!(alpha(&scaled, 7, 5) < 255);
+    assert_eq!(alpha(&scaled, 10, 6), 255);
+    assert!(scaled.hit_at(6.6, 4.9).is_none());
 }
 
 fn border(widths: [f64; 4], style: Option<u8>) -> Raster {

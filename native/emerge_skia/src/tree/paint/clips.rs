@@ -112,6 +112,12 @@ impl Clips {
         if mask != stop {
             let (r, prev) = self.0[mask as usize - 1];
             self.apply(prev, stop, canvas, relaxed.saturating_sub(1), pad);
+            // Skia multiplies AA coverage on each intersection. Only reuse
+            // a clip in this plane, and never across the image bleed boundary.
+            let same_bleed = relaxed != 1 || pad == (0., 0.);
+            if prev != stop && same_bleed && self.one(prev) == Some(r) {
+                return;
+            }
             r.apply(canvas, if relaxed != 0 { pad } else { (0., 0.) });
         }
     }
@@ -125,4 +131,43 @@ impl Clips {
         canvas.restore();
         result
     }
+}
+
+#[cfg(test)]
+#[test]
+fn repeated_masks_preserve_the_boundary_of_image_bleed() {
+    let shape = Rounded::new(
+        Rect {
+            x: 2.,
+            y: 2.5,
+            width: 18.,
+            height: 9.,
+        },
+        [4.; 4],
+    )
+    .unwrap();
+    let mut clips = Clips::default();
+    let first = clips.add(OPEN, Some(shape));
+    let second = clips.add(first, Some(shape));
+    let third = clips.add(second, Some(shape));
+    let raster = |draw: &dyn Fn(&Canvas)| {
+        let mut pixels = [0u8; 24 * 16];
+        let info = ImageInfo::new((24, 16), ColorType::Alpha8, AlphaType::Premul, None);
+        let mut s = skia_safe::surfaces::wrap_pixels(&info, &mut pixels, 24, None).unwrap();
+        draw(s.canvas());
+        s.canvas().draw_color(skia_safe::Color::WHITE, None);
+        drop(s);
+        pixels
+    };
+    let pad = (0.5, 0.5);
+    let mixed = raster(&|canvas| {
+        shape.apply(canvas, (0., 0.));
+        shape.apply(canvas, pad);
+    });
+    let render = |mask, relaxed| raster(&|canvas| clips.apply(mask, OPEN, canvas, relaxed, pad));
+    assert!(mixed != render(first, 0));
+    assert!(mixed != render(first, 1));
+    assert!(mixed == render(second, 1));
+    assert!(mixed == render(third, 2));
+    assert!(render(first, 1) == render(second, 2));
 }
