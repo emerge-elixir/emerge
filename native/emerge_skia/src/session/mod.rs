@@ -769,7 +769,7 @@ impl Driver {
                 size: (s.width, s.height),
             }),
             #[cfg(not(all(target_os = "linux", feature = "wayland")))]
-            "wayland" => Err("Wayland requires the wayland feature".into()),
+            "wayland" => Err("Wayland backend is not compiled; add :wayland to config :emerge, compiled_backends: [...]".into()),
             _ => Err("unsupported output: expected binary headless raster".into()),
         }
     }

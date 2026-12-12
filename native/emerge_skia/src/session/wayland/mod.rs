@@ -40,11 +40,29 @@ impl Requested {
             ("opengl", "auto") => Ok(Self::Gl),
             #[cfg(feature = "vulkan")]
             ("vulkan", "auto") => Ok(Self::Vk),
+            #[cfg(not(feature = "vulkan"))]
+            ("vulkan", "auto") => {
+                Err("Vulkan rendering support is not available in this build".into())
+            }
             _ => Err(format!(
                 "unsupported Wayland renderer {kind}/{present}: check compiled features and explicit renderer options"
             )),
         }
     }
+}
+#[test]
+fn explicit_vulkan_is_selected_or_rejected_before_connecting() {
+    let requested = Requested::parse("vulkan", "auto");
+    #[cfg(feature = "vulkan")]
+    assert!(matches!(requested, Ok(Requested::Vk)));
+    #[cfg(not(feature = "vulkan"))]
+    assert_eq!(
+        requested.err().as_deref(),
+        Some("Vulkan rendering support is not available in this build")
+    );
+    assert!(
+        matches!(Requested::parse("vulkan", "cpu"), Err(e) if e.starts_with("unsupported Wayland renderer"))
+    );
 }
 use super::{
     Completed, Cpu, Display, Owner, Pixels, Ready, Target, Wake, presentation::Frame, tree_actor,
