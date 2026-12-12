@@ -10,7 +10,7 @@
   "item_count": 100,
   "node_count": 706,
   "text_node_count": 102,
-  "full_emrg_bytes": 43291,
+  "full_emrg_bytes": 28478,
   "element_types": {
     "text": 102,
     "image": 200,
@@ -35,7 +35,7 @@
       "operations": []
     },
     "paint_attr": {
-      "byte_size": 84,
+      "byte_size": 93,
       "expected_invalidation": "paint",
       "op_count": 1,
       "operation_counts": {
@@ -46,7 +46,7 @@
       ]
     },
     "layout_attr": {
-      "byte_size": 84,
+      "byte_size": 93,
       "expected_invalidation": "measure",
       "op_count": 1,
       "operation_counts": {
@@ -57,7 +57,7 @@
       ]
     },
     "text_content": {
-      "byte_size": 78,
+      "byte_size": 87,
       "expected_invalidation": "measure",
       "op_count": 1,
       "operation_counts": {
@@ -68,7 +68,7 @@
       ]
     },
     "event_attr": {
-      "byte_size": 86,
+      "byte_size": 95,
       "expected_invalidation": "registry",
       "op_count": 1,
       "operation_counts": {
@@ -79,7 +79,7 @@
       ]
     },
     "animation_attr": {
-      "byte_size": 161,
+      "byte_size": 170,
       "expected_invalidation": "measure",
       "op_count": 1,
       "operation_counts": {
@@ -90,7 +90,7 @@
       ]
     },
     "keyed_reorder": {
-      "byte_size": 839,
+      "byte_size": 843,
       "expected_invalidation": "structure",
       "op_count": 1,
       "operation_counts": {
@@ -101,7 +101,7 @@
       ]
     },
     "insert_tail": {
-      "byte_size": 1270,
+      "byte_size": 1309,
       "expected_invalidation": "structure",
       "op_count": 1,
       "operation_counts": {
@@ -112,7 +112,7 @@
       ]
     },
     "remove_tail": {
-      "byte_size": 831,
+      "byte_size": 835,
       "expected_invalidation": "structure",
       "op_count": 1,
       "operation_counts": {
@@ -123,7 +123,7 @@
       ]
     },
     "nearby_slot_change": {
-      "byte_size": 56,
+      "byte_size": 60,
       "expected_invalidation": "resolve",
       "op_count": 1,
       "operation_counts": {

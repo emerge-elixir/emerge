@@ -207,9 +207,8 @@ fn unqualified_enter_specs_leave_the_run_and_the_detached_tree_alone() {
         let fields = attrs(0., [0, 255, 0], Some(bad));
         for wire in [
             set(2, 4, fields.clone()),
-            table(2, 2, &[(4, fields.clone())], &[record(2, 0, 4, &[])]),
-            card(fields.clone()),
-            table(0, 2, &[(4, fields)], &[record(2, 0, 4, &[])]),
+            patch(2, 2, &[node(2, 4, fields.clone(), &[])]),
+            card(fields),
         ] {
             assert!(p.apply(&wire, 1.).is_err());
             assert!(d.patch(&wire).is_err());

@@ -1,6 +1,6 @@
 # Assets and Images
 
-## Retained image leaves (EMRG v10)
+## Retained image leaves (EMRG v11)
 
 `image/2` accepts [PNG](../../plans/checkpoints/layout/raster-images.md), [JPEG](../../plans/checkpoints/layout/jpeg.md), Windows `BI_RGB` BMP (indexed 1/4/8 or 24-bit BGR), still WebP, GIF frame zero and original-color SVG; `svg/2` requires SVG and optionally tints its composited alpha. `path(relative)` and `~m` select a logical name under this renderer's `priv/`. `path(absolute)` requires runtime permission; the worker confines the open to a pinned allowlisted directory or file and checks the regular descriptor, length, extension and selected decoder. Only then may its bytes share a cached result. `binary(encoded)` supplies the actual bytes, not a filename. See the [wire definition and reference](emrg-format.md#retained-image-sources).
 

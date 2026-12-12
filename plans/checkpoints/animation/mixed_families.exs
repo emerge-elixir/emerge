@@ -1,7 +1,5 @@
-# Run with current BEAMs and the selected app's actual native library.
 defmodule MixedFamiliesProbe do
   use Emerge.UI
-  import Bitwise
 
   defp trees(n) do
     enter = Animation.animate_enter([[Transform.move_x(2)], [Transform.move_x(18)]], 400, :linear)
@@ -49,9 +47,7 @@ defmodule MixedFamiliesProbe do
     ])
   end
 
-  def check!(version) do
-    current = version == "current"
-
+  def check! do
     {:ok, r} =
       EmergeSkia.start(%Emerge.Config{
         output: %Emerge.Config.Headless{target: self(), size: {180, 100}},
@@ -60,20 +56,17 @@ defmodule MixedFamiliesProbe do
       })
 
     try do
-      {:ok, %{capabilities: caps}} = EmergeSkia.Native.renderer_info(r)
-      ^current = match?({1, flags} when (flags &&& 122_880) == 122_880, caps[:animation_families])
-
       check = fn tree, n ->
         [%{children: [title]}, %{children: [once, passive, loop]}, slide, fade] = tree.children
-        ^current = Map.has_key?(title.attrs, :animate_change)
+        true = Map.has_key?(title.attrs, :animate_change)
         %{width: :content, on_click: {_, :title}} = title.attrs
         true = Map.has_key?(once.attrs, :animate)
-        ^current = Map.has_key?(loop.attrs, :animate)
+        true = Map.has_key?(loop.attrs, :animate)
         %{width: {:px, ^n}} = passive.attrs
-        ^current = Map.has_key?(slide.attrs, :animate_enter)
+        true = Map.has_key?(slide.attrs, :animate_enter)
         true = Map.has_key?(slide.attrs, :animate_change) and Map.has_key?(slide.attrs, :animate)
-        ^current = Map.has_key?(fade.attrs, :animate_change)
-        ^current = Map.has_key?(fade.attrs, :animate)
+        true = Map.has_key?(fade.attrs, :animate_change)
+        true = Map.has_key?(fade.attrs, :animate)
         %{focused: %{alpha: 0.5}, on_click: {_, :fade}} = fade.attrs
       end
 
@@ -81,11 +74,11 @@ defmodule MixedFamiliesProbe do
       check.(cold, 20)
       {_, next} = EmergeSkia.patch_tree(r, state, trees(30))
       check.(next, 30)
-      IO.puts("#{version}: full and sparse mixed-family projection verified")
+      IO.puts("Full and sparse mixed-family projection verified")
     after
       EmergeSkia.stop(r)
     end
   end
 end
 
-MixedFamiliesProbe.check!(List.last(System.argv()))
+MixedFamiliesProbe.check!()

@@ -501,8 +501,6 @@ defmodule EmergeSkia do
       {:error, reason} ->
         {:error, {:caller_owned, reason}}
     end
-  catch
-    :error, :nif_not_loaded -> {:error, {:caller_owned, :video_submission_unsupported}}
   end
 
   @doc """

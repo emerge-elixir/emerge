@@ -1,39 +1,13 @@
 defmodule EmergeSkia.TreeTest do
   use ExUnit.Case
 
-  alias Emerge.Engine.NodeId
+  alias Emerge.Engine.{NodeId, Patch}
   alias EmergeSkia.Native
 
-  # Fully explicit first mount through the ordinary v10 operation.
-  defp make_header(root, node_count) do
-    <<"EMRG", 10, 0::64, root::64, node_count::32>>
-  end
+  defp mount(root), do: Patch.encode(Patch.patch(0, root))
 
-  defp encode_node(id, type_tag, attrs, child_ids \\ [], nearby \\ []) do
-    <<
-      id::unsigned-big-64,
-      type_tag::unsigned-8,
-      3,
-      byte_size(attrs)::unsigned-32,
-      attrs::binary,
-      length(child_ids)::unsigned-16,
-      encode_ids(child_ids)::binary,
-      length(nearby)::unsigned-16,
-      encode_nearby(nearby)::binary
-    >>
-  end
-
-  defp encode_ids(ids) do
-    ids
-    |> Enum.map(fn id -> <<id::unsigned-big-64>> end)
-    |> IO.iodata_to_binary()
-  end
-
-  defp encode_nearby(mounts) do
-    mounts
-    |> Enum.map(fn {slot_tag, id} -> <<slot_tag::unsigned-8, id::unsigned-big-64>> end)
-    |> IO.iodata_to_binary()
-  end
+  defp node(id, kind, attrs, children \\ []),
+    do: {:node, id, kind, attrs, Enum.map(children, &{:child, &1})}
 
   # Empty attrs block (attr_count = 0)
   defp empty_attrs, do: <<0::unsigned-16>>
@@ -59,9 +33,7 @@ defmodule EmergeSkia.TreeTest do
       id = 20
       attrs = attrs_with_size(100.0, 50.0)
 
-      node_data = encode_node(id, 4, attrs)
-
-      data = make_header(id, 1) <> node_data
+      data = mount(node(id, :el, attrs))
       assert {:ok, true} = Native.tree_upload(tree, data)
 
       {:ok, frames} = Native.tree_layout(tree, 800.0, 600.0, 1.0)
@@ -85,11 +57,8 @@ defmodule EmergeSkia.TreeTest do
       row_attrs = attrs_with_spacing(10.0)
       child_attrs = attrs_with_size(50.0, 30.0)
 
-      row_node = encode_node(row_id, 1, row_attrs, [child1_id, child2_id])
-      child1_node = encode_node(child1_id, 4, child_attrs)
-      child2_node = encode_node(child2_id, 4, child_attrs)
-
-      data = make_header(row_id, 3) <> row_node <> child1_node <> child2_node
+      children = Enum.map([child1_id, child2_id], &node(&1, :el, child_attrs))
+      data = mount(node(row_id, :row, row_attrs, children))
       assert {:ok, true} = Native.tree_upload(tree, data)
 
       {:ok, frames} = Native.tree_layout(tree, 800.0, 600.0, 1.0)
@@ -121,11 +90,8 @@ defmodule EmergeSkia.TreeTest do
       # Children with fill height (tag=2, variant=0 for fill)
       child_attrs = <<2::unsigned-16, 1, 2, 50.0::float-64, 2, 0>>
 
-      col_node = encode_node(col_id, 3, col_attrs, [child1_id, child2_id])
-      child1_node = encode_node(child1_id, 4, child_attrs)
-      child2_node = encode_node(child2_id, 4, child_attrs)
-
-      data = make_header(col_id, 3) <> col_node <> child1_node <> child2_node
+      children = Enum.map([child1_id, child2_id], &node(&1, :el, child_attrs))
+      data = mount(node(col_id, :column, col_attrs, children))
       assert {:ok, true} = Native.tree_upload(tree, data)
 
       {:ok, frames} = Native.tree_layout(tree, 800.0, 600.0, 1.0)
@@ -150,9 +116,7 @@ defmodule EmergeSkia.TreeTest do
       # Element with width=100px, height=50px, padding=10px
       attrs = attrs_with_size_and_padding(100.0, 50.0, 10.0)
 
-      node_data = encode_node(id, 4, attrs)
-
-      data = make_header(id, 1) <> node_data
+      data = mount(node(id, :el, attrs))
       assert {:ok, true} = Native.tree_upload(tree, data)
 
       # With scale=2.0, width should be 200, height should be 100
@@ -174,11 +138,8 @@ defmodule EmergeSkia.TreeTest do
       child2_id = 92
       child_attrs = attrs_with_size(50.0, 30.0)
 
-      root_node = encode_node(root_id, 3, empty_attrs(), [child1_id, child2_id])
-      child1_node = encode_node(child1_id, 4, child_attrs)
-      child2_node = encode_node(child2_id, 4, child_attrs)
-
-      data = make_header(root_id, 3) <> root_node <> child1_node <> child2_node
+      children = Enum.map([child1_id, child2_id], &node(&1, :el, child_attrs))
+      data = mount(node(root_id, :column, empty_attrs(), children))
       assert {:ok, true} = Native.tree_upload(tree, data)
 
       {:ok, disabled_stats} = Native.stats(tree, :peek)
@@ -267,8 +228,7 @@ defmodule EmergeSkia.TreeTest do
       assert empty.counters.layout_cache.subtree_measure_hits == 0
 
       data =
-        make_header(1, 2) <>
-          encode_node(1, 3, empty_attrs(), [2]) <> encode_node(2, 4, attrs_with_size(20.0, 10.0))
+        mount(node(1, :column, empty_attrs(), [node(2, :el, attrs_with_size(20.0, 10.0))]))
 
       assert {:ok, true} = Native.tree_upload(tree, data)
       assert {:ok, _} = Native.tree_layout(tree, 100.0, 100.0, 1.0)
@@ -284,7 +244,7 @@ defmodule EmergeSkia.TreeTest do
       attrs = attrs_with_size(30.0, 15.0)
 
       patch =
-        <<"EMRG", 10, 2::64, 2::64, 1::32, 2::64, 4, 1, byte_size(attrs)::32, attrs::binary>>
+        Patch.encode(Patch.patch(2, {:node, 2, :el, attrs, :same}))
 
       assert {:ok, true} = Native.tree_patch(tree, patch)
       assert {:ok, _} = Native.tree_layout(tree, 100.0, 100.0, 1.0)
@@ -329,12 +289,8 @@ defmodule EmergeSkia.TreeTest do
       # Children 50px wide, 30px tall
       child_attrs = attrs_with_size(50.0, 30.0)
 
-      row_node = encode_node(row_id, 2, row_attrs, [c1_id, c2_id, c3_id])
-      c1_node = encode_node(c1_id, 4, child_attrs)
-      c2_node = encode_node(c2_id, 4, child_attrs)
-      c3_node = encode_node(c3_id, 4, child_attrs)
-
-      data = make_header(row_id, 4) <> row_node <> c1_node <> c2_node <> c3_node
+      children = Enum.map([c1_id, c2_id, c3_id], &node(&1, :el, child_attrs))
+      data = mount(node(row_id, :wrapped_row, row_attrs, children))
       assert {:ok, true} = Native.tree_upload(tree, data)
 
       {:ok, frames} = Native.tree_layout(tree, 800.0, 600.0, 1.0)
@@ -374,13 +330,8 @@ defmodule EmergeSkia.TreeTest do
       # Children 50px wide, 30px tall
       child_attrs = attrs_with_size(50.0, 30.0)
 
-      row_node = encode_node(row_id, 2, row_attrs, [c1_id, c2_id, c3_id, c4_id])
-      c1_node = encode_node(c1_id, 4, child_attrs)
-      c2_node = encode_node(c2_id, 4, child_attrs)
-      c3_node = encode_node(c3_id, 4, child_attrs)
-      c4_node = encode_node(c4_id, 4, child_attrs)
-
-      data = make_header(row_id, 5) <> row_node <> c1_node <> c2_node <> c3_node <> c4_node
+      children = Enum.map([c1_id, c2_id, c3_id, c4_id], &node(&1, :el, child_attrs))
+      data = mount(node(row_id, :wrapped_row, row_attrs, children))
       assert {:ok, true} = Native.tree_upload(tree, data)
 
       {:ok, frames} = Native.tree_layout(tree, 800.0, 600.0, 1.0)
@@ -428,16 +379,9 @@ defmodule EmergeSkia.TreeTest do
       # Below element: 40px tall, fill width
       below_attrs = <<2::unsigned-16, 1, 0, 2, 2, 40.0::float-64>>
 
-      col_node = encode_node(col_id, 3, col_attrs, [row_id, below_id])
-      row_node = encode_node(row_id, 2, row_attrs, [c1_id, c2_id, c3_id])
-      c1_node = encode_node(c1_id, 4, child_attrs)
-      c2_node = encode_node(c2_id, 4, child_attrs)
-      c3_node = encode_node(c3_id, 4, child_attrs)
-      below_node = encode_node(below_id, 4, below_attrs)
-
-      data =
-        make_header(col_id, 6) <>
-          col_node <> row_node <> c1_node <> c2_node <> c3_node <> below_node
+      kids = Enum.map([c1_id, c2_id, c3_id], &node(&1, :el, child_attrs))
+      row = node(row_id, :wrapped_row, row_attrs, kids)
+      data = mount(node(col_id, :column, col_attrs, [row, node(below_id, :el, below_attrs)]))
 
       assert {:ok, true} = Native.tree_upload(tree, data)
 

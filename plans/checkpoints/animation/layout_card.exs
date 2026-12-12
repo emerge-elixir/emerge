@@ -39,7 +39,7 @@ defmodule LayoutCard do
 
     try do
       r = Emerge.renderer(p)
-      tree = EmergeSkia.Compatibility.project(r, EmergeDemo.render(state))
+      tree = EmergeSkia.FeatureProjection.project(r, EmergeDemo.render(state))
       {wire, _, assigned} = Emerge.Engine.encode_full(Emerge.Engine.diff_state_new(), tree)
       if path = System.get_env("SHOWCASE_LAYOUT_WIRE"), do: File.write!(path, wire)
 

@@ -349,10 +349,12 @@ defmodule ClickableRowsMemory do
           {:repeated, 1, branch.(fn _ -> "label" end)}
         ] do
       op = Patch.patch(target, body)
-      v10 = Patch.encode(op, %{}, 10)
-      v11 = Patch.encode(op, %{}, 11)
-      true = Patch.decode(v10) == Patch.decode(v11)
-      IO.inspect({byte_size(v10), byte_size(v11)}, label: "#{name} bytes {v10, v11}")
+      wire = Patch.encode(op)
+      <<"EMRG", 11, _::128, records::32, definitions::32, _::binary>> = wire
+
+      IO.inspect(%{bytes: byte_size(wire), records: records, definitions: definitions},
+        label: name
+      )
     end
   end
 

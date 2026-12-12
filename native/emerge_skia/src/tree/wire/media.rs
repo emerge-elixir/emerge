@@ -47,13 +47,15 @@ impl<'a> Staged<'a> {
         }
         if !bytes.is_empty() {
             let mut r = Reader(bytes);
-            let table = r.table_version()?;
+            r.magic()?;
             r.take(16)?;
             let count = r.long()?;
             if count > 1_000_000 || count > r.0.len() / 10 {
                 return Err("invalid record count".into());
             }
-            let mut visit = |kind, raw: &[u8]| -> Result<()> {
+            for _ in 0..r.table_count(count)? {
+                let kind = r.byte()?;
+                let raw = r.block()?;
                 if kind == Shape::Image as u8 {
                     let a = attrs(raw, Shape::Image)?;
                     let src = a.image_src.get(raw);
@@ -85,35 +87,6 @@ impl<'a> Staged<'a> {
                         copied = at + span.end;
                     }
                 }
-                Ok(())
-            };
-            if table {
-                for _ in 0..r.table_count(count)? {
-                    visit(r.byte()?, r.block()?)?;
-                }
-            }
-            for _ in 0..count {
-                r.take(8)?;
-                let kind = r.byte()?;
-                let flags = r.byte()?;
-                if flags > 3 {
-                    return Err("invalid record flags".into());
-                }
-                if flags & 1 != 0 {
-                    if table {
-                        r.long()?;
-                    } else {
-                        visit(kind, r.block()?)?;
-                    }
-                }
-                if flags & 2 != 0 {
-                    r.children()?;
-                    let n = r.count()?;
-                    r.take(n * 9)?;
-                }
-            }
-            if !r.0.is_empty() {
-                return Err("trailing patch bytes".into());
             }
         }
         let bytes = if copied == 0 {

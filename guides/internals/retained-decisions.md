@@ -44,7 +44,7 @@ assigned tree still takes non-wire fields such as `frame` from the new declarati
 ### D3. Replace one target instead of sending a list of mutations
 
 `main` uses EMRG v9 full trees and separate patch opcodes. Retained uses zero
-or one v10 `patch(target, subtree)`. A bare live ID keeps a subtree; a node
+or one v11 `patch(target, subtree)`. A bare live ID keeps a subtree; a node
 can keep its attributes or children independently. No move opcode, unchanged
 subtree resend or v9 decoder. Native validates the whole replacement before
 changing the tree, so a bad edit cannot partly remove an installed target.
@@ -236,7 +236,7 @@ power operations. [Control path](../../native/emerge_skia/src/session/mailbox.rs
 
 ### D10. Wrap columns at the resolved height
 
-`wrapped_column/2` is **new**, not one of the 13 `main` kinds. Append v10 tag
+`wrapped_column/2` is **new**, not one of the 13 `main` kinds. Append kind tag
 14; use the same declaration order, group selection, allocator and placement
 arithmetic as the other linear containers. Vertical membership needs the
 post-width child heights and the actual height limit. Natural width fits the
@@ -495,7 +495,7 @@ fade or translation. Price the actual overlap before accepting the edit. If a
 resource has live state, retain the installed *visual value*, not its input
 controller or the newest unshown value. Distinguish restrictions on the
 animation operands (for example changing a layout dimension) from restrictions
-on what can be displayed. Legacy NIF projection describes older binaries only.
+on what can be displayed.
 Test new examples as witnesses to this rule, not as new permissions.
 
 ### D30. Estimate frame time once; let the output supply the cadence

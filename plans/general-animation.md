@@ -4,6 +4,8 @@
 
 **Status:** layout transforms and admitted dimension tracks use effective attributes. Sibling allocation still fits curve endpoints; it no longer places animated boxes. The content, shared-space, lifecycle, typography and material families below are implemented within their documented boundaries.
 
+**Release note:** the numbered capabilities and mixed-library runs below record implementation history, not a supported ABI. Elixir and the NIF now ship as a pair. The checkpoint scripts exercise current behavior directly, without a version argument.
+
 ## Tick contract
 
 1. Animation declarations are their own attribute group. Keep authored attributes, clocks and installed receipts separate. At one frame time sample the active curves into a sparse, transient patch of effective fields on mounted keys. A sample is not an application edit: it cannot restart a clock, change accepted state or remount an element.
@@ -17,7 +19,7 @@
 - **Layout:** ordinary scale is composed from effective attrs; the writer's scale envelope bounds resources rather than supplying a first-key camera zoom. Ordinary context resolves font size and spacing at their declaring node. Measurement, word breaks, editor stops, child offers, placement, paint and hit locals read that layout. Rotation acts once on the resulting local box. Standalone scale is not limited to pixel-size axes or block/leaf sites. Layout turn still requires definite pixel axes: the decoder has not proved arbitrary axis-mixing offers across a segment. Ordinary shape/role restrictions, including Slider-imposed rail widths, still apply.
 - **Content endpoints:** a new text width or wrapped height is known only after its child is measured or reflowed. Refresh the curve operand there, install its pixel sample, and then measure/fit the owner through the ordinary path. Do not feed the owner’s sampled width or height back as its own target. Neither Row flow nor Column placement reads a clock or interpolates a charge. An independently imposed slot still wins.
 - **Storage:** a folded glyph-reader count includes Nearby and avoids double-counting nested scales. A growth or font change funds sampled tables at the catalog's maximum glyph count, including overlapping scenes; admission and display rebasing also check the existing strike table limit. Context updates the sparse reader counts. Only currently needed sampled device sizes supplement the immutable admitted strikes. Custom-font scenes pin their own sample map; editor advances pin its workspace grant independently. No table is keyed by elapsed time. The workspace proof is conservative per reader, not an RSS estimate.
-- **Compatibility:** current renderer-info reports bit 1 in `animation_families: {1, flags}`. The current path does not walk descendants to classify projected boxes. Bit 0 and historical bit 62 retain their old meanings for older libraries. No new public helper, wire tag or NIF export. Detached regular output lays out key zero normally. See the [actual-library probe](checkpoints/animation/fixed_box_compat.exs).
+- **Projection:** do not walk descendants to classify projected boxes. Detached regular output lays out key zero normally. See the [fixed-box probe](checkpoints/animation/fixed_box.exs).
 
 ### Evidence
 

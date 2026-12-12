@@ -34,10 +34,8 @@ pub(crate) struct Rows {
 enum Field {
     Header,
     Record,
-    TableCount,
     TableBlock,
     Index,
-    RawSize,
     Raw,
     Count,
     Child,
@@ -50,12 +48,11 @@ pub(crate) struct Stream {
     size: usize,
     offset: usize,
     field: Field,
-    small: [u8; 25],
+    small: [u8; HEADER],
     used: usize,
     left: usize,
     count: usize,
     order: bool,
-    table: bool,
     blocks: usize,
 }
 impl Stream {
@@ -83,12 +80,11 @@ impl Stream {
             } else {
                 Field::Header
             },
-            small: [0; 25],
+            small: [0; HEADER],
             used: 0,
             left: 0,
             count: 0,
             order: false,
-            table: false,
             blocks: 0,
         })
     }
@@ -106,7 +102,7 @@ impl Stream {
             self.field = Field::TableBlock;
         }
     }
-    fn after_raw(&mut self) {
+    fn after_attrs(&mut self) {
         if self.order {
             self.field = Field::Count;
         } else {
@@ -123,10 +119,10 @@ impl Stream {
         }
         while !data.is_empty() {
             let need = match self.field {
-                Field::Header => 25,
+                Field::Header => HEADER,
                 Field::Record => 10,
                 Field::TableBlock => 5,
-                Field::Index | Field::TableCount | Field::RawSize => 4,
+                Field::Index => 4,
                 Field::Count | Field::Nearby => 2,
                 Field::Child => 8,
                 Field::Mount => 9,
@@ -143,11 +139,7 @@ impl Stream {
                     self.offset += n;
                     data = &data[n..];
                     if self.left == 0 {
-                        if self.table {
-                            self.next_block();
-                        } else {
-                            self.after_raw();
-                        }
+                        self.next_block();
                     }
                     continue;
                 }
@@ -164,32 +156,22 @@ impl Stream {
             let mut r = Reader(&self.small[..need]);
             match self.field {
                 Field::Header => {
-                    self.table = r.table_version()?;
+                    r.magic()?;
                     self.rows.header = Some((r.id()?, r.id()?));
                     self.count = r.long()?;
-                    if self.count > 1_000_000 || self.count > (self.size - 25) / 10 {
+                    if self.count > 1_000_000 || self.count > (self.size - HEADER) / 10 {
                         return Err("invalid record count".into());
                     }
-                    // Legacy rows may each introduce a distinct raw block.
-                    // Reserve that directory exactly, not amortized Vec slack.
-                    let legacy = usize::from(!self.table) * size_of::<RawBlock>();
+                    self.blocks = table_length(r.long()?, self.count, self.size - self.offset)?;
                     self.rows._rows = Some(
                         self.rows
                             .document
-                            .reserve(self.count * (size_of::<Row>() + 32 + legacy))?,
+                            .reserve(self.count * (size_of::<Row>() + 32))?,
                     );
                     self.rows
                         .records
                         .try_reserve_exact(self.count)
                         .map_err(pool::capacity_error)?;
-                    if self.table {
-                        self.field = Field::TableCount
-                    } else {
-                        self.row_end();
-                    }
-                }
-                Field::TableCount => {
-                    self.blocks = table_length(r.long()?, self.count, self.size - self.offset)?;
                     self.rows._table = Some(self.rows.document.reserve(
                         self.blocks * (size_of::<RawBlock>() + size_of::<batch::Definition>() + 16),
                     )?);
@@ -206,7 +188,7 @@ impl Stream {
                         return Err("invalid attribute table reference".into());
                     }
                     row.attrs = Some(index);
-                    self.after_raw();
+                    self.after_attrs();
                 }
                 Field::Record => {
                     let id = r.id()?;
@@ -222,29 +204,13 @@ impl Stream {
                     });
                     self.order = flags & 2 != 0;
                     if flags & 1 != 0 {
-                        self.field = if self.table {
-                            Field::Index
-                        } else {
-                            Field::RawSize
-                        };
+                        self.field = Field::Index;
                     } else {
-                        self.after_raw();
+                        self.after_attrs();
                     }
                 }
-                Field::RawSize | Field::TableBlock => {
-                    let tag = if self.table {
-                        r.byte()?
-                    } else {
-                        if self.rows.blocks.is_empty() {
-                            self.rows
-                                .blocks
-                                .try_reserve_exact(self.count)
-                                .map_err(pool::capacity_error)?;
-                        }
-                        let row = self.rows.records.last_mut().unwrap();
-                        row.attrs = Some(self.rows.blocks.len());
-                        row.tag
-                    };
+                Field::TableBlock => {
+                    let tag = r.byte()?;
                     let len = r.long()?;
                     if len < 2 || len > self.size - self.offset {
                         return Err("truncated EMRG data".into());

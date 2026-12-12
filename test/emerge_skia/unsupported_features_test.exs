@@ -35,12 +35,7 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     )
   end
 
-  defp supports_video?(r) do
-    {:ok, info} = Native.renderer_info(r)
-    Map.get(info.capabilities, :binary_video, false)
-  end
-
-  defp hidden do
+  defp video_overlay do
     overlay = el([width(px(60)), height(px(24)), Event.on_press(:overlay)], none())
 
     el = video([key(:video), Nearby.in_front(overlay)], :feed)
@@ -566,16 +561,25 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
   test "policy belongs to the session; warnings are deduplicated across callers, raw EMRG stays strict" do
     permissive = start(config(:warn_and_skip))
     strict = start(%{config(:reject) | renderer: [api: :raster]})
-    tree = row([width(fill()), height(fill())], [hidden(), shown(:red, :ok)])
+    tree = row([width(fill()), height(fill())], [video_overlay(), shown(:red, :ok)])
 
-    video? = supports_video?(permissive)
+    motion =
+      Animation.animate(
+        [[width(px(5)), Transform.move_x(20)], [width(fill()), Transform.move_x(40)]],
+        100,
+        :linear
+      )
+
+    unsupported = el([width(px(12)), motion], none())
 
     log =
       capture_log(fn ->
         1..4
-        |> Task.async_stream(fn _ -> EmergeSkia.Compatibility.project(permissive, tree) end)
+        |> Task.async_stream(fn _ ->
+          EmergeSkia.FeatureProjection.project(permissive, unsupported)
+        end)
         |> Enum.each(fn {:ok, projected} ->
-          assert length(projected.children) == if(video?, do: 2, else: 1)
+          refute Map.has_key?(projected.attrs, :animate)
         end)
 
         {_, assigned} = EmergeSkia.upload_tree(permissive, tree)
@@ -588,37 +592,26 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
 
     refute log =~ "Event.on_mouse_move/1"
 
-    assert length(String.split(log, "video/2")) == if(video?, do: 1, else: 2)
+    assert length(String.split(log, "Animation.animate/4")) == 2
+    refute log =~ "video/2"
     refute log =~ "Interactive.mouse_over/1"
 
-    if video? do
-      {_, assigned} = EmergeSkia.upload_tree(strict, tree)
-      assert [%{type: :video}, _] = assigned.children
-      {raw, _, _} = Emerge.Engine.encode_full(Emerge.Engine.diff_state_new(), tree)
-      assert {:ok, _} = Native.tree_upload(Native.tree_new(), raw)
-    else
-      assert_raise RuntimeError, ~r/renderer_upload failed: unsupported/, fn ->
-        EmergeSkia.upload_tree(strict, tree)
-      end
+    {_, assigned} = EmergeSkia.upload_tree(strict, tree)
+    assert [%{type: :video}, _] = assigned.children
+    {raw, _, _} = Emerge.Engine.encode_full(Emerge.Engine.diff_state_new(), tree)
+    assert {:ok, _} = Native.tree_upload(Native.tree_new(), raw)
 
-      {raw, _, _} = Emerge.Engine.encode_full(Emerge.Engine.diff_state_new(), tree)
-      assert {:error, detached} = Native.tree_upload(Native.tree_new(), raw)
-      assert detached =~ "unsupported"
-      fresh = start(config(:warn_and_skip))
-      assert {:error, ^detached} = Native.renderer_upload(fresh, raw)
-
-      assert capture_log(fn ->
-               EmergeSkia.upload_tree(fresh, hidden())
-               assert Headless.pixels() == :binary.copy(<<0, 0, 0, 0>>, 60 * 24)
-             end) =~ "video/2"
-    end
+    {bad, _, _} = Emerge.Engine.encode_full(Emerge.Engine.diff_state_new(), unsupported)
+    assert {:error, reason} = Native.tree_upload(Native.tree_new(), bad)
+    assert reason =~ "unsupported animation keyframe field"
+    assert {:error, ^reason} = Native.renderer_upload(start(config(:warn_and_skip)), bad)
   end
 
   test "routed video respects installed capabilities, preserves sibling identity and installs new callbacks" do
     {pid, r} =
       Headless.mount(
         {60, 24},
-        fn -> row([width(fill()), height(fill())], [hidden(), shown(:red, :first)]) end,
+        fn -> row([width(fill()), height(fill())], [video_overlay(), shown(:red, :first)]) end,
         [],
         unsupported_features: :warn_and_skip
       )
@@ -626,13 +619,11 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     red = Headless.pixels()
     assert binary_part(red, 0, 4) == <<255, 0, 0, 255>>
     old = Headless.accepted_state(pid, 1)
-    video? = supports_video?(r)
-    assert length(old.vdom.children) == if(video?, do: 2, else: 1)
+    assert length(old.vdom.children) == 2
     button = List.last(old.vdom.children)
-    assert map_size(old.event_registry) == if(video?, do: 2, else: 1)
+    assert map_size(old.event_registry) == 2
     press(r)
-    first = if video?, do: :overlay, else: :first
-    assert_receive {:application, ^first}
+    assert_receive {:application, :overlay}
     target = self()
 
     log =
@@ -642,7 +633,7 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
           {:scene,
            fn ->
              send(target, :invalid_scene)
-             row([], [hidden(), %{shown(:blue, :invalid) | key: :video}])
+             row([], [video_overlay(), %{shown(:blue, :invalid) | key: :video}])
            end}
         )
 
@@ -650,7 +641,7 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
         assert Headless.accepted_state(pid, 1).accepted == old.accepted
         assert {:ok, ^red} = EmergeSkia.render_to_pixels(r)
         press(r)
-        assert_receive {:application, ^first}
+        assert_receive {:application, :overlay}
       end)
 
     assert log =~ "duplicate explicit key"
@@ -665,7 +656,7 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
 
     Headless.pixels_matching(&(&1 == :binary.copy(<<0, 0, 255, 255>>, 60 * 24)))
     new = Headless.accepted_state(pid, 2)
-    assert length(new.vdom.children) == if(video?, do: 2, else: 1)
+    assert length(new.vdom.children) == 2
     updated = hd(new.vdom.children)
     assert updated.id == button.id
     assert map_size(new.event_registry) == 1
@@ -687,15 +678,10 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     {state, _} = EmergeSkia.upload_tree(r, shown(:red, :old))
     red = Headless.pixels()
     assert binary_part(red, 0, 4) == <<255, 0, 0, 255>>
-    skipped = hidden()
+    skipped = video_overlay()
     malformed = %{skipped | nearby: [{:in_front, %{text("x") | attrs: %{content: <<255>>}}}]}
 
-    {error, message} =
-      if supports_video?(r),
-        do: {RuntimeError, ~r/invalid UTF-8/},
-        else: {ArgumentError, ~r/invalid skipped subtree/}
-
-    assert_raise error, message, fn ->
+    assert_raise RuntimeError, ~r/invalid UTF-8/, fn ->
       EmergeSkia.patch_tree(r, state, malformed)
     end
 
@@ -805,7 +791,7 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
         EmergeSkia.upload_tree(strict, tree)
       end
 
-      projected = EmergeSkia.Compatibility.project(permissive, tree)
+      projected = EmergeSkia.FeatureProjection.project(permissive, tree)
       assert projected.attrs == tree.attrs
 
       kept =
@@ -1546,7 +1532,7 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
       end
 
       assert %{children: [%{attrs: %{height: :content, on_click: _} = attrs, children: [^body]}]} =
-               EmergeSkia.Compatibility.project(permissive, tree)
+               EmergeSkia.FeatureProjection.project(permissive, tree)
 
       refute Map.has_key?(attrs, :animate_change)
     end
@@ -1683,7 +1669,8 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
         EmergeSkia.upload_tree(strict, doc)
       end
 
-      assert EmergeSkia.Compatibility.project(permissive, doc) == wrap.(panel.(height(content())))
+      assert EmergeSkia.FeatureProjection.project(permissive, doc) ==
+               wrap.(panel.(height(content())))
     end
   end
 
@@ -1706,7 +1693,7 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
       end
 
       assert %{children: [%{attrs: %{width: :content} = attrs}]} =
-               EmergeSkia.Compatibility.project(permissive, tree)
+               EmergeSkia.FeatureProjection.project(permissive, tree)
 
       refute Map.has_key?(attrs, :animate_change)
     end

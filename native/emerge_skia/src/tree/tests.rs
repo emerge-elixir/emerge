@@ -101,14 +101,25 @@ fn upload(nodes: &[Bytes]) -> Bytes {
     patch(0, root, nodes)
 }
 fn patch(target: u64, root: u64, nodes: &[Bytes]) -> Bytes {
-    b"EMRG\x0a"
+    // Give each distinct test declaration a message-local index, in first-use order.
+    let mut index = HashMap::new();
+    let mut defs = Vec::new();
+    let records: Vec<_> = nodes
         .iter()
-        .copied()
-        .chain(target.to_be_bytes())
-        .chain(root.to_be_bytes())
-        .chain((nodes.len() as u32).to_be_bytes())
-        .chain(nodes.iter().flatten().copied())
-        .collect()
+        .map(|row| {
+            if row[9] & 1 == 0 {
+                return row.clone();
+            }
+            let len = u32::from_be_bytes(row[10..14].try_into().unwrap()) as usize;
+            let raw = &row[14..14 + len];
+            let id = index.entry((row[8], raw)).or_insert_with(|| {
+                defs.push((row[8], raw.to_vec()));
+                (defs.len() - 1) as u32
+            });
+            [&row[..10], &id.to_be_bytes(), &row[14 + len..]].concat()
+        })
+        .collect();
+    attribute_table::table(target, root, &defs, &records)
 }
 fn attr_record(id: u64, kind: u8, raw: Bytes) -> Bytes {
     id.to_be_bytes()

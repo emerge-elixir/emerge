@@ -73,8 +73,7 @@ defmodule ShowcaseTabs do
     {:ok, renderer} = EmergeSkia.start(config)
 
     try do
-      true = EmergeSkia.Compatibility.enabled?(renderer)
-      11 = EmergeSkia.Native.emrg_version()
+      true = EmergeSkia.Native.skips_features?(renderer)
 
       IO.puts(
         "producer source=#{Reconcile.__info__(:compile)[:source]} OTP=#{System.otp_release()} Elixir=#{System.version()}"
@@ -109,7 +108,9 @@ defmodule ShowcaseTabs do
     idx = if old, do: old.index, else: %Index{}
     routes = %EventRegistry.Changes{registry: idx.routes}
     {build, tree} = time(round, fn -> EmergeDemo.render(state) end)
-    {project, projected} = time(round, fn -> EmergeSkia.Compatibility.project(renderer, tree) end)
+
+    {project, projected} =
+      time(round, fn -> EmergeSkia.FeatureProjection.project(renderer, tree) end)
 
     update = fn -> Reconcile.update(old, projected, idx.next_id, routes, :binary, idx) end
 
@@ -222,7 +223,7 @@ defmodule ShowcaseTabs do
   def profile_click(viewport, click) do
     calls = [
       {EmergeDemo, :render, 1},
-      {EmergeSkia.Compatibility, :project, 2},
+      {EmergeSkia.FeatureProjection, :project, 2},
       {Reconcile, :update, 6},
       {Patch, :encode, 2}
     ]
@@ -246,7 +247,7 @@ defmodule ShowcaseTabs do
   # Locate the actual routed tab buttons once, outside measurement, using the same
   # initial declaration and size. Sample the flat active fill, not a glyph or hover color.
   def tab_buttons(renderer, state, {width, height}) do
-    tree = EmergeSkia.Compatibility.project(renderer, EmergeDemo.render(state))
+    tree = EmergeSkia.FeatureProjection.project(renderer, EmergeDemo.render(state))
 
     {wire, initial} =
       Emerge.Engine.DiffState.diff_and_encode_binary(Emerge.Engine.diff_state_new(), tree)

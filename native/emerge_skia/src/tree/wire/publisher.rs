@@ -796,13 +796,7 @@ impl Publisher {
             }
         }
         let tree = b.root_stats(e);
-        if t.nodes > 1_000_000
-            || media.bytes().saturating_add(
-                t.raw + 18 * t.nodes + 8 * t.nodes.saturating_sub(1) + tree.mounts + 25,
-            ) > MAX_BYTES
-        {
-            return Err("patched declarations exceed storage limit".into());
-        }
+        check_declarations(t.nodes, t.raw, tree.mounts, media.bytes())?;
         t.words = if t.hosts != 0 {
             b.paragraph_words(e, t.words)
         } else {

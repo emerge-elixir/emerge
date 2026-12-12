@@ -255,7 +255,6 @@ fn scrolling_a_shadow_loop_keeps_the_scroll_and_shadow_on_the_same_frame() {
 
 #[test]
 fn malformed_material_rows_cannot_replace_the_accepted_scene_or_clock() {
-    use super::super::attribute_table::{record, table};
     let good = shadow(1., 2., [0, 0, 0, 96]);
     let s = |fields: &[Bytes]| {
         block(&[
@@ -292,9 +291,8 @@ fn malformed_material_rows_cannot_replace_the_accepted_scene_or_clock() {
         let attrs = s(&[good.clone(), invalid]);
         for wire in [
             set(1, 4, attrs.clone()),
-            table(1, 1, &[(4, attrs.clone())], &[record(1, 0, 4, &[])]),
-            doc(attrs.clone()),
-            table(0, 1, &[(4, attrs)], &[record(1, 0, 4, &[])]),
+            patch(1, 1, &[node(1, 4, attrs.clone(), &[])]),
+            doc(attrs),
         ] {
             assert!(p.apply(&wire, 4.).is_err());
             assert!(d.patch(&wire).is_err());

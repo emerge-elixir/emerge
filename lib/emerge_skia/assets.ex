@@ -223,21 +223,17 @@ defmodule EmergeSkia.Assets do
 
   @max_font_bytes 16 * 1024 * 1024
   defp read_font(Transport.Native, path) do
-    if EmergeSkia.Native.registered_fonts?() do
-      # Bound the caller's binary too, including a file growing after open.
-      with {:ok, result} <-
-             File.open(path, [:read, :binary], fn io ->
-               case IO.binread(io, @max_font_bytes + 1) do
-                 data when is_binary(data) and byte_size(data) <= @max_font_bytes -> {:ok, data}
-                 data when is_binary(data) -> {:error, :file_too_large}
-                 :eof -> {:ok, <<>>}
-                 error -> error
-               end
-             end),
-           do: result
-    else
-      File.read(path)
-    end
+    # Bound the caller's binary too, including a file growing after open.
+    with {:ok, result} <-
+           File.open(path, [:read, :binary], fn io ->
+             case IO.binread(io, @max_font_bytes + 1) do
+               data when is_binary(data) and byte_size(data) <= @max_font_bytes -> {:ok, data}
+               data when is_binary(data) -> {:error, :file_too_large}
+               :eof -> {:ok, <<>>}
+               error -> error
+             end
+           end),
+         do: result
   end
 
   defp read_font(_transport, path), do: File.read(path)

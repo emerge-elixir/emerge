@@ -14,7 +14,7 @@ value validation; the separately validated slider configuration is unaffected.
 
 Native `attrs::Color` includes a gradient whose shared stop array contains only
 `SolidColor`. Backgrounds use `Background::Color` for both solids and gradients;
-there is no separate gradient background model. EMRG v10 retains color tag `3`
+there is no separate gradient background model. EMRG v11 retains color tag `3`
 for gradients, including inside background variant `0`. Background variants `1`
 and `3` are retired. The native behavior below describes the pre-cut renderer;
 gradient painting is not ported to the current binary CPU headless path.

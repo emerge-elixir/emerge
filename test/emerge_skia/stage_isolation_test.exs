@@ -1949,7 +1949,7 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
     end
 
     defp pools_progress do
-      wire = <<"EMRG", 10, 0::64, 0::64, 0::32>>
+      wire = <<"EMRG", 11, 0::64, 0::64, 0::32, 0::32>>
       cpu = Task.async(fn -> Native.tree_roundtrip(wire) end)
 
       io =

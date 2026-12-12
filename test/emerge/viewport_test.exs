@@ -701,7 +701,7 @@ defmodule Emerge.ViewportTest do
       capture_log([level: :info], fn ->
         assert {:noreply, %{}} =
                  Emerge.Runtime.Viewport.handle_info(
-                   {:emerge_skia_log, :info, "event_runtime", "input begin"},
+                   {:emerge_skia_log, :debug, "event_runtime", "input begin"},
                    %{}
                  )
       end)

@@ -17,66 +17,51 @@ fn a_retired_branch_releases_its_wire_names_without_rekeying_its_storage() {
     let row = || block(&[px(1, 80.), px(2, 10.)]);
     let red = bar(&[fade()]);
     let blue = block(&[px(1, 20.), px(2, 10.), color([0, 0, 255]), vec![40, 1]]);
-    for shared in [false, true] {
-        let branch = |target, attrs: Bytes| {
-            if shared {
-                table(
-                    target,
-                    1,
-                    &[(1, row()), (4, attrs), (5, text(""))],
-                    &[
-                        record(1, 0, 1, &[card]),
-                        record(card, 1, 4, &[label]),
-                        record(label, 2, 5, &[]),
-                    ],
-                )
-            } else {
-                patch(
-                    target,
-                    1,
-                    &[
-                        node(1, 1, row(), &[card]),
-                        node(card, 4, attrs, &[label]),
-                        node(label, 5, text(""), &[]),
-                    ],
-                )
-            }
-        };
-        let mut t = Tree::for_session(400);
-        let seal = scene(80., 10.);
-        t.upload(&branch(0, red.clone())).unwrap();
-        let old_keys = [card, label].map(|id| t.elements.ids[&id]);
-        let old = seal(&mut t);
-        let (pressed, id, ..) = old.hits.target_at(old.viewport, 2., 2.).unwrap();
-        assert_eq!(id, card);
-        t.patch(&patch(card, 0, &[])).unwrap();
-        let absent = seal(&mut t);
-        assert!(absent.hits.target_at(absent.viewport, 2., 2.).is_none());
-        assert_eq!(&absent.rasterize().unwrap()[..4], &[0; 4]);
-        assert!(t.patch(&set(label, 5, text("stale"))).is_err());
-        t.patch(&branch(1, blue.clone())).unwrap();
-        let fresh = seal(&mut t);
-        let (key, id, ..) = fresh.hits.target_at(fresh.viewport, 2., 2.).unwrap();
-        assert_eq!(id, card);
-        assert_ne!(key, pressed);
-        assert!(!fresh.hits.has_target(pressed));
-        assert!(old.hits.has_target(pressed));
-        assert_eq!(&old.rasterize().unwrap()[..4], &[255, 0, 0, 255]);
-        assert_eq!(&fresh.rasterize().unwrap()[..4], &[0, 0, 255, 255]);
-        let live_keys = [card, label].map(|id| t.elements.ids[&id]);
-        assert!(old_keys.iter().all(|&k| t.elements.slots[k].private()));
-        let ids = std::iter::once(card).chain(10..110).collect::<Vec<_>>();
-        let records = std::iter::once(edges(1, 1, &ids))
-            .chain((10..110).map(|id| node(id, 6, block(&[]), &[])))
-            .collect::<Vec<_>>();
-        t.patch(&patch(1, 1, &records)).unwrap(); // evict the cache under pressure
-        for ((old, new), id) in old_keys.into_iter().zip(live_keys).zip([card, label]) {
-            assert!(!t.elements.slots.contains_key(old));
-            assert_eq!(t.elements.live(id), Some(new));
-        }
-        t.patch(&set(label, 5, text("new"))).unwrap();
-        assert!(seal(&mut t).hits.has_target(key));
+    let branch = |target, attrs: Bytes| {
+        patch(
+            target,
+            1,
+            &[
+                node(1, 1, row(), &[card]),
+                node(card, 4, attrs, &[label]),
+                node(label, 5, text(""), &[]),
+            ],
+        )
+    };
+    let mut t = Tree::for_session(400);
+    let seal = scene(80., 10.);
+    t.upload(&branch(0, red.clone())).unwrap();
+    let old_keys = [card, label].map(|id| t.elements.ids[&id]);
+    let old = seal(&mut t);
+    let (pressed, id, ..) = old.hits.target_at(old.viewport, 2., 2.).unwrap();
+    assert_eq!(id, card);
+    t.patch(&patch(card, 0, &[])).unwrap();
+    let absent = seal(&mut t);
+    assert!(absent.hits.target_at(absent.viewport, 2., 2.).is_none());
+    assert_eq!(&absent.rasterize().unwrap()[..4], &[0; 4]);
+    assert!(t.patch(&set(label, 5, text("stale"))).is_err());
+    t.patch(&branch(1, blue.clone())).unwrap();
+    let fresh = seal(&mut t);
+    let (key, id, ..) = fresh.hits.target_at(fresh.viewport, 2., 2.).unwrap();
+    assert_eq!(id, card);
+    assert_ne!(key, pressed);
+    assert!(!fresh.hits.has_target(pressed));
+    assert!(old.hits.has_target(pressed));
+    assert_eq!(&old.rasterize().unwrap()[..4], &[255, 0, 0, 255]);
+    assert_eq!(&fresh.rasterize().unwrap()[..4], &[0, 0, 255, 255]);
+    let live_keys = [card, label].map(|id| t.elements.ids[&id]);
+    assert!(old_keys.iter().all(|&k| t.elements.slots[k].private()));
+    let ids = std::iter::once(card).chain(10..110).collect::<Vec<_>>();
+    let records = std::iter::once(edges(1, 1, &ids))
+        .chain((10..110).map(|id| node(id, 6, block(&[]), &[])))
+        .collect::<Vec<_>>();
+    t.patch(&patch(1, 1, &records)).unwrap(); // evict the cache under pressure
+    for ((old, new), id) in old_keys.into_iter().zip(live_keys).zip([card, label]) {
+        assert!(!t.elements.slots.contains_key(old));
+        assert_eq!(t.elements.live(id), Some(new));
     }
+    t.patch(&set(label, 5, text("new"))).unwrap();
+    assert!(seal(&mut t).hits.has_target(key));
 }
 
 #[test]
@@ -239,9 +224,7 @@ fn privatizing_a_running_visual_preserves_its_sample_without_running_its_old_clo
     let mut t = Tree::for_session(0);
     let at = Instant::now();
     let attrs = bar(&[scalar_spec(35, &[1., 0.], 100., "linear", &[1])]);
-    p.apply(&strip(false, attrs), 1.)
-        .unwrap()
-        .install_at(&mut t, at);
+    p.apply(&strip(attrs), 1.).unwrap().install_at(&mut t, at);
     let frame = scene(80., 10.);
     present_initial(&mut t, at, 80., 10., 1.);
     t.sample_motion(at + Duration::from_millis(58));

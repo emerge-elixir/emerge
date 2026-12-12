@@ -1,31 +1,7 @@
-# Run in a fresh VM with the current wrapper and the selected NIF under its
-# app's priv/native. Pass `box_fade` for v1 bit 9, `fade` for bit 8, `box` for bit 7, `height` for bit 6, `handoff` for bit 5, `styled` for bit 4, `grouped` for bit 3, `paired` for bit 2 only, or `older` for an alpha/size NIF.
 defmodule PairedPaintProbe do
   use Emerge.UI
-  import Bitwise
-  alias EmergeSkia.Native
 
-  def check!(version)
-      when version in [
-             "box_fade",
-             "fade",
-             "box",
-             "height",
-             "handoff",
-             "styled",
-             "grouped",
-             "paired",
-             "older"
-           ] do
-    expected = version != "older"
-    grouped = version in ["box_fade", "fade", "box", "height", "handoff", "styled", "grouped"]
-    styled = version in ["box_fade", "fade", "box", "height", "handoff", "styled"]
-    handoff = version in ["box_fade", "fade", "box", "height", "handoff"]
-    height_handoff = version in ["box_fade", "fade", "box", "height"]
-    box_handoff = version in ["box_fade", "fade", "box"]
-    opacity_handoff = version in ["box_fade", "fade"]
-    box_opacity = version == "box_fade"
-
+  def check! do
     {:ok, r} =
       EmergeSkia.start(%Emerge.Config{
         assets: [otp_app: :emerge],
@@ -34,15 +10,6 @@ defmodule PairedPaintProbe do
       })
 
     try do
-      {:ok, %{capabilities: caps}} = Native.renderer_info(r)
-      ^expected = match?({1, flags} when (flags &&& 4) != 0, caps[:animation_families])
-      ^grouped = match?({1, flags} when (flags &&& 8) != 0, caps[:animation_families])
-      ^styled = match?({1, flags} when (flags &&& 16) != 0, caps[:animation_families])
-      ^handoff = match?({1, flags} when (flags &&& 32) != 0, caps[:animation_families])
-      ^height_handoff = match?({1, flags} when (flags &&& 64) != 0, caps[:animation_families])
-      ^box_handoff = match?({1, flags} when (flags &&& 128) != 0, caps[:animation_families])
-      ^opacity_handoff = match?({1, flags} when (flags &&& 256) != 0, caps[:animation_families])
-      ^box_opacity = match?({1, flags} when (flags &&& 512) != 0, caps[:animation_families])
       paint = fn a, b -> Animation.animate([[a], [b]], 800, :linear, :loop) end
 
       rows = [
@@ -188,21 +155,8 @@ defmodule PairedPaintProbe do
       {state, %{children: children}} =
         EmergeSkia.upload_tree(r, row([width(px(80)), height(px(24))], cards))
 
-      [
-        ^expected,
-        ^expected,
-        true,
-        ^grouped,
-        ^styled,
-        ^grouped,
-        ^grouped,
-        ^grouped,
-        ^grouped,
-        true,
-        ^expected,
-        ^expected
-      ] =
-        Enum.map(children, &Map.has_key?(&1.attrs, :animate_change))
+      12 = length(children)
+      true = Enum.all?(children, &Map.has_key?(&1.attrs, :animate_change))
 
       true =
         Enum.all?(Enum.zip(cards, children), fn {a, b} ->
@@ -212,24 +166,9 @@ defmodule PairedPaintProbe do
         end)
 
       %{background: :green} = Enum.at(children, 4).attrs.mouse_over
-      ^height_handoff = Map.has_key?(Enum.at(children, -3).attrs, :animate_enter)
-      kept_box_opacity = box_opacity or not grouped
-
-      for i <- [-7, -6],
-          do: ^kept_box_opacity = Map.has_key?(Enum.at(children, i).attrs, :animate_enter)
-
-      kept_opacity_enter = opacity_handoff or not grouped
-      ^kept_opacity_enter = Map.has_key?(Enum.at(children, -5).attrs, :animate_enter)
+      true = children |> Enum.take(-7) |> Enum.all?(&Map.has_key?(&1.attrs, :animate_enter))
       0.75 = Enum.at(children, -5).attrs.alpha
-      kept_box_enter = box_handoff or not grouped
-      ^kept_box_enter = Map.has_key?(Enum.at(children, -4).attrs, :animate_enter)
-      kept_enter = handoff or not expected
-      ^kept_enter = Map.has_key?(Enum.at(children, -2).attrs, :animate_enter)
-      kept_height_enter = height_handoff or not expected
-      ^kept_height_enter = Map.has_key?(List.last(children).attrs, :animate_enter)
-
-      # Withdraw tag 66 on the retained occurrence. Older pair-capable NIFs
-      # must not have captured an entrance that blocks this size retarget.
+      # Withdraw tag 66 on the retained occurrence and retarget its size.
       next =
         el(
           [
@@ -259,30 +198,28 @@ defmodule PairedPaintProbe do
 
       for i <- [-7, -6] do
         a = Enum.at(tree.children, i).attrs
-        ^grouped = Map.has_key?(a, :animate_change)
+        true = Map.has_key?(a, :animate_change)
         %{height: {:px, 30}, alpha: 1.0} = a
       end
 
       fade_attrs = Enum.at(tree.children, -5).attrs
-      ^grouped = Map.has_key?(fade_attrs, :animate_change)
+      true = Map.has_key?(fade_attrs, :animate_change)
       %{width: {:px, 26}, alpha: 1.0} = fade_attrs
       box_attrs = Enum.at(tree.children, -4).attrs
-      ^grouped = Map.has_key?(box_attrs, :animate_change)
+      true = Map.has_key?(box_attrs, :animate_change)
       %{width: {:px, 28}, height: {:px, 32}} = box_attrs
       last = Enum.at(tree.children, -2).attrs
       tall = List.last(tree.children).attrs
-      ^expected = Map.has_key?(tall, :animate_change)
+      true = Map.has_key?(tall, :animate_change)
       {:px, 30} = tall.height
-      ^expected = Map.has_key?(last, :animate_change)
+      true = Map.has_key?(last, :animate_change)
       {:px, 26} = last.width
 
-      IO.puts(
-        "#{version}: height/box opacity=#{box_opacity}, width/opacity=#{opacity_handoff}, box=#{box_handoff}, entrance/paint/height=#{height_handoff}, entrance/paint/width=#{handoff}, styled pair=#{styled}, paint + group=#{grouped}, paint + width=#{expected}; historical alpha pair, ordinary width and listeners preserved"
-      )
+      IO.puts("Paired animation, change and entrance handoffs verified")
     after
       EmergeSkia.stop(r)
     end
   end
 end
 
-PairedPaintProbe.check!(List.last(System.argv()))
+PairedPaintProbe.check!()

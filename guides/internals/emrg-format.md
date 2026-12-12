@@ -1,10 +1,10 @@
 # EMRG Binary Format Specification
 
-`Emerge.Engine.Patch` and `Emerge.Engine.Serialization` use the same format.
+`Emerge.Engine.Patch` and `Emerge.Engine.Serialization` use the same internal format. Elixir and the NIF ship together. The version byte detects a mismatch; it does not negotiate compatibility.
 
 ## Overview
 
-EMRG v11 (and its inline-attribute predecessor v10) encodes **`patch(target, subtree)`**. The body contains its root ID and
+EMRG v11 encodes **`patch(target, subtree)`**. The body contains its root ID and
 zero or more shallow definitions. A fully declared first mount targets the
 vacant viewport (`0`). An empty binary means no tree change, not clear.
 
@@ -12,13 +12,12 @@ vacant viewport (`0`). An empty binary means no tree change, not clear.
 
 ```text
 "EMRG"            # 4 bytes ASCII magic
-version           # u8: 10 or 11; all multibyte fields below are big-endian
+version           # u8: 11; all multibyte fields below are big-endian
 target            # u64 occurrence being replaced, 0 only when vacant
 body_root         # u64; 0 = empty, no records; a bare live ID can be promoted
 record_count      # u32; counts occurrence records, not references or live nodes
-if version == 11:
-  attr_count      # u32, at most record_count
-  attr_table...   # attr_count × (type_tag:u8, length:u32, native_bytes[length])
+attr_count        # u32, at most record_count
+attr_table...     # attr_count × (type_tag:u8, length:u32, native_bytes[length])
 ```
 
 ## Node Record
@@ -30,8 +29,7 @@ id                # 8 bytes unsigned, big-endian
 type_tag          # 1 byte unsigned
 fields            # u8; bit 0: replace attrs, bit 1: replace edges; others zero
 if fields & 1:
-  if version == 11: attr_index:u32  # zero-based; entry kind must equal type_tag
-  if version == 10: attrs_len:u32, attrs_bin[attrs_len]
+  attr_index:u32  # zero-based; entry kind must equal type_tag
 if fields & 2:
   child_count     # u16
   children...     # ordered ordinary child IDs, u64 each
@@ -96,9 +94,7 @@ slider      -> 13
 wrapped_column -> 14
 ```
 
-Tag 14 is an addition to v10. The header, the first thirteen tags, child
-references and attribute encoding are unchanged. Older retained readers
-reject the new kind, not the whole format. Paragraph and TextColumn use the
+Paragraph and TextColumn use the
 existing tags `7` and `8` and ordinary declared child order. No line fragments,
 float offsets, glyph ranges or continuation hit boxes cross the wire.
 
@@ -218,138 +214,55 @@ endpoints accept pixels, content, fill and weighted fill in any pairing. `min` a
 keyframes and change policies. Other animated properties retain their existing
 shape-compatibility checks.
 
-The historical extension bit 62 admits a regular scale-and-rotate pair on a fixed pixel-size El
-in the ordinary children of a WrappedRow. It can contain one Column of up to
-eight El labels with explicit font sizes and one Text each. Scale keys must
-be in `[0.25, 4]`; no other clock, interaction style, art, scrollport or Nearby
-is admitted in the card. The first scale sets the local layout and font metrics;
-subsequent samples transform that local box, its ink and inverse picks together.
-The wrapped line reserves its current axis-aligned bounds. No new wire tag.
+### Effective attributes and ownership
 
-New native readers also report an optional `animation_families: {1, flags}` in
-native renderer-info capabilities. Bit 0 supports standalone regular layout
-scale, layout turn, or both on fixed pixel-size block boxes. Projected scale
-requires an ordinary block parent, keys in `[0.25, 4]`, and local layout inputs;
-there is no label schema or child-count limit. Siblings use sampled occupied
-bounds; drawing and picking use the same local box. Inherited device-space text
-metrics, intrinsic media, tiled backgrounds, fitted paragraphs, device-space editor/port geometry,
-Nearby, and competing child clocks are not proved by this projection. Detached
-fixed boxes lay out key zero normally. Bit 1 supersedes the bit-0 projection:
-standalone layout transform keys on ordinary element owners use
-ordinary context, measure, flow and paint at the sampled attributes. Descendant
-text, editors, attachments and media do not require a separate classifier.
-Layout turn still requires definite pixel axes. Bit 2 allows a regular paint table on an El alongside one independent literal pixel width or height change. The two tables retain their own clocks and installed receipts. This covers scalar paint transforms/opacity, solid colors and an already supported single paint material; it does not admit image keyframes, interaction variants, multi-field change groups or additional fill participants. Bit 3 adds a disjoint tag-84 field group to the same eligible paint table. Each changed width/height must be literal pixels; changed paint X/Y, turn, zoom and alpha must be authored and distinct from the regular fields. Each field retains its own timing and installed scalar. There is no new wire field, interaction/lifecycle composition or symbolic-axis proof. Bit 4 permits solid background/font color overrides (tags 46/59/60) on a bit-2 or bit-3 literal/scalar pairing. No regular row may own an ink channel selected by any variant, including an inactive one. This does not widen material, fill or lifecycle admission.
+Live admission checks the complete declaration and placement, not a feature
+mask. `:warn_and_skip` projects unsupported animation policies before matching;
+it does not change the wire grammar. Raw messages always face native validation.
+See [the animation plan](../../plans/general-animation.md) for admission examples
+and the historical rollout. No extension or family bits are exchanged.
 
-Bit 5 admits a width-only pixel axis in tag 66 (optional bounded translation, alpha and solid ink as before), followed by compatible paint rows in tag 65 and a literal width change in tag 84 on an El. On the release frame the successor row is at zero and the pending width at its source. Only installation of that exact release starts the two clocks. Removing the paint table from this captured pair leaves its width handoff intact, including on a text-bearing El. Standalone width-change entrance sites are unchanged.
+- **Regular (`65`).** Layout scale and turn use ordinary context, measurement,
+  flow and paint at the sampled attributes. Turn requires definite pixel axes.
+  Eligible typography tables sample size and letter/word spacing. Compound
+  tables can combine box fields with compatible solid/gradient inks and shadow
+  slots. Validate every row and charge reachable intermediate data and the
+  compiled row index; the index is not on the wire. Detached output uses key zero.
+- **Entrance (`66`).** Only a new live attachment captures an entrance; later
+  edits cannot replay it. Paint entrances can run on layout containers. On an
+  eligible El, a change may take over captured literal dimensions, translation,
+  rotation, scale or alpha. Each successor starts at its installed source with
+  its own timing. Only installation of the release frame starts pending runs.
+  A withdrawn field returns to its authored value. Detached output ignores the clock.
+- **Exit (`67`).** Once-only translation and/or alpha can apply to any non-root
+  subtree. Removal freezes installed visual records, including ordinary and
+  Nearby edges, without input. Only installation of the terminal exit frame
+  permits reclamation. Size exits require a non-root layout container and
+  independently bounded literal pixel operands. A detached tree validates but
+  never plays an exit; it can still display regular key zero.
+- **Change (`84`).** A supported paint table can coexist with disjoint literal
+  dimension and scalar changes. Compare authored alpha before byte rounding.
+  Each changed field retains its own timing and installed value. Interaction
+  variants, including inactive ones, cannot compete for an owned field.
+  Check against the original entrance capture even if tag `66` was withdrawn.
 
-Bit 6 admits the matching literal-height handoff, including a height entrance
-with only a height change on an independent El leaf. It does not allow cross-axis
-or grouped change successors. Both axes use the regular cursor, entrance offset,
-one pending size run and the installed receipt. This does not extend fill, exit,
-interaction, or material composition.
+### Measured dimensions and shared space
 
-Bit 7 admits both literal axes in tag 66 followed by a width and/or height
-change in tag 84, optionally with eligible regular paint in tag 65. At release,
-each changed target starts at its own captured final pixel value; an unchanged
-or withdrawn target uses its authored value. The installed release starts the
-remaining runs together, not at a shared rate. A width/height-only group has
-no authored change targets for paint turn, zoom or alpha, so those offset slots
-can hold the entrance offset and axes.
+A content-width Row with fixed height can read independent Text, Image and
+measured subtree widths at the settled cross-height. A fill-width content-height
+Column in an independent Column can read fitted heights after width allocation,
+including paragraphs and images. Measure with inherited metrics, insets and gaps.
+Nearby edges do not charge the natural extent. A replacement image request keeps
+the bound picture; a changed fitted extent invalidates the target, but changing
+only the pixels does not restart the clock.
 
-Bit 8 admits a literal width and alpha in tag 66 followed by a width and/or
-alpha change in tag 84. Eligible tag 65 paint must be disjoint from all
-changed fields. Compare authored alpha as a wire scalar, not as the rounded
-paint byte. The installed release starts each pending field at its own source
-and with its own timing. Internally a group binds only the raw targets it
-reads: turn in slot 1, alpha in 2, zoom in 3. On the width/alpha path slots 1
-and 3 instead hold the entrance offset and its captured fields. No passive
-mount storage, exit option or material operand was added.
-
-Bit 9 extends bit 8 to a height or two-axis pixel entrance with alpha. Tag 84
-may own any subset of the captured dimensions and opacity, each with its own
-timing. A height/alpha capture cannot supply width. Neither the wire rows nor
-the stored offsets change: all size/alpha subsets leave the turn and zoom
-slots free, and admission charges for each pending field. A NIF with bit 8 but
-not bit 9 keeps its width/alpha support; on height/box plus opacity, the skip
-policy keeps a supported regular/change pair rather than the entrance.
-
-Bit 10 admits tag 84's single height change on a fill-width, content-height
-Column in an ordinary independently sized Column. Ordinary children are empty
-nodes or fill-width, naturally sized paragraphs with one text child, as in the
-El accordion. Insets and gaps are bounded. The natural target comes from the
-ordinary Column reflow at the offered width; the installed logical height is
-the source. A Nearby edge neither supplies nor consumes natural height. No new
-wire representation or per-mount slot. Without bit 10, skip removes the Column
-policy but retains ordinary layout, listeners and eligible El accordions.
-
-Family bit 11 extends bit 10 to width-driven Image children: bare content
-height and fill or bounded literal pixel width. Ordinary image measurement
-uses the currently bound source; a replacement request does not unbind it.
-A changed fitted height invalidates the Column target. An equal-dimension
-pixel replacement repaints without changing the height clock. Without bit 11,
-paragraph-only Columns retain bit 10 support; an image Column loses just its
-change policy under skip. The older El accordion site is unchanged.
-
-Family bit 12 admits tag 84's single content-width change on a fixed-pixel-height
-Row in an ordinary Row. Its ordinary children are unpadded single-line Text
-with independent natural widths. Ordinary Measure supplies the width at the
-inherited metrics, including bounded owner padding and gaps. No width from a
-sample or Nearby edge enters that measurement. Older renderers under skip
-retain the Row, children and listeners without its change policy; El label
-support remains independent. No new tags or declarations.
-
-Family bits 13–16 are independent additions:
-
-- 13 allows fixed-pixel-height, content-width Image children alongside Text in a bit-12 Row, and permits that Row under a WrappedRow. Ordinary Measure reads the bound image aspect; ordinary wrapping uses the sampled width.
-- 14 admits bounded passive pixel slots and ordinary gaps in the finite-plus-loop shared pool. Only the finite owners have deadlines; subtract fixed charges and all gaps from the current inner offer.
-- 15 allows tag 66 to supply captured paint X/Y to tag 84, including translation without a size entrance. A discarded release cannot start either the changed fields or optional disjoint regular paint.
-- 16 allows bounded alpha in interaction variants alongside eligible disjoint scalar clocks. Check ownership across all variants, not just the installed selection.
-
-Family bit 17 admits finite two-row tag-65 literal-pixel to plain-fill width curves in a stationary fixed-width WrappedRow. Independent empty El peers supply pixel charges or zero fill minima. Partition the *goal* with the ordinary wrap rule and divide only within each goal line. Actual breaks and passive shares still come from ordinary Flow at each sampled width. Returning to symbolic fill at joint completion avoids spurious breaks from summing rounded pixel shares. No tag or clock is added. A library without bit 17 omits just the unsupported curves under skip.
-
-Family bit 18 extends bit 17 to passive fixed-pixel-height, content-width Image peers. Their current bound sources supply independent width charges, including ordinary placeholder and padding. No Image policy, allocation receipt or wire operand is added. A library with bit 17 alone still admits the empty-cell pool, not the image pool.
-
-Family bit 19 admits a direct passive, unpadded single-line Text with natural axes in the bit-17 pool. Use ordinary measured widths, not character counts or raster bounds. A font or display change can reoffer the line without a text edit. No new tag, clock, reservation on the label, or implied support for a container around it. Bit 18 alone still admits the Image case, not the Text case.
-
-Family bit 20 extends intrinsic operands to stationary layout subtrees: independent measured width (including a padded label on a wrap line), width at a known cross-height in a fixed-height content Row, and fitted height after ordinary width allocation in a content-height Column. An independently fixed Row may supply the containing Column's share. The negative edge facts fold over ordinary children during admission, including resident ancestors on sparse edits; they carry no geometry or timing.
-
-Family bit 21 admits a wrap host with an independently offered fill width, finite weighted destinations, passive measured fill minima and static cap redistribution, and a sole looping pixel-to-fill owner. A bounded group of empty forward owners with one loop, no horizontal gap and zero goal minima has exactly one destination line: use the linear finite/loop forecast even if the sampled pixel row wraps. The loop retains its authored period on reoffer; on crossing periods only the current interval matters. At finite joint release restore each terminal key, not unit fill. No EMRG record or new NIF export.
-
-Family bit 22 extends El entrances and their successors to paint turn and bounded paint zoom (tags 33/34, not layout transforms). Tag 84 may take over only captured scalar fields; tag 65 keeps its own timing. On eligible scalar compositions tags 46/59/60 can select disjoint solid border, background and font colors or bounded alpha. Check every declared variant against the original mount capture, not just against the current tag 66 or the installed selection. No new record, export or changed detached clock behavior.
-
-Family bit 23 admits one looping pixel-to-fill width beside finite pixel-to-fill widths across changing WrappedRow lines. Partition separately for the loop goal (frozen finite charges) and the finite goals (frozen loop charge). Use ordinary measured slots, minima, caps and gaps in each partition; ordinary layout places the sampled widths. Earlier libraries retain their own live admission rules. No wire change.
-
-Family bit 24 extends tag 66 paint entrances to layout containers, and bounded literal dimension exits (tag 67) to non-root layout containers. Installation still controls clock origins and terminal retirement. This does not grant arbitrary symbolic size exits or cross-field handoffs.
-
-Family bit 25 admits a live regular table of font size and/or letter and word spacing (tags 16, 49, 50) on eligible text, editor and layout container owners. Sampled strike demand is priced for affected readers before publication; key zero remains the detached regular output.
-
-Family bit 26 admits compound tag 65 rows with compatible gradient/solid background, border, font or SVG inks and shadow lists alongside box fields. Use the existing counted rows, field tags and payloads. Validate all rows, compatible stops/slots and field forms; charge the compiled row index and reachable intermediate bytes. No index appears on the wire. Interaction ink must be disjoint across all variants. Earlier libraries retain their own live admission rules.
-
-Extension bits 50–51 keep their opacity-only meanings. A missing field or unknown family version
-grants nothing beyond the historical extension mask. EMRG v10/v11 are unchanged.
-
-Only a new live attachment captures tag `66`; later declarations cannot replay
-it. Detached layout/render ignores the clock. Extension bit 60 admits bounded
-paint X/Y translation and/or alpha on a Row as well as an El, with the same
-nonempty field set in every keyframe. At the bit-60 boundary the Row could not combine these lifecycle
-fields with a regular or change policy; family bit 24 extends the paint path.
-
-Tag `67` declares a once-only exit on a non-root subtree. Bit 63 admits paint
-translation and/or alpha without filtering the owner, descendants or child count.
-Removal captures the installed visual records, including ordinary and Nearby
-edges. They keep their layout or overlay positions but contribute no input.
-Only installation of the terminal exit frame permits reclamation. Size-changing
-live exits require independently bounded pixel operands, not symbolic lengths.
-Without family bit 24, only El admits this kind of exit. Detached export validates but does not apply the exit; a
-dormant exit does not suppress a supported regular first frame.
-
-Older live readers admitted a plain El card under an El, Row or Column. Bit 60
-also admitted Rows with up to eight direct Text/Empty leaves. Bit 61 retained
-the eight-child limit but allowed up to sixteen elements including the Row,
-with ordinary El, Row, Paragraph (direct Text only), Text and Empty descendants
-and decorative states. It excluded state-dependent font faces/sizes, images,
-scrollports, layout scale, Nearby and descendant animations. These limits are
-for compatibility projection only. Neither bit 61 nor bit 63 adds a wire tag.
+For supported linear and wrapped pools, fit pixel endpoints from the inner offer,
+passive charges, minima, caps and gaps. Partition wrapped goals with ordinary wrap
+rules and divide only within a goal line. A sole looping pixel-to-fill owner can
+run beside finite owners: freeze finite charges when fitting its goal and freeze
+the loop charge when fitting finite goals. Reoffering a line does not reset the
+loop period. Restore the authored symbolic lengths at joint completion. Ordinary
+flow still places children at each sampled width; no forecasts are serialized.
 
 The retained reader uses the existing scroll tags. Axis enables are `7` (Y) and `8` (X). Legacy pixel offsets `38`/`39` retain their encoding; an explicit position on the same axis takes precedence in either field order:
 
@@ -378,17 +291,19 @@ Targets remain in the surrounding attribute block; no source geometry, clocks,
 groups, or history are serialized. Duplicate/conflicting policies, missing targets,
 regular-animation ownership conflicts, and trailing payload data are rejected.
 An absent policy removes it. First mount does not start an implicit change run.
-The retained renderer accepts a narrower subset than this framing: a single
-pixel width, measured label width, or wrapped accordion height at a qualified
-layout site. The measured height is not a new field or wire version.
+The framing alone does not establish a supported layout site or composition.
 
-## Compatibility Note
+## Limits and export
 
-Live and detached readers accept v10 and v11. The Elixir writer probes the loaded
-NIF and emits v10 for an older artifact without v11 support. Re-encode persisted declarations; changing
-only a version byte is insufficient. There is no opcode translator or upload
-fallback. Neither the Elixir branch/site stamp nor a callback address crosses
-this wire. The detached round-trip encoder writes a fully explicit declaration in the last edit’s format
-(v10 if the full table would exceed the wire limit);
-raw-attribute round trips alone do not qualify geometry, paint or input.
-The legacy window hosts are not qualified v10 consumers.
+Live and detached messages use only the table format above, including the
+29-byte header for a clear. An empty binary is still a no-op. The message
+and the fully expanded declaration must each fit 64 MiB. On every replacement,
+including sparse edits, admission allows for a distinct definition per occurrence:
+29 header bytes, 18 bytes per full record, 5 bytes per definition, raw attributes,
+8 bytes per edge, one additional slot byte per Nearby edge, and each inline
+payload and its length once. This bounds a full export before accepting the edit,
+without a dictionary scan, a second encoding or a fallback format.
+
+Detached round trips emit a fully explicit declaration. Neither the Elixir
+branch/site stamp nor a callback address crosses the wire. Regenerate fixtures
+when the format changes; do not persist EMRG as application data.

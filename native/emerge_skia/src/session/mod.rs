@@ -104,6 +104,7 @@ struct Start {
     stats_enabled: bool,
     renderer_stats_log: bool,
     tree_headroom_percent: u16,
+    workspace_limit_bytes: usize,
     warn_and_skip: bool,
     scroll_line_pixels: f32,
 }
@@ -534,11 +535,7 @@ fn valid_size((w, h): (u32, u32)) -> bool {
         && w as f32 as u32 == w
         && h as f32 as u32 == h
 }
-fn start(
-    caller: LocalPid,
-    opts: Start,
-    workspace_limit: usize,
-) -> Result<ResourceArc<Session>, String> {
+fn start(caller: LocalPid, opts: Start) -> Result<ResourceArc<Session>, String> {
     if opts.tree_headroom_percent > 1000 {
         return Err("tree_headroom_percent exceeds 1000".into());
     }
@@ -550,7 +547,7 @@ fn start(
     }
     let admission = admission::Admission::new(
         opts.tree_headroom_percent,
-        workspace_limit,
+        opts.workspace_limit_bytes,
         (matches!(opts.backend.as_str(), "wayland" | "drm") || opts.headless.mode == "prime")
             && opts.rendering_api.kind != "raster",
     )?;
@@ -819,78 +816,6 @@ fn renderer_assets_nif(
             OwnedEnv::new().send_and_clear(&pid, |_| (control::emerge_skia_reply(), id, result));
     })
 }
-#[rustler::nif]
-fn content_accordion_change_nif() -> bool {
-    true
-}
-#[rustler::nif]
-fn content_label_change_nif() -> bool {
-    true
-}
-#[rustler::nif]
-fn pixel_width_change_nif() -> bool {
-    true
-}
-#[rustler::nif]
-fn exit_translations_nif() -> bool {
-    true
-}
-#[rustler::nif]
-fn animation_extensions_nif() -> u64 {
-    // Bit 40: lift solid colors across regular gradient rows.
-    // Bit 41: up to eight separately interpolated mixed shadow colors.
-    // Bit 42: invariant file backdrop, optionally beside paint X/Y/alpha.
-    // Bit 43: bounded variable-width solid paint rows.
-    // Bit 44: independent paint-only peers in ordinary length pools.
-    // Bit 45: finite literal pixel goal beside one finite pixel-to-fill track.
-    // Bit 46: fixed pairs with a fill source and one or two literal goals.
-    // Bit 47: a literal pixel loop beside one finite pixel-to-fill track.
-    // Bit 48: finite and looping pixel-to-fill leaves in the same fixed pair.
-    // Bit 49: a slider-imposed rail width takes precedence over regular pixel keys.
-    // Bit 50: regular opacity and a change to one literal dimension.
-    // Bit 51: an ordinary fill allocation can supply the disjoint size target.
-    // Bit 52: px to natural main extent of one independent looping pixel child.
-    // Bit 53: a natural linear endpoint blends the distribution of two ordinary fills.
-    // Bit 54: finite root content endpoint above a looping fill and passive fill.
-    // Bit 55: the finite/looping sibling pair can use an independently offered fill pool.
-    // Bit 56: a unary natural main extent reads its fill loop at a real cross offer.
-    // Bit 57: competing direct fill loops beneath one natural parent.
-    // Bit 58: a finite sibling group forecasts one foreign fill loop.
-    // Bit 59: a viewport fill/fill El can host a content-height accordion.
-    // Bit 60: Row paint entrance and flat text-row paint dismissal.
-    // Bit 61: bounded nested Row dismissal with displayed descendant styles.
-    // Bit 62: fixed scale-and-turn label cards in wrapped rows.
-    // Bit 63: subtree paint exits, independent of widget shape.
-    u64::MAX
-}
-#[rustler::nif]
-fn enter_translations_nif() -> bool {
-    true
-}
-#[rustler::nif]
-fn regular_materials_nif() -> bool {
-    true
-}
-#[rustler::nif]
-fn regular_pixel_sizes_nif() -> bool {
-    true
-}
-#[rustler::nif]
-fn regular_transforms_nif() -> bool {
-    true
-}
-#[rustler::nif]
-fn regular_turns_nif() -> bool {
-    true
-}
-#[rustler::nif]
-fn font_spacing_nif() -> bool {
-    true
-}
-#[rustler::nif(name = "registered_fonts_nif")]
-fn registered_fonts() -> bool {
-    true
-}
 #[rustler::nif(name = "skips_features?")]
 fn skips_features(r: ResourceArc<Session>) -> bool {
     r.owner.warn_and_skip
@@ -985,7 +910,6 @@ struct RenderingApi {
 #[derive(rustler::NifMap)]
 struct Capabilities {
     binary_video: bool,
-    animation_families: (u8, u64),
     gpu: bool,
     renderer_cache: bool,
     screenshot: bool,
@@ -1014,7 +938,6 @@ fn renderer_info(r: ResourceArc<Session>) -> Result<RendererInfo, String> {
         },
         capabilities: Capabilities {
             binary_video: true,
-            animation_families: (1, 134217727), // bits 24–26: lifecycle, typography, compound material tables
             gpu,
             renderer_cache: false,
             screenshot: !(r.owner.backend == "headless" && gpu),

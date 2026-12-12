@@ -7,6 +7,11 @@ This file provides guidance to AI agents when working with code in this reposito
 When making plans, asking question or presenting anything be brief.
 Don't use coding harness planning mode all planning is done inside of plans/ folder.
 
+## Elixir, NIF and EMRG compatibility
+
+- Emerge ships its Elixir code and Rust NIF together. Support only the matching pair, even across published releases. Do not add version negotiation, fallback stubs or compatibility paths for mismatched versions.
+- EMRG is an internal format, not a public or persistent interchange contract. Keep one current format. When it changes, update both sides, tests and fixtures together and remove obsolete paths rather than retaining old readers, writers or compatibility tests.
+
 ## Renderer invariants
 
 - Exit turns a displayed subtree into a render-only ghost. Never add a per-widget exit whitelist to fix a demo; see D29 in `guides/internals/retained-decisions.md`. Test the visible departure and the absence of input throughout the subtree.

@@ -47,17 +47,17 @@ Update the tracked fixtures when scenario generation, serialization, patch
 encoding, mutation coverage, or fixture metadata changes. Empty patch binaries
 are valid fixtures for no-op mutations and should stay tracked when generated.
 
-Fixtures use EMRG v10: a full mount is a fully explicit `patch(0, subtree)`;
+Fixtures use EMRG v11: a full mount is a fully explicit `patch(0, subtree)`;
 nonempty updates are one sparse replacement. External snapshots retain their
 numeric IDs and decoded values; both text-echo directions use the same patch
-format. Both readers retain v10 compatibility; the ordinary writer now uses v11 with a capable NIF. The earlier workload
+format. Elixir and the NIF must match. The earlier workload
 measurements below concern their pinned producers and original fixtures, not
-v10 or the retained binary headless renderer. Old Criterion targets
+the current wire or the retained binary headless renderer. Old Criterion targets
 are not active targets in this slice.
 
-After regenerating fixtures, run at least one Elixir retained-layout smoke and
-one Rust Criterion target that reads fixtures before committing the fixture
-diff.
+After regenerating fixtures, check manifest sizes, run a retained layout smoke,
+and verify full mounts and patches with the matching native reader. Run a
+fixture-reading Criterion target too when available.
 
 Useful environment overrides:
 

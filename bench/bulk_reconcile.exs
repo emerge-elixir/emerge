@@ -13,7 +13,7 @@ Enum.reduce(history, {nil, %Index{}}, fn tab, {old, idx} ->
   {us, {root, ops, nil, routes, _next}} =
     :timer.tc(fn -> Reconcile.update(old, tree, idx.next_id, routes, :binary, idx) end)
 
-  {encode, bytes} = :timer.tc(fn -> Patch.encode(ops, idx.media, 11) end)
+  {encode, bytes} = :timer.tc(fn -> Patch.encode(ops, idx.media) end)
   sha = Base.encode16(:crypto.hash(:sha256, bytes), case: :lower)
 
   IO.puts(

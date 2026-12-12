@@ -16,8 +16,6 @@ defmodule Emerge.Engine.Patch do
   @type patch :: {:patch, non_neg_integer(), body()}
   @spec patch(non_neg_integer(), body()) :: patch()
   def patch(target, subtree), do: {:patch, target, subtree}
-  @doc false
-  def kind_tag!(kind), do: Map.fetch!(@tags, kind)
 
   def diff(%Element{} = old, %Element{} = new), do: Reconcile.diff_assigned(old, new)
 
@@ -32,32 +30,16 @@ defmodule Emerge.Engine.Patch do
   end
 
   @spec encode(patch() | [patch()]) :: binary()
-  def encode(patch, known \\ %{}), do: encode(patch, known, wire_version())
+  def encode(patch, known \\ %{})
+  def encode([], _known), do: <<>>
+  def encode([op], known), do: encode(op, known)
 
-  # Older NIFs leave emrg_version/0 as the v10 stub. Encoding offline must
-  # not require a loadable native library either.
-  defp wire_version do
-    if Code.ensure_loaded?(EmergeSkia.Native), do: EmergeSkia.Native.emrg_version(), else: 10
-  end
-
-  @doc false
-  def encode([], _known, _version), do: <<>>
-  def encode([op], known, version), do: encode(op, known, version)
-
-  def encode({:patch, target, body}, known, version)
-      when target in 0..0xFFFFFFFFFFFFFFFF and version in [10, 11] do
-    table = if version == 11, do: {%{}, []}
-    {records, count, _, table} = records(body, {[], 0, known, table})
-
-    definitions =
-      case table do
-        nil -> []
-        {index, blocks} -> [<<map_size(index)::32>>, Enum.reverse(blocks)]
-      end
+  def encode({:patch, target, body}, known) when target in 0..0xFFFFFFFFFFFFFFFF do
+    {records, count, _, {index, blocks}} = records(body, {[], 0, known, {%{}, []}})
 
     wire = [
-      <<"EMRG", version, target::64, id(body)::64, count::32>>,
-      definitions,
+      <<"EMRG", 11, target::64, id(body)::64, count::32, map_size(index)::32>>,
+      Enum.reverse(blocks),
       Enum.reverse(records)
     ]
 
@@ -96,11 +78,6 @@ defmodule Emerge.Engine.Patch do
 
   defp attribute(tag, native, known, table),
     do: reference({tag, native}, tag, native, known, table)
-
-  defp reference(_, _, native, known, nil) do
-    {bytes, known} = field(native, known)
-    {1, bytes, known, nil}
-  end
 
   defp reference(key, tag, native, known, {index, defs} = table) do
     case index do
@@ -148,16 +125,10 @@ defmodule Emerge.Engine.Patch do
   @spec decode(binary()) :: [patch()]
   def decode(<<>>), do: []
 
-  def decode(<<"EMRG", version, target::64, root::64, count::32, rest::binary>>)
-      when version in [10, 11] and count <= 1_000_000 and byte_size(rest) <= @max_bytes - 25 do
-    {table, media, rest} =
-      case {version, rest} do
-        {10, _} -> {nil, %{}, rest}
-        {11, <<n::32, bytes::binary>>} when n <= count -> read_table(bytes, n, [], %{})
-        _ -> raise ArgumentError, "invalid attribute table"
-      end
-
-    {defs, media, <<>>} = read_records(rest, count, %{}, media, table)
+  def decode(<<"EMRG", 11, target::64, root::64, count::32, n::32, rest::binary>>)
+      when n <= count and count <= 1_000_000 and byte_size(rest) <= @max_bytes - 29 do
+    {table, media, rest} = read_table(rest, n, [], %{})
+    {defs, <<>>} = read_records(rest, count, %{}, table)
 
     defs =
       if map_size(media) > 0 or target == 0 do
@@ -184,7 +155,7 @@ defmodule Emerge.Engine.Patch do
     [patch(target, body)]
   end
 
-  def decode(_), do: raise(ArgumentError, "expected EMRG version 10 or 11")
+  def decode(_), do: raise(ArgumentError, "invalid EMRG v11 header")
 
   defp read_table(bytes, 0, acc, media) do
     table = acc |> Enum.reverse() |> List.to_tuple()
@@ -197,8 +168,11 @@ defmodule Emerge.Engine.Patch do
 
     {media, expanded} =
       case attrs do
-        %{image_src: {:bytes, data}} -> {remember_image(attrs, media), len - 4 - byte_size(data)}
-        _ -> {media, len}
+        %{image_src: {:bytes, data}} ->
+          {Map.put(media, :crypto.hash(:sha256, data), {:bytes, data}), len - 4 - byte_size(data)}
+
+        _ ->
+          {media, len}
       end
 
     read_table(rest, n - 1, [{tag, attrs, expanded} | acc], media)
@@ -206,18 +180,14 @@ defmodule Emerge.Engine.Patch do
 
   defp read_table(_, _, _, _), do: raise(ArgumentError, "invalid attribute definition")
 
-  defp read_records(bytes, 0, defs, media, table) do
-    if table do
-      {entries, used, _} = table
+  defp read_records(bytes, 0, defs, {entries, used, _}) do
+    if MapSet.size(used) != tuple_size(entries),
+      do: raise(ArgumentError, "unused attribute definition")
 
-      if MapSet.size(used) != tuple_size(entries),
-        do: raise(ArgumentError, "unused attribute definition")
-    end
-
-    {defs, media, bytes}
+    {defs, bytes}
   end
 
-  defp read_records(<<id::64, tag, flags, bytes::binary>>, n, defs, media, table)
+  defp read_records(<<id::64, tag, flags, bytes::binary>>, n, defs, table)
        when flags in 0..3 and id > 0 do
     if Map.has_key?(defs, id), do: raise(ArgumentError, "duplicate patch record")
 
@@ -225,24 +195,14 @@ defmodule Emerge.Engine.Patch do
       if flags in [1, 3], do: read_attribute(table, tag, bytes), else: {:same, bytes, table}
 
     {edges, bytes} = if flags >= 2, do: read_edges(bytes), else: {:same, bytes}
-    media = if table, do: media, else: remember_image(attrs, media)
 
     read_records(
       bytes,
       n - 1,
       Map.put(defs, id, {Map.fetch!(@types, tag), attrs, edges}),
-      media,
       table
     )
   end
-
-  defp remember_image(%{image_src: {:bytes, data} = source}, media),
-    do: Map.put(media, :crypto.hash(:sha256, data), source)
-
-  defp remember_image(_, media), do: media
-
-  defp read_attribute(nil, _, <<len::32, raw::binary-size(len), tail::binary>>),
-    do: {AttrCodec.decode_attrs(raw), tail, nil}
 
   defp read_attribute({entries, used, size}, tag, <<i::32, tail::binary>>) do
     case i < tuple_size(entries) && elem(entries, i) do

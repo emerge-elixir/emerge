@@ -1,4 +1,4 @@
-//! EMRG v10 inline attributes and v11 message-local attribute tables. One replacement proof and commit for all declaration entry points.
+//! EMRG v11 message-local attribute tables. One replacement proof and commit for all declaration entry points.
 use super::*;
 mod batch;
 mod length;
@@ -9,11 +9,26 @@ pub(crate) mod stream;
 mod upload;
 #[derive(Default)]
 pub(super) struct Scratch {
-    table: bool,
     patch: Option<batch::Batch>,
 }
 type Result<T> = std::result::Result<T, String>;
 pub(super) const MAX_BYTES: usize = 64 * 1024 * 1024;
+const MAGIC: &[u8; 5] = b"EMRG\x0b";
+const HEADER: usize = 29;
+
+// Bound a full export after sparse edits, even if every occurrence needs
+// a distinct definition (5 bytes of framing plus its raw attributes).
+fn check_declarations(nodes: usize, raw: usize, mounts: usize, media: usize) -> Result<()> {
+    if nodes > 1_000_000
+        || media
+            .saturating_add(HEADER + raw + (18 + 5) * nodes + 8 * nodes.saturating_sub(1) + mounts)
+            > MAX_BYTES
+    {
+        return Err("patched declarations exceed storage limit".into());
+    }
+    Ok(())
+}
+
 // The record count is already bounded to one million; reject impossible
 // table framing before reserving decoded definitions.
 fn table_length(n: usize, records: usize, remaining: usize) -> Result<usize> {
@@ -30,12 +45,11 @@ impl<'a> Reader<'a> {
         self.0 = rest;
         Ok(v)
     }
-    fn table_version(&mut self) -> Result<bool> {
-        match self.take(5)? {
-            b"EMRG\x0a" => Ok(false),
-            b"EMRG\x0b" => Ok(true),
-            _ => Err("expected EMRG version 10 or 11".into()),
+    fn magic(&mut self) -> Result<()> {
+        if self.take(MAGIC.len())? != MAGIC {
+            return Err("expected EMRG version 11".into());
         }
+        Ok(())
     }
     fn table_count(&mut self, records: usize) -> Result<usize> {
         let n = self.long()?;
@@ -283,16 +297,6 @@ fn ids(bytes: &[u8]) -> impl Iterator<Item = u64> + '_ {
 pub(super) fn range(all: &[u8], part: &[u8]) -> Range<usize> {
     let start = part.as_ptr() as usize - all.as_ptr() as usize;
     start..start + part.len()
-}
-// Discarded UI descendants never enter a document. Still check their local
-// descriptors using the real codec, not a weaker copy of its numeric grammar.
-#[rustler::nif(schedule = "DirtyCpu")]
-fn validate_skipped_attributes(kind: u8, raw: rustler::Binary) -> Result<bool> {
-    if raw.len() > MAX_BYTES {
-        return Err("attribute block exceeds EMRG limit".into());
-    }
-    decode_attrs(raw.as_slice(), Shape::from_tag(kind)?)?;
-    Ok(true)
 }
 fn attrs(raw: &[u8], shape: Shape) -> Result<Attrs> {
     Ok(decode_attrs(raw, shape)?.0)
@@ -1404,11 +1408,7 @@ fn write_edges(out: &mut Vec<u8>, e: &Elements, edges: impl Iterator<Item = (Opt
 }
 impl Tree {
     pub fn encode(&self) -> Vec<u8> {
-        self.encode_version(self.wire.table)
-    }
-    fn encode_version(&self, indexed: bool) -> Vec<u8> {
-        let mut header = b"EMRG".to_vec();
-        header.push(if indexed { 11 } else { 10 });
+        let mut header = MAGIC.to_vec();
         let mut table = HashMap::new();
         header.extend(0u64.to_be_bytes());
         header.extend(
@@ -1418,12 +1418,8 @@ impl Tree {
         );
         header.extend(0u32.to_be_bytes()); // public records written below
         let mut count = 0u32;
-        let mut out = if indexed {
-            header.extend(0u32.to_be_bytes());
-            Vec::new()
-        } else {
-            std::mem::take(&mut header)
-        };
+        header.extend(0u32.to_be_bytes());
+        let mut out = Vec::new();
         let mut seen = std::collections::HashSet::new();
         let mut stack: Vec<_> = self.root.into_iter().collect();
         while let Some(k) = stack.pop() {
@@ -1436,33 +1432,21 @@ impl Tree {
             out.extend(n.id.to_be_bytes());
             out.extend([n.shape as u8, 3]);
             let raw = e.raw(k);
-            if indexed {
-                let next = table.len() as u32;
-                let index = table.entry((n.shape as u8, raw)).or_insert_with(|| {
-                    header.push(n.shape as u8);
-                    e.media.write(&e.attrs[k], raw, &mut seen, &mut header);
-                    next
-                });
-                out.extend(index.to_be_bytes());
-            } else {
-                e.media.write(&e.attrs[k], raw, &mut seen, &mut out);
-            }
+            let next = table.len() as u32;
+            let index = table.entry((n.shape as u8, raw)).or_insert_with(|| {
+                header.push(n.shape as u8);
+                e.media.write(&e.attrs[k], raw, &mut seen, &mut header);
+                next
+            });
+            out.extend(index.to_be_bytes());
+
             let order = e.order(k);
             write_edges(&mut out, e, order.children().iter().map(|&k| (None, k)));
             write_edges(&mut out, e, order.nearby().map(|(slot, k)| (Some(slot), k)));
             stack.extend(order.keys.iter().rev())
         }
-        if !indexed {
-            out[21..25].copy_from_slice(&count.to_be_bytes());
-            return out;
-        }
         header[21..25].copy_from_slice(&count.to_be_bytes());
-        if header.len() + out.len() > MAX_BYTES {
-            // Sparse all-unique patches can make a full table export larger
-            // than its admitted (fully expanded v10) representation.
-            drop((header, out, table, seen));
-            return self.encode_version(false);
-        }
+        debug_assert!(header.len() + out.len() <= MAX_BYTES);
         header[25..29].copy_from_slice(&(table.len() as u32).to_be_bytes());
         header.extend(out);
         header

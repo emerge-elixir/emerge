@@ -205,7 +205,7 @@ defmodule Emerge.GradientTest do
              Patch.patch(assigned.id, node) |> Patch.encode() |> Patch.decode()
   end
 
-  test "inserting a gradient subtree preserves its stops in both negotiated EMRG versions" do
+  test "inserting a gradient subtree preserves its stops" do
     # The v9 insert_subtree assertion covered new descendants, not just a
     # set_attrs on an existing ID. Retained patches carry explicit child bodies.
     gradient = gradient([:red, :green, :blue], 0)
@@ -229,16 +229,14 @@ defmodule Emerge.GradientTest do
     assert <<r, g, b, 255>> = binary_part(want, 60 * 4, 4)
     assert g > 245 and r < 10 and b < 10
 
-    for version <- [10, 11] do
-      tree = EmergeSkia.Native.tree_new()
-      assert {:ok, true} = EmergeSkia.Native.tree_upload(tree, Patch.encode(full, %{}, version))
-      patch = Patch.encode(op, %{}, version)
-      assert <<"EMRG", ^version, _::binary>> = patch
-      assert {:ok, wire} = EmergeSkia.Native.tree_patch_roundtrip(tree, patch)
-      decoded = Serialization.decode(wire)
-      assert [_, new] = decoded.children
-      assert new.attrs.background == gradient
-      assert EmergeSkia.TreeRenderer.render_to_pixels(decoded, opts, 5000) == want
-    end
+    tree = EmergeSkia.Native.tree_new()
+    assert {:ok, true} = EmergeSkia.Native.tree_upload(tree, Patch.encode(full))
+    patch = Patch.encode(op)
+    assert <<"EMRG", 11, _::binary>> = patch
+    assert {:ok, wire} = EmergeSkia.Native.tree_patch_roundtrip(tree, patch)
+    decoded = Serialization.decode(wire)
+    assert [_, new] = decoded.children
+    assert new.attrs.background == gradient
+    assert EmergeSkia.TreeRenderer.render_to_pixels(decoded, opts, 5000) == want
   end
 end

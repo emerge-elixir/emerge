@@ -1,7 +1,5 @@
-# Load the current BEAMs with either the current or a pre-bit-22 native library.
 defmodule PaintHandoffProbe do
   use Emerge.UI
-  import Bitwise
 
   defp tree(angle) do
     enter = Animation.animate_enter([[Transform.rotate(0)], [Transform.rotate(60)]], 400, :linear)
@@ -18,7 +16,7 @@ defmodule PaintHandoffProbe do
     ])
   end
 
-  def check!(current) do
+  def check! do
     for policy <- [:reject, :warn_and_skip] do
       {:ok, r} =
         EmergeSkia.start(%Emerge.Config{
@@ -28,41 +26,29 @@ defmodule PaintHandoffProbe do
         })
 
       try do
-        {:ok, %{capabilities: caps}} = EmergeSkia.Native.renderer_info(r)
-        ^current = match?({1, flags} when (flags &&& 4_194_304) != 0, caps[:animation_families])
+        check = fn %{children: [paired, styled]}, angle ->
+          true =
+            Map.has_key?(paired.attrs, :animate_change) and Map.has_key?(paired.attrs, :animate)
 
-        if !current and policy == :reject do
-          try do
-            EmergeSkia.upload_tree(r, tree(90))
-            raise "unexpected admission"
-          rescue
-            e in RuntimeError -> true = String.contains?(e.message, "unsupported enter animation")
-          end
-        else
-          check = fn %{children: [paired, styled]}, angle ->
-            true =
-              Map.has_key?(paired.attrs, :animate_change) and Map.has_key?(paired.attrs, :animate)
+          true = Map.has_key?(paired.attrs, :animate_enter)
+          true = Map.has_key?(styled.attrs, :animate_change)
+          true = Map.has_key?(styled.attrs, :animate_enter)
 
-            ^current = Map.has_key?(paired.attrs, :animate_enter)
-            ^current = Map.has_key?(styled.attrs, :animate_change)
-            ^current = Map.has_key?(styled.attrs, :animate_enter)
-
-            %{rotate: ^angle, focused: %{border_color: :green}, on_click: {_, :box}} =
-              styled.attrs
-          end
-
-          {s, first} = EmergeSkia.upload_tree(r, tree(90))
-          check.(first, 90)
-          {_, next} = EmergeSkia.patch_tree(r, s, tree(180))
-          check.(next, 180)
+          %{rotate: ^angle, focused: %{border_color: :green}, on_click: {_, :box}} =
+            styled.attrs
         end
+
+        {s, first} = EmergeSkia.upload_tree(r, tree(90))
+        check.(first, 90)
+        {_, next} = EmergeSkia.patch_tree(r, s, tree(180))
+        check.(next, 180)
       after
         EmergeSkia.stop(r)
       end
     end
 
-    IO.puts("paint handoff full/sparse strict/skip verified (bit 22: #{current})")
+    IO.puts("Paint handoff full/sparse strict/skip verified")
   end
 end
 
-PaintHandoffProbe.check!(List.last(System.argv()) == "current")
+PaintHandoffProbe.check!()

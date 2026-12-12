@@ -22,10 +22,7 @@ defmodule Emerge.Engine.SharedAttributesTest do
     {wire, state, assigned} = DiffState.diff_and_encode(DiffState.new(), view.([:a, :b]))
     assert <<"EMRG", 11, 0::64, 1::64, 3::32, 2::32, _::binary>> = wire
     op = Patch.patch(0, Patch.full(assigned))
-    assert Patch.encode(op, %{}, 11) == wire
-    legacy = Patch.encode(op, %{}, 10)
-    assert Patch.decode(wire) == Patch.decode(legacy)
-    assert {:ok, ^legacy} = EmergeSkia.Native.tree_roundtrip(legacy)
+    assert Patch.encode(op) == wire
     assert {:ok, ^wire} = EmergeSkia.Native.tree_roundtrip(wire)
 
     for {id, label} <- [{2, :a}, {3, :b}] do
@@ -35,6 +32,16 @@ defmodule Emerge.Engine.SharedAttributesTest do
 
     {order, _, _} = DiffState.diff_and_encode(state, view.([:b, :a]))
     assert <<"EMRG", 11, 1::64, 1::64, 1::32, 0::32, _::binary>> = order
+  end
+
+  test "only the current header is accepted, even for an empty tree" do
+    assert <<"EMRG", 11, rest::binary>> = Patch.encode(Patch.patch(0, nil))
+
+    for version <- [10, 12] do
+      bad = <<"EMRG", version, rest::binary>>
+      assert_raise ArgumentError, fn -> Patch.decode(bad) end
+      assert {:error, "expected EMRG version 11"} = EmergeSkia.Native.tree_roundtrip(bad)
+    end
   end
 
   test "a reference cannot claim a different kind, or name an absent definition" do
@@ -52,7 +59,7 @@ defmodule Emerge.Engine.SharedAttributesTest do
     png = File.read!(Application.app_dir(:emerge, "priv/test_assets/alpha_grid.png"))
     image = fn id -> {:node, id, :image, %{image_src: {:bytes, png}}, []} end
     body = {:node, 1, :row, %{}, [child: image.(2), child: image.(3)]}
-    wire = Patch.encode(Patch.patch(0, body), %{}, 11)
+    wire = Patch.encode(Patch.patch(0, body))
     assert <<"EMRG", 11, 0::64, 1::64, 3::32, 2::32, _::binary>> = wire
     assert length(:binary.matches(wire, png)) == 1
     assert [{:patch, 0, ^body}] = Patch.decode(wire)

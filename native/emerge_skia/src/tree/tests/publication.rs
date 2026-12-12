@@ -77,8 +77,8 @@ fn a_small_wire_can_displace_many_pages_but_one_apply_slice_cannot() {
     let mut t = Tree::for_session(0);
     writer.apply(&wire, 1.).unwrap().install(&mut t);
     let remove = patch(1, 0, &[]);
-    assert_eq!(remove.len(), 25);
-    let mut stream = Stream::bounded(25, &storage).unwrap();
+    assert_eq!(remove.len(), 29);
+    let mut stream = Stream::bounded(remove.len(), &storage).unwrap();
     stream.push(0, &remove).unwrap();
     let mut d = writer.prepare(stream.finish().unwrap(), 1.).unwrap();
     assert!(!d.apply_slice());
@@ -733,7 +733,6 @@ fn a_refused_custom_strike_keeps_the_accepted_text_and_old_pixels() {
 
 #[test]
 fn a_removal_retains_only_the_vacated_edges_of_surviving_hosts() {
-    use attribute_table::{record, table};
     use nearby::mounted;
     // Host: [kept, removed wrapper, moved child]; two front panels. Keep
     // the wrapper's text under a new parent and promote the moved child.
@@ -748,48 +747,42 @@ fn a_removal_retains_only_the_vacated_edges_of_surviving_hosts() {
         node(8, 4, block(&[]), &[9]),
         leaf(9),
     ]);
-    for shared in [false, true] {
-        let mut t = Tree::for_session(0);
-        let mut p = Publisher::new(0);
-        p.apply(&full, 1.).unwrap().install(&mut t);
-        let host = t.elements.ids[&1];
-        let host = Attachment(host, t.elements.slots[host].attachment);
-        let panels = mounted(edges(1, 1, &[4, 6, 2]), &[(6, 7)]);
-        let next = if shared {
-            table(1, 1, &[(4, block(&[]))], &[panels, record(6, 0, 4, &[5])])
-        } else {
-            patch(1, 1, &[panels, node(6, 4, block(&[]), &[5])])
-        };
-        let cut = p.apply(&next, 1.).unwrap();
-        let sites = cut
-            .departures(&t.elements)
-            .map(|(k, site)| (t.elements.slots[k].id, site))
-            .collect::<Vec<_>>();
-        assert_eq!(
-            sites,
-            [
-                (3, Some((host, None, 1))),
-                (8, Some((host, Some(Slot::Front), 1)))
-            ]
-        );
-        // Queue a sparse splice before the actor has applied the first cut.
-        let second = p.apply(&patch(7, 10, &[leaf(10)]), 1.).unwrap();
-        cut.install(&mut t);
-        let moved = t.elements.ids[&5];
-        assert_eq!(t.elements.slots[moved].parent, Some(t.elements.ids[&6]));
-        assert_eq!(
-            second.departures(&t.elements).collect::<Vec<_>>(),
-            [(t.elements.ids[&7], Some((host, Some(Slot::Front), 0)))]
-        );
-        second.install(&mut t);
-        let retire = p.apply(&patch(1, 4, &[]), 1.).unwrap();
-        assert_eq!(
-            retire.departures(&t.elements).collect::<Vec<_>>(),
-            [(host.0, None)]
-        );
-        retire.install(&mut t);
-        assert_eq!(t.root, Some(t.elements.ids[&4]));
-    }
+    let mut t = Tree::for_session(0);
+    let mut p = Publisher::new(0);
+    p.apply(&full, 1.).unwrap().install(&mut t);
+    let host = t.elements.ids[&1];
+    let host = Attachment(host, t.elements.slots[host].attachment);
+    let panels = mounted(edges(1, 1, &[4, 6, 2]), &[(6, 7)]);
+    let next = patch(1, 1, &[panels, node(6, 4, block(&[]), &[5])]);
+    let cut = p.apply(&next, 1.).unwrap();
+    let sites = cut
+        .departures(&t.elements)
+        .map(|(k, site)| (t.elements.slots[k].id, site))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        sites,
+        [
+            (3, Some((host, None, 1))),
+            (8, Some((host, Some(Slot::Front), 1)))
+        ]
+    );
+    // Queue a sparse splice before the actor has applied the first cut.
+    let second = p.apply(&patch(7, 10, &[leaf(10)]), 1.).unwrap();
+    cut.install(&mut t);
+    let moved = t.elements.ids[&5];
+    assert_eq!(t.elements.slots[moved].parent, Some(t.elements.ids[&6]));
+    assert_eq!(
+        second.departures(&t.elements).collect::<Vec<_>>(),
+        [(t.elements.ids[&7], Some((host, Some(Slot::Front), 0)))]
+    );
+    second.install(&mut t);
+    let retire = p.apply(&patch(1, 4, &[]), 1.).unwrap();
+    assert_eq!(
+        retire.departures(&t.elements).collect::<Vec<_>>(),
+        [(host.0, None)]
+    );
+    retire.install(&mut t);
+    assert_eq!(t.root, Some(t.elements.ids[&4]));
 }
 
 #[test]

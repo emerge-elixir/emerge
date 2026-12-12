@@ -319,29 +319,13 @@ impl Batch {
         d.referenced = true;
         Ok(())
     }
-    fn definition(
-        &mut self,
-        e: &Elements,
-        bytes: &[u8],
-        r: &mut Reader,
-        b: Budget,
-        table: bool,
-    ) -> Result<()> {
+    fn definition(&mut self, e: &Elements, r: &mut Reader, b: Budget) -> Result<()> {
         let id = r.id()?;
         let shape = Shape::from_tag(r.byte()?)?;
         let flags = r.byte()?;
         let i = self.entry(e, id, shape, flags, b)?;
         if flags & 1 != 0 {
-            let index = if table {
-                r.long()?
-            } else {
-                let raw = r.block()?;
-                self.define(
-                    shape,
-                    decode_funded(raw, shape, None, &self.catalog, self.live)?,
-                    range(bytes, raw),
-                )
-            };
+            let index = r.long()?;
             let len = self
                 .definitions
                 .get(index)
@@ -623,7 +607,7 @@ impl Batch {
         b: Budget,
     ) -> Result<()> {
         let mut r = Reader(bytes);
-        let table = r.table_version()?;
+        r.magic()?;
         let target_id = r.id()?;
         let id = r.id()?;
         let root = (id != 0).then_some(id);
@@ -631,24 +615,22 @@ impl Batch {
         if n > r.0.len() / 10 || n > 1_000_000 {
             return Err("invalid record count".into());
         }
-        let count = if table { r.table_count(n)? } else { n };
+        let count = r.table_count(n)?;
         let target = self.begin(e, previous, target_id, n, b)?;
         if count > self.definitions.capacity() {
             pool::reserve(&mut self.definitions, b.capacity(count))?;
         }
-        if table {
-            for _ in 0..count {
-                let shape = Shape::from_tag(r.byte()?)?;
-                let raw = r.block()?;
-                self.define(
-                    shape,
-                    decode_funded(raw, shape, None, &self.catalog, self.live)?,
-                    range(bytes, raw),
-                );
-            }
+        for _ in 0..count {
+            let shape = Shape::from_tag(r.byte()?)?;
+            let raw = r.block()?;
+            self.define(
+                shape,
+                decode_funded(raw, shape, None, &self.catalog, self.live)?,
+                range(bytes, raw),
+            );
         }
         for _ in 0..n {
-            self.definition(e, bytes, &mut r, b, table)?;
+            self.definition(e, &mut r, b)?;
         }
         if !r.0.is_empty() {
             return Err("trailing patch bytes".into());

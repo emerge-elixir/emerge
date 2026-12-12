@@ -1,5 +1,5 @@
 # MIX_ENV=test mix run plans/checkpoints/video/camera_slider.exs
-# Binary headless only. The checked-in v10 phase has a rotated root, an
+# Binary headless only. The checked-in phase has a rotated root, an
 # authored video size hint and a shutter slider (id 48); no camera is opened.
 alias EmergeSkia.Native
 

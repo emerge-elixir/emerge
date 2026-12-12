@@ -1,6 +1,6 @@
 # Nearby semantics
 
-Nearby is authored as an attribute but retained as an ownership edge. [EMRG v10](emrg-format.md) stores an ordinary child list followed by ordered `(slot, id)` mounts. A slot is not an ID: two panels can use the same slot, and a globally keyed panel of the same kind can move between hosts, slots and ordinary children. Removing it from an accepted declaration ends that attachment.
+Nearby is authored as an attribute but retained as an ownership edge. [EMRG v11](emrg-format.md) stores an ordinary child list followed by ordered `(slot, id)` mounts. A slot is not an ID: two panels can use the same slot, and a globally keyed panel of the same kind can move between hosts, slots and ordinary children. Removing it from an accepted declaration ends that attachment.
 
 ## Slot geometry
 

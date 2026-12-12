@@ -4,7 +4,7 @@ defmodule EmergeSkia.Transport.Native do
   @behaviour EmergeSkia.Transport
 
   alias EmergeSkia.Assets
-  alias EmergeSkia.Compatibility
+  alias EmergeSkia.FeatureProjection
   alias EmergeSkia.HeadlessPrimeSession
   alias EmergeSkia.Native
 
@@ -89,7 +89,7 @@ defmodule EmergeSkia.Transport.Native do
     ref = native_renderer(renderer)
 
     case Native.load_font_nif(ref, family, weight, italic, data) do
-      :skipped_font -> Compatibility.warn_font(ref)
+      :skipped_font -> FeatureProjection.warn_font(ref)
       result -> result
     end
   end
@@ -127,12 +127,7 @@ defmodule EmergeSkia.Transport.Native do
   defp start_native_session(native_opts) do
     case Native.start_opts(native_opts) do
       ref when is_reference(ref) ->
-        if native_opts[:warn_and_skip] && not Compatibility.enabled?(ref) do
-          stop_session(ref)
-          {:error, "installed native renderer does not support :warn_and_skip"}
-        else
-          {:ok, ref}
-        end
+        {:ok, ref}
 
       error ->
         {:error, error}
@@ -168,10 +163,10 @@ defmodule EmergeSkia.Transport.Native do
         renderer_cache: info.capabilities.renderer_cache,
         screenshot: info.capabilities.screenshot,
         raster_present: Enum.map(info.capabilities.raster_present, &string_to_renderer_atom/1),
-        binary_video: Map.get(info.capabilities, :binary_video, false),
+        binary_video: info.capabilities.binary_video,
         prime_video: info.capabilities.prime_video,
         prime_video_formats: info.capabilities.prime_video_formats,
-        direct_gpu_video_formats: Map.get(info.capabilities, :direct_gpu_video_formats, [])
+        direct_gpu_video_formats: info.capabilities.direct_gpu_video_formats
       },
       vulkan_device: normalize_vulkan_device(info.vulkan_device)
     }

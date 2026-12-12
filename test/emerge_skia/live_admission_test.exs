@@ -17,20 +17,25 @@ defmodule EmergeSkia.LiveAdmissionTest do
   end
 
   test "a bit-offset maximal wire is accepted; exceeding it or truncating it is atomic", %{r: r} do
-    len = @max - 83
+    len = @max - 92
     payload = :binary.copy(<<0>>, len)
     digest = :crypto.hash(:sha256, payload)
 
     bits =
-      <<1::1, "EMRG", 10, 0::64, 1::64, 1::32, 1::64, 9, 3, len + 40::32, 1::16, 53, 3,
-        digest::binary, len::32, payload::binary, 0::32, 0::7>>
+      <<1::1, "EMRG", 11, 0::64, 1::64, 1::32, 1::32, 9, len + 40::32, 1::16, 53, 3,
+        digest::binary, len::32, payload::binary, 1::64, 9, 3, 0::32, 0::32, 0::7>>
 
     <<_::1, wire::binary-size(@max), _::7>> = bits
     assert :ok = Native.renderer_upload(r, wire)
     assert {:ok, {s, 1}} = Native.renderer_revision_nif(r, nil)
     assert {:error, "edit exceeds storage limit"} = Native.renderer_patch(r, wire <> <<0>>)
     assert {:error, _} = Native.renderer_patch(r, binary_part(wire, 0, 40))
+    # The patch fits by itself but the full table would no longer fit on export.
+    attrs = %{image_src: {:digest, digest}, image_fit: :cover}
+    patch = Patch.encode(Patch.patch(1, {:node, 1, :image, attrs, :same}))
+    assert {:error, "patched declarations exceed storage limit"} = Native.renderer_patch(r, patch)
     assert {:ok, {^s, 1}} = Native.renderer_revision_nif(r, nil)
+
     assert :ok = Native.renderer_patch(r, Patch.encode(Patch.patch(1, nil)))
   end
 

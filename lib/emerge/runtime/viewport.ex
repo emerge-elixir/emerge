@@ -1098,7 +1098,7 @@ defmodule Emerge.Runtime.Viewport do
     # writer. A failed declaration must not take down the installed viewport.
     case safe_invoke(fn ->
            tree =
-             EmergeSkia.Compatibility.project(
+             EmergeSkia.FeatureProjection.project(
                NativeTransport.native_renderer(rt.renderer),
                tree
              )
@@ -1249,7 +1249,7 @@ defmodule Emerge.Runtime.Viewport do
   end
 
   defp log_native_renderer_message(level, source, message) do
-    Logger.log(normalize_native_log_level(level, source), fn ->
+    Logger.log(normalize_native_log_level(level), fn ->
       {[
          "EmergeSkia native[",
          to_string(source),
@@ -1259,17 +1259,11 @@ defmodule Emerge.Runtime.Viewport do
     end)
   end
 
-  # Event-runtime traces are high-volume diagnostics, not application lifecycle information.
-  # Keep older native artifacts that labeled them as :info quiet at Logger's default level too.
-  defp normalize_native_log_level(level, source)
-       when level in [:debug, :info] and source in ["event_runtime", :event_runtime],
-       do: :debug
-
-  defp normalize_native_log_level(level, _source)
+  defp normalize_native_log_level(level)
        when level in [:debug, :info, :warning, :error],
        do: level
 
-  defp normalize_native_log_level(_level, _source), do: :info
+  defp normalize_native_log_level(_level), do: :info
 
   defp phase_label(:config), do: "config reconciliation"
   defp phase_label(:initial_render), do: "initial render"

@@ -1,7 +1,5 @@
-# Current BEAMs with either the current or a pre-bit-24 NIF on the app path.
 defmodule FinalFamilies do
   use Emerge.UI
-  import Bitwise
 
   def trees(v) do
     row0 = [Background.color(:red), Border.shadow(color: :black), padding(1)]
@@ -61,7 +59,7 @@ defmodule FinalFamilies do
         do: {policy, column([width(fill())], [kid])}
   end
 
-  def run(current) do
+  def run do
     for {{field, tree}, {_, edit}} <- Enum.zip(trees(4), trees(6)),
         policy <- [:reject, :warn_and_skip] do
       {:ok, r} =
@@ -72,35 +70,21 @@ defmodule FinalFamilies do
         })
 
       try do
-        {:ok, %{capabilities: %{animation_families: {1, flags}}}} =
-          EmergeSkia.Native.renderer_info(r)
+        {s, a} = EmergeSkia.upload_tree(r, tree)
+        {_, b} = EmergeSkia.patch_tree(r, s, edit)
 
-        ^current = (flags >>> 24 &&& 7) == 7
-
-        if current or policy == :warn_and_skip do
-          {s, a} = EmergeSkia.upload_tree(r, tree)
-          {_, b} = EmergeSkia.patch_tree(r, s, edit)
-
-          for n <- [a, b] do
-            [kid] = n.children
-            ^current = Map.has_key?(kid.attrs, field)
-            {_, :kept} = kid.attrs.on_click
-          end
-        else
-          try do
-            EmergeSkia.upload_tree(r, tree)
-            raise "unexpected admission"
-          rescue
-            e in RuntimeError -> true = String.starts_with?(e.message, "renderer_upload failed:")
-          end
+        for n <- [a, b] do
+          [kid] = n.children
+          true = Map.has_key?(kid.attrs, field)
+          {_, :kept} = kid.attrs.on_click
         end
       after
         EmergeSkia.stop(r)
       end
     end
 
-    IO.puts("full/sparse lifecycle, typography and compound materials: current=#{current}")
+    IO.puts("Full/sparse lifecycle, typography and compound materials verified")
   end
 end
 
-FinalFamilies.run(List.last(System.argv()) == "current")
+FinalFamilies.run()

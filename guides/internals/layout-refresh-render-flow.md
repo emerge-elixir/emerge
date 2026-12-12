@@ -8,7 +8,7 @@ renderer paint-layer cache.
 ## Current retained path: binary headless and Wayland
 
 **Acceptance is not installation.** The [edit NIF](../../native/emerge_skia/src/session/admission.rs)
-reserves the writer and a journal slot before receiving [EMRG v10](emrg-format.md).
+reserves the writer and a journal slot before receiving [EMRG v11](emrg-format.md).
 A provisioner validates the replacement against the preceding **accepted** declaration.
 NIF continuations apply it to a private paged directory and publish one immutable
 root. `:busy` means neither accepted nor queued. A fitting leaf edit shares the

@@ -156,9 +156,7 @@ impl Tree {
                     }
                 }
             });
-        if result.is_ok() {
-            self.wire.table = bytes[4] == 11;
-        }
+
         self.wire.patch = Some(b);
         result
     }
@@ -326,13 +324,7 @@ impl Tree {
             }
         }
         let tree = b.root_stats(e);
-        if d.live > 1_000_000
-            || media_bytes.saturating_add(
-                d.live_bytes + 18 * d.live + 8 * d.live.saturating_sub(1) + tree.mounts + 25,
-            ) > MAX_BYTES
-        {
-            return Err("patched declarations exceed storage limit".into());
-        }
+        check_declarations(d.live, d.live_bytes, tree.mounts, media_bytes)?;
         l.bounds.context_dirty |= l.prepared_scale != scale || d.scales != l.scale_declarations;
         // Reclaim only under pressure; never scan unrelated attached mounts.
         if d.resident > l.owners

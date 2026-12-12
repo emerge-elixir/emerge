@@ -393,18 +393,10 @@ fn refused_turn_edits_leave_the_accepted_run_and_one_shot_pose_alone() {
         ]),
         block(&[px(1, 100.), spec]),
     ] {
-        use super::attribute_table::{record, table};
-        for full in [
-            upload(&[node(1, 4, raw.clone(), &[])]),
-            table(0, 1, &[(4, raw.clone())], &[record(1, 0, 4, &[])]),
-        ] {
-            assert!(Tree::default().upload(&full).is_err());
-            assert!(Publisher::new(0).apply(&full, 1.).is_err());
-        }
-        for invalid in [
-            set(2, 4, raw.clone()),
-            table(2, 2, &[(4, raw)], &[record(2, 0, 4, &[])]),
-        ] {
+        let full = upload(&[node(1, 4, raw.clone(), &[])]);
+        assert!(Tree::default().upload(&full).is_err());
+        assert!(Publisher::new(0).apply(&full, 1.).is_err());
+        for invalid in [set(2, 4, raw.clone()), patch(2, 2, &[node(2, 4, raw, &[])])] {
             assert!(detached.patch(&invalid).is_err());
             assert!(p.apply(&invalid, 1.).is_err());
             assert_eq!(detached.encode(), accepted);

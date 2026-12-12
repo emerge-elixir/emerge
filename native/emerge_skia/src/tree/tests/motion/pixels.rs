@@ -246,7 +246,6 @@ fn a_growing_child_reflows_a_wrapped_row_and_an_overflowing_axis_keeps_its_insta
 
 #[test]
 fn malformed_or_unfunded_pixel_rows_never_replace_the_accepted_run() {
-    use super::super::attribute_table::{record, table};
     let good = pixel_spec(1, &[40., 80.]);
     let start = Instant::now();
     let mut p = Publisher::new(0);
@@ -272,9 +271,8 @@ fn malformed_or_unfunded_pixel_rows_never_replace_the_accepted_run() {
     ] {
         for wire in [
             set(2, 4, attrs.clone()),
-            table(2, 2, &[(4, attrs.clone())], &[record(2, 0, 4, &[4])]),
-            upload(&[node(1, 4, attrs.clone(), &[])]),
-            table(0, 1, &[(4, attrs)], &[record(1, 0, 4, &[])]),
+            patch(2, 2, &[node(2, 4, attrs.clone(), &[4])]),
+            upload(&[node(1, 4, attrs, &[])]),
         ] {
             assert!(p.apply(&wire, 4.).is_err());
             assert!(d.patch(&wire).is_err());

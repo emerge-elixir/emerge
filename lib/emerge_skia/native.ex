@@ -119,125 +119,9 @@ defmodule EmergeSkia.Native do
   end
 
   @doc false
-  def emrg_version, do: 10
-
-  @doc false
-  def registered_fonts? do
-    registered_fonts_nif()
-  catch
-    :error, :nif_not_loaded -> false
-  end
-
-  @doc false
-  def exit_translations? do
-    exit_translations_nif()
-  catch
-    :error, :nif_not_loaded -> false
-  end
-
-  defp exit_translations_nif, do: :erlang.nif_error(:nif_not_loaded)
-
-  @doc false
-  def animation_extensions do
-    animation_extensions_nif()
-  catch
-    :error, :nif_not_loaded -> 0
-  end
-
-  defp animation_extensions_nif, do: :erlang.nif_error(:nif_not_loaded)
-
-  @doc false
-  def enter_translations? do
-    enter_translations_nif()
-  catch
-    :error, :nif_not_loaded -> false
-  end
-
-  defp enter_translations_nif, do: :erlang.nif_error(:nif_not_loaded)
-
-  @doc false
-  def content_accordion_change? do
-    content_accordion_change_nif()
-  catch
-    :error, :nif_not_loaded -> false
-  end
-
-  defp content_accordion_change_nif, do: :erlang.nif_error(:nif_not_loaded)
-
-  @doc false
-  def content_label_change? do
-    content_label_change_nif()
-  catch
-    :error, :nif_not_loaded -> false
-  end
-
-  defp content_label_change_nif, do: :erlang.nif_error(:nif_not_loaded)
-
-  @doc false
-  def pixel_width_change? do
-    pixel_width_change_nif()
-  catch
-    :error, :nif_not_loaded -> false
-  end
-
-  defp pixel_width_change_nif, do: :erlang.nif_error(:nif_not_loaded)
-
-  @doc false
-  def regular_materials? do
-    regular_materials_nif()
-  catch
-    :error, :nif_not_loaded -> false
-  end
-
-  defp regular_materials_nif, do: :erlang.nif_error(:nif_not_loaded)
-
-  @doc false
-  def regular_pixel_sizes? do
-    regular_pixel_sizes_nif()
-  catch
-    :error, :nif_not_loaded -> false
-  end
-
-  defp regular_pixel_sizes_nif, do: :erlang.nif_error(:nif_not_loaded)
-
-  @doc false
-  def regular_transforms? do
-    regular_transforms_nif()
-  catch
-    :error, :nif_not_loaded -> false
-  end
-
-  defp regular_transforms_nif, do: :erlang.nif_error(:nif_not_loaded)
-
-  @doc false
-  def regular_turns? do
-    regular_turns_nif()
-  catch
-    :error, :nif_not_loaded -> false
-  end
-
-  defp regular_turns_nif, do: :erlang.nif_error(:nif_not_loaded)
-
-  @doc false
-  def font_spacing? do
-    font_spacing_nif()
-  catch
-    :error, :nif_not_loaded -> false
-  end
-
-  defp font_spacing_nif, do: :erlang.nif_error(:nif_not_loaded)
-
-  defp registered_fonts_nif, do: :erlang.nif_error(:nif_not_loaded)
-
-  @doc false
   def skips_features?(_renderer), do: :erlang.nif_error(:nif_not_loaded)
   @doc false
   def claim_feature_warnings(_renderer, _mask), do: :erlang.nif_error(:nif_not_loaded)
-  @doc false
-  def validate_skipped_attributes(_kind, _raw), do: :erlang.nif_error(:nif_not_loaded)
-
-  @doc false
-  def set_window_title(_renderer, _title), do: :erlang.nif_error(:nif_not_loaded)
 
   @doc false
   def set_frame_rate(renderer, fps), do: control(renderer, :frame_rate, fps)
@@ -282,15 +166,6 @@ defmodule EmergeSkia.Native do
 
   @doc false
   def renderer_stop_nif(_renderer, _ms, _id), do: :erlang.nif_error(:nif_not_loaded)
-
-  @doc """
-  Private window NIF binding. Application startup uses
-  `EmergeSkia.start(%Emerge.Config{})`, not this positional transport entrypoint.
-  Returns a renderer resource for internal operations.
-  """
-  @spec start(String.t(), non_neg_integer(), non_neg_integer()) ::
-          reference() | {:ok, reference()} | {:error, term()}
-  def start(_title, _width, _height), do: :erlang.nif_error(:nif_not_loaded)
 
   @doc """
   Start through the private native map ABI.
@@ -356,7 +231,7 @@ defmodule EmergeSkia.Native do
             }
           },
           required(:target_fps) => pos_integer() | nil,
-          optional(:workspace_limit_bytes) => 1..1_073_741_824,
+          required(:workspace_limit_bytes) => 1..1_073_741_824,
           required(:tree_headroom_percent) => 0..1000,
           required(:headless) => %{
             required(:target) => pid() | nil,
@@ -380,7 +255,7 @@ defmodule EmergeSkia.Native do
            |> Map.put_new(:warn_and_skip, false)
            |> Map.put(:drm_custom_cursor, Map.get(opts, :drm_cursor, []) != []),
          {:ok, renderer} <-
-           await(6_000, "renderer startup timed out", &start_with_limit(opts, observer, &1)),
+           await(6_000, "renderer startup timed out", &renderer_start_nif(opts, observer, &1)),
          do: renderer
   end
 
@@ -413,27 +288,8 @@ defmodule EmergeSkia.Native do
 
   defp bounded_list?(_, _, _), do: false
 
-  # Older NIFs accept extra map fields silently. Never use their fixed
-  # quota when a caller explicitly requests a different one.
-  @default_workspace_limit %Emerge.Config.Renderer{}.workspace_limit_bytes
-  defp start_with_limit(opts, observer, id) do
-    bytes = Map.get(opts, :workspace_limit_bytes, @default_workspace_limit)
-
-    try do
-      renderer_start_nif(opts, observer, id, bytes)
-    catch
-      :error, :nif_not_loaded when bytes == @default_workspace_limit ->
-        renderer_start_nif(opts, observer, id)
-
-      :error, :nif_not_loaded ->
-        {:error, "installed native renderer does not support workspace_limit_bytes"}
-    end
-  end
-
-  defp renderer_start_nif(_opts, _observer, _id, _bytes),
+  defp renderer_start_nif(_opts, _observer, _id),
     do: :erlang.nif_error(:nif_not_loaded)
-
-  defp renderer_start_nif(_opts, _observer, _id), do: :erlang.nif_error(:nif_not_loaded)
 
   @doc """
   Stop the renderer and close the window.
@@ -1013,15 +869,14 @@ defmodule EmergeSkia.Native do
           required(:backend) => atom() | String.t(),
           required(:rendering_api) => rendering_api_info(),
           required(:capabilities) => %{
-            optional(:binary_video) => boolean(),
-            optional(:animation_families) => {pos_integer(), non_neg_integer()},
+            required(:binary_video) => boolean(),
             required(:gpu) => boolean(),
             required(:renderer_cache) => boolean(),
             required(:screenshot) => boolean(),
             required(:raster_present) => [atom() | String.t()],
             required(:prime_video) => boolean(),
             required(:prime_video_formats) => [String.t()],
-            optional(:direct_gpu_video_formats) => [String.t()]
+            required(:direct_gpu_video_formats) => [String.t()]
           },
           required(:vulkan_device) => vulkan_device_info() | nil
         }

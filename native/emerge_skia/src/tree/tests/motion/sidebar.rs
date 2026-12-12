@@ -117,7 +117,6 @@ fn pixel_change_interrupts_from_displayed_width_not_a_dropped_candidate() {
 }
 #[test]
 fn unsupported_change_or_unqualified_source_never_replaces_the_accepted_width() {
-    use super::super::attribute_table::{record, table};
     let mut p = Publisher::new(0);
     let mut t = Tree::for_session(0);
     let start = Instant::now();
@@ -149,9 +148,8 @@ fn unsupported_change_or_unqualified_source_never_replaces_the_accepted_width() 
     ] {
         for w in [
             set(2, 4, bad.clone()),
-            table(2, 2, &[(4, bad.clone())], &[record(2, 0, 4, &[])]),
-            upload(&[node(1, 4, bad.clone(), &[])]),
-            table(0, 1, &[(4, bad)], &[record(1, 0, 4, &[])]),
+            patch(2, 2, &[node(2, 4, bad.clone(), &[])]),
+            upload(&[node(1, 4, bad, &[])]),
         ] {
             assert!(p.apply(&w, 1.).is_err());
             assert!(d.patch(&w).is_err());
