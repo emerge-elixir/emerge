@@ -21,6 +21,60 @@ defmodule EmergeSkia.RasterImagesTest do
 
   defp pixel(bytes, width, x, y), do: binary_part(bytes, 4 * (y * width + x), 4)
 
+  test "cover excludes adjacent red and blue texels from all four crop edges" do
+    for axis <- [:x, :y] do
+      # An 8×4 image (and its transpose) has only green in the central square.
+      orient = fn x, y -> if axis == :x, do: {x, y}, else: {y, x} end
+      {w, h} = orient.(8, 4)
+
+      bands =
+        for {n, color} <- [{2, :red}, {4, color_rgb(0, 220, 0)}, {2, :blue}] do
+          {bw, bh} = orient.(n, 4)
+          el([width(px(bw)), height(px(bh)), Background.color(color)], none())
+        end
+
+      source =
+        if(axis == :x, do: row([], bands), else: column([], bands))
+        |> EmergeSkia.TreeRenderer.render_to_png([otp_app: :emerge, width: w, height: h], 3000)
+        |> binary()
+
+      frame = fn fit, pad ->
+        image(
+          [
+            width(px(15)),
+            height(px(15)),
+            image_fit(fit),
+            Transform.move_x(pad),
+            Transform.move_y(pad)
+          ],
+          source
+        )
+        |> render({32, 32}, assets: [decode_at_size: false])
+      end
+
+      sample = fn bytes, u, v ->
+        {x, y} = orient.(u, v)
+        pixel(bytes, 32, x, y)
+      end
+
+      contain = frame.(:contain, 8)
+      assert sample.(contain, 9, 15) == <<255, 0, 0, 255>>
+      assert sample.(contain, 15, 15) == <<0, 220, 0, 255>>
+      assert sample.(contain, 21, 15) == <<0, 0, 255, 255>>
+      assert sample.(contain, 15, 9) == <<0, 0, 0, 0>>
+      assert sample.(contain, 15, 21) == <<0, 0, 0, 0>>
+
+      for pad <- [8, 8.25, 7.75] do
+        cover = frame.(:cover, pad)
+
+        for u <- [8, 22], v <- 9..21 do
+          assert <<r, g, b, 255>> = sample.(cover, u, v)
+          assert g >= 150 and r <= 90 and b <= 90
+        end
+      end
+    end
+  end
+
   defp green_bitmap do
     el([width(px(24)), height(px(16)), Background.color(color_rgb(36, 216, 72))], none())
     |> EmergeSkia.TreeRenderer.render_to_png([otp_app: :emerge, width: 24, height: 16], 3000)

@@ -517,3 +517,59 @@ fn failed(canvas: &Canvas, r: SkRect) {
         &p,
     );
 }
+
+#[test]
+fn centered_fits_keep_source_crop_destination_and_decode_extent_distinct() {
+    fn check(r: SkRect, expected: [f32; 4]) {
+        let actual = [r.left, r.top, r.width(), r.height()];
+        assert!(
+            actual
+                .into_iter()
+                .zip(expected)
+                .all(|(a, b)| (a - b).abs() <= 0.001),
+            "{actual:?} vs {expected:?}"
+        );
+    }
+    for (w, h, contained, crop, scaled) in [
+        (
+            280.,
+            120.,
+            [48.571426, 0., 182.85715, 120.],
+            [0., 72.85715, 640., 274.2857],
+            [280., 183.75],
+        ),
+        (
+            140.,
+            240.,
+            [0., 74.0625, 140., 91.875],
+            [197.5, 0., 245., 420.],
+            [365.7143, 240.],
+        ),
+        (
+            180.,
+            180.,
+            [0., 30.9375, 180., 118.125],
+            [110., 0., 420., 420.],
+            [274.2857, 180.],
+        ),
+    ] {
+        for (x, y) in [(0., 0.), (8.25, 12.75)] {
+            let slot = Rect {
+                x,
+                y,
+                width: w,
+                height: h,
+            };
+            let fit = ImageFit::Contain.place(slot, 640., 420.);
+            let [left, top, dw, dh] = contained;
+            check(sk(fit.src), [0., 0., 640., 420.]);
+            check(fit.dst, [x + left, y + top, dw, dh]);
+            assert_eq!(fit.full, fit.dst);
+            let fill = ImageFit::Cover.place(slot, 640., 420.);
+            check(sk(fill.src), crop);
+            check(fill.dst, [x, y, w, h]);
+            let [iw, ih] = scaled;
+            check(fill.full, [x + (w - iw) / 2., y + (h - ih) / 2., iw, ih]);
+        }
+    }
+}
