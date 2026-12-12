@@ -92,7 +92,7 @@ impl Request {
             crate::services::png(w, h, &mut rgba)
         } else if self.rgb {
             let mut rgb = vec![0; w as usize * h as usize * 3];
-            Channels::Rgb.convert(&rgba, &mut rgb);
+            frame::rgb_bytes(&rgba, &mut rgb);
             Ok(rgb)
         } else {
             Ok(rgba)

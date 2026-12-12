@@ -481,7 +481,7 @@ impl Cpu {
     fn finish(&mut self, _size: (u32, u32), rgba: Arc<Vec<u8>>) -> Result<Target, String> {
         match self {
             Self::Binary(channels) => channels
-                .prepare(&rgba)
+                .prepare(_size, &rgba)
                 .map(|data| Target::Binary(data, rgba)),
             #[cfg(all(target_os = "linux", feature = "wayland"))]
             Self::Shm(shm, slots) => {

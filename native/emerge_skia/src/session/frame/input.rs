@@ -3,7 +3,7 @@
 use super::*;
 use crate::tree::storage::{Grant, Quota};
 use skia_safe::{AlphaType, ColorType, Data, Image, ImageInfo, images};
-rustler::atoms! { gray8, gray2, bw1, straight, one_is_white, one_is_black, unspecified }
+rustler::atoms! { straight, unspecified }
 
 struct Owned {
     bytes: Vec<u8>,
@@ -25,9 +25,7 @@ enum Alpha {
 enum Packing {
     Rgba { bgra: bool, alpha: Alpha },
     Rgb,
-    Gray,
-    Gray2,
-    Bw1 { one_white: bool },
+    Gray(Gray),
 }
 impl Packing {
     fn new(format: &Format) -> Result<Self, String> {
@@ -59,26 +57,24 @@ impl Packing {
         } else if fmt == rgb888() {
             Ok(Self::Rgb)
         } else if fmt == gray8() {
-            Ok(Self::Gray)
+            Ok(Self::Gray(Gray::Gray8))
         } else if fmt == gray2() {
-            Ok(Self::Gray2)
+            Ok(Self::Gray(Gray::Gray2))
         } else if fmt == bw1() {
-            let one_white = polarity == Some(one_is_white());
-            if !one_white && polarity != Some(one_is_black()) {
+            let one_black = polarity == Some(one_is_black());
+            if !one_black && polarity != Some(one_is_white()) {
                 return Err("invalid BW1 polarity".into());
             }
-            Ok(Self::Bw1 { one_white })
+            Ok(Self::Gray(Gray::Bw1 { one_black }))
         } else {
             Err("unsupported binary video pixel format".into())
         }
     }
-    fn bits(self) -> usize {
+    fn stride(self, width: usize) -> Option<usize> {
         match self {
-            Self::Rgba { .. } => 32,
-            Self::Rgb => 24,
-            Self::Gray => 8,
-            Self::Gray2 => 2,
-            Self::Bw1 { .. } => 1,
+            Self::Rgba { .. } => width.checked_mul(4),
+            Self::Rgb => width.checked_mul(3),
+            Self::Gray(format) => Some(format.stride(width)),
         }
     }
     fn copy(self, row: &[u8], x: std::ops::Range<usize>, out: &mut Vec<u8>) {
@@ -112,13 +108,7 @@ impl Packing {
                     .iter()
                     .flat_map(|&[r, g, b]| [r, g, b, 255]),
             ),
-            Self::Gray => out.extend(row[x].iter().flat_map(|&v| gray(v))),
-            Self::Gray2 => {
-                out.extend(x.flat_map(|i| gray(((row[i / 4] >> (6 - 2 * (i % 4))) & 3) * 85)))
-            }
-            Self::Bw1 { one_white } => out.extend(x.flat_map(|i| {
-                gray(255 * u8::from((row[i / 8] & (128 >> (i % 8)) != 0) == one_white))
-            })),
+            Self::Gray(format) => out.extend(x.flat_map(|i| gray(format.read(row, i)))),
         }
     }
 }
@@ -169,10 +159,9 @@ impl Frame<'_> {
             return Err("binary video requires one plane".into());
         };
         let format = Packing::new(f)?;
-        let row = (f.width as usize)
-            .checked_mul(format.bits())
-            .ok_or("video stride overflow")?
-            .div_ceil(8);
+        let row = format
+            .stride(f.width as usize)
+            .ok_or("video stride overflow")?;
         let bytes = self.storage.data.as_slice();
         if p.stride < row
             || (f.height as usize - 1)
@@ -261,7 +250,7 @@ mod tests {
                 row: 1,
                 plane: &plane,
                 crop: &crop,
-                format: Packing::Gray,
+                format: Packing::Gray(Gray::Gray8),
                 len: 4,
             }
             .into_image(&q)

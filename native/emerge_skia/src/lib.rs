@@ -9,6 +9,7 @@ mod display;
 #[cfg(all(target_os = "linux", feature = "drm"))]
 mod drm_input;
 mod frame_interval;
+mod gray;
 #[cfg(all(target_os = "linux", feature = "drm"))]
 mod linux_wait;
 #[cfg(all(target_os = "linux", feature = "drm"))]

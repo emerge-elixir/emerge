@@ -23,25 +23,25 @@ pub(super) struct FrameSource<'a> {
     pub format: FramePixelFormat,
 }
 
-pub(super) fn packed_gray_stride(width: u32, bits: u8) -> Result<u32, String> {
-    let pixels_per_byte = pixels_per_byte(bits)?;
-    width
-        .checked_add(u32::from(pixels_per_byte - 1))
-        .map(|width| width / u32::from(pixels_per_byte))
-        .ok_or_else(|| format!("Gray{bits} width overflow"))
+// The legacy renderer can also supply strided color pixels. Only its source
+// adapter lives here; quantization and binary layout use the same codec.
+use crate::gray::Gray;
+fn packed(bits: u8, one_black: bool) -> Result<Gray, String> {
+    match bits {
+        1 => Ok(Gray::Bw1 { one_black }),
+        2 => Ok(Gray::Gray2),
+        _ => Err(format!("unsupported packed grayscale bit depth: {bits}")),
+    }
 }
 
 pub(super) fn packed_gray_output_len(width: u32, height: u32, bits: u8) -> Result<usize, String> {
-    usize::try_from(packed_gray_stride(width, bits)?)
-        .ok()
-        .and_then(|stride| {
-            usize::try_from(height)
-                .ok()
-                .and_then(|height| stride.checked_mul(height))
-        })
-        .ok_or_else(|| format!("Gray{bits} output dimensions are too large"))
+    packed(bits, false)?
+        .stride(width as usize)
+        .checked_mul(height as usize)
+        .ok_or_else(|| "grayscale output too large".into())
 }
 
+#[cfg(test)]
 pub(super) fn policy_mask_len(width: u32, height: u32) -> Result<usize, String> {
     let pixels = usize::try_from(width)
         .ok()
@@ -68,12 +68,6 @@ fn set_policy_dither(mask: &mut [u8], pixel_index: usize, dither: bool) {
     }
 }
 
-fn policy_dithers(mask: &[u8], pixel_index: usize) -> bool {
-    let byte = pixel_index / 8;
-    let bit = 7 - pixel_index % 8;
-    mask[byte] & (1 << bit) != 0
-}
-
 pub(super) fn convert_packed_gray_into(
     source: FrameSource<'_>,
     bits: u8,
@@ -82,51 +76,20 @@ pub(super) fn convert_packed_gray_into(
     output: &mut [u8],
 ) -> Result<u32, String> {
     validate_source(source)?;
-    let pixels_per_byte = pixels_per_byte(bits)?;
     if bits == 1 && !matches!(bw1_polarity, "one_is_black" | "one_is_white") {
-        return Err(format!("unsupported BW1 polarity: {bw1_polarity}"));
+        return Err("unsupported BW1 polarity".into());
     }
-
-    let stride = packed_gray_stride(source.width, bits)?;
-    let expected_output = packed_gray_output_len(source.width, source.height, bits)?;
-    if output.len() != expected_output {
-        return Err(format!(
-            "Gray{bits} output length mismatch: expected {expected_output}, got {}",
-            output.len()
-        ));
-    }
-    if let Some(mask) = dither_policy {
-        let expected = policy_mask_len(source.width, source.height)?;
-        if mask.len() != expected {
-            return Err(format!(
-                "grayscale policy length mismatch: expected {expected}, got {}",
-                mask.len()
-            ));
-        }
-    }
-
-    output.fill(0);
-    let target = QuantizationTarget {
-        bits,
-        pixels_per_byte,
-        max_value: (1_u8 << bits) - 1,
-        bw1_one_is_black: bits == 1 && bw1_polarity == "one_is_black",
-    };
-    if let Some(mask) = dither_policy {
-        convert_atkinson(source, target, mask, output, stride as usize);
-    } else {
-        convert_nearest(source, target, output, stride as usize);
-    }
-    Ok(stride)
+    let codec = packed(bits, bw1_polarity == "one_is_black")?;
+    let w = source.width as usize;
+    codec.write(
+        w,
+        source.height as usize,
+        |i| luma_at(source, i % w, i / w),
+        dither_policy,
+        output,
+    )?;
+    Ok(codec.stride(w) as u32)
 }
-
-fn pixels_per_byte(bits: u8) -> Result<u8, String> {
-    match bits {
-        1 | 2 => Ok(8 / bits),
-        _ => Err(format!("unsupported packed grayscale bit depth: {bits}")),
-    }
-}
-
 fn validate_source(source: FrameSource<'_>) -> Result<(), String> {
     let width =
         usize::try_from(source.width).map_err(|_| "frame width is too large".to_string())?;
@@ -154,186 +117,6 @@ fn validate_source(source: FrameSource<'_>) -> Result<(), String> {
     Ok(())
 }
 
-#[derive(Clone, Copy)]
-struct QuantizationTarget {
-    bits: u8,
-    pixels_per_byte: u8,
-    max_value: u8,
-    bw1_one_is_black: bool,
-}
-
-impl QuantizationTarget {
-    fn nearest_level(self, luma: i32) -> u8 {
-        ((luma * i32::from(self.max_value) + 127) / 255) as u8
-    }
-
-    fn luma_for_level(self, level: u8) -> i32 {
-        i32::from(level) * 255 / i32::from(self.max_value)
-    }
-
-    fn encoded_level(self, level: u8) -> u8 {
-        if self.bw1_one_is_black {
-            self.max_value - level
-        } else {
-            level
-        }
-    }
-}
-
-fn convert_nearest(
-    source: FrameSource<'_>,
-    target: QuantizationTarget,
-    output: &mut [u8],
-    output_stride: usize,
-) {
-    let width = source.width as usize;
-    for y in 0..source.height as usize {
-        for x in 0..width {
-            let level = target.nearest_level(i32::from(luma_at(source, x, y)));
-            write_level(output, output_stride, x, y, level, target);
-        }
-    }
-}
-
-fn convert_atkinson(
-    source: FrameSource<'_>,
-    target: QuantizationTarget,
-    policy: &[u8],
-    output: &mut [u8],
-    output_stride: usize,
-) {
-    let width = source.width as usize;
-    let height = source.height as usize;
-    let padding = 2;
-    let error_width = width + padding * 2;
-    let mut errors = vec![vec![0_i32; error_width]; 3];
-
-    for y in 0..height {
-        let current = y % 3;
-        let next = (y + 1) % 3;
-        let next_two = (y + 2) % 3;
-        if y + 2 < height {
-            errors[next_two].fill(0);
-        }
-
-        for x in 0..width {
-            let pixel_index = y * width + x;
-            let error_x = x + padding;
-            if !policy_dithers(policy, pixel_index) {
-                errors[current][error_x] = 0;
-                let level = target.nearest_level(i32::from(luma_at(source, x, y)));
-                write_level(output, output_stride, x, y, level, target);
-                continue;
-            }
-
-            let adjusted =
-                (i32::from(luma_at(source, x, y)) + errors[current][error_x]).clamp(0, 255);
-            let level = target.nearest_level(adjusted);
-            write_level(output, output_stride, x, y, level, target);
-
-            let share = (adjusted - target.luma_for_level(level)) / 8;
-            if share == 0 {
-                continue;
-            }
-
-            distribute_error(
-                &mut errors,
-                current,
-                error_x + 1,
-                share,
-                policy,
-                width,
-                height,
-                x + 1,
-                y,
-            );
-            distribute_error(
-                &mut errors,
-                current,
-                error_x + 2,
-                share,
-                policy,
-                width,
-                height,
-                x + 2,
-                y,
-            );
-            if y + 1 < height {
-                if x > 0 {
-                    distribute_error(
-                        &mut errors,
-                        next,
-                        error_x - 1,
-                        share,
-                        policy,
-                        width,
-                        height,
-                        x - 1,
-                        y + 1,
-                    );
-                }
-                distribute_error(
-                    &mut errors,
-                    next,
-                    error_x,
-                    share,
-                    policy,
-                    width,
-                    height,
-                    x,
-                    y + 1,
-                );
-                distribute_error(
-                    &mut errors,
-                    next,
-                    error_x + 1,
-                    share,
-                    policy,
-                    width,
-                    height,
-                    x + 1,
-                    y + 1,
-                );
-            }
-            if y + 2 < height {
-                distribute_error(
-                    &mut errors,
-                    next_two,
-                    error_x,
-                    share,
-                    policy,
-                    width,
-                    height,
-                    x,
-                    y + 2,
-                );
-            }
-        }
-        errors[current].fill(0);
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn distribute_error(
-    errors: &mut [Vec<i32>],
-    row: usize,
-    error_x: usize,
-    share: i32,
-    policy: &[u8],
-    width: usize,
-    height: usize,
-    target_x: usize,
-    target_y: usize,
-) {
-    if target_x >= width || target_y >= height {
-        return;
-    }
-    let pixel_index = target_y * width + target_x;
-    if policy_dithers(policy, pixel_index) {
-        errors[row][error_x] += share;
-    }
-}
-
 /// Returns a 4-byte pixel as `[r, g, b, a]` regardless of its stored byte order.
 pub(super) fn rgba_at(format: FramePixelFormat, px: &[u8]) -> [u8; 4] {
     match format {
@@ -359,20 +142,6 @@ fn luma_at(source: FrameSource<'_>, x: usize, y: usize) -> u8 {
             ((red * 54 + green * 183 + blue * 19 + 128) >> 8) as u8
         }
     }
-}
-
-fn write_level(
-    output: &mut [u8],
-    stride: usize,
-    x: usize,
-    y: usize,
-    level: u8,
-    target: QuantizationTarget,
-) {
-    let pixel_in_byte = x % usize::from(target.pixels_per_byte);
-    let shift = 8 - target.bits * (pixel_in_byte as u8 + 1);
-    output[y * stride + x / usize::from(target.pixels_per_byte)] |=
-        target.encoded_level(level) << shift;
 }
 
 #[cfg(test)]
@@ -485,6 +254,10 @@ mod tests {
 
     #[test]
     fn composites_premultiplied_rgba_over_white() {
+        assert_eq!(
+            rgba_at(FramePixelFormat::Bgra8888Premul, &[1, 2, 3, 4]),
+            [3, 2, 1, 4]
+        );
         let rgba = [0, 0, 0, 0, 64, 64, 64, 128, 0, 0, 0, 255];
         let mut bw1 = vec![0; 1];
         convert_packed_gray_into(rgba_source(&rgba, 3, 1), 1, "one_is_white", None, &mut bw1)
@@ -522,8 +295,8 @@ mod tests {
     }
 
     #[test]
-    fn atkinson_does_not_cross_protected_pixels() {
-        let gray = [100, 100, 100, 100];
+    fn atkinson_skips_protected_destinations_but_keeps_two_pixel_hops() {
+        let gray = [120, 120, 120, 120];
         let mut policy = vec![0];
         set_policy_dither(&mut policy, 0, true);
         set_policy_dither(&mut policy, 2, true);
@@ -537,7 +310,42 @@ mod tests {
             &mut output,
         )
         .unwrap();
-        assert_eq!(output[0] & 0b0100_0000, 0);
+        assert_eq!(output[0], 0b0010_0000);
+    }
+
+    #[test]
+    fn error_rows_handle_short_wide_and_non_aligned_frames() {
+        for (w, h) in [
+            (1, 5),
+            (3, 5),
+            (4, 5),
+            (5, 5),
+            (7, 5),
+            (8, 5),
+            (9, 5),
+            (65537, 1),
+            (65537, 2),
+        ] {
+            let gray = vec![120; (w * h) as usize];
+            let mask = all_dither_policy(w, h);
+            for (bits, pixels_per_byte) in [(1, 8), (2, 4)] {
+                let size = packed_gray_output_len(w, h, bits).unwrap();
+                let mut out = vec![0xff; size];
+                let stride = convert_packed_gray_into(
+                    gray_source(&gray, w, h),
+                    bits,
+                    "one_is_black",
+                    Some(&mask),
+                    &mut out,
+                )
+                .unwrap();
+                assert_eq!(stride, w.div_ceil(pixels_per_byte));
+                let unused = 8 * stride - w * u32::from(bits);
+                for line in out.chunks_exact(stride as usize) {
+                    assert_eq!(line.last().unwrap() & ((1 << unused) - 1), 0);
+                }
+            }
+        }
     }
 
     #[test]

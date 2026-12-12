@@ -1,7 +1,7 @@
 //! The binary headless output is a VideoInterop frame, not a signal that a
 //! draw was scheduled. Message tags other than the default stay binaries.
 use rustler::{Atom, Binary, Encoder, Env, OwnedBinary, Term};
-rustler::atoms! { emerge_skia_frame, rgba8888, bgra8888, rgb888, bt709, iec61966_2_1, rgb, full, center, premultiplied, opaque, progressive, implicit }
+rustler::atoms! { emerge_skia_frame, rgba8888, bgra8888, rgb888, gray8, gray2, bw1, one_is_white, one_is_black, bt709, iec61966_2_1, rgb, full, center, premultiplied, opaque, progressive, implicit }
 #[derive(rustler::NifStruct)]
 #[module = "VideoInterop.Rect"]
 struct Rect {
@@ -62,53 +62,61 @@ pub(super) struct Frame<'a> {
     lease: Option<Atom>,
 }
 
+use crate::gray::Gray;
+// Exercise the original strided-source packing fixtures against the same codec.
+#[cfg(test)]
+#[path = "../backend/headless/output.rs"]
+mod packed;
+
 #[derive(Clone, Copy)]
 pub(super) enum Channels {
     Rgba,
     Bgra,
     Rgb,
+    Gray { format: Gray },
 }
 impl Channels {
-    pub fn parse(s: &str) -> Result<Self, String> {
-        match s {
-            "rgba8888" => Ok(Self::Rgba),
-            "bgra8888" => Ok(Self::Bgra),
-            "rgb888" => Ok(Self::Rgb),
-            _ => Err(format!("unsupported headless pixel format: {s}")),
-        }
+    pub fn parse(format: &str) -> Result<Self, String> {
+        let format = match format {
+            "rgba8888" => return Ok(Self::Rgba),
+            "bgra8888" => return Ok(Self::Bgra),
+            "rgb888" => return Ok(Self::Rgb),
+            "gray8" => Gray::Gray8,
+            _ => return Err(format!("unsupported headless pixel format: {format}")),
+        };
+        Ok(Self::Gray { format })
     }
-    fn bpp(self) -> usize {
-        if matches!(self, Self::Rgb) { 3 } else { 4 }
-    }
-    pub fn convert(self, rgba: &[u8], out: &mut [u8]) {
+    pub fn prepare(self, (w, h): (u32, u32), pixels: &[u8]) -> Result<OwnedBinary, String> {
+        let (w, h) = (w as usize, h as usize);
+        let stride = match self {
+            Self::Gray { format } => format.stride(w),
+            Self::Rgb => w.checked_mul(3).ok_or("RGB stride overflow")?,
+            _ => w.checked_mul(4).ok_or("RGBA stride overflow")?,
+        };
+        let len = stride.checked_mul(h).ok_or("frame dimensions overflow")?;
+        let mut data = OwnedBinary::new(len).ok_or("could not allocate headless frame")?;
+        let out = data.as_mut_slice();
         match self {
-            Self::Rgba => out.copy_from_slice(rgba),
+            Self::Gray { format } => {
+                let luma = |i: usize| {
+                    let [r, g, b, _] = pixels.as_chunks::<4>().0[i];
+                    ((u16::from(r) * 77 + u16::from(g) * 150 + u16::from(b) * 29) >> 8) as u8
+                };
+                format.write(w, h, luma, None, out)?;
+            }
+            Self::Rgba => out.copy_from_slice(pixels),
             Self::Bgra => {
                 for (pixel, [r, g, b, a]) in out
                     .as_chunks_mut::<4>()
                     .0
                     .iter_mut()
-                    .zip(rgba.as_chunks::<4>().0)
+                    .zip(pixels.as_chunks::<4>().0)
                 {
-                    *pixel = [*b, *g, *r, *a]
+                    *pixel = [*b, *g, *r, *a];
                 }
             }
-            Self::Rgb => {
-                for (pixel, src) in out
-                    .as_chunks_mut::<3>()
-                    .0
-                    .iter_mut()
-                    .zip(rgba.as_chunks::<4>().0)
-                {
-                    pixel.copy_from_slice(&src[..3])
-                }
-            }
+            Self::Rgb => rgb_bytes(pixels, out),
         }
-    }
-    pub fn prepare(self, rgba: &[u8]) -> Result<OwnedBinary, String> {
-        let mut data = OwnedBinary::new(rgba.len() / 4 * self.bpp())
-            .ok_or("could not allocate headless frame")?;
-        self.convert(rgba, data.as_mut_slice());
         Ok(data)
     }
     pub fn message<'a>(
@@ -119,7 +127,7 @@ impl Channels {
         height: u32,
         data: OwnedBinary,
     ) -> Term<'a> {
-        let stride = width as usize * self.bpp();
+        let stride = data.len() / height as usize;
         let frame = Frame {
             coded_width: width,
             coded_height: height,
@@ -144,8 +152,22 @@ impl Channels {
                         Self::Rgba => rgba8888(),
                         Self::Bgra => bgra8888(),
                         Self::Rgb => rgb888(),
+                        Self::Gray { format } => match format {
+                            Gray::Gray8 => gray8(),
+                            Gray::Gray2 => gray2(),
+                            Gray::Bw1 { .. } => bw1(),
+                        },
                     },
-                    bw1_polarity: None,
+                    bw1_polarity: match self {
+                        Self::Gray {
+                            format: Gray::Bw1 { one_black },
+                        } => Some(if one_black {
+                            one_is_black()
+                        } else {
+                            one_is_white()
+                        }),
+                        _ => None,
+                    },
                 },
                 colorimetry: Colorimetry {
                     primaries: bt709(),
@@ -155,7 +177,7 @@ impl Channels {
                     chroma_location: center(),
                 },
                 pixel_aspect_ratio: (1, 1),
-                alpha_mode: if self.bpp() == 4 {
+                alpha_mode: if matches!(self, Self::Rgba | Self::Bgra) {
                     premultiplied()
                 } else {
                     opaque()
@@ -173,3 +195,14 @@ impl Channels {
 }
 
 pub(super) mod input;
+
+pub(super) fn rgb_bytes(rgba: &[u8], out: &mut [u8]) {
+    for (pixel, src) in out
+        .as_chunks_mut::<3>()
+        .0
+        .iter_mut()
+        .zip(rgba.as_chunks::<4>().0)
+    {
+        pixel.copy_from_slice(&src[..3]);
+    }
+}
