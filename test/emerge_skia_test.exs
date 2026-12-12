@@ -606,6 +606,54 @@ defmodule EmergeSkiaTest do
     assert_frame_color("blue_asset_frame", {0, 255, 0})
   end
 
+  for decode_at_size <- [false, true] do
+    @tag :tmp_dir
+    test "file refresh after rejected setup needs no tree edit (decode_at_size: #{decode_at_size})",
+         %{tmp_dir: root} do
+      opts = [otp_app: :emerge, decode_at_size: unquote(decode_at_size)]
+      config = %{EmergeSkia.Assets.normalize_asset_config!(opts) | priv_dir: root}
+
+      {:ok, renderer} =
+        EmergeSkia.start(%Emerge.Config{
+          output: %Emerge.Config.Headless{
+            size: {4, 4},
+            frames: %Emerge.Config.BinaryFrames{pixel_format: :rgb888},
+            target: self(),
+            frame_message: "refreshed"
+          },
+          renderer: [api: :raster],
+          assets: opts
+        })
+
+      on_exit(fn -> EmergeSkia.stop(renderer) end)
+      setup = &EmergeSkia.Assets.initialize_renderer_assets(renderer, &1)
+
+      assert {:error, "expected an absolute priv directory"} =
+               setup.(%{config | priv_dir: "relative"})
+
+      assert :ok = setup.(config)
+
+      write = fn color, side ->
+        tree = el([width(fill()), height(fill()), Background.color(color)], none())
+        png = render_tree_to_png(tree, otp_app: :emerge, width: side, height: side)
+        File.write!(Path.join(root, "bg.png"), png)
+      end
+
+      write.(:red, 8)
+      tree = el([width(px(4)), height(px(4)), Background.image("bg.png")], none())
+      EmergeSkia.upload_tree(renderer, tree)
+
+      assert {:error, "changing the asset root requires a new renderer"} =
+               setup.(%{config | priv_dir: Path.dirname(root)})
+
+      assert_frame_color("refreshed", {255, 0, 0})
+      assert {:error, _} = setup.(%{config | runtime_enabled: true})
+      write.(:blue, 12)
+      assert :ok = setup.(config)
+      assert_frame_color("refreshed", {0, 0, 255})
+    end
+  end
+
   for pixel_format <- [:rgba8888, :bgra8888] do
     test "headless raster preserves pixel order and alpha in #{pixel_format} frames and RGBA screenshots" do
       pixel_format = unquote(pixel_format)

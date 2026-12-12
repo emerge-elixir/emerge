@@ -139,6 +139,12 @@ impl Admission {
             collected: Default::default(),
         })
     }
+    pub(super) fn require_vacant(&self) -> Result<(), String> {
+        if self.accepted.load(Ordering::Acquire) != 0 {
+            return Err("changing the asset root requires a new renderer".into());
+        }
+        Ok(())
+    }
     pub(super) fn media_quota(&self) -> &storage::Quota {
         &self.storage.media
     }

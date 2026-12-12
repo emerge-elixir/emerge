@@ -9,7 +9,7 @@ fn shutdown_with_a_completed_unacknowledged_ticket_does_not_bind_or_deadlock() {
         let mut tree = Tree::default();
         tree.upload(&crate::tree::image_fixture(name)).unwrap();
         let signal = Signal::default();
-        let w = Worker::start(signal.clone(), move |request, publish| {
+        let w = Worker::start(signal.clone(), move |request, _, publish| {
             let mut loader = Loader::new(crate::raster_assets::Settings {
                 sources: vec![format!("{}/../../priv", env!("CARGO_MANIFEST_DIR"))],
                 ..Default::default()
@@ -22,9 +22,64 @@ fn shutdown_with_a_completed_unacknowledged_ticket_does_not_bind_or_deadlock() {
             });
         })
         .unwrap();
-        w.jobs.try_send(tree.next_image().unwrap()).ok().unwrap();
+        w.jobs
+            .try_send((tree.next_image().unwrap(), false))
+            .ok()
+            .unwrap();
         signal.wait(Some(Instant::now() + Duration::from_secs(5)));
         assert!(w.results.try_recv().is_ok());
         w.stop();
+    }
+}
+
+#[test]
+fn refresh_supersedes_completed_opens_and_fits_before_acknowledgement() {
+    for (name, sized) in [
+        ("test_assets/single_axis_wide.svg", false),
+        ("test_assets/single_axis_wide.png", true),
+    ] {
+        let mut tree = Tree::default();
+        tree.upload(&crate::tree::image_fixture(name)).unwrap();
+        let signal = Signal::default();
+        let mut assets = Assets::new(
+            Loader::new(Settings {
+                sources: vec![format!("{}/../../priv", env!("CARGO_MANIFEST_DIR"))],
+                decode_at_size: sized,
+                ..Default::default()
+            })
+            .unwrap(),
+        );
+        let wait = |assets: &Assets| {
+            signal.wait(Some(Instant::now() + Duration::from_secs(5)));
+            assert!(!assets.worker.as_ref().unwrap().results.is_empty());
+        };
+        assert!(!assets.drive(&mut tree, &signal).unwrap());
+        wait(&assets);
+        if sized {
+            assert!(assets.drive(&mut tree, &signal).unwrap());
+            tree.refresh(180., 170., 1.).unwrap();
+            assert!(tree.waiting_for_pixels());
+            assert!(!assets.drive(&mut tree, &signal).unwrap());
+            wait(&assets);
+        }
+        // The worker is blocked on the old ticket's acknowledgement. Even
+        // preparing the very same fit must not revive that ticket.
+        assert_eq!(assets.refresh(&mut tree), sized);
+        assert!(tree.needs_images());
+        if sized {
+            tree.refresh(180., 170., 1.).unwrap();
+        }
+        assert!(!assets.drive(&mut tree, &signal).unwrap());
+        wait(&assets);
+        assert!(assets.drive(&mut tree, &signal).unwrap());
+        tree.refresh(180., 170., 1.).unwrap();
+        if sized {
+            assert!(tree.waiting_for_pixels());
+            assert!(!assets.drive(&mut tree, &signal).unwrap());
+            wait(&assets);
+            assert!(assets.drive(&mut tree, &signal).unwrap());
+        }
+        assert!(!tree.waiting_for_pixels());
+        assert!(!tree.needs_images());
     }
 }

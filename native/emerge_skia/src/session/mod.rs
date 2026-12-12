@@ -284,11 +284,8 @@ struct Owner {
     styles: crate::tree::interaction::styles::Inbox,
     editors: crate::tree::editor::Inbox,
     sliders: crate::tree::slider::Inbox,
-    loader: (
-        Sender<crate::raster_assets::Loader>,
-        Receiver<crate::raster_assets::Loader>,
-    ),
-    configured_assets: std::sync::atomic::AtomicBool,
+    loader: (Sender<images::Setup>, Receiver<images::Setup>),
+    configured_assets: Mutex<Option<crate::raster_assets::Settings>>,
     capturing: std::sync::atomic::AtomicBool,
     pipe: Mutex<Pipeline>,
     actor: Signal,
@@ -814,34 +811,13 @@ fn renderer_assets_nif(
     if !r.running() {
         return submitted(Err("renderer is stopping".into()));
     }
-    if r.owner.configured_assets.swap(true, Ordering::AcqRel) {
-        return submitted(Err("changing the asset root requires a new renderer".into()));
-    }
     let owner = r.owner.clone();
     let pid = env.pid();
-    let job = control::job(&control::ASSETS, "emerge-asset-setup", move || {
-        let result = crate::raster_assets::Loader::new(opts).and_then(|loader| {
-            if owner.lifecycle.stop.load(Ordering::Acquire) {
-                return Err("renderer is stopping".into());
-            }
-            owner
-                .loader
-                .0
-                .try_send(loader)
-                .map_err(|_| "asset setup unavailable")?;
-            owner.actor.notify();
-            Ok(atoms::ok())
-        });
-        if result.is_err() {
-            owner.configured_assets.store(false, Ordering::Release);
-        }
+    control::job(&control::ASSETS, "emerge-asset-setup", move || {
+        let result = owner.configure_assets(opts).map(|()| atoms::ok());
         let _ =
             OwnedEnv::new().send_and_clear(&pid, |_| (control::emerge_skia_reply(), id, result));
-    });
-    if job.is_err() {
-        r.owner.configured_assets.store(false, Ordering::Release);
-    }
-    job
+    })
 }
 #[rustler::nif]
 fn content_accordion_change_nif() -> bool {

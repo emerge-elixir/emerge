@@ -118,7 +118,13 @@ pub(super) fn format(owner: &Owner, r: &Reading) -> String {
     )
     .unwrap();
     out.push_str("\n  asset memory\n    ");
-    if let Some(assets) = owner.stats.0.as_ref().and_then(|s| s.assets.get()) {
+    if let Some(usage) = owner
+        .stats
+        .0
+        .as_ref()
+        .and_then(|s| s.assets.try_lock().ok())
+        && let Some(assets) = usage.as_ref()
+    {
         write!(out, "{assets}").unwrap();
     } else {
         out.push_str("asset loader not configured");

@@ -101,12 +101,38 @@ pub(crate) enum Ticket {
     Fit(paint::fits::Job),
 }
 impl Tree {
+    // A settings refresh is not a declaration edit. Reissue file tickets
+    // without unbinding their current sources or touching frozen readers.
+    pub(crate) fn refresh_images(&mut self) -> bool {
+        let e = &mut self.elements;
+        if e.images.active == 0 {
+            return false;
+        }
+        let previous = e.images.generation;
+        for (k, slot) in e.slots.iter() {
+            if !slot.private()
+                && slot.detached.is_none()
+                && e.images.bound(k)
+                && matches!(e.attrs[k].image_src.get(e.raw(k)).first(), Some(1 | 2))
+            {
+                e.images.request(k);
+            }
+        }
+        // Only unsealed fit work needs another layout turn. A new open
+        // otherwise schedules its own invalidation when the result binds.
+        if e.images.generation != previous && self.output.fits.waiting() {
+            self.output.cancel_fits(e);
+            return true;
+        }
+        false
+    }
     pub(crate) fn needs_images(&self) -> bool {
         !self.elements.images.queue.is_empty()
     }
     /// Publish already-authorized logical snapshots and owned content without
     /// scheduling I/O. A warm remount cannot race the display's first frame.
-    pub(crate) fn bind_ready_pictures(&mut self, pictures: &Pictures) {
+    pub(crate) fn bind_ready_pictures(&mut self, pictures: &Pictures) -> bool {
+        let mut changed = false;
         for i in (0..self.elements.images.queue.len()).rev() {
             let e = &mut self.elements;
             let k = e.images.queue[i];
@@ -127,9 +153,10 @@ impl Tree {
                 let b = &mut e.images.slots[k];
                 b.queued = None;
                 let ticket = Ticket::Open(k, b.generation);
-                self.complete_image(&ticket, Source::Picture(art));
+                changed |= self.complete_image(&ticket, Source::Picture(art));
             }
         }
+        changed
     }
     pub(crate) fn waiting_for_pixels(&self) -> bool {
         self.output.fits.waiting()

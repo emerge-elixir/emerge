@@ -585,7 +585,7 @@ defmodule EmergeSkia.Native do
   @doc """
   Configure native asset loading policy and source roots.
   """
-  @spec configure_assets_nif(reference(), map()) :: :ok
+  @spec configure_assets_nif(reference(), map()) :: :ok | {:error, term()}
   def configure_assets_nif(
         renderer,
         %{sources: roots, allowlist: paths, extensions: extensions} = opts

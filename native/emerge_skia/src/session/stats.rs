@@ -178,7 +178,7 @@ impl Reading {
 struct Enabled {
     window: Mutex<Window>,
     logging: bool,
-    assets: std::sync::OnceLock<crate::raster_assets::Usage>,
+    assets: Mutex<Option<crate::raster_assets::Usage>>,
 }
 pub(super) struct Collector(Option<Box<Enabled>>);
 impl Collector {
@@ -235,7 +235,7 @@ impl Collector {
         if let Some(s) = &self.0
             && s.logging
         {
-            s.assets.get_or_init(|| loader.usage());
+            *s.assets.lock().unwrap_or_else(|p| p.into_inner()) = Some(loader.usage());
         }
     }
     pub(super) fn overwrite(&self) {

@@ -143,8 +143,10 @@ defmodule EmergeSkia.Assets do
   @spec initialize_renderer_assets(reference(), config()) :: :ok | {:error, term()}
   def initialize_renderer_assets(renderer, asset_config) do
     transport = Transport.for_renderer(renderer)
-    :ok = configure_assets_for_renderer(renderer, asset_config, transport)
-    preload_font_assets(renderer, asset_config, transport)
+
+    with :ok <- configure_assets_for_renderer(renderer, asset_config, transport) do
+      preload_font_assets(renderer, asset_config, transport)
+    end
   end
 
   @doc false

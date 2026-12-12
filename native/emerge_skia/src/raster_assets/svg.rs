@@ -164,6 +164,13 @@ impl Pictures {
             parses: 0,
         })))
     }
+    pub(crate) fn forget_names(&self) {
+        self.0
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .names
+            .clear();
+    }
     pub fn named(&self, name: &str) -> Option<Art> {
         let mut c = self.0.lock().ok()?;
         let a = c.names.get(name)?.art.upgrade()?;

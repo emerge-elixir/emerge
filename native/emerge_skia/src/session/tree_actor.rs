@@ -289,10 +289,8 @@ fn run_tree(owner: &Owner, wake: &Wake) -> Result<(), String> {
         c.request |= owner.editors.collect(&mut c.tree);
         c.request |= owner.sliders.collect(&mut c.tree);
         c.request |= owner.scroll.collect(&mut c.tree, &mut scroll);
-        if let Ok(mut loader) = owner.loader.1.try_recv() {
-            owner.stats.assets(&mut loader);
-            c.assets = Some(images::Assets::new(loader));
-            c.request |= c.tree.needs_images();
+        if let Ok(setup) = owner.loader.1.try_recv() {
+            setup.apply(owner, &mut c);
         }
         let started = Instant::now();
         let active = c.tree.motion_active();
@@ -459,9 +457,6 @@ fn run_tree(owner: &Owner, wake: &Wake) -> Result<(), String> {
             .emit(probes::Stage::Computed, serial, c.revision);
         owner.render.notify();
         wake.notify();
-    }
-    if let Some(assets) = c.assets.take() {
-        assets.stop();
     }
     Ok(())
 }

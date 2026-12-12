@@ -46,7 +46,7 @@ fn bitmap_bytes(w: i32, h: i32) -> Option<usize> {
     (bytes <= MAX_BITMAP).then_some(bytes)
 }
 
-#[derive(rustler::NifMap, Default)]
+#[derive(rustler::NifMap, Default, PartialEq, Clone)]
 pub(crate) struct Settings {
     pub sources: Vec<String>,
     pub runtime_enabled: bool,
@@ -167,6 +167,16 @@ impl Loader {
             usage: None,
             resident: Default::default(),
         })
+    }
+    // Content keys remain valid: runtime files are read and hashed before
+    // lookup. Keep the same charge counters for any still-pinned old pixels.
+    pub(crate) fn forget_names(&mut self) {
+        self.records
+            .retain(|key, _| matches!(key, AssetKey::Content(_)));
+        self.cache
+            .retain(|e| matches!(e.name, AssetKey::Content(_)));
+        self.cached_bytes = self.cache.iter().map(|e| e.bitmap.0.charge.bytes).sum();
+        self.note_cache_size();
     }
     fn evict(&mut self) -> bool {
         let i = if self.settings.decode_at_size {
