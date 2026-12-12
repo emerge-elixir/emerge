@@ -10,6 +10,89 @@ defmodule EmergeSkia.ScrollInputsTest do
   defp box(w, h, attrs \\ []), do: el([width(px(w)), height(px(h)) | attrs], none())
   defp pixel(p, w, x, y), do: binary_part(p, 4 * (y * w + x), 4)
 
+  for turned <- [false, true] do
+    @turned turned
+    test "each horizontal pan sample follows the installed local axis (turned: #{turned})" do
+      scene = fn fraction ->
+        {axes, w, h} =
+          if @turned do
+            {[rotate(90), scrollbar_y(), scroll_y(fraction)], 100, 200}
+          else
+            {[scrollbar_x(), scroll_x(fraction)], 200, 100}
+          end
+
+        el(
+          [width(px(100)), height(px(100)), Event.on_scroll(:pan), Event.on_click(:click) | axes],
+          box(w, h, [Background.color(gradient([:red, :green, :blue], 30))])
+        )
+      end
+
+      {_, r} = Headless.mount({100, 100}, fn -> scene.(0.5) end)
+      Headless.pixels()
+      :ok = Headless.button(r, :press, 50, 50)
+
+      for {screen_x, distance} <- [{35, 15}, {20, 30}, {0, 50}] do
+        :ok = Headless.move(r, screen_x, 50)
+        assert_receive {:application, {:pan, %{x: x, y: y}}}
+        {moving, fixed} = if @turned, do: {y, x}, else: {x, y}
+        expected = if @turned, do: (50 - distance) / 100, else: (50 + distance) / 100
+        assert fixed == 0.0
+        assert_in_delta moving, expected, 1.0e-12
+
+        pixels =
+          EmergeSkia.TreeRenderer.render_to_pixels(
+            scene.(expected),
+            [otp_app: :emerge, width: 100, height: 100],
+            5000
+          )
+
+        assert Headless.pixels() == pixels
+      end
+
+      :ok = Headless.button(r, :release, 0, 50)
+      refute_receive {:application, _}
+    end
+  end
+
+  test "mouse up precedes the locked swipe and a short reversal is neither swipe nor tap" do
+    {_, r} =
+      Headless.mount({100, 80}, fn ->
+        box(100, 80, [
+          Event.on_mouse_up(:up),
+          Event.on_click(:click),
+          Event.on_swipe_right(:right),
+          Event.on_swipe_down(:down)
+        ])
+      end)
+
+    Headless.pixels()
+    start = %{x: 10.0, y: 10.0}
+
+    for {x, y, swipe} <- [{35, 10, true}, {30, 48, true}, {18, 40, false}] do
+      :ok = Headless.button(r, :press, 10, 10)
+      :ok = Headless.move(r, 26, 10)
+      :ok = Headless.button(r, :release, x, y)
+      finish = %{x: x * 1.0, y: y * 1.0}
+      assert_receive {:application, event}
+      assert event == {:up, finish}
+
+      if swipe do
+        assert_receive {:application, {:right, %{start: ^start, end: ^finish, duration_ms: ms}}}
+                       when ms >= 0
+      end
+
+      :ok = Headless.button(r, :press, 10, 10)
+      :ok = Headless.button(r, :release, 10, 10)
+
+      for expected <- [{:up, start}, {:click, start}] do
+        assert_receive {:application, event}
+        assert event == expected
+      end
+
+      refute_receive {:application, _}, 30
+    end
+  end
+
   test "plain navigation keys use extent, range and installed ancestry; releases and shortcuts do not scroll" do
     {_, r} =
       Headless.mount({160, 60}, fn ->
