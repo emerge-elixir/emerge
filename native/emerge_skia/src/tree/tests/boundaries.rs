@@ -121,13 +121,17 @@ fn border(widths: [f64; 4], style: Option<u8>) -> Raster {
 }
 
 #[test]
-fn asymmetric_and_bottom_only_edges_cover_the_ring_exactly_once() {
+fn asymmetric_and_single_edges_cover_the_ring_exactly_once() {
     for widths in [
         [1., 2., 3., 4.],
         [2.; 4],
         [4., 1., 4., 1.],
         [4., 1., 3., 2.],
+        [4.; 4],
+        [3., 0., 0., 0.],
+        [0., 3., 0., 0.],
         [0., 0., 3., 0.],
+        [0., 0., 0., 3.],
     ] {
         let [t, r, b, l] = widths.map(|v| v as usize);
         for style in 0..=2 {
@@ -277,6 +281,68 @@ fn decorated(fields: &[Bytes]) -> Bytes {
 }
 fn pixel(data: &[u8], x: usize, y: usize) -> [u8; 4] {
     data.as_chunks::<4>().0[120 * y + x]
+}
+
+#[test]
+fn rounding_only_the_top_left_reaches_both_shadows_and_the_border() {
+    let radius = corners(13, [12., 0., 0., 0.]);
+    let cast = |inset| {
+        decorated(&[
+            radius.clone(),
+            [
+                vec![52, 1],
+                shadow([0., 0., 0., 4.], &[0, 255, 255, 255], inset),
+            ]
+            .concat(),
+        ])
+    };
+    let stroke = decorated(&[
+        radius.clone(),
+        corners(14, [4., 5., 6., 7.]),
+        vec![15, 0, 255, 255, 255],
+    ]);
+    for image in [stroke, cast(true)] {
+        assert_eq!(pixel(&image, 9, 13), [0; 4]);
+        for (x, y) in [(109, 13), (109, 46), (9, 46)] {
+            assert_eq!(pixel(&image, x, y), [255; 4]);
+        }
+        assert_eq!(pixel(&image, 60, 30), [0; 4]);
+    }
+    let outer = cast(false);
+    assert_eq!(pixel(&outer, 7, 11), [0; 4]);
+    for (x, y) in [(114, 10), (114, 49), (5, 49)] {
+        assert!(pixel(&outer, x, y)[3] > 240);
+    }
+}
+
+#[test]
+fn unequal_rounded_strokes_keep_the_arc_and_stay_inside_the_box() {
+    for style in 0..=2 {
+        let image = decorated(&[
+            uniform(13, 8.),
+            corners(14, [4., 1., 4., 1.]),
+            vec![15, 0, 120, 200, 160],
+            vec![51, style],
+        ]);
+        if style == 0 {
+            // Four pixels of top stroke meet just one on the right.
+            assert!(pixel(&image, 108, 14)[3] >= 96);
+        }
+        for (i, p) in image.as_chunks::<4>().0.iter().enumerate() {
+            let (x, y) = (i % 120, i / 120);
+            let outside = !(8..112).contains(&x) || !(12..48).contains(&y);
+            let inside = (16..104).contains(&x) && (16..44).contains(&y);
+            if outside || inside {
+                assert_eq!(*p, [0; 4], "style {style} at {x},{y}");
+            }
+        }
+        for y in [13, 46] {
+            assert!((16..104).any(|x| pixel(&image, x, y)[3] > 0));
+        }
+        for x in [8, 111] {
+            assert!((20..40).any(|y| pixel(&image, x, y)[3] > 0));
+        }
+    }
 }
 
 #[test]

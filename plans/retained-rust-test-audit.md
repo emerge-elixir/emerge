@@ -72,8 +72,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T1132, T1133, T1134 (partial) | [Turned roots and rails (§42)](partial-coverage.md): Check front panel, header, scrolling nested fill, slider rails and endpoints against independently mapped pixels and local coordinates in the same frame. |
 | T1041 (partial) | [Six-slider camera (§43)](partial-coverage.md): Keep exposed video live under two Nearby panels; check clean drawing reuse, pinned replay and pass locality when one slider changes, not GPU cache counters. |
 | T0276, T0277, T0278 (partial) | [Four-color SVG (§44)](partial-coverage.md): Check all pixels of cropped, repeated and template-covered artwork against literal colors. Neither raster tint nor tinted tiling is implied. |
+| T0293, T0294, T0295, T0296, T0297 (partial) | [Asymmetric rings (§45)](partial-coverage.md): Check all four single-edge strokes, translucent corners, asymmetric arc coverage, both shadow paths and inner and outer limits for all patterns. |
 
-These 246 cases move to **Witness**: 675 witnessed, 343 partial, 0 gaps, 50 changed, 119 retired.
+These 251 cases move to **Witness**: 680 witnessed, 338 partial, 0 gaps, 50 changed, 119 retired.
 
 ## Findings at the audited revision
 
