@@ -25,8 +25,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0327, T0328, T0366, T0367, T0423, T0425 (partial) | [Installed interruptions](high-risk-partials.md): [Nearby release](../native/emerge_skia/src/tree/tests/motion/enter.rs), [fixed-time reversals](../native/emerge_skia/src/tree/tests/motion/disjoint/detours.rs) and [stalled claims](../test/emerge_skia/stage_isolation_test.exs) separate displayed pixels, callback and edit authority from accepted targets. |
 | T0409, T0410, T0413, T0414 (partial) | [Sibling clocks and moving goals](high-risk-partials.md): Both axes reprice a finite fill at a peer reset and container edit. Late inherited font and image dimensions change the ordinary split and image height at release without changing pinned drawings. |
 | T0050, T0115, T0116, T0117, T0118, T0119, T0120, T0331, T1030, T1031, T1183, T1184, T1185 (partial) | [Stationary input and late echoes](high-risk-partials.md): Installed front and overflow moves, blocked-edge pan and swipe arbitration, stable Slider predictions, and every unit-advance multiline prefix with scalar hit inversion. |
+| T0230, T0231, T0233, T0235, T0236, T0238, T1043, T1044 (partial) | [Warm panel invalidation](high-risk-partials.md): Actual pixel reuse and retry, rounded clip and visible vs distant asset refresh, and fresh video below moving Nearby with static surroundings and pinned replay. |
 
-These 60 cases move to **Witness**: 489 witnessed, 528 partial, 1 gap, 50 changed, 119 retired. T0322's separate single-axis sizing comparison remains open.
+These 68 cases move to **Witness**: 497 witnessed, 520 partial, 1 gap, 50 changed, 119 retired. T0322's separate single-axis sizing comparison remains open.
 
 ## Findings at the audited revision
 

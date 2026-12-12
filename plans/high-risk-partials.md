@@ -40,3 +40,14 @@ The [Slider](../test/emerge_skia/slider_input_test.exs) kept all rail pixels at 
 Promote T0050, T0115–120, T0331, T1030–1031 and T1183–1185. Keep the precise intermediate animation/cursor matrix and absent-content editor proposals partial. No runtime edits.
 
 Native 838 passed / 8 ignored; CPU-only 810 / 7. Public controls 43 passed, 32 excluded; headless stages 64 passed. The four focused public cases and the new stage gate also passed six consecutive runs.
+
+## 4. Warm invalidation (D1, D4, D5)
+
+- Warm a scrollable panel next to a static label. Change only a rounded clip, only a listener, only the bound generation of a fixed image, and only the scroll position. Change artwork out of view, reopen, and compare full pixels and inverse hits to cold layout. Inspect actual Measure/Reflow visits and submit decisions, including a failed draw. Do not equate identical ink with identical routes.
+- Move a clipped Nearby camera over static ink. Submit two real bitmap samples to the same installed feed without refreshing the tree, require exact changes inside the mask only, then move the layer and compare with cold pixels, hits and pinned reader replay. This checks retained composition, not hardware DMA-BUF import.
+
+**Results.** [Warm panel tests](../native/emerge_skia/src/tree/tests/warm_panel.rs) match cold frames, ink and picks after every step. A refused rounded-corner change retried without reusing the wrong pixels. Listener-only withdrawal reused the exact pixels but changed the pick. New same-path artwork repainted while visible, skipped when well outside the window, and displayed correctly on return. No image or static label Measure/Reflow visits. A directly adjacent row can still be conservatively included at the boundary, so the offscreen control has a 240px spacer and does not promise a skip for every clipped pixel.
+
+At 0/500/1000 ms, moving the Nearby camera 0/16/32px changed local hits while two samples of each drawing changed the interior from red to blue, with identical corners and surroundings. Prior installed media replay stayed red. No warm Measure/Reflow. Promote T0230/231/233/235/236/238 and T1043/1044. T1041's larger camera/Slider composition stays partial. No runtime change.
+
+Native 840 passed / 8 ignored; CPU-only 812 / 7. Public controls 54 passed. Test Clippy completed with the existing 23 warnings, none in these tests.
