@@ -1,15 +1,7 @@
 use super::*;
 use motion::materials::gradient;
 
-fn corners(tag: u8, values: [f64; 4]) -> Bytes {
-    [tag, 1]
-        .into_iter()
-        .chain(values.into_iter().flat_map(f64::to_be_bytes))
-        .collect()
-}
-fn uniform(tag: u8, v: f64) -> Bytes {
-    [vec![tag, 0], v.to_be_bytes().to_vec()].concat()
-}
+use super::super::boundaries::{corners, shadow, uniform};
 fn phrase(fields: &[Bytes], parent: &[Bytes], ink: bool) -> Raster {
     let page = [
         px(1, 120.),
@@ -36,14 +28,6 @@ fn lines(r: &Raster) -> [Rect; 2] {
     let [a, b] = [f[0].bounds, f[1].bounds];
     assert!(a.width > b.width && a.y + a.height < b.y);
     [a, b]
-}
-fn shadow([x, y, blur, spread]: [f64; 4], color: &[u8], inset: bool) -> Bytes {
-    [x, y, blur, spread]
-        .into_iter()
-        .flat_map(f64::to_be_bytes)
-        .chain(color.iter().copied())
-        .chain([inset.into()])
-        .collect()
 }
 
 #[test]

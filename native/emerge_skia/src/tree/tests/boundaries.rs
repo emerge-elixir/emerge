@@ -1,4 +1,21 @@
 use super::*;
+pub(super) fn corners(tag: u8, values: [f64; 4]) -> Bytes {
+    [tag, 1]
+        .into_iter()
+        .chain(values.into_iter().flat_map(f64::to_be_bytes))
+        .collect()
+}
+pub(super) fn uniform(tag: u8, v: f64) -> Bytes {
+    [vec![tag, 0], v.to_be_bytes().to_vec()].concat()
+}
+pub(super) fn shadow([x, y, blur, spread]: [f64; 4], color: &[u8], inset: bool) -> Bytes {
+    [x, y, blur, spread]
+        .into_iter()
+        .flat_map(f64::to_be_bytes)
+        .chain(color.iter().copied())
+        .chain([inset.into()])
+        .collect()
+}
 
 fn clipped(radius: f64, inner: Option<(f64, f64)>) -> Raster {
     let clip = |id, child, x, y, radius: f64, zoom| {
@@ -82,10 +99,7 @@ fn equal_local_boxes_still_clip_with_different_radii_or_across_a_scale() {
 }
 
 fn border(widths: [f64; 4], style: Option<u8>) -> Raster {
-    let stroke = [14, 1]
-        .into_iter()
-        .chain(widths.into_iter().flat_map(f64::to_be_bytes))
-        .collect();
+    let stroke = corners(14, widths);
     let attrs = [px(1, 100.), px(2, 50.), stroke]
         .into_iter()
         .chain(
@@ -107,7 +121,13 @@ fn border(widths: [f64; 4], style: Option<u8>) -> Raster {
 
 #[test]
 fn asymmetric_and_bottom_only_edges_cover_the_ring_exactly_once() {
-    for widths in [[4., 1., 4., 1.], [4., 1., 3., 2.], [0., 0., 3., 0.]] {
+    for widths in [
+        [1., 2., 3., 4.],
+        [2.; 4],
+        [4., 1., 4., 1.],
+        [4., 1., 3., 2.],
+        [0., 0., 3., 0.],
+    ] {
         let [t, r, b, l] = widths.map(|v| v as usize);
         for style in 0..=2 {
             let image = border(widths, Some(style));
@@ -159,12 +179,9 @@ fn uncolored_widths_inset_the_child_without_adding_ink() {
 fn overdraw([x, y, w, h]: [f64; 4], sides: [f64; 4], corners: [f64; 4], pad: f64) -> Raster {
     let quad = |tag, u: [f64; 4]| {
         if u == [u[0]; 4] {
-            [vec![tag, 0], u[0].to_be_bytes().to_vec()].concat()
+            uniform(tag, u[0])
         } else {
-            [tag, 1]
-                .into_iter()
-                .chain(u.into_iter().flat_map(f64::to_be_bytes))
-                .collect()
+            self::corners(tag, u)
         }
     };
     let style = [px(1, w), px(2, h), number(31, x), number(32, y)]
@@ -248,4 +265,90 @@ fn linear_host_masks_subtract_the_border_but_not_padding_and_move_as_one_shape()
             }
         }
     }
+}
+
+fn decorated(fields: &[Bytes]) -> Bytes {
+    let geometry = [px(1, 104.), px(2, 36.), number(31, 8.), number(32, 12.)];
+    let mut r = Raster::default();
+    let attrs = block(&[&geometry[..], fields].concat());
+    r.tree.upload(&upload(&[node(1, 4, attrs, &[])])).unwrap();
+    r.draw(120., 60., 1.).unwrap().to_vec()
+}
+fn pixel(data: &[u8], x: usize, y: usize) -> [u8; 4] {
+    data.as_chunks::<4>().0[120 * y + x]
+}
+
+#[test]
+fn a_pill_clamps_fill_and_stroke_to_the_same_half_height() {
+    let pill = |radius| {
+        decorated(&[
+            uniform(13, radius),
+            uniform(14, 1.),
+            vec![15, 0, 214, 220, 236],
+            color([255; 3]),
+        ])
+    };
+    let image = pill(999.);
+    assert!(image == pill(18.));
+    for y in [13, 46] {
+        for x in [12, 107] {
+            assert!(pixel(&image, x, y)[3] <= 8);
+        }
+        for x in [20, 99] {
+            let [r, _, b, a] = pixel(&image, x, y);
+            assert!(a >= 96 && b > r, "missing tinted stroke at {x},{y}");
+        }
+    }
+    assert_eq!(pixel(&image, 60, 30), [255; 4]);
+}
+
+#[test]
+fn a_uniform_rounded_stroke_and_four_equal_sides_share_the_same_pattern() {
+    let spans = [0, 1, 2].map(|style| {
+        let render = |width| {
+            decorated(&[
+                uniform(13, 4.),
+                width,
+                vec![15, 0, 255, 0, 0],
+                vec![51, style],
+            ])
+        };
+        let pixels = render(uniform(14, 2.));
+        assert!(pixels == render(corners(14, [2.; 4])));
+        assert_eq!(pixel(&pixels, 8, 12), [0; 4]);
+        assert_eq!(pixel(&pixels, 60, 14), [0; 4]);
+        let row = (16..104).map(|x| pixel(&pixels, x, 12)).collect::<Vec<_>>();
+        assert!(row.contains(&[255, 0, 0, 255]));
+        if style == 0 {
+            assert!(row.iter().all(|p| p == &[255, 0, 0, 255]));
+        } else {
+            assert!(row.contains(&[0; 4]));
+        }
+        row.windows(2)
+            .filter(|pair| pair[0][3] < 128 && pair[1][3] >= 128)
+            .count()
+    });
+    let [solid, dashes, dots] = spans;
+    assert!(solid == 0 && dashes > 1 && dots > dashes, "{spans:?}");
+}
+
+#[test]
+fn a_block_fill_covers_outer_shadow_but_not_inset_ink() {
+    let outer = shadow([2., 2., 8., 4.], &[0, 255, 0, 0], false);
+    let inset = shadow([0., 0., 10., 0.], &[0, 0, 0, 255], true);
+    let fill = color([255; 3]);
+    let cast = decorated(&[[vec![52, 1], outer.clone()].concat()]);
+    let opaque = decorated(&[fill.clone(), [vec![52, 1], outer.clone()].concat()]);
+    let inner = decorated(&[fill.clone(), [vec![52, 1], inset.clone()].concat()]);
+    let both = decorated(&[fill, [vec![52, 2], inset, outer].concat()]);
+    let outside = pixel(&cast, 114, 30);
+    assert!(outside[0] > 100 && outside[1] == 0 && outside[2] == 0);
+    assert_eq!(pixel(&both, 114, 30), outside);
+    assert_eq!(pixel(&inner, 114, 30), [0; 4]);
+    assert!(pixel(&cast, 111, 30)[0] > 100);
+    assert_eq!(pixel(&opaque, 111, 30), [255; 4]);
+    let rim = pixel(&inner, 111, 30);
+    assert!(rim[0] < 200 && rim[1] == rim[0] && rim[2] == 255 && rim[3] == 255);
+    assert_eq!(pixel(&both, 111, 30), rim);
+    assert_eq!(pixel(&both, 60, 30), [255; 4]);
 }
