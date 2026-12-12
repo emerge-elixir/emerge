@@ -365,6 +365,62 @@ defmodule EmergeSkia.ScrollInputsTest do
     refute_received {:application, _}
   end
 
+  for swipe <- [false, true] do
+    test "blocked horizontal edge of a nested biaxial port with swipe=#{swipe}" do
+      {_, r} =
+        Headless.mount({80, 60}, fn ->
+          listeners = if unquote(swipe), do: [Event.on_swipe_right(:right)], else: []
+
+          inner =
+            el(
+              [
+                width(px(70)),
+                height(px(50)),
+                scrollbar_x(),
+                scrollbar_y(),
+                Event.on_scroll(:inner)
+              ],
+              box(230, 210, [Event.on_click(:tap) | listeners])
+            )
+
+          column([width(px(80)), height(px(60)), scrollbar_y(), Event.on_scroll(:outer)], [
+            inner,
+            box(70, 170)
+          ])
+        end)
+
+      Headless.pixels()
+      :ok = touch(r, 1, :down, 20, 30)
+      :ok = touch(r, 1, :move, 100, 10)
+
+      if unquote(swipe) do
+        :ok = touch(r, 1, :up, 110, 10)
+
+        assert_receive {:application,
+                        {:right, %{start: %{x: 20.0, y: 30.0}, end: %{x: 110.0, y: 10.0}}}}
+
+        # In the other direction the inner port can accept. With a competing
+        # swipe it locks to X, including when later drift is mostly vertical.
+        :ok = touch(r, 2, :down, 40, 30)
+        :ok = touch(r, 2, :move, 0, 20)
+        assert_receive {:application, {:inner, %{x: 0.25, y: y}}} when y == 0.0
+        :ok = touch(r, 2, :move, -20, -40)
+        assert_receive {:application, {:inner, %{x: 0.375, y: y}}} when y == 0.0
+        :ok = touch(r, 2, :cancel, -20, -40)
+      else
+        assert_receive {:application, {:inner, %{x: x, y: 0.125}}} when x == 0.0
+        :ok = touch(r, 1, :move, 60, -10)
+        assert_receive {:application, {:inner, %{x: 0.25, y: 0.25}}}
+        :ok = touch(r, 1, :move, 60, -200)
+        assert_receive {:application, {:inner, %{x: 0.25, y: 1.0}}}
+        :ok = touch(r, 1, :move, 60, -240)
+        :ok = touch(r, 1, :cancel, 60, -240)
+      end
+
+      refute_receive {:application, _}, 40
+    end
+  end
+
   for source <- [:mouse, :touch] do
     @source source
     test "release advances a #{@source} pan to the range edge then stops producing frames" do

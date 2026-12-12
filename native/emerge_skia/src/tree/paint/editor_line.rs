@@ -427,3 +427,6 @@ pub(super) fn candidate(
     }
     Some((key, mapped(m, r).intersection(l.viewport)?))
 }
+
+#[cfg(test)]
+mod prefixes;

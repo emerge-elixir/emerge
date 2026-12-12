@@ -144,6 +144,37 @@ defmodule EmergeSkia.SliderInputTest do
     refute_receive {:application, _}, 40
   end
 
+  test "delayed and matching echoes preserve the entire held rail without duplicate changes" do
+    build = fn v, ink ->
+      fn ->
+        column([], [
+          slider(v, 5, [Background.color(:black), Event.on_change(:volume)]),
+          el([width(px(120)), height(px(2)), Background.color(ink)], none())
+        ])
+      end
+    end
+
+    {pid, r} = Headless.mount({120, 32}, build.(0, :black))
+    Headless.pixels()
+    :ok = Headless.button(r, :press, 35, 15)
+    assert_receive {:application, {:volume, 25.0}}
+    :ok = Headless.move(r, 85, 15)
+    assert_receive {:application, {:volume, 75.0}}
+    rail = fn p -> binary_part(p, 0, 120 * 30 * 4) end
+    prediction = Headless.pixels_matching(&thumb(&1, 120, 85, 15))
+
+    for {v, ink, expected} <- [{25, :red, <<255, 0, 0, 255>>}, {75, :blue, <<0, 0, 255, 255>>}] do
+      send(pid, {:scene, build.(v, ink)})
+      echoed = Headless.pixels_matching(&(pixel(&1, 120, 1, 31) == expected))
+      assert rail.(echoed) == rail.(prediction)
+    end
+
+    :ok = Headless.move(r, 90, 15)
+    :ok = Headless.button(r, :release, 90, 15)
+    assert_receive {:application, {:volume, 80.0}}
+    refute_receive {:application, _}, 40
+  end
+
   test "touch owns the slider, not its scrollport, even without a change handler" do
     {_, r} =
       Headless.mount({120, 50}, fn ->

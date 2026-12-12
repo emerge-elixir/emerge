@@ -269,6 +269,41 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
         ])
       end
 
+      def render(%{pose: {:front, w, route}}) do
+        events =
+          if route == :silent,
+            do: [],
+            else: [
+              Event.on_mouse_enter(route),
+              Event.on_mouse_leave(:left),
+              Event.on_mouse_move(:move),
+              Event.on_mouse_up(:up)
+            ]
+
+        front =
+          el(
+            [
+              Animation.change([width(px(w))], 240, :linear),
+              height(px(20)),
+              Transform.move_x(8),
+              Background.color(:blue),
+              Event.on_click({:front, route}) | events
+            ],
+            none()
+          )
+
+        el(
+          [
+            width(px(32)),
+            height(fill()),
+            Background.color(:red),
+            Event.on_click(:under),
+            Nearby.in_front(front)
+          ],
+          none()
+        )
+      end
+
       def render(%{pose: {:paired_hover, x, enter}}) do
         row([width(fill()), height(fill())], [
           el(
@@ -1351,6 +1386,49 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
         touch.(:up)
         assert_receive {:routed, {:edit, "AB"}}
         refute_received {:routed, _}
+      end
+
+      test "only installed front growth reaches a stationary pointer; withdrawal keeps the pixels",
+           %{r: r, v: v} do
+        point = {28.0, 5.0}
+        assert :ok = EmergeSkia.send_input(r, {:pointer_move, point})
+        gate(r, :claimed, true)
+        send(v, {:pose, {:front, 40, :discarded}})
+        claim = stage(:claimed, 3)
+        send(v, {:pose, {:front, 8, :over}})
+        stage(:ready, 4)
+        gate(r, :opportunity, true)
+        gate(r, :reject, true)
+        gate(r, :claimed, false)
+        assert stage(:reject, 3) == claim
+        refute_received {:routed, _}
+        gate(r, :opportunity, false)
+        stage(:installed, 4)
+        assert {:ok, <<255, 0, 0, 255>>} = EmergeSkia.render_to_pixels(r, region: {28, 5, 1, 1})
+        click_point(r, point)
+        assert_receive {:routed, {:under, %{x: 28.0, y: 5.0}}}
+        send(v, {:pose, {:front, 40, :over}})
+        assert_receive {:routed, {:over, %{x: 20.0, y: 5.0}}}, 1500
+        refute_received {:routed, _}
+        await_pixel(r, 5, {47, 5, 1, 1}, <<0, 0, 255, 255>>)
+
+        for x <- [42.0, 28.0] do
+          local = x - 8.0
+          :ok = EmergeSkia.send_input(r, {:pointer_move, {x, 5.0}})
+          assert_receive {:routed, {:move, %{x: ^local, y: 5.0}}}
+        end
+
+        click_point(r, point)
+        assert_receive {:routed, {:up, %{x: 20.0, y: 5.0}}}
+        assert_receive {:routed, {:front, :over, %{x: 20.0, y: 5.0}}}
+        assert {:ok, before} = EmergeSkia.render_to_pixels(r)
+        send(v, {:pose, {:front, 40, :silent}})
+        stage(:installed, 6)
+        assert {:ok, ^before} = EmergeSkia.render_to_pixels(r)
+        click_point(r, point)
+        assert_receive {:routed, {:front, :silent, %{x: 20.0, y: 5.0}}}
+        :ok = EmergeSkia.send_input(r, {:pointer_enter, false})
+        refute_receive {:routed, _}, 40
       end
 
       test "a rejected paired pose under a stationary pointer cannot activate hover", %{

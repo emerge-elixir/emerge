@@ -72,6 +72,40 @@ defmodule EmergeSkia.MultilineGeometryTest do
     refute_received {:edited, _}
   end
 
+  test "a focused editor keeps its prediction and scalar cursor through delayed and matching echoes" do
+    build = fn value, ink ->
+      fn ->
+        el(
+          [width(fill()), height(fill()), Background.color(ink)],
+          form(value, 39, [Event.on_change(:edited)]).()
+        )
+      end
+    end
+
+    {pid, r} = Headless.mount(@size, build.("a", :black))
+    Headless.pixels()
+    tab(r)
+    commit(r, " é")
+    assert_receive {:application, {:edited, "a é"}}
+    commit(r, "aa aa\n")
+    assert_receive {:application, {:edited, "a éaa aa\n"}}
+    prediction = Headless.pixels_matching(&(marker(&1) in 61..119))
+
+    for {value, ink, expected} <- [
+          {"a é", :red, <<255, 0, 0, 255>>},
+          {"a éaa aa\n", :blue, <<0, 0, 255, 255>>}
+        ] do
+      send(pid, {:scene, build.(value, ink)})
+      echoed = Headless.pixels_matching(&(binary_part(&1, 120 * 4, 4) == expected))
+      assert marker(echoed) == marker(prediction)
+    end
+
+    assert :ok = EmergeSkia.send_input(r, {:key, {:arrow_left, :press, []}})
+    commit(r, "!")
+    assert_receive {:application, {:edited, "a éaa aa!\n"}}
+    refute_receive {:application, {:edited, _}}, 40
+  end
+
   test "second-row picks, highlight and caret use the wrapped scalar range" do
     {_, r} = Headless.mount(@size, form("a aaa aa", 39, [Event.on_change(:edited)]))
     blank = Headless.pixels()

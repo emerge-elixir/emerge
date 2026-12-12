@@ -26,3 +26,17 @@ Native 834 passed / 8 ignored; CPU-only 806 / 7. Public controls 31 passed. Matc
 Promote T0409/410/413/414. Keep T0335 (different change site), T0484 (parent segment vs literal sibling reset) and T0555/556 (the replaced asset here is a peer, not the animated owner) partial. No claim about historical hold intervals.
 
 Native 837 passed / 8 ignored; CPU-only 809 / 7. Public length, font and image controls 120 passed.
+
+## 3. Stationary input and late echoes (D5, D26–28)
+
+- Use a transformed `Nearby.in_front` above a competing hit. Keep the pointer still across a rejected handoff and actual growth; check local crossing, no invented movement, click authority and listener withdrawal without a pixel change.
+- Pan a nested strip at its edge with and without a competing swipe. Check owner, actual deltas, no late transfer and no click. Deliver delayed and matching predictions to a multiline editor and Slider. Use independent marker pixels to prove the echoes actually displayed, then continue editing or dragging; reject duplicate callbacks.
+- For every scalar prefix of the old wrap samples use unit advances, fractional widths and spacing. Check independent prefix measurements, row boundaries, and installed-line cursor picks, including soft breaks, LF, combining marks and multibyte characters.
+
+**Results.** The [headless gate](../test/emerge_skia/stage_isolation_test.exs) rejected a covering first claim. The installed small front left the click underneath. Its growth triggered one enter at local (20,5) without a synthetic move, then real moves reached both the overflow strip and the host. Identical pixels with withdrawn listeners dropped up and leave and changed click routes. The [nested pan](../test/emerge_skia/scroll_inputs_test.exs) took a 20px vertical delta at a blocked horizontal edge, then both axes without transferring to the outer port. A competing swipe instead won at the edge and locked the reverse pan horizontally.
+
+The [Slider](../test/emerge_skia/slider_input_test.exs) kept all rail pixels at 75 through echoes of 25 and 75 before continuing to 80. The [focused editor](../test/emerge_skia/multiline_geometry_test.exs) kept the following marker and inserted `!` before the trailing LF. [Prefix checks](../native/emerge_skia/src/tree/paint/editor_line/prefixes.rs) verified each visual row and scalar pick with unit advances, including `a abc de` → 0/2/6. This is not a claim that every real font gives a combining mark a separate advance.
+
+Promote T0050, T0115–120, T0331, T1030–1031 and T1183–1185. Keep the precise intermediate animation/cursor matrix and absent-content editor proposals partial. No runtime edits.
+
+Native 838 passed / 8 ignored; CPU-only 810 / 7. Public controls 43 passed, 32 excluded; headless stages 64 passed. The four focused public cases and the new stage gate also passed six consecutive runs.
