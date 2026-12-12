@@ -2,6 +2,7 @@
 mod allocations;
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 pub(in crate::tree) use allocations::heap_test;
+mod assets_panel;
 mod attribute_table;
 mod bounded;
 mod column;
