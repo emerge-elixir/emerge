@@ -2,6 +2,7 @@ use super::*;
 use crate::raster_assets::{Loader, Request, Settings, Source};
 mod fit_boundaries;
 mod indicators;
+mod media_dimensions;
 mod sizing;
 
 pub(super) fn inline_source(bytes: &[u8], define: bool) -> Bytes {

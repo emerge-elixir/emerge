@@ -28,8 +28,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0230, T0231, T0233, T0235, T0236, T0238, T1043, T1044 (partial) | [Warm panel invalidation](high-risk-partials.md): Actual pixel reuse and retry, rounded clip and visible vs distant asset refresh, and fresh video below moving Nearby with static surroundings and pinned replay. |
 | T0138, T0139, T0140, T0141, T0144, T0149, T0150, T0153, T0154, T0155, T0156, T0158, T0159, T0161, T0162, T0171 (partial) | [Shutdown and feature combinations](high-risk-partials.md): Capture timeout and stop, bounded backpressure, joined asset cleanup, shared waiters, hardware-free Wayland/DRM API selection and real headless raster output. |
 | T0132 (gap) | [GPU elapsed timing](gpu-timers.md): the [native reporting deadline](../native/emerge_skia/src/session/stats/gpu/tests.rs) yields no log window until pending GPU work completes or is cancelled. It returns the original frame count once and assigns later work to the new window. [Device probe](checkpoints/gpu-timers.exs) compares light and layered drawings, reuse and idle. |
+| T0322, T0858, T0859, T0864, T0868 (partial) | [Media dimensions](partial-coverage.md): [Native controls](../native/emerge_skia/src/tree/tests/images/media_dimensions.rs) check same-path SVG remeasurement and rejected handoff, invalid and unknown sizes, bounded and fill axes versus video hints, and changing overflow, ink and local picks on Row, Column and El. |
 
-These 85 cases move to **Witness**: 514 witnessed, 504 partial, 0 gaps, 50 changed, 119 retired. T0322's separate single-axis sizing comparison remains open.
+These 90 cases move to **Witness**: 519 witnessed, 499 partial, 0 gaps, 50 changed, 119 retired.
 
 ## Findings at the audited revision
 
