@@ -201,3 +201,136 @@ fn a_late_border_covers_shifted_glyphs_above_inset_fill_and_outer_shadow() {
     r.tree.patch(&set(2, 4, block(&fields))).unwrap();
     assert!(draw(&mut r) == before);
 }
+
+fn wrapped(owner: Bytes, label: &str, size: f64) -> Bytes {
+    upload(&[
+        node(
+            1,
+            7,
+            block(&[px(1, 180.), uniform(3, 20.), number(16, size), vec![5, 1]]),
+            &[2],
+        ),
+        node(2, 4, owner, &[3]),
+        node(3, 5, text(label), &[]),
+    ])
+}
+fn cast_blue(x: f64) -> Bytes {
+    [vec![52, 1], shadow([x, 4., 4., 3.], &[0, 0, 0, 255], false)].concat()
+}
+fn fragments(t: &Tree) -> &[paragraph::Fragment] {
+    t.layers.paragraphs.fragments(t.elements.ids[&1])
+}
+
+#[test]
+fn changing_a_continuations_shadow_and_border_repaints_once_without_rewrapping() {
+    let attrs = |offset, red| {
+        block(&[
+            uniform(14, 2.),
+            corners(13, [12., 0., 3., 6.]),
+            cast_blue(offset),
+            if red {
+                vec![15, 0, 255, 0, 0]
+            } else {
+                vec![15, 0, 0, 0, 255]
+            },
+        ])
+    };
+    let doc = |offset, red| {
+        wrapped(
+            attrs(offset, red),
+            "AA BB CC DD EE FF GG HH II JJ KK LL",
+            16.,
+        )
+    };
+    let mut warm = Raster::default();
+    warm.tree.upload(&doc(0., false)).unwrap();
+    let initial = warm.draw(240., 200., 1.).unwrap().to_vec();
+    let layout = fragments(&warm.tree).to_vec();
+    assert!(layout.first().unwrap().baseline[1] < layout.last().unwrap().baseline[1]);
+    let edits = [(0., false), (6., true), (0., true), (0., false)];
+    for (index, (offset, red)) in edits.into_iter().enumerate() {
+        warm.tree.patch(&set(2, 4, attrs(offset, red))).unwrap();
+        let mut cold = Raster::default();
+        cold.tree.upload(&doc(offset, red)).unwrap();
+        let expected = cold.draw(240., 200., 1.).unwrap();
+        assert_eq!(warm.pixels() == expected, index == 0);
+        for reuse in [index == 0, true] {
+            warm.prepare(240., 200., 1.)
+                .unwrap()
+                .submit(|actual, reused| {
+                    assert_eq!(reused, reuse);
+                    assert!(actual == expected);
+                    Ok(())
+                })
+                .unwrap();
+            assert_eq!(fragments(&warm.tree), layout);
+            assert!(!ran(&warm, Reflow, 1));
+        }
+    }
+    assert!(warm.pixels() == initial);
+}
+
+#[test]
+fn only_the_moving_inline_border_width_reflows_the_paragraph() {
+    use std::time::{Duration, Instant};
+    let start = Instant::now();
+    for moving in [false, true] {
+        let sample = |u: f64| {
+            [
+                vec![12, 0, 1, 0, 0, 0, (255. * u).round() as u8],
+                corners(13, [12. * u, 2., 6., 0.]),
+                cast_blue(-4. + 16. * u),
+            ]
+            .into_iter()
+            .chain(moving.then(|| uniform(14, 1. + 5. * u)))
+            .collect::<Vec<_>>()
+        };
+        let page = |fields: Vec<Bytes>| wrapped(block(&fields), "AA BB CC DD EE FF", 24.);
+        let blue = vec![15, 0, 0, 0, 255];
+        let keys = motion::keyframes(
+            &[block(&sample(0.)), block(&sample(1.))],
+            100.,
+            "linear",
+            &[1],
+        );
+        let mut live = Tree::for_session(0);
+        Publisher::new(0)
+            .apply(&page(vec![blue.clone(), uniform(14, 2.), keys]), 1.)
+            .unwrap()
+            .install_at(&mut live, start);
+        live.refresh(240., 200., 1.).unwrap();
+        let initial = live.seal().unwrap();
+        live.motion_endpoints().observe(start);
+        let frames = [0, 25, 50, 75, 100, 125].map(|ms| {
+            let now = start + Duration::from_millis(ms);
+            live.sample_motion(now);
+            live.refresh(240., 200., 1.).unwrap();
+            if ms > 0 {
+                assert_eq!(
+                    live.layers
+                        .trace
+                        .iter()
+                        .any(|&(p, id, _)| p == Reflow && id == 1),
+                    moving,
+                    "{ms} {:?}",
+                    live.layers.trace
+                );
+            }
+            let mut cold = Raster::default();
+            let fields = sample((ms % 100) as f64 / 100.)
+                .into_iter()
+                .chain([blue.clone()])
+                .chain((!moving).then(|| uniform(14, 2.)))
+                .collect();
+            cold.tree.upload(&page(fields)).unwrap();
+            cold.draw(240., 200., 1.).unwrap();
+            assert_eq!(fragments(&live), fragments(&cold.tree));
+            let pixels = live.seal().unwrap().rasterize().unwrap();
+            assert!(pixels == cold.pixels(), "moving={moving}, ms={ms}");
+            pixels
+        });
+        assert!(frames[0] != frames[1]);
+        assert!(frames[0] == frames[4] && frames[1] == frames[5]);
+        assert!(initial.rasterize().unwrap() == frames[0]);
+    }
+}
