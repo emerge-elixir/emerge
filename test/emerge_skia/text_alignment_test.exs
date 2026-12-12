@@ -24,13 +24,14 @@ defmodule EmergeSkia.TextAlignmentTest do
     )
   end
 
-  defp white_bounds(pixels) do
+  defp white_bounds(pixels, minimum \\ 255) do
     {w, h} = @size
 
     points =
       for y <- 0..(h - 1),
           x <- 0..(w - 1),
-          binary_part(pixels, 4 * (y * w + x), 4) == <<255, 255, 255, 255>>,
+          <<r, g, b, 255>> <- [binary_part(pixels, 4 * (y * w + x), 4)],
+          r >= minimum and g >= minimum and b >= minimum,
           do: {x, y}
 
     {xs, ys} = Enum.unzip(points)
@@ -68,6 +69,86 @@ defmodule EmergeSkia.TextAlignmentTest do
 
       fresh(@size, build, bytes)
     end
+  end
+
+  defp painted_size(bytes, width) do
+    height = div(byte_size(bytes), width * 4)
+    filled = fn x, y -> :binary.at(bytes, 4 * (y * width + x) + 3) > 0 end
+    {Enum.count(0..(width - 1), &filled.(&1, 0)), Enum.count(0..(height - 1), &filled.(0, &1))}
+  end
+
+  test "hover centers an omitted-width Text and keeps its expanded edge live until retreat" do
+    scene = fn attrs ->
+      label("Hello", [
+        Font.size(16),
+        Background.color(:blue),
+        Font.color(:white),
+        Event.on_click(:label) | attrs
+      ])
+    end
+
+    {_, r} =
+      Headless.mount(@size, fn -> scene.([Interactive.mouse_over([Font.center()])]) end, [
+        :pointer_button
+      ])
+
+    left = Headless.pixels()
+    {natural, h} = painted_size(left, 160)
+    assert natural in 20..60
+    {x, y, w, ink_h} = white_bounds(left, 1)
+    button(r, :press, {159.0, 4.0})
+    button(r, :release, {159.0, 4.0})
+    refute_receive {:application, _}
+
+    for _ <- 1..2 do
+      :ok = Headless.move(r, 4, 4)
+      centered = Headless.pixels()
+      assert painted_size(centered, 160) == {160, h}
+      assert {mid, ^y, moved_w, ^ink_h} = white_bounds(centered, 1)
+      assert_in_delta moved_w, w, 1
+      assert_in_delta mid - x, (160 - natural) / 2, 1
+      fresh(@size, fn -> scene.([Font.center()]) end, centered)
+      :ok = Headless.move(r, 159, 4)
+      click(r, {159.0, 4.0}, :label, {159.0, 4.0})
+      :ok = Headless.move(r, 159, 50)
+      assert Headless.pixels() == left
+    end
+  end
+
+  test "a hover border grows both content axes and keeps the new rim clickable" do
+    scene = fn attrs ->
+      el(
+        [
+          width(content()),
+          height(content()),
+          Font.size(10),
+          Background.color(:blue),
+          Border.color(:green),
+          Event.on_click(:box) | attrs
+        ],
+        text("Hi")
+      )
+    end
+
+    {_, r} =
+      Headless.mount(@size, fn -> scene.([Interactive.mouse_over([Border.width(3)])]) end, [
+        :pointer_button
+      ])
+
+    initial = Headless.pixels()
+    {w, h} = painted_size(initial, 160)
+    assert w > 4 and h > 4
+    :ok = Headless.move(r, 4, 4)
+    grown = Headless.pixels()
+    assert painted_size(grown, 160) == {w + 6, h + 6}
+    fresh(@size, fn -> scene.([Border.width(3)]) end, grown)
+    rim = {w + 4.0, h + 4.0}
+    :ok = Headless.move(r, w + 4, h + 4)
+    click(r, rim, :box, rim)
+    :ok = Headless.move(r, w + 8, h + 8)
+    assert Headless.pixels() == initial
+    :ok = Headless.move(r, 4, 4)
+    assert Headless.pixels() == grown
   end
 
   test "explicit widths, asymmetric insets and a leading overhang use visual run metrics" do
