@@ -190,3 +190,121 @@ fn the_content_cap_lends_only_the_remaining_height_to_the_entries_port() {
         }
     }
 }
+
+#[test]
+fn default_thumb_and_track_widen_together_only_on_the_hovered_axis() {
+    for (axis, w, h, cw, ch, offset, mid) in [
+        (0, 80., 40., 160., 40., 30., 35.),
+        (1, 100., 50., 100., 150., 50., 25.),
+    ] {
+        let mut t = Tree::for_session(0);
+        let port = block(&[
+            px(1, w),
+            px(2, h),
+            vec![8 - axis, 1],
+            number(38 + axis, offset),
+        ]);
+        let bytes = upload(&[node(1, 4, port, &[2]), node(2, 4, box_attrs(cw, ch), &[])]);
+        Publisher::new(0).apply(&bytes, 1.).unwrap().install(&mut t);
+        let i = usize::from(axis);
+        let cross = [h, w][i] as f32;
+        let point = |u, v| if i == 0 { [u, v] } else { [v, u] };
+        for (hover, width) in [(None, 5.), (Some(i), 7.), (Some(1 - i), 5.), (None, 5.)] {
+            let k = t.elements.ids[&1];
+            let mut input = scroll::Update::default();
+            input.hover = Some(hover);
+            t.scroll_input(Attachment(k, t.elements.slots[k].attachment), input);
+            t.refresh(100., 50., 1.).unwrap();
+            let s = t.seal().unwrap();
+            let pixels = s.rasterize().unwrap();
+            let bar = s.hits.keyboard_ports().next().unwrap().bar(i).unwrap();
+            for depth in 0..10 {
+                let v = cross - depth as f32 - 0.5;
+                let [x, y] = point(mid + 0.5, v);
+                let inside = v >= cross - width;
+                assert_eq!(bar.thumb_hit([x, y]), inside);
+                assert_eq!(
+                    pixels.as_chunks::<4>().0[y as usize * 100 + x as usize] != [1, 2, 3, 255],
+                    inside
+                );
+                let [x, y] = point(1., v);
+                assert!(!bar.thumb_hit([x, y]));
+                assert_eq!(
+                    s.hits.region_at(s.viewport, x, y).unwrap().1,
+                    inside.then_some(i)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn out_of_range_pixel_keys_stop_at_the_ends_of_the_available_thumb_travel() {
+    for (height, content) in [(50., 150.), (50., 5000.), (10., 5000.)] {
+        for (key, fraction) in [(-123., 0.), (9999., 1.)] {
+            let port = block(&[px(1, 100.), px(2, height), vec![7, 1], number(39, key)]);
+            let bytes = upload(&[
+                node(1, 4, port, &[2]),
+                node(2, 4, box_attrs(100., content), &[]),
+            ]);
+            let mut t = Tree::for_session(0);
+            Publisher::new(0).apply(&bytes, 1.).unwrap().install(&mut t);
+            t.refresh(100., 50., 1.).unwrap();
+            let s = t.seal().unwrap();
+            let p = s.hits.keyboard_ports().next().unwrap();
+            assert_eq!(p.view.axes[1].pos, fraction);
+            let bar = p.bar(1).unwrap();
+            let length = height.min(24.) as f32;
+            assert_eq!(bar.length, length);
+            let start = 26. * fraction as f32;
+            if height == 10. {
+                assert_eq!(bar.fraction(5., 0.5), None);
+                assert!(bar.thumb_hit([98., 0.5]) && bar.thumb_hit([98., 9.5]));
+            } else {
+                assert_eq!(bar.travel, 26.);
+                assert!(bar.thumb_hit([98., start]));
+                assert!(!bar.thumb_hit([98., start - 0.01]));
+                assert!(bar.thumb_hit([98., start + length - 0.01]));
+                assert!(!bar.thumb_hit([98., start + length + 0.01]));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_rounded_interaction_panel_keeps_its_top_and_right_edges_through_scrolling() {
+    use super::super::boundaries::uniform;
+    let mut r = Raster::default();
+    let panel = block(&[
+        px(1, 188.),
+        px(2, 128.),
+        vec![7, 1],
+        color([238, 243, 255]),
+        uniform(13, 24.),
+    ]);
+    r.tree
+        .upload(&upload(&[
+            node(
+                1,
+                4,
+                block(&[px(1, 220.), px(2, 160.), uniform(3, 16.)]),
+                &[2],
+            ),
+            node(2, 4, panel, &[3]),
+            node(3, 4, block(&[px(1, 188.), px(2, 260.)]), &[]),
+        ]))
+        .unwrap();
+    for (serial, pos) in [0., 1., 0.].into_iter().enumerate() {
+        if serial != 0 {
+            assert!(set_input(&mut r.tree, 2, [0., pos], serial as u64, None));
+        }
+        let data = r.draw(220., 160., 1.).unwrap().as_chunks::<4>().0;
+        assert_eq!(data[16 * 220 + 16], [0; 4]);
+        assert_eq!(data[17 * 220 + 58], [238, 243, 255, 255]);
+        let edge = data[58 * 220 + 202];
+        assert_eq!(edge[3], 255);
+        assert!(edge[..3].iter().all(|v| *v > 180), "{edge:?}");
+        assert_eq!(edge == [238, 243, 255, 255], pos == 1.);
+        assert_eq!(view(&r, 2).offset(), [0., 132. * pos as f32]);
+    }
+}
