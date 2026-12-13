@@ -90,8 +90,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0026, T0027, T0028, T0029, T0030, T0031, T0048, T0054, T0056 (partial) | [Real default cursor and hover (§60)](partial-coverage.md): A private Wayland peer identifies the selected default image through passive descendants, blocked and uncovered moves, and animated front growth. Pair with §19 and event-only boundary checks. |
 | T0254, T0255 (partial) | [Bitmap and overlap opacity (§61)](partial-coverage.md): A white cover texel draws once at half opacity; either ordering of an overlapping pair uses one bounded layer and matches independent isolation. |
 | T0261 (partial) | [Synthetic overhang (§62)](partial-coverage.md): Measure exact 700 italic and actual synthetic 600 italic separately against Skia advance and bounds; require the visual width, overhanging ink and click edge. |
+| T0083, T0084, T0090, T0092 (partial) | [Shared key and Tab routing (§65)](partial-coverage.md): Exact Space down, up and completion ordering, cancellation on focus transfer and both no-focus Tab directions through wrap with all modifier sets. |
 
-These 323 cases move to **Witness**: 752 witnessed, 266 partial, 0 gaps, 50 changed, 119 retired.
+These 327 cases move to **Witness**: 756 witnessed, 262 partial, 0 gaps, 50 changed, 119 retired.
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 

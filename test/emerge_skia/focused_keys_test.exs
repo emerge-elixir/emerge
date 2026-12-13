@@ -16,6 +16,115 @@ defmodule EmergeSkia.FocusedKeysTest do
         value
       )
 
+  defp next_event(expected) do
+    assert_receive {:application, event}
+    assert event == expected
+  end
+
+  test "exact Space down and completion share a press; up runs first on release" do
+    {_, r} =
+      Headless.mount({96, 24}, fn ->
+        row(
+          [],
+          for id <- [:a, :b] do
+            el(
+              [
+                width(px(48)),
+                height(px(24)),
+                Event.on_focus({:focus, id}),
+                Event.on_key_down(:space, {:down, id}),
+                Event.on_key_up(:space, {:up, id}),
+                Event.on_key_press(:space, {:complete, id})
+              ],
+              none()
+            )
+          end
+        )
+      end)
+
+    Headless.pixels()
+    key(r, :tab)
+    next_event({:focus, :a})
+    key(r, :space, :release)
+    next_event({:up, :a})
+
+    for _ <- 1..2 do
+      key(r, :space)
+      next_event({:down, :a})
+    end
+
+    refute_receive {:application, _}, 30
+    key(r, :space, :release)
+    next_event({:up, :a})
+    next_event({:complete, :a})
+    key(r, :space)
+    key(r, :tab)
+    key(r, :space, :release)
+    key(r, :space)
+    key(r, :space, :release)
+
+    for event <- [down: :a, focus: :b, up: :b, down: :b, up: :b, complete: :b],
+        do: next_event(event)
+
+    refute_receive {:application, _}, 30
+  end
+
+  for {mods, order} <- [{[], [0, 1, 2, 0]}, {[:shift], [2, 1, 0, 2]}] do
+    @mods mods
+    @order order
+    test "Tab from no focus wraps in declaration order with #{inspect(mods)}" do
+      {_, r} =
+        Headless.mount({96, 24}, fn ->
+          row(
+            [],
+            for id <- 0..2 do
+              el(
+                [
+                  width(px(32)),
+                  height(px(24)),
+                  Background.color(:red),
+                  Interactive.focused([Background.color(:green)]),
+                  Event.on_focus({:focus, id}),
+                  Event.on_blur({:blur, id})
+                ],
+                none()
+              )
+            end
+          )
+        end)
+
+      plain = Headless.pixels()
+      assert plain == :binary.copy(<<255, 0, 0, 255>>, 96 * 24)
+
+      Enum.reduce(@order, nil, fn id, previous ->
+        for ctrl <- [[], [:ctrl]],
+            alt <- [[], [:alt]],
+            meta <- [[], [:meta]],
+            blocked = ctrl ++ alt ++ meta,
+            blocked != [],
+            phase <- [:press, :release] do
+          key(r, :tab, phase, @mods ++ blocked)
+        end
+
+        key(r, :tab, :press, @mods)
+        key(r, :tab, :release, @mods)
+        if previous != nil, do: next_event({:blur, previous})
+        next_event({:focus, id})
+        pixels = Headless.pixels()
+
+        for i <- 0..2 do
+          expected = if i == id, do: <<0, 255, 0, 255>>, else: <<255, 0, 0, 255>>
+          assert binary_part(pixels, 4 * (32 * i + 16), 4) == expected
+        end
+
+        id
+      end)
+
+      refute_receive {:application, _}, 30
+      refute_received {:emerge_skia_frame, _}
+    end
+  end
+
   test "canonical remote keys reach the raw observer and focused bindings" do
     remote_keys = [:ok, :exit, :back, :play_cd, :forward]
 

@@ -410,3 +410,9 @@ The archived tests explicitly required zero alpha layers for a rounded rectangle
 Leave rendering unchanged. Keep correctness checks active and record outstanding drawing-performance requirements separately, without treating deferral as evidence that they pass. Continue the audit with input and other behavior independent of future drawing work.
 
 **Decision.** Defer direct-opacity fast paths, layer-elision benchmarks and similar drawing optimizations to the planned multi-layer rendering work. T0252, T0253 and T0256 remain Partial only for their zero-layer assertions. Keep §63's pixel, overlap, clip and hit controls as constraints on any future design. This does not select a permanent isolation strategy or change D16. At deferral, 3 of 266 partial cases are parked for this reason.
+
+## 65. Key routing and unfocused traversal (T0083–084/090/092, D28)
+
+Exercise a single focused Space declaration with down, up and completion together, including repeats, unarmed releases and a focus change. Start Tab in both directions without an initial stop, cycle three owners and wrap; include every Shift/Ctrl/Alt/Meta combination and use ordered callbacks and selected pixels rather than private matcher counts. Investigate Enter separately because the historical matcher served both buttons and multiline editing.
+
+**Results.** [The focused-key controls](../test/emerge_skia/focused_keys_test.exs) delivered repeated downs, a single up before completion, no early activation, and no completion transferred to the second owner. Tab selected 0→1→2→0, Shift+Tab 2→1→0→2. The other fourteen modifier sets neither moved focus nor changed the selected ink. Eleven tests passed six consecutive runs. Default Rust 944 passed / 8 ignored; CPU-only 915 / 7; 36 public controls passed. Promote T0083–084/090/092. No renderer changes.
