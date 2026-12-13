@@ -5,6 +5,47 @@ defmodule EmergeSkia.WaylandVulkanSyncTest do
   alias Emerge.Config
   @moduletag :wayland_hardware
 
+  test "an invalid explicit Vulkan node cannot fall back to the compositor GPU or shm" do
+    missing = "/dev/dri/emerge-missing-#{System.pid()}"
+    refute File.exists?(missing)
+
+    for path <- [missing, "/dev/null", __ENV__.file] do
+      case EmergeSkia.start(config(path)) do
+        {:error, {:error, reason}} ->
+          assert reason =~ path
+
+        {:ok, renderer} ->
+          EmergeSkia.stop(renderer)
+          flunk("ignored explicit Vulkan device #{path}")
+      end
+    end
+  end
+
+  if node = System.get_env("EMERGE_DRM_TEST_RENDER_NODE") do
+    @node node
+    @tag :tmp_dir
+    test "explicit Vulkan node aliases preserve the selected path and support capture", %{
+      tmp_dir: dir
+    } do
+      path = Path.join(dir, "chosen-gpu")
+      File.ln_s!(@node, path)
+      renderer = start_renderer(path)
+
+      assert {:ok,
+              %{
+                vulkan_device: %{
+                  drm_node: %{path: ^path, match_field: :render, major: major, minor: minor}
+                }
+              }} = EmergeSkia.renderer_info(renderer)
+
+      assert File.read_link!("/sys/dev/char/#{major}:#{minor}") |> Path.basename() ==
+               Path.basename(@node)
+
+      update_color(renderer, nil, {255, 0, 0})
+      await_color(renderer, <<255, 0, 0>>, System.monotonic_time(:millisecond) + 5000)
+    end
+  end
+
   test "Vulkan reuses swapchain images without capture or CPU readback" do
     renderer = start_renderer()
     state = render_burst(renderer)
@@ -28,20 +69,21 @@ defmodule EmergeSkia.WaylandVulkanSyncTest do
     end
   end
 
-  defp start_renderer do
-    config =
-      Config.Normalize.config!(%Config{
-        output: %Config.Window{
-          backend: :wayland,
-          title: "Emerge Vulkan sync test",
-          size: {64, 64}
-        },
-        renderer: [api: :vulkan],
-        diagnostics: [stats: true],
-        assets: [otp_app: :emerge]
-      })
+  defp config(path) do
+    Config.Normalize.config!(%Config{
+      output: %Config.Window{
+        backend: :wayland,
+        title: "Emerge Vulkan sync test",
+        size: {64, 64}
+      },
+      renderer: [api: :vulkan, device: path],
+      diagnostics: [stats: true],
+      assets: [otp_app: :emerge]
+    })
+  end
 
-    assert {:ok, renderer} = EmergeSkia.start(config)
+  defp start_renderer(path \\ nil) do
+    assert {:ok, renderer} = EmergeSkia.start(config(path))
     on_exit(fn -> EmergeSkia.stop(renderer) end)
 
     assert {:ok,

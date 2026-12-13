@@ -20,7 +20,11 @@ defmodule Emerge.Config.Renderer do
     absent from the installed renderer.
   - `device` — optional absolute DRM device path for Vulkan GPU selection.
     Defaults to `nil`. Explicit DRM Vulkan requires a device, independently of
-    the display card in `Emerge.Config.DRM`.
+    the display card in `Emerge.Config.DRM`. On Wayland, set `api: :vulkan`
+    to pin a primary or render node. It must identify one GPU that can present
+    to the window and matches the compositor’s device when advertised. If the
+    request cannot be met, startup fails instead of selecting another GPU or
+    falling back to raster. Leave `device` unset for automatic device selection.
   - `raster_present` — how CPU-drawn frames reach the output: `:auto` (default),
     `:cpu` or `:gpu_upload`. Automatic uses CPU presentation on DRM and the
     backend's normal route elsewhere. GPU upload requires OpenGL support.

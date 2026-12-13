@@ -23,6 +23,7 @@ pub struct DeviceRequirements<'a> {
     pub required_extensions: &'a [&'a CStr],
     pub require_timestamps: bool,
     pub compositor_device: Option<DrmNodeId>,
+    pub selection_node: Option<SelectionNode>,
 }
 
 pub struct ExactDeviceRequirements<'a> {
@@ -178,6 +179,7 @@ impl VulkanDevice {
 
         let Some(selected) = probe_surface_device(
             requirements.compositor_device,
+            requirements.selection_node,
             requirements.require_timestamps,
             &selection_candidates,
         )?

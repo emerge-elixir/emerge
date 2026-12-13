@@ -214,7 +214,10 @@ multisampled GPU target; keep the last successful target for capture on demand.
 A configure, acquire or frame callback does not alone install output. `main`'s
 window startup reserves raster fallback for `:auto`. Here, on proven hardware
 unavailability **at startup**, even an explicit GPU request may use CPU shm
-for the whole session and warn once. Report requested and selected APIs; a
+for the whole session and warn once. An explicit Vulkan **device** is stricter:
+match its primary or render identity and any compositor feedback on the same
+presentable hardware GPU, or fail startup. Never substitute another device or
+shm for a pinned request. Report requested and selected APIs; a
 missing build feature, ambiguous device or runtime failure is not that fallback.
 This keeps output ownership explicit without calling software rendering a GPU
 pass. Draw into independently owned targets; on handoff GL samples the

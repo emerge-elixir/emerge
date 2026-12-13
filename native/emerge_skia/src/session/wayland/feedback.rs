@@ -16,10 +16,10 @@ impl Feedback {
         globals: &GlobalList,
         qh: &QueueHandle<WindowApp>,
         win: &Window,
-        api: Requested,
+        api: &Requested,
     ) -> Result<Self, String> {
         let state = DmabufState::new(globals, qh);
-        let query = if api == Requested::Vk && state.version().is_some_and(|v| v >= 4) {
+        let query = if matches!(api, Requested::Vk(_)) && state.version().is_some_and(|v| v >= 4) {
             Some(
                 state
                     .get_surface_feedback(win.wl_surface(), qh)

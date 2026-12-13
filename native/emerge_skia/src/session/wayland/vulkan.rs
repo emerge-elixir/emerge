@@ -8,11 +8,12 @@ use crate::session::capture::Rect;
 use crate::{
     session::DeviceReport,
     vk_window::{
-        capabilities::DrmNodeId,
+        capabilities::{DrmMatchField, DrmNodeId, SelectionNode},
         device::{DeviceRequirements, VulkanDevice},
         ganesh::GaneshContext,
         instance::VulkanInstance,
         raw,
+        selection_node::wayland_node,
     },
 };
 use ash::{khr, vk};
@@ -222,10 +223,13 @@ impl VkPresenter {
         conn: &Connection,
         win: &Window,
         size: (u32, u32),
-        node: Option<DrmNodeId>,
+        compositor_device: Option<DrmNodeId>,
+        path: Option<&str>,
         owner: &Arc<Owner>,
         ping: &Ping,
     ) -> Result<(Self, Producer, DeviceReport), ProbeError> {
+        let requested = path.map(wayland_node).transpose()?;
+        let selection_node = requested.as_ref().map(|(_, node)| *node);
         let display = raw_display_handle(conn)?;
         let mut exts = ash_window::enumerate_required_extensions(display)
             .map_err(error)?
@@ -262,7 +266,8 @@ impl VkPresenter {
                     ash::ext::swapchain_maintenance1::NAME,
                 ],
                 require_timestamps: false,
-                compositor_device: node,
+                compositor_device,
+                selection_node,
             },
             |pd, q| {
                 unsafe {
@@ -283,19 +288,26 @@ impl VkPresenter {
             driver_name: info.driver_name.clone(),
             driver_id: info.driver_id.clone(),
             software: info.software,
-            drm_node: node.map(|n| {
-                let field = if device.identity().render_node == Some(n) {
-                    "render"
-                } else {
-                    "primary"
-                };
-                crate::session::DrmReport {
-                    path: format!("/dev/char/{}:{}", n.major, n.minor),
-                    match_field: field.into(),
-                    major: n.major,
-                    minor: n.minor,
-                }
-            }),
+            drm_node: selection_node
+                .or_else(|| {
+                    compositor_device.map(|node| SelectionNode {
+                        node,
+                        field: if device.identity().render_node == Some(node) {
+                            DrmMatchField::Render
+                        } else {
+                            DrmMatchField::Primary
+                        },
+                    })
+                })
+                .map(|SelectionNode { node, field }| crate::session::DrmReport {
+                    path: path.map_or_else(
+                        || format!("/dev/char/{}:{}", node.major, node.minor),
+                        str::to_owned,
+                    ),
+                    match_field: field.as_str().into(),
+                    major: node.major,
+                    minor: node.minor,
+                }),
         };
         let mut graph = Box::new(Graph {
             transfer: transfer::Transfer::new(&device)?,

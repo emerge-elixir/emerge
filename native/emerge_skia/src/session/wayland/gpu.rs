@@ -168,10 +168,23 @@ impl WindowApp {
                             Requested::Gl => gl::Gl::new(&conn, &win, size, &owner, &ping)
                                 .map(|(g, p)| (Device::Gl(g), p, Selected::Gl)),
                             #[cfg(feature = "vulkan")]
-                            Requested::Vk => {
-                                vulkan::VkPresenter::new(&conn, &win, size, node, &owner, &ping)
-                                    .map(|(v, p, d)| (Device::Vk(v), p, Selected::Vk(d)))
-                            }
+                            Requested::Vk(path) => vulkan::VkPresenter::new(
+                                &conn,
+                                &win,
+                                size,
+                                node,
+                                path.as_deref(),
+                                &owner,
+                                &ping,
+                            )
+                            .map_err(|error| match path {
+                                Some(path) => ProbeError::Fatal(format!(
+                                    "Wayland Vulkan device {path}: {}",
+                                    error.reason()
+                                )),
+                                None => error,
+                            })
+                            .map(|(v, p, d)| (Device::Vk(v), p, Selected::Vk(d))),
                         };
                         let (device, producer, kind) = match probe {
                             Ok(v) => v,

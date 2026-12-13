@@ -87,7 +87,10 @@ struct Start {
     drm_output: Option<String>,
     #[cfg(all(target_os = "linux", feature = "drm"))]
     drm_mode: Option<String>,
-    #[cfg(all(target_os = "linux", feature = "drm", feature = "vulkan"))]
+    #[cfg(all(
+        target_os = "linux",
+        any(feature = "wayland", all(feature = "drm", feature = "vulkan"))
+    ))]
     vulkan_drm_node: Option<String>,
     #[cfg(all(target_os = "linux", feature = "drm"))]
     drm_power: Option<DrmPower>,
@@ -757,6 +760,7 @@ impl Driver {
                 api: wayland::Requested::parse(
                     &s.rendering_api.kind,
                     &s.rendering_api.raster_present,
+                    s.vulkan_drm_node.as_deref(),
                 )?,
                 conn: wayland_client::Connection::connect_to_env()
                     .map_err(|e| format!("Wayland: {e}"))?,

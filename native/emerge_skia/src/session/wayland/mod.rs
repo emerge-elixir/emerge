@@ -24,22 +24,25 @@ mod touch;
 pub(in crate::session) use clipboard::ClipboardRequest;
 #[cfg(feature = "vulkan")]
 mod vulkan;
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 pub(super) enum Requested {
     Raster,
     #[cfg(feature = "opengl")]
     Gl,
     #[cfg(feature = "vulkan")]
-    Vk,
+    Vk(Option<String>),
 }
 impl Requested {
-    pub(super) fn parse(kind: &str, present: &str) -> Result<Self, String> {
+    pub(super) fn parse(kind: &str, present: &str, device: Option<&str>) -> Result<Self, String> {
+        if device.is_some() && kind != "vulkan" {
+            return Err("Wayland renderer.device requires the Vulkan rendering API".into());
+        }
         match (kind, present) {
             ("raster", "auto" | "cpu") => Ok(Self::Raster),
             #[cfg(feature = "opengl")]
             ("opengl", "auto") => Ok(Self::Gl),
             #[cfg(feature = "vulkan")]
-            ("vulkan", "auto") => Ok(Self::Vk),
+            ("vulkan", "auto") => Ok(Self::Vk(device.map(str::to_owned))),
             #[cfg(not(feature = "vulkan"))]
             ("vulkan", "auto") => {
                 Err("Vulkan rendering support is not available in this build".into())
@@ -53,36 +56,44 @@ impl Requested {
 #[test]
 fn wayland_raster_accepts_cpu_but_refuses_gpu_upload_before_connecting() {
     assert!(matches!(
-        Requested::parse("raster", "cpu"),
+        Requested::parse("raster", "cpu", None),
         Ok(Requested::Raster)
     ));
     assert!(
-        matches!(Requested::parse("raster", "gpu_upload"), Err(e) if e.starts_with("unsupported Wayland renderer"))
+        matches!(Requested::parse("raster", "gpu_upload", None), Err(e) if e.starts_with("unsupported Wayland renderer"))
     );
 }
 #[test]
 fn explicit_opengl_is_selected_or_rejected_before_connecting() {
-    let requested = Requested::parse("opengl", "auto");
+    let requested = Requested::parse("opengl", "auto", None);
     #[cfg(feature = "opengl")]
     assert!(matches!(requested, Ok(Requested::Gl)));
     #[cfg(not(feature = "opengl"))]
     assert!(
         matches!(requested, Err(e) if e.starts_with("unsupported Wayland renderer opengl/auto"))
     );
-    assert!(Requested::parse("opengl", "gpu_upload").is_err());
+    assert!(Requested::parse("opengl", "gpu_upload", None).is_err());
 }
 #[test]
 fn explicit_vulkan_is_selected_or_rejected_before_connecting() {
-    let requested = Requested::parse("vulkan", "auto");
+    let path = "/dev/dri/renderD129";
+    for api in ["auto", "raster", "opengl"] {
+        assert!(Requested::parse(api, "auto", Some(path)).is_err());
+    }
     #[cfg(feature = "vulkan")]
-    assert!(matches!(requested, Ok(Requested::Vk)));
+    assert!(
+        matches!(Requested::parse("vulkan", "auto", Some(path)), Ok(Requested::Vk(Some(p))) if p == path)
+    );
+    let requested = Requested::parse("vulkan", "auto", None);
+    #[cfg(feature = "vulkan")]
+    assert!(matches!(requested, Ok(Requested::Vk(None))));
     #[cfg(not(feature = "vulkan"))]
     assert_eq!(
         requested.err().as_deref(),
         Some("Vulkan rendering support is not available in this build")
     );
     assert!(
-        matches!(Requested::parse("vulkan", "cpu"), Err(e) if e.starts_with("unsupported Wayland renderer"))
+        matches!(Requested::parse("vulkan", "cpu", None), Err(e) if e.starts_with("unsupported Wayland renderer"))
     );
 }
 use super::{
@@ -237,7 +248,7 @@ pub(super) fn run(
         #[cfg(feature = "presentation-probes")]
         presentation_probe: present_probe::Probe::bind(&globals, &qh)?,
         #[cfg(feature = "vulkan")]
-        feedback: feedback::Feedback::new(&globals, &qh, &window, api)?,
+        feedback: feedback::Feedback::new(&globals, &qh, &window, &api)?,
         allow_cursor_theme: api == Requested::Raster,
         cursor_shapes: (api != Requested::Raster)
             .then(|| {

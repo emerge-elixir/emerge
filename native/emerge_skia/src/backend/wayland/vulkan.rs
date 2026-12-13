@@ -179,6 +179,7 @@ impl WaylandVulkanEnv {
                 required_extensions: &required_device_extensions,
                 require_timestamps: true,
                 compositor_device,
+                selection_node: None,
             },
             |physical_device, queue_family| unsafe {
                 surface

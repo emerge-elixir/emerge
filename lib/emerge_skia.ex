@@ -904,7 +904,10 @@ defmodule EmergeSkia do
 
   Explicit Vulkan renderers include the physical device that won startup
   selection. When selection used an exact DRM node, `vulkan_device.drm_node`
-  contains its path, match field, and major/minor identity. The KMS card is not
+  contains its path, match field, and major/minor identity. Wayland preserves
+  the requested path. Without an explicit path it can instead report compositor
+  feedback as `/dev/char/MAJOR:MINOR`, an identity that need not exist as a
+  filesystem link. The KMS card is not
   reported as the Vulkan node on split-device systems. Non-Vulkan renderers
   return `vulkan_device: nil`.
 

@@ -362,7 +362,7 @@ pub fn select_wayland_surface_device(
     require_timestamps: bool,
     candidates: &[WaylandSelectionCandidate],
 ) -> Result<SurfaceDeviceSelection, String> {
-    let selected = probe_surface_device(compositor_device, require_timestamps, candidates)?;
+    let selected = probe_surface_device(compositor_device, None, require_timestamps, candidates)?;
     selected.ok_or_else(|| match compositor_device {
         Some(node) => format!("no eligible hardware Vulkan device matches Wayland compositor DRM device {}:{} with a combined graphics/present queue", node.major, node.minor),
         None => "no eligible hardware Vulkan device has a combined graphics/present queue for the Wayland surface".into(),
@@ -370,6 +370,7 @@ pub fn select_wayland_surface_device(
 }
 pub fn probe_surface_device(
     compositor_device: Option<DrmNodeId>,
+    requested: Option<SelectionNode>,
     require_timestamps: bool,
     candidates: &[WaylandSelectionCandidate],
 ) -> Result<Option<SurfaceDeviceSelection>, String> {
@@ -379,7 +380,9 @@ pub fn probe_surface_device(
             && q.present
             && (!require_timestamps || q.timestamp_valid_bits > 0)
     };
-    if compositor_device.is_some()
+    // With an exact request, an unidentified candidate cannot match it.
+    if requested.is_none()
+        && compositor_device.is_some()
         && candidates.iter().any(|c| {
             !c.device.software
                 && c.device.api_eligible
@@ -393,6 +396,11 @@ pub fn probe_surface_device(
     let matching = candidates
         .iter()
         .filter(|candidate| !candidate.device.software && candidate.device.api_eligible)
+        // Feedback can name the primary node while the caller names the render
+        // node (or vice versa). Both must identify this same physical device.
+        .filter(|candidate| {
+            requested.is_none_or(|r| candidate.device.node(r.field) == Some(r.node))
+        })
         .filter(|candidate| {
             compositor_device.is_none_or(|node| {
                 candidate.device.primary == Some(node) || candidate.device.render == Some(node)
@@ -410,6 +418,17 @@ pub fn probe_surface_device(
         })
         .collect::<Vec<_>>();
 
+    if let Some(r) = requested
+        && matching.len() != 1
+    {
+        return Err(format!(
+            "{} DRM node {}:{} matches {} eligible hardware Vulkan devices for this Wayland surface and compositor; exactly one is required",
+            r.field.as_str(),
+            r.node.major,
+            r.node.minor,
+            matching.len()
+        ));
+    }
     match (compositor_device, matching.as_slice()) {
         (_, [selected]) => Ok(Some(*selected)),
         (_, []) => Ok(None),
@@ -556,6 +575,67 @@ mod tests {
             ),
             Ok(7)
         );
+    }
+
+    #[test]
+    fn requested_wayland_node_and_feedback_must_match_one_presentable_gpu() {
+        use DrmMatchField::{Primary, Render};
+        let gpu = |index, primary, render| WaylandSelectionCandidate {
+            device: SelectionCandidate {
+                primary: Some(node(primary)),
+                ..candidate(index, Some(node(render)))
+            },
+            queue_families: vec![SurfaceQueueCandidate {
+                family_index: 3,
+                graphics: true,
+                present: true,
+                queue_count: 2,
+                timestamp_valid_bits: 0,
+            }],
+        };
+        let first = gpu(0, 0, 128);
+        let second = gpu(1, 1, 129);
+        let select =
+            |minor, field, feedback: Option<u32>, candidates: &[WaylandSelectionCandidate]| {
+                probe_surface_device(
+                    feedback.map(node),
+                    Some(SelectionNode {
+                        node: node(minor),
+                        field,
+                    }),
+                    false,
+                    candidates,
+                )
+            };
+        let candidates = [first.clone(), second.clone()];
+        for (minor, field, feedback) in [
+            (129, Render, None),
+            (129, Render, Some(1)),
+            (1, Primary, Some(129)),
+            (129, Render, Some(129)),
+        ] {
+            assert_eq!(
+                select(minor, field, feedback, &candidates),
+                Ok(Some(SurfaceDeviceSelection {
+                    device_index: 1,
+                    queue_family_index: 3
+                }))
+            );
+        }
+        assert!(select(129, Render, Some(0), &candidates).is_err());
+        assert!(select(129, Primary, None, &candidates).is_err());
+        assert!(select(130, Render, None, &candidates).is_err());
+        assert!(select(129, Render, None, &[second.clone(), gpu(2, 1, 129)]).is_err());
+        for invalid in 0..4 {
+            let mut denied = second.clone();
+            match invalid {
+                0 => denied.device.software = true,
+                1 => denied.device.api_eligible = false,
+                2 => denied.queue_families[0].present = false,
+                _ => denied.queue_families[0].graphics = false,
+            }
+            assert!(select(129, Render, None, &[first.clone(), denied]).is_err());
+        }
     }
 
     #[test]
