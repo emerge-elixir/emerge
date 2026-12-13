@@ -103,8 +103,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0781 (partial) | [Runtime Slider placement (§76)](partial-coverage.md): Exercise the prediction inbox at 25/75/25 with stable rail, moved thumb and fill, zero Measure and cold and pinned controls. |
 | T0757, T0758, T0799, T0802 (partial) | [Measured sibling and prose reads (§77)](partial-coverage.md): Count cold and changed visits against actual layout stats, check shifted Body picks and direct and TextColumn word baselines under width/font edits. Clean repeats have root reuse and no visits. |
 | T0800, T0801, T0803 (partial) | [Wrapped labels and sealed carets (§78)](partial-coverage.md): Measure only the WrappedRow on narrowing and compare fresh and pinned multiline caret grids across font and width edits. Check actual clean-pass reuse. |
+| T0768 (partial) | [Filtering a warmed Todo port (§79)](partial-coverage.md): Drop four rows to one and none, then restore. Check gap withdrawal, range, control position, cold frames, picks and raster at overflowing and fitting heights. |
 
-These 363 cases move to **Witness**: 792 witnessed, 226 partial, 0 gaps, 50 changed, 119 retired.
+These 364 cases move to **Witness**: 793 witnessed, 225 partial, 0 gaps, 50 changed, 119 retired.
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 

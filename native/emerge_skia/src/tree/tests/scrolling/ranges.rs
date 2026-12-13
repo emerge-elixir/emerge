@@ -357,3 +357,80 @@ fn pixel_and_fraction_proposals_have_distinct_units_and_invalid_fractions_are_at
         check(t, [20., 35.]);
     }
 }
+
+#[test]
+fn filtering_a_warm_todo_list_withdraws_gaps_and_overflow_before_placing_controls() {
+    let rows = [10, 11, 12, 13];
+    let row = |id| {
+        node(
+            id,
+            1,
+            block(&[vec![1, 0], px(2, 58.), color([id as u8, 0, 0]), vec![40, 1]]),
+            &[],
+        )
+    };
+    let entries = |ids: &[u64]| {
+        node(
+            4,
+            3,
+            block(&[vec![1, 0], vec![2, 0], number(4, 1.), vec![7, 1]]),
+            ids,
+        )
+    };
+    let full = |ids: &[u64]| {
+        upload(
+            &[
+                node(1, 3, block(&[px(1, 720.), vec![2, 0]]), &[2]),
+                node(2, 3, block(&[vec![1, 0], vec![2, 4, 1, 0]]), &[3, 4, 5]),
+                node(3, 4, box_attrs(720., 65.), &[]),
+                entries(ids),
+                node(5, 1, box_attrs(720., 48.), &[]),
+            ]
+            .into_iter()
+            .chain(ids.iter().copied().map(row))
+            .collect::<Vec<_>>(),
+        )
+    };
+    for h in [900., 250.] {
+        let mut r = Raster::default();
+        r.tree.upload(&full(&rows)).unwrap();
+        let first = r.draw(760., h, 1.).unwrap().to_vec();
+        assert_eq!(view(&r, 4).range, [0., (348. - h).max(0.)]);
+        for (n, content) in [(1, 58.), (0, 0.), (4, 235.)] {
+            let ids = &rows[..n];
+            let edit = if n == 4 {
+                patch(
+                    4,
+                    4,
+                    &std::iter::once(edges(4, 3, ids))
+                        .chain(ids.iter().copied().map(row))
+                        .collect::<Vec<_>>(),
+                )
+            } else {
+                order(4, 3, ids)
+            };
+            r.tree.patch(&edit).unwrap();
+            r.draw(760., h, 1.).unwrap();
+            let visible = f32::min(content, h - 113.);
+            assert_eq!(bounds(&r, 2).height, 113. + visible);
+            assert_eq!((bounds(&r, 4).y, bounds(&r, 4).height), (65., visible));
+            assert_eq!(bounds(&r, 5).y, 65. + visible);
+            assert_eq!(view(&r, 4).range, [0., content - visible]);
+            assert_eq!(r.hit_at(2., 66. + visible), Some((5, 2., 1.)));
+            if n > 0 {
+                assert_eq!(r.hit_at(2., 66.), Some((10, 2., 1.)));
+            }
+            if n > 1 {
+                assert_eq!(r.hit_at(2., 123.5), None);
+            }
+            let mut cold = Raster::default();
+            cold.tree.upload(&full(ids)).unwrap();
+            assert_eq!(r.pixels(), cold.draw(760., h, 1.).unwrap());
+            for (id, frame) in cold.tree.frames() {
+                assert_eq!(bounds(&r, id), frame);
+            }
+            assert_eq!(view(&r, 4).range, view(&cold, 4).range);
+            assert_eq!(r.pixels() == first, n == 4);
+        }
+    }
+}

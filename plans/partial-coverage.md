@@ -500,3 +500,9 @@ Read actual `LayoutWork` and the retained pass trace together on cold, warm and 
 Exercise the three-label WrappedRow at 160 → 72px and undo. Require independent horizontal and vertical gaps, picks and fresh results while keeping glyph work out of the width edit. Compare live Multiline at 72/16, 120/16 and 56/20 with freshly mounted frames, pixels and every pixel-center caret. Require a zero-work repeat and stable earlier reader across combined width and font changes.
 
 **Results.** [The warm layouts](../native/emerge_skia/src/tree/tests/warm_layout.rs) wrapped three labels into separate rows then restored the original one-line pixels. Only the host measured; glyph shape counts held. The multiline row starts changed [0,6,11,17] → [0,11] → [0,5,11,14,17] → [0,6,11,17]. All 20,400 caret probes (including clamped coordinates) agreed with fresh scenes and pinned readers. Repeats took no passes, drawing replacement or shaping. Default Rust 952 passed / 8 ignored; CPU-only 923 / 7; 31 public controls passed. Promote T0800–801/803. No production changes.
+
+## 79. Filtered Todo port (T0768, D1, D6, D27)
+
+Shrink a warmed four-row Todo list to one and zero rows, then restore its order and members. Use the original 760×900 viewport plus 760×250 to start with overflow. Verify the 65px header, 58px rows, 1px gaps, port range, content-capped app and 48px controls against hand arithmetic, local picks and independent cold trees at each size.
+
+**Results.** [The filter sequence](../native/emerge_skia/src/tree/tests/scrolling/ranges.rs) collapsed the port to 58 and then 0px, moving the controls to y=123 and 65. At 250px viewport height the scroll range went 98 → 0 → 0 → 98. At 900px the full list occupied 235px with no overflow. Cold frames, pixels, range and local controls/row picks agreed, including restoration. Default Rust 953 passed / 8 ignored; CPU-only 924 / 7; 20 public controls passed. Promote T0768. No production changes.
