@@ -76,6 +76,17 @@ fn a_viewport_root_samples_fill_and_pixel_keys_before_its_child_allocates() {
     }
 }
 
+fn eased(curve: &str, v: f64) -> f64 {
+    match curve {
+        "linear" => v,
+        "ease_in" => v.powi(3),
+        "ease_out" => 1. - (1. - v).powi(3),
+        "ease_in_out" if v < 0.5 => 4. * v.powi(3),
+        "ease_in_out" => 1. - (-2. * v + 2.).powi(3) / 2.,
+        _ => unreachable!(),
+    }
+}
+
 #[test]
 fn a_later_pixel_root_segment_preserves_the_child_curve_at_each_rate_and_scale() {
     let at = Instant::now();
@@ -124,13 +135,7 @@ fn a_later_pixel_root_segment_preserves_the_child_curve_at_each_rate_and_scale()
                         let us = u64::from(n) * 1_000_000 / u64::from(hz);
                         let time = us as f64 / 1e6;
                         let v = (time - 1.).max(0.);
-                        let ease = match curve {
-                            "linear" => v,
-                            "ease_in" => v.powi(3),
-                            "ease_out" => 1. - (1. - v).powi(3),
-                            _ if v < 0.5 => 4. * v.powi(3),
-                            _ => 1. - (-2. * v + 2.).powi(3) / 2.,
-                        };
+                        let ease = eased(curve, v);
                         let room = 600. - 200. * time.min(1.) + 400. * v;
                         let a = 40. + (room / 2. - 40.) * ease;
                         let now = at + Duration::from_micros(us);
@@ -884,6 +889,115 @@ fn a_refused_release_retries_the_accepted_offer_and_retires_only_on_delivery() {
                 r.draw(w, h, scale).unwrap();
                 assert_eq!(r.draws, draws);
                 assert!(r.tree.layers.trace.is_empty());
+            }
+        }
+    }
+}
+
+#[test]
+fn a_continuous_parent_offer_preserves_the_child_curve_through_a_lost_release() {
+    for (axis, kind) in [(1, 1), (2, 3)] {
+        let xy = |x, y| if axis == 1 { (x, y) } else { (y, x) };
+        let (w, h) = xy(800., 12.);
+        let parent = keyframes(
+            &[block(&[px(axis, 600.)]), block(&[px(axis, 800.)])],
+            2000.,
+            "linear",
+            &[0],
+        );
+        for curve in ["linear", "ease_in", "ease_out", "ease_in_out"] {
+            let child = keyframes(
+                &[block(&[px(axis, 40.)]), block(&[vec![axis, 0]])],
+                1000.,
+                curve,
+                &[0],
+            );
+            let doc = upload(&[
+                node(
+                    1,
+                    kind,
+                    block(&[px(axis, 600.), px(3 - axis, 12.), parent.clone()]),
+                    &[2, 3],
+                ),
+                node(
+                    2,
+                    4,
+                    block(&[
+                        vec![axis, 0],
+                        px(3 - axis, 12.),
+                        color([255, 0, 0]),
+                        vec![40, 1],
+                        child,
+                    ]),
+                    &[],
+                ),
+                node(
+                    3,
+                    4,
+                    block(&[
+                        vec![axis, 0],
+                        px(3 - axis, 12.),
+                        color([0, 0, 255]),
+                        vec![40, 1],
+                    ]),
+                    &[],
+                ),
+            ]);
+            for hz in [30, 60, 120] {
+                let mut t = Tree::for_session(0);
+                let start = Instant::now();
+                Publisher::new(0)
+                    .apply(&doc, 1.)
+                    .unwrap()
+                    .install_at(&mut t, start);
+                present_initial(&mut t, start, w, h, 1.);
+                let mut installed = t.seal().unwrap();
+                for i in 1..=2 * hz {
+                    let us = i * 1_000_000 / hz;
+                    let now = start + Duration::from_micros(us);
+                    t.sample_motion(now);
+                    let seconds = us as f64 / 1e6;
+                    let room = 600. + 100. * seconds;
+                    let a = 40. + (room / 2. - 40.) * eased(curve, seconds.min(1.));
+                    if i == hz {
+                        let old = installed.rasterize().unwrap();
+                        assert!(t.layout(w, h, f32::MAX).is_err());
+                        t.refresh(w, h, 1.).unwrap();
+                        let lost = t.seal().unwrap();
+                        drop(t.motion_endpoints());
+                        assert!(lost.rasterize().unwrap() != old);
+                        assert!(installed.rasterize().unwrap() == old);
+                        assert!(t.motion_active());
+                        t.sample_motion(now);
+                    }
+                    t.refresh(w, h, 1.).unwrap();
+                    installed = t.seal().unwrap();
+                    for (id, len) in [(1, room), (2, a), (3, room - a)] {
+                        let f = t.layers.frames[t.elements.ids[&id]];
+                        assert!(
+                            (xy(f.width, f.height).0 - len as f32).abs() < 0.001,
+                            "{axis}/{hz} {curve} {us}: {f:?} expected {len}"
+                        );
+                    }
+                    if i == hz || i == 2 * hz {
+                        let pixels = installed.rasterize().unwrap();
+                        for (u, id, ink) in
+                            [(a - 2., 2, [255, 0, 0, 255]), (a + 2., 3, [0, 0, 255, 255])]
+                        {
+                            let (x, y) = xy(u as f32, 3.);
+                            let off = 4 * (y as usize * w as usize + x as usize);
+                            assert_eq!(&pixels[off..off + 4], &ink);
+                            let (_, hit, lx, ly) =
+                                installed.hits.target_at(installed.viewport, x, y).unwrap();
+                            assert_eq!(
+                                (hit, xy(lx as f32, ly as f32).0),
+                                (id, if id == 2 { u as f32 } else { 2. })
+                            );
+                        }
+                    }
+                    t.motion_endpoints().observe(now);
+                    assert_eq!(t.motion_active(), i < 2 * hz);
+                }
             }
         }
     }
