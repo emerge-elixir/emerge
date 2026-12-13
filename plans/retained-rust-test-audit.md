@@ -138,8 +138,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0711 (partial) | [Selected text demand at a fixed sample (§113)](partial-coverage.md): Drop a 64px hover drawing over a 32px inherited sample, clear and reselect at the same instant, then expose the advancing font underneath. |
 | T0703, T0707, T0717 (partial) | [Capped lane under changing offers (§114)](partial-coverage.md): Refit a paused instant across scale, model, missing fields and viewport changes. Refuse an unknown occurrence, a bounded key and an actual submission before retrying against literal controls. |
 | T0586, T0591, T0592, T0594 (partial) | [Natural, clipped and imposed label widths (§115)](partial-coverage.md): Compare cold and edited labels across scales. Keep intrinsic width distinct from a fixed clip and a sampled slot, and check follower picks on both sides. |
+| T0465 (partial) | [Idle natural observers (§116)](partial-coverage.md): Confirm no active motion, layout, new drawing or glyph work after both endpoints. Observe actual headless quiescence and wakeup on text change. |
 
-These 443 cases move to **Witness**: 872 witnessed, 146 partial, 0 gaps, 50 changed, 119 retired.
+These 444 cases move to **Witness**: 873 witnessed, 145 partial, 0 gaps, 50 changed, 119 retired.
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 

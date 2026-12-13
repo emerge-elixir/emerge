@@ -499,3 +499,46 @@ fn binding_a_measured_width_preserves_the_installed_hover_ink() {
 }
 
 mod row;
+
+#[test]
+fn a_settled_natural_observer_needs_no_samples_or_layout_between_label_edits() {
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let a = natural("S", 1.);
+    let b = natural("Something", 1.);
+    p.apply(&label(owner(vec![1, 1], true, 1000.), text("S"), false), 1.)
+        .unwrap()
+        .install_at(&mut t, start);
+    let initial = verify(&mut t, start, 1., a, "S", false);
+    initial.size_frame.observe(start);
+    assert!(!t.motion_active());
+    for (ms, src, dst, s) in [(100, a, b, "Something"), (1200, b, a, "S")] {
+        p.apply(&set(4, 5, text(s)), 1.)
+            .unwrap()
+            .install_at(&mut t, at(ms));
+        let first = verify(&mut t, at(ms), 1., src, s, false);
+        first.size_frame.observe(at(ms));
+        assert!(t.motion_active());
+        let end = at(ms + 1000);
+        let settled = verify(&mut t, end, 1., dst, s, false);
+        settled.size_frame.observe(end);
+        assert!(!t.motion_active());
+        let shapes = t.layers.text.shapes;
+        text::take_queries();
+        for dt in [0, 16, 32, 99] {
+            assert!(!t.sample_motion(end + Duration::from_millis(dt)));
+            let mut work = LayoutWork::default();
+            t.layout_with_work(600., 60., 1., Some(&mut work)).unwrap();
+            assert!(work.reused_measure && work.reused_placement);
+            assert!(t.layers.trace.is_empty());
+            t.collect_output();
+            let repeated = t.seal().unwrap();
+            assert!(std::sync::Arc::ptr_eq(&settled.drawing, &repeated.drawing));
+            assert_eq!(t.layers.text.shapes, shapes);
+            assert_eq!(text::take_queries(), (0, 0));
+            assert!(!t.motion_active());
+        }
+    }
+}
