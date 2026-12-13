@@ -21,6 +21,63 @@ defmodule EmergeSkia.FocusedKeysTest do
     assert event == expected
   end
 
+  test "window focus loss clears a held button and keyboard completion exactly once" do
+    {_, r} =
+      Headless.mount({56, 24}, fn ->
+        Input.button(
+          [
+            width(fill()),
+            height(fill()),
+            Background.color(:red),
+            Interactive.focused([Background.color(:green)]),
+            Interactive.mouse_down([Background.color(:blue)]),
+            Event.on_focus(:focused),
+            Event.on_blur(:blurred),
+            Event.on_press(:activate),
+            Event.on_key_down(:space, :down),
+            Event.on_key_press(:space, :complete)
+          ],
+          none()
+        )
+      end)
+
+    window = fn focused -> assert :ok = EmergeSkia.send_input(r, {:focus, focused}) end
+    idle = Headless.pixels()
+    assert <<255, 0, 0, 255, _::binary>> = idle
+    for f <- [true, false, false, true], do: window.(f)
+    key(r, :tab)
+    next_event(:focused)
+    focused = Headless.pixels()
+    assert <<0, 255, 0, 255, _::binary>> = focused
+    window.(true)
+    key(r, :space)
+    next_event(:down)
+    :ok = Headless.button(r, :press, 10, 10)
+    assert <<0, 0, 255, 255, _::binary>> = Headless.pixels()
+    window.(false)
+    next_event(:blurred)
+    assert Headless.pixels_matching(&(&1 == idle)) == idle
+    window.(false)
+    key(r, :tab)
+    key(r, :enter)
+    window.(true)
+    window.(true)
+    :ok = Headless.button(r, :release, 10, 10)
+    key(r, :enter)
+    key(r, :tab)
+    next_event(:focused)
+    assert Headless.pixels() == focused
+    key(r, :space, :release)
+    key(r, :space)
+    key(r, :space, :release)
+    next_event(:down)
+    next_event(:complete)
+    :ok = Headless.button(r, :press, 10, 10)
+    :ok = Headless.button(r, :release, 10, 10)
+    next_event(:activate)
+    refute_receive {:application, _}
+  end
+
   test "exact Space down and completion share a press; up runs first on release" do
     {_, r} =
       Headless.mount({96, 24}, fn ->
