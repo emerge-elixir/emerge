@@ -124,3 +124,76 @@ fn width_samples_place_the_moving_boundary_but_keep_the_siblings_strike() {
         assert_eq!(pin.rasterize().unwrap(), pixels);
     }
 }
+
+#[test]
+fn a_label_edit_cannot_replace_the_width_imposed_by_a_running_slot() {
+    let label = |s| block(&[vec![1, 0], text(s)[2..].to_vec(), vec![40, 1]]);
+    let doc = |s, width| {
+        upload(&[
+            node(
+                1,
+                1,
+                block(&[px(1, 240.), px(2, 40.), number(16, 18.)]),
+                &[2, 4],
+            ),
+            node(2, 4, block(&[width, px(2, 40.)]), &[3]),
+            node(3, 5, label(s), &[]),
+            node(4, 4, nearby::chip(20., 20., [0, 0, 255], true), &[]),
+        ])
+    };
+    for scale in [0.5, 1., 2.] {
+        let at = Instant::now();
+        let (w, h) = (240. * scale, 40. * scale);
+        let run = keyframes(
+            &[block(&[px(1, 40.)]), block(&[px(1, 120.)])],
+            100.,
+            "linear",
+            &[0],
+        );
+        let mut r = Raster::with_tree(Tree::for_session(0));
+        let mut p = Publisher::new(0);
+        p.apply(&doc("a", run), scale)
+            .unwrap()
+            .install_at(&mut r.tree, at);
+        r.draw(w, h, scale).unwrap();
+        r.tree.motion_endpoints().observe(at);
+        for (ms, s) in [
+            (50, "a"),
+            (50, "a wider label again"),
+            (75, "b"),
+            (100, "changed"),
+        ] {
+            let now = at + Duration::from_millis(ms);
+            let width = 40. + 80. * ms as f32 / 100.;
+            if s != "a" {
+                p.apply(&set(3, 5, label(s)), scale)
+                    .unwrap()
+                    .install_at(&mut r.tree, now);
+            }
+            r.tree.sample_motion(now);
+            let mut plain = Raster::default();
+            plain
+                .tree
+                .upload_scaled(&doc(s, px(1, width.into())), scale)
+                .unwrap();
+            assert!(r.draw(w, h, scale).unwrap() == plain.draw(w, h, scale).unwrap());
+            assert_eq!(bounds(&r, 3).width, width * scale);
+            assert_eq!(bounds(&r, 4).x, width * scale);
+            let run = r.tree.layers.runs[r.tree.elements.ids[&3]];
+            assert_eq!(
+                run.metrics.width > width * scale,
+                s == "a wider label again"
+            );
+            assert_eq!(
+                r.hit_at((width - 1.) * scale, 3. * scale),
+                Some((3, (width - 1.).into(), 3.))
+            );
+            assert_eq!(
+                r.hit_at((width + 1.) * scale, 3. * scale),
+                Some((4, 1., 3.))
+            );
+            r.tree.motion_endpoints().observe(now);
+        }
+        assert!(!r.tree.motion_active());
+    }
+}

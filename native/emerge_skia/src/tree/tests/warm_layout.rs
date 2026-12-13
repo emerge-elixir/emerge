@@ -586,3 +586,80 @@ fn a_label_edit_moves_the_fixed_font_peer_but_only_scale_reshapes_both() {
         assert_eq!(r.tree.layers.text.shapes, before + readers.len() - 1);
     }
 }
+
+#[test]
+fn a_nested_label_resize_moves_a_natural_column_peer_but_cannot_widen_a_fixed_clip() {
+    let label = |s| block(&[text(s)[2..].to_vec(), vec![40, 1]]);
+    let doc = |s, fixed| {
+        upload(&[
+            node(4, 1, block(&[px(1, 300.), px(2, 60.)]), &[1, 5]),
+            node(
+                1,
+                3,
+                block(&[number(16, 18.), if fixed { px(1, 20.) } else { vec![1, 1] }]),
+                &[2],
+            ),
+            node(2, 4, block(&[]), &[3]),
+            node(3, 5, label(s), &[]),
+            node(5, 4, nearby::chip(20., 20., [0, 0, 255], true), &[]),
+        ])
+    };
+    for scale in [0.5, 1., 2.] {
+        let (w, h) = (600., 200.);
+        for fixed in [false, true] {
+            let mut r = Raster::default();
+            r.tree.upload_scaled(&doc("a", fixed), scale).unwrap();
+            r.draw(w, h, scale).unwrap();
+            let mut previous = bounds(&r, 5).x;
+            for (s, grows) in [
+                ("a wide label", true),
+                ("b", false),
+                ("a wider label again", true),
+            ] {
+                r.tree.patch(&set(3, 5, label(s))).unwrap();
+                let mut cold = Raster::default();
+                cold.tree.upload_scaled(&doc(s, fixed), scale).unwrap();
+                assert!(r.draw(w, h, scale).unwrap() == cold.draw(w, h, scale).unwrap());
+                for id in 1..=5 {
+                    assert_eq!(bounds(&r, id), bounds(&cold, id));
+                }
+                let run = r.tree.layers.runs[r.tree.elements.ids[&3]];
+                let font = r.tree.layers.text.strike(run).font();
+                assert_eq!(font.size(), 18. * scale);
+                let (advance, ink) = font.measure_str(s, None);
+                let natural = (-ink.left).max(0.) + advance.max(ink.right);
+                let edge = if fixed { 20. * scale } else { natural };
+                assert_eq!(bounds(&r, 3).width, natural);
+                assert_eq!(bounds(&r, 2).width, natural);
+                assert_eq!(bounds(&r, 1).width, edge);
+                assert_eq!(bounds(&r, 5).x, edge);
+                if fixed {
+                    assert_eq!(edge, previous);
+                } else {
+                    assert!(if grows {
+                        edge > previous
+                    } else {
+                        edge < previous
+                    });
+                }
+                previous = edge;
+                assert_eq!(r.hit_at(edge + 3. * scale, 4. * scale), Some((5, 3., 4.)));
+                if fixed && grows {
+                    let x = 45. * scale;
+                    assert!(natural > x);
+                    assert_eq!(r.hit_at(x, 4. * scale), None);
+                    assert!(
+                        r.pixels()
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .enumerate()
+                            .all(|(i, p)| ((i % 600) as f32) < 40. * scale || p[3] == 0)
+                    );
+                }
+                r.draw(w, h, scale).unwrap();
+                assert!(r.tree.layers.trace.is_empty());
+            }
+        }
+    }
+}
