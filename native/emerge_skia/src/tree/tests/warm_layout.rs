@@ -82,3 +82,95 @@ fn a_label_resize_reaches_content_boxes_but_stops_at_the_first_fixed_box() {
         }
     }
 }
+
+#[test]
+fn a_label_changes_ink_route_and_alignment_independently() {
+    let label = |red: bool, click: bool, align| {
+        block(
+            &[text("Hello")[2..].to_vec(), vec![5, align]]
+                .into_iter()
+                .chain(red.then(|| color([255, 0, 0])))
+                .chain(click.then(|| vec![40, 1]))
+                .collect::<Vec<_>>(),
+        )
+    };
+    let mut r = Raster::default();
+    r.tree
+        .upload(&upload(&[
+            node(1, 3, el_child::demand(160., 40.), &[2]),
+            node(2, 5, label(true, true, 0), &[]),
+        ]))
+        .unwrap();
+    let initial = draw(&mut r).to_vec();
+    let size = measure("Hello");
+    for (red, click, align, output) in [
+        (false, true, 0, Outputs::Draw),
+        (true, true, 0, Outputs::Draw),
+        (true, false, 0, Outputs::Hit),
+        (true, true, 0, Outputs::Hit),
+        (true, true, 1, Outputs::Both),
+        (true, true, 0, Outputs::Both),
+    ] {
+        r.tree.patch(&set(2, 5, label(red, click, align))).unwrap();
+        r.prepare(180., 170., 1.)
+            .unwrap()
+            .submit(|_, same| {
+                assert_eq!(same, output == Outputs::Hit);
+                Ok(())
+            })
+            .unwrap();
+        if output == Outputs::Both {
+            assert_eq!(visits(&r, Place), [1, 2]);
+            for pass in [Measure, Flow, Reflow] {
+                assert!(visits(&r, pass).is_empty());
+            }
+        } else {
+            assert_eq!(
+                r.tree.layers.trace,
+                [(Compose, 2, output), (Compose, 1, output)]
+            );
+        }
+        let x = if align == 0 {
+            0.
+        } else {
+            (160. - size.width) * 0.5
+        };
+        assert_eq!(bounds(&r, 2), Rect { x, ..size });
+        assert_eq!(r.pixels() == initial, red && align == 0);
+        assert_eq!(r.hit_at(x + 1., 2.), click.then_some((2, 1., 2.)));
+        assert_eq!(r.hit_at(1., 2.).is_some(), click && align == 0);
+        check_fresh(&r);
+    }
+}
+
+#[test]
+fn a_keyed_row_reorders_two_labels_without_measuring_either_run() {
+    let label = |id, s| node(id, 5, block(&[text(s)[2..].to_vec(), vec![40, 1]]), &[]);
+    let mut r = Raster::default();
+    r.tree
+        .upload(&upload(&[
+            node(1, 1, block(&[]), &[2, 3]),
+            label(2, "One"),
+            label(3, "Two"),
+        ]))
+        .unwrap();
+    let initial = draw(&mut r).to_vec();
+    let host = bounds(&r, 1);
+    let attachment = |r: &Raster, id| r.tree.elements.slots[r.tree.elements.ids[&id]].attachment;
+    let old = [2, 3].map(|id| attachment(&r, id));
+    for ids in [[3, 2], [2, 3]] {
+        r.tree.patch(&order(1, 1, &ids)).unwrap();
+        draw(&mut r);
+        assert_eq!(visits(&r, Measure), [1]);
+        assert!(visits(&r, Flow).is_empty() && visits(&r, Reflow).is_empty());
+        assert!((1..=3).all(|id| ran(&r, Place, id)));
+        assert_eq!([2, 3].map(|id| attachment(&r, id)), old);
+        assert_eq!(bounds(&r, 1), host);
+        assert_eq!(r.pixels() == initial, ids == [2, 3]);
+        let split = bounds(&r, ids[0]).width;
+        assert_eq!(bounds(&r, ids[1]).x, split);
+        assert_eq!(r.hit_at(1., 2.), Some((ids[0], 1., 2.)));
+        assert_eq!(r.hit_at(split + 1., 2.), Some((ids[1], 1., 2.)));
+        check_fresh(&r);
+    }
+}
