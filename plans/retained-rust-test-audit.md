@@ -143,8 +143,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0593 (partial) | [Empty publication and old size readers (§118)](partial-coverage.md): Cut a changing text subtree with a pending edit, retain a pinned midpoint and remount the same names. Check fresh routes, independent clocks and weak release on reuse. |
 | T0585, T0587, T0589 (partial) | [Scaled first source across reparenting (§119)](partial-coverage.md): Preserve the last accepted label and first displayed size through coalescing, a malformed edit and a Row move. Equal declarations leave the original deadline and then run no passes. |
 | T0590 (partial) | [Timing and selected ink versus metrics (§120)](partial-coverage.md): Toggle fitting alpha and underline and change timing at one sample without layout or a new clock. A selected font-size edit moves the follower and reshapes once. |
+| T0557, T0558 (partial) | [Input eligibility through motion and blockers (§121)](partial-coverage.md): Move an animated hit boundary, switch routes without changing pixels and reject a handoff. Test focus selection and passive front mount changes against sealed readers. |
 
-These 450 cases move to **Witness**: 879 witnessed, 139 partial, 0 gaps, 50 changed, 119 retired.
+These 452 cases move to **Witness**: 881 witnessed, 137 partial, 0 gaps, 50 changed, 119 retired.
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 
