@@ -93,6 +93,8 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 
 These 323 cases move to **Witness**: 752 witnessed, 266 partial, 0 gaps, 50 changed, 119 retired.
 
+**Not promoted:** T0252, T0253 and T0256 now have [pixel, hit and replay measurements (§63)](partial-coverage.md). Each half-opacity primitive still opens a bounded layer where the historical primitive profiles required zero. Blanket direct text alpha is not equivalent for overlapping glyphs.
+
 ## Findings at the audited revision
 
 Of **1,187 removed tests**, **1,068** have an observable part. For **589** of those I found only partial coverage or no targeted check. Several tests defend the same behavior; these numbers count old test functions, **not** unique requirements, failing tests or percentages of parity.

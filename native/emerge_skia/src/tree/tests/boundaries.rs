@@ -606,3 +606,109 @@ fn behind_content_inherits_the_asymmetric_inner_mask_of_its_scroll_host() {
         }
     }
 }
+
+#[test]
+fn a_single_fading_primitive_preserves_its_mask_and_hit_box() {
+    for (name, kind, fields, clip, point) in [
+        (
+            "round",
+            4,
+            vec![
+                px(1, 24.),
+                px(2, 12.),
+                uniform(13, 4.),
+                color([51, 102, 153]),
+            ],
+            40.,
+            (8., 6.),
+        ),
+        (
+            "text",
+            5,
+            vec![
+                number(16, 16.),
+                vec![17, 0, 32, 48, 64],
+                text("alpha text")[2..].to_vec(),
+            ],
+            120.,
+            (8., 6.),
+        ),
+        (
+            "clipped",
+            4,
+            vec![px(1, 16.), px(2, 16.), color([255, 0, 0])],
+            8.,
+            (4., 8.),
+        ),
+    ] {
+        let attrs = |alpha| block(&[fields.clone(), vec![vec![40, 1], number(35, alpha)]].concat());
+        let mut r = Raster::default();
+        r.tree
+            .upload(&upload(&[
+                node(1, 3, block(&[px(1, clip), px(2, 32.)]), &[2]),
+                node(2, kind, attrs(1.), &[]),
+            ]))
+            .unwrap();
+        paint::take_layers();
+        let opaque = draw(&mut r).to_vec();
+        assert_eq!(paint::take_layers().0, 0);
+        assert!(opaque.as_chunks::<4>().0.iter().any(|rgba| rgba[3] > 200));
+        for (alpha, byte) in [(0.5, 128u16), (0., 0), (1., 255)] {
+            r.tree.patch(&set(2, kind, attrs(alpha))).unwrap();
+            let pixels = draw(&mut r);
+            let (layers, area) = paint::take_layers();
+            eprintln!("{name} opacity {alpha}: {layers} layer(s), {area:?}");
+            assert!(layers <= usize::from(byte == 128));
+            if layers != 0 {
+                assert!(
+                    area.width() <= clip as f32 + 1. && area.height() <= 33.,
+                    "{name}: {area:?}"
+                );
+            }
+            for (&actual, &source) in pixels.iter().zip(&opaque) {
+                let expected = ((u16::from(source) * byte + 127) / 255) as u8;
+                assert!(
+                    actual.abs_diff(expected) <= 1,
+                    "{name}: {source} at {alpha} gave {actual}, expected {expected}"
+                );
+            }
+            assert_eq!(
+                r.hit_at(point.0, point.1),
+                Some((2, point.0.into(), point.1.into()))
+            );
+            if name == "clipped" {
+                assert_eq!(r.hit_at(12., 8.), None);
+                assert_eq!(r.pixels().as_chunks::<4>().0[8 * 180 + 12], [0; 4]);
+                assert_eq!(
+                    r.pixels().as_chunks::<4>().0[8 * 180 + 4],
+                    [byte as u8, 0, 0, byte as u8]
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_single_text_run_can_still_contain_overlapping_ink() {
+    let label = |opacity, alpha| {
+        let fields = block(&[
+            number(16, 16.),
+            number(49, -8.),
+            number(35, opacity),
+            vec![17, 1, 51, 102, 153, alpha],
+            text("WWWWW")[2..].to_vec(),
+        ]);
+        let mut r = Raster::default();
+        r.tree.upload(&upload(&[node(1, 5, fields, &[])])).unwrap();
+        draw(&mut r).to_vec()
+    };
+    let opaque = label(1., 255);
+    let faded = label(0.5, 255);
+    let translucent = label(1., 128);
+    let peak = |bytes: &[u8]| bytes.as_chunks::<4>().0.iter().map(|p| p[3]).max().unwrap();
+    assert_eq!(peak(&faded), 128);
+    assert!(peak(&translucent) > 180);
+    for (actual, source) in faded.into_iter().zip(opaque) {
+        assert_eq!(u16::from(actual), (u16::from(source) * 128 + 127) / 255);
+    }
+}

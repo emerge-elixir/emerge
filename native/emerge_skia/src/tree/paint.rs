@@ -37,6 +37,8 @@ use grayscale::{Ink, Pass};
 mod image;
 mod inline;
 mod opacity;
+#[cfg(test)]
+pub(in crate::tree) use opacity::take_layers;
 mod pose;
 use pose::{Coords, Plane, Planes, Scope};
 fn sk(r: Rect) -> skia_safe::Rect {

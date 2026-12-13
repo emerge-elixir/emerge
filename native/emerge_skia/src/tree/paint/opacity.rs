@@ -13,6 +13,11 @@ struct Calls {
 #[cfg(test)]
 thread_local! { static CALLS: std::cell::Cell<Calls> = Default::default(); }
 #[cfg(test)]
+pub(in crate::tree) fn take_layers() -> (usize, SkRect) {
+    let c = CALLS.take();
+    (c.layers, c.last)
+}
+#[cfg(test)]
 pub(super) fn record(bounds: SkRect) {
     let c = CALLS.get();
     CALLS.set(Calls {
