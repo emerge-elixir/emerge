@@ -168,3 +168,103 @@ fn an_older_terminal_claim_cannot_finish_the_replacement_on_the_same_occurrence(
         verify(&claimed, 300);
     }
 }
+
+#[test]
+fn a_fill_change_can_join_at_the_old_deadline_or_leave_as_the_last_mover() {
+    for (axis, kind, name) in [(1, 1, "width"), (2, 3, "height")] {
+        let xy = |x, y| if axis == 1 { (x, y) } else { (y, x) };
+        let (w, h) = xy(600., 20.);
+        let cell = |rgb, fill, ms: Option<f64>| {
+            let fields = [
+                if fill { vec![axis, 0] } else { px(axis, 40.) },
+                px(3 - axis, 20.),
+                color(rgb),
+                vec![40, 1],
+            ];
+            block(
+                &fields
+                    .into_iter()
+                    .chain(ms.map(|v| policy(name, v, "linear")))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let red = [255, 0, 0];
+        let blue = [0, 0, 255];
+        for joining in [false, true] {
+            let start = Instant::now();
+            let at = |us| start + Duration::from_micros(us);
+            let mut t = Tree::for_session(0);
+            let mut p = Publisher::new(0);
+            let mut apply =
+                |t: &mut Tree, us, wire: Bytes| p.apply(&wire, 1.).unwrap().install_at(t, at(us));
+            let show = |t: &mut Tree, us, a: f32, b: f32| {
+                t.sample_motion(at(us));
+                t.refresh(w, h, 1.).unwrap();
+                let s = t.seal().unwrap();
+                let pixels = s.rasterize().unwrap();
+                for (id, origin, len, ink) in
+                    [(2, 0., a, [255, 0, 0, 255]), (3, a, b, [0, 0, 255, 255])]
+                {
+                    let f = t.layers.frames[t.elements.ids[&id]];
+                    assert!(
+                        (xy(f.width, f.height).0 - len).abs() < 0.001,
+                        "{us}: {f:?} vs {len}"
+                    );
+                    assert!((xy(f.x, f.y).0 - origin).abs() < 0.001);
+                    for u in [2., len - 2.] {
+                        let (x, y) = xy(origin + u, 3.);
+                        let (_, hit, lx, ly) = s.hits.target_at(s.viewport, x, y).unwrap();
+                        assert_eq!(hit, id);
+                        assert!((xy(lx as f32, ly as f32).0 - u).abs() < 0.001);
+                        let off = 4 * (y as usize * w as usize + x as usize);
+                        assert_eq!(&pixels[off..off + 4], &ink);
+                    }
+                }
+                s.size_frame.observe(at(us));
+                s
+            };
+            let duration = if joining { 1000. } else { 2000. };
+            apply(
+                &mut t,
+                0,
+                upload(&[
+                    node(
+                        1,
+                        kind,
+                        block(&[px(axis, 600.), px(3 - axis, 20.)]),
+                        &[2, 3],
+                    ),
+                    node(2, 4, cell(red, false, Some(1000.)), &[]),
+                    node(3, 4, cell(blue, false, Some(duration)), &[]),
+                ]),
+            );
+            show(&mut t, 0, 40., 40.);
+            apply(&mut t, 0, set(2, 4, cell(red, true, Some(1000.))));
+            if !joining {
+                apply(&mut t, 0, set(3, 4, cell(blue, true, Some(duration))));
+            }
+            show(&mut t, 0, 40., 40.);
+            if joining {
+                let pin = show(&mut t, 999_999, 560., 40.);
+                let old = pin.rasterize().unwrap();
+                apply(
+                    &mut t,
+                    1_000_000,
+                    set(3, 4, cell(blue, true, Some(duration))),
+                );
+                show(&mut t, 1_000_000, 560., 40.);
+                show(&mut t, 1_500_000, 430., 170.);
+                assert!(t.motion_active());
+                show(&mut t, 2_000_000, 300., 300.);
+                assert!(pin.rasterize().unwrap() == old);
+            } else {
+                show(&mut t, 1_000_000, 300., 170.);
+                show(&mut t, 1_500_000, 300., 235.);
+                assert!(t.motion_active());
+                apply(&mut t, 1_500_000, set(3, 4, cell(blue, true, None)));
+                show(&mut t, 1_500_000, 300., 300.);
+            }
+            assert!(!t.motion_active());
+        }
+    }
+}
