@@ -1,0 +1,126 @@
+use super::*;
+
+#[derive(Clone, Copy, Debug)]
+enum Host {
+    Finite,
+    Loop,
+    Row,
+    Fixed,
+}
+
+impl Host {
+    fn wire(self, width: Bytes) -> Bytes {
+        let attrs = block(&[
+            width,
+            px(2, if matches!(self, Self::Loop) { 64. } else { 20. }),
+            color([255, 0, 0]),
+            vec![40, 1],
+        ]);
+        let tile = node(2, 4, attrs, &[]);
+        match self {
+            Self::Finite | Self::Loop => upload(&[tile]),
+            Self::Row => upload(&[
+                node(1, 1, block(&[]), &[2, 3]),
+                tile,
+                node(
+                    3,
+                    5,
+                    block(&[text("Sibling")[2..].to_vec(), vec![40, 1]]),
+                    &[],
+                ),
+            ]),
+            Self::Fixed => upload(&[node(1, 4, el_child::demand(100., 100.), &[2]), tile]),
+        }
+    }
+}
+
+#[test]
+fn width_samples_place_the_moving_boundary_but_keep_the_siblings_strike() {
+    let start = Instant::now();
+    for (host, from, to) in [
+        (Host::Finite, 10., 20.),
+        (Host::Loop, 120., 160.),
+        (Host::Row, 20., 60.),
+        (Host::Fixed, 20., 60.),
+    ] {
+        let repeats = !matches!(host, Host::Finite);
+        let spec = keyframes(
+            &[block(&[px(1, from)]), block(&[px(1, to)])],
+            100.,
+            "linear",
+            &[repeats as u8],
+        );
+        let mut t = Tree::for_session(0);
+        Publisher::new(0)
+            .apply(&host.wire(spec), 1.)
+            .unwrap()
+            .install_at(&mut t, start);
+        t.refresh(240., 120., 1.).unwrap();
+        let pin = t.seal().unwrap();
+        pin.size_frame.observe(start);
+        t.motion_endpoints().observe(start);
+        let pixels = pin.rasterize().unwrap();
+        let shapes = t.layers.text.shapes;
+        for ms in [1, 25, 50, 75, 100] {
+            let now = start + Duration::from_millis(ms);
+            let width = if ms == 100 && repeats {
+                from
+            } else {
+                from + (to - from) * ms as f64 / 100.
+            };
+            let before = t.layers.intrinsic.fixed;
+            t.sample_motion(now);
+            let mut work = LayoutWork::default();
+            t.layout_with_work(240., 120., 1., Some(&mut work)).unwrap();
+            t.collect_output();
+            let s = t.seal().unwrap();
+            // Visits, not historical cache stores. A fixed El answers its
+            // Measure visit directly, without placing the parent again.
+            let expected = match host {
+                Host::Finite | Host::Loop => (1, 1, 1),
+                Host::Row => (2, 3, 1),
+                Host::Fixed => (2, 1, 2),
+            };
+            assert_eq!(
+                (
+                    work.measures,
+                    work.placements,
+                    t.layers.intrinsic.fixed - before
+                ),
+                expected,
+                "{host:?} at {ms}ms"
+            );
+            assert!(t.layers.trace.contains(&(Place, 2, Outputs::Both)));
+            assert!(
+                !t.layers
+                    .trace
+                    .iter()
+                    .any(|&(p, id, _)| id == 3 && matches!(p, Measure | Reflow | Flow))
+            );
+            assert_eq!(work.reused_placement, matches!(host, Host::Fixed));
+            assert_eq!(t.layers.text.shapes, shapes);
+            let mut cold = Raster::default();
+            cold.tree.upload(&host.wire(px(1, width))).unwrap();
+            assert_eq!(s.rasterize().unwrap(), cold.draw(240., 120., 1.).unwrap());
+            for (id, frame) in cold.tree.frames() {
+                assert_eq!(t.layers.frames[t.elements.ids[&id]], frame);
+            }
+            for x in [width as f32 - 0.25, width as f32 + 0.25] {
+                assert_eq!(
+                    s.hits.target_at(s.viewport, x, 3.).map(|h| h.1),
+                    if x < width as f32 {
+                        Some(2)
+                    } else if matches!(host, Host::Row) {
+                        Some(3)
+                    } else {
+                        None
+                    }
+                );
+            }
+            s.size_frame.observe(now);
+            t.motion_endpoints().observe(now);
+            assert_eq!(t.motion_active(), repeats || ms < 100);
+        }
+        assert_eq!(pin.rasterize().unwrap(), pixels);
+    }
+}

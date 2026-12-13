@@ -22,6 +22,7 @@ mod sampled_layout;
 pub(super) mod sidebar;
 mod transforms;
 pub(super) mod viewport;
+mod warm_width;
 mod withdraw;
 mod wrapped;
 // Display progress is explicit in the fixed-clock tests, just as on the backend.
