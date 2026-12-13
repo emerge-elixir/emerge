@@ -295,3 +295,175 @@ fn a_single_line_prediction_moves_the_caret_not_the_label_below_it() {
         assert_eq!(first.rasterize().unwrap(), pixels);
     }
 }
+
+#[test]
+fn uncollected_unicode_edits_bound_selections_and_marks_before_a_new_frame() {
+    use editor::{ImeBatch, Note, Pick, Selection};
+    for kind in [10, 12] {
+        for (original, committed, anchor, cursor, visible) in [
+            ("", "é🙂", 1, 2, "é候"),
+            ("longer", "é🙂", 8, 9, "é🙂候"),
+            ("é🙂", "", 1, 2, "候"),
+        ] {
+            let (_, mut t, key) = mount(kind, original);
+            let inbox = editor::Inbox::default();
+            inbox.focus(Some(key));
+            assert!(inbox.collect(&mut t));
+            let old = scene(&mut t);
+            let pin = old.rasterize().unwrap();
+            let nav = old.navigation.as_ref().unwrap();
+            let field = nav.editor(key).unwrap();
+            let end = original.chars().count();
+            let n = committed.chars().count();
+            let silent = || Note {
+                field,
+                now: Instant::now(),
+                emit: true,
+                send: |_: &str| panic!("unexpected change"),
+            };
+            inbox.pick(key, field, Pick::Caret(0, false));
+            inbox.pick(key, field, Pick::Caret(end, true));
+            let edit = Note {
+                field,
+                now: Instant::now(),
+                emit: true,
+                send: |s: &str| assert_eq!(s, committed),
+            };
+            if committed.is_empty() {
+                assert!(inbox.command(key, editor::Command::Delete, edit).unwrap());
+            } else {
+                assert!(
+                    inbox
+                        .ime(
+                            key,
+                            &ImeBatch {
+                                commit: Some(committed.into()),
+                                ..Default::default()
+                            },
+                            edit
+                        )
+                        .unwrap()
+                );
+            }
+            inbox.pick(key, field, Pick::Caret(anchor, false));
+            inbox.pick(key, field, Pick::Caret(cursor, true));
+            let mark = |a, b| ImeBatch {
+                preedit: Some("候".into()),
+                cursor: Some((a, b)),
+                ..Default::default()
+            };
+            assert!(inbox.ime(key, &mark(0, 1), silent()).unwrap());
+            assert_eq!(
+                inbox.ime(key, &mark(7, 2), silent()),
+                Err("invalid IME cursor")
+            );
+            assert_eq!(t.elements.editors[&key.0].value, original);
+            assert!(inbox.collect(&mut t));
+            let start = anchor.min(n);
+            let mounted = &t.elements.editors[&key.0];
+            assert_eq!(mounted.value, visible);
+            assert_eq!(mounted.marked.unwrap().range(), start..start + 1);
+            assert_eq!(
+                mounted.selection,
+                Selection {
+                    anchor: start,
+                    cursor: start + 1
+                }
+            );
+            let marked = scene(&mut t);
+            let overlay = marked.rasterize().unwrap();
+            assert_ne!(overlay, pin);
+            inbox.collapse(key, field, false);
+            inbox.focus(None);
+            assert!(inbox.collect(&mut t));
+            let clean = scene(&mut t);
+            let mounted = &t.elements.editors[&key.0];
+            assert_eq!(mounted.value, committed);
+            assert_eq!(mounted.selection, Selection::at(n));
+            assert!(mounted.marked.is_none() && !field.composing());
+            let (_, mut cold, _) = mount(kind, committed);
+            assert_eq!(
+                clean.rasterize().unwrap(),
+                scene(&mut cold).rasterize().unwrap()
+            );
+            assert_eq!(old.rasterize().unwrap(), pin);
+            assert_eq!(marked.rasterize().unwrap(), overlay);
+            assert!(
+                matches!(nav.pick(key,[99.,5.],false,false),Some(Pick::Caret(i,false)) if i==end)
+            );
+            assert!(
+                matches!(clean.navigation.as_ref().unwrap().pick(key,[99.,5.],false,false),Some(Pick::Caret(i,false)) if i==n)
+            );
+        }
+    }
+}
+
+#[test]
+fn a_shorter_commit_replaces_the_whole_marked_selection_once() {
+    let (mut p, mut t, key) = mount(10, "hello");
+    let inbox = editor::Inbox::default();
+    let field = t.elements.editors[&key.0].input.clone();
+    inbox.focus(Some(key));
+    inbox.pick(key, &field, editor::Pick::Caret(0, false));
+    inbox.pick(key, &field, editor::Pick::Caret(99, true));
+    assert!(inbox.collect(&mut t));
+    assert_eq!(t.elements.editors[&key.0].selection.range(), 0..5);
+    let ime = |batch, send: fn(&str)| {
+        inbox
+            .ime(
+                key,
+                &batch,
+                editor::Note {
+                    field: &field,
+                    now: Instant::now(),
+                    emit: true,
+                    send,
+                },
+            )
+            .unwrap()
+    };
+    assert!(ime(
+        editor::ImeBatch {
+            preedit: Some("pre".into()),
+            cursor: Some((2, 2)),
+            ..Default::default()
+        },
+        |_| panic!("preedit emitted an edit")
+    ));
+    assert!(inbox.collect(&mut t));
+    let marked = scene(&mut t);
+    let pixels = marked.rasterize().unwrap();
+    assert_eq!(t.elements.editors[&key.0].value, "pre");
+    assert!(ime(
+        editor::ImeBatch {
+            commit: Some("hey".into()),
+            ..Default::default()
+        },
+        |value| assert_eq!(value, "hey")
+    ));
+    assert!(inbox.collect(&mut t));
+    let committed = scene(&mut t);
+    let m = &t.elements.editors[&key.0];
+    assert_eq!(m.value, "hey");
+    assert_eq!(m.selection, editor::Selection::at(3));
+    assert!(m.marked.is_none() && !field.composing());
+    assert_ne!(committed.rasterize().unwrap(), pixels);
+    p.apply(&set(2, 10, attrs(Some("hey"))), 1.)
+        .unwrap()
+        .install(&mut t);
+    assert!(scene(&mut t).same_drawing(&committed));
+    // The first echo changes the declaration and can revisit this run.
+    // Repeating the now identical declaration does not even do that.
+    assert!(
+        t.layers
+            .trace
+            .iter()
+            .all(|&(pass, id, _)| (pass, id) == (Measure, 2))
+    );
+    p.apply(&set(2, 10, attrs(Some("hey"))), 1.)
+        .unwrap()
+        .install(&mut t);
+    assert!(scene(&mut t).same_drawing(&committed));
+    assert!(t.layers.trace.is_empty(), "{:?}", t.layers.trace);
+    assert_eq!(marked.rasterize().unwrap(), pixels);
+}
