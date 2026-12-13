@@ -434,3 +434,65 @@ fn filtering_a_warm_todo_list_withdraws_gaps_and_overflow_before_placing_control
         }
     }
 }
+
+#[test]
+fn a_thumb_hover_cannot_hide_a_pending_display_scale_change() {
+    let full = upload(&[
+        node(1, 4, block(&[px(1, 100.), px(2, 50.), vec![7, 1]]), &[2]),
+        node(2, 4, box_attrs(100., 150.), &[3]),
+        node(3, 5, text("scale"), &[]),
+    ]);
+    let mount = |scale| {
+        let mut t = Tree::for_session(0);
+        Publisher::new(0)
+            .apply(&full, scale)
+            .unwrap()
+            .install(&mut t);
+        t.refresh(200., 100., scale).unwrap();
+        t
+    };
+    let change = |t: &mut Tree, scale, hover| {
+        let k = t.elements.ids[&1];
+        let mut input = scroll::Update::default();
+        input.hover = Some(hover);
+        t.scroll_input(Attachment(k, t.elements.slots[k].attachment), input);
+        t.refresh(200., 100., scale).unwrap();
+        t.seal().unwrap()
+    };
+    let mut t = mount(1.);
+    let initial = t.seal().unwrap();
+    let first = initial.rasterize().unwrap();
+    // The automatic 5/7px widths are device pixels; only authored widths scale.
+    for (scale, hover, width) in [(2., Some(1), 7.), (1., None, 5.)] {
+        let s = change(&mut t, scale, hover);
+        let pixels = s.rasterize().unwrap();
+        let mut cold = mount(scale);
+        let reference = change(&mut cold, scale, hover);
+        assert_paint_only(&cold);
+        assert!(reference.rasterize().unwrap() == pixels);
+        assert_eq!(pixels == first, scale == 1.);
+        assert_eq!(t.layers.frames[t.elements.ids[&1]].width, 100. * scale);
+        assert_eq!(t.layers.runs[t.elements.ids[&3]].metrics.size, 16. * scale);
+        assert!(
+            t.layers
+                .trace
+                .iter()
+                .any(|&(p, id, _)| p == Measure && id == 3)
+        );
+        let bar = s.hits.keyboard_ports().next().unwrap().bar(1).unwrap();
+        for x in 0..200 {
+            let u = x as f32 + 0.5;
+            assert_eq!(
+                bar.thumb_hit([u, 10. * scale]),
+                (100. * scale - width..100. * scale).contains(&u),
+                "x={x} scale={scale}"
+            );
+        }
+        let (_, id, x, y) = s
+            .hits
+            .target_at(s.viewport, 70. * scale, 30. * scale)
+            .unwrap();
+        assert_eq!((id, x, y), (2, 70., 30.));
+        assert!(initial.rasterize().unwrap() == first);
+    }
+}
