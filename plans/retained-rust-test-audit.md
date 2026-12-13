@@ -93,7 +93,7 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 
 These 323 cases move to **Witness**: 752 witnessed, 266 partial, 0 gaps, 50 changed, 119 retired.
 
-**Not promoted:** T0252, T0253 and T0256 now have [pixel, hit and replay measurements (§63)](partial-coverage.md). Each half-opacity primitive still opens a bounded layer where the historical primitive profiles required zero. Blanket direct text alpha is not equivalent for overlapping glyphs.
+**Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 
 ## Findings at the audited revision
 
