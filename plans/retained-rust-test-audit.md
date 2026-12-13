@@ -92,8 +92,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0261 (partial) | [Synthetic overhang (§62)](partial-coverage.md): Measure exact 700 italic and actual synthetic 600 italic separately against Skia advance and bounds; require the visual width, overhanging ink and click edge. |
 | T0083, T0084, T0090, T0092 (partial) | [Shared key and Tab routing (§65)](partial-coverage.md): Exact Space down, up and completion ordering, cancellation on focus transfer and both no-focus Tab directions through wrap with all modifier sets. |
 | T0123, T0124, T0125 (partial) | [Window blur (§66)](partial-coverage.md): Distinguish window focus from element focus, clear held keyboard and pointer actions exactly once, and verify ink and fresh activation after refocus. |
+| T0093, T0094, T0095, T0096, T0103 (partial) | [Editor command and capture edges (§67)](partial-coverage.md): Ctrl/Meta cut and paste, modified commits, primary-selection bounds, Unicode deletion directions and loss of a live selection drag on field remount. |
 
-These 330 cases move to **Witness**: 759 witnessed, 259 partial, 0 gaps, 50 changed, 119 retired.
+These 335 cases move to **Witness**: 764 witnessed, 254 partial, 0 gaps, 50 changed, 119 retired.
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 

@@ -36,6 +36,86 @@ defmodule EmergeSkia.SingleLineSelectionTest do
     a == 255 and r < g and g < b
   end
 
+  test "only Ctrl or Meta turns X and V into commands and suppresses text commits" do
+    {_, r} = Headless.mount({152, 32}, fn -> field("A猫🙂B") end)
+    Headless.pixels()
+    keypress(r, :tab)
+
+    for {cut, paste} <- [{[:ctrl], [:meta]}, {[:meta, :alt], [:ctrl]}] do
+      keypress(r, :a, [:ctrl])
+      for key <- [:x, :v], mods <- [[], [:shift], [:alt]], do: keypress(r, key, mods)
+
+      for mods <- [[:ctrl], [:meta], [:shift, :ctrl], [:meta, :alt]] do
+        assert :ok = EmergeSkia.send_input(r, {:text_commit, {"!", mods}})
+      end
+
+      keypress(r, :x, cut)
+      keypress(r, :v, paste)
+      assert_receive {:application, {:query, first}}
+      assert first == ""
+      assert_receive {:application, {:query, "A猫🙂B"}}
+    end
+
+    keypress(r, :arrow_left)
+    keypress(r, :arrow_left)
+
+    for key <- [:delete, :backspace],
+        do: assert(:ok == EmergeSkia.send_input(r, {:key, {key, :release, []}}))
+
+    commit(r, "é")
+    keypress(r, :delete)
+    keypress(r, :backspace)
+
+    for expected <- ["A猫é🙂B", "A猫éB", "A猫B"] do
+      assert_receive {:application, {:query, actual}}
+      assert actual == expected
+    end
+
+    refute_receive {:application, _}, 30
+  end
+
+  test "middle paste requires a press inside the installed field" do
+    {_, r} = Headless.mount({180, 48}, fn -> field("ABCD") end)
+    Headless.pixels()
+    click(r, 16)
+    click(r, 40, [:shift])
+    Headless.pixels_matching(&selected?(&1, 180, 25, 5))
+    edge(r, :press, 153, 10, [], :middle)
+    edge(r, :release, 4, 10, [], :middle)
+    click(r, 4)
+    refute_receive {:application, _}, 30
+    edge(r, :press, 4, 10, [], :middle)
+    assert_receive {:application, {:query, "BCABCD"}}
+    edge(r, :release, 4, 10, [], :middle)
+    commit(r, "!")
+    assert_receive {:application, {:query, "BC!ABCD"}}
+    refute_receive {:application, _}, 30
+  end
+
+  test "replacing an editor during selection cannot transfer a held drag" do
+    {pid, r} = Headless.mount({152, 32}, fn -> field("original") end)
+    Headless.pixels()
+    edge(r, :press, 4, 10)
+    :ok = Headless.move(r, 70, 10)
+    Headless.pixels_matching(&selected?(&1, 152, 34, 5))
+    send(pid, {:scene, fn -> field("fresh", :new, 152, :yellow) end})
+    Headless.pixels_matching(&(pixel(&1, 152, 140, 5) == <<255, 255, 0, 255>>))
+    keypress(r, :tab)
+    :ok = Headless.move(r, 4, 10)
+    edge(r, :release, 4, 10)
+    commit(r, "!")
+    assert_receive {:application, {:new, "fresh!"}}
+    # A callback precedes installation. Wait for the sixth scalar before
+    # asking the installed line to select all six.
+    Headless.pixels_matching(&(pixel(&1, 152, 76, 5) == <<0, 0, 0, 255>>))
+    edge(r, :press, 4, 10)
+    :ok = Headless.move(r, 140, 10)
+    edge(r, :release, 140, 10)
+    commit(r, "Z")
+    assert_receive {:application, {:new, "Z"}}
+    refute_receive {:application, _}, 30
+  end
+
   test "a scalar caret, keyboard selection and echo preserve the middle of Aé🙂 B" do
     {v, r} = Headless.mount({152, 32}, fn -> field("Aé🙂 B") end)
     blank = Headless.pixels()
