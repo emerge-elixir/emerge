@@ -12,8 +12,11 @@ pub(super) fn attrs(min: f64, max: f64, v: f64, step: f64) -> Bytes {
     ])
 }
 pub(super) fn tree(v: f64) -> Bytes {
+    with_slots(attrs(0., 100., v, 1.))
+}
+fn with_slots(host: Bytes) -> Bytes {
     upload(&[
-        node(1, 13, attrs(0., 100., v, 1.), &[2, 3, 4]),
+        node(1, 13, host, &[2, 3, 4]),
         node(2, 4, block(&[px(2, 8.), color([40, 40, 40])]), &[]),
         node(3, 4, block(&[px(2, 8.), color([0, 255, 0])]), &[]),
         node(
@@ -316,5 +319,71 @@ fn a_turned_slider_paints_and_picks_the_same_travel_at_both_ends() {
                 assert!(listener.is_none());
             }
         }
+    }
+}
+
+#[test]
+fn a_runtime_value_moves_the_thumb_and_fill_without_measuring_the_slots() {
+    use crate::tree::slider::{Edit, Inbox};
+    let fixed = |value| {
+        with_slots(block(&[
+            px(1, 200.),
+            px(2, 40.),
+            number(80, 0.),
+            number(81, 100.),
+            number(82, value),
+            number(83, 1.),
+        ]))
+    };
+    let mut t = Tree::for_session(0);
+    Publisher::new(0)
+        .apply(&fixed(25.), 1.)
+        .unwrap()
+        .install(&mut t);
+    t.refresh(240., 60., 1.).unwrap();
+    let initial = t.seal().unwrap();
+    let first = initial.rasterize().unwrap();
+    let nav = initial.navigation.as_ref().unwrap();
+    let key = nav.tab(None, false).unwrap().key;
+    let (ep, track) = nav.slider(key).unwrap();
+    assert_eq!(track, [10., 180.]);
+    let frame = |t: &Tree, id| t.layers.frames[t.elements.ids[&id]];
+    let rail = frame(&t, 2);
+    let inbox = Inbox::default();
+    for (from, to, value) in [(45., 135., 75.), (135., 45., 25.)] {
+        let propose = || {
+            inbox
+                .edit(key, ep, Edit::Point(value / 100.), None, |_| {
+                    panic!("no change listener")
+                })
+                .unwrap()
+        };
+        assert!(propose());
+        assert_eq!(frame(&t, 4).x, from);
+        assert!(inbox.collect(&mut t));
+        t.refresh(240., 60., 1.).unwrap();
+        assert!(
+            t.layers
+                .trace
+                .iter()
+                .all(|&(pass, id, _)| pass != Measure && id != 2)
+        );
+        for id in [1, 3, 4] {
+            assert!(t.layers.trace.contains(&(Place, id, Outputs::Both)));
+        }
+        let s = t.seal().unwrap();
+        let pixels = s.rasterize().unwrap();
+        assert_eq!(frame(&t, 2), rail);
+        assert_eq!((frame(&t, 3).width, frame(&t, 4).x), (to, to));
+        assert_eq!(s.navigation.as_ref().unwrap().slider(key).unwrap().1, track);
+        let mut cold = Raster::default();
+        cold.tree.upload(&fixed(value)).unwrap();
+        assert_eq!(pixels, cold.draw(240., 60., 1.).unwrap());
+        assert_eq!(pixels == first, value == 25.);
+        assert_eq!(initial.rasterize().unwrap(), first);
+        assert!(!propose());
+        assert!(!inbox.collect(&mut t));
+        t.refresh(240., 60., 1.).unwrap();
+        assert!(t.layers.trace.is_empty());
     }
 }

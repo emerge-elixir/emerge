@@ -482,3 +482,9 @@ Patch `Hi` → `Hello!` → `Hi` beneath content Row and El, then beneath one an
 With materials and listeners funded, remove and restore only a Text background or click handler. Check reuse, hit changes, pixels and absence of layout. Move the label by alignment alone, then reverse two keyed Row labels. Require new placements and correct local picks, preserved identities and no glyph remeasurement; compare with fresh layouts and undo.
 
 **Results.** [The two warm checks](../native/emerge_skia/src/tree/tests/warm_layout.rs) observed only Draw composition on both background edits, only Hit composition and raster reuse on both listener edits, and Place without Measure/Flow/Reflow for centering and undo. Reversing `One` and `Two` in a content Row measured only the Row, changed both positions and picks, kept attachments and restored the original bytes. Default Rust 947 passed / 8 ignored; CPU-only 918 / 7; 27 public controls passed. Promote T0778–780/798. No production changes.
+
+## 76. Runtime Slider placement (T0781, D1, D5)
+
+Use the installed Slider endpoint, not an attribute patch, to move 25 → 75 → 25 on a fixed 200×40 host. Check the fill, thumb, stationary rail, separate predicted/collected states, cold output, old pinned readers and a redundant proposal. Trace actual placement without any new Measure on the control or slots.
+
+**Results.** [The runtime Slider](../native/emerge_skia/src/tree/tests/slider.rs) held the old thumb before collection, then moved the fill width and thumb x 45 → 135 → 45px. Host, fill and thumb placed with zero Measure, no work on the rail, and stable [10,180] navigation. Each sample matched a newly authored control; the pinned first picture replayed and duplicate proposals scheduled no work. All nine Slider cases passed. Default Rust 948 passed / 8 ignored; CPU-only 919 / 7; 13 public controls passed. Promote T0781. No production changes.
