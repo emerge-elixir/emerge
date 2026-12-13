@@ -496,3 +496,94 @@ fn a_thumb_hover_cannot_hide_a_pending_display_scale_change() {
         assert!(initial.rasterize().unwrap() == first);
     }
 }
+
+#[test]
+fn end_follow_and_live_scroll_do_not_leak_between_dropped_width_samples() {
+    let widths = [900., 1200., 700., 1200., 500., 1200.];
+    let rows = widths.map(|w| block(&[px(1, w)]));
+    let animation = motion::keyframes(&rows, 500., "linear", &[0]);
+    let port = |offset, ink| {
+        block(&[
+            px(1, 600.),
+            px(2, 100.),
+            vec![8, 1],
+            number(38, offset),
+            color(ink),
+        ])
+    };
+    let child = |width| block(&[width, px(2, 80.), color([24, 70, 130]), vec![40, 1]]);
+    let doc = |width, offset, ink| {
+        upload(&[
+            node(1, 1, port(offset, ink), &[2]),
+            node(2, 4, child(width), &[]),
+        ])
+    };
+    let mut t = Tree::for_session(0);
+    let mut w = Publisher::new(0);
+    let start = Instant::now();
+    let red = [255, 0, 0];
+    w.apply(&doc(animation.clone(), 0., red), 1.)
+        .unwrap()
+        .install_at(&mut t, start);
+    let seal = |t: &mut Tree| {
+        t.refresh(600., 100., 1.).unwrap();
+        t.seal().unwrap()
+    };
+    drop(seal(&mut t));
+    t.motion_endpoints().observe(start);
+    assert!(set_input(&mut t, 1, [1., 0.], 1, None));
+    let old = seal(&mut t);
+    let original = old.rasterize().unwrap();
+    let check = |s: &Scene, width: f64, offset: f64, ink| {
+        let mut plain = Tree::default();
+        plain.upload(&doc(px(1, width), offset, ink)).unwrap();
+        assert!(s.rasterize().unwrap() == seal(&mut plain).rasterize().unwrap());
+        let (_, id, x, y) = s.hits.target_at(s.viewport, 4., 5.).unwrap();
+        assert_eq!((id, x, y), (2, offset + 4., 5.));
+        if width > 600. {
+            let view = s.hits.keyboard_ports().next().unwrap().view;
+            assert_eq!(view.range, [width as f32 - 600., 0.]);
+            assert_eq!(view.offset(), [offset as f32, 0.]);
+        } else {
+            assert!(s.hits.keyboard_ports().next().is_none());
+        }
+    };
+    check(&old, 900., 300., red);
+    for (i, width) in widths.into_iter().enumerate().skip(1) {
+        let now = start + Duration::from_millis(i as u64 * 100);
+        t.sample_motion(now);
+        let candidate = seal(&mut t);
+        check(&candidate, width, (width - 600.).max(0.), red);
+        drop(candidate);
+        drop(t.motion_endpoints());
+        assert!(t.motion_active());
+        assert!(old.rasterize().unwrap() == original);
+        assert_eq!(old.hits.target_at(old.viewport, 4., 5.).unwrap().2, 304.);
+    }
+    let now = start + Duration::from_millis(500);
+    t.sample_motion(now);
+    let end = seal(&mut t);
+    t.motion_endpoints().observe(now);
+    assert!(!t.motion_active());
+    for (i, offset) in [125., 600., 125.].into_iter().enumerate() {
+        let ink = [0, 0, 100 + i as u8];
+        assert!(set_input(
+            &mut t,
+            1,
+            [offset / 600., 0.],
+            2 + i as u64,
+            None
+        ));
+        // Reach 125px under both a sparse port edit and a full subtree replacement.
+        let edit = if i == 2 {
+            at(doc(animation.clone(), 0., ink), 1)
+        } else {
+            set(1, 1, port(0., ink))
+        };
+        w.apply(&edit, 1.).unwrap().install_at(&mut t, now);
+        check(&seal(&mut t), 1200., offset, ink);
+        check(&end, 1200., 600., red);
+        assert!(!t.motion_active());
+    }
+    check(&old, 900., 300., red);
+}
