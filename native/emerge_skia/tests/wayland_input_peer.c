@@ -21,7 +21,9 @@ static struct wl_display *display;
 static Res *surface, *xdg, *top, *keyboard, *ime, *frame, *buffer, *device,
     *source, *pointer, *touch;
 static int slider_mode, strip_mode, configured, entered, pasting = -1;
-static uint32_t serial, saved;
+static uint32_t serial, saved, pointer_enter;
+static Res *cursor_surface, *cursor_buffer, *selected_cursor, *shell;
+static int default_image;
 static int save_before_text;
 static void destroy(Client *c, Res *r) { wl_resource_destroy(r); }
 static void string(Client *c, Res *r, const char *s) {}
@@ -30,7 +32,11 @@ static void pair(Client *c, Res *r, uint32_t a, uint32_t b) {}
 static void box(Client *c, Res *r, int x, int y, int w, int h) {}
 static Res *child(Client *c, uint32_t id, const struct wl_interface *iface,
                   const void *impl) {
-  Res *r = wl_resource_create(c, iface, 1, id);
+  /* The themed client uses wl_surface.set_buffer_scale (v3). */
+  int version =
+      iface == &wl_compositor_interface || iface == &wl_surface_interface ? 3
+                                                                          : 1;
+  Res *r = wl_resource_create(c, iface, version, id);
   assert(r);
   wl_resource_set_implementation(r, impl, NULL, NULL);
   return r;
@@ -64,8 +70,21 @@ static void report_strip(Res *resource) {
   printf("STRIP %s\n", strip);
 }
 static void commit_surface(Client *c, Res *r) {
-  if (r != surface)
-    return; /* Cursor surfaces are not presentation targets. */
+  if (r != surface) {
+    if (r == cursor_surface && cursor_buffer) {
+      struct wl_shm_buffer *b = wl_shm_buffer_get(cursor_buffer);
+      assert(b);
+      wl_shm_buffer_begin_access(b);
+      uint32_t pixel;
+      memcpy(&pixel, wl_shm_buffer_get_data(b), sizeof(pixel));
+      default_image = wl_shm_buffer_get_width(b) == 4 &&
+                      wl_shm_buffer_get_height(b) == 4 && pixel == 0xff123456;
+      wl_shm_buffer_end_access(b);
+      wl_buffer_send_release(cursor_buffer);
+      cursor_buffer = NULL;
+    }
+    return;
+  }
   if (!configured && xdg && top) {
     struct wl_array states = {0};
     xdg_toplevel_send_configure(top, 96, 48, &states);
@@ -92,13 +111,20 @@ static void callback(Client *c, Res *r, uint32_t id) {
 static void attach(Client *c, Res *r, Res *b, int x, int y) {
   if (r == surface)
     buffer = b;
+  else {
+    cursor_surface = r;
+    cursor_buffer = b;
+    default_image = 0;
+  }
 }
-static const struct wl_surface_interface surface_impl = {.destroy = destroy,
-                                                         .attach = attach,
-                                                         .commit =
-                                                             commit_surface,
-                                                         .damage = box,
-                                                         .frame = callback};
+static void scale(Client *c, Res *r, int32_t n) { assert(n == 1); }
+static const struct wl_surface_interface surface_impl = {
+    .destroy = destroy,
+    .attach = attach,
+    .commit = commit_surface,
+    .set_buffer_scale = scale,
+    .damage = box,
+    .frame = callback};
 static void make_surface(Client *c, Res *r, uint32_t id) {
   child(c, id, &wl_surface_interface, &surface_impl);
 }
@@ -118,8 +144,14 @@ static void make_xdg(Client *c, Res *r, uint32_t id, Res *s) {
   surface = s;
   xdg = child(c, id, &xdg_surface_interface, &xdg_impl);
 }
+/* A pong orders the probe after requests from preceding pointer events. */
+static void pong(Client *c, Res *r, uint32_t serial) {
+  puts(default_image && selected_cursor && selected_cursor == cursor_surface
+           ? "CURSOR DEFAULT"
+           : "CURSOR OTHER");
+}
 static const struct xdg_wm_base_interface shell_impl = {
-    .destroy = destroy, .get_xdg_surface = make_xdg, .pong = number};
+    .destroy = destroy, .get_xdg_surface = make_xdg, .pong = pong};
 static const struct wl_keyboard_interface key_impl = {.release = destroy};
 static void make_keyboard(Client *c, Res *r, uint32_t id) {
   keyboard = child(c, id, &wl_keyboard_interface, &key_impl);
@@ -138,7 +170,9 @@ static void make_keyboard(Client *c, Res *r, uint32_t id) {
   focus();
 }
 static void set_cursor(Client *c, Res *p, uint32_t serial, Res *s, int32_t x,
-                       int32_t y) {}
+                       int32_t y) {
+  selected_cursor = serial == pointer_enter && x == 2 && y == 1 ? s : NULL;
+}
 static const struct wl_pointer_interface pointer_impl = {.set_cursor =
                                                              set_cursor};
 static void make_pointer(Client *c, Res *r, uint32_t id) {
@@ -222,7 +256,9 @@ static void global(Client *c, void *data, uint32_t v, uint32_t id) {
       : i == &xdg_wm_base_interface            ? (const void *)&shell_impl
       : i == &wl_data_device_manager_interface ? (const void *)&data_impl
                                                : (const void *)&manager_impl;
-  child(c, id, i, impl);
+  Res *resource = child(c, id, i, impl);
+  if (i == &xdg_wm_base_interface)
+    shell = resource;
 }
 static void external_offer(void) {
   if (source) {
@@ -265,10 +301,14 @@ static int command(int fd, uint32_t flags, void *p) {
                                0, 0, 0);
     wl_keyboard_send_key(keyboard, wl_display_next_serial(display), 0, key, 1);
     wl_keyboard_send_key(keyboard, wl_display_next_serial(display), 0, key, 0);
-  } else if (sscanf(line, "mouse_enter %d", &begin) == 1)
-    wl_pointer_send_enter(pointer, wl_display_next_serial(display), surface,
+  } else if (sscanf(line, "mouse_enter %d", &begin) == 1) {
+    pointer_enter = wl_display_next_serial(display);
+    selected_cursor = NULL;
+    wl_pointer_send_enter(pointer, pointer_enter, surface,
                           wl_fixed_from_int(begin), wl_fixed_from_int(24));
-  else if (sscanf(line, "mouse_move %d", &begin) == 1)
+  } else if (!strcmp(line, "cursor")) {
+    xdg_wm_base_send_ping(shell, wl_display_next_serial(display));
+  } else if (sscanf(line, "mouse_move %d", &begin) == 1)
     wl_pointer_send_motion(pointer, 10, wl_fixed_from_int(begin),
                            wl_fixed_from_int(24));
   else if (sscanf(line, "raw_button %u %u", &a, &b) == 2)
@@ -339,8 +379,8 @@ int main(int argc, char **argv) {
       &wl_compositor_interface, &xdg_wm_base_interface,
       &wl_data_device_manager_interface, &zwp_text_input_manager_v3_interface};
   for (size_t n = 0; n < 3 + (!strcmp(argv[2], "ime")); n++)
-    assert(
-        wl_global_create(display, globals[n], 1, (void *)globals[n], global));
+    assert(wl_global_create(display, globals[n], n == 0 ? 3 : 1,
+                            (void *)globals[n], global));
   assert(wl_global_create(display, &wl_seat_interface, 1, NULL, bind_seat));
   wl_event_loop_add_fd(wl_display_get_event_loop(display), 0, WL_EVENT_READABLE,
                        command, NULL);

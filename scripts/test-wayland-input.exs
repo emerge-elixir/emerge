@@ -49,11 +49,27 @@ try do
     []
   )
 
+  # A single-image Xcursor with a distinctive hotspot. No desktop theme or
+  # cursor-shape protocol is needed to identify the default pointer request.
+  cursors = Path.join(directory, "probe/cursors")
+  File.mkdir_p!(cursors)
+  image = 0xFFFD0002
+  header = [16, 0x10000, 1, image, 4, 28, 36, image, 4, 1, 4, 4, 2, 1, 0]
+
+  File.write!(Path.join(cursors, "default"), [
+    "Xcur",
+    Enum.map(header, &<<&1::little-32>>),
+    :binary.copy(<<0xFF123456::little-32>>, 16)
+  ])
+
   run.("mix", ~w(test test/emerge_skia/wayland_input_protocol_test.exs),
     into: IO.stream(),
     env: [
       {"WAYLAND_DISPLAY", Path.join(directory, "socket")},
       {"WAYLAND_SOCKET", nil},
+      {"XCURSOR_PATH", directory},
+      {"XCURSOR_THEME", "probe"},
+      {"XCURSOR_SIZE", "4"},
       {"EMERGE_TEST_INPUT_PEER", peer},
       {"EMERGE_SKIA_BUILD", "true"}
     ]

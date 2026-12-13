@@ -25,6 +25,39 @@ defmodule EmergeSkia.MouseListenersTest do
     assert event == expected
   end
 
+  for enter? <- [true, false] do
+    @enter enter?
+    test "a passive child does not split an event-only boundary (enter: #{@enter})" do
+      {_, r} =
+        Headless.mount({96, 48}, fn ->
+          el(
+            [
+              width(px(64)),
+              height(px(48)),
+              padding(10),
+              Event.on_mouse_leave(:out),
+              if(@enter, do: Event.on_mouse_enter(:over))
+            ],
+            el([width(fill()), height(fill()), Background.color(:green)], none())
+          )
+        end)
+
+      Headless.pixels()
+
+      for _ <- 1..2 do
+        :ok = Headless.move(r, 4, 24)
+        if @enter, do: next_event({:over, %{x: 4.0, y: 24.0}})
+        :ok = Headless.move(r, 22, 24)
+        :ok = Headless.move(r, 62, 24)
+        :ok = Headless.move(r, 80, 24)
+        next_event({:out, %{x: 80.0, y: 24.0}})
+        :ok = Headless.move(r, 90, 24)
+        refute_receive {:application, _}, 30
+        refute_received {:emerge_skia_frame, _}
+      end
+    end
+  end
+
   test "a quarter-turned viewport root keeps its clipped menu above the page" do
     {_, r} =
       Headless.mount({480, 320}, fn ->

@@ -17,6 +17,69 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
          }}
       end
 
+      def render(%{kind: :cursor, field: {phase, _}}) do
+        focus = [focus_on_mount(), Event.on_focus(:focused)]
+
+        panel =
+          case phase do
+            :first ->
+              el(
+                [width(px(64)), height(fill())],
+                el(
+                  [
+                    width(px(32)),
+                    height(fill()),
+                    Background.color(:red),
+                    Interactive.mouse_over([Background.color(:green)]),
+                    Event.on_mouse_enter(:over),
+                    Event.on_mouse_leave(:out)
+                  ],
+                  el([width(fill()), height(fill())], none())
+                )
+              )
+
+            :style ->
+              el(
+                [
+                  width(px(32)),
+                  height(fill()),
+                  Background.color(:yellow),
+                  Interactive.mouse_over([Background.color(:green)])
+                ],
+                none()
+              )
+
+            phase ->
+              start = [width(px(32)), Transform.move_x(0)]
+              # Settle translation before the growing edge reaches the last probe.
+              mid = [width(px(48)), Transform.move_x(8)]
+              goal = [width(px(72)), Transform.move_x(8)]
+
+              attrs =
+                if phase == :grow,
+                  do: [Animation.animate([start, mid, goal], 300, :linear)],
+                  else: start
+
+              el(
+                [height(fill()), Background.color(:blue), Event.on_mouse_move(:panel) | attrs],
+                none()
+              )
+          end
+
+        el(
+          [width(fill()), height(fill()), Nearby.in_front(panel) | focus],
+          el(
+            [
+              width(fill()),
+              height(fill()),
+              Background.color(:white),
+              if(phase == :first, do: Event.on_mouse_move(:paper))
+            ],
+            none()
+          )
+        )
+      end
+
       def render(%{kind: :soft}) do
         row([width(fill()), height(fill())], [
           Input.multiline(
@@ -565,6 +628,56 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
       await_changed(r, base, System.monotonic_time(:millisecond) + 2_000)
       assert {:ok, ^expected} = EmergeSkia.render_to_pixels(r)
       refute_received {:routed, :focused}
+      stop(p)
+    end
+
+    test "the theme default remains selected through hover, blockers and a growing front panel" do
+      {p, v, r} = start("slider", :cursor)
+      for device <- ["POINTER", "FRAME"], do: reported(p, device)
+
+      cursor = fn ->
+        cmd(p, "cursor")
+        reported(p, "CURSOR DEFAULT")
+        refute_received {:routed, _}
+      end
+
+      cmd(p, "mouse_enter 12")
+      assert_receive {:routed, {:over, %{x: 12.0, y: 24.0}}}, 2000
+      pixel(r, 12, <<0, 255, 0, 255>>)
+      cursor.()
+      cmd(p, "mouse_move 25")
+      cursor.()
+      cmd(p, "mouse_move 52")
+      assert_receive {:routed, {:out, %{x: 52.0, y: 24.0}}}, 2000
+      pixel(r, 12, <<255, 0, 0, 255>>)
+      cursor.()
+      cmd(p, "mouse_move 82")
+      assert_receive {:routed, {:paper, %{x: 82.0, y: 24.0}}}, 2000
+      cursor.()
+      send(v, {:field, {:style, ""}})
+      pixel(r, 12, <<255, 255, 0, 255>>)
+      cmd(p, "mouse_move 16")
+      pixel(r, 12, <<0, 255, 0, 255>>)
+      cursor.()
+      send(v, {:field, {:small, ""}})
+      pixel(r, 12, <<0, 0, 255, 255>>)
+
+      for x <- [55, 70] do
+        pixel(r, x, <<255, 255, 255, 255>>)
+        cmd(p, "mouse_move #{x}")
+        cursor.()
+      end
+
+      send(v, {:field, {:grow, ""}})
+      pixel(r, 79, <<0, 0, 255, 255>>)
+
+      for x <- [55, 70] do
+        cmd(p, "mouse_move #{x}")
+        assert_receive {:routed, {:panel, %{x: local, y: 24.0}}}, 2000
+        assert local == x - 8
+        cursor.()
+      end
+
       stop(p)
     end
 
