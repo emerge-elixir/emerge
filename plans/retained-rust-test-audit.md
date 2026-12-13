@@ -100,6 +100,8 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 
 These 346 cases move to **Witness**: 775 witnessed, 243 partial, 0 gaps, 50 changed, 119 retired.
 
+**Open Enter policy (still Partial):** T0091: [modifier matrix and binding probe (§72)](partial-coverage.md). Multiline accepts Shift+Enter. On an ordinary focused button the retained default accepts only plain Enter, leaving Shift+Enter to an explicit binding. The historical default matched both.
+
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 
 ## Findings at the audited revision

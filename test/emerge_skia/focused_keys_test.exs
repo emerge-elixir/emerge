@@ -21,6 +21,49 @@ defmodule EmergeSkia.FocusedKeysTest do
     assert event == expected
   end
 
+  test "Ctrl, Alt and Meta block default Enter even with Shift; multiline accepts Shift alone" do
+    {_, r} =
+      Headless.mount({128, 96}, fn ->
+        column([], [
+          Input.button(
+            [width(fill()), height(px(24)), Event.on_press(:activate), Event.on_focus(:button)],
+            none()
+          ),
+          Input.multiline(
+            [width(fill()), height(px(72)), Event.on_focus(:field), Event.on_change(:edit)],
+            "A"
+          )
+        ])
+      end)
+
+    Headless.pixels()
+
+    for target <- [:button, :field] do
+      key(r, :tab)
+      next_event(target)
+
+      for shift <- [[], [:shift]],
+          ctrl <- [[], [:ctrl]],
+          alt <- [[], [:alt]],
+          meta <- [[], [:meta]],
+          ctrl ++ alt ++ meta != [],
+          phase <- [:press, :release] do
+        key(r, :enter, phase, shift ++ ctrl ++ alt ++ meta)
+      end
+
+      key(r, :enter)
+      next_event(if(target == :button, do: :activate, else: {:edit, "A\n"}))
+      key(r, :enter, :release)
+    end
+
+    key(r, :enter, :press, [:shift])
+    next_event({:edit, "A\n\n"})
+    key(r, :enter, :release, [:shift])
+    key(r, :tab)
+    next_event(:button)
+    refute_received {:application, _}
+  end
+
   test "window focus loss clears a held button and keyboard completion exactly once" do
     {_, r} =
       Headless.mount({56, 24}, fn ->
