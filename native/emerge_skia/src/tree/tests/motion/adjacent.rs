@@ -494,3 +494,100 @@ fn replacing_a_joint_peer_anchors_a_new_hold_only_when_the_peer_is_displayed() {
     assert!(!t.motion_active());
     assert!(pin.rasterize().unwrap() == saved);
 }
+
+#[test]
+fn a_late_peer_edit_does_not_shorten_or_extend_a_repriced_hold() {
+    for (axis, kind) in [(1, 1), (2, 3)] {
+        let band = Band {
+            axis,
+            order: [2, 3],
+            scale: 1.,
+        };
+        for arriving in [false, true] {
+            let start = Instant::now();
+            let at = |ms| start + Duration::from_millis(ms);
+            let mut t = Tree::for_session(0);
+            let mut p = Publisher::new(0);
+            let init = upload(&[
+                node(1, kind, parent(axis, 600.), &[2, 3]),
+                node(
+                    2,
+                    4,
+                    two_keys(axis, px(axis, 40.), vec![axis, 0], 1000., [255, 0, 0]),
+                    &[],
+                ),
+                node(3, 4, owner(axis, false, 2000., "linear", &[0]), &[]),
+            ]);
+            p.apply(&init, 1.).unwrap().install_at(&mut t, start);
+            for (ms, expected) in [(0, [40., 40.]), (1000, [300., 170.]), (1250, [300., 202.5])] {
+                band.check(&mut t, at(ms), expected);
+                t.motion_endpoints().observe(at(ms));
+                assert!(t.motion_active());
+            }
+            p.apply(&set(1, kind, parent(axis, 800.)), 1.)
+                .unwrap()
+                .install_at(&mut t, at(1250));
+            let pin = band.check(&mut t, at(1250), [300., 202.5]);
+            let saved = pin.rasterize().unwrap();
+            t.motion_endpoints().observe(at(1250));
+            let edit = if arriving {
+                // A fresh occurrence with the same final charge but a later
+                // deadline. Never present the intervening one-child lane.
+                p.apply(&order(1, kind, &[2]), 1.)
+                    .unwrap()
+                    .install_at(&mut t, at(1500));
+                patch(
+                    1,
+                    1,
+                    &[
+                        edges(1, kind, &[2, 3]),
+                        node(3, 4, owner(axis, false, 1500., "linear", &[0]), &[]),
+                    ],
+                )
+            } else {
+                set(
+                    3,
+                    4,
+                    block(&[
+                        vec![axis, 0],
+                        px(3 - axis, 12.),
+                        color([0, 0, 255]),
+                        vec![40, 1],
+                    ]),
+                )
+            };
+            p.apply(&edit, 1.).unwrap().install_at(&mut t, at(1500));
+            t.sample_motion(at(1500));
+            let (w, h) = band.xy(800., 12.);
+            assert!(t.layout(w, h, f32::MAX).is_err());
+            assert!(pin.rasterize().unwrap() == saved);
+            let (x, y) = band.xy(305., 3.);
+            let old_peer = pin.hits.target_at(pin.viewport, x, y).unwrap().0;
+            for (ms, install) in [
+                (1500, false),
+                (1500, true),
+                (1750, true),
+                (2000, true),
+                (3000, true),
+            ] {
+                let phase = ((ms - 1250) as f32 / 750.).min(1.);
+                let a = 300. + 100. * phase;
+                let b = if arriving {
+                    40. + 360. * (ms - 1500) as f32 / 1500.
+                } else {
+                    800. - a
+                };
+                let scene = band.check(&mut t, at(ms), [a, b]);
+                let (x, y) = band.xy(a + 5., 3.);
+                let peer = scene.hits.target_at(scene.viewport, x, y).unwrap().0;
+                assert_eq!(peer != old_peer, arriving);
+                let receipt = t.motion_endpoints();
+                if install {
+                    receipt.observe(at(ms));
+                }
+                assert_eq!(t.motion_active(), ms < if arriving { 3000 } else { 2000 });
+                assert!(pin.rasterize().unwrap() == saved);
+            }
+        }
+    }
+}

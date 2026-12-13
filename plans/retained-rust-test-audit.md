@@ -148,8 +148,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0536, T0537, T0541, T0542 (partial) | [Same-instant restarts and delayed terminals (§123)](partial-coverage.md): Compare weight reversal and regular restarts on one occurrence. Delay an old claim across acceptance or sealing of a new goal and verify independent source, origin and retirement. |
 | T0533, T0534 (partial) | [Terminal scroll and metric selection (§124)](partial-coverage.md): Introduce live scroll from a zero range and hover metrics at the exact deadline. Retry the lost terminal with newer scroll input and replay pinned preterminal picks. |
 | T0400, T0401 (partial) | [Last mover and arrival at release (§125)](partial-coverage.md): Withdraw a slower change while its peer holds, or add a new moving sibling at the old deadline. Check both axes, inverse hits and exact idle boundaries. |
+| T0531, T0532 (partial) | [Peer changes during a repriced hold (§126)](partial-coverage.md): Refuse layout and discard the next candidate during cancellation or same-charge peer arrival. Preserve the surviving hold deadline separately from the fresh occurrence. |
 
-These 462 cases move to **Witness**: 891 witnessed, 127 partial, 0 gaps, 50 changed, 119 retired.
+These 464 cases move to **Witness**: 893 witnessed, 125 partial, 0 gaps, 50 changed, 119 retired.
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 
