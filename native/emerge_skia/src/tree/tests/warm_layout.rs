@@ -529,3 +529,60 @@ fn a_changed_root_offer_stops_above_sixty_four_clean_edges() {
     assert!(bounds(&r, 65).width < leaf.width);
     check_fresh(&r);
 }
+
+#[test]
+fn a_label_edit_moves_the_fixed_font_peer_but_only_scale_reshapes_both() {
+    let label = |s, size: Option<f64>| {
+        block(
+            &[text(s)[2..].to_vec(), vec![40, 1]]
+                .into_iter()
+                .chain(size.map(|v| number(16, v)))
+                .collect::<Vec<_>>(),
+        )
+    };
+    let parent = |size| block(&[number(16, size)]);
+    let mut r = Raster::default();
+    r.tree
+        .upload(&upload(&[
+            node(1, 1, parent(16.), &[2, 3]),
+            node(2, 5, label("Hi", None), &[]),
+            node(3, 5, label("Two", Some(12.)), &[]),
+        ]))
+        .unwrap();
+    draw(&mut r);
+    assert_eq!(r.tree.layers.text.shapes, 2);
+    let mut previous = bounds(&r, 3).x;
+    for (edit, scale, size) in [
+        (Some(set(2, 5, label("Hello", None))), 1., 16.),
+        (Some(set(1, 1, parent(20.))), 1., 20.),
+        (Some(set(2, 5, label("Hello", Some(22.)))), 1., 22.),
+        (None, 2., 44.),
+        (None, 1., 22.),
+    ] {
+        let before = r.tree.layers.text.shapes;
+        let both = edit.is_none();
+        if let Some(edit) = edit {
+            r.tree.patch(&edit).unwrap();
+        }
+        r.draw(180., 170., scale).unwrap();
+        let metric = |id| r.tree.layers.runs[r.tree.elements.ids[&id]].metrics.size;
+        let peer = bounds(&r, 3);
+        let readers: &[u64] = if both { &[2, 3, 1] } else { &[2, 1] };
+        assert_eq!(visits(&r, Measure), readers);
+        assert_eq!(r.tree.layers.text.shapes, before + readers.len() - 1);
+        assert_eq!((metric(2), metric(3)), (size, 12. * scale));
+        assert_eq!(peer.x, bounds(&r, 2).width);
+        assert_ne!(peer.x, previous);
+        previous = peer.x;
+        assert_eq!(r.hit_at(peer.x + scale, scale), Some((3, 1., 1.)));
+        let mut cold = Raster::default();
+        cold.tree.upload_scaled(&r.tree.encode(), scale).unwrap();
+        assert_eq!(cold.draw(180., 170., scale).unwrap(), r.pixels());
+        for id in 1..=3 {
+            assert_eq!(bounds(&r, id), bounds(&cold, id));
+        }
+        r.draw(180., 170., scale).unwrap();
+        assert!(r.tree.layers.trace.is_empty());
+        assert_eq!(r.tree.layers.text.shapes, before + readers.len() - 1);
+    }
+}

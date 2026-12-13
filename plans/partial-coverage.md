@@ -548,3 +548,9 @@ Pair actual glyph metric query counters across edits and draws with Measure/Plac
 Recreate the 64-edge chain of fixed Columns ending in natural text. Change the root width and restore it instead of manually dirtying private state. Require real root work but no Measure below it; distinguish layout and composition. Confirm visibility, local picks, cold equivalence and one retained shape. Then change the leaf as a positive invalidation control.
 
 **Results.** [The 64-edge chain](../native/emerge_skia/src/tree/tests/warm_layout.rs) measured 65 owners cold. Width 320→316→320 ran Measure, Flow, Reflow, Place and PaintContext on the root alone, leaving the glyphs at (63,63) and the (64,65) pick at local (1,2). Shortening the label measured only it and its direct parent and shaped exactly one new run. All cold comparisons passed. Default Rust 960 passed / 8 ignored; CPU-only 931 / 7; 15 public controls passed. Promote T0742. No production changes.
+
+## 87. Changed text readers (T0744/750/751/753, D1, D6)
+
+Change one Row label's content, inherited size and local size independently. Keep the peer on an explicit separate font size. Check its changed placement without reshaping, then double and restore display scale to force both readers. Compare device metrics, measured paths, real shape counts, cold pixels, hits and clean repeats, not historical mock glyph widths.
+
+**Results.** [The two-label Row](../native/emerge_skia/src/tree/tests/warm_layout.rs) shaped twice cold, then once per `Hi`→`Hello`, inherited 16→20 and local 22 edit. Measure visited only label 2 and Row 1; the 12px peer moved to x=38.5625, 48.203125 and 53.023438. At 2× and back, both labels shaped and both plus the Row measured. Local (1,1) and independent cold rasters matched throughout. Clean repeats ran no passes or shapes. Default Rust 961 passed / 8 ignored; CPU-only 932 / 7; 20 public controls passed. Promote T0744/750/751/753. No production changes.
