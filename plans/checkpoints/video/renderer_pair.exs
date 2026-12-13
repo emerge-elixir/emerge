@@ -28,7 +28,20 @@ defmodule RendererPair do
       })
 
     try do
-      {:ok, %{capabilities: %{direct_gpu_video_formats: formats}}} = EmergeSkia.renderer_info(win)
+      {:ok,
+       %{
+         backend: :wayland,
+         rendering_api: %{requested: ^api, selected: ^api},
+         capabilities: %{
+           gpu: true,
+           screenshot: true,
+           prime_video: true,
+           prime_video_formats: accepted,
+           direct_gpu_video_formats: formats
+         }
+       }} = EmergeSkia.renderer_info(win)
+
+      true = Enum.sort(accepted) == Enum.sort(formats)
       IO.inspect(formats, label: "qualified inputs")
       true = "ABGR8888" in formats
 

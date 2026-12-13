@@ -119,8 +119,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0323 (partial) | [Application readiness versus configure (§92)](partial-coverage.md): Separate revision-zero Wayland resize buffers from binary headless delivery. Reject a first malformed upload, then accept an intentionally empty tree and observe revision, pixels and capture. |
 | T0330 (partial) | [Hover at pending scale (§93)](partial-coverage.md): Refresh an installed thumb hover together with a display rebase. Verify the remeasured label, scaled port, automatic thumb width, logical click and cold output versus a same-scale control. |
 | T0332 (partial) | [Blocked wheel completion (§94)](partial-coverage.md): Consume outward bursts at both limits without visual or logical changes. Verify ordered raw delivery, click route and immediate reverse progress with a changed raster. |
+| T0133 (partial) | [Live Vulkan report (§95)](partial-coverage.md): Verify Wayland API, hardware, driver, feedback identity, GPU capture and qualified formats. Confirm real direct input and capture on a shared consumer. Explicit device selection is a separate open issue. |
 
-These 400 cases move to **Witness**: 829 witnessed, 189 partial, 0 gaps, 50 changed, 119 retired.
+These 401 cases move to **Witness**: 830 witnessed, 188 partial, 0 gaps, 50 changed, 119 retired.
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 

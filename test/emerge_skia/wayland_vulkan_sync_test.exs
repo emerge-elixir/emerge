@@ -45,10 +45,36 @@ defmodule EmergeSkia.WaylandVulkanSyncTest do
     on_exit(fn -> EmergeSkia.stop(renderer) end)
 
     assert {:ok,
-            %{rendering_api: %{selected: :vulkan}, vulkan_device: %{software: false} = device}} =
-             EmergeSkia.renderer_info(renderer)
+            %{
+              backend: :wayland,
+              rendering_api: %{requested: :vulkan, selected: :vulkan},
+              capabilities: %{gpu: true, screenshot: true} = caps,
+              vulkan_device: %{software: false} = device
+            }} = EmergeSkia.renderer_info(renderer)
 
-    IO.puts("Wayland Vulkan hardware confirmed: #{inspect(device)}")
+    assert is_binary(device.physical_device_name) and device.physical_device_name != ""
+
+    for value <- [device.driver_name, device.driver_id], value != nil do
+      assert is_binary(value) and value != ""
+    end
+
+    # Compositor feedback is optional. When present it names a device by
+    # major/minor, not necessarily a /dev symlink visible to this process.
+    if node = device.drm_node do
+      assert node.match_field in [:primary, :render]
+      assert is_integer(node.major) and node.major >= 0
+      assert is_integer(node.minor) and node.minor >= 0
+      assert Path.type(node.path) == :absolute
+    end
+
+    # Wayland has no staged fallback. Qualification can yield an empty set.
+    assert caps.prime_video == (caps.prime_video_formats != [])
+    assert Enum.sort(caps.direct_gpu_video_formats) == Enum.sort(caps.prime_video_formats)
+
+    IO.inspect({device, caps.direct_gpu_video_formats},
+      label: "Wayland Vulkan hardware and inputs"
+    )
+
     renderer
   end
 
