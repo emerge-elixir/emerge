@@ -186,3 +186,58 @@ fn overlapping_draws_take_one_content_sized_layer_and_blend_once() {
         Some(SkRect::from_ltrb(2., 1.5, 4.5, 6.5))
     );
 }
+
+#[test]
+fn a_single_cover_texel_fades_directly_but_overlap_is_composited_before_opacity() {
+    let mut surface = surfaces::raster_n32_premul((1, 1)).unwrap();
+    surface.canvas().clear(Color::WHITE);
+    let Command::Image(mut sample) =
+        image(Source::Ready(BitmapRef::snapshot(surface.image_snapshot())))
+    else {
+        unreachable!()
+    };
+    sample.dst = SkRect::from_xywh(2., 2., 8., 8.);
+    sample.fit = ImageFit::Cover;
+    let bitmap = Command::Image(sample);
+    let red = Command::Fill(
+        Rect {
+            x: 6.,
+            y: 4.,
+            width: 8.,
+            height: 8.,
+        },
+        Brush::Solid(0xff0000ff),
+    );
+    let white_half = [128; 4];
+    let red_half = [128, 0, 0, 128];
+    for (commands, overlap) in [
+        (&[&bitmap][..], white_half),
+        (&[&bitmap, &red][..], red_half),
+        (&[&red, &bitmap][..], white_half),
+    ] {
+        let mut group = Drawing::default();
+        let start = group.begin_group(128);
+        let mut plain = Drawing::default();
+        for &cmd in commands {
+            plain.push(cmd.clone());
+            group.push(cmd.clone());
+        }
+        group.end_group(start);
+        let pair = commands.len() == 2;
+        for bg in [Color::TRANSPARENT, Color::BLUE] {
+            let (bytes, calls) = render(&group, bg, None);
+            assert_eq!((calls.images, calls.layers), (1, usize::from(pair)));
+            if pair {
+                assert_eq!(calls.last, SkRect::from_ltrb(1., 1., 15., 13.));
+            }
+            assert!(bytes == render(&plain, bg, Some(128)).0);
+            if bg == Color::TRANSPARENT {
+                assert_eq!(pixel(&bytes, 1, 4), [0; 4]);
+                assert_eq!(pixel(&bytes, 2, 2), white_half);
+                assert_eq!(pixel(&bytes, 7, 5), overlap);
+                assert_eq!(pixel(&bytes, 12, 8), if pair { red_half } else { [0; 4] });
+                assert_eq!(pixel(&bytes, 14, 9), [0; 4]);
+            }
+        }
+    }
+}
