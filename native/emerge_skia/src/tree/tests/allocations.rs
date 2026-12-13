@@ -3009,3 +3009,114 @@ fn pinned_finite_pairs_sample_in_flow_without_warm_heap_traffic() {
         }
     });
 }
+
+#[test]
+fn synchronous_fill_and_paint_only_retries_need_no_warm_heap_traffic() {
+    use std::time::{Duration, Instant};
+    heap_test(|counter| {
+        for paint_only in [false, true] {
+            let moving = |rgb| {
+                let (width, spec) = if paint_only {
+                    (
+                        px(1, 40.),
+                        motion::scalar_spec(35, &[0., 1.], 1000., "linear", &[0]),
+                    )
+                } else {
+                    (
+                        vec![1, 0],
+                        motion::keyframes(
+                            &[block(&[px(1, 40.)]), block(&[vec![1, 0]])],
+                            1000.,
+                            "linear",
+                            &[0],
+                        ),
+                    )
+                };
+                block(&[width, px(2, 12.), color(rgb), vec![40, 1], spec])
+            };
+            let wire = upload(&[
+                node(1, 1, block(&[px(1, 600.), px(2, 12.)]), &[2, 3]),
+                node(2, 4, moving([255, 0, 0]), &[]),
+                node(
+                    3,
+                    4,
+                    if paint_only {
+                        block(&[vec![1, 0], px(2, 12.), color([0, 0, 255]), vec![40, 1]])
+                    } else {
+                        moving([0, 0, 255])
+                    },
+                    &[],
+                ),
+            ]);
+            let mut t = Tree::for_session(0);
+            let start = Instant::now();
+            Publisher::new(0)
+                .apply(&wire, 1.)
+                .unwrap()
+                .install_at(&mut t, start);
+            let at = |ms| start + Duration::from_millis(ms);
+            let pulse = |t: &mut Tree, ms| {
+                t.sample_motion(at(ms));
+                t.refresh(600., 12., 1.).unwrap();
+                t.seal().unwrap()
+            };
+            let old = pulse(&mut t, 0);
+            let first = old.rasterize().unwrap();
+            t.motion_endpoints().observe(start);
+            drop(pulse(&mut t, 10));
+            drop(pulse(&mut t, 20));
+            let mut installed = old.clone();
+            for (ms, install) in [
+                (250, true),
+                (500, false),
+                (500, true),
+                (750, true),
+                (1000, true),
+            ] {
+                let s = counter.zero("warm pair sample through seal", || pulse(&mut t, ms));
+                let (width, peer, alpha) = if paint_only {
+                    assert_paint_only(&t);
+                    (40., 560., (255. * ms as f32 / 1000.).round() as u8)
+                } else {
+                    let share = 40. + 260. * ms as f32 / 1000.;
+                    (share, share, 255)
+                };
+                let a = t.layers.frames[t.elements.ids[&2]];
+                let b = t.layers.frames[t.elements.ids[&3]];
+                assert_eq!((a.width, b.x, b.width), (width, width, peer));
+                let pixels = s.rasterize().unwrap();
+                let row = &pixels.as_chunks::<4>().0[..600];
+                let split = width as usize;
+                assert!(row[..split].iter().all(|p| *p == [alpha, 0, 0, alpha]));
+                assert!(
+                    row[split..split + peer as usize]
+                        .iter()
+                        .all(|p| *p == [0, 0, 255, 255])
+                );
+                assert!(row[split + peer as usize..].iter().all(|p| *p == [0; 4]));
+                let (_, id, x, y) = s.hits.target_at(s.viewport, width + 2., 3.).unwrap();
+                assert_eq!((id, x, y), (3, 2., 3.));
+                if install {
+                    t.motion_endpoints().observe(at(ms));
+                    installed = s;
+                } else {
+                    drop(t.motion_endpoints());
+                    drop(s);
+                    // The discarded midpoint cannot replace the quarter pose.
+                    let quarter = installed.rasterize().unwrap();
+                    assert_eq!(quarter[3], if paint_only { 64 } else { 255 });
+                    let edge = if paint_only { 40. } else { 105. };
+                    let pick = installed
+                        .hits
+                        .target_at(installed.viewport, edge + 2., 3.)
+                        .unwrap();
+                    assert_eq!((pick.1, pick.2), (3, 2.));
+                    assert!(t.motion_active());
+                }
+                assert!(old.rasterize().unwrap() == first);
+                assert_eq!(old.hits.target_at(old.viewport, 42., 3.).unwrap().1, 3);
+            }
+            assert!(!t.motion_active());
+        }
+    });
+}
