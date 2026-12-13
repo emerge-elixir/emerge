@@ -86,8 +86,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0037, T0038, T0039, T0040, T0041, T0060, T0061, T0062, T0063 (partial) | [Pressed ink and release (§56)](partial-coverage.md): Ordered down, up, click and press; clear on leave, outside release and blur; a new mount or active pan cannot inherit a click. Independent style and press controls. |
 | T0065, T0066, T0072, T0073, T0074 (partial) | [Locked gestures (§57)](partial-coverage.md): Quarter-turn and unturned local progress before momentum; up before horizontal swipe despite vertical drift, short reversal suppression and clean next tap. |
 | T0017, T0018, T0019, T0020 (partial) | [Warm hit paths (§58)](partial-coverage.md): Deep root, sibling, leaf and escaped-panel edits recompose only their hit paths. Check cold and pinned winners and distinguish transparent from clipped sites. |
+| T0035, T0049, T0051, T0052 (partial) | [Turned root and wrapped hover (§59)](partial-coverage.md): Actual down coordinates on a rotated clipped root; moves and hover styling through passive descendants and wrappers over a competing listener. |
 
-These 307 cases move to **Witness**: 736 witnessed, 282 partial, 0 gaps, 50 changed, 119 retired.
+These 311 cases move to **Witness**: 740 witnessed, 278 partial, 0 gaps, 50 changed, 119 retired.
 
 ## Findings at the audited revision
 

@@ -25,6 +25,128 @@ defmodule EmergeSkia.MouseListenersTest do
     assert event == expected
   end
 
+  test "a quarter-turned viewport root keeps its clipped menu above the page" do
+    {_, r} =
+      Headless.mount({480, 320}, fn ->
+        menu =
+          el(
+            [width(px(40)), height(px(40)), Background.color(:red), Event.on_mouse_down(:menu)],
+            none()
+          )
+
+        el(
+          [
+            width(fill()),
+            height(fill()),
+            rotate(90),
+            clip_nearby(),
+            Nearby.in_front(menu),
+            Event.on_mouse_down(:page),
+            Background.color(:blue)
+          ],
+          none()
+        )
+      end)
+
+    pixels = Headless.pixels()
+
+    for {x, y, name} <- [
+          {460, 20, :menu},
+          {440.5, 39.5, :menu},
+          {439.5, 20, :page},
+          {460, 40.5, :page}
+        ] do
+      ink = binary_part(pixels, (trunc(y) * 480 + trunc(x)) * 4, 4)
+      assert ink == if(name == :menu, do: <<255, 0, 0, 255>>, else: <<0, 0, 255, 255>>)
+      :ok = Headless.button(r, :press, x, y)
+      next_event({name, %{x: y * 1.0, y: 480.0 - x}})
+      :ok = Headless.button(r, :release, x, y)
+    end
+
+    refute_receive {:application, _}
+  end
+
+  for layer <- [:empty, :front, :child, :nested] do
+    @layer layer
+    test "front move and hover priority through #{@layer} geometry" do
+      active = fn route ->
+        [Event.on_mouse_move(route), Interactive.mouse_over([Background.color(:green)])]
+      end
+
+      panel = fn ->
+        case @layer do
+          :empty ->
+            el([width(px(100)), height(px(40))], none())
+
+          :front ->
+            el([width(px(100)), height(px(40)) | active.(:panel)], none())
+
+          :child ->
+            el(
+              [width(px(120)), height(px(60)), padding_xy(20, 10) | active.(:panel)],
+              el([width(px(60)), height(px(20))], none())
+            )
+
+          :nested ->
+            target = el([width(px(80)), height(px(20)) | active.(:target)], none())
+            wrapper = el([width(px(100)), height(px(40)), padding_xy(10, 5)], target)
+
+            el(
+              [
+                width(px(140)),
+                height(px(70)),
+                padding(10),
+                Transform.move_x(20),
+                Transform.move_y(10)
+              ],
+              wrapper
+            )
+        end
+      end
+
+      {_, r} =
+        Headless.mount({180, 100}, fn ->
+          el(
+            [width(fill()), height(fill()), Nearby.in_front(panel.())],
+            el(
+              [
+                width(fill()),
+                height(fill()),
+                Background.color(:red),
+                Event.on_mouse_move(:paper)
+              ],
+              none()
+            )
+          )
+        end)
+
+      plain = Headless.pixels()
+
+      {x, y, winner} =
+        case @layer do
+          :empty -> {50, 10, nil}
+          :front -> {50, 10, {:panel, %{x: 50.0, y: 10.0}}}
+          :child -> {30, 15, {:panel, %{x: 30.0, y: 15.0}}}
+          :nested -> {50, 30, {:target, %{x: 10.0, y: 5.0}}}
+        end
+
+      for _ <- 1..2 do
+        :ok = Headless.move(r, x, y)
+
+        if winner do
+          next_event(winner)
+          pixels = Headless.pixels()
+          assert binary_part(pixels, 4 * (180 * y + x), 4) == <<0, 255, 0, 255>>
+        end
+
+        :ok = Headless.move(r, 170, 10)
+        next_event({:paper, %{x: 170.0, y: 10.0}})
+        if winner, do: assert(Headless.pixels() == plain)
+        refute_receive {:application, _}, 30
+      end
+    end
+  end
+
   test "pressed ink clears independently of mouse-up, click and button activation" do
     scene = fn id ->
       fn ->
