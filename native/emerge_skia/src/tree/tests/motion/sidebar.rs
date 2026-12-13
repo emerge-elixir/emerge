@@ -1895,3 +1895,99 @@ fn malformed_timing_neither_starts_a_length_track_nor_interrupts_an_installed_on
     t.motion_endpoints().observe(end);
     assert!(!t.motion_active());
 }
+
+#[test]
+fn timing_and_selected_ink_preserve_the_width_source_but_selected_metrics_move_the_peer() {
+    use interaction::styles::{Inbox, Selection};
+    let panel = |width, alpha, ms| {
+        block(&[
+            px(1, width),
+            px(2, 40.),
+            color([255, 0, 0]),
+            number(35, alpha),
+            policy("width", ms, "linear"),
+        ])
+    };
+    let label = |size, underline, selected| {
+        let fields = [number(16, size), vec![47, underline]];
+        let style = if selected {
+            vec![state(46, &fields)]
+        } else {
+            fields.to_vec()
+        };
+        block(&[vec![text("WWWW")[2..].to_vec(), vec![40, 1]], style].concat())
+    };
+    let doc = |a, b| {
+        upload(&[
+            node(1, 1, block(&[px(1, 300.), px(2, 40.)]), &[2, 3, 4]),
+            node(2, 4, a, &[]),
+            node(3, 5, b, &[]),
+            node(4, 4, nearby::chip(20., 20., [0, 0, 255], true), &[]),
+        ])
+    };
+    let mut t = Tree::for_session(0);
+    let mut p = Publisher::new(0);
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let mut apply =
+        |t: &mut Tree, ms, wire: Bytes| p.apply(&wire, 1.).unwrap().install_at(t, at(ms));
+    apply(&mut t, 0, doc(panel(40., 0.75, 1000.), label(24., 1, true)));
+    let draw = |t: &mut Tree, ms| {
+        t.sample_motion(at(ms));
+        t.refresh(300., 40., 1.).unwrap();
+        let s = t.seal().unwrap();
+        s.size_frame.observe(at(ms));
+        s
+    };
+    let initial = draw(&mut t, 0);
+    let mut selection = Selection::default();
+    selection
+        .over
+        .push(initial.hits.target_at(initial.viewport, 42., 3.).unwrap().0);
+    let inbox = Inbox::default();
+    inbox.post(&selection);
+    assert!(inbox.collect(&mut t, false));
+    apply(&mut t, 100, set(2, 4, panel(120., 0.75, 1000.)));
+    draw(&mut t, 100);
+    let baseline = draw(&mut t, 350);
+    let before = t.layers.text.shapes;
+    let edge = |t: &Tree| t.layers.frames[t.elements.ids[&4]].x;
+    let old = edge(&t);
+    // Both alpha and underline were present at admission. Toggle the ink
+    // within that budget, without conflating workspace growth with layout.
+    apply(&mut t, 350, set(2, 4, panel(120., 0.5, 2000.)));
+    for (ms, size, underline, width) in [
+        (350, 24., 0, 60.),
+        (350, 24., 1, 60.),
+        (350, 25., 1, 60.),
+        (600, 25., 1, 80.),
+        (1100, 25., 1, 120.),
+    ] {
+        if ms == 350 {
+            apply(&mut t, ms, set(3, 5, label(size, underline, true)));
+            inbox.collect(&mut t, true);
+        }
+        let s = draw(&mut t, ms);
+        let mut plain = Tree::default();
+        plain
+            .upload(&doc(
+                panel(width, 0.5, 2000.),
+                label(size, underline, false),
+            ))
+            .unwrap();
+        plain.refresh(300., 40., 1.).unwrap();
+        assert!(s.rasterize().unwrap() == plain.seal().unwrap().rasterize().unwrap());
+        assert_eq!(edge(&t), edge(&plain));
+        let (_, id, x, y) = s.hits.target_at(s.viewport, edge(&t) + 2., 3.).unwrap();
+        assert_eq!((id, x, y), (4, 2., 3.));
+        if size == 24. {
+            assert!(s.rasterize().unwrap() != baseline.rasterize().unwrap());
+            assert_eq!(edge(&t), old);
+            assert_paint_only(&t);
+        } else {
+            assert!(edge(&t) > old);
+        }
+        assert_eq!(t.layers.text.shapes, before + usize::from(size == 25.));
+        assert_eq!(t.motion_active(), ms < 1100);
+    }
+}
