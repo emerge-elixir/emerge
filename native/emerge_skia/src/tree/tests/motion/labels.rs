@@ -732,3 +732,105 @@ fn an_empty_publication_severs_the_label_source_before_its_last_reader_releases(
         .observe(at(1800));
     assert!(!t.motion_active());
 }
+
+#[test]
+fn a_scaled_move_keeps_the_first_shown_width_and_last_accepted_text() {
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let scale = 2.;
+    let attrs = owner(vec![1, 1], true, 1000.);
+    let row = block(&[px(1, 300.), px(2, 30.)]);
+    let peer = |id| {
+        node(
+            id,
+            4,
+            block(&[vec![1, 0], px(2, 30.), vec![40, 1], color([0, 0, 255])]),
+            &[],
+        )
+    };
+    let doc = upload(&[
+        node(1, 3, block(&[px(1, 300.), px(2, 60.)]), &[10, 20]),
+        node(10, 1, row.clone(), &[2, 3]),
+        node(2, 4, attrs.clone(), &[4]),
+        node(4, 5, text("S"), &[]),
+        peer(3),
+        node(20, 1, row, &[5]),
+        peer(5),
+    ]);
+    let present = |t: &mut Tree, ms| {
+        t.sample_motion(at(ms));
+        t.refresh(600., 120., scale).unwrap();
+        let s = t.seal().unwrap();
+        s.size_frame.observe(at(ms));
+        s
+    };
+    p.apply(&doc, scale).unwrap().install_at(&mut t, start);
+    let old = present(&mut t, 0);
+    let saved = old.rasterize().unwrap();
+    let pick = |s: &paint::Scene, x, y| s.hits.target_at(s.viewport, x, y).unwrap();
+    let key = pick(&old, 2., 4.).0;
+    let a = natural("S", scale);
+    let final_text = "latest accepted";
+    let b = natural(final_text, scale);
+    let intermediate = natural("a longer label", scale);
+    assert!(a < intermediate && intermediate != b && a < b);
+    for word in ["a longer label", final_text] {
+        p.apply(&set(4, 5, text(word)), scale)
+            .unwrap()
+            .install_at(&mut t, at(100));
+    }
+    let accepted = t.encode();
+    assert!(p.apply(&set(4, 5, vec![255]), scale).is_err());
+    assert_eq!(t.encode(), accepted);
+    let reparent = patch(
+        1,
+        1,
+        &[
+            edges(1, 3, &[10, 20]),
+            edges(10, 1, &[3]),
+            edges(20, 1, &[2, 5]),
+        ],
+    );
+    p.apply(&reparent, scale)
+        .unwrap()
+        .install_at(&mut t, at(100));
+    for (ms, width) in [(100, a), (600, (a + b) / 2.), (1100, b), (1200, b)] {
+        if ms == 600 || ms == 1200 {
+            p.apply(&set(2, 4, attrs.clone()), scale)
+                .unwrap()
+                .install_at(&mut t, at(ms));
+            p.apply(&set(4, 5, text(final_text)), scale)
+                .unwrap()
+                .install_at(&mut t, at(ms));
+        }
+        let s = present(&mut t, ms);
+        if ms == 1200 {
+            assert!(t.layers.trace.is_empty());
+        }
+        assert_eq!(pick(&s, 2., 64.).0, key);
+        assert_eq!(pick(&s, 2., 4.).1, 3);
+        assert_eq!(t.layers.frames[t.elements.ids[&3]].width, 600.);
+        assert_eq!(t.layers.frames[t.elements.ids[&2]].width, width);
+        let (_, id, x, y) = pick(&s, width + 2., 64.);
+        assert_eq!((id, x, y), (5, 1., 2.));
+        let mut plain = Tree::default();
+        plain
+            .upload(&label_with_host(
+                3,
+                owner(px(1, f64::from(width) / 2.), false, 0.),
+                text(final_text),
+                false,
+            ))
+            .unwrap();
+        plain.refresh(600., 60., scale).unwrap();
+        assert!(
+            s.rasterize().unwrap()[600 * 60 * 4..] == plain.seal().unwrap().rasterize().unwrap()
+        );
+        assert_eq!(t.motion_active(), ms < 1100);
+        assert_eq!(pick(&old, a + 2., 4.).1, 3);
+        assert_eq!(pick(&old, 2., 64.).1, 5);
+        assert!(old.rasterize().unwrap() == saved);
+    }
+}

@@ -141,8 +141,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0465 (partial) | [Idle natural observers (§116)](partial-coverage.md): Confirm no active motion, layout, new drawing or glyph work after both endpoints. Observe actual headless quiescence and wakeup on text change. |
 | T0461 (partial) | [Failed natural retarget versus lost output (§117)](partial-coverage.md): Distinguish the surviving original trajectory after refused measurement from fresh transitions after an accepted measured edit. Compare reversal, retry and installed detours. |
 | T0593 (partial) | [Empty publication and old size readers (§118)](partial-coverage.md): Cut a changing text subtree with a pending edit, retain a pinned midpoint and remount the same names. Check fresh routes, independent clocks and weak release on reuse. |
+| T0585, T0587, T0589 (partial) | [Scaled first source across reparenting (§119)](partial-coverage.md): Preserve the last accepted label and first displayed size through coalescing, a malformed edit and a Row move. Equal declarations leave the original deadline and then run no passes. |
 
-These 446 cases move to **Witness**: 875 witnessed, 143 partial, 0 gaps, 50 changed, 119 retired.
+These 449 cases move to **Witness**: 878 witnessed, 140 partial, 0 gaps, 50 changed, 119 retired.
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 
