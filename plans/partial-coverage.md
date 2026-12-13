@@ -554,3 +554,9 @@ Recreate the 64-edge chain of fixed Columns ending in natural text. Change the r
 Change one Row label's content, inherited size and local size independently. Keep the peer on an explicit separate font size. Check its changed placement without reshaping, then double and restore display scale to force both readers. Compare device metrics, measured paths, real shape counts, cold pixels, hits and clean repeats, not historical mock glyph widths.
 
 **Results.** [The two-label Row](../native/emerge_skia/src/tree/tests/warm_layout.rs) shaped twice cold, then once per `Hi`→`Hello`, inherited 16→20 and local 22 edit. Measure visited only label 2 and Row 1; the 12px peer moved to x=38.5625, 48.203125 and 53.023438. At 2× and back, both labels shaped and both plus the Row measured. Local (1,1) and independent cold rasters matched throughout. Clean repeats ran no passes or shapes. Default Rust 961 passed / 8 ignored; CPU-only 932 / 7; 20 public controls passed. Promote T0744/750/751/753. No production changes.
+
+## 88. Two intrinsic image axes (T0745, D1, D16, D18)
+
+Change a natural Image's real decoded dimensions from 10×20 to 30×40 under the same logical name and back. Contrast equal-size new pixels. Prove natural demand, hits and ink change together, not while the request is pending. Count actual Measure visits, not the old private intrinsic key or the unrelated Video hint.
+
+**Results.** [The natural Image test](../native/emerge_skia/src/tree/tests/images/media_dimensions.rs) bound four generated PNGs to successive `natural.png` tickets. The two-axis change and reversal measured the Image, while the 30×40 replacement with a different red channel skipped layout. Each pending refresh ran no passes. All 30,600 pixel centers and picks per frame agreed with the bound artwork. Default Rust 962 passed / 8 ignored; CPU-only 933 / 7; 46 public controls passed. Promote T0745. No production changes.

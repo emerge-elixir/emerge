@@ -112,8 +112,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0741, T0743, T0746, T0747, T0748, T0749, T0752 (partial) | [Warm text and keyed branches (§85)](partial-coverage.md): Pin the actual strike and count shaped runs across clean layouts, paint-only and event-only patches, and keyed label swaps. Check warm passes, pixels, local hits and cold frames. |
 | T0742 (partial) | [Deep measurement boundary (§86)](partial-coverage.md): Resize a root over 64 clean edges, with no descendant visits or shaping. A changed leaf reaches only its immediate fixed parent in Measure. |
 | T0744, T0750, T0751, T0753 (partial) | [Changed text readers (§87)](partial-coverage.md): Separate content, inherited and explicit font size from display scale. Trace the exact measured path and newly shaped runs; check peer placement, picks, clean repeats and cold pixels. |
+| T0745 (partial) | [Natural Image measurements (§88)](partial-coverage.md): Bind generated 10×20 and 30×40 PNGs to the same name. Distinguish changed dimensions from changed pixels and pending refresh in Measure, frames and picks. |
 
-These 392 cases move to **Witness**: 821 witnessed, 197 partial, 0 gaps, 50 changed, 119 retired.
+These 393 cases move to **Witness**: 822 witnessed, 196 partial, 0 gaps, 50 changed, 119 retired.
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 

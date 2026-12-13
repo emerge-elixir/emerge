@@ -213,3 +213,56 @@ fn a_height_driven_image_scrolls_to_its_far_edge_and_shrinks_inside_the_port() {
         }
     }
 }
+
+#[test]
+fn a_bound_image_remeasures_both_natural_axes_only_when_the_source_size_changes() {
+    use crate::raster_assets::{Input, digest};
+    let mut r = Raster::default();
+    r.tree
+        .upload(&upload(&[node(
+            1,
+            9,
+            block(&[path("natural.png"), vec![40, 1]]),
+            &[],
+        )]))
+        .unwrap();
+    let mut l = loader();
+    for (w, h, red, measure) in [
+        (10, 20, 255, true),
+        (30, 40, 255, true),
+        (30, 40, 128, false),
+        (10, 20, 255, true),
+    ] {
+        let (ticket, _) = r.tree.next_image().unwrap();
+        let rgba = [red, 0, 0, 255];
+        let png = crate::services::png(w, h, &mut rgba.repeat((w * h) as usize)).unwrap();
+        let bytes = Input::Bytes(digest(&png), r.tree.input_budget.copy(&png).unwrap());
+        assert!(l.fulfill(Request::Open(bytes, false), |s| {
+            r.tree.complete_image(&ticket, s)
+        }));
+        draw(&mut r);
+        assert_eq!(ran(&r, Measure, 1), measure);
+        if !measure {
+            assert_paint_only(&r.tree);
+        }
+        for pending in [false, true] {
+            if pending {
+                r.tree.refresh_images();
+                assert!(r.tree.needs_images());
+                draw(&mut r);
+                assert!(r.tree.layers.trace.is_empty());
+            }
+            assert_eq!(
+                (bounds(&r, 1).width, bounds(&r, 1).height),
+                (w as f32, h as f32)
+            );
+            for (i, pixel) in r.pixels().as_chunks::<4>().0.iter().enumerate() {
+                let (x, y) = (i % 180, i / 180);
+                let inside = x < w as usize && y < h as usize;
+                assert_eq!(*pixel, if inside { rgba } else { [0; 4] });
+                let (u, v) = (x as f32 + 0.5, y as f32 + 0.5);
+                assert_eq!(r.hit_at(u, v), inside.then_some((1, u.into(), v.into())));
+            }
+        }
+    }
+}
