@@ -591,3 +591,84 @@ fn a_late_peer_edit_does_not_shorten_or_extend_a_repriced_hold() {
         }
     }
 }
+
+#[test]
+fn a_growing_lane_with_two_fill_clocks_keeps_the_early_boundary_in_sync_with_input() {
+    for (axis, kind) in [(1, 1), (2, 3)] {
+        let band = Band {
+            axis,
+            order: [2, 3],
+            scale: 1.,
+        };
+        let lane = block(&[
+            px(axis, 600.),
+            px(3 - axis, 12.),
+            keyframes(
+                &[block(&[px(axis, 600.)]), block(&[px(axis, 800.)])],
+                2000.,
+                "linear",
+                &[0],
+            ),
+        ]);
+        let doc = upload(&[
+            node(1, kind, lane, &[2, 3]),
+            node(
+                2,
+                4,
+                two_keys(axis, px(axis, 40.), vec![axis, 0], 1000., [255, 0, 0]),
+                &[],
+            ),
+            node(3, 4, owner(axis, false, 2000., "linear", &[0]), &[]),
+        ]);
+        for dense in [false, true] {
+            let start = Instant::now();
+            let mut t = Tree::for_session(0);
+            Publisher::new(0)
+                .apply(&doc, 1.)
+                .unwrap()
+                .install_at(&mut t, start);
+            let (w, h) = band.xy(800., 12.);
+            let checkpoints = [0, 500, 1000, 1250, 1500, 2000];
+            let mut previous = 40.;
+            for ms in (0..=2000)
+                .step_by(10)
+                .filter(|ms| dense || checkpoints.contains(ms))
+            {
+                let now = start + Duration::from_millis(ms);
+                t.sample_motion(now);
+                t.refresh(w, h, 1.).unwrap();
+                let scene = t.seal().unwrap();
+                let [a, b] = [2, 3].map(|id| {
+                    let f = t.layers.frames[t.elements.ids[&id]];
+                    band.xy(f.width, f.height).0
+                });
+                let progress = ms as f32 / 2000.;
+                let half = 300. + 100. * progress;
+                assert!((b - (40. + (half - 40.) * progress)).abs() < 0.001);
+                if ms <= 1000 || ms == 2000 {
+                    let expected = 40. + (half - 40.) * (2. * progress).min(1.);
+                    assert!((a - expected).abs() < 0.001);
+                }
+                // During the hold, check the installed edge independently of
+                // which trajectory is chosen for it (audit T0412).
+                assert!(a >= previous && a <= half + 0.001);
+                previous = a;
+                if checkpoints.contains(&ms) {
+                    let rgba = scene.rasterize().unwrap();
+                    for (pos, id, local, ink) in [
+                        (a - 2., 2, a - 2., [255, 0, 0, 255]),
+                        (a + 2., 3, 2., [0, 0, 255, 255]),
+                    ] {
+                        let (x, y) = band.xy(pos, 2.);
+                        let off = 4 * (y as usize * w as usize + x as usize);
+                        assert_eq!(&rgba[off..off + 4], &ink);
+                        let (_, hit, u, v) = scene.hits.target_at(scene.viewport, x, y).unwrap();
+                        assert_eq!((hit, band.xy(u as f32, v as f32).0), (id, local));
+                    }
+                }
+                t.motion_endpoints().observe(now);
+                assert_eq!(t.motion_active(), ms < 2000);
+            }
+        }
+    }
+}

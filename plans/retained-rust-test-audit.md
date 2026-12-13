@@ -156,6 +156,8 @@ These 469 cases move to **Witness**: 898 witnessed, 120 partial, 0 gaps, 50 chan
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 
+**Continuous parent resize (still Partial):** T0412 has [different intermediate boundaries (§129)](partial-coverage.md). Both schedules agree on retained geometry and input, but the early finisher follows half the current parent extent instead of easing toward that share over the remaining hold.
+
 ## Findings at the audited revision
 
 Of **1,187 removed tests**, **1,068** have an observable part. For **589** of those I found only partial coverage or no targeted check. Several tests defend the same behavior; these numbers count old test functions, **not** unique requirements, failing tests or percentages of parity.

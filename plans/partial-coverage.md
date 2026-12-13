@@ -818,3 +818,16 @@ At exactly 1s, reoffer 600→800 through viewport alone or a sparse fixed parent
 Sample a 600→800 pixel parent over 2s and a 40px→fill child over 1s against a passive fill. Check both axes at 30/60/120Hz for four curves using independent arithmetic. Fail the exact child deadline, recover at 350/350, and check the parent continues after releasing the child. Keep the two-moving-sibling case separate.
 
 **Results.** [The continuous-offer test](../native/emerge_skia/src/tree/tests/motion/viewport.rs) compared all three extents on every 30/60/120Hz sample on both axes with linear, cubic in, out and in-out curves. The fast child used `40 + (current_room/2 − 40) × ease(t)`. Failed scale preflight and the dropped terminal left the prior reader unchanged. Retry at 1s reached 350/350. Subsequent offers kept splitting equally through 400/400 at 2s, including both edge pixels and local picks. Default Rust 999 / 8 ignored; CPU 970 / 7; 17 public controls passed. Promote T0411 and T0530 for continuous repricing and release recovery.
+
+## 129. Early finisher under a continuously growing parent (T0412; D6, D31)
+
+Change the passive peer in §128 to a second 40px→fill clock lasting 2s. Compare the historical sparse schedule with denser opportunities on both axes, including exact boundary ink and local picks. Distinguish the stationary reoffer continuation in §126 from a parent animation sample. Measure before deciding whether the historical hold trajectory is appropriate here.
+
+**Results — decision needed.** The [two-clock check](../native/emerge_skia/src/tree/tests/motion/adjacent.rs) covers both axes, the historical six instants and 10ms opportunities. In both runs the parent grows 600→800 over 2s. Each child goes 40px→fill, the first over 1s, the other over 2s. Both reach 400/400 at 2s. The early finisher follows half the current parent offer immediately, unlike T0412 on `main`:
+
+| Time | First, historical assertion | First, retained (both schedules) | Second, retained |
+| --- | ---: | ---: | ---: |
+| 1.25s | 350 | 362.5 | 241.5625 |
+| 1.5s | 358⅓ | 375 | 291.25 |
+
+At 1.5s the retained pixel at main-axis coordinate 365 was red and picked child 2 at local 365. The historical split would put that point in blue child 3. This is not a rounding or ordering difference. The test checks the slow peer's curve, the early owner's approach and release, monotonicity during the hold and matching pixels and local picks on either side of the measured boundary, without prescribing either disputed intermediate value. Keep T0412 Partial pending a choice. Following current offers treats animation samples as samples, not edits; the separate stationary parent edit in §126 must still preserve the remaining interval. No production change. Default Rust 1,000 / 8 ignored; CPU 971 / 7; 17 public controls passed.
