@@ -364,3 +364,110 @@ fn end_aligned_content_and_front_attachment_follow_the_sampled_box() {
         compare(&mut t, &doc(px(axis, 100.)), size, &[2, 3, 10, 20]);
     }
 }
+
+#[test]
+fn a_capped_peer_refits_at_one_sample_after_failed_edits_and_absent_field_restoration() {
+    use super::super::{boundaries::uniform, bounded::bound};
+    let host = |padded| {
+        if padded {
+            block(&[vec![1, 0], px(2, 60.), uniform(3, 20.)])
+        } else {
+            block(&[px(1, 800.)])
+        }
+    };
+    let child = |width, ink| block(&[width, px(2, 20.), color(ink), vec![40, 1]]);
+    let cap = bound(1, 4, 50., None, false);
+    let moving = block(&[
+        vec![1, 0],
+        px(2, 20.),
+        color([0, 255, 0]),
+        vec![40, 1],
+        transition(px(1, 40.), vec![1, 0]),
+    ]);
+    let doc = |padded, middle| {
+        upload(&[
+            node(1, 1, host(padded), &[2, 3, 4]),
+            node(2, 4, child(cap.clone(), [255, 0, 0]), &[]),
+            node(3, 4, middle, &[]),
+            node(4, 4, child(vec![1, 0], [0, 0, 255]), &[]),
+        ])
+    };
+    let mut r = Raster::with_tree(Tree::for_session(0));
+    let mut p = Publisher::new(0);
+    let start = Instant::now();
+    p.apply(&doc(true, moving.clone()), 1.)
+        .unwrap()
+        .install_at(&mut r.tree, start);
+    r.draw(600., 60., 1.).unwrap();
+    r.tree.motion_endpoints().observe(start);
+    for (ms, padded, offer, scale, reject) in [
+        (500, true, 600., 1., false),
+        (500, true, 600., 2., false),
+        (500, true, 700., 2., false),
+        (500, false, 900., 1., true),
+        (500, true, 600., 1., false),
+        (500, false, 900., 1., false),
+        (500, true, 600., 1., false),
+        (1000, true, 600., 1., false),
+    ] {
+        let now = start + Duration::from_millis(ms);
+        p.apply(&set(1, 1, host(padded)), scale)
+            .unwrap()
+            .install_at(&mut r.tree, now);
+        let expected = doc(padded, moving.clone());
+        assert_eq!(r.tree.encode(), expected);
+        for bad in [
+            set(999, 4, child(vec![1, 0], [0; 3])),
+            set(3, 4, child(transition(px(1, 40.), cap.clone()), [0; 3])),
+        ] {
+            assert!(p.apply(&bad, scale).is_err());
+            assert_eq!(r.tree.encode(), expected);
+        }
+        r.tree.sample_motion(now);
+        let (w, h) = (offer * scale, 60. * scale);
+        let pad = if padded { 20. } else { 0. };
+        let remaining = if padded { offer - 40. } else { 800. } - 50.;
+        let goal = remaining / 2.;
+        let width = if ms == 500 { (40. + goal) / 2. } else { goal };
+        let mut plain = Raster::default();
+        plain
+            .tree
+            .upload_scaled(&doc(padded, child(px(1, width.into()), [0, 255, 0])), scale)
+            .unwrap();
+        plain.draw(w, h, scale).unwrap();
+        if reject {
+            let old = r.pixels().to_vec();
+            let hit = Some((2, 3., 4.));
+            assert_eq!(r.hit_at(46., 48.), hit);
+            assert_eq!(plain.hit_at(46., 48.), None);
+            let err = r
+                .prepare(w, h, scale)
+                .unwrap()
+                .submit(|candidate, reused| {
+                    assert!(!reused && candidate == plain.pixels());
+                    Err("refused resized lane".into())
+                })
+                .unwrap_err();
+            assert_eq!(err, "refused resized lane");
+            drop(r.tree.motion_endpoints());
+            assert!(r.pixels() == old);
+            assert_eq!(r.hit_at(46., 48.), hit);
+            r.tree.sample_motion(now);
+        }
+        assert!(r.draw(w, h, scale).unwrap() == plain.pixels());
+        for (id, x, span) in [
+            (2, pad, 50.),
+            (3, pad + 50., width),
+            (4, pad + 50. + width, remaining - width),
+        ] {
+            let b = bounds(&r, id);
+            assert_eq!((b.x, b.width), (x * scale, span * scale));
+            assert_eq!(
+                r.hit_at((x + 3.) * scale, (pad + 4.) * scale),
+                Some((id, 3., 4.))
+            );
+        }
+        r.tree.motion_endpoints().observe(now);
+        assert_eq!(r.tree.motion_active(), ms < 1000);
+    }
+}
