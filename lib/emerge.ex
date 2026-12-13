@@ -135,6 +135,7 @@ defmodule Emerge do
   | --- | --- |
   | `[]` or `[headless: [:raster]]` | None |
   | `[headless: [:opengl]]` | OpenGL |
+  | `[headless: [:vulkan]]` | Vulkan for PRIME export |
   | `[drm: [:raster]]` | DRM |
   | `[drm: [:opengl]]` | DRM and OpenGL |
   | `[headless: [:opengl], drm: [:opengl]]` | The same DRM and OpenGL |

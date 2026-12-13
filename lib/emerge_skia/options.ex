@@ -177,6 +177,19 @@ defmodule EmergeSkia.Options do
     "headless PRIME output requires a GPU producer; :raster cannot export dma-buf frames"
   end
 
+  # PRIME starts a release relay before the native renderer. A CPU-only build
+  # has no dispatcher, so reject unsupported producers before starting the relay.
+  # Vulkan is shared by the build, not limited to the configured presenter.
+  def rendering_api_start_error(%{
+        backend: "headless",
+        rendering_api: %{kind: api},
+        headless: %{mode: "prime"}
+      }) do
+    if api != "vulkan" or Enum.empty?(EmergeSkia.BuildConfig.compiled_vulkan_backends()) do
+      "retained headless PRIME output requires a compiled Vulkan producer; requested #{api}"
+    end
+  end
+
   def rendering_api_start_error(_native_opts), do: nil
 
   @doc false

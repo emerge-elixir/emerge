@@ -7,11 +7,7 @@ use super::*;
     any(feature = "wayland", feature = "drm")
 ))]
 mod gl;
-#[cfg(all(
-    target_os = "linux",
-    feature = "vulkan",
-    any(feature = "wayland", feature = "drm")
-))]
+#[cfg(all(target_os = "linux", feature = "vulkan"))]
 mod vk;
 #[cfg(all(
     target_os = "linux",
@@ -19,11 +15,7 @@ mod vk;
     any(feature = "wayland", feature = "drm")
 ))]
 pub(in crate::session) use gl::GlTimer;
-#[cfg(all(
-    target_os = "linux",
-    feature = "vulkan",
-    any(feature = "wayland", feature = "drm")
-))]
+#[cfg(all(target_os = "linux", feature = "vulkan"))]
 pub(in crate::session) use vk::VkTimer;
 
 const SLOTS: usize = 8;

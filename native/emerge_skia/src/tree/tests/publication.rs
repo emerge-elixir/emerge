@@ -618,8 +618,10 @@ fn a_surviving_editor_moves_with_its_unacknowledged_text_but_a_remount_has_no_re
 
 #[cfg(all(
     target_os = "linux",
-    feature = "wayland",
-    any(feature = "opengl", feature = "vulkan")
+    any(
+        feature = "vulkan",
+        all(feature = "opengl", any(feature = "wayland", feature = "drm"))
+    )
 ))]
 #[test]
 fn geometry_painter_replays_registered_outlines_from_the_sealed_frame() {

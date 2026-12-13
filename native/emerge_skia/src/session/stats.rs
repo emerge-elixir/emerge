@@ -9,8 +9,10 @@ mod callback;
     test,
     all(
         target_os = "linux",
-        any(feature = "wayland", feature = "drm"),
-        any(feature = "opengl", feature = "vulkan")
+        any(
+            feature = "vulkan",
+            all(feature = "opengl", any(feature = "wayland", feature = "drm"))
+        )
     )
 ))]
 pub(super) mod gpu;
@@ -614,11 +616,7 @@ impl Collector {
         });
     }
 }
-#[cfg(all(
-    target_os = "linux",
-    feature = "vulkan",
-    any(feature = "wayland", feature = "drm")
-))]
+#[cfg(all(target_os = "linux", feature = "vulkan"))]
 impl Collector {
     pub(super) fn exported(&self, bytes: usize) {
         self.update(|w| {

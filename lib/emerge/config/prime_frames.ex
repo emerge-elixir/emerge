@@ -2,7 +2,9 @@ defmodule Emerge.Config.PrimeFrames do
   @moduledoc """
   Linux DMA-BUF frames for a headless GPU renderer. Set this record as
   `Emerge.Config.Headless.frames`; the retained Linux producer requires explicit `api: :vulkan`.
-  Frames are linear premultiplied ABGR8888 with a sync-file.
+  Compile Vulkan with `config :emerge, compiled_backends: [headless: [:vulkan]]`
+  or another Linux profile that includes Vulkan. No Wayland or DRM presenter
+  is required. Frames are linear premultiplied ABGR8888 with a sync-file.
 
   ```elixir
   %Emerge.Config{

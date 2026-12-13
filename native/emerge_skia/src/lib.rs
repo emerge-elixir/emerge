@@ -44,11 +44,7 @@ mod services;
 mod session;
 pub mod tree;
 mod video_frames;
-#[cfg(all(
-    target_os = "linux",
-    any(feature = "wayland", feature = "drm"),
-    feature = "vulkan"
-))]
+#[cfg(all(target_os = "linux", feature = "vulkan"))]
 #[path = "backend/vulkan/window.rs"]
 mod vk_window;
 use rustler::{Atom, Binary, Env, NewBinary, ResourceArc, Term};

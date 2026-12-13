@@ -974,10 +974,19 @@ defmodule EmergeSkiaTest do
       EmergeSkia.start(%Emerge.Config{
         output: output,
         renderer: [api: :vulkan],
+        diagnostics: [stats: true],
         assets: [otp_app: :emerge]
       })
 
-    assert {:ok, %{rendering_api: %{selected: :vulkan}}} = EmergeSkia.renderer_info(renderer)
+    assert {:ok,
+            %{
+              backend: :headless,
+              rendering_api: %{requested: :vulkan, selected: :vulkan},
+              vulkan_device: %{software: false, drm_node: node},
+              capabilities: %{gpu: true, screenshot: false, prime_video: false}
+            }} = EmergeSkia.renderer_info(renderer)
+
+    if frames.device, do: assert(node.path == frames.device)
     tree = el([width(px(640)), height(px(420)), Emerge.UI.Background.color(:red)], none())
     {state, _} = EmergeSkia.upload_tree(renderer, tree)
     assert_receive {:emerge_skia_frame, dma_buf}, 5000
@@ -1008,6 +1017,16 @@ defmodule EmergeSkiaTest do
     EmergeSkia.patch_tree(renderer, state, next_tree)
     assert_receive {:emerge_skia_frame, %VideoInterop.Frame{} = next_dma_buf}, 5000
     assert :ok = VideoInterop.release(next_dma_buf)
+
+    assert eventually(fn ->
+             {:ok, stats} = EmergeSkia.stats(renderer)
+             gpu = stats.gpu
+
+             stats.counters.video.retained.prime_exports == 2 and gpu.pending_samples == 0 and
+               gpu.failed_samples == 0 and
+               gpu.render_elapsed.count == if(gpu.available, do: 2, else: 0)
+           end)
+
     assert :ok = EmergeSkia.stop(renderer)
   end
 

@@ -3,6 +3,30 @@ defmodule EmergeSkia.HeadlessPrimeSessionTest do
 
   alias EmergeSkia.{Assets, HeadlessPrimeSession, Options}
 
+  @tag :linux_only
+  test "only a compiled Vulkan producer reaches PRIME device selection" do
+    missing = "/dev/dri/emerge_missing_#{System.pid()}"
+    refute File.exists?(missing)
+
+    output = %Emerge.Config.Headless{
+      target: self(),
+      size: {4, 4},
+      frames: %Emerge.Config.PrimeFrames{device: missing}
+    }
+
+    for api <- [:auto, :opengl, :vulkan] do
+      config = %Emerge.Config{output: output, renderer: [api: api], assets: [otp_app: :emerge]}
+      assert {:error, {:error, reason}} = EmergeSkia.start(config)
+
+      if api == :vulkan and not Enum.empty?(EmergeSkia.BuildConfig.compiled_vulkan_backends()) do
+        assert reason =~ "failed to open headless Vulkan DRM node #{missing}"
+      else
+        assert reason ==
+                 "retained headless PRIME output requires a compiled Vulkan producer; requested #{api}"
+      end
+    end
+  end
+
   # A CPU-only source profile omits PRIME dispatcher NIFs, even on Linux.
   if Enum.empty?(EmergeSkia.BuildConfig.compiled_opengl_backends()) and
        Enum.empty?(EmergeSkia.BuildConfig.compiled_vulkan_backends()) do

@@ -274,8 +274,10 @@ fn a_scrolled_box_and_its_front_attachment_match_ordinary_scale_edits() {
 
 #[cfg(all(
     target_os = "linux",
-    feature = "wayland",
-    any(feature = "opengl", feature = "vulkan")
+    any(
+        feature = "vulkan",
+        all(feature = "opengl", any(feature = "wayland", feature = "drm"))
+    )
 ))]
 #[test]
 fn a_sampled_custom_outline_matches_ordinary_geometry_replay() {

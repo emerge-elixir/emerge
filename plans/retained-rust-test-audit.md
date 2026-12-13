@@ -120,10 +120,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0330 (partial) | [Hover at pending scale (§93)](partial-coverage.md): Refresh an installed thumb hover together with a display rebase. Verify the remeasured label, scaled port, automatic thumb width, logical click and cold output versus a same-scale control. |
 | T0332 (partial) | [Blocked wheel completion (§94)](partial-coverage.md): Consume outward bursts at both limits without visual or logical changes. Verify ordered raw delivery, click route and immediate reverse progress with a changed raster. |
 | T0133 (partial) | [Live Vulkan report (§95)](partial-coverage.md): Verify Wayland API, hardware, driver, feedback identity, GPU capture and qualified formats. Confirm real direct input and capture on a shared consumer. §96 separately enforces a pinned Vulkan device without fallback. |
+| T0163, T0164 (partial) | [Standalone headless Vulkan (§§97–98)](partial-coverage.md): Refuse unavailable PRIME producers before the relay, distinguish binary rejection and exact-node errors, and exercise two exports with sync, allocation, release and timer checks in a presenter-free build. |
 
-These 401 cases move to **Witness**: 830 witnessed, 188 partial, 0 gaps, 50 changed, 119 retired.
-
-**Headless Vulkan admission (still Partial):** [§97](partial-coverage.md) reproduced a missing release dispatcher error on CPU-only builds (T0163) and absent PRIME producer dispatch on the documented standalone Vulkan build (T0164). A successful export with Wayland compiled does not cover the standalone artifact.
+These 403 cases move to **Witness**: 832 witnessed, 186 partial, 0 gaps, 50 changed, 119 retired.
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 
