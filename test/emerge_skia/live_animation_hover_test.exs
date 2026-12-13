@@ -3,6 +3,66 @@ defmodule EmergeSkia.LiveAnimationHoverTest do
   alias Emerge.TestSupport.Headless
   alias EmergeSkia.TestSupport.AnimatedHitCase, as: Scene
 
+  if System.get_env("EMERGE_TEST_STAGES") == "headless" do
+    test "stationary hover is selected on the first installed frame that enters the target" do
+      {:ok, r} =
+        EmergeSkia.start(%Emerge.Config{
+          output: %Emerge.Config.Headless{target: self(), size: {180, 82}},
+          renderer: [api: :raster],
+          assets: [otp_app: :emerge]
+        })
+
+      on_exit(fn -> EmergeSkia.stop(r) end)
+      :ok = EmergeSkia.Native.renderer_stage_nif(r, :opportunity, false)
+      :ok = EmergeSkia.set_input_target(r, self())
+      :ok = Headless.move(r, 130.5, 41.5)
+      EmergeSkia.upload_tree(r, Scene.tree())
+      # One presenter sends all four observations directly to this mailbox.
+      # Read in order so a later enter cannot satisfy an earlier frame.
+      assert {:frame, 0, <<70, 96, 148, 255>>} = observation()
+      assert {:installed, serial} = observation()
+      first_entry(serial)
+
+      Headless.pixels_matching(fn pixels ->
+        binary_part(pixels, (41 * 180 + 130) * 4, 4) == <<96, 132, 188, 255>>
+      end)
+    end
+
+    defp observation do
+      receive do
+        {:emerge_skia_frame, %VideoInterop.Frame{storage: %VideoInterop.Binary{data: pixels}}} ->
+          edge = :binary.at(pixels, (41 * 180 + 130) * 4 + 3)
+          {:frame, edge, binary_part(pixels, (41 * 180 + 64) * 4, 4)}
+
+        {:emerge_skia_event, {_, kind, point}} ->
+          {kind, point}
+
+        {:emerge_stage, stage, serial, 1} when stage in [:installed, :hover_selected] ->
+          {stage, serial}
+      after
+        1500 -> flunk("missing presenter observation")
+      end
+    end
+
+    defp first_entry(previous) do
+      assert {:frame, alpha, <<70, 96, 148, 255>>} = observation()
+      # The pick is at the pixel center, but AA coverage is quantized.
+      case observation() do
+        {:installed, serial} ->
+          assert serial > previous
+          assert alpha <= 136
+          first_entry(serial)
+
+        {:mouse_enter, %{x: x, y: 41.5}} ->
+          assert x >= 118.5 and x <= 130.5
+          assert alpha >= 120
+          assert {:hover_selected, serial} = observation()
+          assert serial > previous
+          assert {:installed, ^serial} = observation()
+      end
+    end
+  end
+
   # The first render tells us where the target really was, including nesting,
   # scrolling and transforms. Never lay out a second copy to locate the cursor.
   defp start_scene(size, initial, animated) do

@@ -13,6 +13,7 @@ pub(super) enum Stage {
     Opportunity,
     Claimed,
     Installed,
+    HoverSelected,
     Pinned,
     Writer,
     Applied,

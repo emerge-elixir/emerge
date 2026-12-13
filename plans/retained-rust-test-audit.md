@@ -108,8 +108,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0673, T0674 (partial) | [Single-line native edits (§81)](partial-coverage.md): Predict a new caret and glyph on fixed and fill fields, without placement, sibling work or changed click geometry. Distinguish changed-run measurement from the removed paint-only tag. |
 | T0671, T0672, T0676 (partial) | [Pending Unicode and marked ranges (§82)](partial-coverage.md): Clamp old-frame selections to the native prediction, reject malformed IME offsets without replacing a mark, then verify blur, a shorter commit, equal echo and pinned readers. |
 | T0792, T0793, T0794, T0795 (partial) | [Stationary Nearby blockers (§83)](partial-coverage.md): Cover all five escaping slots and local behind separately. Check passive insertion/removal, active subtree withdrawal, stationary boundaries, underlying clicks and warm host composition. |
+| T0173, T0174, T0175 (partial) | [First installed hover sample (§84)](partial-coverage.md): Observe the first stationary enter and selected style on the same installed serial during live width and translation growth. Check all earlier painted edges and later highlighted ink without waiting for actor quiet. |
 
-These 377 cases move to **Witness**: 806 witnessed, 212 partial, 0 gaps, 50 changed, 119 retired.
+These 380 cases move to **Witness**: 809 witnessed, 209 partial, 0 gaps, 50 changed, 119 retired.
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 

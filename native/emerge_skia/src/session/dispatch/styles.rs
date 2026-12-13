@@ -83,6 +83,8 @@ impl Dispatcher {
             if reconcile_only {
                 over.retain(|k| self.styles.over.contains(k));
             }
+            #[cfg(feature = "stage-probes")]
+            let entered = self.styles.over.is_empty() && !over.is_empty();
             self.styles.over = over;
             let touch = self
                 .gesture
@@ -90,6 +92,14 @@ impl Dispatcher {
                 .and_then(|(src, at)| matches!(src, Source::Touch(_)).then_some(at));
             self.pressed(s, touch.or(self.mouse.position), false);
             self.post_style(owner);
+            #[cfg(feature = "stage-probes")]
+            if entered {
+                owner.probes.emit(
+                    super::super::probes::Stage::HoverSelected,
+                    f.id.serial,
+                    f.revision,
+                );
+            }
         }
     }
     pub(super) fn pointer_style(&mut self, s: &Scene, event: &InputEvent, owner: &Owner) {
