@@ -3,6 +3,90 @@ defmodule EmergeSkia.NearbyLayersTest do
   use Emerge.UI
   alias Emerge.TestSupport.{BoxAssertions, Headless}
 
+  test "only escaping slots block a stationary target when passive content is mounted" do
+    scene = fn slot, active ->
+      fn ->
+        attrs =
+          if active,
+            do: [Event.on_mouse_enter(:over), Event.on_mouse_leave(:gone), Event.on_click(:menu)],
+            else: []
+
+        overlay =
+          el(
+            [
+              key(if(active, do: :active, else: :passive)),
+              width(px(10)),
+              height(px(10)),
+              Background.color(if(active, do: :green, else: :blue)) | attrs
+            ],
+            none()
+          )
+
+        mount = if slot, do: [apply(Nearby, slot, [overlay])], else: []
+
+        el(
+          [
+            width(fill()),
+            height(fill()),
+            Background.color(:red),
+            Event.on_click(:paper),
+            Event.on_mouse_move(:move),
+            Event.on_mouse_enter(:in),
+            Event.on_mouse_leave(:out)
+          ],
+          el([width(px(20)), height(px(20)), center_x(), center_y() | mount], none())
+        )
+      end
+    end
+
+    {pid, r} = Headless.mount({80, 60}, scene.(nil, false), [:pointer_button])
+    red = Headless.pixels()
+
+    for {slot, x, y} <- [
+          {:above, 32, 12},
+          {:on_right, 52, 22},
+          {:below, 32, 42},
+          {:on_left, 22, 22},
+          {:in_front, 32, 22},
+          {:behind_content, 32, 22}
+        ] do
+      :ok = Headless.move(r, x, y)
+      assert_receive {:application, {:move, %{x: mx, y: my}}}
+      assert {mx, my} == {x, y}
+      if slot == :above, do: assert_receive({:application, {:in, _}})
+      send(pid, {:scene, scene.(slot, false)})
+      assert sample(Headless.pixels(), 80, x, y) == <<0, 0, 255, 255>>
+      pt = {x * 1.0, y * 1.0}
+
+      if slot == :behind_content do
+        BoxAssertions.click(r, pt, :paper, pt)
+      else
+        assert_receive {:application, {:out, %{x: lx, y: ly}}}
+        assert {lx, ly} == pt
+        for phase <- [:press, :release], do: BoxAssertions.button(r, phase, pt)
+      end
+
+      send(pid, {:scene, scene.(nil, false)})
+      assert Headless.pixels() == red
+      if slot != :behind_content, do: assert_receive({:application, {:in, _}})
+      BoxAssertions.click(r, pt, :paper, pt)
+      refute_received {:application, _}
+    end
+
+    send(pid, {:scene, scene.(:in_front, true)})
+    assert sample(Headless.pixels(), 80, 32, 22) == <<0, 255, 0, 255>>
+    assert_receive {:application, {:over, %{x: 2.0, y: 2.0}}}
+    BoxAssertions.click(r, {32.0, 22.0}, :menu, {2.0, 2.0})
+    send(pid, {:scene, scene.(:in_front, false)})
+    assert sample(Headless.pixels(), 80, 32, 22) == <<0, 0, 255, 255>>
+    for phase <- [:press, :release], do: BoxAssertions.button(r, phase, {32.0, 22.0})
+    BoxAssertions.click(r, {4.0, 4.0}, :paper, {4.0, 4.0})
+    refute_receive {:application, {:gone, _}}, 30
+    refute_received {:application, {:menu, _}}
+    refute_received {:application, {:move, _}}
+    refute_received {:application, {:paper, _}}
+  end
+
   defp panel(name, color, w, attrs), do: card(name, color, w, 20, attrs)
 
   defp menus(level, order) do

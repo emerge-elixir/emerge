@@ -157,3 +157,86 @@ fn a_transparent_listener_can_be_picked_only_inside_its_visible_geometry() {
         fresh(&r, &[(1., 10.), (59., 10.), (61., 10.), (120., 10.)]);
     }
 }
+
+#[test]
+fn inserting_and_removing_a_passive_mount_never_measures_its_host() {
+    let mut r = Raster::default();
+    let host = |slot| mounted(edges(2, 4, &[]), &[(slot, 3)]);
+    let panel = || node(3, 4, chip(10., 10., [0, 0, 255], false), &[]);
+    // Provision the mount before the first removal.
+    r.tree
+        .upload(&upload(&[
+            node(
+                1,
+                4,
+                block(&[px(1, 80.), px(2, 60.), color([255, 0, 0]), vec![40, 1]]),
+                &[2],
+            ),
+            mounted(
+                node(
+                    2,
+                    4,
+                    block(&[px(1, 20.), px(2, 20.), vec![5, 1], vec![6, 1]]),
+                    &[],
+                ),
+                &[(6, 3)],
+            ),
+            panel(),
+        ]))
+        .unwrap();
+    draw(&mut r);
+    let anchor = bounds(&r, 2);
+    r.tree.patch(&order(2, 4, &[])).unwrap();
+    draw(&mut r);
+    for (slot, x, y) in [
+        (6, 32, 22),
+        (2, 32, 12),
+        (3, 52, 22),
+        (4, 32, 42),
+        (5, 22, 22),
+        (1, 32, 22),
+    ] {
+        let point = (x as f32, y as f32);
+        let paper = Some((1, x as f64, y as f64));
+        for add in [true, false] {
+            let edit = if add {
+                patch(2, 2, &[host(slot), panel()])
+            } else {
+                order(2, 4, &[])
+            };
+            r.tree.patch(&edit).unwrap();
+            draw(&mut r);
+            assert!(
+                r.tree
+                    .layers
+                    .trace
+                    .iter()
+                    .all(|&(p, id, _)| id == 3 || p == Compose)
+            );
+            let output = if slot == 1 {
+                Outputs::Draw
+            } else {
+                Outputs::Both
+            };
+            assert!(
+                r.tree.layers.trace.contains(&(Compose, 1, output)),
+                "{:?}",
+                r.tree.layers.trace
+            );
+            assert_eq!(bounds(&r, 2), anchor);
+            assert_eq!(
+                pixel(&r, x, y),
+                if add {
+                    [0, 0, 255, 255]
+                } else {
+                    [255, 0, 0, 255]
+                }
+            );
+            assert_eq!(
+                r.hit_at(point.0, point.1),
+                if add && slot != 1 { None } else { paper }
+            );
+            fresh(&r, &[point, (4., 4.)]);
+        }
+    }
+}
