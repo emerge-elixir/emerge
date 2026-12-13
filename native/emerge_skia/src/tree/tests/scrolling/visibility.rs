@@ -1,5 +1,6 @@
 use super::*;
 mod content;
+mod moving;
 pub(in crate::tree::tests) use content::shared_photo;
 
 fn reference(bytes: &[u8]) -> Raster {
