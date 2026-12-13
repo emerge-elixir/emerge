@@ -439,6 +439,13 @@ fn run_binary(
             owner.probes.open(probes::Stage::PanicPresenter),
             "forced headless presenter panic (probe)"
         );
+        #[cfg(feature = "stage-probes")]
+        if owner.probes.take(probes::Stage::Replay)
+            && let Some(i) = &display.installed
+        {
+            let view = i.bundle.view;
+            owner.geometry(view.size, view.scale)?;
+        }
         display.controls(owner, &mut env);
         let deadline = display
             .report_due(owner)

@@ -23,6 +23,7 @@ pub(super) enum Stage {
     ShortLease,
     RetainTargets,
     PanicPresenter,
+    Replay,
     Handed,
     Uncertain,
 }
@@ -43,8 +44,11 @@ impl Probes {
             .get()
             .is_some_and(|pid| env.send(pid, (emerge_stage(), s, id, revision)).is_ok())
     }
+    pub fn take(&self, stage: Stage) -> bool {
+        self.gates[stage as usize].swap(false, Ordering::AcqRel)
+    }
     pub fn reject(&self, id: presentation::Id, revision: u64) -> bool {
-        let reject = self.gates[Stage::Reject as usize].swap(false, Ordering::AcqRel);
+        let reject = self.take(Stage::Reject);
         if reject {
             self.emit(Stage::Reject, id.serial, revision);
         }

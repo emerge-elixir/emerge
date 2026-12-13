@@ -690,11 +690,11 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
       assert {:ok, %{rendering_api: %{selected: ^selected}}} = EmergeSkia.renderer_info(r)
       gate(r, :opportunity, false)
       send(v, {:pose, {:red, :a}})
-      stage(:installed, 2)
+      serial = stage(:installed, 2)
       output(r, :red)
       # Consume the setup capture before any test holds the next pin.
       stage(:pinned, 2)
-      %{v: v, r: r}
+      %{v: v, r: r, serial: serial}
     end
 
     test "text commits target the installed endpoint and route during replacement", %{v: v, r: r} do
@@ -1972,6 +1972,33 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
         stage(:installed, 3)
         output(r, :red)
         click(r, :a)
+      end
+
+      test "a new output generation replays the installed view without an edit, unlike capture",
+           %{r: r, v: v, serial: serial} do
+        assert {:ok, base} = Native.renderer_revision_nif(r, nil)
+        assert {:ok, pixels} = EmergeSkia.render_to_pixels(r)
+        assert stage(:pinned, 2) == serial
+        assert_receive {:emerge_skia_frame, %{storage: %{data: ^pixels}}}
+        assert_received {:emerge_stage, :layout, ^serial, 2}
+
+        for next <- (serial + 1)..(serial + 2) do
+          gate(r, :replay, true)
+          assert stage(:layout, 2) == next
+          assert stage(:installed, 2) == next
+          assert_receive {:emerge_skia_frame, %{storage: %{data: ^pixels}}}
+          assert {:ok, ^base} = Native.renderer_revision_nif(r, nil)
+          click(r, :a)
+          output(r, :red)
+          assert stage(:pinned, 2) == next
+        end
+
+        send(v, {:pose, {:blue, :b}})
+        assert stage(:installed, 3) == serial + 3
+        refute_received {:emerge_stage, :installed, _, 2}
+        refute_received {:emerge_skia_frame, %{storage: %{data: ^pixels}}}
+        output(r, :blue)
+        click(r, :b)
       end
 
       test "a timed-out pinned capture retains its slot until release, not its old frame", %{
