@@ -21,7 +21,7 @@ defmodule EmergeSkia.FocusedKeysTest do
     assert event == expected
   end
 
-  test "Ctrl, Alt and Meta block default Enter even with Shift; multiline accepts Shift alone" do
+  test "Ctrl, Alt and Meta block default Enter even with Shift on buttons and multiline fields" do
     {_, r} =
       Headless.mount({128, 96}, fn ->
         column([], [
@@ -61,7 +61,71 @@ defmodule EmergeSkia.FocusedKeysTest do
     key(r, :enter, :release, [:shift])
     key(r, :tab)
     next_event(:button)
+    key(r, :enter, :press, [:shift])
+    next_event(:activate)
+    key(r, :enter, :release, [:shift])
+    key(r, :tab)
+    next_event(:field)
     refute_received {:application, _}
+  end
+
+  test "Shift+Enter activates only when no installed button shortcut matches" do
+    scene = fn mode, red ->
+      fn ->
+        shifted = [key: :enter, mods: [:shift]]
+
+        shortcut =
+          case mode do
+            :down -> Event.on_key_down(shifted, :down)
+            :up -> Event.on_key_up(shifted, :up)
+            :complete -> Event.on_key_press(shifted, :complete)
+            :subset -> Event.on_key_down([key: :enter, match: :all], :subset)
+            :plain -> Event.on_key_down(:enter, :plain)
+          end
+
+        Input.button(
+          [
+            width(fill()),
+            height(fill()),
+            Background.color(color_rgb(red, 0, 0)),
+            Event.on_press(:activate),
+            Event.on_key_down(:space, :barrier),
+            shortcut
+          ],
+          none()
+        )
+      end
+    end
+
+    {pid, r} = Headless.mount({64, 24}, scene.(:plain, 0))
+    Headless.pixels()
+    key(r, :tab)
+
+    # Space separates down handlers from release-only shortcuts.
+    cases = [
+      down: [:down, :barrier],
+      up: [:barrier, :up],
+      complete: [:barrier, :complete],
+      subset: [:subset, :barrier],
+      plain: [:activate, :barrier]
+    ]
+
+    for {{mode, expected}, red} <- Enum.with_index(cases, 1) do
+      send(pid, {:scene, scene.(mode, red)})
+      Headless.pixels_matching(&match?(<<^red, 0, 0, 255, _::binary>>, &1))
+      key(r, :enter)
+      next_event(:activate)
+      key(r, :enter, :release)
+
+      key(r, :enter, :press, [:shift])
+      key(r, :space)
+      key(r, :space, :release)
+      key(r, :enter, :release, [:shift])
+
+      Enum.each(expected, &next_event/1)
+    end
+
+    refute_receive {:application, _}, 30
   end
 
   test "window focus loss clears a held button and keyboard completion exactly once" do

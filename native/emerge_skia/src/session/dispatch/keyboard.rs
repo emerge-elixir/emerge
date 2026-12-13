@@ -167,8 +167,8 @@ impl Dispatcher {
             return Ok(false);
         }
         let editor = stop.is_some_and(|t| t.actions.has(Actions::EDITOR));
-        // Ordinary on_press has higher precedence than an Enter binding on
-        // main. Editors, in contrast, let the user override default commands.
+        // Plain Enter activates a button before bindings. Shift+Enter is a
+        // fallback after bindings; editors can override their own commands.
         if !editor
             && mods == 0
             && key == Key::Enter
@@ -234,9 +234,11 @@ impl Dispatcher {
             }
         } else if editor && let Some(cmd) = Command::key(key, mods) {
             self.edit_command(s, cmd, cx)?;
-        } else if mods == 0
-            && key == Key::Enter
+        } else if key == Key::Enter
             && let Some(t) = stop.filter(|s| s.actions.has(Actions::PRESS))
+            // Matching button down and completed-press bindings already
+            // returned above. Reserve an up-only shortcut for release too.
+            && (mods == 0 || (!editor && mods == input::MOD_SHIFT && b.winner(key, Up, mods).is_none()))
         {
             cx.bare(t.id, press());
         } else if mods == 0 {

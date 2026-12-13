@@ -539,6 +539,10 @@ defmodule Emerge.UI.Event do
   For standard activation, prefer `on_press/1` over `on_click/1` because it
   also works with focused `Enter`.
 
+  On a focused button, plain `Enter` activates `on_press/1` before key bindings.
+  `Shift+Enter` also activates the button unless a matching `on_key_down/2`,
+  `on_key_up/2`, or `on_key_press/2` binding handles that shortcut.
+
   ## Examples
 
   This is a conventional action button: pressing it sends `:save` to the target

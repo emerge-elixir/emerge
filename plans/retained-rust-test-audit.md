@@ -97,10 +97,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0107, T0109, T0110 (partial) | [Visual pointer coordinates (§69)](partial-coverage.md): Use the actual Wayland cursor and installed stationary boundaries under nested scroll, translation and rotation, with new hits and old-only misses. |
 | T0106, T0111, T0112, T0113, T0114, T0121 (partial) | [Nested rotated thumb (§70)](partial-coverage.md): Private Wayland reports default cursor, hover expansion and withdrawal, thumb/track grip, click precedence, out-of-port drag and release on a turned inner bar. |
 | T0104 (partial) | [Window resize and cursor (§71)](partial-coverage.md): A private compositor resizes twice: verify resize payload, actual committed size, installed local actions at old and new points and the default cursor. Existing stages cover fractional mapping. |
+| T0091 (partial) | [Shift+Enter fallback (§73)](partial-coverage.md): Plain and shifted Enter activate a focused button, except that a matching Shift+Enter shortcut wins. Check all modifiers, down/up/completion, subset and replaced bindings, and multiline newlines. |
 
-These 346 cases move to **Witness**: 775 witnessed, 243 partial, 0 gaps, 50 changed, 119 retired.
-
-**Open Enter policy (still Partial):** T0091: [modifier matrix and binding probe (§72)](partial-coverage.md). Multiline accepts Shift+Enter. On an ordinary focused button the retained default accepts only plain Enter, leaving Shift+Enter to an explicit binding. The historical default matched both.
+These 347 cases move to **Witness**: 776 witnessed, 242 partial, 0 gaps, 50 changed, 119 retired.
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 
