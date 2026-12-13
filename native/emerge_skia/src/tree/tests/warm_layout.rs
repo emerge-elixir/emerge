@@ -102,6 +102,7 @@ fn a_label_changes_ink_route_and_alignment_independently() {
         ]))
         .unwrap();
     let initial = draw(&mut r).to_vec();
+    let hot = hot_label(&r, 1);
     let size = measure("Hello");
     for (red, click, align, output) in [
         (false, true, 0, Outputs::Draw),
@@ -119,6 +120,7 @@ fn a_label_changes_ink_route_and_alignment_independently() {
                 Ok(())
             })
             .unwrap();
+        hot(&r);
         if output == Outputs::Both {
             assert_eq!(visits(&r, Place), [1, 2]);
             for pass in [Measure, Flow, Reflow] {
@@ -155,12 +157,14 @@ fn a_keyed_row_reorders_two_labels_without_measuring_either_run() {
         ]))
         .unwrap();
     let initial = draw(&mut r).to_vec();
+    let hot = hot_label(&r, 2);
     let host = bounds(&r, 1);
     let attachment = |r: &Raster, id| r.tree.elements.slots[r.tree.elements.ids[&id]].attachment;
     let old = [2, 3].map(|id| attachment(&r, id));
     for ids in [[3, 2], [2, 3]] {
         r.tree.patch(&order(1, 1, &ids)).unwrap();
         draw(&mut r);
+        hot(&r);
         assert_eq!(visits(&r, Measure), [1]);
         assert!(visits(&r, Flow).is_empty() && visits(&r, Reflow).is_empty());
         assert!((1..=3).all(|id| ran(&r, Place, id)));
@@ -427,4 +431,60 @@ fn every_multiline_caret_follows_the_installed_width_and_strike_after_a_clean_re
         assert_eq!(picks(&initial), first);
         assert_eq!(initial.rasterize().unwrap(), pixels);
     }
+}
+
+#[test]
+fn a_clean_label_needs_neither_a_measure_pass_nor_new_glyph_metrics() {
+    let label = |red| block(&[text("Hello")[2..].to_vec(), color([red, 0, 0])]);
+    for wrapped in [false, true] {
+        let mut r = Raster::default();
+        let nodes = wrapped
+            .then(|| node(1, 3, block(&[]), &[2]))
+            .into_iter()
+            .chain([node(2, 5, label(200), &[])])
+            .collect::<Vec<_>>();
+        r.tree.upload(&upload(&nodes)).unwrap();
+        let first = draw(&mut r).to_vec();
+        let hot = hot_label(&r, 1);
+        assert_eq!(visits(&r, Measure).len(), nodes.len());
+        let frame = bounds(&r, 2);
+        for red in [0, 200] {
+            draw(&mut r);
+            assert!(r.tree.layers.trace.is_empty());
+            assert_eq!(bounds(&r, 2), frame);
+            r.tree.patch(&set(2, 5, label(red))).unwrap();
+            draw(&mut r);
+            hot(&r);
+            assert_eq!(r.tree.layers.trace.len(), nodes.len());
+            assert!(
+                r.tree
+                    .layers
+                    .trace
+                    .iter()
+                    .all(|&(p, _, o)| p == Compose && o == Outputs::Draw)
+            );
+            assert_eq!(bounds(&r, 2), frame);
+            assert_eq!(first == r.pixels(), red == 200);
+            check_fresh(&r);
+        }
+    }
+}
+
+// Detached dense strikes don't go through the sampled/sparse query counter.
+// Track the actual strike and the number of shaped runs instead.
+fn hot_label(r: &Raster, shapes: usize) -> impl Fn(&Raster) + use<> {
+    let strike = |r: &Raster| {
+        let t = &r.tree;
+        t.layers
+            .text
+            .strike(t.layers.runs[t.elements.ids[&2]])
+            .clone()
+    };
+    let first = strike(r);
+    let check = move |r: &Raster| {
+        assert_eq!(r.tree.layers.text.shapes, shapes);
+        assert!(std::sync::Arc::ptr_eq(&first, &strike(r)));
+    };
+    check(r);
+    check
 }
