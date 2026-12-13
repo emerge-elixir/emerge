@@ -247,3 +247,81 @@ fn file_and_bytes_share_the_sealed_picture_but_not_the_declaration_or_hit_lifeti
         assert_eq!(l.pictures.counts(), (1, 1));
     }
 }
+
+#[test]
+fn a_vector_removed_before_first_draw_survives_idle_eviction_only_while_pinned() {
+    const NAME: &str = "test_assets/cache_complex.svg";
+    let mut l = Loader::new(crate::raster_assets::Settings {
+        sources: vec![format!("{}/../../priv", env!("CARGO_MANIFEST_DIR"))],
+        svg_tree_max_entries: 1,
+        svg_tree_max_bytes: 1 << 20,
+        ..Default::default()
+    })
+    .unwrap();
+    let wire = |w, h, fit| {
+        upload(&[node(
+            1,
+            9,
+            block(&[
+                images::path(NAME),
+                vec![64, 1],
+                px(1, w),
+                px(2, h),
+                vec![54, fit],
+            ]),
+            &[],
+        )])
+    };
+    let evict = |l: &mut Loader| {
+        assert!(matches!(
+            l.load("test_assets/single_axis_wide.svg".into()),
+            Source::Picture(_)
+        ))
+    };
+    // Never draw the first declaration. Subsequent iterations leave the
+    // newly loaded picture idle for the next size or fit.
+    {
+        let mut r = Raster::default();
+        r.tree.upload(&wire(16., 8., 0)).unwrap();
+        settle(&mut r, &mut l);
+        r.tree.patch(&patch(1, 0, &[])).unwrap();
+    }
+    for (w, h) in [(24., 24.), (68., 68.), (200., 200.), (68., 34.)] {
+        let draw_at = |r: &mut Raster| {
+            r.tree.refresh(w as f32, h as f32, 1.).unwrap();
+            r.tree.seal().unwrap()
+        };
+        let render = |fit| {
+            let full = wire(w, h, fit);
+            let mut cold = Raster::default();
+            cold.tree.upload(&full).unwrap();
+            settle(&mut cold, &mut images::loader());
+            draw_at(&mut cold).rasterize().unwrap()
+        };
+        for fit in [0, 1] {
+            let expected = render(fit);
+            assert!(expected.as_chunks::<4>().0.iter().any(|p| p[3] == 255));
+            let full = wire(w, h, fit);
+            let pinned = {
+                let mut r = Raster::default();
+                r.tree.upload(&full).unwrap();
+                r.tree.bind_ready_pictures(&l.pictures);
+                assert!(!r.tree.needs_images());
+                draw_at(&mut r)
+            };
+            evict(&mut l);
+            assert!(pinned.rasterize().unwrap() == expected);
+            drop(pinned);
+            assert!(l.pictures.named(NAME).is_none());
+            let mut r = Raster::default();
+            r.tree.upload(&full).unwrap();
+            r.tree.bind_ready_pictures(&l.pictures);
+            assert!(r.tree.needs_images());
+            settle(&mut r, &mut l);
+            assert!(draw_at(&mut r).rasterize().unwrap() == expected);
+        }
+        if w != h {
+            assert!(render(0) != render(1));
+        }
+    }
+}
