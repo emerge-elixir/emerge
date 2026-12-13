@@ -441,6 +441,14 @@ impl Receipt {
 #[derive(Clone, Default)]
 pub(crate) struct Frame(Option<Arc<Vec<Receipt>>>);
 impl Frame {
+    #[cfg(test)]
+    pub(in crate::tree) fn single_run(&self) -> std::sync::Weak<Run> {
+        let [Receipt::Size(run, _, _)] = self.0.as_ref().unwrap().as_slice() else {
+            panic!("expected one size receipt");
+        };
+        Arc::downgrade(run)
+    }
+
     pub(crate) fn observe(&self, at: Instant) {
         if let Some(batch) = &self.0 {
             for receipt in batch.iter() {

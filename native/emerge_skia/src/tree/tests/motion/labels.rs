@@ -672,3 +672,63 @@ fn a_content_retry_spends_only_the_interval_since_its_first_installation() {
         assert!(old.rasterize().unwrap() == pixels);
     }
 }
+
+#[test]
+fn an_empty_publication_severs_the_label_source_before_its_last_reader_releases() {
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let mut apply =
+        |t: &mut Tree, ms, wire: Bytes| p.apply(&wire, 1.).unwrap().install_at(t, at(ms));
+    let doc = |s| label(owner(vec![1, 1], true, 1000.), text(s), false);
+    let a = natural("S", 1.);
+    let b = natural("Something", 1.);
+    let c = natural("new", 1.);
+    apply(&mut t, 0, doc("S"));
+    verify(&mut t, start, 1., a, "S", false)
+        .size_frame
+        .observe(start);
+    apply(&mut t, 100, set(4, 5, text("Something")));
+    verify(&mut t, at(100), 1., a, "Something", false)
+        .size_frame
+        .observe(at(100));
+    let old = verify(&mut t, at(600), 1., (a + b) / 2., "Something", false);
+    old.size_frame.observe(at(600));
+    let run = old.size_frame.single_run();
+    let saved = old.rasterize().unwrap();
+    let key = old.hits.target_at(old.viewport, 2., 3.).unwrap().0;
+    apply(&mut t, 650, set(4, 5, text("pending target")));
+    apply(&mut t, 650, patch(1, 0, &[]));
+    t.sample_motion(at(650));
+    t.refresh(600., 60., 1.).unwrap();
+    let empty = t.seal().unwrap();
+    empty.size_frame.observe(at(650));
+    assert!(t.root.is_none() && !t.motion_active() && !t.elements.attrs.motion.has_tracks());
+    assert!(empty.rasterize().unwrap().iter().all(|&v| v == 0));
+    assert!(empty.hits.target_at(empty.viewport, 2., 3.).is_none());
+    assert!(!empty.hits.has_target(key));
+    apply(&mut t, 700, doc("new"));
+    old.size_frame.observe(at(710));
+    let fresh = verify(&mut t, at(720), 1., c, "new", false);
+    assert!(!fresh.hits.has_target(key));
+    fresh.size_frame.observe(at(720));
+    assert!(!t.motion_active());
+    assert!(old.hits.has_target(key));
+    assert!(old.rasterize().unwrap() == saved);
+    assert!(run.upgrade().is_some());
+    drop(old);
+    // Reuse any now-vacant receipt slot without tearing down the live session.
+    apply(&mut t, 800, set(4, 5, text("S")));
+    verify(&mut t, at(800), 1., c, "S", false)
+        .size_frame
+        .observe(at(800));
+    assert!(run.upgrade().is_none());
+    verify(&mut t, at(1300), 1., (c + a) / 2., "S", false)
+        .size_frame
+        .observe(at(1300));
+    verify(&mut t, at(1800), 1., a, "S", false)
+        .size_frame
+        .observe(at(1800));
+    assert!(!t.motion_active());
+}
