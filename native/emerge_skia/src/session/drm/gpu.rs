@@ -74,3 +74,17 @@ impl CanvasTarget {
         Ok(Arc::new(data))
     }
 }
+
+#[cfg(test)]
+impl CanvasTarget {
+    pub(super) fn check_text_phase(&mut self) {
+        crate::tree::check_text_phase(
+            |scene| {
+                self.surface.canvas().clear(Color::TRANSPARENT);
+                self.painter.record(self.surface.canvas(), scene).unwrap();
+                Arc::into_inner(self.read().unwrap()).unwrap()
+            },
+            true,
+        );
+    }
+}

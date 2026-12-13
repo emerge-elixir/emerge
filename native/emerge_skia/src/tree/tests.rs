@@ -39,6 +39,7 @@ mod size;
 mod slider;
 mod svg_pictures;
 mod text_align;
+pub(super) mod text_phase;
 mod topology;
 mod transforms;
 mod viewport;

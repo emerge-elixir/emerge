@@ -307,5 +307,6 @@ mod tests {
             }
         }
         stats.check_device_timer(3);
+        r.canvas.check_text_phase();
     }
 }

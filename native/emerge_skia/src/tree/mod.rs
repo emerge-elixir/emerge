@@ -1033,12 +1033,12 @@ impl Tree {
 }
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::{background_fixture, image_fixture};
 #[cfg(all(
     test,
     target_os = "linux",
     feature = "drm",
     any(feature = "opengl", feature = "vulkan")
 ))]
-pub(crate) use tests::drm_scene;
-#[cfg(test)]
-pub(crate) use tests::{background_fixture, image_fixture};
+pub(crate) use tests::{drm_scene, text_phase::check_text_phase};

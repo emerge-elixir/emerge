@@ -130,8 +130,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0232, T0237 (partial) | [Dynamic-only and split-opacity reuse (§105)](partial-coverage.md): Count actual pixel reuse for identical and changed animation samples and for moving opacity across overlapping draws, including failed submission and retry. |
 | T0198, T0234 (partial) | [Bitmap-only edge invalidation (§106)](partial-coverage.md): Toggle the borrowed host mask with unchanged image geometry; refresh a bitmap visible solely through its bleed. Compare cold pixels, reuse and hit boundaries. |
 | T0308 (partial) | [Shared artwork and last-reader release (§107)](partial-coverage.md): Observe real bitmap charges, weak vector aliases and replay across independent sealed drawings and a clone after dropping the loader and tree. |
+| T0197, T0201 (partial) | [Wide italics and fractional GPU placement (§108)](partial-coverage.md): Compare recorded text with unscrolled controls on raster and real GL/Vulkan targets across large offsets, scale and rotation. Verify warm reuse, preserved extent and non-rounded GPU coverage. |
 
-These 420 cases move to **Witness**: 849 witnessed, 169 partial, 0 gaps, 50 changed, 119 retired.
+These 422 cases move to **Witness**: 851 witnessed, 167 partial, 0 gaps, 50 changed, 119 retired.
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 
