@@ -16,6 +16,22 @@ defmodule EmergeSkia.LiveAdmissionTest do
     %{r: r}
   end
 
+  test "only an intentionally empty upload produces an initial clear frame", %{r: r} do
+    assert {:ok, {s, 0}} = Native.renderer_revision_nif(r, nil)
+    assert {:error, _} = Native.renderer_upload(r, <<0>>)
+    assert {:ok, {^s, 0}} = Native.renderer_revision_nif(r, nil)
+    assert {:error, "no presented frame is available yet"} = EmergeSkia.render_to_pixels(r)
+    refute_received {:emerge_skia_frame, _}
+
+    empty = <<"EMRG", 11, 0::64, 0::64, 0::32, 0::32>>
+    assert :ok = Native.renderer_upload(r, empty)
+    assert {:ok, {^s, 1}} = Native.renderer_revision_nif(r, nil)
+    clear = :binary.copy(<<0>>, 4 * 4 * 4)
+    assert Emerge.TestSupport.Headless.pixels() == clear
+    assert {:ok, ^clear} = EmergeSkia.render_to_pixels(r)
+    refute_received {:emerge_skia_frame, _}
+  end
+
   test "a bit-offset maximal wire is accepted; exceeding it or truncating it is atomic", %{r: r} do
     len = @max - 92
     payload = :binary.copy(<<0>>, len)

@@ -491,7 +491,7 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
       end
     end
 
-    defp start(mode, kind \\ :text) do
+    defp start_peer(mode) do
       sock = System.fetch_env!("WAYLAND_DISPLAY")
 
       assert Path.type(sock) == :absolute && !File.exists?(sock),
@@ -506,6 +506,11 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
         ])
 
       assert_receive {^p, {:data, {:eol, "READY"}}}, 3000
+      p
+    end
+
+    defp start(mode, kind \\ :text) do
+      p = start_peer(mode)
       v = start_supervised!({View, [to: self(), kind: kind]})
       assert_receive {^p, {:data, {:eol, "FOCUS"}}}, 3000
       assert_receive {:routed, :focused}, 3000
@@ -519,6 +524,50 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
     end
 
     defp cmd(p, line), do: Port.command(p, line <> "\n")
+
+    test "configure and a malformed first upload do not present application content" do
+      alias EmergeSkia.Native
+      p = start_peer("slider")
+
+      {:ok, r} =
+        EmergeSkia.start(%Emerge.Config{
+          output: %Emerge.Config.Window{backend: :wayland, size: {96, 48}},
+          renderer: [api: :raster, raster_present: :cpu],
+          input: [events: [:resize]],
+          assets: [otp_app: :emerge]
+        })
+
+      try do
+        reported(p, "FOCUS")
+        reported(p, "FRAME")
+        :ok = EmergeSkia.set_input_target(r, self())
+        assert {:ok, {session, 0}} = Native.renderer_revision_nif(r, nil)
+        cmd(p, "resize 144 72")
+        assert_receive {:emerge_skia_event, {:resized, {144, 72, 1.0}}}, 2000
+        # Wayland maps a transparent surface even at application revision zero.
+        reported(p, "SIZE 144 72")
+        reported(p, "FRAME")
+        assert {:ok, clear} = EmergeSkia.render_to_pixels(r)
+        assert clear == :binary.copy(<<0>>, 144 * 72 * 4)
+        assert {:error, _} = Native.renderer_upload(r, <<0>>)
+        assert {:ok, {^session, 0}} = Native.renderer_revision_nif(r, nil)
+        assert {:ok, ^clear} = EmergeSkia.render_to_pixels(r)
+        empty = <<"EMRG", 11, 0::64, 0::64, 0::32, 0::32>>
+        assert :ok = Native.renderer_upload(r, empty)
+        assert {:ok, {^session, 1}} = Native.renderer_revision_nif(r, nil)
+        cmd(p, "resize 96 48")
+        reported(p, "SIZE 96 48")
+        reported(p, "FRAME")
+        assert {:ok, smaller} = EmergeSkia.render_to_pixels(r)
+        assert smaller == :binary.copy(<<0>>, 96 * 48 * 4)
+        assert {:ok, {^session, 1}} = Native.renderer_revision_nif(r, nil)
+      after
+        EmergeSkia.stop(r)
+        cmd(p, "quit")
+        assert_receive {^p, {:exit_status, 0}}, 2000
+      end
+    end
+
     # If the peer's done raced an in-flight client rectangle commit, v3
     # requires the client to defer its state push until a matching done.
     defp reported(p, "TEXT " <> _ = text),
