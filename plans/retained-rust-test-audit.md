@@ -126,8 +126,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0134, T0136 (partial) | [DRM idle reads and capture ownership (§101)](partial-coverage.md): Verify CPU pixels survive padded scanout replacement, upload returns CPU pixels and real GL/Vulkan rendering does not read back until capture. No physical scanout claim. |
 | T0324 (partial) | [Unchanged generation replay (§102)](partial-coverage.md): Replay two same-sized output generations, distinguishing real new deliveries and installation serials from captures while preserving the accepted base and click route. |
 | T0185 (partial) | [Repeated and hidden video feeds (§103)](partial-coverage.md): Verify installed acceptance receipts and exact pixels across ordinary copies, two switching Nearby overlays and removal. |
+| T0194, T0195, T0199, T0200 (partial) | [Nested ink splits under shared alpha (§104)](partial-coverage.md): Insert, update beside and remove a middle subtree. Check every winner, one shared fade, untouched neighbour work, cold frames and clean pixel reuse. |
 
-These 411 cases move to **Witness**: 840 witnessed, 178 partial, 0 gaps, 50 changed, 119 retired.
+These 415 cases move to **Witness**: 844 witnessed, 174 partial, 0 gaps, 50 changed, 119 retired.
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 
