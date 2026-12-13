@@ -12,9 +12,22 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
          %Emerge.Config{
            output: %Emerge.Config.Window{backend: :wayland, size: {96, 48}},
            renderer: [api: :raster, raster_present: :cpu],
-           input: [events: if(opts[:kind] == :mouse, do: [:pointer_button], else: [])],
+           input: [events: Map.get(%{mouse: [:pointer_button], size: [:resize]}, opts[:kind], [])],
            assets: [otp_app: :emerge]
          }}
+      end
+
+      def render(%{kind: :size}) do
+        row([width(fill()), height(fill()), focus_on_mount(), Event.on_focus(:focused)], [
+          el(
+            [width(fill()), height(fill()), Background.color(:red), Event.on_click(:left)],
+            none()
+          ),
+          el(
+            [width(fill()), height(fill()), Background.color(:blue), Event.on_click(:right)],
+            none()
+          )
+        ])
       end
 
       def render(%{kind: :bar}) do
@@ -709,6 +722,39 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
       cmd(p, "cursor")
       reported(p, "CURSOR DEFAULT")
       refute_received {:routed, _}
+    end
+
+    test "configure resizes the committed window and remaps clicks without resetting the cursor" do
+      {p, _, r} = start("slider", :size)
+      for device <- ["POINTER", "FRAME"], do: reported(p, device)
+      cmd(p, "mouse_enter 60")
+      default_cursor(p)
+
+      click = fn x, y, side, local ->
+        cmd(p, "mouse_move #{x} #{y}")
+        cmd(p, "button 1")
+        cmd(p, "button 0")
+        assert_receive {:routed, {^side, %{x: ^local, y: at}}}, 2000
+        assert at == y
+        default_cursor(p)
+      end
+
+      click.(60, 24, :right, 12.0)
+
+      for {w, h, side, local, ink} <- [
+            {144, 72, :left, 60.0, <<255, 0, 0, 255>>},
+            {96, 48, :right, 12.0, <<0, 0, 255, 255>>}
+          ] do
+        cmd(p, "resize #{w} #{h}")
+        assert_receive {:raw, {:resize, {^w, ^h, 1.0}}}, 2000
+        reported(p, "SIZE #{w} #{h}")
+        pixel(r, 60, ink)
+        default_cursor(p)
+        click.(60, 24, side, local)
+        click.(w - 1, h - 1, :right, w / 2 - 1)
+      end
+
+      stop(p)
     end
 
     test "a scrolled quarter-turned thumb owns its grip and track until outside release" do

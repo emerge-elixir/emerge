@@ -21,6 +21,7 @@ static struct wl_display *display;
 static Res *surface, *xdg, *top, *keyboard, *ime, *frame, *buffer, *device,
     *source, *pointer, *touch;
 static int slider_mode, strip_mode, configured, entered, pasting = -1;
+static int resizing;
 static uint32_t serial, saved, pointer_enter;
 static Res *cursor_surface, *cursor_buffer, *selected_cursor, *shell;
 static int default_image;
@@ -69,6 +70,11 @@ static void report_strip(Res *resource) {
   wl_shm_buffer_end_access(b);
   printf("STRIP %s\n", strip);
 }
+static void configure(int width, int height) {
+  struct wl_array states = {0};
+  xdg_toplevel_send_configure(top, width, height, &states);
+  xdg_surface_send_configure(xdg, wl_display_next_serial(display));
+}
 static void commit_surface(Client *c, Res *r) {
   if (r != surface) {
     if (r == cursor_surface && cursor_buffer) {
@@ -86,9 +92,7 @@ static void commit_surface(Client *c, Res *r) {
     return;
   }
   if (!configured && xdg && top) {
-    struct wl_array states = {0};
-    xdg_toplevel_send_configure(top, 96, 48, &states);
-    xdg_surface_send_configure(xdg, wl_display_next_serial(display));
+    configure(96, 48);
     configured = 1;
   }
   if (frame) {
@@ -97,6 +101,12 @@ static void commit_surface(Client *c, Res *r) {
     frame = NULL;
   }
   if (buffer) {
+    if (resizing) {
+      struct wl_shm_buffer *b = wl_shm_buffer_get(buffer);
+      assert(b);
+      printf("SIZE %d %d\n", wl_shm_buffer_get_width(b),
+             wl_shm_buffer_get_height(b));
+    }
     if (strip_mode)
       report_strip(buffer);
     wl_buffer_send_release(buffer);
@@ -301,6 +311,9 @@ static int command(int fd, uint32_t flags, void *p) {
                                0, 0, 0);
     wl_keyboard_send_key(keyboard, wl_display_next_serial(display), 0, key, 1);
     wl_keyboard_send_key(keyboard, wl_display_next_serial(display), 0, key, 0);
+  } else if (sscanf(line, "resize %d %d", &begin, &end) == 2) {
+    resizing = 1;
+    configure(begin, end);
   } else if (sscanf(line, "mouse_enter %d", &begin) == 1) {
     pointer_enter = wl_display_next_serial(display);
     selected_cursor = NULL;
