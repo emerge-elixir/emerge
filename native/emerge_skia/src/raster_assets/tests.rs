@@ -1,9 +1,9 @@
 use super::*;
 use std::{fs, os::unix::fs::symlink, path::PathBuf};
 
-struct Temp(PathBuf);
+pub(crate) struct Temp(pub(crate) PathBuf);
 impl Temp {
-    fn new(label: &str) -> Self {
+    pub(crate) fn new(label: &str) -> Self {
         // TMPDIR itself may be a symlink (e.g. /var on macOS). The exact-file
         // controls must test the grant, not accidentally refuse its parent.
         let path = std::env::temp_dir()
@@ -13,7 +13,7 @@ impl Temp {
         fs::create_dir(&path).unwrap();
         Self(path)
     }
-    fn loader(&self) -> Loader {
+    pub(crate) fn loader(&self) -> Loader {
         Loader::new(Settings {
             sources: vec![self.0.to_str().unwrap().into()],
             decode_at_size: false,

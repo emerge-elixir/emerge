@@ -31,7 +31,7 @@ pub(crate) use svg::Pictures;
 pub(crate) use svg::default_cursor;
 pub(crate) use usage::Usage;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 use format::Format;
 const MIB: usize = 1024 * 1024;
 const MAX_FILE: usize = 64 * MIB;

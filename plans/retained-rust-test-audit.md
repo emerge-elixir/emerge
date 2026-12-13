@@ -115,8 +115,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0745 (partial) | [Natural Image measurements (§88)](partial-coverage.md): Bind generated 10×20 and 30×40 PNGs to the same name. Distinguish changed dimensions from changed pixels and pending refresh in Measure, frames and picks. |
 | T0732 (partial) | [Last size cancellation (§89)](partial-coverage.md): Cancel the only resolved El width at mid-run with image completion on either side of cleanup. Compare bound dimensions, ordinary pixels, picks, prior scene and eventual idle. |
 | T0315, T0316 (partial) | [Vector removal and idle eviction (§90)](partial-coverage.md): Remount before first rasterization, displace the sole idle slot and replay pinned pictures. Prove a miss after pin release and compare both fits at four sizes against fresh vector output. |
+| T0320 (partial) | [Live SVG alias renewal (§91)](partial-coverage.md): Recover a missing file and replace a still-resident SVG name via the worker. Check earlier failed and ready scenes, changed follower geometry, ink and picks without an upload. |
 
-These 396 cases move to **Witness**: 825 witnessed, 193 partial, 0 gaps, 50 changed, 119 retired.
+These 397 cases move to **Witness**: 826 witnessed, 192 partial, 0 gaps, 50 changed, 119 retired.
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 

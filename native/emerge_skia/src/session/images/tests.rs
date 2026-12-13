@@ -242,3 +242,55 @@ fn gated(loader: Loader, signal: &Signal) -> (Assets, Sender<()>) {
     );
     (assets, release)
 }
+
+#[test]
+fn a_missing_svg_becomes_ready_and_renews_a_resident_alias_without_an_edit() {
+    let dir = crate::raster_assets::tests::Temp::new("svg-renewal");
+    let mut assets = Assets::new(dir.loader());
+    let signal = Signal::default();
+    let mut tree = Tree::for_session(0);
+    let name = "renew.svg";
+    tree.upload(&crate::tree::image_fixture(name)).unwrap();
+    let frame = |tree: &mut Tree| {
+        tree.refresh(80., 100., 1.).unwrap();
+        tree.seal().unwrap()
+    };
+    let open = |tree: &mut Tree, assets: &mut Assets| {
+        assert!(!assets.drive(tree, &signal).unwrap());
+        signal.wait(Some(Instant::now() + Duration::from_secs(5)));
+        assert!(assets.drive(tree, &signal).unwrap());
+        assert!(!tree.needs_images());
+        frame(tree)
+    };
+    let rewrite = |height, color| {
+        let xml = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="{height}"><rect width="80" height="{height}" fill="{color}"/></svg>"#
+        );
+        std::fs::write(dir.0.join(name), xml).unwrap();
+    };
+    let check = |s: &crate::tree::Scene, h: usize, rgba| {
+        let data = s.rasterize().unwrap();
+        let pixels = data.as_chunks::<4>().0;
+        assert_eq!(pixels[80 * 3 + 2], rgba);
+        assert_eq!(pixels[80 * h + 2], [0, 0, 255, 255]);
+        let (_, id, x, y) = s.hits.target_at(s.viewport, 2., h as f32 + 1.).unwrap();
+        assert_eq!((id, x, y), (3, 2., 1.));
+        data
+    };
+    let failed = open(&mut tree, &mut assets);
+    let missing = check(&failed, 64, [254, 242, 242, 255]);
+    rewrite(80, "red");
+    assets.refresh(&mut tree);
+    let red = open(&mut tree, &mut assets);
+    let first = check(&red, 80, [255, 0, 0, 255]);
+    assert!(assets.pictures.named(name).is_some());
+    rewrite(40, "lime");
+    assets.refresh(&mut tree);
+    assert!(frame(&mut tree).rasterize().unwrap() == first);
+    let green = open(&mut tree, &mut assets);
+    let second = check(&green, 40, [0, 255, 0, 255]);
+    assert!(!assets.drive(&mut tree, &signal).unwrap());
+    assert!(frame(&mut tree).rasterize().unwrap() == second);
+    assert!(check(&red, 80, [255, 0, 0, 255]) == first);
+    assert!(check(&failed, 64, [254, 242, 242, 255]) == missing);
+}
