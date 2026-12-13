@@ -105,8 +105,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0800, T0801, T0803 (partial) | [Wrapped labels and sealed carets (§78)](partial-coverage.md): Measure only the WrappedRow on narrowing and compare fresh and pinned multiline caret grids across font and width edits. Check actual clean-pass reuse. |
 | T0768 (partial) | [Filtering a warmed Todo port (§79)](partial-coverage.md): Drop four rows to one and none, then restore. Check gap withdrawal, range, control position, cold frames, picks and raster at overflowing and fitting heights. |
 | T0759, T0760, T0777, T0797 (partial) | [Sampled width work (§80)](partial-coverage.md): Check finite and looping width samples against literal pixels and hit edges, actual work counts, literal fixed shortcuts, unmeasured moving text and terminal receipts. |
+| T0673, T0674 (partial) | [Single-line native edits (§81)](partial-coverage.md): Predict a new caret and glyph on fixed and fill fields, without placement, sibling work or changed click geometry. Distinguish changed-run measurement from the removed paint-only tag. |
 
-These 368 cases move to **Witness**: 797 witnessed, 221 partial, 0 gaps, 50 changed, 119 retired.
+These 370 cases move to **Witness**: 799 witnessed, 219 partial, 0 gaps, 50 changed, 119 retired.
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 
