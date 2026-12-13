@@ -208,3 +208,119 @@ fn a_borrowed_bitmap_edge_is_paint_only_even_inside_a_recorded_port() {
         assert_eq!(pixel(&r, 1, 10), [255, 0, 0, 255]);
     }
 }
+
+#[test]
+fn a_scroll_boundary_withdraws_borrowed_ink_without_changing_the_image_box() {
+    use super::super::boundaries::uniform;
+    let host = |port: bool| {
+        block(&[
+            px(1, 18.),
+            px(2, 18.),
+            uniform(14, 1.),
+            uniform(13, 4.),
+            color(STRIP),
+            vec![7, port.into()],
+        ])
+    };
+    let cold = |port| {
+        let mut r = Raster::default();
+        r.tree
+            .upload(&upload(&[
+                node(1, 3, host(port), &[2]),
+                node(
+                    2,
+                    9,
+                    block(&[path(WIDE), px(1, 16.), px(2, 16.), vec![54, 1], vec![40, 1]]),
+                    &[],
+                ),
+            ]))
+            .unwrap();
+        load(&mut r.tree, &mut loader());
+        r.draw(24., 20., 1.).unwrap();
+        r
+    };
+    let mut r = cold(false);
+    let original = r.pixels().to_vec();
+    let slot = bounds(&r, 2);
+    let at = |r: &Raster, x: usize| r.pixels().as_chunks::<4>().0[24 * 8 + x];
+    let image = at(&r, 8);
+    assert_ne!(image, [0, 0, 255, 255]);
+    for port in [true, false] {
+        r.tree.patch(&set(1, 3, host(port))).unwrap();
+        let expected = cold(port);
+        for again in [false, true] {
+            r.prepare(24., 20., 1.)
+                .unwrap()
+                .submit(|pixels, reused| {
+                    assert_eq!(reused, again);
+                    assert!(pixels == expected.pixels());
+                    Ok(())
+                })
+                .unwrap();
+            assert_eq!(bounds(&r, 2), slot);
+            assert!(r.tree.next_image().is_none());
+            assert_eq!(at(&r, 0), if port { [0, 0, 255, 255] } else { image });
+            assert_eq!(at(&r, 1), image);
+            assert_eq!(r.hit_at(0.5, 8.), None);
+            assert_eq!(r.hit_at(1.5, 8.), Some((2, 0.5, 7.)));
+        }
+    }
+    assert!(r.pixels() == original);
+}
+
+#[test]
+fn an_offscreen_bitmap_refresh_updates_its_only_visible_texel_band() {
+    use crate::raster_assets::{Input, digest};
+    let mut r = Raster::default();
+    r.tree
+        .upload(&upload(&[
+            node(1, 1, block(&[px(1, 26.), px(2, 16.)]), &[2, 3]),
+            node(2, 4, nearby::chip(24., 16., [0, 255, 0], true), &[]),
+            node(
+                3,
+                9,
+                block(&[
+                    path("edge.png"),
+                    px(1, 2.),
+                    px(2, 16.),
+                    vec![54, 1],
+                    vec![40, 1],
+                ]),
+                &[],
+            ),
+        ]))
+        .unwrap();
+    let mut l = loader();
+    for (refresh, rgba) in [(false, [255, 0, 0, 255]), (true, [0, 0, 255, 255])] {
+        if refresh {
+            r.tree.refresh_images();
+            r.prepare(24., 16., 1.)
+                .unwrap()
+                .submit(|_, reused| {
+                    assert!(reused);
+                    Ok(())
+                })
+                .unwrap();
+        }
+        let (ticket, _) = r.tree.next_image().unwrap();
+        let png = crate::services::png(2, 2, &mut rgba.repeat(4)).unwrap();
+        let input = Input::Bytes(digest(&png), r.tree.input_budget.copy(&png).unwrap());
+        assert!(l.fulfill(Request::Open(input, false), |s| {
+            r.tree.complete_image(&ticket, s)
+        }));
+        for again in [false, true] {
+            r.prepare(24., 16., 1.)
+                .unwrap()
+                .submit(|pixels, reused| {
+                    assert_eq!(reused, again);
+                    for (i, &p) in pixels.as_chunks::<4>().0.iter().enumerate() {
+                        assert_eq!(p, if i % 24 == 23 { rgba } else { [0, 255, 0, 255] }, "{i}");
+                    }
+                    Ok(())
+                })
+                .unwrap();
+            assert_eq!(bounds(&r, 3).x, 24.);
+            assert_eq!(r.hit_at(23.5, 8.), Some((2, 23.5, 8.)));
+        }
+    }
+}
