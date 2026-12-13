@@ -146,8 +146,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0557, T0558 (partial) | [Input eligibility through motion and blockers (§121)](partial-coverage.md): Move an animated hit boundary, switch routes without changing pixels and reject a handoff. Test focus selection and passive front mount changes against sealed readers. |
 | T0384, T0444 (partial) | [Warm paired shares and opacity retries (§122)](partial-coverage.md): Measure warm preparation through seal separately from raster replay. Reject and retry midpoint, verify synchronized geometry and alpha, pinned readers and no paint-only layout. |
 | T0536, T0537, T0541, T0542 (partial) | [Same-instant restarts and delayed terminals (§123)](partial-coverage.md): Compare weight reversal and regular restarts on one occurrence. Delay an old claim across acceptance or sealing of a new goal and verify independent source, origin and retirement. |
+| T0533, T0534 (partial) | [Terminal scroll and metric selection (§124)](partial-coverage.md): Introduce live scroll from a zero range and hover metrics at the exact deadline. Retry the lost terminal with newer scroll input and replay pinned preterminal picks. |
 
-These 458 cases move to **Witness**: 887 witnessed, 131 partial, 0 gaps, 50 changed, 119 retired.
+These 460 cases move to **Witness**: 889 witnessed, 129 partial, 0 gaps, 50 changed, 119 retired.
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 

@@ -857,3 +857,107 @@ fn a_sparse_edit_revalidates_the_metric_source_inside_a_running_box() {
     assert_eq!(t.layers.runs[t.elements.ids[&4]].metrics.size, 18.);
     t.seal().unwrap();
 }
+
+#[test]
+fn a_dropped_terminal_width_cannot_rewind_hover_metrics_or_new_scroll_input() {
+    use interaction::styles::{Inbox, Selection};
+    let doc = |width, offset, size| {
+        upload(&[
+            node(
+                1,
+                1,
+                block(&[px(1, 600.), px(2, 60.), vec![8, 1], number(38, offset)]),
+                &[2],
+            ),
+            node(2, 4, block(&[width, px(2, 40.)]), &[3]),
+            node(3, 1, block(&[vec![1, 0], px(2, 40.)]), &[4, 5, 6]),
+            node(4, 4, nearby::chip(200., 40., [0, 255, 0], true), &[]),
+            node(
+                5,
+                5,
+                block(&[
+                    number(16, size),
+                    state(46, &[number(16, 20.)]),
+                    text("Interaction metrics")[2..].to_vec(),
+                    vec![40, 1],
+                ]),
+                &[],
+            ),
+            node(
+                6,
+                4,
+                block(&[vec![1, 0], px(2, 40.), color([0, 0, 255]), vec![40, 1]]),
+                &[],
+            ),
+        ])
+    };
+    let start = Instant::now();
+    let mut t = Tree::for_session(0);
+    Publisher::new(0)
+        .apply(&doc(pixel_spec(1, &[600., 900.]), 0., 10.), 1.)
+        .unwrap()
+        .install_at(&mut t, start);
+    let seal = |t: &mut Tree| {
+        t.refresh(600., 60., 1.).unwrap();
+        t.seal().unwrap()
+    };
+    let port = t.elements.ids[&1];
+    let text_key = t.elements.ids[&5];
+    present_initial(&mut t, start, 600., 60., 1.);
+    assert_eq!(t.layers.scroll.view(port).range, [0.; 2]);
+    t.sample_motion(start + Duration::from_millis(500));
+    drop(seal(&mut t));
+    assert_eq!(t.layers.scroll.view(port).range, [150., 0.]);
+    assert!(scrolling::set_input(&mut t, 1, [0.5, 0.], 1, None));
+    let mid = seal(&mut t);
+    assert_eq!(t.layers.scroll.view(port).offset(), [75., 0.]);
+    let end = start + Duration::from_secs(1);
+    t.sample_motion(end - Duration::from_micros(1));
+    let before = seal(&mut t);
+    let saved = before.rasterize().unwrap();
+    let prior = t.layers.frames[text_key].width;
+    let key = before.hits.target_at(before.viewport, 52., 3.).unwrap().0;
+    let inbox = Inbox::default();
+    let mut hover = Selection::default();
+    hover.over.push(key);
+    assert!(inbox.post(&hover));
+    assert!(inbox.collect(&mut t, false));
+    for (retry, offset) in [(false, 150.), (true, 75.)] {
+        if retry {
+            assert!(scrolling::set_input(&mut t, 1, [0.25, 0.], 2, None));
+        }
+        t.sample_motion(end);
+        let s = seal(&mut t);
+        let receipt = t.motion_endpoints();
+        let mut plain = Tree::default();
+        plain.upload(&doc(px(1, 900.), offset, 20.)).unwrap();
+        let expected = seal(&mut plain);
+        assert!(s.rasterize().unwrap() == expected.rasterize().unwrap());
+        assert!(t.layers.frames[text_key].width > prior);
+        assert_eq!(t.layers.runs[text_key].metrics.size, 20.);
+        assert_eq!(t.layers.scroll.view(port).offset(), [offset as f32, 0.]);
+        assert_eq!(
+            s.hits.target_at(s.viewport, 202. - offset as f32, 3.),
+            Some((key, 5, 2., 3.))
+        );
+        let x = plain.layers.frames[plain.elements.ids[&6]].x - offset as f32 + 2.;
+        let (_, id, u, v) = s.hits.target_at(s.viewport, x, 3.).unwrap();
+        assert_eq!((id, u, v), (6, 2., 3.));
+        if retry {
+            receipt.observe(end);
+            assert!(!t.motion_active());
+        } else {
+            drop(receipt);
+            assert!(t.motion_active());
+        }
+        assert!(before.rasterize().unwrap() == saved);
+        assert_eq!(
+            before.hits.target_at(before.viewport, 52., 3.).unwrap().0,
+            key
+        );
+        assert_eq!(
+            mid.hits.target_at(mid.viewport, 127., 3.),
+            Some((key, 5, 2., 3.))
+        );
+    }
+}
