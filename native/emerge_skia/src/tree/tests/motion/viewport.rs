@@ -755,3 +755,136 @@ fn cancelling_the_last_size_track_uses_the_bound_image_even_during_cleanup() {
         assert_eq!(old.hits.target_at(old.viewport, 319., 191.).unwrap().1, 2);
     }
 }
+
+#[test]
+fn a_refused_release_retries_the_accepted_offer_and_retires_only_on_delivery() {
+    enum Offer {
+        Unchanged,
+        Viewport,
+        Parent,
+        FillToFixed,
+    }
+    use Offer::*;
+    for (axis, kind) in [(1, 1), (2, 3)] {
+        let xy = |x, y| if axis == 1 { (x, y) } else { (y, x) };
+        let host = |n| block(&[px(axis, n), px(3 - axis, 12.)]);
+        let doc = |root, first| {
+            upload(&[
+                node(1, kind, root, &[2, 3]),
+                node(2, 4, first, &[]),
+                node(
+                    3,
+                    4,
+                    block(&[
+                        vec![axis, 0],
+                        px(3 - axis, 12.),
+                        color([0, 0, 255]),
+                        vec![40, 1],
+                    ]),
+                    &[],
+                ),
+            ])
+        };
+        for offer in [Unchanged, Viewport, Parent, FillToFixed] {
+            let resized = !matches!(offer, Unchanged);
+            let extent = if resized { 800. } else { 600. };
+            let split = if resized { 600. } else { 300. };
+            let root = |n| {
+                if matches!(offer, Viewport) || matches!(offer, FillToFixed) && n == 600. {
+                    block(&[vec![axis, 0], px(3 - axis, 12.)])
+                } else {
+                    host(n)
+                }
+            };
+            let from = if resized {
+                vec![axis, 0]
+            } else {
+                px(axis, 40.)
+            };
+            let goal = if resized {
+                [vec![axis, 3], 3f64.to_be_bytes().to_vec()].concat()
+            } else {
+                vec![axis, 0]
+            };
+            let red = [255, 0, 0];
+            let run = keyframes(
+                &[block(&[from]), block(std::slice::from_ref(&goal))],
+                1000.,
+                "linear",
+                &[0],
+            );
+            let first = block(&[goal, px(3 - axis, 12.), color(red), vec![40, 1], run]);
+            for scale in [0.5, 1., 2.] {
+                let mut r = Raster::with_tree(Tree::for_session(0));
+                let mut p = Publisher::new(0);
+                let start = Instant::now();
+                let end = start + Duration::from_secs(1);
+                p.apply(&doc(root(600.), first.clone()), scale)
+                    .unwrap()
+                    .install_at(&mut r.tree, start);
+                // Keep the viewport fixed for the pure model edit.
+                let viewport = if matches!(offer, Parent) { 800. } else { 600. };
+                let (w, h) = xy(viewport * scale, 12. * scale);
+                r.draw(w, h, scale).unwrap();
+                r.tree.motion_endpoints().observe(start);
+                r.tree.sample_motion(end - Duration::from_micros(1));
+                let old = r.draw(w, h, scale).unwrap().to_vec();
+                let (x, y) = xy(500. * scale, 3. * scale);
+                let hit = r.hit_at(x, y).unwrap();
+                assert_eq!(hit.0, 3);
+                if matches!(offer, Parent | FillToFixed) {
+                    p.apply(&set(1, kind, host(extent)), scale)
+                        .unwrap()
+                        .install_at(&mut r.tree, end);
+                }
+                let (w, h) = xy(extent as f32 * scale, 12. * scale);
+                let mut plain = Raster::default();
+                plain
+                    .tree
+                    .upload_scaled(
+                        &doc(
+                            root(extent),
+                            block(&[px(axis, split), px(3 - axis, 12.), color(red), vec![40, 1]]),
+                        ),
+                        scale,
+                    )
+                    .unwrap();
+                let expected = plain.draw(w, h, scale).unwrap();
+                r.tree.sample_motion(end);
+                assert!(r.tree.layout(w, h, f32::MAX).is_err());
+                assert!(r.tree.motion_active());
+                assert!(r.pixels() == old);
+                assert_eq!(r.hit_at(x, y), Some(hit));
+                let err = r
+                    .prepare(w, h, scale)
+                    .unwrap()
+                    .submit(|candidate, _| {
+                        assert!(candidate == expected);
+                        Err("release refused".into())
+                    })
+                    .unwrap_err();
+                assert_eq!(err, "release refused");
+                drop(r.tree.motion_endpoints());
+                assert!(r.tree.motion_active());
+                assert!(r.pixels() == old);
+                assert_eq!(r.hit_at(x, y), Some(hit));
+                assert_eq!(r.tree.encode(), doc(root(extent), first.clone()));
+                r.tree.sample_motion(end);
+                assert!(r.draw(w, h, scale).unwrap() == expected);
+                r.tree.motion_endpoints().observe(end);
+                assert!(!r.tree.motion_active());
+                for id in [2, 3] {
+                    assert_eq!(bounds(&r, id), bounds(&plain, id));
+                }
+                for u in [split as f32 - 2., split as f32 + 2.] {
+                    let (x, y) = xy(u * scale, 3. * scale);
+                    assert_eq!(r.hit_at(x, y), plain.hit_at(x, y));
+                }
+                let draws = r.draws;
+                r.draw(w, h, scale).unwrap();
+                assert_eq!(r.draws, draws);
+                assert!(r.tree.layers.trace.is_empty());
+            }
+        }
+    }
+}
