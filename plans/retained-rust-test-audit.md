@@ -123,6 +123,8 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 
 These 401 cases move to **Witness**: 830 witnessed, 188 partial, 0 gaps, 50 changed, 119 retired.
 
+**Headless Vulkan admission (still Partial):** [§97](partial-coverage.md) reproduced a missing release dispatcher error on CPU-only builds (T0163) and absent PRIME producer dispatch on the documented standalone Vulkan build (T0164). A successful export with Wayland compiled does not cover the standalone artifact.
+
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 
 ## Findings at the audited revision
