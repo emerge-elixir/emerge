@@ -542,3 +542,133 @@ fn a_settled_natural_observer_needs_no_samples_or_layout_between_label_edits() {
         }
     }
 }
+
+#[test]
+fn a_measured_content_detour_is_an_edit_but_its_discarded_drawing_starts_no_clock() {
+    enum Detour {
+        Coalesced,
+        Refused,
+        Reversed,
+        Retried,
+        Displayed,
+    }
+    use Detour::*;
+    let (a, b, c) = (
+        natural("S", 1.),
+        natural("Something", 1.),
+        natural("Something else", 1.),
+    );
+    let quarter = a + 0.25 * (b - a);
+    for path in [Coalesced, Refused, Reversed, Retried, Displayed] {
+        let mut p = Publisher::new(0);
+        let mut t = Tree::for_session(0);
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut apply =
+            |t: &mut Tree, ms, wire: Bytes| p.apply(&wire, 1.).unwrap().install_at(t, at(ms));
+        let show = |t: &mut Tree, ms, width, s| {
+            let scene = verify(t, at(ms), 1., width, s, false);
+            scene.size_frame.observe(at(ms));
+            scene
+        };
+        apply(
+            &mut t,
+            0,
+            label(owner(vec![1, 1], true, 1000.), text("S"), false),
+        );
+        show(&mut t, 0, a, "S");
+        apply(&mut t, 100, set(4, 5, text("Something")));
+        show(&mut t, 100, a, "Something");
+        let old = show(&mut t, 350, quarter, "Something");
+        let saved = old.rasterize().unwrap();
+        apply(&mut t, 400, set(4, 5, text("Something else")));
+        match path {
+            Coalesced => (),
+            Refused => {
+                t.sample_motion(at(400));
+                assert!(t.layout(600., 60., 131072.).is_err());
+            }
+            Reversed | Retried => drop(verify(
+                &mut t,
+                at(400),
+                1.,
+                quarter,
+                "Something else",
+                false,
+            )),
+            Displayed => {
+                show(&mut t, 400, quarter, "Something else");
+                show(&mut t, 600, quarter + 0.2 * (c - quarter), "Something else");
+            }
+        }
+        if !matches!(path, Retried) {
+            apply(&mut t, 600, set(4, 5, text("Something")));
+        }
+        if matches!(path, Coalesced | Refused) {
+            // Neither path resolved a new target for the content observer.
+            show(&mut t, 600, (a + b) / 2., "Something");
+            show(&mut t, 1100, b, "Something");
+        } else {
+            let src = if matches!(path, Displayed) {
+                quarter + 0.2 * (c - quarter)
+            } else {
+                quarter
+            };
+            let (goal, s) = if matches!(path, Retried) {
+                (c, "Something else")
+            } else {
+                (b, "Something")
+            };
+            show(&mut t, 600, src, s);
+            show(&mut t, 1100, (src + goal) / 2., s);
+            assert!(t.motion_active());
+            drop(verify(&mut t, at(1600), 1., goal, s, false));
+            assert!(t.motion_active());
+            show(&mut t, 1600, goal, s);
+        }
+        assert!(!t.motion_active());
+        assert!(old.rasterize().unwrap() == saved);
+        assert_eq!(
+            old.hits
+                .target_at(old.viewport, quarter + 1., 3.)
+                .unwrap()
+                .1,
+            3
+        );
+    }
+}
+
+#[test]
+fn a_content_retry_spends_only_the_interval_since_its_first_installation() {
+    let (a, b) = (natural("S", 1.), natural("Something", 1.));
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    p.apply(&label(owner(vec![1, 1], true, 1000.), text("S"), false), 1.)
+        .unwrap()
+        .install_at(&mut t, start);
+    let old = verify(&mut t, start, 1., a, "S", false);
+    old.size_frame.observe(start);
+    let pixels = old.rasterize().unwrap();
+    p.apply(&set(4, 5, text("Something")), 1.)
+        .unwrap()
+        .install_at(&mut t, at(100));
+    t.sample_motion(at(100));
+    assert!(t.layout(600., 60., 131072.).is_err());
+    for (ms, phase, install) in [
+        (150, 0., false),
+        (200, 0., true),
+        (250, 0.05, false),
+        (300, 0.1, true),
+        (1100, 0.9, true),
+        (1200, 1., true),
+    ] {
+        let scene = verify(&mut t, at(ms), 1., a + phase * (b - a), "Something", false);
+        if install {
+            scene.size_frame.observe(at(ms));
+        }
+        assert_eq!(t.motion_active(), ms < 1200);
+        assert!(old.rasterize().unwrap() == pixels);
+    }
+}
