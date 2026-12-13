@@ -47,6 +47,81 @@ defmodule EmergeSkia.VirtualKeysTest do
   defp mouse_tap(r, x), do: Enum.each([:press, :release], &Headless.button(r, &1, x, 40))
   defp key_pixel(p, x), do: binary_part(p, 4 * (40 * 128 + x), 4)
 
+  test "a virtual key takes a tap only when exposed by its port" do
+    {_, r} =
+      Headless.mount(
+        {128, 180},
+        fn ->
+          column([], [
+            Input.text(
+              [
+                width(fill()),
+                height(px(32)),
+                focus_on_mount(),
+                Event.on_focus(:focus),
+                Event.on_blur(:blur),
+                Event.on_change(:edit)
+              ],
+              ""
+            ),
+            column([width(px(120)), height(px(60)), scrollbar_y(), Event.on_scroll(:port)], [
+              el([width(fill()), height(px(100))], none()),
+              el(
+                [
+                  width(fill()),
+                  height(px(40)),
+                  Background.color(:blue),
+                  Interactive.mouse_down([Background.color(:red)]),
+                  Event.virtual_key(tap: {:text, "a"})
+                ],
+                none()
+              ),
+              el([width(fill()), height(px(40))], none())
+            ])
+          ])
+        end,
+        [:text]
+      )
+
+    first = Headless.pixels()
+    assert_receive {:application, :focus}
+    assert key_pixel(first, 10) == <<0, 0, 0, 0>>
+
+    outside = fn ->
+      # y=142 is inside the unscrolled key but outside the stationary port.
+      for phase <- [:press, :release], do: assert(:ok == Headless.button(r, phase, 10, 142))
+      assert_receive {:application, :blur}
+      assert :ok = EmergeSkia.send_input(r, {:key, {:tab, :press, []}})
+      assert_receive {:application, :focus}
+      refute_received {:raw, {:text_commit, _}}
+      refute_received {:application, _}
+    end
+
+    outside.()
+
+    scroll = fn dy, target, ink ->
+      assert :ok = EmergeSkia.send_input(r, {:pointer_scroll, {{0, dy}, {10, 40}}})
+      assert_receive {:application, {:port, %{y: y}}}
+      assert_in_delta y, target, 1.0e-12
+      Headless.pixels_matching(&(key_pixel(&1, 10) == ink))
+    end
+
+    blue = <<0, 0, 255, 255>>
+    scroll.(-100, 100 / 120, blue)
+    :ok = Headless.button(r, :press, 10, 40)
+    Headless.pixels_matching(&(key_pixel(&1, 10) == <<255, 0, 0, 255>>))
+    :ok = Headless.button(r, :release, 10, 40)
+    assert_receive {:raw, {:text_commit, {"a", []}}}
+    assert_receive {:application, {:edit, "a"}}
+    Headless.pixels_matching(&(key_pixel(&1, 10) == blue))
+    refute_received {:application, _}
+    scroll.(100, 0.0, <<0, 0, 0, 0>>)
+    outside.()
+    assert :ok = EmergeSkia.send_input(r, {:text_commit, {"!", []}})
+    assert_receive {:application, {:edit, "a!"}}
+    refute_receive {:application, _}, 30
+  end
+
   for kind <- [:text, :multiline] do
     @kind kind
     test "soft key sequences preserve #{@kind} focus and distinguish physical and synthetic edges" do
