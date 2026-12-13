@@ -17,6 +17,40 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
          }}
       end
 
+      def render(%{kind: :bar}) do
+        # Outer offset 60 puts the 32×64 port at (32,-30). After a quarter
+        # turn its right edge is y=18 and local y runs from x=80 to x=16.
+        column(
+          [
+            width(fill()),
+            height(fill()),
+            scrollbar_y(),
+            scroll_y(0.5),
+            focus_on_mount(),
+            Event.on_focus(:focused),
+            Event.on_scroll(:outer)
+          ],
+          [
+            el([width(fill()), height(px(30))], none()),
+            el(
+              [
+                center_x(),
+                width(px(32)),
+                height(px(64)),
+                Transform.rotate(90),
+                scrollbar_y(),
+                scroll_y(0.25),
+                Scroll.config(thumb: [visibility: :always, color: :green], track: :hit_only),
+                Event.on_click(:body),
+                Event.on_scroll(:inner)
+              ],
+              el([width(fill()), height(px(192)), Background.color(:blue)], none())
+            ),
+            el([width(fill()), height(px(74))], none())
+          ]
+        )
+      end
+
       def render(%{kind: :target, field: {pose, _}}) do
         transform =
           case pose do
@@ -675,6 +709,54 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
       cmd(p, "cursor")
       reported(p, "CURSOR DEFAULT")
       refute_received {:routed, _}
+    end
+
+    test "a scrolled quarter-turned thumb owns its grip and track until outside release" do
+      {p, _, r} = start("slider", :bar)
+      for device <- ["POINTER", "FRAME"], do: reported(p, device)
+      blue = <<0, 0, 255, 255>>
+      green = <<0, 255, 0, 255>>
+      pixel(r, 58, blue)
+      cmd(p, "mouse_enter 58")
+      default_cursor(p)
+      cmd(p, "mouse_move 58 16")
+      pixel(r, 58, green)
+      default_cursor(p)
+      cmd(p, "mouse_move 58 5")
+      pixel(r, 58, blue)
+      cmd(p, "button 1")
+      cmd(p, "button 0")
+      assert_receive {:routed, {:body, %{x: 19.0, y: 22.0}}}, 2000
+      default_cursor(p)
+
+      # 24px thumb with 40px travel. Start at offset 10, grab 6px in.
+      cmd(p, "mouse_move 64 16")
+      pixel(r, 58, green)
+      cmd(p, "button 1")
+      cmd(p, "mouse_move 54 40")
+      assert_receive {:routed, {:inner, %{y: 0.5}}}, 2000
+      cmd(p, "mouse_move 44 40")
+      assert_receive {:routed, {:inner, %{y: 0.75}}}, 2000
+      cmd(p, "button 0")
+      cmd(p, "mouse_move 38 16")
+      pixel(r, 38, green)
+      default_cursor(p)
+
+      # A track press at local y=16 centers the thumb at offset 4.
+      cmd(p, "mouse_move 64 16")
+      pixel(r, 38, blue)
+      cmd(p, "button 1")
+      assert_receive {:routed, {:inner, %{y: 0.1}}}, 2000
+      cmd(p, "mouse_move 48 36")
+      assert_receive {:routed, {:inner, %{y: 0.5}}}, 2000
+      cmd(p, "button 0")
+      cmd(p, "mouse_move 48 16")
+      pixel(r, 48, green)
+      cmd(p, "button 1")
+      cmd(p, "button 0")
+      default_cursor(p)
+      refute_receive {:routed, _}, 50
+      stop(p)
     end
 
     test "scrolling and turning a nested target repick a still pointer before its next move" do

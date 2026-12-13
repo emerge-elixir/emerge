@@ -95,8 +95,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0093, T0094, T0095, T0096, T0103 (partial) | [Editor command and capture edges (§67)](partial-coverage.md): Ctrl/Meta cut and paste, modified commits, primary-selection bounds, Unicode deletion directions and loss of a live selection drag on field remount. |
 | T0108 (partial) | [Clipped soft key (§68)](partial-coverage.md): With the original off-port key still inside the output, check missing, revealed and hidden-again presses, feedback, focus and exactly one edit. |
 | T0107, T0109, T0110 (partial) | [Visual pointer coordinates (§69)](partial-coverage.md): Use the actual Wayland cursor and installed stationary boundaries under nested scroll, translation and rotation, with new hits and old-only misses. |
+| T0106, T0111, T0112, T0113, T0114, T0121 (partial) | [Nested rotated thumb (§70)](partial-coverage.md): Private Wayland reports default cursor, hover expansion and withdrawal, thumb/track grip, click precedence, out-of-port drag and release on a turned inner bar. |
 
-These 339 cases move to **Witness**: 768 witnessed, 250 partial, 0 gaps, 50 changed, 119 retired.
+These 345 cases move to **Witness**: 774 witnessed, 244 partial, 0 gaps, 50 changed, 119 retired.
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 
