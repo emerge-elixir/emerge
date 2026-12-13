@@ -401,3 +401,108 @@ fn a_synthetic_italic_run_pays_for_ink_beyond_the_advance() {
         assert!(first.rasterize().unwrap() == old);
     }
 }
+
+#[test]
+fn a_late_face_and_turn_use_the_current_visual_run_not_the_last_occupied_box() {
+    const LABEL: &str = "j Wii W";
+    let label = |angle, size| {
+        block(&[
+            vec![1, 1],
+            vec![2, 1],
+            number(79, angle),
+            number(16, size),
+            b"\x12\x01\x00\x05local".to_vec(),
+            text(LABEL)[2..].to_vec(),
+            vec![40, 1],
+        ])
+    };
+    let doc = |angle, size| {
+        upload(&[
+            node(1, 1, block(&[px(1, 160.), px(2, 100.)]), &[2, 3]),
+            node(2, 5, label(angle, size), &[]),
+            node(
+                3,
+                4,
+                block(&[vec![1, 0], px(2, 8.), color([0, 0, 255]), vec![40, 1]]),
+                &[],
+            ),
+        ])
+    };
+    let storage = storage::Storage::default();
+    let mut w = Publisher::with_storage(0, storage.clone());
+    let mut t = Tree::for_session(0);
+    w.apply(&doc(33., 12.), 1.).unwrap().install(&mut t);
+    let key = t.elements.ids[&2];
+    let seal = |t: &mut Tree| {
+        t.refresh(160., 100., 1.).unwrap();
+        t.seal().unwrap()
+    };
+    let mut old = None;
+    let mut overhang = false;
+    let mut previous = None;
+    for face in [
+        None,
+        Some(LOBSTER),
+        Some(text::BUNDLED_FONTS[4]),
+        Some(LOBSTER),
+    ] {
+        if let Some(bytes) = face {
+            let before = t.encode();
+            let d = prepare(&mut w, bytes, &storage.media).unwrap();
+            publish(&mut w, d).install(&mut t);
+            assert_eq!(t.encode(), before);
+        }
+        for (i, (angle, size)) in [(33., 12.), (0., 24.), (33., 18.), (0., 12.), (33., 12.)]
+            .into_iter()
+            .enumerate()
+        {
+            if i != 0 {
+                w.apply(&set(2, 5, label(angle, size)), 1.)
+                    .unwrap()
+                    .install(&mut t);
+            }
+            let scene = seal(&mut t);
+            assert_eq!(t.elements.ids[&2], key);
+            let run = t.layers.runs[key];
+            let font = t.layers.text.strike(run).font();
+            assert_eq!(font.size(), size as f32);
+            let (advance, ink) = font.measure_str(LABEL, None);
+            let (_, metrics) = font.metrics();
+            let width = (-ink.left).max(0.) + advance.max(ink.right);
+            let height = metrics.descent - metrics.ascent;
+            overhang |= width > advance;
+            let (sin, cos) = (angle as f32).to_radians().sin_cos();
+            let (x, y) = (width * cos + height * sin, width * sin + height * cos);
+            let occupied = t.layers.frames[key];
+            let fill = t.layers.frames[t.elements.ids[&3]];
+            assert!(
+                (occupied.width - x).abs() < 0.001 && (occupied.height - y).abs() < 0.001,
+                "{occupied:?} vs {x},{y}"
+            );
+            assert!((fill.x - x).abs() < 0.001 && (fill.width - (160. - x)).abs() < 0.001);
+            let pick = scene.hits.target_at(scene.viewport, x + 2., 3.).unwrap();
+            assert_eq!(pick.1, 3);
+            assert!((pick.2 - 2.).abs() < 0.001 && pick.3 == 3.);
+            if i == 0 {
+                assert_ne!(previous, Some(occupied));
+                previous = Some(occupied);
+            } else if i == 4 {
+                assert_eq!(previous, Some(occupied));
+            }
+            let mut plain = Tree::for_session(0);
+            let mut cold = Publisher::new(0);
+            cold.set_fonts(w.fonts().clone());
+            cold.apply(&doc(angle, size), 1.)
+                .unwrap()
+                .install(&mut plain);
+            let pixels = scene.rasterize().unwrap();
+            assert!(pixels == seal(&mut plain).rasterize().unwrap());
+            for (id, rect) in plain.frames() {
+                assert_eq!(t.layers.frames[t.elements.ids[&id]], rect);
+            }
+            let (pinned, expected) = old.get_or_insert((scene, pixels));
+            assert!(pinned.rasterize().unwrap() == *expected);
+        }
+    }
+    assert!(overhang);
+}

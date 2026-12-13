@@ -133,8 +133,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0197, T0201 (partial) | [Wide italics and fractional GPU placement (§108)](partial-coverage.md): Compare recorded text with unscrolled controls on raster and real GL/Vulkan targets across large offsets, scale and rotation. Verify warm reuse, preserved extent and non-rounded GPU coverage. |
 | T0219, T0222, T0223, T0224, T0225 (partial) | [Recorded transformed cards and root alpha (§109)](partial-coverage.md): Exercise clipped glyphs, fractional translation, rotation, scale and repeated group fades against exhaustive pixels and picks. Verify no new child recordings on outer fades. |
 | T0220, T0226, T0227 (partial) | [Independent child visibility and recording (§110)](partial-coverage.md): Distinguish a clipped-away parent box from actual clipping of its descendants. Verify a direct parent repaint preserves the nested recording and local picks. |
+| T0709, T0710, T0715 (partial) | [Late metrics and layout turns (§111)](partial-coverage.md): Reprice both content axes and a fill follower from independent visual glyph metrics across interleaved rotations, size edits and late registered faces. Check fresh and pinned output. |
 
-These 430 cases move to **Witness**: 859 witnessed, 159 partial, 0 gaps, 50 changed, 119 retired.
+These 433 cases move to **Witness**: 862 witnessed, 156 partial, 0 gaps, 50 changed, 119 retired.
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 
