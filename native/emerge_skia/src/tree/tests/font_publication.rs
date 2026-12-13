@@ -323,3 +323,81 @@ fn a_moved_label_selects_its_new_parents_200_or_400_face_unless_overridden() {
         assert!(old.rasterize().unwrap() == regular.0);
     }
 }
+
+#[test]
+fn a_synthetic_italic_run_pays_for_ink_beyond_the_advance() {
+    let frame = |t: &mut Tree| {
+        t.refresh(240., 48., 1.).unwrap();
+        t.seal().unwrap()
+    };
+    const LABEL: &str = "Asset Fonts 123";
+    let label = |weight: &str| {
+        block(&[
+            b"\x12\x01\x00\x05local".to_vec(),
+            number(16, 22.),
+            [19, 0, weight.len() as u8]
+                .into_iter()
+                .chain(weight.bytes())
+                .collect(),
+            b"\x14\x00\x06italic".to_vec(),
+            text(LABEL)[2..].to_vec(),
+            vec![40, 1],
+        ])
+    };
+    let storage = storage::Storage::default();
+    let mut p = Publisher::with_storage(0, storage.clone());
+    let mut fonts = p.fonts().clone();
+    fonts
+        .register("local", 400, false, LOBSTER, &storage.media)
+        .unwrap();
+    p.set_fonts(fonts);
+    let mut t = Tree::for_session(0);
+    p.apply(&upload(&[node(1, 5, label("bold"), &[])]), 1.)
+        .unwrap()
+        .install(&mut t);
+    let first = frame(&mut t);
+    let old = first.rasterize().unwrap();
+    for (weight, synthetic) in [("bold", false), ("semi_bold", true), ("bold", false)] {
+        p.apply(&set(1, 5, label(weight)), 1.)
+            .unwrap()
+            .install(&mut t);
+        let s = frame(&mut t);
+        let k = t.elements.ids[&1];
+        let run = t.layers.runs[k];
+        let font = t.layers.text.strike(run).font();
+        let (advance, ink) = font.measure_str(LABEL, None);
+        let left = (-ink.left).max(0.);
+        let width = left + advance.max(ink.right);
+        assert_eq!(font.is_embolden(), synthetic);
+        assert_eq!(font.skew_x(), if synthetic { -0.25 } else { 0. });
+        assert_eq!(
+            font.typeface().family_name(),
+            if synthetic { "Lobster" } else { "Inter" }
+        );
+        assert!(width > advance);
+        assert_eq!(run.metrics.left, left);
+        assert_eq!(run.metrics.width, width);
+        assert_eq!(t.layers.frames[k].width, width);
+        let hit = |x| {
+            s.hits
+                .target_at(s.viewport, x, 5.)
+                .map(|(_, i, x, y)| (i, x, y))
+        };
+        let edge = (advance + width) * 0.5;
+        assert_eq!(hit(edge), Some((1, f64::from(edge), 5.)));
+        assert_eq!(hit(width + 0.01), None);
+        let pixels = s.rasterize().unwrap();
+        assert_eq!(pixels != old, synthetic);
+        if synthetic {
+            assert!(
+                pixels
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .enumerate()
+                    .any(|(i, rgba)| (i % 240) as f32 > advance && rgba[3] != 0)
+            );
+        }
+        assert!(first.rasterize().unwrap() == old);
+    }
+}
