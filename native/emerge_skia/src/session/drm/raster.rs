@@ -1,4 +1,4 @@
-use super::{Bundle, Scanout, core::Card, kms::Kms};
+use super::{Bundle, Pixels, Scanout, core::Card, kms::Kms};
 use drm::{
     buffer::{Buffer, DrmFourcc},
     control::{Device as _, dumbbuffer::DumbBuffer, framebuffer},
@@ -55,16 +55,23 @@ impl Raster {
             .card
             .map_dumb_buffer(&mut slot.buffer)
             .map_err(|e| e.to_string())?;
-        copy_xrgb(&pixels, &mut map, pitch, w as usize, h as usize)?;
+        let pixels = copy_xrgb(pixels, &mut map, pitch, w as usize, h as usize)?;
         self.next ^= 1;
         Ok(Scanout {
             fb: slot.fb,
-            pixels: super::Pixels::Cpu(Arc::new(pixels)),
+            pixels,
             fence: None,
         })
     }
 }
-fn copy_xrgb(rgba: &[u8], out: &mut [u8], pitch: usize, w: usize, h: usize) -> Result<(), String> {
+// Scanout discards alpha. Keep the original raster, not a second capture copy.
+fn copy_xrgb(
+    rgba: Vec<u8>,
+    out: &mut [u8],
+    pitch: usize,
+    w: usize,
+    h: usize,
+) -> Result<Pixels, String> {
     let row = w.checked_mul(4).ok_or("invalid DRM width")?;
     if row == 0
         || pitch < row
@@ -83,7 +90,7 @@ fn copy_xrgb(rgba: &[u8], out: &mut [u8], pitch: usize, w: usize, h: usize) -> R
             *q = u32::from_be_bytes([0, p[0], p[1], p[2]]).to_ne_bytes();
         }
     }
-    Ok(())
+    Ok(Pixels::Cpu(Arc::new(rgba)))
 }
 #[cfg(test)]
 mod tests {
@@ -91,10 +98,20 @@ mod tests {
     #[test]
     fn pitch_padding_is_not_part_of_the_image() {
         let mut out = [17; 16];
-        copy_xrgb(&[1, 2, 3, 255, 4, 5, 6, 0], &mut out, 8, 1, 2).unwrap();
+        let rgba = vec![1, 2, 3, 255, 4, 5, 6, 0];
+        let original = rgba.as_ptr();
+        let pixels = copy_xrgb(rgba, &mut out, 8, 1, 2).unwrap();
         assert_eq!(out[..4], 0x010203u32.to_ne_bytes());
         assert_eq!(out[8..12], 0x040506u32.to_ne_bytes());
         assert_eq!(out[4..8], [17; 4]);
-        assert!(copy_xrgb(&[0; 8], &mut out, 3, 1, 2).is_err());
+        assert!(copy_xrgb(vec![0; 8], &mut out, 3, 1, 2).is_err());
+
+        let pinned = pixels.clone();
+        drop(pixels);
+        let next = copy_xrgb(vec![0; 8], &mut out, 8, 1, 2).unwrap();
+        assert_eq!(next.cpu().unwrap().as_slice(), [0; 8]);
+        let old = pinned.cpu().unwrap();
+        assert_eq!(old.as_ptr(), original);
+        assert_eq!(old.as_slice(), [1, 2, 3, 255, 4, 5, 6, 0]);
     }
 }

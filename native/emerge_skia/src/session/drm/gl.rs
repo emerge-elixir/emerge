@@ -312,16 +312,25 @@ mod tests {
                     &node,
                 )
             });
-            for rgb in [[53, 79, 201], [97, 59, 17], [99, 101, 103]] {
+            for (reads, rgb) in [[53, 79, 201], [97, 59, 17], [99, 101, 103]]
+                .into_iter()
+                .enumerate()
+            {
                 let scene = crate::tree::drm_scene(rgb, fixture.as_ref().map(|f| &f.0));
                 let mut draw = scene.clone();
                 if let Some((_, pose, _)) = &fixture {
                     draw.video = Some(pose.clone());
                 }
-                let (bo, _) = g.swap(&draw, &pointer).unwrap();
+                let (bo, pixels) = g.swap(&draw, &pointer).unwrap();
                 super::super::tests::check_bo(&bo, &scene);
-                if !upload {
-                    assert_eq!(*g.read().unwrap(), scene.rasterize().unwrap())
+                if upload {
+                    assert!(g.canvas.is_none());
+                    assert_eq!(pixels.cpu().unwrap().as_slice(), scene.rasterize().unwrap());
+                } else {
+                    assert!(matches!(pixels, crate::session::Pixels::DrmTarget));
+                    assert_eq!(g.canvas.as_ref().unwrap().reads, reads);
+                    assert_eq!(*g.read().unwrap(), scene.rasterize().unwrap());
+                    assert_eq!(g.canvas.as_ref().unwrap().reads, reads + 1);
                 }
                 g.pending = Some(bo);
                 if rgb[0] == 97 {

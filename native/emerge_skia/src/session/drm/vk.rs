@@ -281,7 +281,10 @@ mod tests {
             crate::session::video::prime::Worker::vk(r.device.clone(), path.clone().into())
                 .expect("linear host-readable Vulkan import");
         let imported = reader.port.check_on(&path);
-        for rgb in [[53, 79, 201], [97, 59, 17], [99, 101, 103]] {
+        for (reads, rgb) in [[53, 79, 201], [97, 59, 17], [99, 101, 103]]
+            .into_iter()
+            .enumerate()
+        {
             let scene = crate::tree::drm_scene(rgb, Some(&imported));
             let (slot, fence) = r.render(&scene, &pointer).unwrap();
             let mut fd = [libc::pollfd {
@@ -296,7 +299,9 @@ mod tests {
             );
             assert_eq!(fd[0].revents, libc::POLLIN);
             super::super::tests::check_bo(&r.slots[slot].bo, &scene);
+            assert_eq!(r.canvas.reads, reads);
             assert_eq!(*r.canvas.read().unwrap(), scene.rasterize().unwrap());
+            assert_eq!(r.canvas.reads, reads + 1);
             while let Some(next) = r.timer.poll() {
                 std::thread::sleep(next.saturating_duration_since(std::time::Instant::now()));
             }

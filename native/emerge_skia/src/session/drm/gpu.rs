@@ -11,6 +11,8 @@ use std::sync::Arc;
 pub(super) struct CanvasTarget {
     surface: Surface,
     painter: GeometryPainter,
+    #[cfg(test)]
+    pub(super) reads: usize,
 }
 impl CanvasTarget {
     pub fn new(ctx: &mut gpu::DirectContext, (w, h): (u32, u32)) -> Result<Self, String> {
@@ -34,6 +36,8 @@ impl CanvasTarget {
         Ok(Self {
             surface,
             painter: Default::default(),
+            #[cfg(test)]
+            reads: 0,
         })
     }
     pub fn draw(&mut self, scene: &Scene, p: &Pointer, dst: &mut Surface) -> Result<(), String> {
@@ -60,6 +64,10 @@ impl CanvasTarget {
         );
         let stride = s.width() as usize * 4;
         let mut data = vec![0; stride * s.height() as usize];
+        #[cfg(test)]
+        {
+            self.reads += 1;
+        }
         if !s.read_pixels(&info, &mut data, stride, (0, 0)) {
             return Err("DRM GPU capture failed".into());
         }
