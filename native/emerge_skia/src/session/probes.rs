@@ -22,6 +22,7 @@ pub(super) enum Stage {
     Sliced,
     ShortLease,
     RetainTargets,
+    PanicPresenter,
     Handed,
     Uncertain,
 }

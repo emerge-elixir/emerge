@@ -2008,10 +2008,7 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
         end
       end
 
-      test "stop wakes a pinned reader and every waiter while both successor slots are full", %{
-        r: r,
-        v: v
-      } do
+      defp saturate_with_pinned_reader(r, v) do
         assert {:ok, %{session_id: id}} = EmergeSkia.renderer_status(r)
         gate(r, :pinned, true)
         read = Task.async(fn -> EmergeSkia.render_to_pixels(r) end)
@@ -2026,6 +2023,40 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
         end
 
         assert {:error, :busy} = Native.renderer_patch(r, <<255>>)
+        {id, read}
+      end
+
+      test "presenter panic cancels a pinned reader and survives cleanup with both successors full",
+           %{r: r, v: v} do
+        {id, read} = saturate_with_pinned_reader(r, v)
+        gate(r, :panic_presenter, true)
+        assert {:error, "renderer is stopped"} = Task.await(read)
+        refute EmergeSkia.running?(r)
+
+        for _ <- 1..2 do
+          assert :ok = EmergeSkia.stop(r, timeout: 2000)
+
+          assert {:ok,
+                  %{
+                    session_id: ^id,
+                    state: :stopped,
+                    cleanup_complete: true,
+                    failure: %{
+                      reason: "renderer worker panicked",
+                      scope: :session,
+                      recovery: :after_cleanup
+                    }
+                  }} = EmergeSkia.renderer_status(r)
+        end
+
+        for rev <- 3..5, do: refute_received({:emerge_stage, :installed, _, ^rev})
+      end
+
+      test "stop wakes a pinned reader and every waiter while both successor slots are full", %{
+        r: r,
+        v: v
+      } do
+        {id, read} = saturate_with_pinned_reader(r, v)
         tasks = for _ <- 1..4, do: Task.async(fn -> EmergeSkia.stop(r, timeout: 2000) end)
         assert {:error, "renderer is stopped"} = Task.await(read)
         assert [:ok, :ok, :ok, :ok] = Task.await_many(tasks)

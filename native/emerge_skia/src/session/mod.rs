@@ -434,6 +434,11 @@ fn run_binary(
         None => rx.recv().is_ok(),
     };
     while !owner.lifecycle.stop.load(Ordering::Acquire) {
+        #[cfg(all(feature = "stage-probes", panic = "unwind"))]
+        assert!(
+            owner.probes.open(probes::Stage::PanicPresenter),
+            "forced headless presenter panic (probe)"
+        );
         display.controls(owner, &mut env);
         let deadline = display
             .report_due(owner)

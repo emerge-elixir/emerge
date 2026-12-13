@@ -122,8 +122,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0133 (partial) | [Live Vulkan report (§95)](partial-coverage.md): Verify Wayland API, hardware, driver, feedback identity, GPU capture and qualified formats. Confirm real direct input and capture on a shared consumer. §96 separately enforces a pinned Vulkan device without fallback. |
 | T0163, T0164 (partial) | [Standalone headless Vulkan (§§97–98)](partial-coverage.md): Refuse unavailable PRIME producers before the relay, distinguish binary rejection and exact-node errors, and exercise two exports with sync, allocation, release and timer checks in a presenter-free build. |
 | T0131, T0157, T0166 (partial) | [DRM dispatch versus power and raster availability (§99)](partial-coverage.md): Test all five power API choices, compile-time refusal versus actual KMS discovery, and the reported CPU/upload choices in GL-free and GPU builds. No physical output claim. |
+| T0142 (partial) | [Headless presenter unwind (§100)](partial-coverage.md): Panic the actual output owner with both successors full and a capture pinned. Check reader cancellation and health before stop, then completed cleanup and persistent session failure. |
 
-These 406 cases move to **Witness**: 835 witnessed, 183 partial, 0 gaps, 50 changed, 119 retired.
+These 407 cases move to **Witness**: 836 witnessed, 182 partial, 0 gaps, 50 changed, 119 retired.
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 
