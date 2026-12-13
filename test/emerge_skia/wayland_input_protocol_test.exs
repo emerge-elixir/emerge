@@ -17,6 +17,46 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
          }}
       end
 
+      def render(%{kind: :target, field: {pose, _}}) do
+        transform =
+          case pose do
+            :shift -> [Transform.move_x(28), Transform.move_y(-18)]
+            :turn -> [Transform.rotate(90)]
+            _ -> []
+          end
+
+        target =
+          el(
+            [
+              width(px(64)),
+              height(px(12)),
+              Background.color(:red),
+              Interactive.mouse_over([Background.color(:green)]),
+              Event.on_mouse_move(:move),
+              Event.on_mouse_enter(:over),
+              Event.on_mouse_leave(:out) | transform
+            ],
+            none()
+          )
+
+        column(
+          [
+            width(fill()),
+            height(fill()),
+            Background.color(:white),
+            scrollbar_y(),
+            scroll_y(if(pose == :scroll, do: 18 / 96, else: 0.0)),
+            focus_on_mount(),
+            Event.on_focus(:focused)
+          ],
+          [
+            el([width(fill()), height(px(20))], none()),
+            el([width(fill()), height(px(56)), padding_xy(0, 10)], target),
+            el([width(fill()), height(px(68))], none())
+          ]
+        )
+      end
+
       def render(%{kind: :cursor, field: {phase, _}}) do
         focus = [focus_on_mount(), Event.on_focus(:focused)]
 
@@ -631,41 +671,80 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
       stop(p)
     end
 
+    defp default_cursor(p) do
+      cmd(p, "cursor")
+      reported(p, "CURSOR DEFAULT")
+      refute_received {:routed, _}
+    end
+
+    test "scrolling and turning a nested target repick a still pointer before its next move" do
+      {p, v, r} = start("slider", :target)
+      for device <- ["POINTER", "FRAME"], do: reported(p, device)
+      cmd(p, "mouse_enter 12")
+      default_cursor(p)
+
+      for {pose, local} <- [scroll: {34.0, 6.0}, shift: {6.0, 6.0}, turn: {14.0, 4.0}] do
+        cmd(p, "mouse_move 12 36")
+        assert_receive {:routed, {:move, %{x: 12.0, y: 6.0}}}, 2000
+        assert_receive {:routed, {:over, %{x: 12.0, y: 6.0}}}, 2000
+        default_cursor(p)
+        send(v, {:field, {pose, ""}})
+        assert_receive {:routed, {:out, %{x: 12.0, y: 6.0}}}, 2000
+        pixel(r, 34, <<255, 0, 0, 255>>)
+        cmd(p, "mouse_move 13 36")
+        default_cursor(p)
+        cmd(p, "mouse_move 34 18")
+        {x, y} = local
+        assert_receive {:routed, {:move, %{x: ^x, y: ^y}}}, 2000
+        assert_receive {:routed, {:over, %{x: ^x, y: ^y}}}, 2000
+        pixel(r, 34, <<0, 255, 0, 255>>)
+        default_cursor(p)
+        send(v, {:field, {:first, ""}})
+        assert_receive {:routed, {:out, %{x: ^x, y: ^y}}}, 2000
+        pixel(r, 34, <<255, 255, 255, 255>>)
+        default_cursor(p)
+        send(v, {:field, {pose, ""}})
+        assert_receive {:routed, {:over, %{x: ^x, y: ^y}}}, 2000
+        pixel(r, 34, <<0, 255, 0, 255>>)
+        default_cursor(p)
+        send(v, {:field, {:first, ""}})
+        assert_receive {:routed, {:out, %{x: ^x, y: ^y}}}, 2000
+        pixel(r, 34, <<255, 255, 255, 255>>)
+        default_cursor(p)
+      end
+
+      stop(p)
+    end
+
     test "the theme default remains selected through hover, blockers and a growing front panel" do
       {p, v, r} = start("slider", :cursor)
       for device <- ["POINTER", "FRAME"], do: reported(p, device)
 
-      cursor = fn ->
-        cmd(p, "cursor")
-        reported(p, "CURSOR DEFAULT")
-        refute_received {:routed, _}
-      end
-
       cmd(p, "mouse_enter 12")
       assert_receive {:routed, {:over, %{x: 12.0, y: 24.0}}}, 2000
       pixel(r, 12, <<0, 255, 0, 255>>)
-      cursor.()
+      default_cursor(p)
       cmd(p, "mouse_move 25")
-      cursor.()
+      default_cursor(p)
       cmd(p, "mouse_move 52")
       assert_receive {:routed, {:out, %{x: 52.0, y: 24.0}}}, 2000
       pixel(r, 12, <<255, 0, 0, 255>>)
-      cursor.()
+      default_cursor(p)
       cmd(p, "mouse_move 82")
       assert_receive {:routed, {:paper, %{x: 82.0, y: 24.0}}}, 2000
-      cursor.()
+      default_cursor(p)
       send(v, {:field, {:style, ""}})
       pixel(r, 12, <<255, 255, 0, 255>>)
       cmd(p, "mouse_move 16")
       pixel(r, 12, <<0, 255, 0, 255>>)
-      cursor.()
+      default_cursor(p)
       send(v, {:field, {:small, ""}})
       pixel(r, 12, <<0, 0, 255, 255>>)
 
       for x <- [55, 70] do
         pixel(r, x, <<255, 255, 255, 255>>)
         cmd(p, "mouse_move #{x}")
-        cursor.()
+        default_cursor(p)
       end
 
       send(v, {:field, {:grow, ""}})
@@ -675,7 +754,7 @@ if peer = System.get_env("EMERGE_TEST_INPUT_PEER") do
         cmd(p, "mouse_move #{x}")
         assert_receive {:routed, {:panel, %{x: local, y: 24.0}}}, 2000
         assert local == x - 8
-        cursor.()
+        default_cursor(p)
       end
 
       stop(p)

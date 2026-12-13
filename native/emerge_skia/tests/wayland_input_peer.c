@@ -290,7 +290,7 @@ static int command(int fd, uint32_t flags, void *p) {
   }
   line[strcspn(line, "\n")] = 0;
   unsigned key, mods, b, a;
-  int begin, end;
+  int begin, end, y = 24;
   char text[256];
   if (!strcmp(line, "quit")) {
     wl_display_terminate(display);
@@ -308,9 +308,9 @@ static int command(int fd, uint32_t flags, void *p) {
                           wl_fixed_from_int(begin), wl_fixed_from_int(24));
   } else if (!strcmp(line, "cursor")) {
     xdg_wm_base_send_ping(shell, wl_display_next_serial(display));
-  } else if (sscanf(line, "mouse_move %d", &begin) == 1)
+  } else if (sscanf(line, "mouse_move %d %d", &begin, &y) >= 1)
     wl_pointer_send_motion(pointer, 10, wl_fixed_from_int(begin),
-                           wl_fixed_from_int(24));
+                           wl_fixed_from_int(y));
   else if (sscanf(line, "raw_button %u %u", &a, &b) == 2)
     wl_pointer_send_button(pointer, wl_display_next_serial(display), 0, a, b);
   else if (sscanf(line, "button %u", &b) == 1)
