@@ -27,6 +27,39 @@ defmodule EmergeSkia.ScrollingTest do
     )
   end
 
+  test "blocked wheel bursts finish without moving the port or swallowing the reverse input" do
+    {_, r} =
+      Headless.mount({100, 60}, fn -> board(0.0, 60) end, [:pointer_scroll, :pointer_button])
+
+    first = Headless.pixels()
+    point = {10.0, 10.0}
+
+    scroll = fn dy ->
+      :ok = wheel(r, 0, dy, 10, 10)
+      assert_receive {:raw, {:pointer_scroll, {{0.0, ^dy}, ^point}}}
+    end
+
+    for {outward, visible, next, y} <- [
+          {10.0, :first, :second, 1.0},
+          {-10.0, :second, :first, 0.0}
+        ] do
+      assert {:ok, before} = EmergeSkia.render_to_pixels(r)
+      assert before == first == (visible == :first)
+      for n <- 1..4, do: scroll.(outward * n)
+      BoxAssertions.click(r, point, visible, point)
+      assert {:ok, ^before} = EmergeSkia.render_to_pixels(r)
+      refute_received {:application, _}
+      refute_received {:emerge_skia_frame, _}
+      scroll.(-6 * outward)
+      assert_receive {:application, {:board, %{x: 0.0, y: ^y}}}
+      after_move = Headless.pixels()
+      assert after_move == first == (next == :first)
+      refute after_move == before
+      BoxAssertions.click(r, point, next, point)
+      refute_received {:application, _}
+    end
+  end
+
   test "each wheel component goes to the first ancestor able to move in that direction" do
     port = fn name, size, {x, y}, child ->
       el(
