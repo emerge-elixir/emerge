@@ -174,3 +174,123 @@ fn a_keyed_row_reorders_two_labels_without_measuring_either_run() {
         check_fresh(&r);
     }
 }
+
+fn measured(r: &mut Raster) -> LayoutWork {
+    let mut work = LayoutWork::default();
+    r.tree
+        .layout_with_work(180., 170., 1., Some(&mut work))
+        .unwrap();
+    assert_eq!(work.measures, visits(r, Measure).len() as u64);
+    assert_eq!(work.placements, visits(r, Place).len() as u64);
+    work
+}
+
+fn warm_repeat(r: &mut Raster) {
+    let work = measured(r);
+    assert!(r.tree.layers.trace.is_empty());
+    assert!(work.reused_measure && work.reused_placement);
+    draw(r);
+    check_fresh(r);
+}
+
+#[test]
+fn a_taller_control_shifts_a_warm_column_without_remeasuring_its_label() {
+    let control = |h| block(&[px(2, h)]);
+    let mut r = Raster::default();
+    r.tree
+        .upload(&upload(&[
+            node(1, 3, block(&[]), &[2, 3]),
+            node(2, 4, control(10.), &[]),
+            node(3, 3, block(&[vec![40, 1]]), &[4]),
+            node(4, 5, text("Body"), &[]),
+        ]))
+        .unwrap();
+    let cold = measured(&mut r);
+    assert_eq!((cold.measures, cold.placements), (4, 4));
+    warm_repeat(&mut r);
+    let first = r.pixels().to_vec();
+    for h in [20., 10.] {
+        r.tree.patch(&set(2, 4, control(h))).unwrap();
+        let shifted = measured(&mut r);
+        assert_eq!(shifted.placements, 4);
+        assert_eq!(visits(&r, Reflow), [2, 1]);
+        assert!(visits(&r, Flow).is_empty());
+        assert_eq!(visits(&r, Measure), [2, 1]);
+        assert!(!shifted.reused_measure && !shifted.reused_placement);
+        warm_repeat(&mut r);
+        for id in [3, 4] {
+            assert_eq!(bounds(&r, id).y, h as f32);
+        }
+        assert_eq!(r.hit_at(1., h as f32 + 1.), Some((3, 1., 1.)));
+        assert_eq!(r.hit_at(1., h as f32 - 1.), None);
+        assert_eq!(r.pixels() == first, h == 10.);
+    }
+}
+
+#[test]
+fn paragraph_fragments_survive_clean_reads_and_follow_width_and_font_in_a_document() {
+    for (column, words, width, lines) in [
+        (false, "Hello paragraph cache", 120., [3, 3, 3, 3]),
+        (
+            false,
+            "Paragraph inline text stores fragments",
+            120.,
+            [4, 4, 5, 4],
+        ),
+        (true, "alpha beta gamma delta", 128., [2, 3, 4, 2]),
+    ] {
+        let host = |w, size| block(&[px(1, w), number(16, size), number(4, 4.)]);
+        let wire = |w, size| {
+            let label = node(3, 5, text(words), &[]);
+            if column {
+                upload(&[
+                    node(1, 8, host(w, size), &[2, 4]),
+                    node(2, 7, block(&[vec![1, 1]]), &[3]),
+                    label,
+                    node(4, 5, text("tail"), &[]),
+                ])
+            } else {
+                upload(&[node(1, 7, host(w, size), &[3]), label])
+            }
+        };
+        let paragraph = if column { 2 } else { 1 };
+        let fragments = |r: &Raster| {
+            r.tree
+                .layers
+                .paragraphs
+                .fragments(r.tree.elements.ids[&paragraph])
+                .to_vec()
+        };
+        let mut r = Raster::default();
+        r.tree.upload(&wire(width, 16.)).unwrap();
+        for (i, (w, size)) in [(width, 16.), (82., 16.), (82., 19.), (width, 16.)]
+            .into_iter()
+            .enumerate()
+        {
+            if i > 0 {
+                r.tree
+                    .patch(&set(1, if column { 8 } else { 7 }, host(w, size)))
+                    .unwrap();
+            }
+            let work = measured(&mut r);
+            assert!(work.placements > 0);
+            let f = fragments(&r);
+            assert!(ran(&r, Reflow, paragraph));
+            assert_eq!(ran(&r, Measure, 3), i != 1); // No new strike demand on width alone.
+            assert_eq!(
+                f.chunk_by(|a, b| a.baseline[1] == b.baseline[1]).count(),
+                lines[i]
+            );
+            assert_eq!(f.len(), words.split_whitespace().count());
+            if column {
+                assert_eq!(bounds(&r, 4).y, bounds(&r, 2).height + 4.);
+            }
+            warm_repeat(&mut r);
+            assert_eq!(fragments(&r), f);
+            let mut cold = Raster::default();
+            cold.tree.upload(&wire(w, size)).unwrap();
+            draw(&mut cold);
+            assert_eq!(fragments(&cold), f);
+        }
+    }
+}
