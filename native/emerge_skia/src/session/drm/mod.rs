@@ -465,6 +465,19 @@ fn suspend(
 mod tests {
     use super::*;
     #[test]
+    fn reported_raster_paths_match_drm_dispatch_independently_of_the_selected_gpu() {
+        let paths = raster_present("drm", false);
+        assert_eq!(raster_present("drm", true), paths);
+        assert_eq!(Api::parse("raster", "cpu"), Ok(Api::Cpu));
+        if Api::parse("raster", "gpu_upload").is_ok() {
+            assert_eq!(paths, ["gpu_upload", "cpu"]);
+        } else {
+            assert_eq!(paths, ["cpu"]);
+            assert_eq!(Api::parse("auto", "auto"), Ok(Api::Cpu));
+        }
+    }
+
+    #[test]
     fn explicit_api_never_becomes_a_different_renderer() {
         assert_eq!(Api::parse("raster", "auto"), Ok(Api::Cpu));
         assert_eq!(Api::parse("raster", "cpu"), Ok(Api::Cpu));

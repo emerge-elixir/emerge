@@ -889,6 +889,14 @@ struct RendererInfo {
     capabilities: Capabilities,
     vulkan_device: Option<DeviceReport>,
 }
+fn raster_present(backend: &str, gpu: bool) -> Vec<String> {
+    match backend {
+        "drm" if cfg!(feature = "opengl") => vec!["gpu_upload".into(), "cpu".into()],
+        _ if backend != "drm" && gpu => vec![],
+        _ => vec!["cpu".into()],
+    }
+}
+
 #[rustler::nif]
 fn renderer_info(r: ResourceArc<Session>) -> Result<RendererInfo, String> {
     let selected = r.owner.selected.get().unwrap_or(&Selected::Raster);
@@ -905,17 +913,7 @@ fn renderer_info(r: ResourceArc<Session>) -> Result<RendererInfo, String> {
             gpu,
             renderer_cache: false,
             screenshot: !(r.owner.backend == "headless" && gpu),
-            raster_present: if r.owner.backend == "drm" {
-                if cfg!(feature = "opengl") {
-                    vec!["gpu_upload".into(), "cpu".into()]
-                } else {
-                    vec!["cpu".into()]
-                }
-            } else if gpu {
-                vec![]
-            } else {
-                vec!["cpu".into()]
-            },
+            raster_present: raster_present(r.owner.backend, gpu),
             prime_video: !prime_video_formats.is_empty(),
             prime_video_formats,
             direct_gpu_video_formats: r.owner.videos.direct_formats(),
