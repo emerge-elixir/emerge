@@ -258,6 +258,57 @@ defmodule EmergeSkia.DirectVideoFrameTest do
     end
   end
 
+  test "only drawn feeds accept samples across a repeated base and two Nearby overlays" do
+    scene = fn active ->
+      fn ->
+        box = [width(px(1)), height(px(1))]
+        preview = video(box, :preview)
+
+        overlays =
+          for target <- [:secondary, :other] do
+            opacity = if target == active, do: 1.0, else: 0.0
+            Nearby.in_front(el([Transform.alpha(opacity) | box], video(box, target)))
+          end
+
+        row([], [preview, el(box ++ overlays, preview), preview])
+      end
+    end
+
+    {pid, r} = Headless.mount({3, 1}, scene.(:secondary))
+    red = <<255, 0, 0, 255>>
+    green = <<0, 255, 0, 255>>
+    blue = <<0, 0, 255, 255>>
+
+    submit = fn target, pixel, receipt ->
+      f = Frame.binary(pixel, width: 1, height: 1, pixel_format: :rgba8888)
+      assert {:ok, ^receipt} = EmergeSkia.Native.video_frame_submit(r, target, f)
+    end
+
+    frame = fn expected ->
+      assert Headless.pixels() == expected
+      assert {:ok, ^expected} = EmergeSkia.render_to_pixels(r)
+    end
+
+    frame.(<<0::96>>)
+    submit.("other", green, :released)
+    submit.("preview", red, :transferred)
+    frame.(red <> red <> red)
+    submit.("secondary", green, :transferred)
+    frame.(red <> green <> red)
+    submit.("preview", blue, :transferred)
+    frame.(blue <> green <> blue)
+
+    send(pid, {:scene, scene.(:other)})
+    frame.(blue <> blue <> blue)
+    submit.("secondary", green, :released)
+    submit.("other", red, :transferred)
+    frame.(blue <> red <> blue)
+
+    send(pid, {:scene, fn -> none() end})
+    frame.(<<0::96>>)
+    for name <- ~w(preview secondary other), do: submit.(name, red, :released)
+  end
+
   test "duplicate targets share a sample; retarget and remount start empty" do
     make = fn a, b -> row([], Enum.map([a, b], &video([width(px(1)), height(px(1))], &1))) end
 
