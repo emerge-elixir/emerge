@@ -294,3 +294,137 @@ fn paragraph_fragments_survive_clean_reads_and_follow_width_and_font_in_a_docume
         }
     }
 }
+
+#[test]
+fn a_wrapped_row_changes_lines_without_remeasuring_its_three_labels() {
+    let host = |w| {
+        block(&[
+            px(1, w),
+            [number(36, 4.), 6f64.to_be_bytes().to_vec()].concat(),
+        ])
+    };
+    let label = |id, s| node(id, 5, block(&[text(s)[2..].to_vec(), vec![40, 1]]), &[]);
+    let mut r = Raster::default();
+    r.tree
+        .upload(&upload(&[
+            node(1, 2, host(160.), &[2, 3, 4]),
+            label(2, "alpha"),
+            label(3, "beta"),
+            label(4, "gamma"),
+        ]))
+        .unwrap();
+    let cold = measured(&mut r);
+    assert_eq!(cold.measures, 4);
+    warm_repeat(&mut r);
+    let first = r.pixels().to_vec();
+    let shapes = r.tree.layers.text.shapes;
+    for w in [72., 160.] {
+        r.tree.patch(&set(1, 2, host(w))).unwrap();
+        let work = measured(&mut r);
+        assert_eq!(visits(&r, Measure), [1]);
+        assert!(work.placements > 0);
+        assert_eq!(r.tree.layers.text.shapes, shapes);
+        warm_repeat(&mut r);
+        let [a, b, c] = [2, 3, 4].map(|id| bounds(&r, id));
+        for (prev, next) in [(a, b), (b, c)] {
+            let expected = if w == 72. {
+                (0., prev.y + prev.height + 6.)
+            } else {
+                (prev.x + prev.width + 4., 0.)
+            };
+            assert_eq!((next.x, next.y), expected);
+        }
+        assert_eq!(bounds(&r, 1).height, c.y + c.height);
+        for (id, f) in [(2, a), (3, b), (4, c)] {
+            assert_eq!(r.hit_at(f.x + 1., f.y + 1.), Some((id, 1., 1.)));
+        }
+        assert_eq!(r.pixels() == first, w == 160.);
+    }
+}
+
+#[test]
+fn every_multiline_caret_follows_the_installed_width_and_strike_after_a_clean_read() {
+    let attrs = |w, size| {
+        block(&[
+            text("alpha beta gamma delta")[2..].to_vec(),
+            px(1, w),
+            number(16, size),
+        ])
+    };
+    let mount = |w, size| {
+        let mut t = Tree::for_session(0);
+        let mut p = Publisher::new(0);
+        p.apply(&upload(&[node(1, 12, attrs(w, size), &[])]), 1.)
+            .unwrap()
+            .install(&mut t);
+        (p, t)
+    };
+    // Sample the same grid through every resize, including clamping at the
+    // right and bottom of the sealed editor (these are not pointer hits).
+    let picks = |s: &paint::Scene| {
+        let nav = s.navigation.as_ref().unwrap();
+        let key = nav.tab(None, false).unwrap().key;
+        (0..170)
+            .flat_map(|y| {
+                (0..120).map(move |x| {
+                    match nav.pick(key, [x as f64 + 0.5, y as f64 + 0.5], false, false) {
+                        Some(editor::Pick::Caret(i, false)) => i,
+                        _ => panic!("missing caret"),
+                    }
+                })
+            })
+            .collect::<Vec<_>>()
+    };
+    let frame = |t: &Tree| t.layers.frames[t.elements.ids[&1]];
+    let (mut p, mut t) = mount(72., 16.);
+    t.refresh(180., 170., 1.).unwrap();
+    let initial = t.seal().unwrap();
+    let first = picks(&initial);
+    let pixels = initial.rasterize().unwrap();
+    for (i, (w, size, rows)) in [
+        (72., 16., &[0, 6, 11, 17][..]),
+        (120., 16., &[0, 11]),
+        (56., 20., &[0, 5, 11, 14, 17]),
+        (72., 16., &[0, 6, 11, 17]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        p.apply(&set(1, 12, attrs(w, size)), 1.)
+            .unwrap()
+            .install(&mut t);
+        t.refresh(180., 170., 1.).unwrap();
+        let s = t.seal().unwrap();
+        let stops = picks(&s);
+        if i == 0 {
+            assert!(t.layers.trace.is_empty());
+        } else {
+            for pass in [Measure, Reflow, Place] {
+                assert!(t.layers.trace.contains(&(pass, 1, Outputs::Both)));
+            }
+        }
+        let starts = stops.as_chunks::<120>().0;
+        assert!(
+            starts
+                .chunk_by(|a, b| a[0] == b[0])
+                .map(|group| group[0][0])
+                .eq(rows.iter().copied())
+        );
+        let shapes = t.layers.text.shapes;
+        t.refresh(180., 170., 1.).unwrap();
+        assert!(t.layers.trace.is_empty());
+        let repeat = t.seal().unwrap();
+        assert!(s.same_drawing(&repeat));
+        assert_eq!(t.layers.text.shapes, shapes);
+        assert_eq!(picks(&repeat), stops);
+        let (_, mut cold) = mount(w, size);
+        cold.refresh(180., 170., 1.).unwrap();
+        assert_eq!(frame(&t), frame(&cold));
+        let fresh = cold.seal().unwrap();
+        assert_eq!(s.rasterize().unwrap(), fresh.rasterize().unwrap());
+        assert_eq!(stops, picks(&fresh));
+        assert_eq!(stops == first, w == 72.);
+        assert_eq!(picks(&initial), first);
+        assert_eq!(initial.rasterize().unwrap(), pixels);
+    }
+}
