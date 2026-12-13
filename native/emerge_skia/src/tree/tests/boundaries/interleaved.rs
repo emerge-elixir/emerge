@@ -96,3 +96,119 @@ fn a_nested_insertion_splits_warm_ink_but_not_its_opacity_group() {
         check(&mut r, false, true);
     }
 }
+
+fn submit(r: &mut Raster, expect_reuse: bool) {
+    r.prepare(32., 24., 1.)
+        .unwrap()
+        .submit(|_, reused| {
+            assert_eq!(reused, expect_reuse);
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
+fn a_dynamic_only_drawing_reuses_pixels_until_the_sample_changes() {
+    use std::time::{Duration, Instant};
+    let scene = |ink| {
+        upload(&[
+            node(1, 4, block(&[px(1, 22.), px(2, 16.), ink]), &[2]),
+            node(
+                2,
+                4,
+                block(&[
+                    px(1, 14.),
+                    px(2, 8.),
+                    vec![5, 1],
+                    vec![6, 1],
+                    uniform(13, 3.),
+                    color([255; 3]),
+                ]),
+                &[],
+            ),
+        ])
+    };
+    let rows = [[254, 0, 0], [0, 254, 0]].map(|rgb| block(&[color(rgb)]));
+    let mut r = Raster::with_tree(Tree::for_session(0));
+    let start = Instant::now();
+    Publisher::new(0)
+        .apply(&scene(motion::keyframes(&rows, 100., "linear", &[0])), 1.)
+        .unwrap()
+        .install_at(&mut r.tree, start);
+    for (ms, rgb) in [(0, [254, 0, 0]), (50, [127, 127, 0]), (100, [0, 254, 0])] {
+        let mut cold = Raster::default();
+        cold.tree.upload(&scene(color(rgb))).unwrap();
+        let expected = cold.draw(32., 24., 1.).unwrap();
+        let now = start + Duration::from_millis(ms);
+        for reuse in [false, true] {
+            r.tree.sample_motion(now);
+            submit(&mut r, reuse);
+            assert!(r.pixels() == expected);
+            r.tree.motion_endpoints().observe(now);
+        }
+    }
+    assert!(!r.tree.motion_active());
+}
+
+#[test]
+fn moving_the_fade_across_an_overlap_invalidates_only_the_changed_composite() {
+    let scene = |split| {
+        let (outer, inner) = if split { (1., 0.5) } else { (0.5, 1.) };
+        let card = |id, x, rgb| {
+            node(
+                id,
+                4,
+                block(&[
+                    px(1, 18.),
+                    px(2, 16.),
+                    number(31, x),
+                    number(35, inner),
+                    color(rgb),
+                    vec![40, 1],
+                ]),
+                &[],
+            )
+        };
+        upload(&[
+            node(
+                1,
+                1,
+                block(&[px(1, 36.), px(2, 16.), number(35, outer)]),
+                &[2, 3],
+            ),
+            card(2, 0., [255, 0, 0]),
+            card(3, -14., [0, 0, 255]),
+        ])
+    };
+    let mut r = Raster::default();
+    r.tree.upload(&scene(false)).unwrap();
+    submit(&mut r, false);
+    let grouped = r.pixels().to_vec();
+    for split in [true, false] {
+        submit(&mut r, true);
+        let old = r.pixels().to_vec();
+        r.tree.patch(&at(scene(split), 1)).unwrap();
+        let result = r
+            .prepare(32., 24., 1.)
+            .unwrap()
+            .submit(|candidate, reused| {
+                assert!(!reused && candidate != old);
+                Err("not installed".into())
+            });
+        assert_eq!(result.unwrap_err(), "not installed");
+        assert!(r.pixels() == old);
+        submit(&mut r, false);
+        for (i, &p) in r.pixels().as_chunks::<4>().0.iter().enumerate() {
+            let (x, y) = (i % 32, i / 32);
+            let expected = match (x, y) {
+                (0..4, 0..16) => [128, 0, 0, 128],
+                (4..18, 0..16) if split => [64, 0, 128, 192],
+                (4..22, 0..16) => [0, 0, 128, 128],
+                _ => [0; 4],
+            };
+            assert_eq!(p, expected, "{x},{y}");
+        }
+        assert_eq!(r.hit_at(10., 8.), Some((3, 6., 8.)));
+    }
+    assert!(r.pixels() == grouped);
+}
