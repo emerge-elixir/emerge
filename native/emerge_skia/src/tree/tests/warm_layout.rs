@@ -488,3 +488,44 @@ fn hot_label(r: &Raster, shapes: usize) -> impl Fn(&Raster) + use<> {
     check(r);
     check
 }
+
+#[test]
+fn a_changed_root_offer_stops_above_sixty_four_clean_edges() {
+    let root = |w| block(&[px(1, w), px(2, 120.)]);
+    let col = block(&[
+        px(1, 300.),
+        px(2, 80.),
+        [3, 0].into_iter().chain(1f64.to_be_bytes()).collect(),
+    ]);
+    let label = |s| block(&[text(s)[2..].to_vec(), vec![40, 1]]);
+    let rows = std::iter::once(node(1, 3, root(320.), &[2]))
+        .chain((2..65).map(|id| node(id, 3, col.clone(), &[id + 1])))
+        .chain([node(65, 5, label("deep retained text"), &[])])
+        .collect::<Vec<_>>();
+    let mut r = Raster::default();
+    r.tree.upload(&upload(&rows)).unwrap();
+    let first = draw(&mut r).to_vec();
+    assert_eq!(visits(&r, Measure).len(), 65);
+    let leaf = bounds(&r, 65);
+    assert_eq!((leaf.x, leaf.y), (63., 63.));
+    assert!(first.iter().any(|&v| v != 0));
+    assert_eq!(r.hit_at(64., 65.), Some((65, 1., 2.)));
+    for w in [316., 320.] {
+        r.tree.patch(&set(1, 3, root(w))).unwrap();
+        draw(&mut r);
+        assert!(r.tree.layers.trace.iter().all(|&(_, id, _)| id == 1));
+        assert_eq!(bounds(&r, 1).width, w as f32);
+        assert_eq!(visits(&r, Measure), [1]);
+        assert_eq!(r.tree.layers.text.shapes, 1);
+        assert_eq!(bounds(&r, 65), leaf);
+        assert_eq!(r.pixels(), first);
+        assert_eq!(r.hit_at(64., 65.), Some((65, 1., 2.)));
+        check_fresh(&r);
+    }
+    r.tree.patch(&set(65, 5, label("new"))).unwrap();
+    assert_ne!(draw(&mut r), first);
+    assert_eq!(visits(&r, Measure), [65, 64]);
+    assert_eq!(r.tree.layers.text.shapes, 2);
+    assert!(bounds(&r, 65).width < leaf.width);
+    check_fresh(&r);
+}
