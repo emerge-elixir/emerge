@@ -54,3 +54,13 @@ impl fmt::Display for Usage {
         }
     }
 }
+
+#[cfg(test)]
+impl Usage {
+    pub(crate) fn raster_bytes(&self) -> (usize, usize) {
+        (
+            self.encoded.load(Ordering::Relaxed),
+            self.pixels.load(Ordering::Relaxed),
+        )
+    }
+}

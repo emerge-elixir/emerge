@@ -498,3 +498,85 @@ fn failed_or_successful_submit_uses_sealed_image_and_hits_even_after_eviction() 
         assert_eq!(r.hit_at(2., 42.).unwrap().0, 20);
     }
 }
+
+#[test]
+fn duplicate_fits_pin_only_drawn_art_until_the_last_sealed_reader() {
+    use std::sync::Arc;
+    const SVG: &str = "test_assets/single_axis_wide.svg";
+    const UNUSED: &str = "test_assets/single_axis_square.svg";
+    for (name, other, sized, charge) in [
+        (WIDE, GRID, false, 200 * 100 * 4),
+        (WIDE, GRID, true, 40 * 20 * 4),
+        (SVG, UNUSED, false, 0),
+    ] {
+        let mut l = image_loader(sized, 2);
+        let gauges = l.usage();
+        let pictures = l.pictures.clone(); // No idle SVG cache, only weak aliases.
+        let art = |name, fit, alpha| {
+            block(&[
+                path(name),
+                px(1, 20.),
+                px(2, 20.),
+                vec![54, fit],
+                number(35, alpha),
+            ])
+        };
+        let mut t = Tree::for_session(0);
+        let mut w = Publisher::new(0);
+        let doc = upload(&[
+            node(1, 1, block(&[]), &[2, 3, 4]),
+            node(2, 9, art(name, 0, 1.), &[]),
+            node(3, 9, art(name, 1, 1.), &[]),
+            node(4, 9, art(other, 1, 0.), &[]),
+        ]);
+        w.apply(&doc, 1.).unwrap().install(&mut t);
+        for _ in 0..3 {
+            load(&mut t, &mut l);
+        }
+        let source = |id| t.elements.images.source(t.elements.ids[&id]);
+        assert_eq!(source(2), source(3)); // Identity, not identical file contents.
+        assert!(source(4).dimensions().is_some());
+        assert_ne!(source(2), source(4));
+        t.refresh(60., 20., 1.).unwrap();
+        if sized {
+            fit(&mut t, &mut l, (40, 20));
+            assert!(gauges.raster_bytes().0 > 0);
+        } else if name == WIDE {
+            assert_eq!(gauges.raster_bytes().1, charge + 10 * 6 * 4);
+        } else {
+            assert!(pictures.named(UNUSED).is_some());
+        }
+        let first = t.seal().unwrap();
+        let clone = first.clone();
+        assert!(Arc::ptr_eq(&first.drawing, &clone.drawing));
+        w.apply(&set(3, 9, art(name, 1, 0.5)), 1.)
+            .unwrap()
+            .install(&mut t);
+        t.refresh(60., 20., 1.).unwrap();
+        let next = t.seal().unwrap();
+        assert!(!Arc::ptr_eq(&first.drawing, &next.drawing));
+        drop((t, w, l));
+        let pinned = || {
+            assert_eq!(gauges.raster_bytes(), (0, charge));
+            assert_eq!(pictures.named(SVG).is_some(), name == SVG);
+            assert!(pictures.named(UNUSED).is_none());
+        };
+        let replay = |scene: &Scene, alpha| {
+            pinned();
+            let pixels = scene.rasterize().unwrap();
+            let at = |x: usize, y: usize| pixels[4 * (60 * y + x) + 3];
+            assert_eq!(
+                [at(10, 1), at(10, 10), at(30, 1), at(50, 10)],
+                [0, 255, alpha, 0]
+            );
+        };
+        replay(&first, 255);
+        drop(first);
+        replay(&next, 128);
+        drop(next);
+        replay(&clone, 255);
+        drop(clone);
+        assert_eq!(gauges.raster_bytes(), (0, 0));
+        assert!(pictures.named(SVG).is_none());
+    }
+}
