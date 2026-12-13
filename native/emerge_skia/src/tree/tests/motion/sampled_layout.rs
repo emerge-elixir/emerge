@@ -874,3 +874,83 @@ fn a_sparse_first_reader_inherits_the_current_sample_without_ticking_an_empty_br
     d.refresh(150., 80., 1.).unwrap();
     assert!(t.seal().unwrap().rasterize().unwrap() == d.seal().unwrap().rasterize().unwrap());
 }
+
+#[test]
+fn hover_demand_does_not_leak_into_the_underlying_font_sample() {
+    use interaction::styles::{Inbox, Selection};
+    let doc = |font, hover| {
+        upload(&[
+            node(1, 3, block(&[px(1, 180.), px(2, 170.), font]), &[2, 3]),
+            node(
+                2,
+                5,
+                block(&[hover, text("text")[2..].to_vec(), vec![40, 1]]),
+                &[],
+            ),
+            node(3, 4, nearby::chip(60., 10., [0, 0, 255], true), &[]),
+        ])
+    };
+    let over = state(46, &[number(16, 64.)]);
+    let wire = doc(
+        scalar_spec(16, &[16., 48.], 100., "linear", &[0]),
+        over.clone(),
+    );
+    let start = Instant::now();
+    let mut r = Raster::with_tree(Tree::for_session(0));
+    Publisher::new(0)
+        .apply(&wire, 1.)
+        .unwrap()
+        .install_at(&mut r.tree, start);
+    draw(&mut r);
+    r.tree.motion_endpoints().observe(start);
+    let key = r.target_at(3., 3.).unwrap().0;
+    let styles = Inbox::default();
+    for (ms, hover, size, reject) in [
+        (50, false, 32., false),
+        (50, true, 64., true),
+        (50, false, 32., false),
+        (50, true, 64., false),
+        (75, true, 64., false),
+        (75, false, 40., false),
+        (100, false, 48., false),
+    ] {
+        let mut selection = Selection::default();
+        if hover {
+            selection.over.push(key);
+        }
+        styles.post(&selection);
+        styles.collect(&mut r.tree, false);
+        let now = start + Duration::from_millis(ms);
+        r.tree.sample_motion(now);
+        let mut plain = Raster::default();
+        plain
+            .tree
+            .upload(&doc(number(16, size), over.clone()))
+            .unwrap();
+        draw(&mut plain);
+        let y = bounds(&plain, 3).y + 3.;
+        if reject {
+            let old = r.pixels().to_vec();
+            let previous = bounds(&r, 3).y + 3.;
+            let result = r
+                .prepare(180., 170., 1.)
+                .unwrap()
+                .submit(|candidate, reused| {
+                    assert!(!reused && candidate == plain.pixels());
+                    Err("not installed".into())
+                });
+            assert_eq!(result.unwrap_err(), "not installed");
+            drop(r.tree.motion_endpoints());
+            assert!(r.pixels() == old);
+            assert_eq!(r.hit_at(3., previous), Some((3, 3., 3.)));
+            assert_eq!(r.hit_at(3., y), None);
+        } else {
+            assert!(draw(&mut r) == plain.pixels());
+            assert_eq!(bounds(&r, 2), bounds(&plain, 2));
+            assert_eq!(r.hit_at(3., y), Some((3, 3., 3.)));
+            r.tree.motion_endpoints().observe(now);
+        }
+        assert_eq!(r.tree.encode(), wire);
+    }
+    assert!(!r.tree.motion_active());
+}
