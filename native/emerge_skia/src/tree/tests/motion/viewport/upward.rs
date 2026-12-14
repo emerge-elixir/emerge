@@ -241,3 +241,41 @@ fn a_sparse_replacement_only_starts_its_clock_on_display() {
 }
 mod several;
 mod unary;
+
+#[test]
+fn a_natural_parent_releases_without_advancing_or_restarting_its_looping_child() {
+    for axis in [1, 2] {
+        for scale in [0.5, 1., 2.] {
+            for curve in ["linear", "ease_in", "ease_out", "ease_in_out"] {
+                let run = |duration: u64, samples: &[u64]| {
+                    let mut t = Tree::for_session(0);
+                    let start = Instant::now();
+                    let wire = doc(axis, [2, 3], duration as f64 / 1000., 2000., [curve; 2]);
+                    Publisher::new(0)
+                        .apply(&wire, scale)
+                        .unwrap()
+                        .install_at(&mut t, start);
+                    for &us in samples {
+                        let now = start + Duration::from_micros(us);
+                        let u = eased(curve, (us as f64 / duration as f64).min(1.));
+                        let v = eased(curve, (us % 2_000_000) as f64 / 2e6);
+                        let expected = sizes((200. - 160. * u) as f32, 40., v as f32);
+                        check(&mut t, axis, false, now, scale, expected);
+                        t.motion_endpoints().observe(now);
+                        assert!(t.motion_active());
+                    }
+                };
+                for hz in [30, 60, 120] {
+                    let times = (0..=hz).map(|i| i * 1_000_000 / hz).collect::<Vec<_>>();
+                    run(1_000_000, &times);
+                }
+                for end in [1_000_000, 1_100_000] {
+                    run(1_000_000, &[0, 500_000, end, end + 100_000]);
+                }
+                for end in [2_000_000, 2_100_000, 2_001_100_000] {
+                    run(2_000_000, &[0, 500_000, 1_750_000, end, end + 100_000]);
+                }
+            }
+        }
+    }
+}

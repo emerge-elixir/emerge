@@ -76,7 +76,7 @@ fn a_viewport_root_samples_fill_and_pixel_keys_before_its_child_allocates() {
     }
 }
 
-fn eased(curve: &str, v: f64) -> f64 {
+pub(super) fn eased(curve: &str, v: f64) -> f64 {
     match curve {
         "linear" => v,
         "ease_in" => v.powi(3),

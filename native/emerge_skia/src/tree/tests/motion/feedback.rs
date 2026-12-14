@@ -356,6 +356,63 @@ fn a_second_symbolic_loop_cannot_replace_the_accepted_finite_clock() {
     assert!(before.rasterize().unwrap() == pin);
 }
 
+fn mixed(axis: u8, ms: f64, curve: &str) -> Bytes {
+    upload(&[
+        node(
+            1,
+            if axis == 1 { 1 } else { 3 },
+            block(&[px(axis, 600.), px(3 - axis, 12.)]),
+            &[2, 3],
+        ),
+        node(2, 4, owner(axis, 40., ms, curve, false), &[]),
+        node(3, 4, owner(axis, 200., 2000., curve, true), &[]),
+    ])
+}
+
+#[test]
+fn the_finite_curve_uses_the_loop_charge_before_either_goal_changes() {
+    for axis in [1, 2] {
+        for scale in [0.5, 1., 2.] {
+            let band = Band {
+                axis,
+                order: [2, 3],
+                scale,
+            };
+            for curve in ["linear", "ease_in", "ease_out", "ease_in_out"] {
+                let doc = mixed(axis, 1000., curve);
+                for hz in [30, 60, 120] {
+                    let at = Instant::now();
+                    let mut t = Tree::for_session(0);
+                    Publisher::new(0)
+                        .apply(&doc, scale)
+                        .unwrap()
+                        .install_at(&mut t, at);
+                    band.check(&mut t, at, [40., 200.]);
+                    t.motion_endpoints().observe(at);
+                    // The finite origin stays at 40. Only the looping peer
+                    // advances its origin along the remaining eased interval.
+                    let (mut finite_goal, mut loop_goal) = (400., 560.);
+                    let (mut last, mut anchor) = (200., 0.);
+                    for i in 1..=hz {
+                        let us = i * 1_000_000 / hz;
+                        let now = at + Duration::from_micros(us);
+                        let u = viewport::eased(curve, us as f64 / 1e6);
+                        let v = viewport::eased(curve, us as f64 / 2e6);
+                        let prior = 40. + (finite_goal - 40.) * u;
+                        let b = last + (loop_goal - last) * (v - anchor) / (1. - anchor);
+                        let a = 40. + (600. - b - 40.) * u;
+                        band.check(&mut t, now, [a as f32, b as f32]);
+                        t.motion_endpoints().observe(now);
+                        assert!(t.motion_active());
+                        (finite_goal, loop_goal) = (600. - b, 600. - prior);
+                        (last, anchor) = (b, v);
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn mixed_deadlines_release_the_finite_leaf_against_the_frozen_loop_charge() {
     // The sibling (not the upward/content-parent) branch of main's
@@ -376,21 +433,7 @@ fn mixed_deadlines_release_the_finite_leaf_against_the_frozen_loop_charge() {
                 };
                 for (n, charge) in [1000, 1100, 2000, 2100, 2_001_100].into_iter().zip(charges) {
                     let long = n >= 2000;
-                    let wire = upload(&[
-                        node(
-                            1,
-                            if axis == 1 { 1 } else { 3 },
-                            block(&[px(axis, 600.), px(3 - axis, 12.)]),
-                            &band.order,
-                        ),
-                        node(
-                            2,
-                            4,
-                            owner(axis, 40., if long { 2000. } else { 1000. }, curve, false),
-                            &[],
-                        ),
-                        node(3, 4, owner(axis, 200., 2000., curve, true), &[]),
-                    ]);
+                    let wire = mixed(axis, if long { 2000. } else { 1000. }, curve);
                     let mut t = Tree::for_session(0);
                     Publisher::new(0)
                         .apply(&wire, scale)
