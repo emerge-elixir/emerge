@@ -194,8 +194,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0399, T0588 (partial) | [Equal width and structural source compatibility (§174)](partial-coverage.md): Only a plain pixel source can arm a new pixel change during the move. Refuse equal visible running and capped shares in either record order without moving either cell or cancelling a second running owner. |
 | T0406, T0523, T0528, T0529 (partial) | [Equal endpoints, distinct residuals (§175)](partial-coverage.md): Refuse and retry weighted regular and change releases across paint, budget, weight and topology edits. Equal red widths must preserve different blue residual charges and local routes through retirement. |
 | T0553 (partial) | [Four length owners and endpoints (§176)](partial-coverage.md): Enumerate 408 lane configurations, including a changing literal control. For every admitted pair compare quarter samples, residual allocation, pinned replay and all main-axis local picks with cold literal controls, excluding ghost routes. |
+| T0559, T0560 (partial) | [Foreign reset and forecast owner matrix (§177)](partial-coverage.md): Check all four owner sites, both axes and three scales against parent resets and peer forecasts. Fail each admitted boundary and verify the resulting local routes, clear tail and surviving clock on retry. |
 
-These 551 cases move to **Witness**: 980 witnessed, 35 partial, 0 gaps, 53 changed, 119 retired (including the separate contract changes below).
+These 553 cases move to **Witness**: 982 witnessed, 33 partial, 0 gaps, 53 changed, 119 retired (including the separate contract changes below).
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 
