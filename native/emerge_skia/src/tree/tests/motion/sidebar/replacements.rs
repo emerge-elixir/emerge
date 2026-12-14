@@ -686,3 +686,105 @@ fn a_refused_edit_at_motion_or_release_leaves_the_displayed_split_until_retry() 
         }
     }
 }
+
+#[test]
+fn equal_red_endpoints_do_not_prove_the_same_blue_reservation_on_retry() {
+    use super::super::disjoint::ordinary_pose;
+    for regular in [true, false] {
+        for (resize, reorder) in [(false, false), (true, false), (true, true)] {
+            let start = Instant::now();
+            let ms = |n| start + Duration::from_millis(n);
+            let mut p = Publisher::new(0);
+            let mut t = Tree::for_session(0);
+            let doc = |resized, alpha, width: Option<f64>| {
+                let mut a = width.map_or_else(
+                    || owner(triple(), regular, 1000.),
+                    |w| block(&[px(1, w), px(2, 20.), color([255, 0, 0]), vec![40, 1]]),
+                );
+                a[1] += 1;
+                a.extend(number(35, alpha));
+                upload(&[
+                    node(
+                        1,
+                        1,
+                        block(&[px(1, if resized { 750. } else { 600. }), px(2, 20.)]),
+                        &[2, 3],
+                    ),
+                    node(2, 4, a, &[]),
+                    node(
+                        3,
+                        4,
+                        block(&[
+                            if resized {
+                                [vec![1], number(3, 2.)].concat()
+                            } else {
+                                vec![1, 0]
+                            },
+                            px(2, 20.),
+                            color([0, 0, 255]),
+                            vec![40, 1],
+                        ]),
+                        &[],
+                    ),
+                ])
+            };
+            if !regular {
+                p.apply(&row(owner(px(1, 40.), false, 1000.)), 1.)
+                    .unwrap()
+                    .install_at(&mut t, start);
+                show(&mut t, start, 40);
+            }
+            let initial = doc(false, 1., None);
+            let initial = if regular { initial } else { at(initial, 1) };
+            p.apply(&initial, 1.).unwrap().install_at(&mut t, start);
+            let present = |t: &Tree, s: &paint::Scene, time| {
+                s.size_frame.observe(ms(time));
+                t.motion_endpoints().observe(ms(time));
+            };
+            let draw = |t: &mut Tree, time, w, resized, alpha| {
+                ordinary_pose(t, ms(time), doc(resized, alpha, Some(w)), [750., 20.])
+            };
+            let first = draw(&mut t, 0, 40., false, 1.);
+            present(&t, &first, 0);
+            drop(first);
+            let pin = draw(&mut t, 500, 245., false, 1.);
+            present(&t, &pin, 500);
+            let old = pin.rasterize().unwrap();
+            if reorder {
+                p.apply(&order(1, 1, &[3, 2]), 1.)
+                    .unwrap()
+                    .install_at(&mut t, ms(1000));
+
+                let before = t.encode();
+                assert!(p.apply(&order(1, 1, &[2, 3, 2]), 1.).is_err());
+                assert!(t.encode() == before);
+            }
+            let accepted = doc(resize, 0.5, None);
+            p.apply(&at(accepted.clone(), 1), 1.)
+                .unwrap()
+                .install_at(&mut t, ms(1000));
+            t.sample_motion(ms(1000));
+            assert!(t.layout(750., 20., f32::MAX).is_err());
+            assert!(t.encode() == accepted);
+            let lost = draw(&mut t, 1000, 450., resize, 0.5);
+            drop(t.motion_endpoints());
+            assert!(t.motion_active());
+            let end = draw(&mut t, 1000, 450., resize, 0.5);
+            let far = |s: &paint::Scene| {
+                s.hits
+                    .target_at(s.viewport, 700., 2.)
+                    .map(|(_, id, x, y)| (id, x, y))
+            };
+            assert_eq!(far(&end), resize.then_some((3, 250., 2.)));
+            assert_eq!(far(&pin), None);
+            assert!(end.rasterize().unwrap() == lost.rasterize().unwrap());
+            present(&t, &end, 1000);
+            assert!(!t.motion_active());
+            drop(lost);
+            drop(end);
+            drop(draw(&mut t, 1200, 450., resize, 0.5));
+            assert!(!t.motion_active());
+            assert!(old == pin.rasterize().unwrap());
+        }
+    }
+}
