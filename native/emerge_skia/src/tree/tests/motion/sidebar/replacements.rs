@@ -268,3 +268,103 @@ fn a_fill_change_can_join_at_the_old_deadline_or_leave_as_the_last_mover() {
         }
     }
 }
+
+#[test]
+fn two_independent_rows_commit_both_terminal_splits_or_neither() {
+    let cell = |rgb, moving: bool| {
+        let fields = [vec![1, 0], px(2, 12.), color(rgb), vec![40, 1]];
+        let run = || {
+            keyframes(
+                &[block(&[px(1, 40.)]), block(&[vec![1, 0]])],
+                1000.,
+                "linear",
+                &[0],
+            )
+        };
+        block(
+            &fields
+                .into_iter()
+                .chain(moving.then(run))
+                .collect::<Vec<_>>(),
+        )
+    };
+    let red = [255, 0, 0];
+    let blue = [0, 0, 255];
+    let lane = block(&[px(1, 300.), px(2, 12.)]);
+    let doc = |moving| {
+        upload(&[
+            node(1, 1, block(&[px(1, 600.), px(2, 12.)]), &[2, 3]),
+            node(2, 1, lane.clone(), &[4, 5]),
+            node(3, 1, lane.clone(), &[6, 7]),
+            node(4, 4, cell(red, moving), &[]),
+            node(5, 4, cell(blue, false), &[]),
+            node(6, 4, cell(red, moving), &[]),
+            node(7, 4, cell(blue, false), &[]),
+        ])
+    };
+    let mut plain = Raster::default();
+    plain.tree.upload(&doc(false)).unwrap();
+    plain.draw(600., 12., 1.).unwrap();
+    for id in 4..=7 {
+        assert_eq!(bounds(&plain, id).width, 150.);
+    }
+    for withdraw in [None, Some(4), Some(6)] {
+        let start = Instant::now();
+        let end = start + Duration::from_secs(1);
+        let mut p = Publisher::new(0);
+        let mut r = Raster::with_tree(Tree::for_session(0));
+        p.apply(&doc(true), 1.)
+            .unwrap()
+            .install_at(&mut r.tree, start);
+        r.draw(600., 12., 1.).unwrap();
+        r.tree.motion_endpoints().observe(start);
+        r.tree.sample_motion(start + Duration::from_millis(500));
+        let old = r.draw(600., 12., 1.).unwrap().to_vec();
+        let midpoint = |r: &Raster| {
+            assert!(r.pixels() == old);
+            for (x, id) in [(120., 5), (420., 7)] {
+                assert_eq!(r.hit_at(x, 3.), Some((id, 25., 3.)));
+            }
+        };
+        midpoint(&r);
+        r.tree.sample_motion(end - Duration::from_micros(1));
+        drop(r.prepare(600., 12., 1.).unwrap());
+        r.tree.sample_motion(end);
+        assert!(r.tree.layout(600., 12., f32::MAX).is_err());
+        midpoint(&r);
+        let error = r
+            .prepare(600., 12., 1.)
+            .unwrap()
+            .submit(|candidate, reused| {
+                assert!(!reused && candidate == plain.pixels());
+                Err("refused joint delivery".into())
+            })
+            .unwrap_err();
+        assert_eq!(error, "refused joint delivery");
+        drop(r.tree.motion_endpoints());
+        midpoint(&r);
+        if let Some(id) = withdraw {
+            // Each owner must still need its own terminal receipt, even if
+            // its neighbor independently becomes an ordinary fill.
+            p.apply(&set(id, 4, cell(red, false)), 1.)
+                .unwrap()
+                .install_at(&mut r.tree, end);
+        }
+        assert!(r.tree.motion_active());
+        r.tree.sample_motion(end);
+        assert!(r.draw(600., 12., 1.).unwrap() == plain.pixels());
+        for (x, id) in [(120., 4), (420., 6)] {
+            assert_eq!(r.hit_at(x, 3.), Some((id, 120., 3.)));
+        }
+        for id in 1..=7 {
+            assert_eq!(bounds(&r, id), bounds(&plain, id));
+        }
+        assert!(r.tree.motion_active());
+        r.tree.motion_endpoints().observe(end);
+        assert!(!r.tree.motion_active());
+        let draws = r.draws;
+        r.draw(600., 12., 1.).unwrap();
+        assert_eq!(r.draws, draws);
+        assert!(r.tree.layers.trace.is_empty());
+    }
+}
