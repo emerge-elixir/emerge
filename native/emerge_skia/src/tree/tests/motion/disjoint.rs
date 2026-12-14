@@ -1347,3 +1347,94 @@ fn a_height_change_with_no_new_goal_releases_to_authored_height_then_uses_its_in
     present(&t, &last, at(1300));
     assert!(!t.motion_active());
 }
+
+#[test]
+fn a_pending_regular_successor_can_be_withdrawn_or_sampled_after_a_thousand_missed_cycles() {
+    for (axis, viewport) in [(1, [80., 8.]), (2, [8., 80.])] {
+        let many = [2, 0, 0, 1, 244];
+        for repeat in [&[0][..], &many, &[1]] {
+            let trace = |skip: Option<u64>| {
+                let mut p = Publisher::new(0);
+                let mut t = Tree::for_session(0);
+                let start = Instant::now();
+                let ms = |n| start + Duration::from_millis(n);
+                let plain = |size| owner(axis, size, None, false, false);
+                let draw = |t: &mut Tree, time, w| {
+                    ordinary_pose(t, ms(time), scene(axis, plain(w)), viewport)
+                };
+                p.apply(
+                    &scene(
+                        axis,
+                        owner(axis, 60., Some(pixel_entrance(axis)), false, false),
+                    ),
+                    1.,
+                )
+                .unwrap()
+                .install_at(&mut t, start);
+                let pin = draw(&mut t, 0, 12.);
+                let old = pin.rasterize().unwrap();
+                let origin = t.motion_endpoints().single_point();
+                present(&t, &pin, start);
+                let keys = [32., 64., 24.].map(|w| block(&[px(axis, w)]));
+                let spec = keyframes(&keys, 1000., "linear", repeat);
+                p.apply(&set(2, 4, owner(axis, 60., Some(spec), false, false)), 1.)
+                    .unwrap()
+                    .install_at(&mut t, ms(200));
+                let k = t.elements.ids[&2];
+                let successor = std::sync::Arc::downgrade(
+                    &t.elements
+                        .attrs
+                        .version
+                        .as_ref()
+                        .unwrap()
+                        .get(k)
+                        .unwrap()
+                        .block,
+                );
+                drop(draw(&mut t, 200, 22.));
+                drop(draw(&mut t, 400, 32.));
+                let release = t.motion_endpoints();
+                let boundary = release.single_point();
+                assert!(origin.upgrade().is_some());
+                let work = if let Some(cycles) = skip {
+                    release.observe(ms(400));
+                    drop(release);
+                    assert!(t.motion_active());
+                    let elapsed = cycles * 1000 + 750;
+                    let done = match repeat {
+                        [0] => cycles >= 1,
+                        [1] => false,
+                        _ => cycles >= 500,
+                    };
+                    let s = draw(&mut t, 400 + elapsed, if done { 24. } else { 44. });
+                    let work = t.layers.trace.len();
+                    present(&t, &s, ms(400 + elapsed));
+                    assert_eq!(t.motion_active(), !done);
+                    work
+                } else {
+                    p.apply(&set(2, 4, plain(60.)), 1.)
+                        .unwrap()
+                        .install_at(&mut t, ms(500));
+                    release.observe(ms(510));
+                    drop(release);
+                    let s = draw(&mut t, 600, 60.);
+                    // Reclaim retired declaration pages before checking motion ownership.
+                    p.collected();
+                    assert!(successor.upgrade().is_none());
+                    present(&t, &s, ms(600));
+                    assert!(!t.motion_active());
+                    drop(draw(&mut t, 1_001_150, 60.));
+                    0
+                };
+                assert!(origin.upgrade().is_none() && boundary.upgrade().is_none());
+                assert!(pin.rasterize().unwrap() == old);
+                work
+            };
+            trace(None);
+            let direct = trace(Some(0));
+            assert!(direct > 0);
+            assert!(trace(Some(499)) <= direct);
+            assert!(trace(Some(1000)) <= direct);
+        }
+    }
+}

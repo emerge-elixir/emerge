@@ -75,6 +75,13 @@ pub(crate) struct Endpoints {
     edits: Option<Edits>,
 }
 impl Endpoints {
+    #[cfg(test)]
+    pub(in crate::tree) fn single_point(&self) -> std::sync::Weak<OnceLock<Instant>> {
+        let Some([point]) = self.points.as_deref() else {
+            panic!("expected one motion receipt")
+        };
+        Arc::downgrade(point)
+    }
     pub fn observe(&self, at: Instant) -> bool {
         if let Some(edits) = &self.edits {
             edits.observe();
