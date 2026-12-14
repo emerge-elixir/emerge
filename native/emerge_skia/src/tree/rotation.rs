@@ -416,11 +416,11 @@ impl Subtree {
                 || kids.height_reader
                 || kids.column & Dependencies::HEIGHT_PEER != 0
                 || !(matches!(b.height,Length::Px(v) if v<=wire::CHANGE_WIDTH_LIMIT)
-                    || kids.regular_height() && b.height == Length::Fill)
+                    || (kids.regular_height() || stationary) && b.height == Length::Fill)
                 || a.animation.sampled()
                     && !(kids.regular_height() && a.motion_effect.moving_main()))
         {
-            return Err("fill-height change requires a fixed-height Column with independent pixel or fill peers".into());
+            return Err("fill-height change requires a fixed-height or viewport-root fill Column with independent pixel or fill peers".into());
         }
         // Cross-width loops in a Column do not share a split or a deadline.
         // Each candidate is checked at its incoming site in batch + domains.
@@ -448,12 +448,12 @@ impl Subtree {
             && (shape != Shape::Row
                 || kids.row_widths & Dependencies::DYNAMIC_PEER != 0
                 || !(matches!(b.width,Length::Px(v) if v <= wire::CHANGE_WIDTH_LIMIT)
-                    || kids.regular_width() && b.width == Length::Fill)
+                    || (kids.regular_width() || stationary) && b.width == Length::Fill)
                 || a.animation.sampled()
                     && !(kids.regular_width() && a.motion_effect.moving_main()))
         {
             return Err(
-                "fill-width change requires a fixed-width Row with unrotated pixel or fill peers"
+                "fill-width change requires a fixed-width or viewport-root fill Row with unrotated pixel or fill peers"
                     .into(),
             );
         }

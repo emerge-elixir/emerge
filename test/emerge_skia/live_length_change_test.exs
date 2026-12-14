@@ -37,6 +37,40 @@ defmodule EmergeSkia.LiveLengthChangeTest do
     )
   end
 
+  defp viewport_lane(:row), do: {{80, 10}, &row/2, &width/1, height(fill()), 4}
+  defp viewport_lane(:column), do: {{10, 80}, &column/2, &height/1, width(fill()), 40}
+
+  for policy <- [:reject, :warn_and_skip], axis <- [:row, :column] do
+    test "#{policy} animates a weighted change in a viewport-filling #{axis}" do
+      {size, lane, length, cross, stride} = viewport_lane(unquote(axis))
+
+      scene = fn weight ->
+        lane.([width(fill()), height(fill())], [
+          el(
+            [
+              cross,
+              Animation.change([length.(fill(weight))], 450, :linear),
+              Background.color(:red)
+            ],
+            none()
+          ),
+          el([width(fill()), height(fill()), Background.color(:blue)], none())
+        ])
+      end
+
+      {pid, _} =
+        Headless.mount(size, fn -> scene.(1) end, [], unsupported_features: unquote(policy))
+
+      red? = fn pixels, pos -> binary_part(pixels, pos * stride, 4) == <<255, 0, 0, 255>> end
+      initial = Headless.pixels()
+      assert red?.(initial, 39)
+      refute red?.(initial, 40)
+      send(pid, {:scene, fn -> scene.(3) end})
+      Headless.pixels_matching(&(red?.(&1, 43) and not red?.(&1, 56)))
+      Headless.pixels_matching(&(red?.(&1, 59) and not red?.(&1, 60)))
+    end
+  end
+
   for policy <- [:reject, :warn_and_skip] do
     test "#{policy} changes a pixel height to a weighted Column allocation" do
       scene = fn h ->

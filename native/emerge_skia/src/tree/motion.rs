@@ -611,6 +611,7 @@ impl Motion {
     }
     pub fn inherit(&mut self, old: &mut Self, v: &declaration::Records) {
         self.sampled_at = old.sampled_at;
+        self.fit_view = old.fit_view;
         for (k, t) in old.tracks.drain().filter(|(k, t)| {
             (v.public(*k).is_some() || matches!(t.property, Property::Exit(..)))
                 && v.get(*k).is_some_and(|r| {

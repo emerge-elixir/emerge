@@ -421,6 +421,8 @@ defmodule EmergeSkia.FeatureProjection do
       a[axis] == :fill and (incoming &&& axis_bit(axis)) != 0 and
         offer_host?(e)
 
+    change_host? = fixed? or (offered? and host == :root and no_overrides?(a))
+
     moving? = moving_main?(e, {host, incoming})
 
     bounded_moving? =
@@ -431,7 +433,7 @@ defmodule EmergeSkia.FeatureProjection do
          (kind == :row or
             Enum.any?(kids, &(&1.attrs[:animate] || &1.attrs[:animate_change]))) do
       paired? =
-        fixed? and is_nil(a[:animate]) and Enum.count_until(kids, 9) <= 8
+        change_host? and is_nil(a[:animate]) and Enum.count_until(kids, 9) <= 8
 
       changes = if paired?, do: change, else: {:plain_changes, axis, change}
 
@@ -529,7 +531,7 @@ defmodule EmergeSkia.FeatureProjection do
         :one_special -> regular
         :without_special -> {:without_special, axis, regular}
         ^regular -> regular
-        _ when not fixed? or moving? -> nil
+        _ when not change_host? or moving? -> nil
         :passive when kind == :row -> changes
         :passive -> nil
         ^change -> changes

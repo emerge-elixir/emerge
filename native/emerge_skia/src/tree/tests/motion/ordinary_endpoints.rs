@@ -520,7 +520,7 @@ fn authored_splits_do_not_borrow_the_running_loops_width_or_advance_its_clock() 
         let e = &t.elements;
         assert_eq!(e.attrs.authored(e.ids[&2]).sizing.width, base);
         let residual = |room, override_width: Option<Length>| {
-            shapes::FillShares::endpoint_split(e, e.ids[&1], room, 0, |c| {
+            shapes::FillShares::endpoint_split(e, e.ids[&1], room, 0, 1., |c| {
                 let w = e.attrs.authored(c).sizing.width;
                 if c == e.ids[&2] {
                     override_width.unwrap_or(w)

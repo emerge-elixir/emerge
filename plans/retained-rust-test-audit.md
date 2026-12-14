@@ -202,10 +202,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0160 (partial) | [Headless GPU drawing and DMA-BUF export (§§184–186)](partial-coverage.md): Binary and PRIME output on standalone GL and Vulkan, strict requests, hardware auto priority, installed captures and four live producer/consumer pairs. |
 | T0761 (partial) | [Right-aligned text under a live loop (§188)](partial-coverage.md): Placement moves the label and its local pick without measurement, new glyph queries or strike replacement. Both public contracts exclude direct alignment keys. |
 | T0700 (partial) | [Isolated endpoint charges (§189)](partial-coverage.md): Read-only allocation ignores a 999→800 loop before layout and across reset. An alternate 50px cap leaves 550px under D6; the live scene and clock are untouched. |
+| T0335 (partial) | [Viewport-owned change release (§§190–191)](partial-coverage.md): Weighted root Row and Column changes keep their clock on resize, release to 600/200 at exactly 1s and drain. Real edits use installed geometry even alongside a resize. |
 
-These 561 cases move to **Witness**: 990 witnessed, 22 partial, 0 gaps, 53 changed, 122 retired (including the separate dispositions below).
-
-**T0335 remains Partial.** [The viewport-change comparison (§190)](partial-coverage.md) isolates a public admission difference: `main` accepts a weighted change in a fill-width root Row, retained requires fixed width. Neither the regular viewport release nor the fixed-parent change demonstrates the historical 600/200 viewport-only release.
+These 562 cases move to **Witness**: 991 witnessed, 21 partial, 0 gaps, 53 changed, 122 retired (including the separate dispositions below).
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 

@@ -35,12 +35,15 @@ impl<'a> Slot<'a> {
             },
         }
     }
-    fn endpoint(e: &'a Elements, c: Key, length: Length) -> Self {
+    fn endpoint(e: &'a Elements, c: Key, length: Length, scale: f32) -> Self {
         let fixed = match length {
-            Length::Px(px) => scale::pixels(px, e.layout_scale(c)),
+            Length::Px(px) => scale::pixels(px, scale),
             _ => 0.,
         };
-        Self::new(e, c, length, fixed)
+        Self {
+            scale,
+            ..Self::new(e, c, length, fixed)
+        }
     }
     // A fill can grow from this measurement; a non-fill charges it as-is.
     pub(super) fn with_basis(mut self, outer: f32) -> Self {
@@ -403,7 +406,7 @@ impl FillShares {
             } else {
                 [a.sizing.width, a.sizing.height][axis]
             };
-            Slot::endpoint(e, c, l)
+            Slot::endpoint(e, c, l, e.layout_scale(c))
         })
     }
     fn joint_regular(e: &mut Elements, k: Key, inner: f32, axis: usize, basis: (u64, u32, u32)) {
@@ -439,13 +442,21 @@ impl FillShares {
         k: Key,
         inner: f32,
         axis: usize,
+        scale: f32,
         operand: impl Fn(Key) -> Length,
     ) -> Option<Self> {
-        let gap = scale::pixels(e.attrs[k].main_spacing(axis).charge(), e.layout_scale(k));
-        let slot = |c| Slot::endpoint(e, c, operand(c));
+        let gap = scale::pixels(e.attrs[k].main_spacing(axis).charge(), scale);
+        let slot = |c| Slot::endpoint(e, c, operand(c), scale);
         Self::group(Some(inner), gap, e.children(k), slot)
     }
-    pub(in crate::tree) fn prepare_change(e: &mut Elements, k: Key, inner: f32, axis: usize) {
+    pub(in crate::tree) fn prepare_change(
+        e: &mut Elements,
+        k: Key,
+        inner: f32,
+        axis: usize,
+        resized: bool,
+        previous: Option<(f32, f32)>,
+    ) {
         let effect = [MotionEffect::ShareWidth, MotionEffect::ShareHeight][axis];
         let scale = e.layout_scale(k);
         let basis = (e.topology, inner.to_bits(), scale.to_bits());
@@ -455,18 +466,35 @@ impl FillShares {
         }) {
             return;
         }
-        let shares =
-            Self::endpoint_split(e, k, inner, axis, |c| e.attrs.authored(c).sizing.axis(axis))
-                .expect("admitted fill owner");
+        // Admission excludes local scales on participants in a change pool.
+        let split = |room, s| {
+            Self::endpoint_split(e, k, room, axis, s, |c| {
+                e.attrs.authored(c).sizing.axis(axis)
+            })
+            .expect("admitted fill owner")
+        };
+        let shares = split(inner, scale);
+        let prior = previous.map(|(room, s)| (split(room, s), s));
         for i in 0..kids.len() {
             let c = e.children(k)[i];
             let a = e.attrs.authored(c);
             if a.allocation_effect() == effect {
-                let dest = shares
-                    .offer(Slot::new(e, c, [a.sizing.width, a.sizing.height][axis], 0.))
-                    .unwrap();
+                let length = a.sizing.axis(axis);
+                let dest = shares.offer(Slot::new(e, c, length, 0.)).unwrap();
                 let old = e.attrs[c].sizing.axis(axis);
-                e.attrs.bind_measured_size(c, dest, e.layout_scale(c));
+                let previous_goal = prior.map(|(split, s)| {
+                    f64::from(split.offer(Slot::endpoint(e, c, length, s)).unwrap()) / f64::from(s)
+                });
+                if !resized
+                    || !e.attrs.motion.reoffer_size(
+                        c,
+                        axis,
+                        f64::from(dest) / f64::from(scale),
+                        previous_goal,
+                    )
+                {
+                    e.attrs.bind_measured_size(c, dest, scale);
+                }
                 if old != e.attrs[c].sizing.axis(axis) {
                     e.prior_length(c, axis, old);
                 }

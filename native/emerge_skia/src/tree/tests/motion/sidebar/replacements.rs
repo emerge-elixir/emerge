@@ -790,7 +790,7 @@ fn equal_red_endpoints_do_not_prove_the_same_blue_reservation_on_retry() {
 }
 
 #[test]
-fn a_refused_viewport_pool_cannot_displace_the_fixed_change_at_release() {
+fn a_refused_content_pool_cannot_displace_the_fixed_change_at_release() {
     let start = Instant::now();
     let at = |us| start + Duration::from_micros(us);
     for (axis, kind, field, reason) in [
@@ -798,13 +798,13 @@ fn a_refused_viewport_pool_cannot_displace_the_fixed_change_at_release() {
             1,
             1,
             "width",
-            "fill-width change requires a fixed-width Row with unrotated pixel or fill peers",
+            "fill-width change requires a fixed-width or viewport-root fill Row with unrotated pixel or fill peers",
         ),
         (
             2,
             3,
             "height",
-            "fill-height change requires a fixed-height Column with independent pixel or fill peers",
+            "fill-height change requires a fixed-height or viewport-root fill Column with independent pixel or fill peers",
         ),
     ] {
         let dim = |w, h| if axis == 1 { (w, h) } else { (h, w) };
@@ -832,7 +832,7 @@ fn a_refused_viewport_pool_cannot_displace_the_fixed_change_at_release() {
         };
         let mut p = Publisher::new(0);
         let mut t = Tree::for_session(0);
-        assert_eq!(p.apply(&doc(vec![axis, 0]), 1.).err().unwrap(), reason);
+        assert_eq!(p.apply(&doc(vec![axis, 1]), 1.).err().unwrap(), reason);
         p.apply(&doc(px(axis, 600.)), 1.)
             .unwrap()
             .install_at(&mut t, start);
@@ -863,7 +863,7 @@ fn a_refused_viewport_pool_cannot_displace_the_fixed_change_at_release() {
         show(&mut t, 999999, 600., 449.99985);
         let before = t.encode();
         assert_eq!(
-            p.apply(&set(1, kind, parent(vec![axis, 0])), 1.)
+            p.apply(&set(1, kind, parent(vec![axis, 1])), 1.)
                 .err()
                 .unwrap(),
             reason
@@ -878,5 +878,156 @@ fn a_refused_viewport_pool_cannot_displace_the_fixed_change_at_release() {
             show(&mut t, 2000000, 800., 450.).rasterize().unwrap()
         );
         assert_eq!(old, mid.rasterize().unwrap());
+    }
+}
+
+#[test]
+fn viewport_changes_reprice_without_a_new_clock_and_release_at_the_resized_split() {
+    let start = Instant::now();
+    let at = |us| start + Duration::from_micros(us);
+    for (axis, kind, field) in [(1, 1, "width"), (2, 3, "height")] {
+        let dim = |w, h| if axis == 1 { (w, h) } else { (h, w) };
+        let fill = || block(&[vec![1, 0], vec![2, 0]]);
+        let target = |n, paired: bool| {
+            block(
+                &[
+                    [vec![axis], number(3, n)].concat(),
+                    vec![3 - axis, 0],
+                    vec![40, 1],
+                    color([255, 0, 0]),
+                    policy(field, 1000., "linear"),
+                ]
+                .into_iter()
+                .chain(paired.then(|| scalar_spec(35, &[1., 0.5], 2000., "linear", &[0])))
+                .collect::<Vec<_>>(),
+            )
+        };
+        let peer = || block(&[vec![1, 0], vec![2, 0], color([0, 0, 255]), vec![40, 1]]);
+        let doc = |paired, nested: bool| {
+            upload(
+                &nested
+                    .then(|| node(4, 4, fill(), &[1]))
+                    .into_iter()
+                    .chain([
+                        node(1, kind, fill(), &[2, 3]),
+                        node(2, 4, target(1., paired), &[]),
+                        node(3, 4, peer(), &[]),
+                    ])
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let frame = |t: &mut Tree, us, viewport: f32, scale: f32, red: f32, install: bool| {
+            let (w, h) = dim(viewport, 100.);
+            let now = at(us);
+            t.sample_motion(now);
+            t.refresh(w, h, scale).unwrap();
+            let s = t.seal().unwrap();
+            for (id, width) in [(2, red), (3, viewport - red)] {
+                let a = t.layers.frames[t.elements.ids[&id]];
+                assert!(
+                    (dim(a.width, a.height).0 - width).abs() < 0.001,
+                    "{field} {us} @ {viewport}/{scale}: {a:?} expected {width}"
+                );
+            }
+            for (edge, id) in [(red - 0.5, 2), (red + 0.5, 3)] {
+                let (x, y) = dim(edge, 1.);
+                let (_, pick, lx, ly) = s.hits.target_at(s.viewport, x, y).unwrap();
+                assert_eq!(pick, id);
+                if id == 3 {
+                    assert!(
+                        ((if axis == 1 { lx } else { ly }) - 0.5 / f64::from(scale)).abs() < 0.001,
+                        "{field} {us} @ {viewport}/{scale}: {lx} {ly}"
+                    );
+                }
+            }
+            assert!(!t.elements.attrs.motion.ticking(t.elements.ids[&3]));
+            if install {
+                s.size_frame.observe(now);
+                t.motion_endpoints().observe(now);
+            }
+            s
+        };
+        let begin = |paired| {
+            let mut p = Publisher::new(0);
+            let mut t = Tree::for_session(0);
+            assert_eq!(
+                p.apply(&doc(paired, true), 1.).err().unwrap(),
+                "a viewport fill change requires a root Row or Column"
+            );
+            p.apply(&doc(paired, false), 1.)
+                .unwrap()
+                .install_at(&mut t, start);
+            frame(&mut t, 0, 600., 1., 300., true);
+            p.apply(&set(2, 4, target(3., paired)), 1.)
+                .unwrap()
+                .install_at(&mut t, start);
+            (p, t)
+        };
+        for scale in [0.5, 1., 2.] {
+            let (_p, mut t) = begin(false);
+            frame(&mut t, 0, 600., 1., 300., true);
+            let mid = frame(&mut t, 500_000, 600., 1., 375., true);
+            let pin = mid.rasterize().unwrap();
+            frame(&mut t, 999_999, 600., 1., 449.99985, true);
+            let lost = frame(&mut t, 1_000_000, 800., scale, 600., false);
+            assert!(t.motion_active());
+            let end = frame(&mut t, 1_000_000, 800., scale, 600., true);
+            assert!(lost.rasterize().unwrap() == end.rasterize().unwrap());
+            assert!(!t.motion_active());
+            let ink = end.rasterize().unwrap();
+            for (x, rgb) in [(599, [255, 0, 0, 255]), (600, [0, 0, 255, 255])] {
+                let index = 4 * if axis == 1 { x } else { 100 * x };
+                assert_eq!(ink[index..index + 4], rgb);
+            }
+            drop(lost);
+            frame(&mut t, 1_100_000, 640., 1., 480., true);
+            assert!(!t.motion_active());
+            assert!(pin == mid.rasterize().unwrap());
+        }
+        for paired in [false, true] {
+            let (mut p, mut t) = begin(paired);
+            // Lost first pose: a resize does not start the pending clock.
+            frame(&mut t, 0, 600., 1., 300., false);
+            frame(&mut t, 200_000, 800., 1., 300., true);
+            // Resizing back onto the exact source does not finish it either.
+            frame(&mut t, 450_000, 400., 1., 300., true);
+            assert!(t.motion_active());
+            p.apply(&set(3, 4, peer()), 1.)
+                .unwrap()
+                .install_at(&mut t, at(700_000));
+            frame(&mut t, 700_000, 600., 1., 375., true);
+            frame(&mut t, 950_000, 800., 1., 525., false);
+            // An authored retarget with another resize uses installed 375,
+            // not dropped 525 or the old run's current phase.
+            p.apply(&set(2, 4, target(1., paired)), 1.)
+                .unwrap()
+                .install_at(&mut t, at(950_000));
+            frame(&mut t, 950_000, 1000., 1., 375., true);
+            frame(&mut t, 1_450_000, 1000., 1., 437.5, true);
+            frame(&mut t, 1_950_000, 800., 1., 400., true);
+            assert_eq!(t.motion_active(), paired);
+            frame(&mut t, 2_000_000, 900., 1., 450., true);
+            assert!(!t.motion_active());
+        }
+    }
+}
+
+#[test]
+fn a_sparse_pixel_to_fill_change_cannot_borrow_the_viewport_through_a_wrapper() {
+    for (axis, kind, field) in [(1, 1, "width"), (2, 3, "height")] {
+        let fill = || block(&[vec![1, 0], vec![2, 0]]);
+        let a = |n| block(&[n, vec![3 - axis, 0], policy(field, 1000., "linear")]);
+        let doc = upload(&[
+            node(4, 4, fill(), &[1]),
+            node(1, kind, fill(), &[2, 3]),
+            node(2, 4, a(px(axis, 40.)), &[]),
+            node(3, 4, fill(), &[]),
+        ]);
+        let mut p = Publisher::new(0);
+        p.apply(&doc, 1.).unwrap();
+        assert_eq!(
+            p.apply(&set(2, 4, a(vec![axis, 0])), 1.).err().unwrap(),
+            "a viewport fill change requires a root Row or Column"
+        );
     }
 }

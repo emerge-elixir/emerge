@@ -316,6 +316,19 @@ impl Batch {
         // An inline El owns its panel(s); its ordinary Text only supplies
         // fragments. Check that source even on a closed move into prose.
         for s in &self.entries {
+            // Folded ancestors include pools outside a sparse child edit. A
+            // viewport offer is not inherited on a move below another root.
+            let kids = s.stats.children;
+            if Some(s.id) != self.root
+                && (s.shape == Shape::Row
+                    && kids.changes_fill()
+                    && self.declaration(e, s.id).1.sizing.width == Length::Fill
+                    || s.shape == Shape::Column
+                        && kids.changes_height()
+                        && self.declaration(e, s.id).1.sizing.height == Length::Fill)
+            {
+                return Err("a viewport fill change requires a root Row or Column".into());
+            }
             if s.shape == Shape::Slider && s.order.is_some() {
                 self.check_slider_slots(e, s.id)?;
             }

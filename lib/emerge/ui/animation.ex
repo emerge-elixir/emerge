@@ -217,6 +217,13 @@ defmodule Emerge.UI.Animation do
   Interruption starts from the current native presentation. A later plain attribute
   removes only its change policy.
 
+  A child El can change its fill weight in a fixed-width Row or a viewport-root
+  Row with `width(fill())`. The same applies to height in a Column. For example,
+  changing `width(fill(1))` to `width(fill(3))` beside a `width(fill())` sibling
+  moves the edge from one half to three quarters of the available space. A window
+  resize updates the destination without restarting the transition. After it
+  finishes, the split follows the window immediately.
+
   On an El, eligible regular paint keyframes can run alongside changes to other
   fields: pixel width and height, paint translation, rotation, scale, or opacity.
   Retargeting one field starts from its last installed value without restarting

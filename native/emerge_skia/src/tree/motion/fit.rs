@@ -53,13 +53,16 @@ impl Elements {
             Length::Fill => self.curve_offer(k, i, viewport)?,
             _ => return None,
         };
-        let pad = b.padding;
+        Some(self.curve_room(k, i, outer, s))
+    }
+    fn curve_room(&self, k: Key, i: usize, outer: f32, s: f32) -> f32 {
+        let pad = self.attrs[k].sizing.padding;
         let (a, b) = if i == 0 {
             (pad[3], pad[1])
         } else {
             (pad[0], pad[2])
         };
-        Some((outer - (scale::pixels(a, s) + scale::pixels(b, s))).max(0.))
+        (outer - (scale::pixels(a, s) + scale::pixels(b, s))).max(0.)
     }
     pub(in crate::tree) fn prior_length(&mut self, k: Key, i: usize, l: Length) {
         if self.slots[k].change.prior.empty() {
@@ -404,7 +407,7 @@ impl Elements {
         {
             return;
         }
-        self.attrs.motion.fit_view = view;
+        let prior = std::mem::replace(&mut self.attrs.motion.fit_view, view);
         let mut jobs = std::mem::take(&mut self.attrs.motion.fits);
         if rebuild {
             self.retire_distributed_fields();
@@ -435,7 +438,16 @@ impl Elements {
                 }
                 Request::Change(p, i) => {
                     if let Some(room) = self.curve_inner(p, i, viewport) {
-                        shapes::FillShares::prepare_change(self, p, room, i);
+                        let resized = self.attrs[p].sizing.axis(i) == Length::Fill
+                            && prior[2] != 0
+                            && (prior[i], prior[2]) != (view[i], view[2]);
+                        // A simultaneous publication may also change the goal.
+                        // Price it once at the previous offer to separate the two.
+                        let previous = (resized && rebuild).then(|| {
+                            let s = f32::from_bits(prior[2]);
+                            (self.curve_room(p, i, f32::from_bits(prior[i]), s), s)
+                        });
+                        shapes::FillShares::prepare_change(self, p, room, i, resized, previous);
                     }
                 }
                 Request::Pool(p, i) => {

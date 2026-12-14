@@ -8,6 +8,8 @@ pub(in crate::tree) struct Run {
     // Display time and logical source must come from the same installed scene.
     first: OnceLock<(Instant, f64)>,
     done: AtomicBool,
+    // A resize can temporarily put a moving goal exactly on its source.
+    coincident: bool,
     pub(super) from: f64,
     pub(super) to: f64,
     duration: Duration,
@@ -101,6 +103,7 @@ impl Run {
             shown: Arc::new(AtomicU64::new(from.to_bits())),
             first: Default::default(),
             done: Default::default(),
+            coincident: false,
             from,
             to,
             duration,
@@ -122,7 +125,7 @@ impl Run {
                 from,
             )
         });
-        if t >= 1. || from == self.to {
+        if t >= 1. || from == self.to && !self.coincident {
             (Sample::Value(self.to), true)
         } else {
             (
@@ -190,6 +193,66 @@ impl Track {
     }
 }
 impl Motion {
+    // A new viewport is not a new declaration. Keep the installed clock and
+    // source, but give this goal its own terminal receipt: an older ready
+    // frame may still install and update `shown`, not finish this interval.
+    pub(in crate::tree) fn reoffer_size(
+        &mut self,
+        k: Key,
+        axis: usize,
+        to: f64,
+        previous_goal: Option<f64>,
+    ) -> bool {
+        let Some(t) = self.tracks.get_mut(&k) else {
+            return false;
+        };
+        let Some((old, _)) = t.axis_run(axis) else {
+            return false;
+        };
+        if previous_goal.is_some_and(|goal| old.to != goal) {
+            return false;
+        }
+        if old.to == to {
+            return true;
+        }
+        let moving = !old.finished() && (old.from != old.to || old.coincident);
+        let from = if moving { old.from } else { to };
+        let run = Arc::new(Run {
+            shown: old.shown.clone(),
+            first: if moving {
+                old.first.clone()
+            } else {
+                OnceLock::new()
+            },
+            done: Default::default(),
+            coincident: moving && from == to,
+            from,
+            to,
+            duration: old.duration,
+            curve: old.curve,
+        });
+        let (sample, done) = run.sample(self.sampled_at.unwrap_or(t.start));
+        let value = sample.value().unwrap();
+        fields::Field::ALL[axis].write(value, &mut t.pose);
+        match &mut t.property {
+            Property::ChangeSize(r) => {
+                *r = run;
+                t.current = sample;
+                t.terminal = done;
+            }
+            Property::PaintSize(_, r, size, terminal) => {
+                *r = run;
+                *size = value;
+                *terminal = done;
+            }
+            _ => unreachable!("admitted share policy"),
+        }
+        if t.slot.is_none() {
+            t.slot = Some(self.active.len());
+            self.active.push(k);
+        }
+        true
+    }
     pub(super) fn bind_size(
         &mut self,
         k: Key,
@@ -302,6 +365,7 @@ impl Motion {
                 shown,
                 first: Default::default(),
                 done: Default::default(),
+                coincident: false,
                 from,
                 to,
                 duration,
