@@ -638,32 +638,43 @@ fn a_growing_lane_with_two_fill_clocks_keeps_the_early_boundary_in_sync_with_inp
                 t.sample_motion(now);
                 t.refresh(w, h, 1.).unwrap();
                 let scene = t.seal().unwrap();
-                let [a, b] = [2, 3].map(|id| {
+                let [room, a, b] = [1, 2, 3].map(|id| {
                     let f = t.layers.frames[t.elements.ids[&id]];
                     band.xy(f.width, f.height).0
                 });
                 let progress = ms as f32 / 2000.;
                 let half = 300. + 100. * progress;
+                assert!((room - 2. * half).abs() < 0.001);
                 assert!((b - (40. + (half - 40.) * progress)).abs() < 0.001);
-                if ms <= 1000 || ms == 2000 {
-                    let expected = 40. + (half - 40.) * (2. * progress).min(1.);
-                    assert!((a - expected).abs() < 0.001);
-                }
-                // During the hold, check the installed edge independently of
-                // which trajectory is chosen for it (audit T0412).
+                // A parent sample isn't an edit. Once A finishes, it follows
+                // its current joint share without easing again or shrinking.
+                let expected = 40. + (half - 40.) * (2. * progress).min(1.);
+                assert!(
+                    (a - expected).abs() < 0.001,
+                    "{axis}/{ms}ms: {a} vs {expected}"
+                );
                 assert!(a >= previous && a <= half + 0.001);
                 previous = a;
                 if checkpoints.contains(&ms) {
                     let rgba = scene.rasterize().unwrap();
-                    for (pos, id, local, ink) in [
-                        (a - 2., 2, a - 2., [255, 0, 0, 255]),
-                        (a + 2., 3, 2., [0, 0, 255, 255]),
-                    ] {
+                    let check = |pos, id, local| {
                         let (x, y) = band.xy(pos, 2.);
                         let off = 4 * (y as usize * w as usize + x as usize);
+                        let ink = if id == 2 {
+                            [255, 0, 0, 255]
+                        } else {
+                            [0, 0, 255, 255]
+                        };
                         assert_eq!(&rgba[off..off + 4], &ink);
                         let (_, hit, u, v) = scene.hits.target_at(scene.viewport, x, y).unwrap();
                         assert_eq!((hit, band.xy(u as f32, v as f32).0), (id, local));
+                    };
+                    check(a - 2., 2, a - 2.);
+                    check(a + 2., 3, 2.);
+                    match ms {
+                        1250 => check(365., 3, 2.5),
+                        1500 => check(365., 2, 365.),
+                        _ => {}
                     }
                 }
                 t.motion_endpoints().observe(now);

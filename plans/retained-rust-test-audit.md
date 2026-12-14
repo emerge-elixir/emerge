@@ -152,11 +152,11 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0522, T0526, T0527 (partial) | [Resized terminal failures and recovery (§127)](partial-coverage.md): Fail preflight and actual delivery on viewport, parent and combined changes. Retry without an edit, verify literal charges and both installed hit regions, then idle. |
 | T0411, T0530 (partial) | [Continuous offers through a lost release (§128)](partial-coverage.md): Sample every step of four curves at three rates against independently calculated offers. Fail preflight and discard the child release, retry and follow the parent to its own end. |
 
-These 469 cases move to **Witness**: 898 witnessed, 120 partial, 0 gaps, 50 changed, 119 retired.
+These 469 cases move to **Witness**: 898 witnessed, 119 partial, 0 gaps, 51 changed, 119 retired (including the separate contract change below).
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 
-**Continuous parent resize (still Partial):** T0412 has [different intermediate boundaries (§129)](partial-coverage.md). Both schedules agree on retained geometry and input, but the early finisher follows half the current parent extent instead of easing toward that share over the remaining hold.
+**T0412 moves from Partial to Changed.** [Continuous parent growth (§§129–130)](partial-coverage.md): the completed sibling follows its current joint share, not a second easing interval. [Both axes and sampling schedules](../native/emerge_skia/src/tree/tests/motion/adjacent.rs) check monotonic growth, exact sizes, pixels and local picks. Real resize edits still preserve the remaining interval.
 
 ## Findings at the audited revision
 

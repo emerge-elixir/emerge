@@ -831,3 +831,9 @@ Change the passive peer in §128 to a second 40px→fill clock lasting 2s. Compa
 | 1.5s | 358⅓ | 375 | 291.25 |
 
 At 1.5s the retained pixel at main-axis coordinate 365 was red and picked child 2 at local 365. The historical split would put that point in blue child 3. This is not a rounding or ordering difference. The test checks the slow peer's curve, the early owner's approach and release, monotonicity during the hold and matching pixels and local picks on either side of the measured boundary, without prescribing either disputed intermediate value. Keep T0412 Partial pending a choice. Following current offers treats animation samples as samples, not edits; the separate stationary parent edit in §126 must still preserve the remaining interval. No production change. Default Rust 1,000 / 8 ignored; CPU 971 / 7; 17 public controls passed.
+
+## 130. Keep the completed sibling on its current share (T0412; D6, D31)
+
+Decision: keep retained behavior. Strengthen §129 to require the exact growing parent and both shares at every sample, with no shrinkage. Confirm coordinate 365 moves from B to A between 1.25s and 1.5s in pixels and local input on both axes. Preserve the separate real-edit control (§126). Record the historical trajectory as Changed, not witnessed parity. No renderer change.
+
+**Results.** [The strengthened test](../native/emerge_skia/src/tree/tests/motion/adjacent.rs) matched the [approved rule](animation.md#sibling-width-allocation-keep-main-as-the-reference) at every sparse and 10ms sample on both axes. A grew through 350→362.5→375→400px without shrinking; B reached 291.25px at 1.5s. At 365px the pixel and pick changed from blue B (local 2.5) to red A (local 365). All eight adjacent tests passed, including explicit reoffers. Default Rust 1,000 / 8 ignored; CPU 971 / 7; 112 public controls passed. T0412 moves from Partial to Changed; historical baseline unchanged.
