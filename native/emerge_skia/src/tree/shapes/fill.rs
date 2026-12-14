@@ -35,6 +35,13 @@ impl<'a> Slot<'a> {
             },
         }
     }
+    fn endpoint(e: &'a Elements, c: Key, length: Length) -> Self {
+        let fixed = match length {
+            Length::Px(px) => scale::pixels(px, e.layout_scale(c)),
+            _ => 0.,
+        };
+        Self::new(e, c, length, fixed)
+    }
     // A fill can grow from this measurement; a non-fill charges it as-is.
     pub(super) fn with_basis(mut self, outer: f32) -> Self {
         if self.length.weight().is_some() {
@@ -396,12 +403,7 @@ impl FillShares {
             } else {
                 [a.sizing.width, a.sizing.height][axis]
             };
-            let px = if let Length::Px(v) = l {
-                scale::pixels(v, e.layout_scale(c))
-            } else {
-                0.
-            };
-            Slot::new(e, c, l, px)
+            Slot::endpoint(e, c, l)
         })
     }
     fn joint_regular(e: &mut Elements, k: Key, inner: f32, axis: usize, basis: (u64, u32, u32)) {
@@ -431,6 +433,18 @@ impl FillShares {
     pub(in crate::tree) fn take_wrap_edges() -> usize {
         WRAP_EDGES.replace(0)
     }
+    // Resolve fixed and fill operands without sampling the active frame.
+    pub(in crate::tree) fn endpoint_split(
+        e: &Elements,
+        k: Key,
+        inner: f32,
+        axis: usize,
+        operand: impl Fn(Key) -> Length,
+    ) -> Option<Self> {
+        let gap = scale::pixels(e.attrs[k].main_spacing(axis).charge(), e.layout_scale(k));
+        let slot = |c| Slot::endpoint(e, c, operand(c));
+        Self::group(Some(inner), gap, e.children(k), slot)
+    }
     pub(in crate::tree) fn prepare_change(e: &mut Elements, k: Key, inner: f32, axis: usize) {
         let effect = [MotionEffect::ShareWidth, MotionEffect::ShareHeight][axis];
         let scale = e.layout_scale(k);
@@ -441,18 +455,9 @@ impl FillShares {
         }) {
             return;
         }
-        let gap = scale::pixels(e.attrs[k].main_spacing(axis).charge(), scale);
-        let slot = |c| {
-            let b = e.attrs.authored(c).sizing;
-            let length = [b.width, b.height][axis];
-            let fixed = if let Length::Px(px) = length {
-                scale::pixels(px, e.layout_scale(c))
-            } else {
-                0.
-            };
-            Slot::new(e, c, length, fixed)
-        };
-        let shares = Self::group(Some(inner), gap, kids, slot).expect("admitted fill owner");
+        let shares =
+            Self::endpoint_split(e, k, inner, axis, |c| e.attrs.authored(c).sizing.axis(axis))
+                .expect("admitted fill owner");
         for i in 0..kids.len() {
             let c = e.children(k)[i];
             let a = e.attrs.authored(c);

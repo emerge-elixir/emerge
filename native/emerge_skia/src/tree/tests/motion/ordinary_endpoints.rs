@@ -471,3 +471,87 @@ fn a_capped_peer_refits_at_one_sample_after_failed_edits_and_absent_field_restor
         assert_eq!(r.tree.motion_active(), ms < 1000);
     }
 }
+
+#[test]
+fn authored_splits_do_not_borrow_the_running_loops_width_or_advance_its_clock() {
+    let run = keyframes(
+        &[block(&[px(1, 999.)]), block(&[px(1, 800.)])],
+        1000.,
+        "linear",
+        &[1],
+    );
+    let start = Instant::now();
+    let doc = |length, animation: Option<Bytes>| {
+        let fields = [length, px(2, 8.), color([255, 0, 0]), vec![40, 1]]
+            .into_iter()
+            .chain(animation)
+            .collect::<Vec<_>>();
+        upload(&[
+            node(1, 1, block(&[px(1, 600.), px(2, 8.)]), &[2, 3]),
+            node(2, 4, block(&fields), &[]),
+            node(
+                3,
+                4,
+                block(&[vec![1, 0], px(2, 8.), color([0, 0, 255]), vec![40, 1]]),
+                &[],
+            ),
+        ])
+    };
+    // The projected cap is an alternative operand, not an animation key or
+    // a change in the live declaration. Take it from an ordinary cold Row.
+    let plain = |length, charge| {
+        let mut r = Raster::default();
+        r.tree.upload(&doc(length, None)).unwrap();
+        r.draw(600., 8., 1.).unwrap();
+        assert_eq!(bounds(&r, 2).width, charge);
+        assert_eq!(bounds(&r, 3).width, 600. - charge);
+        let e = &r.tree.elements;
+        e.attrs.authored(e.ids[&2]).sizing.width
+    };
+    let base = plain(px(1, 40.), 40.);
+    let cap = plain(super::super::bounded::bound(1, 4, 50., None, false), 50.);
+    let wire = doc(px(1, 40.), Some(run));
+    let mut t = Tree::for_session(0);
+    Publisher::new(0)
+        .apply(&wire, 1.)
+        .unwrap()
+        .install_at(&mut t, start);
+    let check = |t: &Tree| {
+        let e = &t.elements;
+        assert_eq!(e.attrs.authored(e.ids[&2]).sizing.width, base);
+        let residual = |room, override_width: Option<Length>| {
+            shapes::FillShares::endpoint_split(e, e.ids[&1], room, 0, |c| {
+                let w = e.attrs.authored(c).sizing.width;
+                if c == e.ids[&2] {
+                    override_width.unwrap_or(w)
+                } else {
+                    w
+                }
+            })
+            .unwrap()
+            .share(1.)
+        };
+        assert_eq!(residual(600., None), 560.);
+        assert_eq!(residual(600., Some(cap)), 550.);
+        assert_eq!(residual(800., Some(cap)), 750.);
+        assert_eq!(residual(600., None), 560.);
+        assert_eq!(t.encode(), wire);
+    };
+    check(&t); // before any frame exists
+    for (ms, width) in [(0, 999.), (500, 899.5), (1000, 999.), (1250, 949.25)] {
+        let now = start + Duration::from_millis(ms);
+        t.sample_motion(now);
+        t.refresh(600., 8., 1.).unwrap();
+        let s = t.seal().unwrap();
+        let before = t.frames().collect::<Vec<_>>();
+        assert_eq!(t.layers.frames[t.elements.ids[&2]].width, width);
+        assert_eq!(t.layers.frames[t.elements.ids[&3]].width, 0.);
+        check(&t);
+        assert_eq!(t.frames().collect::<Vec<_>>(), before);
+        assert_eq!(s.hits.target_at(s.viewport, 599., 1.).unwrap().1, 2);
+        assert_eq!(s.rasterize().unwrap(), [255, 0, 0, 255].repeat(600 * 8));
+        s.size_frame.observe(now);
+        t.motion_endpoints().observe(now);
+        assert!(t.motion_active());
+    }
+}

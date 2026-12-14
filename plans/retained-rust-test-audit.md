@@ -201,8 +201,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0168 (partial) | [macOS host admission (§183)](partial-coverage.md): Public GL and explicit raster presentation requests raise before connecting or consuming a host request. A Unix socket peer verified the actual client handshake and uninterrupted automatic, Metal and raster tags, not Darwin rendering. |
 | T0160 (partial) | [Headless GPU drawing and DMA-BUF export (§§184–186)](partial-coverage.md): Binary and PRIME output on standalone GL and Vulkan, strict requests, hardware auto priority, installed captures and four live producer/consumer pairs. |
 | T0761 (partial) | [Right-aligned text under a live loop (§188)](partial-coverage.md): Placement moves the label and its local pick without measurement, new glyph queries or strike replacement. Both public contracts exclude direct alignment keys. |
+| T0700 (partial) | [Isolated endpoint charges (§189)](partial-coverage.md): Read-only allocation ignores a 999→800 loop before layout and across reset. An alternate 50px cap leaves 550px under D6; the live scene and clock are untouched. |
 
-These 560 cases move to **Witness**: 989 witnessed, 23 partial, 0 gaps, 53 changed, 122 retired (including the separate dispositions below).
+These 561 cases move to **Witness**: 990 witnessed, 22 partial, 0 gaps, 53 changed, 122 retired (including the separate dispositions below).
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 
