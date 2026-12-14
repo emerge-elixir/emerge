@@ -1,4 +1,5 @@
 use super::*;
+mod moves;
 
 fn pixel_spec(axis: u8, endpoints: &[f64]) -> Bytes {
     keyframes(
