@@ -156,8 +156,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0393 (partial) | [Paired change reversal after a lost terminal (§133)](partial-coverage.md): Leave the held scene pinned through a dropped receipt and recovery. Confirm idle, reverse both policies from the displayed goals and check the independent return clocks. |
 | T0484, T0485, T0487, T0488 (partial) | [Release at parent turns and cycle resets (§134)](partial-coverage.md): Check finite release against pixel and mixed viewport parents at turns, resets, large jumps and late recovery. Keep old pixels and picks on refusal and prove only the parent clock survives. |
 | T0490 (partial) | [Late release in a later pixel interval (§135)](partial-coverage.md): Skip a child deadline across the second parent turn. Check the current pixel offer and both ordinary shares on release and the next reset after an initial viewport key. |
+| T0496 (partial) | [Independent panel refusal and retry (§136)](partial-coverage.md): Refuse moving and terminal frames in separate streams. Compare recovered pixels, local picks and all four extents against an uninterrupted cross-axis control, then withdraw just the loops. |
 
-These 480 cases move to **Witness**: 909 witnessed, 108 partial, 0 gaps, 51 changed, 119 retired (including the separate contract change below).
+These 481 cases move to **Witness**: 910 witnessed, 107 partial, 0 gaps, 51 changed, 119 retired (including the separate contract change below).
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 

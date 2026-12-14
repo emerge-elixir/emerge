@@ -418,15 +418,88 @@ fn independent_cross_axis_loops_do_not_restart_a_finite_child() {
                 let pin = check(&mut t, 0, 200., 40., 100.);
                 let old = pin.rasterize().unwrap();
                 t.motion_endpoints().observe(at);
+                let (w, h) = xy(640. * scale, 16. * scale);
+                let mut trials = [500, 1000].map(|fail| {
+                    let mut r = Raster::with_tree(Tree::for_session(0));
+                    let mut writer = Publisher::new(0);
+                    writer
+                        .apply(&wire, scale)
+                        .unwrap()
+                        .install_at(&mut r.tree, at);
+                    assert!(r.draw(w, h, scale).unwrap() == old);
+                    r.tree.motion_endpoints().observe(at);
+                    (fail, r, writer)
+                });
+                let y = if order[0] == 2 { 2. } else { 10. };
+                let points = [(70., y), (150., y), (130., 12. - y), (220., 12. - y)]
+                    .map(|(main, cross)| xy(main * scale, cross * scale));
+                let picks = |r: &Raster| points.map(|(x, y)| r.hit_at(x, y));
                 for (n, room, a, b) in [
                     (500, 300., 95., 183.33333),
+                    (750, 350., 141.25, 225.),
                     (1000, 400., 200., 266.66666),
+                    (1100, 420., 210., 283.33333),
                     (2000, 200., 100., 433.33333),
                     (3000, 400., 200., 100.),
                 ] {
-                    check(&mut t, n, room, a, b);
+                    let reference = check(&mut t, n, room, a, b);
                     t.motion_endpoints().observe(ms(n));
                     assert!(t.motion_active());
+                    if n > 1100 {
+                        continue;
+                    }
+                    let expected = reference.rasterize().unwrap();
+                    let targets = points.map(|(x, y)| {
+                        reference
+                            .hits
+                            .target_at(reference.viewport, x, y)
+                            .map(|(_, id, u, v)| (id, u, v))
+                    });
+                    for (fail, r, _) in &mut trials {
+                        // The terminal refusal leaves the 500ms sample installed.
+                        if *fail == 1000 && n == 750 {
+                            continue;
+                        }
+                        r.tree.sample_motion(ms(n));
+                        if n == *fail {
+                            let shown = r.pixels().to_vec();
+                            let hits = picks(r);
+                            assert_ne!(hits[..2], targets[..2]);
+                            assert_ne!(hits[2..], targets[2..]);
+                            assert!(r.tree.layout(w, h, f32::MAX).is_err());
+                            let error = r
+                                .prepare(w, h, scale)
+                                .unwrap()
+                                .submit(|candidate, _| {
+                                    assert!(candidate == expected && candidate != shown);
+                                    Err("refused panels".into())
+                                })
+                                .unwrap_err();
+                            assert_eq!(error, "refused panels");
+                            drop(r.tree.motion_endpoints());
+                            assert!(r.pixels() == shown);
+                            assert_eq!(picks(r), hits);
+                        } else {
+                            assert!(r.draw(w, h, scale).unwrap() == expected);
+                            assert_eq!(picks(r), targets);
+                            for id in 2..=5 {
+                                assert_eq!(bounds(r, id), t.layers.frames[t.elements.ids[&id]]);
+                            }
+                            r.tree.motion_endpoints().observe(ms(n));
+                        }
+                    }
+                }
+                for (_, mut r, mut writer) in trials {
+                    for edit in [
+                        set(2, wrap, block(&[px(axis, 600.), px(3 - axis, 8.)])),
+                        set(5, 4, block(&leaf([0, 255, 0]))),
+                    ] {
+                        writer
+                            .apply(&edit, scale)
+                            .unwrap()
+                            .install_at(&mut r.tree, ms(1100));
+                    }
+                    assert!(!r.tree.motion_active());
                 }
                 p.apply(&set(5, 4, block(&leaf([0, 255, 0]))), scale)
                     .unwrap()
