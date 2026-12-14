@@ -45,21 +45,29 @@ pub struct VulkanInstance {
 
 impl VulkanInstance {
     pub fn new(required_extensions: &[*const std::ffi::c_char]) -> Result<Arc<Self>, String> {
-        Self::probe(required_extensions)?
+        Self::probe(required_extensions, false)?
             .ok_or_else(|| "required Vulkan driver or instance extensions unavailable".into())
     }
     /// A functioning loader without a compatible ICD/WSI is different from an
     /// enumeration failure or missing requested validation layer.
     pub fn probe(
         required_extensions: &[*const std::ffi::c_char],
+        optional_loader: bool,
     ) -> Result<Option<Arc<Self>>, String> {
         // SAFETY: ash loads the process Vulkan loader and owns the resulting function table.
-        let entry = unsafe { Entry::load() }
-            .map_err(|error| format!("failed to load Vulkan loader: {error}"))?;
+        let entry = match unsafe { Entry::load() } {
+            Ok(entry) => entry,
+            Err(ash::LoadingError::LibraryLoadFailure(_)) if optional_loader => return Ok(None),
+            Err(error) => return Err(format!("failed to load Vulkan loader: {error}")),
+        };
         let loader_api = unsafe { entry.try_enumerate_instance_version() }
             .map_err(|result| format!("failed to query Vulkan loader API version: {result:?}"))?
             .unwrap_or(vk::API_VERSION_1_0);
-        let api_version = select_instance_api(loader_api)?;
+        let api_version = match select_instance_api(loader_api) {
+            Ok(version) => version,
+            Err(_) if optional_loader => return Ok(None),
+            Err(error) => return Err(error),
+        };
 
         let available =
             unsafe { entry.enumerate_instance_extension_properties(None) }.map_err(|result| {

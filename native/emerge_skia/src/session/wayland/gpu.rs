@@ -162,11 +162,15 @@ impl WindowApp {
             .spawn(move || {
                 let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
                     || -> Result<(), String> {
+                        #[cfg(feature = "opengl")]
+                        let opengl = || {
+                            gl::Gl::new(&conn, &win, size, &owner, &ping)
+                                .map(|(g, p)| (Device::Gl(g), p, Selected::Gl))
+                        };
                         let probe = match request {
                             Requested::Raster => return Err("raster cannot start a GPU".into()),
                             #[cfg(feature = "opengl")]
-                            Requested::Gl => gl::Gl::new(&conn, &win, size, &owner, &ping)
-                                .map(|(g, p)| (Device::Gl(g), p, Selected::Gl)),
+                            Requested::Gl => opengl(),
                             #[cfg(feature = "vulkan")]
                             Requested::Vk(path) => vulkan::VkPresenter::new(
                                 &conn,
@@ -185,6 +189,13 @@ impl WindowApp {
                                 None => error,
                             })
                             .map(|(v, p, d)| (Device::Vk(v), p, Selected::Vk(d))),
+                        };
+                        // With both APIs built, auto always probes Vulkan first.
+                        // Only proven unavailability permits trying another API.
+                        #[cfg(all(feature = "opengl", feature = "vulkan"))]
+                        let probe = match probe {
+                            Err(ProbeError::Unavailable(_)) if owner.api == "auto" => opengl(),
+                            result => result,
                         };
                         let (device, producer, kind) = match probe {
                             Ok(v) => v,

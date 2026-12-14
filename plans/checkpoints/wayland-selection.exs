@@ -1,26 +1,48 @@
 # With a private compositor: MIX_ENV=test mix run --no-compile plans/checkpoints/wayland-selection.exs
 # Run separately in matching Wayland raster, OpenGL, Vulkan and dual-GPU-API builds.
+# Repeat with VK_DRIVER_FILES=/nonexistent and then also LIBGL_ALWAYS_SOFTWARE=1.
 defmodule WaylandSelection do
   use Emerge.UI
   alias Emerge.Config
   alias EmergeSkia.BuildConfig
 
   def run do
-    BuildConfig.canonical_features(
-      BuildConfig.compiled_backends(),
-      BuildConfig.compiled_vulkan_backends(),
-      BuildConfig.compiled_opengl_backends()
-    )
-    |> IO.inspect(label: "optional features")
+    features =
+      BuildConfig.canonical_features(
+        BuildConfig.compiled_backends(),
+        BuildConfig.compiled_vulkan_backends(),
+        BuildConfig.compiled_opengl_backends()
+      )
+
+    IO.inspect(features, label: "optional features")
 
     base = %Config{
       output: %Config.Window{backend: :wayland, title: "Renderer selection", size: {64, 64}},
       assets: [otp_app: :emerge]
     }
 
-    for api <- [:default, :auto, :opengl, :vulkan, :raster] do
-      config = if api == :default, do: base, else: %{base | renderer: [api: api]}
-      IO.inspect(probe(config), label: to_string(api))
+    # Establish which hardware presenters actually work on this compositor.
+    available =
+      for api <- [:vulkan, :opengl, :raster] do
+        result = probe(%{base | renderer: [api: api]}) |> IO.inspect(label: to_string(api))
+
+        if api == :raster or to_string(api) in features do
+          %{requested: ^api, selected: selected, gpu: gpu} = result
+          true = selected in [api, :raster] and gpu == (selected != :raster)
+          selected
+        else
+          {:refused, _} = result
+          nil
+        end
+      end
+
+    expected = Enum.find(available, :raster, &(&1 in [:vulkan, :opengl]))
+
+    for {name, config} <- [default: base, auto: %{base | renderer: [api: :auto]}] do
+      %{requested: :auto, selected: ^expected, gpu: gpu, capture: :red} =
+        probe(config) |> IO.inspect(label: to_string(name))
+
+      true = gpu == (expected != :raster)
     end
   end
 

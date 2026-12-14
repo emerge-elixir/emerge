@@ -238,7 +238,7 @@ impl VkPresenter {
             khr::get_surface_capabilities2::NAME.as_ptr(),
             ash::ext::surface_maintenance1::NAME.as_ptr(),
         ]);
-        let instance = VulkanInstance::probe(&exts)?
+        let instance = VulkanInstance::probe(&exts, owner.api == "auto")?
             .ok_or_else(|| ProbeError::Unavailable("no compatible Vulkan WSI driver".into()))?;
         let loader = khr::surface::Instance::new(instance.entry(), instance.raw());
         let handle = unsafe {

@@ -18,6 +18,11 @@ defmodule Emerge.Config.Renderer do
     on the CPU; the others use a compatible GPU. Metal is macOS-only; OpenGL and
     Vulkan are available on supported Linux builds. A config cannot enable an API
     absent from the installed renderer.
+
+    On Wayland, `:auto` tries Vulkan, then OpenGL, then CPU raster at startup.
+    It skips APIs not compiled into the renderer or unavailable on the hardware.
+    Ambiguous device selection and runtime errors do not trigger a switch.
+    `EmergeSkia.renderer_info/1` reports both the requested and selected API.
   - `device` — optional absolute DRM device path for Vulkan GPU selection.
     Defaults to `nil`. Explicit DRM Vulkan requires a device, independently of
     the display card in `Emerge.Config.DRM`. On Wayland, set `api: :vulkan`

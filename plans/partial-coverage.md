@@ -1192,3 +1192,21 @@ Launch a private Wayland window with the renderer omitted, `api: :auto`, explici
 **Results and decision needed.** [The private Weston probe](checkpoints/wayland-selection.exs) reproduced `unsupported Wayland renderer auto/auto` on all four builds, both with `renderer` omitted and with explicit `api: :auto`. The same windows delivered the expected red pixel through explicit raster in all four builds, explicit hardware OpenGL in both GL builds, and explicit hardware Vulkan in both Vulkan builds. Uncompiled explicit APIs were refused. This is [selection](../native/emerge_skia/src/session/wayland/mod.rs) before connection, not missing compositor or hardware support. No renderer change. Default Rust 1,048 / 8 ignored; CPU 1,019 / 7; 31 public controls passed.
 
 `main@1807828`’s `ensure_wayland_rendering_api_supported` and `selected_rendering_api_for_config` chose OpenGL for automatic Wayland, but refused `:auto` entirely in a build without GL. The current [public default](../lib/emerge/config/renderer.ex) promises an available API for the output and build. Recommend GL when compiled, otherwise Vulkan if compiled, otherwise raster. Preserve D8’s startup-only fallback for proven GPU unavailability, hard device constraints and explicit API errors. Keep requested `:auto` distinct from selected. This extends historical selection to builds without GL, so confirm policy before implementation. T0148 remains Partial.
+
+## §182 — Automatic Wayland selection (T0148)
+
+User decision superseding §181's proposal: Vulkan → OpenGL → raster, according to availability. Test the default and explicit `:auto` on each feature combination, including absent Vulkan and software GL. Keep compositor feedback, device constraints, fatal errors, explicit requests and the selected API report independent. Exercise a real installed pixel on private Wayland and verify default, CPU and matched builds. No changes to DRM/headless selection or build defaults.
+
+**Implementation and results.** The new native admission test first failed on `auto/auto`. [Wayland startup](../native/emerge_skia/src/session/wayland/mod.rs) now chooses the first compiled API before requesting surface feedback. In a dual build only a Vulkan `Unavailable` result for `:auto` may try [OpenGL](../native/emerge_skia/src/session/wayland/gpu.rs) on the same thread. An absent/old loader is optional for automatic selection, not for explicit requests. Startup still distinguishes ambiguous identity, validation and runtime errors from absence of a compatible driver. Font admission uses the actual selected renderer, not the request, so CPU fallback does not provision GPU paths.
+
+[The checkpoint](checkpoints/wayland-selection.exs) now asserts the default and `:auto` results against explicit probes and the installed red pixel. Four matching release builds on private Weston, AMD Radeon 890M; columns are normal, then `VK_DRIVER_FILES=/nonexistent`, then additionally `LIBGL_ALWAYS_SOFTWARE=1`:
+
+| Compiled alongside Wayland | Normal | No Vulkan driver | Neither hardware API |
+| --- | --- | --- | --- |
+| Neither | Raster | Raster | Raster |
+| OpenGL | OpenGL | OpenGL | Raster |
+| Vulkan | Vulkan | Raster | Raster |
+| Both | Vulkan | OpenGL | Raster |
+
+Every automatic report kept requested `:auto`. Explicit unpinned Vulkan without a driver kept D8's raster fallback, not GL. With both APIs available and missing requested Khronos validation, automatic startup failed with the validation error. Four hardware Vulkan tests passed, including explicit device and capture. Default / CPU / Wayland-all Rust passed 1,049 / 1,019 / 1,079 (8 / 7 / 9 ignored), five strict library Clippy profiles and 38 public controls passed. T0148 covers automatic and explicit GL admission; Vulkan priority is the approved selection policy rather than an assertion from the historical test.
+Full matching Mix suite: 1,462 passed, 49 excluded.

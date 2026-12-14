@@ -97,7 +97,6 @@ struct Pending {
     data: Mutex<Data>,
 }
 pub(super) struct Admission {
-    outlines: bool,
     pub accepted: AtomicU64,
     state: AtomicU64,
     display: AtomicU64,
@@ -116,14 +115,13 @@ fn display_bits(height: Option<f32>, scale: f32) -> u64 {
     (u64::from(height.unwrap_or(f32::NAN).to_bits()) << 32) | u64::from(scale.to_bits())
 }
 impl Admission {
-    pub fn new(percent: u16, workspace_limit: usize, outlines: bool) -> Result<Self, &'static str> {
+    pub fn new(percent: u16, workspace_limit: usize) -> Result<Self, &'static str> {
         let (entries, prefix) = bounded(2);
         let (reader, waiting) = bounded(1);
         let event = Signal::default();
         let wake = event.clone();
         let storage = storage::Storage::new(workspace_limit, move || wake.notify())?;
         Ok(Self {
-            outlines,
             percent,
             storage,
             state: Default::default(),
@@ -268,7 +266,10 @@ impl Admission {
     pub fn serve(&self, owner: &Owner) -> Result<(), String> {
         let session = owner.lifecycle.id;
         let mut writer = Publisher::with_storage(self.percent, self.storage.clone());
-        writer.set_fonts(crate::tree::Catalog::new(self.outlines));
+        // Presenter selection is complete before the admission worker starts.
+        // A raster fallback doesn't need custom GPU glyph paths.
+        let outlines = !matches!(owner.selected.get(), None | Some(Selected::Raster));
+        writer.set_fonts(crate::tree::Catalog::new(outlines));
         let mut env = OwnedEnv::new();
         let mut route = Route::initial(&self.event);
         let mut retired: Vec<(u64, Arc<Subscriber>)> = Vec::new();

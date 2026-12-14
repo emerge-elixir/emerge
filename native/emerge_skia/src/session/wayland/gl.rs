@@ -158,7 +158,16 @@ impl Gl {
         let wh = raw_window_handle(win.wl_surface())?;
         // SAFETY: both the SCTK Window owner (not only its proxy) and the display
         // connection outlive all EGL objects, also on partial construction failure.
-        let display = unsafe { Display::new(dh) }.map_err(driver_error)?;
+        let display = unsafe { Display::new(dh) }.map_err(|e| {
+            if owner.api == "auto"
+                && (e.not_supported()
+                    || matches!(e.error_kind(), glutin::error::ErrorKind::NotFound))
+            {
+                ProbeError::Unavailable(driver_error(e))
+            } else {
+                ProbeError::Fatal(driver_error(e))
+            }
+        })?;
         let template = ConfigTemplateBuilder::new()
             .with_alpha_size(8)
             .compatible_with_native_window(wh)

@@ -32,12 +32,36 @@ pub(super) enum Requested {
     #[cfg(feature = "vulkan")]
     Vk(Option<String>),
 }
+#[test]
+fn automatic_wayland_starts_with_the_preferred_compiled_api() {
+    for present in ["auto", "cpu"] {
+        let preferred = Requested::parse("auto", present, None).unwrap();
+        #[cfg(feature = "vulkan")]
+        assert!(matches!(preferred, Requested::Vk(None)));
+        #[cfg(all(not(feature = "vulkan"), feature = "opengl"))]
+        assert!(matches!(preferred, Requested::Gl));
+        #[cfg(not(any(feature = "vulkan", feature = "opengl")))]
+        assert!(matches!(preferred, Requested::Raster));
+    }
+    assert!(Requested::parse("auto", "gpu_upload", None).is_err());
+}
 impl Requested {
     pub(super) fn parse(kind: &str, present: &str, device: Option<&str>) -> Result<Self, String> {
         if device.is_some() && kind != "vulkan" {
             return Err("Wayland renderer.device requires the Vulkan rendering API".into());
         }
         match (kind, present) {
+            // Start with the preferred compiled API so Vulkan gets compositor
+            // feedback before the presentation thread probes the hardware.
+            ("auto", "auto" | "cpu") => {
+                #[cfg(feature = "vulkan")]
+                let first = Self::Vk(None);
+                #[cfg(all(not(feature = "vulkan"), feature = "opengl"))]
+                let first = Self::Gl;
+                #[cfg(not(any(feature = "vulkan", feature = "opengl")))]
+                let first = Self::Raster;
+                Ok(first)
+            }
             ("raster", "auto" | "cpu") => Ok(Self::Raster),
             #[cfg(feature = "opengl")]
             ("opengl", "auto") => Ok(Self::Gl),
