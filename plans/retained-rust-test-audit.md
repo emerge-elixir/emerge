@@ -190,8 +190,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0508 (partial) | [Coupled cancellation (§170)](partial-coverage.md): Withdraw the last moving finite peer to a fixed charge. The other finite owner still eases over the original remaining hold interval, then follows the residual through the loop reset. |
 | T0376, T0377, T0378 (partial) | [Local arrival and Nearby clocks (§171)](partial-coverage.md): Join and cancel finite movers beside independent ordinary and escaping clocks. Reassign a slot, remount its host, and check both geometry and actual ticking membership through the different deadlines. |
 | T0458, T0459 (partial) | [Measured retry and dual natural admission (§172)](partial-coverage.md): Verify one measured run survives lost delivery through release under first-install timing. Explicitly refuse two content targets at mount and during a two-literal transition at three scales without disturbing it. |
+| T0544, T0545 (partial) | [Unfunded handoff before and after delivery (§173)](partial-coverage.md): Test actual refusal at a completed entrance, after sealing and between acknowledgement and retirement. Preserve the same ready group and release point through exhaustion; verify independent deadlines. |
 
-These 542 cases move to **Witness**: 971 witnessed, 44 partial, 0 gaps, 53 changed, 119 retired (including the separate contract changes below).
+These 544 cases move to **Witness**: 973 witnessed, 42 partial, 0 gaps, 53 changed, 119 retired (including the separate contract changes below).
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 

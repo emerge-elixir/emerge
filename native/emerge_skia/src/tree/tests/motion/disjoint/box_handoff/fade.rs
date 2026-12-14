@@ -126,21 +126,50 @@ fn an_unfunded_third_operand_cannot_replace_the_pending_pair() {
     let pin = pose(&mut t, start, [10., 6., 1.], 0.);
     present(&t, &pin, start);
     let pixels = pin.rasterize().unwrap();
-    assert_eq!(
-        p.apply(&set(3, 4, card([78., 46., 1.], 0., 0, ALL, true)), 1.)
-            .err()
-            .as_deref(),
-        Some(storage::LIMIT)
-    );
+    let refuse = |p: &mut Publisher, t: &Tree, target| {
+        let before = t.encode();
+        assert_eq!(
+            p.apply(&set(3, 4, card(target, 0., 0, ALL, true)), 1.)
+                .err()
+                .as_deref(),
+            Some(storage::LIMIT)
+        );
+        assert!(t.encode() == before);
+        assert!(pin.rasterize().unwrap() == pixels);
+    };
+    refuse(&mut p, &t, [78., 46., 1.]);
     assert!(t.encode() == full);
     p.apply(&set(3, 4, card([78., 46., 0.5], 0., 0, W | H, true)), 1.)
         .unwrap()
         .install_at(&mut t, at(200));
     drop(pose(&mut t, at(200), [20., 10., 0.625], 0.));
+    // A group that is ready to release must survive exhaustion on either
+    // side of sealing. Even delivery doesn't itself collect the old clock.
+    t.sample_motion(at(400));
+    refuse(&mut p, &t, [98., 54., 1.]);
     let release = pose(&mut t, at(400), [30., 14., 0.5], 8.);
-    present(&t, &release, at(400));
+    let receipt = t.motion_endpoints();
+    let end = receipt.single_point();
+    refuse(&mut p, &t, [98., 54., 1.]);
     assert!(t.motion_active());
-    drop(pose(&mut t, at(600), [54., 14.5, 0.5], 12.));
+    assert!(end.ptr_eq(&t.motion_endpoints().single_point()));
+    release.size_frame.observe(at(400));
+    receipt.observe(at(400));
+    drop(receipt);
+    refuse(&mut p, &t, [98., 54., 1.]);
+    assert_eq!(end.upgrade().unwrap().get(), Some(&at(400)));
+    assert!(t.motion_active());
+    assert!(end.upgrade().is_none());
+    drop(release);
+    for (ms, width, height, x) in [
+        (600, 54., 14.5, 12.),
+        (800, 78., 18., 16.),
+        (1200, 78., 46., 24.),
+    ] {
+        let s = pose(&mut t, at(ms), [width, height, 0.5], x);
+        present(&t, &s, at(ms));
+        assert_eq!(t.motion_active(), ms < 1200);
+    }
     assert!(pixels == pin.rasterize().unwrap());
 }
 
