@@ -409,6 +409,9 @@ impl Elements {
         if rebuild {
             self.retire_distributed_fields();
             self.index_length_curves(&mut jobs);
+            for &(_, k) in &jobs {
+                self.reconcile_pair(k);
+            }
             let has_wrap_pool = jobs.iter().any(
                 |(request, _)| matches!(request, Request::Pool(p, 0) if self.partitions_wrap(*p)),
             );

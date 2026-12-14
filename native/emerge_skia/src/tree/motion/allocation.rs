@@ -1,6 +1,7 @@
 //! Sparse regular length allocations. Cache device endpoints until the offer,
 //! declaration or participating cycle changes. No passive slot owns a clock.
 use super::*;
+use std::sync::atomic::{AtomicU64, Ordering};
 mod forecast;
 pub(in crate::tree) use forecast::{Forecast, Site};
 
@@ -10,6 +11,10 @@ enum Peers {
     Independent,
     JointOnce,
     Continuing,
+    Pair {
+        parent: Key,
+        peer: Key,
+    },
     WrappedLoop(u64),
     LiteralLoop {
         cycle: u64,
@@ -41,6 +46,116 @@ pub(super) struct Allocation {
     ends: [f32; 2],
     cycle: u32,
     anchor: f64,
+}
+// A move can separate an installed finite pair for several layout opportunities
+// without the two new allocations ever appearing. Keep one interval per run,
+// never sampled poses. Both halves must still own the same separation.
+pub(super) struct Detour {
+    allocation: Allocation,
+    peer_clock: Option<Point>,
+    split: u64,
+}
+
+// A sealed scene covers every separation up to its own ticket. A late claim
+// must not commit a newer move, even at the same timestamp. Share this one
+// counter across all tracks, including an early finisher no longer ticking.
+#[derive(Clone, Default)]
+pub(super) struct Splits {
+    latest: u64,
+    installed: Arc<AtomicU64>,
+}
+impl Splits {
+    pub(super) fn credit() -> u128 {
+        base_price::allocation::<true>((size_of::<AtomicU64>() + 2 * size_of::<usize>()) as u128)
+    }
+    pub(super) fn observe(&self) {
+        self.installed.fetch_max(self.latest, Ordering::Release);
+    }
+    pub(super) fn pending(&self) -> bool {
+        self.latest > self.installed.load(Ordering::Acquire)
+    }
+}
+
+impl Motion {
+    pub(in crate::tree) fn mark_pair(&mut self, parent: Key, a: Key, b: Key) {
+        for (k, peer) in [(a, b), (b, a)] {
+            let t = self.tracks.get_mut(&k).unwrap();
+            t.allocation.as_mut().unwrap().peers = Peers::Pair { parent, peer };
+        }
+    }
+
+    fn separated(&self, k: Key) -> Option<(Key, Key)> {
+        let saved = self.tracks.get(&k)?.detour.as_ref()?;
+        let Peers::Pair { parent, peer } = saved.allocation.peers else {
+            return None;
+        };
+        // A restart or remount has no matching half, even with identical keys.
+        let other = self.tracks.get(&peer)?.detour.as_ref()?;
+        (saved.split == other.split
+            && saved.split > self.splits.as_ref()?.installed.load(Ordering::Acquire))
+        .then_some((parent, peer))
+    }
+}
+
+impl Elements {
+    // Run before either lane is fitted, regardless of the ordering of the jobs.
+    pub(super) fn reconcile_pair(&mut self, k: Key) {
+        let motion = &self.attrs.motion;
+        let Some(t) = motion.tracks.get(&k) else {
+            return;
+        };
+        if let Some((parent, peer)) = motion.separated(k) {
+            if self.layout_parent(k) == Some(parent)
+                && self.layout_parent(peer) == Some(parent)
+                && self.children(parent).len() == 2
+            {
+                for key in [k, peer] {
+                    let t = self.attrs.motion.tracks.get_mut(&key).unwrap();
+                    let saved = t.detour.take().unwrap();
+                    // Refit against the current offer and phase, including
+                    // any genuine resize that accompanied the reversal.
+                    t.allocation = Some(Allocation {
+                        dirty: true,
+                        ..saved.allocation
+                    });
+                    t.peer_clock = saved.peer_clock;
+                }
+            }
+            return;
+        }
+        let Some(Peers::Pair { parent, peer }) = t.allocation.map(|a| a.peers) else {
+            return;
+        };
+        if self.layout_parent(k) == Some(parent) {
+            return;
+        }
+        let Some(other) = motion.tracks.get(&peer) else {
+            return;
+        };
+        if other.allocation.map(|a| a.peers) != Some(Peers::Pair { parent, peer: k })
+            || t.slot.is_none() && other.slot.is_none()
+            || motion.separated(peer).is_some()
+            || [t, other]
+                .iter()
+                .any(|t| t.first.as_ref().is_none_or(|p| p.get().is_none()))
+        {
+            return;
+        }
+        let m = &mut self.attrs.motion;
+        let splits = m.splits.get_or_insert_default();
+        splits.latest = splits
+            .latest
+            .checked_add(1)
+            .expect("motion split ticket exhausted");
+        for key in [k, peer] {
+            let t = m.tracks.get_mut(&key).unwrap();
+            t.detour = Some(Detour {
+                allocation: t.allocation.unwrap(),
+                peer_clock: t.peer_clock.clone(),
+                split: splits.latest,
+            });
+        }
+    }
 }
 impl Allocation {
     fn presentation(self, t: &Track, spec: Spec, pos: f64, scale: f32, now: Instant) -> f32 {
@@ -411,7 +526,10 @@ impl Motion {
         if let Some(old) = t.allocation.filter(|a| {
             matches!(
                 a.peers,
-                Peers::Feedback { .. } | Peers::WrapFeedback { .. } | Peers::Continuing
+                Peers::Feedback { .. }
+                    | Peers::WrapFeedback { .. }
+                    | Peers::Continuing
+                    | Peers::Pair { .. }
             ) && a.hold_end > 0.
         }) {
             let now = self.sampled_at.unwrap_or(t.start);
@@ -441,6 +559,7 @@ impl Motion {
                         matches!(
                             a.peers,
                             Peers::Continuing
+                                | Peers::Pair { .. }
                                 | Peers::LiteralLoop { .. }
                                 | Peers::Feedback { .. }
                                 | Peers::WrapFeedback { .. }

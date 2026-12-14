@@ -90,11 +90,12 @@ impl Lanes {
             }
         }
     }
-    fn check_return(&self, t: &Tree, s: &paint::Scene, tag: Attachment) {
-        let f = t.layers.frames[tag.0];
-        let a = self.xy(f.width, f.height).0;
+    fn check_return(&self, t: &Tree, s: &paint::Scene, tag: Attachment, a: f32, b: f32) {
+        for (id, expected) in [(2, a), (3, b)] {
+            let f = t.layers.frames[t.elements.ids[&id]];
+            assert!((self.xy(f.width, f.height).0 - expected).abs() < 0.001);
+        }
         let pixels = s.rasterize().unwrap();
-        assert!((200. ..=300.).contains(&a));
         for u in [a - 2., 250., a + 2.] {
             let (x, y) = self.xy(u, 4.);
             let stride = self.xy(600., 24.).0 as usize;
@@ -115,10 +116,15 @@ impl Lanes {
 
 #[test]
 fn a_refused_or_discarded_lane_detour_keeps_the_running_and_held_pair_on_time() {
+    enum Move {
+        Refused,
+        Dropped,
+        Installed,
+    }
     for axis in [1, 2] {
         let lanes = Lanes(axis);
         for held in [false, true] {
-            for seal in [false, true] {
+            for attempt in [Move::Refused, Move::Dropped, Move::Installed] {
                 let a = two_keys(
                     axis,
                     px(axis, 40.),
@@ -150,6 +156,7 @@ fn a_refused_or_discarded_lane_detour_keeps_the_running_and_held_pair_on_time() 
                 show(&mut t, 0, 40, if held { 40 } else { 560 });
                 let (old, ms) = if held {
                     show(&mut t, 500, 300, 105);
+                    assert!(t.motion_active()); // retire A's own clock before the move
                     (show(&mut t, 1000, 300, 170), 1100)
                 } else {
                     (show(&mut t, 500, 170, 430), 600)
@@ -157,14 +164,22 @@ fn a_refused_or_discarded_lane_detour_keeps_the_running_and_held_pair_on_time() 
                 p.apply(&lanes.shift(true), 1.)
                     .unwrap()
                     .install_at(&mut t, at(ms));
-                if seal {
-                    let lost = lanes.draw(&mut t, at(ms));
+                if !matches!(attempt, Move::Refused) {
+                    let moved = lanes.draw(&mut t, at(ms));
                     if held {
-                        lanes.check(&lost, tag, true, 200, 183);
+                        lanes.check(&moved, tag, true, 200, 183);
                     } else {
-                        lanes.check(&lost, tag, true, 136, 600);
+                        lanes.check(&moved, tag, true, 136, 600);
                     }
-                    drop(t.motion_endpoints());
+                    let receipt = t.motion_endpoints();
+                    if matches!(attempt, Move::Installed) {
+                        moved.size_frame.observe(at(ms));
+                        receipt.observe(at(ms));
+                    } else {
+                        // Another opportunity away from home cannot replace the original pair.
+                        drop(lanes.draw(&mut t, at(ms + 50)));
+                        drop(t.motion_endpoints());
+                    }
                 } else {
                     t.sample_motion(at(ms));
                     let (w, h) = lanes.xy(600., 24.);
@@ -175,13 +190,13 @@ fn a_refused_or_discarded_lane_detour_keeps_the_running_and_held_pair_on_time() 
                     .unwrap()
                     .install_at(&mut t, at(restore));
                 if held {
-                    if seal {
-                        // A measured move reprices both lanes. Check the original
-                        // deadline and route agreement independently of whether
-                        // an unshown allocation should anchor the return (§146).
-                        for ms in [1200, 1500] {
+                    if matches!(attempt, Move::Installed) {
+                        // Only a displayed split sends B towards 600 for 100ms.
+                        for (ms, a, b) in
+                            [(1200, 200., 229. + 1. / 3.), (1500, 237.5, 255. + 5. / 6.)]
+                        {
                             let s = lanes.draw(&mut t, at(ms));
-                            lanes.check_return(&t, &s, tag);
+                            lanes.check_return(&t, &s, tag, a, b);
                             s.size_frame.observe(at(ms));
                             t.motion_endpoints().observe(at(ms));
                             assert!(t.motion_active());
@@ -201,4 +216,131 @@ fn a_refused_or_discarded_lane_detour_keeps_the_running_and_held_pair_on_time() 
             }
         }
     }
+}
+
+#[test]
+fn a_return_refits_both_intervals_but_cannot_restore_a_replaced_run() {
+    enum Edit {
+        Resize,
+        Restart,
+        Remount,
+    }
+    for axis in [1, 2] {
+        let lanes = Lanes(axis);
+        let kind = lanes.kind();
+        let a = |from| two_keys(axis, px(axis, from), vec![axis, 0], 500., [255, 0, 0]);
+        for edit in [Edit::Resize, Edit::Restart, Edit::Remount] {
+            let start = Instant::now();
+            let at = |ms| start + Duration::from_millis(ms);
+            let mut t = Tree::for_session(0);
+            let mut p = Publisher::new(0);
+            let wire = lanes.doc(a(40.), owner(axis, false, 2000., "linear", &[0]));
+            p.apply(&wire, 1.).unwrap().install_at(&mut t, start);
+            let installed = |t: &mut Tree, ms| {
+                let s = lanes.draw(t, at(ms));
+                s.size_frame.observe(at(ms));
+                t.motion_endpoints().observe(at(ms));
+                s
+            };
+            installed(&mut t, 0);
+            let pin = installed(&mut t, 1000);
+            let old = t.elements.ids[&2];
+            let tag = Attachment(old, t.elements.slots[old].attachment);
+            assert!(t.motion_active());
+            p.apply(&lanes.shift(true), 1.)
+                .unwrap()
+                .install_at(&mut t, at(1100));
+            drop(lanes.draw(&mut t, at(1100)));
+            let stale = t.motion_endpoints();
+            if matches!(edit, Edit::Remount) {
+                p.apply(&patch(2, 0, &[]), 1.)
+                    .unwrap()
+                    .install_at(&mut t, at(1150));
+                drop(lanes.draw(&mut t, at(1150)));
+            }
+            let home = match edit {
+                Edit::Resize => patch(
+                    20,
+                    20,
+                    &[
+                        edges(20, 4 - kind, &[1, 10]),
+                        node(1, kind, parent(axis, 500.), &[2, 3]),
+                        edges(10, kind, &[11]),
+                    ],
+                ),
+                Edit::Restart | Edit::Remount => patch(
+                    20,
+                    20,
+                    &[
+                        edges(20, 4 - kind, &[1, 10]),
+                        edges(1, kind, &[2, 3]),
+                        node(2, 4, a(80.), &[]),
+                        edges(10, kind, &[11]),
+                    ],
+                ),
+            };
+            p.apply(&home, 1.).unwrap().install_at(&mut t, at(1200));
+            let fresh = t.elements.ids[&2];
+            assert_eq!(fresh != old, matches!(edit, Edit::Remount));
+            let returned = installed(&mut t, 1200);
+            if matches!(edit, Edit::Resize) {
+                lanes.check(&returned, tag, false, 300, 196);
+                lanes.check(&installed(&mut t, 1600), tag, false, 275, 223);
+                lanes.check(&installed(&mut t, 2000), tag, false, 250, 250);
+            } else {
+                let current = Attachment(fresh, t.elements.slots[fresh].attachment);
+                lanes.check_return(&t, &returned, current, 80., 229. + 1. / 3.);
+                lanes.check(&installed(&mut t, 2000), current, false, 300, 300);
+            }
+            assert!(!t.motion_active());
+            drop(stale);
+            lanes.check(&pin, tag, false, 300, 170);
+        }
+    }
+}
+
+#[test]
+fn a_late_move_receipt_cannot_commit_a_second_separation_of_the_same_runs() {
+    let lanes = Lanes(1);
+    let mut t = Tree::for_session(0);
+    let mut p = Publisher::new(0);
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let wire = lanes.doc(
+        two_keys(1, px(1, 40.), vec![1, 0], 500., [255, 0, 0]),
+        owner(1, false, 2000., "linear", &[0]),
+    );
+    p.apply(&wire, 1.).unwrap().install_at(&mut t, start);
+    let k = t.elements.ids[&2];
+    let tag = Attachment(k, t.elements.slots[k].attachment);
+    let draw = |t: &mut Tree, ms| {
+        let s = lanes.draw(t, at(ms));
+        (s, t.motion_endpoints())
+    };
+    draw(&mut t, 0).1.observe(start);
+    let (early, receipt) = draw(&mut t, 200);
+    lanes.check(&early, tag, false, 144, 66);
+    receipt.observe(at(200));
+    let mut shift = |t: &mut Tree, away, ms| {
+        p.apply(&lanes.shift(away), 1.)
+            .unwrap()
+            .install_at(t, at(ms));
+        draw(t, ms)
+    };
+    let (_, first) = shift(&mut t, true, 300);
+    let (returned, home) = shift(&mut t, false, 400);
+    lanes.check(&returned, tag, false, 248, 92);
+    // The first move is still in flight when the next two scenes are ready.
+    let (_, second) = shift(&mut t, true, 450);
+    first.observe(at(460));
+    home.observe(at(470));
+    drop(second);
+    let (s, receipt) = shift(&mut t, false, 600);
+    lanes.check(&s, tag, false, 300, 118);
+    receipt.observe(at(600));
+    assert!(t.motion_active());
+    let (end, receipt) = draw(&mut t, 2000);
+    lanes.check(&end, tag, false, 300, 300);
+    receipt.observe(at(2000));
+    assert!(!t.motion_active());
 }

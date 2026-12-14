@@ -16,14 +16,21 @@ mod paint_size;
 pub(super) mod size;
 type Point = Arc<OnceLock<Instant>>;
 #[derive(Clone, Default)]
-pub(crate) struct Endpoints(Option<Arc<[Point]>>, bool);
+pub(crate) struct Endpoints {
+    points: Option<Arc<[Point]>>,
+    retires_exit: bool,
+    splits: Option<allocation::Splits>,
+}
 impl Endpoints {
     pub fn observe(&self, at: Instant) -> bool {
+        if let Some(splits) = &self.splits {
+            splits.observe();
+        }
         let mut observed = false;
-        for p in self.0.as_deref().unwrap_or_default() {
+        for p in self.points.as_deref().unwrap_or_default() {
             observed |= p.set(at).is_ok();
         }
-        self.1 && observed
+        self.retires_exit && observed
     }
 }
 pub(super) enum Property {
@@ -112,6 +119,7 @@ impl Sample {
 }
 struct Track {
     allocation: Option<allocation::Allocation>,
+    detour: Option<allocation::Detour>,
     // A natural endpoint in device pixels, independent of the sampled pose.
     // Layout invalidations can forget it without publishing an edit.
     intrinsic_operand: Cell<Option<f32>>,
@@ -412,6 +420,7 @@ pub(super) struct Motion {
     active: Vec<Key>,
     fits: Vec<fit::Member>,
     fit_topology: Option<u64>,
+    splits: Option<allocation::Splits>,
     fit_view: [u32; 3],
     distributed: HashMap<Key, (Key, usize, Attrs)>,
 }
@@ -457,6 +466,9 @@ impl Motion {
                     (size_of::<OnceLock<Instant>>() + 2 * size_of::<usize>()) as u128,
                 )
             + (SESSION_READERS as u128 + 2) * base_price::array::<true, Point>(2 * n)
+            // Pair intervals are inline in Track. One shared installation
+            // counter is sufficient for all separated pairs and their readers.
+            + if n >= 2 { allocation::Splits::credit() } else { 0 }
     }
     pub fn get(&self, k: Key) -> Option<&Attrs> {
         if !self.distributed.is_empty()
@@ -521,6 +533,11 @@ impl Motion {
             let running = t.slot.is_some();
             self.insert(k, t, running);
         }
+        if self.tracks.len() >= 2 {
+            self.splits = old.splits.take();
+        } else if let Some(t) = self.tracks.values_mut().next() {
+            t.detour = None;
+        }
     }
     pub fn bind_exit(
         &mut self,
@@ -547,6 +564,7 @@ impl Motion {
             k,
             Track {
                 allocation: None,
+                detour: None,
                 intrinsic_operand: Default::default(),
                 peer_clock: None,
                 cycle: 0,
@@ -736,6 +754,7 @@ impl Motion {
             k,
             Track {
                 allocation: None,
+                detour: None,
                 intrinsic_operand: Default::default(),
                 peer_clock: None,
                 cycle: 0,
@@ -966,7 +985,11 @@ impl Tree {
                     Some(end.clone())
                 })
                 .collect();
-        Endpoints((!points.is_empty()).then(|| points.into()), retires_exit)
+        Endpoints {
+            points: (!points.is_empty()).then(|| points.into()),
+            retires_exit,
+            splits: m.splits.as_ref().filter(|s| s.pending()).cloned(),
+        }
     }
     #[cfg(test)]
     pub(super) fn linear(
@@ -991,6 +1014,7 @@ impl Tree {
             key,
             Track {
                 allocation: None,
+                detour: None,
                 intrinsic_operand: Default::default(),
                 peer_clock: None,
                 cycle: 0,

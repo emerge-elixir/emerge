@@ -331,6 +331,9 @@ impl FillShares {
                     .motion
                     .continue_segment(c, peer, basis, start, end, continuations);
             }
+            if continuations {
+                e.attrs.motion.mark_pair(k, a, b);
+            }
             return;
         }
         if e.slots[k].stats.children.restart_pool(axis) {

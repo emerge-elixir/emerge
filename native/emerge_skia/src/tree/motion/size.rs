@@ -213,6 +213,7 @@ impl Motion {
                 k,
                 Track {
                     allocation: None,
+                    detour: None,
                     intrinsic_operand: Default::default(),
                     peer_clock: None,
                     cycle: 0,
@@ -376,6 +377,7 @@ impl Motion {
             k,
             Track {
                 allocation: None,
+                detour: None,
                 intrinsic_operand: Default::default(),
                 peer_clock: None,
                 cycle: 0,
