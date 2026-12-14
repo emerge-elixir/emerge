@@ -352,3 +352,168 @@ fn passive_pixels_and_gaps_are_paid_before_the_loop_and_finite_deadlines() {
         }
     }
 }
+
+#[test]
+fn a_late_forecast_release_reads_current_padding_scale_and_scroll_membership() {
+    for (axis, kind) in [(1, 1), (2, 3)] {
+        let xy = |x, y| if axis == 1 { (x, y) } else { (y, x) };
+        let host = |pad| {
+            block(&[
+                vec![axis, 0],
+                px(3 - axis, 32.),
+                boundaries::uniform(3, pad),
+            ])
+        };
+        let peer = |port| {
+            block(&[
+                px(axis, 10.),
+                px(3 - axis, 12.),
+                vec![7, u8::from(port)],
+                vec![89, 0, 16, 2],
+                color([0, 255, 0]),
+                vec![40, 1],
+            ])
+        };
+        for port in [None, Some(false), Some(true)] {
+            for scale in [0.5, 1., 2.] {
+                let mut p = Publisher::new(0);
+                let mut t = Tree::for_session(0);
+                let start = Instant::now();
+                let at = |ms| start + Duration::from_millis(ms);
+                let deadline = if port.is_some() { 1000 } else { 2000 };
+                let wire = upload(
+                    &port
+                        .map(|_| {
+                            node(
+                                5,
+                                kind,
+                                block(&[px(axis, 600.), px(3 - axis, 32.)]),
+                                &[1, 4],
+                            )
+                        })
+                        .into_iter()
+                        .chain([
+                            node(
+                                1,
+                                kind,
+                                if port.is_some() {
+                                    block(&[px(axis, 590.), px(3 - axis, 32.)])
+                                } else {
+                                    host(0.)
+                                },
+                                &[2, 3],
+                            ),
+                            node(
+                                2,
+                                4,
+                                owner(axis, 40., deadline as f64, "linear", false),
+                                &[],
+                            ),
+                            node(3, 4, owner(axis, 200., 2000., "linear", true), &[]),
+                        ])
+                        .chain(port.map(|v| node(4, 4, peer(v), &[6])))
+                        .chain(port.map(|_| node(6, 4, block(&[px(1, 4.), px(2, 24.)]), &[])))
+                        .collect::<Vec<_>>(),
+                );
+                p.apply(&wire, 1.).unwrap().install_at(&mut t, start);
+                let draw = |t: &mut Tree, ms, extent, scale| {
+                    t.sample_motion(at(ms));
+                    let (w, h) = xy(extent * scale, 32. * scale);
+                    t.refresh(w, h, scale).unwrap();
+                    let s = t.seal().unwrap();
+                    s.size_frame.observe(at(ms));
+                    t.motion_endpoints().observe(at(ms));
+                    s
+                };
+                drop(draw(&mut t, 0, 600., 1.));
+                let old = draw(&mut t, 500, 600., 1.);
+                let pin = if port.is_none() {
+                    draw(&mut t, 1750, 600., 1.)
+                } else {
+                    old
+                };
+                let saved = pin.rasterize().unwrap();
+                let hit = |s: &paint::Scene, x, y| s.hits.target_at(s.viewport, x, y);
+                let (px0, py0) = xy(20., 2.);
+                let before = hit(&pin, px0, py0);
+                assert_eq!(before.unwrap().1, 2);
+                let check_old = || {
+                    if let Some(active) = port {
+                        let (x, y) = xy(595., 4.);
+                        let (tag, id, _, _) = hit(&pin, x, y).unwrap();
+                        assert_eq!(id, 4);
+                        assert_eq!(pin.hits.scroll_port(tag).is_some(), active);
+                    }
+                };
+                check_old();
+                let (edit, extent, inset, room) = if let Some(v) = port {
+                    (set(4, 4, peer(!v)), 600., 0., 590.)
+                } else {
+                    (set(1, kind, host(10.)), 800., 10., 780.)
+                };
+                p.apply(&edit, scale)
+                    .unwrap()
+                    .install_at(&mut t, at(deadline));
+                t.sample_motion(at(deadline));
+                let (w, h) = xy(extent * scale, 32. * scale);
+                assert!(t.layout(w, h, f32::MAX).is_err());
+                assert!(t.motion_active());
+                for ms in [deadline + 100, 4000] {
+                    let s = draw(&mut t, ms, extent, scale);
+                    let [a, b] = [2, 3].map(|id| {
+                        let f = t.layers.frames[t.elements.ids[&id]];
+                        xy(f.width, f.height).0 / scale
+                    });
+                    assert!((a + b - room).abs() < 0.001);
+                    let expected = match ms {
+                        1100 => 322.5,
+                        2100 => 221.,
+                        4000 => 200.,
+                        _ => unreachable!(),
+                    };
+                    assert!((b - expected).abs() < 0.001);
+                    let pixels = s.rasterize().unwrap();
+                    for i in 0..(extent * scale) as usize {
+                        let pos = (i as f32 + 0.5) / scale;
+                        let (x, y) = xy(i as f32 + 0.5, (inset + 4.) * scale);
+                        let got = hit(&s, x, y);
+                        let (id, origin, rgb) = if pos < inset || pos >= extent - inset {
+                            assert!(got.is_none());
+                            continue;
+                        } else if pos < inset + a {
+                            (2, inset, [255, 0, 0, 255])
+                        } else if pos < inset + room {
+                            (3, inset + a, [0, 0, 255, 255])
+                        } else {
+                            (4, inset + room, [0, 255, 0, 255])
+                        };
+                        let (tag, target, u, v) = got.unwrap();
+                        assert_eq!(target, id);
+                        assert!((xy(u as f32, v as f32).0 - (pos - origin)).abs() < 0.001);
+                        if id == 4 {
+                            assert_eq!(s.hits.scroll_port(tag).is_some(), port == Some(false));
+                        }
+                        if (pos - inset - a).abs() * scale > 0.5 {
+                            assert_eq!(
+                                pixels.as_chunks::<4>().0[y as usize * w as usize + x as usize],
+                                rgb
+                            );
+                        }
+                    }
+                    assert!(t.motion_active());
+                }
+                p.apply(
+                    &set(3, 4, block(&[vec![axis, 0], px(3 - axis, 12.)])),
+                    scale,
+                )
+                .unwrap()
+                .install_at(&mut t, at(4000));
+                drop(draw(&mut t, 4000, extent, scale));
+                assert!(!t.motion_active());
+                assert_eq!(hit(&pin, px0, py0), before);
+                check_old();
+                assert!(pin.rasterize().unwrap() == saved);
+            }
+        }
+    }
+}
