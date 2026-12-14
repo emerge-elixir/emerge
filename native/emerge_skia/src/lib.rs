@@ -6,6 +6,8 @@ mod backlight;
 #[cfg(all(target_os = "linux", feature = "drm"))]
 mod cursor;
 mod display;
+#[cfg(all(target_os = "linux", any(feature = "opengl", feature = "vulkan")))]
+mod dri;
 #[cfg(all(target_os = "linux", feature = "drm"))]
 mod drm_input;
 mod frame_interval;

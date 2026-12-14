@@ -205,7 +205,7 @@ impl Gl {
         let drawable =
             unsafe { display.create_window_surface(&config, &attrs) }.map_err(driver_error)?;
         let egl = not_current.make_current(&drawable).map_err(driver_error)?;
-        crate::session::video::prime::egl::bindings(&display)?;
+        crate::session::egl::bindings(&display)?;
         fn string(which: u32) -> Result<String, String> {
             let p = unsafe { gl::GetString(which) };
             if p.is_null() {

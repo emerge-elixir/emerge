@@ -14,6 +14,12 @@ defmodule Emerge.Config.BinaryFrames do
   }
   ```
 
+  On Linux, `api: :auto` chooses Vulkan, then OpenGL, then raster according
+  to build and hardware availability. An explicit GPU request does not fall
+  back. GPU drawing uses asynchronous readback into owned CPU pixels; use
+  `Emerge.Config.PrimeFrames` to keep frames on the GPU. Use `api: :raster`
+  for CPU text rendering or dithering.
+
   ## Fields
 
   - `pixel_format` — `:rgba8888` (default), `:bgra8888`, `:rgb888`, `:gray8`,

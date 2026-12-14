@@ -42,7 +42,7 @@ defmodule EmergeSkia.DiagnosticsTest do
     end
   end
 
-  test "headless binary auto displays raster, but explicit GPU requests never fall back" do
+  test "headless binary auto selects available hardware, but explicit GPU requests never fall back" do
     config = fn api ->
       %Config{
         output: %Config.Headless{target: self(), size: {2, 2}},
@@ -51,10 +51,31 @@ defmodule EmergeSkia.DiagnosticsTest do
       }
     end
 
-    for api <- [:opengl, :vulkan] do
-      assert {:error, {:error, "unsupported output: expected binary headless raster"}} =
-               EmergeSkia.start(config.(api))
-    end
+    available =
+      for api <- [:vulkan, :opengl] do
+        case EmergeSkia.start(config.(api)) do
+          {:ok, renderer} ->
+            assert {:ok,
+                    %{
+                      rendering_api: %{requested: ^api, selected: ^api},
+                      capabilities: %{gpu: true, screenshot: true}
+                    }} = EmergeSkia.renderer_info(renderer)
+
+            assert :ok = EmergeSkia.stop(renderer)
+            api
+
+          {:error, {:error, reason}} ->
+            assert reason in [
+                     "headless #{api} rendering is not available in this build",
+                     "no available hardware headless #{api} renderer"
+                   ]
+
+            nil
+        end
+      end
+
+    expected = Enum.find(available, :raster, & &1)
+    gpu = expected != :raster
 
     assert_raise ArgumentError, ~r/:metal is only supported with backend: :macos/, fn ->
       EmergeSkia.start(config.(:metal))
@@ -71,7 +92,10 @@ defmodule EmergeSkia.DiagnosticsTest do
     assert_receive {:emerge_skia_frame, _}, 2_000
 
     assert {:ok,
-            %{rendering_api: %{requested: :auto, selected: :raster}, capabilities: %{gpu: false}}} =
+            %{
+              rendering_api: %{requested: :auto, selected: ^expected},
+              capabilities: %{gpu: ^gpu, screenshot: true}
+            }} =
              EmergeSkia.renderer_info(renderer)
 
     assert {:ok, <<0, 0, 255, 255>>} = EmergeSkia.render_to_pixels(renderer, region: {1, 1, 1, 1})

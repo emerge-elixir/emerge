@@ -19,7 +19,8 @@ defmodule Emerge.Config.Renderer do
     Vulkan are available on supported Linux builds. A config cannot enable an API
     absent from the installed renderer.
 
-    On Wayland, `:auto` tries Vulkan, then OpenGL, then CPU raster at startup.
+    On Wayland and Linux headless binary output, `:auto` tries Vulkan, then
+    OpenGL, then CPU raster at startup.
     It skips APIs not compiled into the renderer or unavailable on the hardware.
     Ambiguous device selection and runtime errors do not trigger a switch.
     `EmergeSkia.renderer_info/1` reports both the requested and selected API.

@@ -110,7 +110,7 @@ pub(super) fn format(owner: &Owner, r: &Reading) -> String {
         }
     )
     .unwrap();
-    if owner.backend == "headless" && api == "vulkan" {
+    if owner.prime {
         writeln!(
             out,
             "    PRIME output: exports={} allocation bytes sent={}",

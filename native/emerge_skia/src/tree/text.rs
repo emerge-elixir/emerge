@@ -81,13 +81,7 @@ pub(super) use strikes::{
 pub(super) struct Strike {
     pub(super) pens: std::sync::Arc<Advances>,
     #[cfg_attr(
-        not(all(
-            target_os = "linux",
-            any(
-                feature = "vulkan",
-                all(feature = "opengl", any(feature = "wayland", feature = "drm"))
-            )
-        )),
+        not(all(target_os = "linux", any(feature = "vulkan", feature = "opengl"))),
         allow(dead_code)
     )]
     paths: std::sync::Mutex<Vec<Option<skia_safe::Path>>>,
@@ -284,13 +278,7 @@ impl Strike {
     pub(super) fn font(&self) -> skia_safe::Font {
         self.source.font(self.size)
     }
-    #[cfg(all(
-        target_os = "linux",
-        any(
-            feature = "vulkan",
-            all(feature = "opengl", any(feature = "wayland", feature = "drm"))
-        )
-    ))]
+    #[cfg(all(target_os = "linux", any(feature = "vulkan", feature = "opengl")))]
     pub(super) fn outlines(
         &self,
     ) -> Option<std::sync::MutexGuard<'_, Vec<Option<skia_safe::Path>>>> {
@@ -299,13 +287,7 @@ impl Strike {
         (self.source.custom() && self._workspace.is_none())
             .then(|| self.paths.lock().expect("immutable prepared paths"))
     }
-    #[cfg(all(
-        target_os = "linux",
-        any(
-            feature = "vulkan",
-            all(feature = "opengl", any(feature = "wayland", feature = "drm"))
-        )
-    ))]
+    #[cfg(all(target_os = "linux", any(feature = "vulkan", feature = "opengl")))]
     pub(super) fn sampled_custom_font(&self) -> Option<skia_safe::Font> {
         (self._workspace.is_some() && self.source.custom()).then(|| self.font())
     }

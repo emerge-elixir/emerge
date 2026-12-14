@@ -15,7 +15,7 @@ struct Gl {
 }
 impl Gl {
     fn new(display: &Egl) -> Option<Self> {
-        crate::session::video::prime::egl::bindings(display).ok()?;
+        crate::session::egl::bindings(display).ok()?;
         // GLES exposes EXT queries (including a global disjoint flag); the
         // desktop fallback needs core timer queries, not just occlusion queries.
         let string = |id| {

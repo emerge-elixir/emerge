@@ -152,6 +152,22 @@ impl Owner {
         }
         (f, deadline)
     }
+    pub(super) fn reused_pixels(
+        &self,
+        frame: &Frame<Bundle>,
+        gray: bool,
+    ) -> Result<Option<Arc<Vec<u8>>>, String> {
+        let installed = lock(&self.front)?.clone();
+        Ok(installed
+            .filter(|i| {
+                i.bundle.view.generation == frame.id.generation
+                    && i.bundle.scene.same_drawing(&frame.value.scene)
+            })
+            .and_then(|i| match (gray, i.pixels) {
+                (true, Pixels::Gray(p)) | (false, Pixels::Cpu(p)) => Some(p),
+                _ => None,
+            }))
+    }
     pub(super) fn completed(&self, frame: Frame<Completed>) -> Result<(), String> {
         #[cfg(feature = "stage-probes")]
         let stamp = (frame.id.serial, frame.value.bundle.revision);
@@ -476,7 +492,7 @@ impl Cpu {
             Self::Shm(_, slots) => slots.available(_size).is_some(),
         }
     }
-    fn finish(
+    pub(super) fn finish(
         &mut self,
         size: (u32, u32),
         pixels: Arc<Vec<u8>>,
@@ -522,18 +538,9 @@ fn run_cpu(owner: &Owner, wake: &Wake, mut cpu: Cpu) -> Result<(), String> {
             continue;
         };
         let mut times = owner.stats.draw_times();
-        let installed = lock(&owner.front)?.clone();
-        let same = installed.as_ref().filter(|i| {
-            i.bundle.view.generation == frame.id.generation
-                && i.bundle.scene.same_drawing(&frame.value.scene)
-        });
         let gray = matches!(cpu, Cpu::Binary(c) if c.gray_target());
-        let reused = same.and_then(|i| match (gray, &i.pixels) {
-            (true, Pixels::Gray(p)) | (false, Pixels::Cpu(p)) => Some(p.clone()),
-            _ => None,
-        });
+        let reused = owner.reused_pixels(&frame, gray)?;
         let reuse = reused.is_some();
-        drop(installed);
         let scene = &frame.value.scene;
         let raster = match reused {
             Some(p) => Ok(p),

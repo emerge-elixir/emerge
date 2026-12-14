@@ -1,6 +1,10 @@
 //! Independent tree, drawing and publication wakes. An accepted edit is not an
 //! installation: input and capture only see the bundle the backend handed off.
 mod admission;
+#[cfg(all(target_os = "linux", feature = "opengl"))]
+pub(crate) mod egl;
+#[cfg(all(target_os = "linux", any(feature = "opengl", feature = "vulkan")))]
+mod headless;
 mod presentation;
 #[cfg(all(target_os = "linux", feature = "video-interop-support"))]
 mod prime_lease;
@@ -83,7 +87,7 @@ struct Start {
     drm_mode: Option<String>,
     #[cfg(all(
         target_os = "linux",
-        any(feature = "wayland", all(feature = "drm", feature = "vulkan"))
+        any(feature = "wayland", feature = "vulkan", feature = "opengl")
     ))]
     vulkan_drm_node: Option<String>,
     #[cfg(all(target_os = "linux", feature = "drm"))]
@@ -258,6 +262,8 @@ impl Display {
     }
 }
 struct BinarySink {
+    #[cfg(all(target_os = "linux", any(feature = "opengl", feature = "vulkan")))]
+    path: Option<String>,
     output: LocalPid,
     message: String,
     channels: Channels,
@@ -290,6 +296,7 @@ struct Owner {
     backend: &'static str,
     line_pixels: f32,
     api: String,
+    prime: bool,
     stats: stats::Collector,
     selected: std::sync::OnceLock<Selected>,
     #[cfg(all(
@@ -322,11 +329,7 @@ impl Owner {
 enum Selected {
     #[default]
     Raster,
-    #[cfg(all(
-        target_os = "linux",
-        any(feature = "drm", feature = "wayland"),
-        feature = "opengl"
-    ))]
+    #[cfg(all(target_os = "linux", feature = "opengl"))]
     Gl,
     #[cfg(all(target_os = "linux", feature = "vulkan"))]
     Vk(DeviceReport),
@@ -350,11 +353,7 @@ impl Selected {
     fn name(&self) -> &'static str {
         match self {
             Self::Raster => "raster",
-            #[cfg(all(
-                target_os = "linux",
-                any(feature = "drm", feature = "wayland"),
-                feature = "opengl"
-            ))]
+            #[cfg(all(target_os = "linux", feature = "opengl"))]
             Self::Gl => "opengl",
             #[cfg(all(target_os = "linux", feature = "vulkan"))]
             Self::Vk(_) => "vulkan",
@@ -424,6 +423,9 @@ fn run_binary(
     owner: &Owner,
     rx: Receiver<()>,
     sink: BinarySink,
+    #[cfg(all(target_os = "linux", any(feature = "opengl", feature = "vulkan")))] mut gpu: Option<
+        headless::BinaryGpu,
+    >,
     mut display: Display,
 ) -> Result<(), String> {
     let mut env = OwnedEnv::new();
@@ -449,10 +451,19 @@ fn run_binary(
             owner.geometry(view.size, view.scale)?;
         }
         display.controls(owner, &mut env);
+        #[cfg(all(target_os = "linux", any(feature = "opengl", feature = "vulkan")))]
+        let poll = gpu
+            .as_mut()
+            .map(|g| g.service(owner))
+            .transpose()?
+            .flatten();
+        #[cfg(not(all(target_os = "linux", any(feature = "opengl", feature = "vulkan"))))]
+        let poll = None;
         let deadline = display
             .report_due(owner)
             .into_iter()
             .chain(display.input_deadline(owner, &mut env))
+            .chain(poll)
             .min();
         {
             let mut p = lock(&owner.pipe)?;
@@ -572,6 +583,7 @@ fn start(caller: LocalPid, opts: Start) -> Result<ResourceArc<Session>, String> 
         },
         line_pixels: opts.scroll_line_pixels,
         api: opts.rendering_api.kind,
+        prime: headless && opts.headless.mode == "prime",
         stats: stats::Collector::new(
             opts.stats_enabled,
             opts.renderer_stats_log,
@@ -715,11 +727,23 @@ impl Driver {
             return Err("GPU presentation is not supported in this build".into());
         }
         match s.backend.as_str() {
-            "headless"
-                if s.headless.mode == "binary"
-                    && matches!(s.rendering_api.kind.as_str(), "auto" | "raster") =>
-            {
+            "headless" if s.headless.mode == "binary" => {
+                let api = s.rendering_api.kind.as_str();
+                match api {
+                    "auto" | "raster" => (),
+                    #[cfg(all(target_os = "linux", feature = "vulkan"))]
+                    "vulkan" => (),
+                    #[cfg(all(target_os = "linux", feature = "opengl"))]
+                    "opengl" => (),
+                    _ => return Err(format!("headless {api} rendering is not available in this build")),
+                }
+                #[cfg(all(target_os = "linux", any(feature = "opengl", feature = "vulkan")))]
+                if s.vulkan_drm_node.is_some() && api != "vulkan" {
+                    return Err("binary renderer.device requires the Vulkan rendering API".into());
+                }
                 Ok(Self::Binary(BinarySink {
+                    #[cfg(all(target_os = "linux", any(feature = "opengl", feature = "vulkan")))]
+                    path: s.vulkan_drm_node.clone(),
                     output: s.headless.target.ok_or("missing headless target")?,
                     message: s.headless.frame_message.clone(),
                     channels: Channels::parse(
@@ -755,11 +779,28 @@ impl Driver {
             Self::Binary(sink) => {
                 let (tx, rx) = bounded(1);
                 let wake = Wake::Channel(tx);
-                tree_actor::run(owner, &wake, Some(Cpu::Binary(sink.channels)), || {
+                #[cfg(all(target_os = "linux", any(feature = "opengl", feature = "vulkan")))]
+                let gpu = headless::BinaryGpu::new(owner, &sink)?;
+                let cpu = owner
+                    .selected
+                    .get()
+                    .is_none()
+                    .then_some(Cpu::Binary(sink.channels));
+                tree_actor::run(owner, &wake, cpu, || {
                     ready
                         .send(Ok(wake.clone()))
                         .map_err(|_| "startup cancelled")?;
-                    run_binary(owner, rx, sink, display)
+                    run_binary(
+                        owner,
+                        rx,
+                        sink,
+                        #[cfg(all(
+                            target_os = "linux",
+                            any(feature = "opengl", feature = "vulkan")
+                        ))]
+                        gpu,
+                        display,
+                    )
                 })
             }
             #[cfg(all(target_os = "linux", feature = "wayland"))]
@@ -922,7 +963,7 @@ fn renderer_info(r: ResourceArc<Session>) -> Result<RendererInfo, String> {
             binary_video: true,
             gpu,
             renderer_cache: false,
-            screenshot: !(r.owner.backend == "headless" && gpu),
+            screenshot: !r.owner.prime,
             raster_present: raster_present(r.owner.backend, gpu),
             prime_video: !prime_video_formats.is_empty(),
             prime_video_formats,

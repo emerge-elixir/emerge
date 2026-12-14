@@ -3096,21 +3096,9 @@ fn replay_inner(
     }
     Ok(())
 }
-#[cfg(all(
-    target_os = "linux",
-    any(
-        feature = "vulkan",
-        all(feature = "opengl", any(feature = "wayland", feature = "drm"))
-    )
-))]
+#[cfg(all(target_os = "linux", any(feature = "vulkan", feature = "opengl")))]
 mod gpu;
-#[cfg(all(
-    target_os = "linux",
-    any(
-        feature = "vulkan",
-        all(feature = "opengl", any(feature = "wayland", feature = "drm"))
-    )
-))]
+#[cfg(all(target_os = "linux", any(feature = "vulkan", feature = "opengl")))]
 pub(crate) use gpu::GeometryPainter;
 pub(super) fn flat_bytes<const FUNDED: bool>(
     d: [usize; 8],

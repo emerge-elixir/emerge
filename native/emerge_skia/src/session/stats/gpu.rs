@@ -1,19 +1,11 @@
 //! The draw owner polls a fixed bank. No driver calls under the collector lock,
 //! no readback workers and no reason to grant another frame opportunity.
 use super::*;
-#[cfg(all(
-    target_os = "linux",
-    feature = "opengl",
-    any(feature = "wayland", feature = "drm")
-))]
+#[cfg(all(target_os = "linux", feature = "opengl"))]
 mod gl;
 #[cfg(all(target_os = "linux", feature = "vulkan"))]
 mod vk;
-#[cfg(all(
-    target_os = "linux",
-    feature = "opengl",
-    any(feature = "wayland", feature = "drm")
-))]
+#[cfg(all(target_os = "linux", feature = "opengl"))]
 pub(in crate::session) use gl::GlTimer;
 #[cfg(all(target_os = "linux", feature = "vulkan"))]
 pub(in crate::session) use vk::VkTimer;

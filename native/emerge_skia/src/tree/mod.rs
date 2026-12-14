@@ -37,13 +37,7 @@ pub(crate) use wire::{
 };
 
 use layers::{Layers, Pass};
-#[cfg(all(
-    target_os = "linux",
-    any(
-        feature = "vulkan",
-        all(feature = "opengl", any(feature = "wayland", feature = "drm"))
-    )
-))]
+#[cfg(all(target_os = "linux", any(feature = "vulkan", feature = "opengl")))]
 pub(crate) use paint::GeometryPainter;
 pub(crate) use paint::{Attachment, Listener, Navigation, Raster, Scene, ScrollHit, Stop};
 use pool::{Budget, Pool, Span};

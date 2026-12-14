@@ -7,13 +7,7 @@ include!("stats/schema.rs");
 mod callback;
 #[cfg(any(
     test,
-    all(
-        target_os = "linux",
-        any(
-            feature = "vulkan",
-            all(feature = "opengl", any(feature = "wayland", feature = "drm"))
-        )
-    )
+    all(target_os = "linux", any(feature = "vulkan", feature = "opengl"))
 ))]
 pub(super) mod gpu;
 mod report;

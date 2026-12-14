@@ -16,6 +16,7 @@ defmodule HeadlessVulkanProbe do
     missing = "/dev/dri/emerge_missing_#{System.pid()}"
     false = File.exists?(missing)
     probe(:binary, %Config.BinaryFrames{})
+
     probe(:missing, %Config.PrimeFrames{device: missing})
 
     if node = System.get_env("EMERGE_DRM_TEST_RENDER_NODE") do
@@ -36,8 +37,16 @@ defmodule HeadlessVulkanProbe do
 
       {:ok, renderer} ->
         try do
-          :export = name
-          assert_export(renderer, frames.device)
+          case name do
+            :binary ->
+              {:ok, %{rendering_api: %{selected: :vulkan}, capabilities: %{screenshot: true}}} =
+                EmergeSkia.renderer_info(renderer)
+
+              IO.puts("Vulkan binary renderer selected")
+
+            :export ->
+              assert_export(renderer, frames.device)
+          end
         after
           :ok = EmergeSkia.stop(renderer)
         end
