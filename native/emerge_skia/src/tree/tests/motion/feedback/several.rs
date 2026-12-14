@@ -517,3 +517,80 @@ fn a_late_forecast_release_reads_current_padding_scale_and_scroll_membership() {
         }
     }
 }
+
+#[test]
+fn cancelling_the_last_moving_finite_peer_does_not_cut_short_a_forecast_hold() {
+    for (axis, kind) in [(1, 1), (2, 3)] {
+        let xy = |x, y| if axis == 1 { (x, y) } else { (y, x) };
+        let (w, h) = xy(1024., 12.);
+        for order in [[2, 3, 4], [4, 3, 2]] {
+            let start = Instant::now();
+            let at = |ms| start + Duration::from_millis(ms);
+            let mut p = Publisher::new(0);
+            let mut t = Tree::for_session(0);
+            let wire = upload(&[
+                node(
+                    1,
+                    kind,
+                    block(&[px(axis, 1024.), px(3 - axis, 12.)]),
+                    &order,
+                ),
+                node(2, 4, owner(axis, 40., 1000., "linear", false), &[]),
+                node(3, 4, owner(axis, 120., 600., "linear", false), &[]),
+                node(4, 4, owner(axis, 200., 2000., "linear", true), &[]),
+            ]);
+            p.apply(&wire, 1.).unwrap().install_at(&mut t, start);
+            let draw = |t: &mut Tree, ms| {
+                t.sample_motion(at(ms));
+                t.refresh(w, h, 1.).unwrap();
+                let s = t.seal().unwrap();
+                let sizes = [2, 3, 4].map(|id| {
+                    let f = t.layers.frames[t.elements.ids[&id]];
+                    xy(f.width, f.height).0
+                });
+                t.motion_endpoints().observe(at(ms));
+                assert!(t.motion_active());
+                (s, sizes)
+            };
+            for (ms, expected) in [0, 250, 500, 600, 750].into_iter().zip(TRACES[4]) {
+                let (_, sizes) = draw(&mut t, ms);
+                assert!(
+                    sizes
+                        .into_iter()
+                        .zip(expected)
+                        .all(|(a, b)| (a - b).abs() < 0.003)
+                );
+            }
+            // Advance the hold admitted at 750ms against the previous loop
+            // charge, before removing the slow owner's reservation at 850ms.
+            let [_, held, blue] = TRACES[4][4];
+            let carried = held + ((1024. - blue) / 2. - held) * 0.4;
+            let passive =
+                |length| block(&[length, px(3 - axis, 12.), color([0, 255, 0]), vec![40, 1]]);
+            assert!(p.apply(&set(2, 4, passive(vec![axis, 0])), 1.).is_err());
+            p.apply(&set(2, 4, passive(px(axis, 80.))), 1.)
+                .unwrap()
+                .install_at(&mut t, at(850));
+            for ms in [850, 925, 1000, 1250, 2000] {
+                let (s, [fixed, size, looping]) = draw(&mut t, ms);
+                assert_eq!(fixed, 80.);
+                let phase = ((ms - 850) as f32 / 150.).min(1.);
+                let expected = carried + (944. - looping - carried) * phase;
+                assert!((size - expected).abs() < 0.003);
+                if ms == 2000 {
+                    assert_eq!(looping, 200.);
+                }
+                let offset = if order[0] == 2 { fixed } else { looping };
+                let (x, y) = xy(offset + expected - 4., 3.);
+                let (_, id, u, v) = s.hits.target_at(s.viewport, x, y).unwrap();
+                assert_eq!(id, 3);
+                assert!((xy(u as f32, v as f32).0 - expected + 4.).abs() < 0.003);
+                let i = y as usize * w as usize + x as usize;
+                assert_eq!(
+                    s.rasterize().unwrap().as_chunks::<4>().0[i],
+                    [255, 0, 0, 255]
+                );
+            }
+        }
+    }
+}
