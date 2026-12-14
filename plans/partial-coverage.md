@@ -1100,3 +1100,9 @@ Retained evaluates `40 + (current_room/2 − 40) × elapsed/4s`. `main`’s asse
 Recommend keeping the current-offer rule: previous sampling opportunities should not determine which child receives a click at the same time. Record as a changed contract if approved. The check currently asserts the original deadline, pre-wrap geometry, full charges, edge ink and local picks without choosing the disputed post-wrap split. No production change.
 
 Default Rust 1,039 / 8 ignored; CPU 1,010 / 7; 17 public controls passed. T0486 and T0491 remain Partial.
+
+## 168. Apply the current parent offer on every reset (T0486, T0491; D6, D31)
+
+User approved retaining §167's current-offer result. Assert the exact split before, at and after reset, and the distinguishing blue hit and pixel at reset on each axis. Record both as Changed without changing renderer behavior or the audit baseline.
+
+**Results.** [The twelve schedules](../native/emerge_skia/src/tree/tests/motion/viewport/boundaries.rs) verified the current-offer formula through release. At 2s the mixed loop gave 70/130px, the pixel loop 170/430px. The blue sibling answered at 120 and 190 respectively with local coordinates 50 and 20. Both full and skipped histories gave 108.75px or 218.125px at 2.5s, then 100px or 300px at 4s and idle after loop withdrawal. T0486 and T0491 are approved changes, not parity witnesses. Default Rust 1,039 / 8 ignored; CPU 1,010 / 7; 17 public controls passed. No renderer change.

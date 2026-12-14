@@ -187,13 +187,13 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0550, T0551, T0552 (partial) | [Cold and withdrawn regular handoffs (§165)](partial-coverage.md): Check second-segment sampling and bounded pass work over 499 and 1000 missed repeats. Withdrawing a pending pixel successor frees its declaration after collection and rejects stale release authority; entrance receipts expire while earlier pixels replay. |
 | T0471, T0472, T0473, T0478, T0483 (partial) | [Dependent parent intervals and lost drawing (§166)](partial-coverage.md): Reject real delivery in a later pixel segment with and without a prior sample, in a mixed interval and at release inside a looping pixel wrapper. Verify parent, child and residual charges on retry without recreating mutable forecast witnesses. |
 
-These 534 cases move to **Witness**: 963 witnessed, 54 partial, 0 gaps, 51 changed, 119 retired (including the separate contract change below).
+These 534 cases move to **Witness**: 963 witnessed, 52 partial, 0 gaps, 53 changed, 119 retired (including the separate contract changes below).
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 
 **T0412 moves from Partial to Changed.** [Continuous parent growth (§§129–130)](partial-coverage.md): the completed sibling follows its current joint share, not a second easing interval. [Both axes and sampling schedules](../native/emerge_skia/src/tree/tests/motion/adjacent.rs) check monotonic growth, exact sizes, pixels and local picks. Real resize edits still preserve the remaining interval.
 
-**T0486 and T0491 remain Partial.** [The mid-run reset comparison (§167)](partial-coverage.md) found different allocations and click targets when the parent loops before a finite child finishes. No decision yet on the historical previous-offer anchor versus the retained current offer.
+**T0486 moves from Partial to Changed.** **T0491 moves from Partial to Changed.** [Parent loop resets (§§167–168)](partial-coverage.md): a finite child uses its own phase and the current pixel or mixed parent offer, not the last sampled offer. [The regression](../native/emerge_skia/src/tree/tests/motion/viewport/boundaries.rs) checks the split and inverse picks across both axes and skipped samples.
 
 ## Findings at the audited revision
 

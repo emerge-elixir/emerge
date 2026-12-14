@@ -547,16 +547,17 @@ fn a_parent_reset_midway_through_a_finite_child_keeps_its_deadline() {
                     } else {
                         600. + 200. * phase
                     };
-                    let a = bounds(&r, 2);
-                    let edge = lane.xy(a.width, a.height).0;
-                    if ms < 2000 || ms == 4000 {
-                        let expected = 40. + (room / 2. - 40.) * (ms as f32 / 4000.);
-                        lane.check(&r, room, expected);
-                    } else {
-                        // §167: the reset policy differs from main. Check ink and
-                        // inverse input on both sides of the actual split for now.
-                        assert!(edge > 40. && edge < room);
-                        lane.check(&r, room, edge);
+                    // A reset changes the offer, not the child's elapsed phase.
+                    let expected = 40. + (room / 2. - 40.) * (ms as f32 / 4000.);
+                    lane.check(&r, room, expected);
+                    if ms == 2000 {
+                        // Using the previous offer would leave this point red.
+                        let (pos, local) = if mixed { (120., 50.) } else { (190., 20.) };
+                        let (x, y) = lane.xy(pos, 3.);
+                        let (id, u, v) = r.hit_at(x, y).unwrap();
+                        assert_eq!((id, lane.xy(u as f32, v as f32)), (3, (local, 3.)));
+                        let i = (y * w + x) as usize;
+                        assert_eq!(r.pixels().as_chunks::<4>().0[i], [0, 0, 255, 255]);
                     }
                     r.tree.motion_endpoints().observe(now);
                     assert!(r.tree.motion_active());
