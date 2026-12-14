@@ -41,6 +41,57 @@ defmodule EmergeSkia.LiveLengthChangeTest do
   defp viewport_lane(:column), do: {{10, 80}, &column/2, &height/1, width(fill()), 40}
 
   for policy <- [:reject, :warn_and_skip], axis <- [:row, :column] do
+    test "#{policy} starts regular opacity and size together after the #{axis} entrance" do
+      {size, lane, length, cross, stride} = viewport_lane(unquote(axis))
+
+      scene = fn ->
+        lane.([length.(px(80)), cross], [
+          el(
+            [
+              length.(fill()),
+              cross,
+              Background.color(:red),
+              Animation.animate_enter(
+                [[length.(px(8)), Transform.alpha(0)], [length.(fill()), Transform.alpha(1)]],
+                500,
+                :linear
+              ),
+              Animation.animate(
+                [[length.(fill()), Transform.alpha(1)], [length.(px(8)), Transform.alpha(0.2)]],
+                500,
+                :linear
+              )
+            ],
+            none()
+          ),
+          el(
+            [
+              length.(fill()),
+              cross,
+              Background.color(:blue),
+              Animation.animate([[length.(px(8))], [length.(fill())]], 1000, :linear)
+            ],
+            none()
+          )
+        ])
+      end
+
+      Headless.mount(size, scene, [], unsupported_features: unquote(policy))
+      pixel = fn pixels, pos -> binary_part(pixels, pos * stride, 4) end
+      blue = <<0, 0, 255, 255>>
+      assert pixel.(Headless.pixels(), 10) == blue
+      Headless.pixels_matching(&(pixel.(&1, 39) == <<255, 0, 0, 255>>))
+
+      Headless.pixels_matching(fn pixels ->
+        <<_, _, _, a>> = pixel.(pixels, 0)
+        a in 115..190 and pixel.(pixels, 34) == blue and pixel.(pixels, 70) != blue
+      end)
+
+      Headless.pixels_matching(
+        &(pixel.(&1, 7) == <<51, 0, 0, 51>> and pixel.(&1, 8) == blue and pixel.(&1, 79) == blue)
+      )
+    end
+
     test "#{policy} animates a weighted change in a viewport-filling #{axis}" do
       {size, lane, length, cross, stride} = viewport_lane(unquote(axis))
 

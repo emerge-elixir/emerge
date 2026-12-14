@@ -154,6 +154,9 @@ impl Sample {
                 *axis = Length::Px(v);
                 changed
             }
+            Self::Value(pos) if cached.is_some_and(|s| s.fill_alpha) => {
+                cached.unwrap().apply(&raw.raw, pos, a)
+            }
             Self::Value(_) if a.motion_effect.resolved_axis().is_some() => false,
             Self::Value(pos) => {
                 let (spec, pos) = raw
@@ -259,7 +262,11 @@ impl Track {
             return;
         }
         if let Some((axis, value)) = self.fitted() {
-            change.prior = changes::Prior::Length(axis as u8, value);
+            change.prior = if self.pool_key().is_some_and(|(s, _)| s.fill_alpha) {
+                changes::Prior::FadedLength(axis as u8, value, self.pose.opacity)
+            } else {
+                changes::Prior::Length(axis as u8, value)
+            };
             return;
         }
         if self.needs_length_fit() {
@@ -334,6 +341,9 @@ impl Track {
                 None => return false,
             },
         };
+        if paint.is_some_and(|s| s.fill_alpha) {
+            self.start_return();
+        }
         self.property = property;
         self.first = None;
         self.end = paint.map(|_| Default::default());
@@ -1015,7 +1025,12 @@ impl Tree {
                 t.terminal = done;
                 continue;
             }
-            if t.needs_length_fit() {
+            let fade = t.pool_key().is_some_and(|(s, _)| s.fill_alpha);
+            if fade {
+                // Save both parts of the old pose before writing alpha. Ordinary
+                // fitting writes the size later, even on a constant-alpha span.
+                t.remember(&mut e.slots[k].change);
+            } else if t.needs_length_fit() {
                 let mut adjacent = false;
                 if let Some(axis) = t.source.attrs.motion_effect.keyframe_axis()
                     && let Some(s) = t.property.spec()
@@ -1060,7 +1075,7 @@ impl Tree {
                     };
                     v.apply_selected(&mut t.pose, &t.source, t.property.spec(), mask)
                 }
-            };
+            } || fade;
             if dirty {
                 if e.slots[k].change.before.is_none() {
                     e.slots[k].change.style_before = e.attrs.active.get(&k).copied().unwrap_or(0);

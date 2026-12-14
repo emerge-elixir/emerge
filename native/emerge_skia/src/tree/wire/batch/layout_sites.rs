@@ -151,6 +151,17 @@ impl Batch {
     fn check_content_site(&self, e: &Elements, id: u64) -> Result<()> {
         self.check_exit_site(e, id)?;
         let (shape, owner) = self.declaration(e, id);
+        let returned = self
+            .get(id)
+            .and_then(|s| s.stats.captured_return())
+            .or(owner.fill_return());
+        if let Some(i) = returned
+            && !self
+                .site_parent(e, id)
+                .is_some_and(|p| self.declaration(e, p).0 == [Shape::Row, Shape::Column][i])
+        {
+            return Err("a fill/opacity handoff requires a matching linear parent".into());
+        }
         let captured = self.get(id).map_or_else(
             || e.slots[e.ids[&id]].stats.fill_enter(),
             |s| s.stats.fill_enter(),

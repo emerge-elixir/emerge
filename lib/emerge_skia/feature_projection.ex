@@ -82,7 +82,8 @@ defmodule EmergeSkia.FeatureProjection do
               :keyframe_row,
               :height_pool,
               :keyframe_column,
-              :fill_enter_row
+              :fill_enter_row,
+              :fill_return_pair
             ],
           do: :wide_metrics,
           else: site
@@ -98,6 +99,9 @@ defmodule EmergeSkia.FeatureProjection do
 
     child_site =
       cond do
+        fill_return_pair?(e) ->
+          :fill_return_pair
+
         fill_enter_row?(e) ->
           :fill_enter_row
 
@@ -924,6 +928,56 @@ defmodule EmergeSkia.FeatureProjection do
 
   defp pool_keys(_, _, _), do: nil
 
+  defp fill_return_pair?(%{type: kind, attrs: a, children: [x, y]} = lane)
+       when kind in [:row, :column] do
+    axis = if kind == :row, do: :width, else: :height
+
+    match?({:px, v} when v <= @max_change_width, a[axis]) and offer_host?(lane) and
+      no_overrides?(a) and
+      ((return_cell?(x, axis) and forward_peer?(y, axis)) or
+         (return_cell?(y, axis) and forward_peer?(x, axis)))
+  end
+
+  defp fill_return_pair?(_), do: false
+
+  defp return_cell?(%{attrs: %{animate_enter: entrance, animate: regular} = a} = cell, axis) do
+    viewport_cell?(cell) and no_overrides?(a) and a[axis] == :fill and is_nil(a[:animate_exit]) and
+      is_nil(a[:animate_change]) and
+      fade_keys?(
+        Emerge.Engine.AttrValidation.normalize_animation!(:animate_enter, entrance),
+        axis,
+        :enter
+      ) and
+      fade_keys?(Emerge.Engine.AttrValidation.normalize_animation!(regular), axis, :return)
+  end
+
+  defp return_cell?(_, _), do: false
+
+  defp fade_keys?(%{keyframes: [first, last], repeat: repeat}, axis, phase)
+       when repeat in [:once, 1] do
+    {pixel, fill} = if phase == :enter, do: {first, last}, else: {last, first}
+
+    match?({:px, n} when n <= 65_536, pixel[axis]) and fill[axis] == :fill and
+      Enum.all?([first, last], fn row ->
+        map_size(row) == 2 and is_number(row[:alpha]) and row.alpha >= 0 and row.alpha <= 1
+      end)
+  end
+
+  defp fade_keys?(_, _, _), do: false
+
+  defp forward_peer?(%{attrs: %{animate: regular} = a} = cell, axis) do
+    viewport_cell?(cell) and no_overrides?(a) and is_nil(a[:animate_enter]) and
+      is_nil(a[:animate_exit]) and is_nil(a[:animate_change]) and
+      (fill_length?(a[axis]) or match?({:px, _}, a[axis])) and
+      match?(
+        %{keyframes: [%{^axis => {:px, n}} = x, %{^axis => :fill} = y], repeat: r}
+        when n <= @max_change_width and map_size(x) == 1 and map_size(y) == 1 and r in [:once, 1],
+        Emerge.Engine.AttrValidation.normalize_animation!(regular)
+      )
+  end
+
+  defp forward_peer?(_, _), do: false
+
   defp independent_bound?({op, a, b}) when op in [:min, :max],
     do: independent_bound?(a) and independent_bound?(b)
 
@@ -1112,6 +1166,9 @@ defmodule EmergeSkia.FeatureProjection do
                (axes == [] or kind in @containers),
              do: {kept, mask},
              else: {Map.delete(kept, :animate_exit), mask ||| @bits.animate_exit}
+
+        {key, _}, state when site == :fill_return_pair and key in [:animate_enter, :animate] ->
+          state
 
         {:animate_enter, val}, {kept, mask} ->
           attrs = kept

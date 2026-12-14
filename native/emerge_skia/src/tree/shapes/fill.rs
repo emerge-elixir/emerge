@@ -286,9 +286,9 @@ impl FillShares {
                 owner,
                 peer,
                 basis,
-                scale::pixels(from, e.layout_scale(owner)),
-                goal,
+                [scale::pixels(from, e.layout_scale(owner)), goal],
                 true,
+                None,
             );
             return;
         }
@@ -317,6 +317,9 @@ impl FillShares {
                 }))
             .then(|| Self::joint_split(e, k, inner, axis, Split::Current))
             .flatten();
+            let boundary = [a, b]
+                .into_iter()
+                .find_map(|c| e.attrs.motion.return_boundary(c));
             for (c, peer) in [(a, b), (b, a)] {
                 let [from, to] = e.attrs.motion.pool_lengths(c);
                 let px = |l| match l {
@@ -337,9 +340,14 @@ impl FillShares {
                     } else {
                         px(from)
                     };
-                e.attrs
-                    .motion
-                    .continue_segment(c, peer, basis, start, end, continuations);
+                e.attrs.motion.continue_segment(
+                    c,
+                    peer,
+                    basis,
+                    [start, end],
+                    continuations,
+                    boundary,
+                );
             }
             if continuations {
                 e.attrs.motion.mark_pair(k, a, b);

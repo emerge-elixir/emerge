@@ -209,6 +209,20 @@ impl Subtree {
     }
     pub fn with_layout(mut self, shape: Shape, a: &Attrs) -> Result<Self, String> {
         let fill_enter = self.fill_enter() || a.has_fill_enter();
+        let returning = self.captured_return().or(a.fill_return());
+        if let Some(i) = returning
+            && (self.mounts != 0
+                || self.children.pool & Dependencies::NONEMPTY != 0
+                || a.sizing.axis(i) != Length::Fill
+                || a.animation.sampled() && a.fill_return() != Some(i)
+                || a.states.any()
+                || a.animation.has_exit()
+                || a.rotation != Rotation::default()
+                || a.layout_scale.is_some()
+                || a.scroll.port())
+        {
+            return Err("a captured fill/opacity handoff requires an independent fill cell on the same axis".into());
+        }
         if fill_enter
             && (self.mounts != 0
                 || self.children.pool & Dependencies::NONEMPTY != 0
@@ -372,7 +386,14 @@ impl Subtree {
         if (kids.adjacent_pool(0) || kids.adjacent_pool(1)) && !forward_pair {
             return Err("adjacent length keys require a fixed linear pair with one once-only pixel-to-fill peer".into());
         }
-        if kids.pool & Dependencies::FILL_ENTER != 0
+        if kids.pool & Dependencies::FILL_ENTER != 0 && kids.edge & Dependencies::PIXEL_GOAL != 0 {
+            if !forward_pair || !kids.multiple(usize::from(shape == Shape::Column)) {
+                return Err(
+                    "a fill/opacity handoff requires a fixed pair with one pixel-to-fill sibling"
+                        .into(),
+                );
+            }
+        } else if kids.pool & Dependencies::FILL_ENTER != 0
             && (shape != Shape::Row
                 || !matches!(b.width,Length::Px(v) if v<=wire::CHANGE_WIDTH_LIMIT)
                 || self.direct > 8
@@ -640,8 +661,10 @@ impl Subtree {
                 | solo(0)
                 | (u8::from(a.allocation_effect() == MotionEffect::ShareWidth)
                     * Dependencies::CHANGE_FILL)
-                | (u8::from(matches!(a.motion_effect, MotionEffect::RowKeyframes(_)))
-                    * Dependencies::REGULAR)
+                | (u8::from(
+                    returning == Some(0)
+                        || matches!(a.motion_effect, MotionEffect::RowKeyframes(_)),
+                ) * Dependencies::REGULAR)
                 | (u8::from(!fill_enter && a.allocation_effect() == MotionEffect::ChangeWidth)
                     * Dependencies::CHANGE_PX)
                 | (u8::from(width_peer) * Dependencies::DYNAMIC_PEER)
@@ -651,8 +674,10 @@ impl Subtree {
                     a.motion_effect.keyframe_axis().is_some() && a.shape_at[2] == PIXEL_TO_FILL,
                 ) * Dependencies::FORWARD)
                 | (u8::from(projects_offer) * Dependencies::PROJECTS)
-                | (u8::from(matches!(a.motion_effect, MotionEffect::ColumnKeyframes(_)))
-                    * Dependencies::REGULAR)
+                | (u8::from(
+                    returning == Some(1)
+                        || matches!(a.motion_effect, MotionEffect::ColumnKeyframes(_)),
+                ) * Dependencies::REGULAR)
                 | (u8::from(a.allocation_effect() == MotionEffect::ChangeHeight)
                     * Dependencies::CHANGE_PX)
                 | (u8::from(a.allocation_effect() == MotionEffect::ShareHeight)
@@ -664,7 +689,7 @@ impl Subtree {
             pool: (u8::from(
                 a.motion_effect.keyframe_axis().is_some() && a.shape_at[2] == FILL_TURN,
             ) * Dependencies::TURN)
-                | (u8::from(fill_enter) * Dependencies::FILL_ENTER)
+                | (u8::from(fill_enter || returning.is_some()) * Dependencies::FILL_ENTER)
                 | (u8::from(
                     a.motion_effect.keyframe_axis().is_some() && a.shape_at[2] == RESTART_FILL,
                 ) * Dependencies::RESTART)
@@ -690,7 +715,9 @@ impl Subtree {
                 } else {
                     0
                 }
-                | if a.motion_effect.keyframe_axis().is_some() && a.shape_at[2] == FILL_TO_PIXEL {
+                | if returning.is_some()
+                    || a.motion_effect.keyframe_axis().is_some() && a.shape_at[2] == FILL_TO_PIXEL
+                {
                     Dependencies::PIXEL_GOAL
                 } else {
                     0

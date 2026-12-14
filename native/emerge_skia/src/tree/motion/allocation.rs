@@ -8,6 +8,7 @@ pub(in crate::tree) type Basis = (u64, u32, u32);
 #[derive(Clone, Copy, PartialEq)]
 enum Peers {
     Independent,
+    Returning, // first fit after an installed fill entrance
     JointOnce,
     Continuing,
     Pair {
@@ -176,6 +177,12 @@ impl Interval {
 }
 
 impl Track {
+    pub(super) fn start_return(&mut self) {
+        if let Some(a) = &mut self.allocation {
+            a.dirty = true;
+            a.peers = Peers::Returning;
+        }
+    }
     fn cache_interval(
         &mut self,
         basis: Basis,
@@ -316,9 +323,9 @@ impl Track {
         scale::pixels(px, scale)
     }
     // Enter reads the immutable mount table, even after its declaration is gone.
-    fn pool_key(&self) -> Option<(Spec, &declaration::Block)> {
+    pub(super) fn pool_key(&self) -> Option<(Spec, &declaration::Block)> {
         match &self.property {
-            Property::Enter(s, b, _) if b.attrs.has_fill_enter() => Some((*s, b)),
+            Property::Enter(s, b, _) if b.attrs.has_fill_enter() || s.fill_alpha => Some((*s, b)),
             Property::Regular(s) if self.source.attrs.motion_effect.keyframe_axis().is_some() => {
                 Some((*s, &self.source))
             }
@@ -442,6 +449,10 @@ impl Motion {
         };
         t.cache_interval(basis, [from, ends[1]], anchor, 0., peers);
         t.peer_clock = Some(run.clone());
+    }
+    pub(in crate::tree) fn return_boundary(&self, k: Key) -> Option<Instant> {
+        let t = self.tracks.get(&k)?;
+        (t.allocation?.peers == Peers::Returning).then_some(t.start)
     }
     pub(in crate::tree) fn once_pair(&self, k: Key) -> bool {
         self.tracks
@@ -609,7 +620,7 @@ impl Motion {
         {
             self.tracks.get_mut(&k).unwrap().allocation = None;
         }
-        self.continue_segment(k, peer, basis, initial, end, true);
+        self.continue_segment(k, peer, basis, [initial, end], true, None);
         if let Some(cycle) = self.loop_cycle(k) {
             self.tracks
                 .get_mut(&k)
@@ -625,13 +636,20 @@ impl Motion {
         k: Key,
         peer: Key,
         basis: Basis,
-        initial: f32,
-        end: f32,
+        [initial, end]: [f32; 2],
         paired: bool,
+        boundary: Option<Instant>,
     ) {
         let t = &self.tracks[&k];
-        let spec = t.property.spec().unwrap();
-        let pos = t.current.value().unwrap();
+        let spec = t
+            .pool_key()
+            .map(|(s, _)| s)
+            .or_else(|| t.property.spec())
+            .unwrap();
+        let pos = boundary.map_or_else(
+            || t.current.value().unwrap(),
+            |at| spec.position(t.elapsed(at)).0,
+        );
         let phase = spec.segment_phase(pos);
         let now = self.sampled_at.unwrap_or(t.start);
         let elapsed = t.elapsed(now).as_secs_f64();
@@ -648,7 +666,9 @@ impl Motion {
             None => (initial, 0., 0.),
             Some(old) => {
                 let ends = old.at_scale(f32::from_bits(basis.2));
-                if usize::from(old.segment) != spec.segment_index(pos) {
+                if old.peers == Peers::Returning
+                    || usize::from(old.segment) != spec.segment_index(pos)
+                {
                     (ends[1], 0., 0.)
                 } else if ends[1] == end {
                     clock = match &t.peer_clock {
@@ -663,7 +683,7 @@ impl Motion {
                     } else {
                         spec.pool_sample_since(pos, ends, old.anchor)
                     };
-                    let hold_end = if t.terminal {
+                    let hold_end = if t.terminal && boundary.is_none_or(|_| pos >= 1.) {
                         // A changed target may move an early finisher until the group's
                         // remaining deadline. Replacing the peer cannot restart that hold.
                         let p = &self.tracks[&peer];
@@ -679,8 +699,9 @@ impl Motion {
                                 clock = pending();
                             }
                             elapsed
-                                + p.property
-                                    .spec()
+                                + p.pool_key()
+                                    .map(|(s, _)| s)
+                                    .or_else(|| p.property.spec())
                                     .unwrap()
                                     .remaining_seconds(p.current.value().unwrap())
                         } else {

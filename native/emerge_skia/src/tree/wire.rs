@@ -403,6 +403,11 @@ impl Attrs {
             && self.exit_axes() == 0
             && self.layout_scale.is_none()
     }
+    pub(super) fn fill_return(&self) -> Option<usize> {
+        self.motion_effect
+            .keyframe_axis()
+            .filter(|_| self.animation.follows())
+    }
     pub(super) fn has_fill_enter(&self) -> bool {
         self.motion_effect == MotionEffect::FillEnter
             || self.motion_effect == MotionEffect::ChangeWidth
@@ -457,6 +462,7 @@ fn decode_funded(
     let mut declared_change = None;
     let mut entrance = None;
     let mut fill_enter_at = None;
+    let (mut fade_enter, mut fade_return) = (None, None);
     let mut still_fill = false;
     let mut still_font_enter = None;
     let (mut layout_angle, mut paint_angle, mut paint_scale) = (false, false, false);
@@ -591,16 +597,21 @@ fn decode_funded(
                 let data = r.block()?;
                 match regular::Spec::decode(raw, data) {
                     Ok(s) => regular = Some(s),
-                    Err(e) if live && matches!(shape, Shape::El | Shape::Row | Shape::Column) => {
-                        let (effect, mask, joint) =
-                            regular::Spec::validate_pool(data, shape).map_err(|_| e)?;
-                        a.motion_effect = effect;
-                        a.shape_at[3] = mask;
-                        a.shape_at[2] = joint;
-                    }
-                    Err(e) if !live && matches!(shape, Shape::El | Shape::Row | Shape::Column) => {
-                        still_regular =
-                            Some(regular::StillLengths::read(data, shape).map_err(|_| e)?);
+                    Err(e) if matches!(shape, Shape::El | Shape::Row | Shape::Column) => {
+                        if shape == Shape::El
+                            && let Some(i) = regular::Spec::fill_fade(data, false)
+                        {
+                            fade_return = Some(i);
+                        } else if live {
+                            let (effect, mask, joint) =
+                                regular::Spec::validate_pool(data, shape).map_err(|_| e)?;
+                            a.motion_effect = effect;
+                            a.shape_at[3] = mask;
+                            a.shape_at[2] = joint;
+                        } else {
+                            still_regular =
+                                Some(regular::StillLengths::read(data, shape).map_err(|_| e)?);
+                        }
                     }
                     Err(e) => return Err(e),
                 }
@@ -608,27 +619,29 @@ fn decode_funded(
             66 if still_font_enter.is_none()
                 && entrance.is_none()
                 && still_enter.is_none()
+                && fade_enter.is_none()
                 && fill_enter_at.is_none() =>
             {
                 let offset = raw.len() - r.0.len();
                 let data = r.block()?;
                 let (spec, reach) = match regular::Spec::decode(raw, data) {
                     Ok(s) => s,
-                    Err(_)
-                        if live
-                            && shape == Shape::El
-                            && regular::Spec::fill_entrance(raw, data) =>
-                    {
-                        fill_enter_at = Some(offset);
-                        continue;
-                    }
-                    Err(e) if !live && shape == Shape::El => {
-                        still_fill = regular::Spec::fill_entrance(raw, data);
-                        if declared_change.is_some() && !still_fill {
-                            return Err(e);
+                    Err(e) if shape == Shape::El => {
+                        if let Some(i) = regular::Spec::fill_fade(data, true) {
+                            fade_enter = Some((i, offset));
+                        } else if live {
+                            if !regular::Spec::fill_entrance(raw, data) {
+                                return Err(e);
+                            }
+                            fill_enter_at = Some(offset);
+                        } else {
+                            still_fill = regular::Spec::fill_entrance(raw, data);
+                            if declared_change.is_some() && !still_fill {
+                                return Err(e);
+                            }
+                            still_enter =
+                                Some(regular::StillLengths::read(data, shape).map_err(|_| e)?);
                         }
-                        still_enter =
-                            Some(regular::StillLengths::read(data, shape).map_err(|_| e)?);
                         continue;
                     }
                     Err(e) => return Err(e),
@@ -675,6 +688,39 @@ fn decode_funded(
     for (i, pixel) in pixel_axes.into_iter().enumerate() {
         if a.exit_axes() & (1 << i) != 0 && pixel {
             a.declared_axes[i] = DeclaredAxis::Pixel;
+        }
+    }
+    if fade_enter.is_some() || fade_return.is_some() {
+        let Some((axis, offset)) = fade_enter.filter(|(i, _)| Some(*i) == fade_return) else {
+            return Err(
+                "a fill/opacity handoff requires matching entrance and regular keys".into(),
+            );
+        };
+        if a.sizing.axis(axis) != Length::Fill
+            || declared_change.is_some()
+            || a.animation.has_exit()
+            || states.any()
+            || layout_angle
+            || a.layout_scale.is_some()
+            || a.scroll.port()
+        {
+            return Err("a fill/opacity handoff requires an independent fill cell".into());
+        }
+        largest_px[axis] = largest_px[axis].max(ENTER_OFFSET_LIMIT);
+        a.motion_effect = [
+            MotionEffect::RowKeyframes(false),
+            MotionEffect::ColumnKeyframes(false),
+        ][axis];
+        a.animation.0 |= AnimationDecl::FOLLOW;
+        a.shape_at[1] = offset as u32;
+        a.shape_at[2] = FILL_TO_PIXEL;
+        a.shape_at[3] = 2;
+        a.enter_geometry = Subtree::FILL_RETURN << axis;
+        if !live {
+            regular::Spec::from_attrs(&a, raw).apply(raw, 0., &mut a);
+            a.motion_effect = MotionEffect::None;
+            a.animation = AnimationDecl::default();
+            a.enter_geometry = 0;
         }
     }
     let ink_only = !states.any() || states.classify_ink(raw)?;

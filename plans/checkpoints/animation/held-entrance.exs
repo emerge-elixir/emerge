@@ -1,4 +1,5 @@
 # Run on each matched checkout with MIX_ENV=test mix run --no-compile.
+# Set HISTORICAL_HANDOFF=1 on main to check its separate regular clocks.
 # Output samples are {red extent, blue extent, red alpha byte}. These are
 # actor observations, not the clock assertions in the native fixtures.
 defmodule HeldEntrance do
@@ -23,7 +24,16 @@ defmodule HeldEntrance do
         if samples == [], do: raise("no frames")
         held = Enum.filter(samples, fn {w, b, _} -> w == 300 and b in 181..285 end)
 
-        verify(mode, held, List.last(samples))
+        if mode in [:regular, :vertical] and System.get_env("HISTORICAL_HANDOFF") != "1" do
+          true = List.last(samples) == {40, 560, 51}
+
+          true =
+            Enum.any?(samples, fn {r, b, a} ->
+              r in 145..195 and b in 310..430 and abs(a - (51 + (r - 40) * 204 / 260)) < 2
+            end)
+        else
+          verify(mode, held, List.last(samples))
+        end
 
         IO.inspect(
           {mode, length(samples), List.first(samples), List.first(held), List.last(held),
@@ -32,7 +42,7 @@ defmodule HeldEntrance do
       rescue
         e in RuntimeError ->
           case Exception.message(e) do
-            "renderer_upload failed: " <> reason when mode != :solo ->
+            "renderer_upload failed: " <> reason when mode not in [:solo, :regular, :vertical] ->
               IO.inspect({mode, :refused, reason})
 
             _ ->

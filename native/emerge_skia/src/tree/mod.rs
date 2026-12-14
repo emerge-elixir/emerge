@@ -685,6 +685,10 @@ impl Subtree {
     // Low two bits are captured literal pixel axes. A captured sharing entrance
     // instead needs proof of its Row site, even after its declaration is withdrawn.
     const INK_SHIFT: u32 = 10;
+    const FILL_RETURN: u16 = 1 << 14;
+    fn captured_return(self) -> Option<usize> {
+        (0..2).find(|i| self.enter_geometry & (Self::FILL_RETURN << i) != 0)
+    }
     const FILL_ENTER: u16 = 1 << 8;
     // Dropping paint from a captured pair must not revoke its dimension handoff.
     const PAIRED_ENTER: u16 = 1 << 9;

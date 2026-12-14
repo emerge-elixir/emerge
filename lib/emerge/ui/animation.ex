@@ -81,8 +81,9 @@ defmodule Emerge.UI.Animation do
 
   If both `animate_enter/4` and `animate/4` are present, the regular animation
   waits for the enter animation to finish and then starts from zero progress.
-  Fields can hand off separately: geometry may remain held for a sibling while
-  an unrelated paint field starts its regular clock.
+  All fields of the regular animation start together when the entrance release
+  frame is installed. A sibling with a longer animation keeps its own deadline
+  and does not delay this handoff.
 
       el(
         [
@@ -301,7 +302,12 @@ defmodule Emerge.UI.Animation do
   Unlike `animate/4`, this does not start if it is added later to an existing retained node,
   and it does not hold its last keyframe.
   If both `animate_enter/4` and `animate/4` are present, `animate/4` starts after the
-  entrance release frame is installed. On an El, a literal pixel width or height
+  entrance release frame is installed. In a fixed two-cell Row or Column,
+  a fill cell can enter from a pixel size to fill with opacity, then animate
+  from fill to pixels with opacity while its sibling animates from pixels to
+  fill. Use two keyframes and `:once` for each animation.
+
+  On an El, a literal pixel width or height
   entrance can hand off to a change on that axis alongside regular translation,
   opacity, or solid background/font color. If the entrance animates both axes,
   either or both can have change policies. Each changed target starts from its

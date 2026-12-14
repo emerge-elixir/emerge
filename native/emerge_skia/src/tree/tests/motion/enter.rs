@@ -728,3 +728,121 @@ fn static_tiles_need_no_new_layout_during_entrance_handoff_and_no_packing_at_idl
     run(1000, false);
     assert_eq!(run(1, true), run(1000, true));
 }
+
+#[test]
+fn a_fill_entrance_starts_the_entire_regular_table_before_its_peer_finishes() {
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    for (axis, kind, wh) in [(1, 1, [600., 12.]), (2, 3, [12., 600.])] {
+        let fill = || vec![axis, 0];
+        let card = |ink, attrs: Vec<Bytes>| {
+            block(
+                &[color(ink), px(3 - axis, 12.), vec![40, 1]]
+                    .into_iter()
+                    .chain(attrs)
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let doc = |red, blue| {
+            upload(&[
+                node(
+                    1,
+                    kind,
+                    block(&[px(axis, 600.), px(3 - axis, 12.)]),
+                    &[2, 3],
+                ),
+                node(2, 4, card([255, 0, 0], red), &[]),
+                node(3, 4, card([0, 0, 255], blue), &[]),
+            ])
+        };
+        let plain =
+            |red, alpha, blue| doc(vec![px(axis, red), number(35, alpha)], vec![px(axis, blue)]);
+        let ease = |a: [Bytes; 2], b: [Bytes; 2], ms| {
+            keyframes(&[block(&a), block(&b)], ms, "linear", &[0])
+        };
+        let enter = enter(ease(
+            [px(axis, 40.), number(35, 0.)],
+            [number(35, 1.), fill()],
+            1000.,
+        ));
+        let regular = ease(
+            [fill(), number(35, 1.)],
+            [number(35, 0.2), px(axis, 40.)],
+            1000.,
+        );
+        let peer = keyframes(
+            &[block(&[px(axis, 40.)]), block(&[fill()])],
+            2000.,
+            "linear",
+            &[0],
+        );
+        for schedule in 0..4 {
+            let retry = schedule == 1;
+            let mut rows = vec![fill(), enter.clone(), regular.clone()];
+            if retry {
+                rows.reverse();
+            }
+            let wire = doc(rows, vec![fill(), peer.clone()]);
+            let mut p = Publisher::new(0);
+            let mut t = Tree::for_session(0);
+            p.apply(&wire, 1.).unwrap().install_at(&mut t, start);
+            let show = |t: &mut Tree, ms, red, alpha, blue, install| {
+                let s = super::disjoint::ordinary_pose(t, at(ms), plain(red, alpha, blue), wh);
+                if install {
+                    s.size_frame.observe(at(ms));
+                    t.motion_endpoints().observe(at(ms));
+                }
+                s
+            };
+            show(&mut t, 0, 40., 0., 40., true);
+            let pin = show(&mut t, 500, 170., 0.5, 105., true);
+            let old = pin.rasterize().unwrap();
+            let rebind = |opacity| {
+                set(
+                    2,
+                    4,
+                    card(
+                        [255, 0, 0],
+                        vec![fill(), number(35, opacity), regular.clone(), enter.clone()],
+                    ),
+                )
+            };
+            if schedule == 2 {
+                assert!(
+                    p.apply(&set(3, 4, card([0, 0, 255], vec![fill()])), 1.)
+                        .is_err()
+                );
+                p.apply(&rebind(0.3), 1.)
+                    .unwrap()
+                    .install_at(&mut t, at(750));
+                show(&mut t, 750, 235., 0.75, 137.5, true);
+            }
+            show(&mut t, 1000, 300., 1., 170., !retry);
+            assert!(t.motion_active());
+            if retry {
+                show(&mut t, 1200, 300., 1., 196., true);
+                assert!(t.motion_active());
+                show(&mut t, 1600, 196., 0.68, 378., true);
+                show(&mut t, 2000, 92., 0.36, 560., true);
+                assert!(t.motion_active());
+            } else if schedule != 3 {
+                show(&mut t, 1500, 170., 0.6, 365., true);
+                if schedule == 2 {
+                    p.apply(&rebind(0.4), 1.)
+                        .unwrap()
+                        .install_at(&mut t, at(1500));
+                    show(&mut t, 1500, 170., 0.6, 365., true);
+                }
+            }
+            let deadline = if retry { 2200 } else { 2000 };
+            show(&mut t, deadline, 40., 0.2, 560., false);
+            assert!(t.motion_active());
+            show(&mut t, deadline, 40., 0.2, 560., true);
+            assert!(!t.motion_active());
+            assert!(old == pin.rasterize().unwrap());
+            let mut detached = Tree::default();
+            detached.upload(&wire).unwrap();
+            super::disjoint::ordinary_pose(&mut detached, start, plain(560., 1., 40.), wh);
+        }
+    }
+}

@@ -46,6 +46,7 @@ fn index(tag: u8) -> Result<usize> {
 pub(in crate::tree) struct Spec {
     bytes: decoration::Bytes,
     frames: u16,
+    pub(in crate::tree) fill_alpha: bool,
     pub(in crate::tree) material: Option<Materials>,
     stride: usize,
     curve: Curve,
@@ -419,6 +420,54 @@ impl StillLengths {
     }
 }
 impl Spec {
+    // In a two-row fill/opacity handoff, the allocation solver reads the
+    // length while ordinary scalar sampling reads only alpha. Field order is
+    // immaterial; both belong to the same table and installed clock.
+    pub(super) fn fill_fade(data: &[u8], entering: bool) -> Option<usize> {
+        let mut r = Reader(data);
+        if r.count().ok()? != 2 {
+            return None;
+        }
+        let mut axis = None;
+        for pixel in [entering, !entering] {
+            let mut row = Reader(r.block().ok()?);
+            if row.count().ok()? != 2 {
+                return None;
+            }
+            let mut ink = false;
+            let mut size = false;
+            for _ in 0..2 {
+                match row.byte().ok()? {
+                    ALPHA if !ink => {
+                        if !(0. ..=1.).contains(&row.signed().ok()?) {
+                            return None;
+                        }
+                        ink = true;
+                    }
+                    tag @ (1 | 2) if !size => {
+                        let i = usize::from(tag - 1);
+                        if axis.replace(i).is_some_and(|old| old != i) {
+                            return None;
+                        }
+                        let length = row.animation_length(true).ok()?;
+                        if !matches!((length, pixel), (Length::Fill, false))
+                            && !matches!((length,pixel),(Length::Px(v),true) if v<=ENTER_OFFSET_LIMIT)
+                        {
+                            return None;
+                        }
+                        size = true;
+                    }
+                    _ => return None,
+                }
+            }
+            if !row.0.is_empty() {
+                return None;
+            }
+        }
+        let (ms, _, cycles) = timing(&mut r, false).ok()?;
+        check_duration(ms, cycles).ok()?;
+        axis.filter(|_| cycles == Some(1))
+    }
     // Each single-length row costs eight framing/tag bytes, plus one f64
     // for px or weighted fill. The prefix popcount locates any segment in
     // constant time, including after missed cycles. No per-owner row index.
@@ -608,6 +657,9 @@ impl Spec {
             .1
     }
     pub fn apply_enter(self, captured: &declaration::Block, pos: f64, a: &mut Attrs) {
+        if self.fill_alpha {
+            a.motion_effect = captured.attrs.motion_effect;
+        }
         if captured.attrs.has_fill_enter() {
             // Bind the captured allocation table; fitting installs its pixel width.
             a.motion_effect = MotionEffect::RowKeyframes(false);
@@ -621,8 +673,13 @@ impl Spec {
         if a.animation.follows() || a.change_enter() {
             let offset = a.shape_at[a.motion_effect.entrance_slot()] as usize;
             let data = Reader(&raw[offset..]).block().unwrap();
-            Self::read_rows(raw, data, a.has_fill_enter().then_some(1), false)
-                .expect("validated paired entrance")
+            Self::read_rows(
+                raw,
+                data,
+                (a.has_fill_enter() || a.fill_return().is_some()).then_some(1),
+                false,
+            )
+            .expect("validated paired entrance")
         } else {
             Self::from_attrs(a, raw)
         }
@@ -666,8 +723,13 @@ impl Spec {
             return Err("animation needs at least two keyframes".into());
         }
         let last = usize::from(frames) - 1;
+        let mut fill_alpha = false;
         let (material, stride) = if let Some(mask) = pool {
-            r.take(Self::pool_offset(mask, last))?;
+            if frames == 2 {
+                fill_alpha = Reader(r.block()?).count()? == 2;
+            } else {
+                r.take(Self::pool_offset(mask, last))?;
+            }
             (None, 0)
         } else {
             let compound = if check_compound {
@@ -704,6 +766,7 @@ impl Spec {
         Ok(Self {
             bytes: decoration::Bytes::of(raw, data),
             frames,
+            fill_alpha,
             material,
             stride,
             curve,
@@ -746,7 +809,8 @@ impl Spec {
         let mut r = Reader(&raw[off..]);
         std::array::from_fn(|_| {
             let data = r.block().unwrap();
-            Reader(&data[3..]).animation_length(true).unwrap()
+            let prefix = if data[2] == ALPHA { 9 } else { 0 };
+            Reader(&data[3 + prefix..]).animation_length(true).unwrap()
         })
     }
     pub fn pool_sample_since(self, pos: f64, ends: [f32; 2], anchor: f64) -> f32 {
@@ -817,6 +881,13 @@ impl Spec {
     }
     fn fields(self, raw: &[u8], i: usize) -> impl Iterator<Item = (u8, f64)> + '_ {
         let mut data = &self.row(raw, i)[2..];
+        if self.fill_alpha {
+            data = if data[0] == ALPHA {
+                &data[..9]
+            } else {
+                &data[data.len() - 9..]
+            };
+        }
         std::iter::from_fn(move || {
             // File source and fit were proven identical and bound at admission.
             // Only its constant-length header is read on a paint pulse.

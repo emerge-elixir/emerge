@@ -14,6 +14,7 @@ pub(super) enum Prior {
     Fields(std::sync::Arc<motion::fields::Snapshot>),
     PaintSize(f64, f64),
     Length(u8, f64),
+    FadedLength(u8, f64, Option<u8>),
     Authored,
 }
 impl Prior {
@@ -458,7 +459,11 @@ impl Layers {
             }
             if matches!(
                 change.prior,
-                Prior::Fields(_) | Prior::PaintSize(..) | Prior::Length(..) | Prior::Authored
+                Prior::Fields(_)
+                    | Prior::PaintSize(..)
+                    | Prior::Length(..)
+                    | Prior::FadedLength(..)
+                    | Prior::Authored
             ) {
                 let base =
                     change.before.as_ref().map(|r| &r.block).unwrap_or_else(|| {
@@ -481,6 +486,10 @@ impl Layers {
                 match &change.prior {
                     Prior::Authored => (),
                     Prior::Fields(values) => values.apply(&mut old),
+                    Prior::FadedLength(i, n, opacity) => {
+                        motion::fields::Field::ALL[*i as usize].write(*n, &mut old);
+                        old.opacity = *opacity;
+                    }
                     Prior::Length(i, n) => {
                         motion::fields::Field::ALL[*i as usize].write(*n, &mut old);
                     }
