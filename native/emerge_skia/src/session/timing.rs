@@ -10,7 +10,7 @@ pub(crate) struct Tick {
     pub sample_at: Instant,
 }
 #[derive(Default)]
-pub(super) struct Clock {
+pub(crate) struct Clock {
     generation: u64,
     opportunity: u64,
     output: FrameIntervalEstimator,

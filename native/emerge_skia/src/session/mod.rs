@@ -9,6 +9,8 @@ mod prime_output;
 #[cfg(feature = "stage-probes")]
 mod probes;
 mod timing;
+#[cfg(test)]
+pub(crate) use timing::Clock as TestClock;
 mod tree_actor;
 use tree_actor::{Bundle, Completed, Cpu, Pipeline, Signal, Target};
 mod capture;
