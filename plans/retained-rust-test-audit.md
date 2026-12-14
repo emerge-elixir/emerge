@@ -171,8 +171,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0570, T0577 (partial) | [Moving numeric and turned owners across scales (§149)](partial-coverage.md): Reparent through 0.5× and 2× while retaining the clock. Check occupied extents, followers, full rasters and inverse picks, with no symbolic endpoint solves. |
 | T0564, T0580 (partial) | [Animated root promotion (§150)](partial-coverage.md): Promote a running container from a definite cross offer and a numeric owner from Nearby. Refuse an orphan host, retry without losing the root phase and verify the original attachment, pixels and inverse picks. |
 | T0562 (partial) | [Running owners across roles and units (§151)](partial-coverage.md): One numeric width/height clock moves to parallel, perpendicular, wrapped, paragraph and Nearby roles across three scale pairs and three curves. Check unchanged attachment and literal controls through release. |
+| T0574 (partial) | [Replacing an allocating parent (§152)](partial-coverage.md): A live kind edit fails, but a new perpendicular parent retains its animated child. Verify cross and paired fill offers through two wraps and numeric completion against cold controls. |
 
-These 503 cases move to **Witness**: 932 witnessed, 85 partial, 0 gaps, 51 changed, 119 retired (including the separate contract change below).
+These 504 cases move to **Witness**: 933 witnessed, 84 partial, 0 gaps, 51 changed, 119 retired (including the separate contract change below).
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 

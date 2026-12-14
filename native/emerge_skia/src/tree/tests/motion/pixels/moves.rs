@@ -301,3 +301,96 @@ fn a_two_axis_move_keeps_one_phase_across_linear_wrap_float_and_front_roles() {
         }
     }
 }
+
+#[test]
+fn replacing_the_parent_kind_keeps_the_child_run_and_changes_its_offer() {
+    for (axis, kind) in [(1, 1), (2, 3)] {
+        let parent = |id, shape| {
+            node(
+                id,
+                shape,
+                block(&[px(axis, 200.), px(3 - axis, 40.)]),
+                &[2, 3],
+            )
+        };
+        let doc = |id, shape, fields: Vec<Bytes>| {
+            upload(&[
+                parent(id, shape),
+                node(
+                    2,
+                    4,
+                    block(
+                        &[
+                            fields,
+                            vec![px(3 - axis, 16.), color([255, 0, 0]), vec![40, 1]],
+                        ]
+                        .concat(),
+                    ),
+                    &[],
+                ),
+                node(
+                    3,
+                    4,
+                    block(&[vec![1, 0], vec![2, 0], color([0, 0, 255]), vec![40, 1]]),
+                    &[],
+                ),
+            ])
+        };
+        for looping in [false, true] {
+            let start = Instant::now();
+            let at = |ms| start + Duration::from_millis(ms);
+            let mut p = Publisher::new(0);
+            let mut t = Tree::for_session(0);
+            let keys = if looping {
+                keyframes(
+                    &[block(&[px(axis, 40.)]), block(&[vec![axis, 0]])],
+                    1000.,
+                    "linear",
+                    &[1],
+                )
+            } else {
+                pixel_spec(axis, &[40., 200.])
+            };
+            p.apply(&doc(1, kind, vec![vec![axis, 0], keys]), 1.)
+                .unwrap()
+                .install_at(&mut t, start);
+            let k = t.elements.ids[&2];
+            let tag = Attachment(k, t.elements.slots[k].attachment);
+            let show = |t: &mut Tree, ms, id, shape, len| {
+                let s = frame(t, at(ms));
+                compare(t, &s, doc(id, shape, vec![px(axis, len)]), tag);
+                s.size_frame.observe(at(ms));
+                t.motion_endpoints().observe(at(ms));
+                s
+            };
+            show(&mut t, 0, 1, kind, 40.);
+            let old = show(&mut t, 500, 1, kind, if looping { 70. } else { 120. });
+            let pixels = old.rasterize().unwrap();
+            let cross = 4 - kind;
+            assert_eq!(
+                p.apply(&patch(1, 1, &[parent(1, cross)]), 1.)
+                    .err()
+                    .as_deref(),
+                Some("live occurrence changed kind")
+            );
+            p.apply(&patch(1, 10, &[parent(10, cross)]), 1.)
+                .unwrap()
+                .install_at(&mut t, at(600));
+            show(&mut t, 600, 10, cross, 136.);
+            show(&mut t, 750, 10, cross, 160.);
+            show(&mut t, 1000, 10, cross, if looping { 40. } else { 200. });
+            assert_eq!(t.motion_active(), looping);
+            if looping {
+                show(&mut t, 1250, 10, cross, 80.);
+                p.apply(&patch(10, 11, &[parent(11, kind)]), 1.)
+                    .unwrap()
+                    .install_at(&mut t, at(1500));
+                show(&mut t, 1500, 11, kind, 70.);
+                show(&mut t, 2000, 11, kind, 40.);
+                assert!(t.motion_active());
+            }
+            assert!(old.rasterize().unwrap() == pixels);
+            assert!(old.hits.has_target(tag));
+        }
+    }
+}
