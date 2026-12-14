@@ -568,10 +568,51 @@ fn a_regular_reversal_and_a_same_name_remount_have_distinct_attachment_histories
         let sparse = trace(false, path);
         assert_eq!(trace(true, path), sparse, "{path:?}");
         match path {
-            Unchanged | Refused => assert_eq!(sparse, (235., 300., false)),
+            Unchanged | Refused | Unmeasured | Failed | Dropped => {
+                assert_eq!(sparse, (235., 300., false), "{path:?}")
+            }
             Displayed | Remount => assert_eq!(sparse, (40., 105., true)),
-            // §161: submission and input agreement only, pending the reversal decision.
-            Unmeasured | Failed | Dropped => (),
         }
+    }
+}
+
+#[test]
+fn a_regular_reversal_refits_the_offer_but_cannot_recover_a_withdrawn_clock() {
+    for withdraw in [false, true] {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut p = Publisher::new(0);
+        let mut t = Tree::for_session(0);
+        let original = || owner(vec![1, 0], true, 1000.);
+        p.apply(&row(original()), 1.)
+            .unwrap()
+            .install_at(&mut t, start);
+        show(&mut t, start, 40);
+        let old = show(&mut t, at(500), 170);
+        let mut apply = |id, kind, attrs| {
+            p.apply(&set(id, kind, attrs), 1.)
+                .unwrap()
+                .install_at(&mut t, at(750))
+        };
+        apply(2, 4, owner(triple(), true, 1000.));
+        if withdraw {
+            apply(2, 4, block(&[px(1, 40.), px(2, 20.)]));
+        }
+        apply(1, 1, block(&[px(1, 800.), px(2, 20.)]));
+        apply(2, 4, original());
+        for (ms, width) in [
+            (750, if withdraw { 40. } else { 310. }),
+            (1000, if withdraw { 130. } else { 400. }),
+            (1750, 400.),
+        ] {
+            t.sample_motion(at(ms));
+            t.refresh(800., 20., 1.).unwrap();
+            let s = t.seal().unwrap();
+            verify(&s, width as usize);
+            assert_eq!(t.layers.frames[t.elements.ids[&2]].width, width);
+            t.motion_endpoints().observe(at(ms));
+            assert_eq!(t.motion_active(), ms < if withdraw { 1750 } else { 1000 });
+        }
+        verify(&old, 170);
     }
 }

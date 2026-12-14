@@ -212,6 +212,7 @@ impl Motion {
             self.insert(
                 k,
                 Track {
+                    interrupted: None,
                     allocation: None,
                     detour: None,
                     intrinsic_operand: Default::default(),
@@ -376,6 +377,7 @@ impl Motion {
         self.insert(
             k,
             Track {
+                interrupted: None,
                 allocation: None,
                 detour: None,
                 intrinsic_operand: Default::default(),

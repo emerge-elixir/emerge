@@ -234,6 +234,23 @@ fn the_installed_content_source_need_not_be_the_last_ready_measurement() {
                 new.observe(ms(350));
             }
             drop(measure(&mut t, 800, if late { 330. } else { 320. }));
+            // During an undisplayed reversal, current child demand is not
+            // a new source. Keep both the displayed extent and clock.
+            let kind = if axis == 1 { 1 } else { 3 };
+            p.apply(&set(1, kind, root(axis, false, "ease_in")), 1.)
+                .unwrap()
+                .install_at(&mut t, ms(800));
+            p.apply(&set(4, 4, inner(axis, 80.)), 1.)
+                .unwrap()
+                .install_at(&mut t, ms(800));
+            drop(measure(&mut t, 850, 100.));
+            p.apply(&set(1, kind, root(axis, false, "linear")), 1.)
+                .unwrap()
+                .install_at(&mut t, ms(1050));
+            drop(measure(&mut t, 1050, if late { 465. } else { 460. }));
+            drop(measure(&mut t, 1300, 600.));
+            t.motion_endpoints().observe(ms(1300));
+            assert!(!t.motion_active());
         }
     }
 }

@@ -504,3 +504,49 @@ fn sparse_style_edits_check_the_mounted_entrance_not_the_new_declaration() {
     drop(show(&mut t, 200, 100, 30.));
     assert!(saved == pin.rasterize().unwrap());
 }
+
+#[test]
+fn a_regular_reversal_after_enter_keeps_the_release_and_independent_geometry_clocks() {
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    p.apply(&doc(declaration(40., 18., 3, true, true)), 1.)
+        .unwrap()
+        .install_at(&mut t, start);
+    let first = show(&mut t, start, 10., 6., 0.);
+    present(&t, &first, start);
+    p.apply(&set(3, 4, declaration(70., 38., 3, true, true)), 1.)
+        .unwrap()
+        .install_at(&mut t, at(200));
+    for (ms, w, h, x) in [(400, 30., 14., 8.), (600, 50., 14.375, 10.)] {
+        let s = show(&mut t, at(ms), w, h, x);
+        present(&t, &s, at(ms));
+        assert!(t.motion_active());
+    }
+    let mut edit = |t: &mut Tree, ms, end| {
+        let spec = attrs(
+            70.,
+            38.,
+            0.,
+            vec![
+                sidebar::policies(&[("width", 400., "linear"), ("height", 800., "ease_in")]),
+                scalar_spec(31, &[8., end], 1600., "linear", &[0]),
+            ],
+        );
+        p.apply(&set(3, 4, spec), 1.).unwrap().install_at(t, at(ms));
+    };
+    edit(&mut t, 600, 40.);
+    t.sample_motion(at(600));
+    assert!(t.layout(120., 64., f32::MAX).is_err());
+    edit(&mut t, 800, 24.);
+    for (ms, w, h, x) in [
+        (800, 70., 17., 12.),
+        (1200, 70., 38., 16.),
+        (2000, 70., 38., 24.),
+    ] {
+        let s = show(&mut t, at(ms), w, h, x);
+        present(&t, &s, at(ms));
+        assert_eq!(t.motion_active(), ms < 2000);
+    }
+}

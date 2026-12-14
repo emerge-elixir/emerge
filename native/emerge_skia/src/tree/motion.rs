@@ -4,7 +4,10 @@ use super::*;
 pub(in crate::tree) mod fields;
 use size::Pending;
 use std::{
-    sync::{Arc, OnceLock},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 use wire::regular::Spec;
@@ -15,16 +18,66 @@ mod fit;
 mod paint_size;
 pub(super) mod size;
 type Point = Arc<OnceLock<Instant>>;
+
+// A scene covers all earlier edits, including replacements and pair splits.
+// A late observation cannot commit a newer edit, even at the same timestamp.
+#[derive(Clone, Default)]
+struct Edits {
+    latest: u64,
+    installed: Arc<AtomicU64>,
+}
+impl Edits {
+    fn credit() -> u128 {
+        base_price::allocation::<true>((size_of::<AtomicU64>() + 2 * size_of::<usize>()) as u128)
+    }
+    fn issue(&mut self) -> u64 {
+        self.latest = self
+            .latest
+            .checked_add(1)
+            .expect("motion edit ticket exhausted");
+        self.latest
+    }
+    fn observe(&self) {
+        self.installed.fetch_max(self.latest, Ordering::Release);
+    }
+    fn pending(&self, ticket: u64) -> bool {
+        ticket > self.installed.load(Ordering::Acquire)
+    }
+}
+
+// One installed regular origin, not a chain of replacements or sampled poses.
+// The immutable block keeps its own storage grant and is used only for equality.
+struct Interrupted {
+    source: Arc<declaration::Block>,
+    start: Instant,
+    natural: Option<f64>,
+    ticket: u64,
+}
+
+fn same_regular(
+    old: Spec,
+    before: &declaration::Block,
+    spec: Spec,
+    next: &declaration::Block,
+) -> bool {
+    if before.attrs.motion_effect.length_table() || next.attrs.motion_effect.length_table() {
+        before.attrs.motion_effect == next.attrs.motion_effect
+            && old.identical(&before.raw, spec, &next.raw)
+    } else {
+        old.same(&before.raw, spec, &next.raw)
+    }
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Endpoints {
     points: Option<Arc<[Point]>>,
     retires_exit: bool,
-    splits: Option<allocation::Splits>,
+    edits: Option<Edits>,
 }
 impl Endpoints {
     pub fn observe(&self, at: Instant) -> bool {
-        if let Some(splits) = &self.splits {
-            splits.observe();
+        if let Some(edits) = &self.edits {
+            edits.observe();
         }
         let mut observed = false;
         for p in self.points.as_deref().unwrap_or_default() {
@@ -118,6 +171,7 @@ impl Sample {
     }
 }
 struct Track {
+    interrupted: Option<Interrupted>,
     allocation: Option<allocation::Allocation>,
     detour: Option<allocation::Detour>,
     // A natural endpoint in device pixels, independent of the sampled pose.
@@ -159,6 +213,30 @@ impl Property {
     }
 }
 impl Track {
+    fn interrupt(&mut self, edits: &mut Option<Edits>) -> Option<Interrupted> {
+        self.property.spec()?;
+        let start = match &self.first {
+            None => self.start, // installed entrance handoff
+            Some(first) => match first.get() {
+                Some(&at) => at,
+                None => {
+                    return self
+                        .interrupted
+                        .take()
+                        .filter(|old| edits.as_ref().is_some_and(|e| e.pending(old.ticket)));
+                }
+            },
+        };
+        Some(Interrupted {
+            source: self.source.clone(),
+            start,
+            natural: match &self.property {
+                Property::NaturalStart(_, from) => from.get().copied(),
+                _ => None,
+            },
+            ticket: edits.get_or_insert_default().issue(),
+        })
+    }
     fn needs_length_fit(&self) -> bool {
         !matches!(self.property, Property::ChangeSize(_) | Property::Exit(..))
             && self.source.attrs.motion_effect.resolved_axis().is_some()
@@ -420,7 +498,7 @@ pub(super) struct Motion {
     active: Vec<Key>,
     fits: Vec<fit::Member>,
     fit_topology: Option<u64>,
-    splits: Option<allocation::Splits>,
+    edits: Option<Edits>,
     fit_view: [u32; 3],
     distributed: HashMap<Key, (Key, usize, Attrs)>,
 }
@@ -466,9 +544,9 @@ impl Motion {
                     (size_of::<OnceLock<Instant>>() + 2 * size_of::<usize>()) as u128,
                 )
             + (SESSION_READERS as u128 + 2) * base_price::array::<true, Point>(2 * n)
-            // Pair intervals are inline in Track. One shared installation
-            // counter is sufficient for all separated pairs and their readers.
-            + if n >= 2 { allocation::Splits::credit() } else { 0 }
+            // Interrupted clocks and pair intervals are inline in Track. One
+            // installation counter covers all edits and their readers.
+            + if n > 0 { Edits::credit() } else { 0 }
     }
     pub fn get(&self, k: Key) -> Option<&Attrs> {
         if !self.distributed.is_empty()
@@ -533,9 +611,12 @@ impl Motion {
             let running = t.slot.is_some();
             self.insert(k, t, running);
         }
-        if self.tracks.len() >= 2 {
-            self.splits = old.splits.take();
-        } else if let Some(t) = self.tracks.values_mut().next() {
+        if !self.tracks.is_empty() {
+            self.edits = old.edits.take();
+        }
+        if self.tracks.len() == 1
+            && let Some(t) = self.tracks.values_mut().next()
+        {
             t.detour = None;
         }
     }
@@ -563,6 +644,7 @@ impl Motion {
         self.insert(
             k,
             Track {
+                interrupted: None,
                 allocation: None,
                 detour: None,
                 intrinsic_operand: Default::default(),
@@ -706,18 +788,13 @@ impl Motion {
         } else {
             Spec::from_attrs(&source.attrs, &source.raw)
         };
+        let mut interrupted = None;
         if let Some(t) = self.tracks.get_mut(&k) {
             t.remember(change);
-            if t.property.spec().is_some_and(|old| {
-                if t.source.attrs.motion_effect.length_table()
-                    || source.attrs.motion_effect.length_table()
-                {
-                    t.source.attrs.motion_effect == source.attrs.motion_effect
-                        && old.identical(&t.source.raw, spec, &source.raw)
-                } else {
-                    old.same(&t.source.raw, spec, &source.raw)
-                }
-            }) {
+            if t.property
+                .spec()
+                .is_some_and(|old| same_regular(old, &t.source, spec, source))
+            {
                 t.pose.clone_from(&source.attrs);
                 t.current.apply(&mut t.pose, source, Some(spec));
                 if changes.is_some() && t.slot.is_none() {
@@ -732,18 +809,41 @@ impl Motion {
                 t.source = source.clone();
                 return;
             }
+            if !mounted_enter {
+                interrupted = t.interrupt(&mut self.edits);
+            }
             self.remove(k);
         }
         let mut pose = source.attrs.clone();
+        let mut first = OnceLock::new();
+        let mut natural = OnceLock::new();
+        let mut position = (0., false, 0);
+        if let Some(old) = &interrupted
+            && same_regular(
+                Spec::from_attrs(&old.source.attrs, &old.source.raw),
+                &old.source,
+                spec,
+                source,
+            )
+        {
+            first = OnceLock::from(old.start);
+            if let Some(from) = old.natural {
+                natural = OnceLock::from(from);
+            }
+            position = spec.position(at.saturating_duration_since(old.start));
+            interrupted = None;
+        }
         let property = if source.attrs.starts_at_natural() {
-            Property::NaturalStart(spec, Default::default())
+            Property::NaturalStart(spec, Arc::new(natural))
         } else if mounted_enter {
             spec.apply_enter(source, 0., &mut pose);
             let mut pending = Pending::None;
             pending.prepare(source, &source.attrs, spec, source, false);
             Property::Enter(spec, source.clone(), pending)
         } else {
-            if source.attrs.animation.follows()
+            if first.get().is_some() {
+                Sample::Value(position.0).apply(&mut pose, source, Some(spec));
+            } else if source.attrs.animation.follows()
                 || source.attrs.animation.0 & AnimationDecl::SCALE != 0
             {
                 spec.apply(&source.raw, 0., &mut pose);
@@ -753,11 +853,12 @@ impl Motion {
         self.insert(
             k,
             Track {
+                interrupted,
                 allocation: None,
                 detour: None,
                 intrinsic_operand: Default::default(),
                 peer_clock: None,
-                cycle: 0,
+                cycle: position.2,
                 source: source.clone(),
                 pose,
                 property,
@@ -766,10 +867,10 @@ impl Motion {
                 duration: Duration::ZERO,
                 // Predicted pulses can run before display installation. Keep the
                 // initial pose until this particular run has appeared on screen.
-                first: Some(Default::default()),
+                first: Some(Arc::new(first)),
                 end: Some(Default::default()),
-                current: Sample::Value(0.),
-                terminal: false,
+                current: Sample::Value(position.0),
+                terminal: position.1,
                 slot: None,
             },
             true,
@@ -783,6 +884,9 @@ impl Tree {
             let k = e.attrs.motion.active[i];
             let m = &mut e.attrs.motion;
             let t = m.tracks.get_mut(&k).unwrap();
+            if t.interrupted.is_some() && t.first.as_ref().is_some_and(|p| p.get().is_some()) {
+                t.interrupted = None;
+            }
             let mut placed = false;
             let retired = if let Some(at) = t.end.as_ref().and_then(|p| p.get()).copied() {
                 if t.needs_plain_width() {
@@ -988,7 +1092,7 @@ impl Tree {
         Endpoints {
             points: (!points.is_empty()).then(|| points.into()),
             retires_exit,
-            splits: m.splits.as_ref().filter(|s| s.pending()).cloned(),
+            edits: m.edits.as_ref().filter(|s| s.pending(s.latest)).cloned(),
         }
     }
     #[cfg(test)]
@@ -1013,6 +1117,7 @@ impl Tree {
         e.attrs.motion.insert(
             key,
             Track {
+                interrupted: None,
                 allocation: None,
                 detour: None,
                 intrinsic_operand: Default::default(),

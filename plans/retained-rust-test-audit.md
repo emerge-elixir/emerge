@@ -180,9 +180,10 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0336, T0337, T0338 (partial) | [Clocked release failure and ghost cleanup (§158)](partial-coverage.md): Drive one or eight failed layouts with the session clock and installed scenes. Retry without an edit, release the half-visible front ghost only after delivery and verify cleanup, retargeting and idle. |
 | T0555 (partial) | [Late font on a refused deadline (§159)](partial-coverage.md): Retry after publishing Lobster alone and alongside a new padded root, viewport and scale. Compare fresh unanimated pixels and inverse picks, identical bounds with new glyphs and pinned old output. |
 | T0421, T0422, T0424, T0426, T0428, T0431 (partial) | [Unmeasured fill retargets (§160)](partial-coverage.md): Distinguish refused and coalesced reversals, cancellation, retry and deadline reoffer. Verify the running interval, installed source and first-display timing, not acceptance-time progress. |
-| T0429 (partial) | [Identical regular remount versus replacement (§161)](partial-coverage.md): Remount the exact same keyframes and verify the new attachment and independent first display through release. Compare unchanged, refused and displayed controls. Uninstalled replacement reversals remain T0427. |
+| T0429 (partial) | [Identical regular remount versus replacement (§161)](partial-coverage.md): Remount the exact same keyframes and verify the new attachment and independent first display through release. Compare unchanged, refused and displayed controls. See T0427 below for uninstalled replacement reversals. |
+| T0427, T0549 (partial) | [Undisplayed regular reversals (§162)](partial-coverage.md): Restore the displayed phase before a new table appears, including after entrance, across repeated unshown edits, refits and independent changes. Displayed replacements, withdrawal and remount still restart. |
 
-These 520 cases move to **Witness**: 949 witnessed, 68 partial, 0 gaps, 51 changed, 119 retired (including the separate contract change below).
+These 522 cases move to **Witness**: 951 witnessed, 66 partial, 0 gaps, 51 changed, 119 retired (including the separate contract change below).
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 

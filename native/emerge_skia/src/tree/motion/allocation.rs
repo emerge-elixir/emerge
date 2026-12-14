@@ -1,7 +1,6 @@
 //! Sparse regular length allocations. Cache device endpoints until the offer,
 //! declaration or participating cycle changes. No passive slot owns a clock.
 use super::*;
-use std::sync::atomic::{AtomicU64, Ordering};
 mod forecast;
 pub(in crate::tree) use forecast::{Forecast, Site};
 
@@ -56,26 +55,6 @@ pub(super) struct Detour {
     split: u64,
 }
 
-// A sealed scene covers every separation up to its own ticket. A late claim
-// must not commit a newer move, even at the same timestamp. Share this one
-// counter across all tracks, including an early finisher no longer ticking.
-#[derive(Clone, Default)]
-pub(super) struct Splits {
-    latest: u64,
-    installed: Arc<AtomicU64>,
-}
-impl Splits {
-    pub(super) fn credit() -> u128 {
-        base_price::allocation::<true>((size_of::<AtomicU64>() + 2 * size_of::<usize>()) as u128)
-    }
-    pub(super) fn observe(&self) {
-        self.installed.fetch_max(self.latest, Ordering::Release);
-    }
-    pub(super) fn pending(&self) -> bool {
-        self.latest > self.installed.load(Ordering::Acquire)
-    }
-}
-
 impl Motion {
     pub(in crate::tree) fn mark_pair(&mut self, parent: Key, a: Key, b: Key) {
         for (k, peer) in [(a, b), (b, a)] {
@@ -91,9 +70,8 @@ impl Motion {
         };
         // A restart or remount has no matching half, even with identical keys.
         let other = self.tracks.get(&peer)?.detour.as_ref()?;
-        (saved.split == other.split
-            && saved.split > self.splits.as_ref()?.installed.load(Ordering::Acquire))
-        .then_some((parent, peer))
+        (saved.split == other.split && self.edits.as_ref()?.pending(saved.split))
+            .then_some((parent, peer))
     }
 }
 
@@ -142,17 +120,13 @@ impl Elements {
             return;
         }
         let m = &mut self.attrs.motion;
-        let splits = m.splits.get_or_insert_default();
-        splits.latest = splits
-            .latest
-            .checked_add(1)
-            .expect("motion split ticket exhausted");
+        let split = m.edits.get_or_insert_default().issue();
         for key in [k, peer] {
             let t = m.tracks.get_mut(&key).unwrap();
             t.detour = Some(Detour {
                 allocation: t.allocation.unwrap(),
                 peer_clock: t.peer_clock.clone(),
-                split: splits.latest,
+                split,
             });
         }
     }
