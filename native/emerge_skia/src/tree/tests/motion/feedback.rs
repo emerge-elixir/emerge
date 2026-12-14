@@ -676,3 +676,78 @@ fn a_foreign_wrap_keeps_the_finite_charge_at_the_first_observed_crossing() {
         }
     }
 }
+
+#[test]
+fn moving_both_forecast_owners_reprices_the_pair_without_restarting_either_clock() {
+    // At 500ms the last targets were 310 and 380. At the move the two
+    // previous intervals give 202 and 296, not a fresh 40 and 200.
+    let a = |ms: f32, b: f32| 202. + (500. - b - 202.) * (ms - 600.) / 400.;
+    let b750 = 296. + (500. - 202. - 296.) * 150. / 1400.;
+    let b900 = b750 + (500. - a(750., 296.) - b750) * 150. / 1250.;
+    let b1000 = b900 + (500. - a(900., b750) - b900) * 100. / 1100.;
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    for (axis, kind) in [(1, 1), (2, 3)] {
+        let lane = |n| block(&[px(axis, n), px(3 - axis, 12.)]);
+        for order in [[2, 3], [3, 2]] {
+            for scale in [0.5, 2.] {
+                let band = Band { axis, order, scale };
+                let run = |moved: bool| {
+                    let mut p = Publisher::new(0);
+                    let mut t = Tree::for_session(0);
+                    let wire = upload(&[
+                        node(1, kind, lane(600.), &order),
+                        node(2, 4, owner(axis, 40., 1000., "linear", false), &[]),
+                        node(3, 4, owner(axis, 200., 2000., "linear", true), &[]),
+                    ]);
+                    p.apply(&wire, scale).unwrap().install_at(&mut t, start);
+                    let tags = order.map(|id| {
+                        let k = t.elements.ids[&id];
+                        Attachment(k, t.elements.slots[k].attachment)
+                    });
+                    band.check(&mut t, start, [40., 200.]);
+                    t.motion_endpoints().observe(start);
+                    let old = band.check(&mut t, at(500), [175., 290.]);
+                    let pin = old.rasterize().unwrap();
+                    t.motion_endpoints().observe(at(500));
+                    let edit = if moved {
+                        patch(
+                            1,
+                            10,
+                            &[
+                                node(10, kind, lane(600.), &[order[0], order[1], 11]),
+                                node(11, 4, lane(100.), &[]),
+                            ],
+                        )
+                    } else {
+                        set(1, kind, lane(500.))
+                    };
+                    p.apply(&edit, scale).unwrap().install_at(&mut t, at(600));
+                    let samples = [
+                        (600, [202., 296.]),
+                        (750, [a(750., b750), b750]),
+                        (900, [a(900., b900), b900]),
+                        (1000, [500. - b1000, b1000]),
+                        (2000, [300., 200.]),
+                    ]
+                    .map(|(ms, charges)| {
+                        let s = band.check(&mut t, at(ms), charges);
+                        assert!(tags.iter().all(|&tag| s.hits.has_target(tag)));
+                        if moved {
+                            let f = t.layers.frames[t.elements.ids[&11]];
+                            let x = if axis == 1 { f.x } else { f.y };
+                            assert!((x / scale - charges[0] - charges[1]).abs() < 0.002);
+                        }
+                        s.size_frame.observe(at(ms));
+                        t.motion_endpoints().observe(at(ms));
+                        assert!(t.motion_active());
+                        s.rasterize().unwrap()
+                    });
+                    assert!(old.rasterize().unwrap() == pin);
+                    samples
+                };
+                assert!(run(true) == run(false));
+            }
+        }
+    }
+}
