@@ -510,3 +510,155 @@ fn a_moved_fill_retries_the_cut_and_terminal_from_its_new_installed_lane() {
         }
     }
 }
+
+#[test]
+fn a_moved_document_can_retire_into_a_same_name_run_after_failed_cleanup_layout() {
+    use crate::tree::tests::nearby::{chip, mounted};
+    for kind in [2, 8] {
+        let doc = |moved: bool, pose: Option<(f64, f64)>| {
+            let [root, left, right] = parents(moved, 0);
+            let owner = match pose {
+                None => block(&[px(1, 160.), px(2, 80.), run(1, 80., 160., 1000.), fade()]),
+                Some((width, alpha)) => block(&[px(1, width), px(2, 80.), number(35, alpha)]),
+            };
+            let picture = [
+                images::path("test_assets/single_axis_wide.svg"),
+                px(1, 40.),
+                px(2, 20.),
+                vec![40, 1],
+            ];
+            let picture = block(
+                &picture
+                    .into_iter()
+                    .chain((kind == 8).then_some(vec![5, 0]))
+                    .collect::<Vec<_>>(),
+            );
+            upload(&[
+                root,
+                left,
+                right,
+                mounted(node(2, 4, owner, &[6]), &[(6, 7)]),
+                node(6, kind, block(&[vec![1, 0], number(16, 12.)]), &[3, 4, 8]),
+                node(3, 9, picture, &[]),
+                node(
+                    4,
+                    5,
+                    block(&[text("First label")[2..].to_vec(), vec![40, 1]]),
+                    &[],
+                ),
+                node(
+                    8,
+                    5,
+                    block(&[text("Second label")[2..].to_vec(), vec![40, 1]]),
+                    &[],
+                ),
+                node(7, 4, chip(10., 10., [255, 0, 255], true), &[]),
+                marker(5),
+            ])
+        };
+        for scale in [0.5, 2.] {
+            let at = Instant::now();
+            let ms = |m| at + Duration::from_millis(m);
+            let plain = |alpha| {
+                let mut t = Tree::default();
+                t.upload_scaled(&doc(true, Some((128., alpha))), scale)
+                    .unwrap();
+                images::load(&mut t, &mut images::loader());
+                draw(&mut t, at, scale)
+            };
+            let (mut t, mut p) = start(doc(false, None), at, scale);
+            images::load(&mut t, &mut images::loader());
+            let old = draw(&mut t, ms(500), scale);
+            install(&t, &old, ms(500));
+            p.apply(&reparent(), scale)
+                .unwrap()
+                .install_at(&mut t, ms(600));
+            let moved = draw(&mut t, ms(600), scale);
+            install(&t, &moved, ms(600));
+            let full = plain(1.);
+            compare(&moved, &full, scale, &[]);
+            let prior = t.elements.ids[&2];
+            let ids = [3, 4, 8, 7];
+            let targets = ids.map(|id| {
+                let k = t.elements.ids[&id];
+                Attachment(k, t.elements.slots[k].attachment)
+            });
+            assert!(targets.iter().all(|&a| moved.hits.has_target(a)));
+            assert!(
+                moved
+                    .rasterize()
+                    .unwrap()
+                    .as_chunks::<4>()
+                    .0
+                    .contains(&[255, 0, 0, 255])
+            );
+            // An open issued while the picture was live finishes during the fade.
+            t.refresh_images();
+            let (ticket, _) = t.next_image().unwrap();
+            p.apply_with_frame(&patch(2, 0, &[]), scale, None, moved.exit_frame.clone())
+                .unwrap()
+                .install_at(&mut t, ms(700));
+            assert!(t.layout(200. * scale, 240. * scale, f32::MAX).is_err());
+            let mut shown = moved.clone();
+            for (m, alpha, observe) in [
+                (700, 1., true),
+                (790, 0.5, true),
+                (835, 0.25, true),
+                (880, 0., false),
+                (880, 0., true),
+            ] {
+                let ghost = draw(&mut t, ms(m), scale);
+                compare(&ghost, &plain(alpha), scale, &ids);
+                assert!(targets.iter().all(|&a| !ghost.hits.has_target(a)));
+                assert!(!p.has_finished_exit());
+                if observe {
+                    install(&t, &ghost, ms(m));
+                    shown = ghost;
+                } else {
+                    drop(t.motion_endpoints());
+                    compare(&shown, &plain(0.25), scale, &ids);
+                }
+                if m == 790 {
+                    use crate::raster_assets::{Input, Request, digest};
+                    let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="20"><rect width="80" height="20" fill="lime"/></svg>"#;
+                    let bytes = Input::Bytes(digest(svg), t.input_budget.copy(svg).unwrap());
+                    assert!(!images::loader().fulfill(Request::Open(bytes, true), |s| {
+                        assert_eq!(s.dimensions(), Some((80., 20.)));
+                        t.complete_image(&ticket, s)
+                    }));
+                    t.refresh_images();
+                    assert!(t.next_image().is_none());
+                }
+            }
+            assert!(p.has_finished_exit());
+            let fresh = |length| {
+                node(
+                    2,
+                    4,
+                    block(&[length, px(2, 24.), color([0, 255, 0]), vec![40, 1]]),
+                    &[],
+                )
+            };
+            let mount = patch(
+                20,
+                20,
+                &[edges(20, 3, &[2, 5]), fresh(run(1, 80., 160., 1000.))],
+            );
+            p.apply(&mount, scale).unwrap().install_at(&mut t, ms(881));
+            assert_ne!(t.elements.ids[&2], prior);
+            assert!(t.layout(200. * scale, 240. * scale, f32::MAX).is_err());
+            compare(&shown, &plain(0.), scale, &ids);
+            for (m, w) in [(1000, 80.), (1500, 120.), (2000, 160.)] {
+                let s = draw(&mut t, ms(m), scale);
+                let [root, left, right] = parents(true, 0);
+                let wire = upload(&[root, left, right, fresh(px(1, w)), marker(5)]);
+                compare(&s, &ordinary(wire, scale), scale, &[]);
+                assert!(targets.iter().all(|&a| !s.hits.has_target(a)));
+                install(&t, &s, ms(m));
+                assert_eq!(t.motion_active(), m < 2000);
+                assert!(!p.has_finished_exit());
+            }
+            compare(&moved, &full, scale, &[]);
+        }
+    }
+}

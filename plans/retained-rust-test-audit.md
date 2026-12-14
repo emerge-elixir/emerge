@@ -165,8 +165,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0416 (partial) | [Scaled weighted descendants during a fade (§142)](partial-coverage.md): Cut a displayed 125/75 split after losing a later sample. Match a literal fade at three scales on each axis, suppress both descendants’ hits and restore the whole lane after cleanup. |
 | T0417, T0420 (partial) | [Weighted source and direct exits (§143)](partial-coverage.md): Shrink from the displayed 375px rather than an undisplayed 40px revision. Compare direct pixel and opacity exits, no live size receipts or endpoint solves, and last branch release after terminal retry. |
 | T0576 (partial) | [Moved exit origin and failed cleanup (§144)](partial-coverage.md): Reprice a running fill in a smaller lane, then shrink the installed 52px. Refuse layout at removal and at the terminal; compare both retries, prior readers and complete cleanup on both axes. |
+| T0581 (partial) | [Compound moved ghost and same-name remount (§145)](partial-coverage.md): Wrapped and floating documents lose image, text and Nearby routes while retaining their installed pixels. Reject late SVG work, lose and retry the terminal, then fail cleanup layout before a fresh same-name run. |
 
-These 493 cases move to **Witness**: 922 witnessed, 95 partial, 0 gaps, 51 changed, 119 retired (including the separate contract change below).
+These 494 cases move to **Witness**: 923 witnessed, 94 partial, 0 gaps, 51 changed, 119 retired (including the separate contract change below).
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 
