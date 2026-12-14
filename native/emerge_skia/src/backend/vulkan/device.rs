@@ -245,11 +245,29 @@ impl VulkanDevice {
         instance: Arc<VulkanInstance>,
         requirements: ExactDeviceRequirements<'_>,
     ) -> Result<Arc<Self>, String> {
+        Self::probe_drm_node(instance, requirements, false)?
+            .ok_or_else(|| "no eligible Vulkan device".into())
+    }
+    pub fn probe_drm_node(
+        instance: Arc<VulkanInstance>,
+        requirements: ExactDeviceRequirements<'_>,
+        optional: bool,
+    ) -> Result<Option<Arc<Self>>, String> {
         let devices = enumerate_devices(&instance, requirements.required_extensions)?;
         let candidates = devices
             .iter()
             .map(|candidate| candidate.selection.clone())
             .collect::<Vec<_>>();
+        if optional
+            && !candidates.iter().any(|c| {
+                !c.software
+                    && c.api_eligible
+                    && c.node(requirements.selection_node.field)
+                        == Some(requirements.selection_node.node)
+            })
+        {
+            return Ok(None);
+        }
         let selected_index = select_matching_device(requirements.selection_node, &candidates)?;
         let candidate = devices
             .get(selected_index)
@@ -279,6 +297,7 @@ impl VulkanDevice {
             None,
             requirements.required_extensions,
         )
+        .map(Some)
     }
 
     fn create_logical(

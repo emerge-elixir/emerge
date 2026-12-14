@@ -179,15 +179,21 @@ defmodule EmergeSkia.Options do
 
   # PRIME starts a release relay before the native renderer. A CPU-only build
   # has no dispatcher, so reject unsupported producers before starting the relay.
-  # Vulkan is shared by the build, not limited to the configured presenter.
+  # Both GPU APIs are shared by the build, independent of window presenters.
   def rendering_api_start_error(%{
         backend: "headless",
         rendering_api: %{kind: api},
         headless: %{mode: "prime"}
       }) do
-    if api != "vulkan" or Enum.empty?(EmergeSkia.BuildConfig.compiled_vulkan_backends()) do
-      "retained headless PRIME output requires a compiled Vulkan producer; requested #{api}"
-    end
+    vulkan =
+      api in ["auto", "vulkan"] and
+        not Enum.empty?(EmergeSkia.BuildConfig.compiled_vulkan_backends())
+
+    opengl =
+      api in ["auto", "opengl"] and
+        not Enum.empty?(EmergeSkia.BuildConfig.compiled_opengl_backends())
+
+    unless vulkan or opengl, do: "headless PRIME output has no compiled producer for #{api}"
   end
 
   def rendering_api_start_error(_native_opts), do: nil
@@ -514,6 +520,8 @@ defmodule EmergeSkia.Options do
     )
 
     %{
+      force_implicit_sync:
+        System.get_env("EMERGE_SKIA_HEADLESS_PRIME_FORCE_IMPLICIT_SYNC") != nil,
       drm_node:
         opts
         |> Keyword.get(:drm_node)

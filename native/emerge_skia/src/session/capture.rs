@@ -278,6 +278,11 @@ fn renderer_capture_nif(
     if !r.running() {
         return Err(rustler::Error::Term(Box::new("renderer is stopping")));
     }
+    if r.owner.prime {
+        return Err(rustler::Error::Term(Box::new(
+            "screenshot capture is not supported for headless PRIME output",
+        )));
+    }
     let call = Call {
         pid: env.pid(),
         id,

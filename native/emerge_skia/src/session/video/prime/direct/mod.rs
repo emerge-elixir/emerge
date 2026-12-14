@@ -438,10 +438,10 @@ impl Drop for Reader {
 }
 
 fn single_credit(_p: &Input) -> bool {
-    #[cfg(all(feature = "wayland", feature = "vulkan"))]
+    #[cfg(any(feature = "wayland", feature = "drm"))]
     {
         crate::session::prime_output::credit_hint::single(&_p.fd)
     }
-    #[cfg(not(all(feature = "wayland", feature = "vulkan")))]
+    #[cfg(not(any(feature = "wayland", feature = "drm")))]
     false
 }

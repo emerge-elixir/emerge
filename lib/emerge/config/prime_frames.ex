@@ -1,10 +1,13 @@
 defmodule Emerge.Config.PrimeFrames do
   @moduledoc """
   Linux DMA-BUF frames for a headless GPU renderer. Set this record as
-  `Emerge.Config.Headless.frames`; the retained Linux producer requires explicit `api: :vulkan`.
-  Compile Vulkan with `config :emerge, compiled_backends: [headless: [:vulkan]]`
-  or another Linux profile that includes Vulkan. No Wayland or DRM presenter
-  is required. Frames are linear premultiplied ABGR8888 with a sync-file.
+  `Emerge.Config.Headless.frames`. Automatic selection tries Vulkan and then
+  OpenGL. Explicit requests never switch APIs. Raster cannot export DMA-BUFs.
+  Compile the GPU APIs with `config :emerge, compiled_backends: [headless: [:vulkan, :opengl]]`
+  or another Linux profile that includes either API. No window presenter is
+  required. Frames are linear premultiplied ABGR8888 with a sync-file. On
+  OpenGL without native fences, the renderer waits for GPU completion and
+  labels the frame `:implicit`.
 
   ```elixir
   %Emerge.Config{
@@ -21,12 +24,15 @@ defmodule Emerge.Config.PrimeFrames do
 
   - `device` — absolute path to the export DRM device. Defaults to `nil` for
     automatic device selection. The selected device must support the GPU/output
-    combination. This is separate from the Vulkan renderer's `device` setting.
+    combination. If you also pin the Vulkan renderer, both devices must
+    identify the same GPU.
   - `max_in_flight` — positive number of output buffers available at once;
     defaults to `2`. Increasing it allows the recipient to hold more frames,
     at the cost of memory.
   - `on_backpressure` — currently only `:drop_new` (default). When every buffer
-    is held by a recipient, new frames are dropped rather than growing the pool.
+    is held by a recipient, new frames are skipped rather than growing the pool.
+    Releasing a credit lets the
+    latest pending edit draw.
 
   Each `VideoInterop.Frame` has a lease. Release it through `VideoInterop` when
   finished; holding leases prevents their buffers from being reused.

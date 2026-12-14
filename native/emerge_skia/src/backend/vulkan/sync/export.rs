@@ -103,7 +103,7 @@ impl Drop for ExportableSyncFdSemaphore {
     }
 }
 
-fn validate_sync_fd_export(device: &Arc<VulkanDevice>) -> Result<(), String> {
+pub(crate) fn validate_sync_fd_export(device: &Arc<VulkanDevice>) -> Result<(), String> {
     let info = vk::PhysicalDeviceExternalSemaphoreInfo::default()
         .handle_type(vk::ExternalSemaphoreHandleTypeFlags::SYNC_FD);
     let mut properties = vk::ExternalSemaphoreProperties::default();

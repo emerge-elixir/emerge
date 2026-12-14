@@ -8,7 +8,7 @@ mod headless;
 mod presentation;
 #[cfg(all(target_os = "linux", feature = "video-interop-support"))]
 mod prime_lease;
-#[cfg(all(target_os = "linux", feature = "vulkan"))]
+#[cfg(all(target_os = "linux", any(feature = "opengl", feature = "vulkan")))]
 mod prime_output;
 #[cfg(feature = "stage-probes")]
 mod probes;
@@ -54,7 +54,7 @@ rustler::atoms! {skipped_font,emerge_skia_config,emerge_skia_log,emerge_skia_rou
 
 #[derive(rustler::NifMap)]
 struct Output {
-    #[cfg(all(target_os = "linux", feature = "vulkan"))]
+    #[cfg(all(target_os = "linux", any(feature = "opengl", feature = "vulkan")))]
     prime: prime_output::Options,
     mode: String,
     target: Option<LocalPid>,
@@ -111,7 +111,7 @@ struct Start {
 }
 #[derive(Clone)]
 enum Pixels {
-    #[cfg(all(target_os = "linux", feature = "vulkan"))]
+    #[cfg(all(target_os = "linux", any(feature = "opengl", feature = "vulkan")))]
     Exported,
     #[cfg(all(
         target_os = "linux",
@@ -133,7 +133,7 @@ impl Pixels {
         match self {
             Self::Cpu(p) => Some(p),
             Self::Gray(_) => None,
-            #[cfg(all(target_os = "linux", feature = "vulkan"))]
+            #[cfg(all(target_os = "linux", any(feature = "opengl", feature = "vulkan")))]
             Self::Exported => None,
             #[cfg(all(
                 target_os = "linux",
@@ -676,7 +676,7 @@ fn start(caller: LocalPid, opts: Start) -> Result<ResourceArc<Session>, String> 
 }
 type Ready = Sender<Result<Wake, String>>;
 enum Driver {
-    #[cfg(all(target_os = "linux", feature = "vulkan"))]
+    #[cfg(all(target_os = "linux", any(feature = "opengl", feature = "vulkan")))]
     Prime(prime_output::Sink),
     Binary(BinarySink),
     #[cfg(all(target_os = "linux", feature = "drm"))]
@@ -703,12 +703,12 @@ impl Driver {
             );
         }
         if s.backend == "headless" && s.headless.mode == "prime" {
-            #[cfg(all(target_os = "linux", feature = "vulkan"))]
-            if s.rendering_api.kind == "vulkan" {
+            #[cfg(all(target_os = "linux", any(feature = "opengl", feature = "vulkan")))]
+            if matches!(s.rendering_api.kind.as_str(), "auto" | "opengl" | "vulkan") {
                 return prime_output::Sink::new(s).map(Self::Prime);
             }
             return Err(format!(
-                "retained headless PRIME output requires a compiled Vulkan producer; requested {}",
+                "headless PRIME output requires an available GPU producer; requested {}",
                 s.rendering_api.kind
             ));
         }
@@ -774,7 +774,7 @@ impl Driver {
         match self {
             #[cfg(all(target_os = "linux", feature = "drm"))]
             Self::Drm(c) => drm::run(owner, ready, display, c),
-            #[cfg(all(target_os = "linux", feature = "vulkan"))]
+            #[cfg(all(target_os = "linux", any(feature = "opengl", feature = "vulkan")))]
             Self::Prime(sink) => sink.run(owner, ready, display),
             Self::Binary(sink) => {
                 let (tx, rx) = bounded(1);

@@ -610,7 +610,7 @@ impl Collector {
         });
     }
 }
-#[cfg(all(target_os = "linux", feature = "vulkan"))]
+#[cfg(all(target_os = "linux", any(feature = "opengl", feature = "vulkan")))]
 impl Collector {
     pub(super) fn exported(&self, bytes: usize) {
         self.update(|w| {

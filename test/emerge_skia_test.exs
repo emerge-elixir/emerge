@@ -889,8 +889,14 @@ defmodule EmergeSkiaTest do
       })
 
     assert {:ok,
-            %{rendering_api: %{selected: :opengl}, capabilities: %{gpu: true, screenshot: false}}} =
+            %{
+              rendering_api: %{requested: :auto, selected: selected},
+              capabilities: %{gpu: true, screenshot: false}
+            }} =
              EmergeSkia.renderer_info(renderer)
+
+    assert selected ==
+             if(Enum.empty?(BuildConfig.compiled_vulkan_backends()), do: :opengl, else: :vulkan)
 
     assert {:error, "screenshot capture is not supported for headless PRIME output"} =
              EmergeSkia.render_to_png(renderer)
@@ -941,6 +947,12 @@ defmodule EmergeSkiaTest do
     {state, _} = EmergeSkia.patch_tree(renderer, state, blocked_tree)
     refute_receive {:emerge_skia_frame, _frame}, 100
     assert :ok = VideoInterop.release(child_lease)
+    # Retained releases immediately service the coalesced blue edit. Drain it
+    # before asserting the lease owner is empty or submitting the green edit.
+    assert_receive {:emerge_skia_frame, %VideoInterop.Frame{} = resumed}, 1000
+    assert resumed.lease.token != lease.token
+    assert :ok = VideoInterop.validate(resumed)
+    assert :ok = VideoInterop.release(resumed)
     assert eventually(fn -> VideoInterop.LeaseOwner.stats(lease.owner).active_leases == 0 end)
     next_tree = el([width(px(4)), height(px(4)), Emerge.UI.Background.color(:green)], none())
     EmergeSkia.patch_tree(renderer, state, next_tree)
@@ -960,8 +972,8 @@ defmodule EmergeSkiaTest do
   @tag :hardware
   @tag :headless_prime_hardware
   test "headless Vulkan PRIME publishes the complete fd-backed allocation size" do
-    assert :headless in BuildConfig.compiled_vulkan_backends(),
-           "compile the test NIF with the headless Vulkan backend"
+    refute Enum.empty?(BuildConfig.compiled_vulkan_backends()),
+           "compile the test NIF with Vulkan support"
 
     frames = %Emerge.Config.PrimeFrames{
       max_in_flight: 1,

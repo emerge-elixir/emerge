@@ -72,7 +72,7 @@ paths. Ordering entries or repeating an API does not create a different artifact
 Legacy `compiled_opengl_backends`/`compiled_vulkan_backends` inputs continue to
 normalize through this model, but cannot be combined with matrix syntax.
 
-Supported output modes remain distinct: headless Vulkan is PRIME-only; raster
+Linux headless Vulkan and OpenGL can draw both binary and PRIME frames; raster
 cannot export PRIME. Including an API does not add unsupported output/format
 combinations. See [viewport configuration](https://hexdocs.pm/emerge/Emerge.html#module-viewport-configuration).
 

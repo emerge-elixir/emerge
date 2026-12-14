@@ -1,4 +1,4 @@
-# Use EMERGE_TEST_GL=1 for the GL consumer. The producer always needs Vulkan.
+# Set EMERGE_TEST_GL=1 for a GL consumer, EMERGE_PRODUCE_GL=1 for a GL producer.
 # Run with a private Wayland display, a matched NIF, and
 # EMERGE_DRM_TEST_RENDER_NODE pointing to its GPU. No KMS device is opened.
 defmodule RendererPair do
@@ -7,13 +7,14 @@ defmodule RendererPair do
 
   def run do
     api = if System.get_env("EMERGE_TEST_GL") == "1", do: :opengl, else: :vulkan
+    producer = if System.get_env("EMERGE_PRODUCE_GL") == "1", do: :opengl, else: :vulkan
     node = System.fetch_env!("EMERGE_DRM_TEST_RENDER_NODE")
 
     start = fn out ->
       EmergeSkia.start(%Config{
         output: out,
         assets: [otp_app: :emerge],
-        renderer: [api: if(is_struct(out, Config.Window), do: api, else: :vulkan)],
+        renderer: [api: if(is_struct(out, Config.Window), do: api, else: producer)],
         diagnostics: [stats: true]
       })
     end
@@ -28,6 +29,12 @@ defmodule RendererPair do
       })
 
     try do
+      {:ok,
+       %{
+         rendering_api: %{requested: ^producer, selected: ^producer},
+         capabilities: %{gpu: true, screenshot: false}
+       }} = EmergeSkia.renderer_info(src)
+
       {:ok,
        %{
          backend: :wayland,
@@ -60,13 +67,13 @@ defmodule RendererPair do
         el(
           [width(fill()), height(fill()), Background.color(:blue)],
           el(
-            [center_x(), center_y(), width(px(32)), height(px(16)), Background.color(:red)],
+            [center_x(), width(px(32)), height(px(16)), Background.color(:red)],
             none()
           )
         )
 
       {s, _} = EmergeSkia.upload_tree(src, padded)
-      first = %{frame() | visible_rect: %VideoInterop.Rect{x: 16, y: 8, width: 32, height: 16}}
+      first = %{frame() | visible_rect: %VideoInterop.Rect{x: 16, y: 0, width: 32, height: 16}}
       :ok = VideoInterop.validate(first)
       EmergeSkia.patch_tree(src, s, tree.(:white))
 
@@ -127,11 +134,17 @@ defmodule RendererPair do
         end)
 
       IO.puts(
-        "retained Vulkan export -> Wayland #{api} import: two exact captures, holder backpressure and stats passed"
+        "retained #{producer} export -> Wayland #{api} import: two exact captures, holder backpressure and stats passed"
       )
     after
-      :ok = EmergeSkia.stop(src)
       :ok = EmergeSkia.stop(win)
+      # On a failed capture the second credit may already be in this mailbox.
+      receive do
+        {:emerge_skia_frame, pending} -> :ok = VideoInterop.release(pending)
+      after
+        0 -> :ok
+      end
+      :ok = EmergeSkia.stop(src)
     end
   end
 

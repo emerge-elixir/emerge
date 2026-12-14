@@ -28,7 +28,6 @@ pub struct ExportedDmaBufImage {
     memory: vk::DeviceMemory,
     fd: OwnedFd,
     fd_allocation_size: u64,
-    modifier: u64,
     plane: ExportedPlane,
     dimensions: (u32, u32),
 }
@@ -41,7 +40,11 @@ impl ExportedDmaBufImage {
         if dimensions.0 == 0 || dimensions.1 == 0 {
             return Err("Vulkan PRIME dimensions must be non-zero".to_string());
         }
-        validate_linear_rgba_export(&device)?;
+        if !supports_linear_rgba_export(&device)? {
+            return Err(
+                "Vulkan device cannot export one-plane linear R8G8B8A8 PRIME render targets".into(),
+            );
+        }
 
         let modifiers = [DRM_FORMAT_MOD_LINEAR];
         let mut modifier_info =
@@ -167,7 +170,6 @@ impl ExportedDmaBufImage {
                 memory,
                 fd,
                 fd_allocation_size,
-                modifier: modifier_properties.drm_format_modifier,
                 plane: ExportedPlane {
                     offset: layout.offset,
                     pitch,
@@ -200,10 +202,6 @@ impl ExportedDmaBufImage {
         self.fd_allocation_size
     }
 
-    pub fn modifier(&self) -> u64 {
-        self.modifier
-    }
-
     pub fn plane(&self) -> ExportedPlane {
         self.plane
     }
@@ -224,7 +222,7 @@ impl Drop for ExportedDmaBufImage {
     }
 }
 
-fn validate_linear_rgba_export(device: &Arc<VulkanDevice>) -> Result<(), String> {
+pub(crate) fn supports_linear_rgba_export(device: &Arc<VulkanDevice>) -> Result<bool, String> {
     let mut count = vk::DrmFormatModifierPropertiesListEXT::default();
     let mut properties = vk::FormatProperties2::default().push_next(&mut count);
     // SAFETY: output storage and pNext chain remain valid for the call.
@@ -269,10 +267,7 @@ fn validate_linear_rgba_export(device: &Arc<VulkanDevice>) -> Result<(), String>
                 .contains(required_features)
     });
     if modifier.is_none() {
-        return Err(
-            "Vulkan device cannot export one-plane linear R8G8B8A8 PRIME render targets"
-                .to_string(),
-        );
+        return Ok(false);
     }
 
     let mut modifier_info = vk::PhysicalDeviceImageDrmFormatModifierInfoEXT::default()
@@ -292,7 +287,7 @@ fn validate_linear_rgba_export(device: &Arc<VulkanDevice>) -> Result<(), String>
     let mut image_properties =
         vk::ImageFormatProperties2::default().push_next(&mut external_properties);
     // SAFETY: all input and output pNext storage remains valid for the query.
-    unsafe {
+    match unsafe {
         device
             .instance()
             .raw()
@@ -301,19 +296,18 @@ fn validate_linear_rgba_export(device: &Arc<VulkanDevice>) -> Result<(), String>
                 &format_info,
                 &mut image_properties,
             )
+    } {
+        Ok(()) => (),
+        Err(vk::Result::ERROR_FORMAT_NOT_SUPPORTED) => return Ok(false),
+        Err(e) => return Err(format!("linear DMA-BUF query failed: {e:?}")),
     }
-    .map_err(|result| format!("linear R8G8B8A8 DMA-BUF image format is unsupported: {result:?}"))?;
     let external = external_properties.external_memory_properties;
-    if !external
+    Ok(external
         .external_memory_features
         .contains(vk::ExternalMemoryFeatureFlags::EXPORTABLE)
-        || !external
+        && external
             .compatible_handle_types
-            .contains(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT)
-    {
-        return Err("linear R8G8B8A8 Vulkan images are not DMA-BUF exportable".to_string());
-    }
-    Ok(())
+            .contains(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT))
 }
 
 fn validate_exported_allocation_size(

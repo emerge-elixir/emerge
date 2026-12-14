@@ -241,6 +241,8 @@ defmodule EmergeSkia.Native do
             required(:dither) => boolean(),
             required(:frame_message) => String.t(),
             required(:prime) => %{
+              required(:force_implicit_sync) => boolean(),
+              required(:drm_node) => String.t() | nil,
               required(:max_in_flight) => pos_integer(),
               required(:on_backpressure) => String.t()
             }

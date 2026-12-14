@@ -1,6 +1,7 @@
 //! Render directly to a linear Vulkan image, release to EXTERNAL and export
 //! its sync file. Each exported allocation is immutable: no producer reuse
 //! can race a late holder. Only file descriptors leave the device thread.
+use super::export::Export;
 use crate::session::stats::gpu::VkTimer;
 use crate::vk_window::selection_node::open_selection_node;
 use crate::{
@@ -16,29 +17,7 @@ use crate::{
 };
 use ash::vk;
 use skia_safe::{Canvas, gpu};
-use std::{
-    os::fd::{AsRawFd, BorrowedFd, OwnedFd},
-    sync::Arc,
-};
-use video_interop::{AcquireSync, Descriptor, Layer, Modifier, Object, Plane, SyncFile};
-pub(in crate::session) const AB24: u32 = u32::from_le_bytes(*b"AB24");
-pub(in crate::session) struct Export {
-    pub descriptor: Descriptor,
-    pub acquire: AcquireSync,
-    #[cfg(feature = "wayland")]
-    _single: Option<super::credit_hint::Single>,
-    _memory: OwnedFd,
-    _fence: OwnedFd,
-}
-#[cfg(feature = "wayland")]
-impl Export {
-    pub fn with_credit_hint(mut self, single: bool) -> Self {
-        if single {
-            self._single = super::credit_hint::Single::register(&self._memory);
-        }
-        self
-    }
-}
+use std::{os::fd::BorrowedFd, sync::Arc};
 struct Context {
     ctx: GaneshContext,
     signal: ExportableSyncFdSemaphore,
@@ -52,10 +31,20 @@ pub(in crate::session) struct Device {
     size: (u32, u32),
 }
 impl Device {
+    #[cfg(feature = "wayland")]
     pub fn new(path: Option<&str>, size: (u32, u32)) -> Result<(Self, DeviceReport), String> {
+        Self::probe(path, size, false)?.ok_or_else(|| "no compatible Vulkan PRIME producer".into())
+    }
+    pub fn probe(
+        path: Option<&str>,
+        size: (u32, u32),
+        optional: bool,
+    ) -> Result<Option<(Self, DeviceReport)>, String> {
         let (_fd, path, node) = open_selection_node(path)?;
-        let instance = VulkanInstance::new(&[])?;
-        let dev = VulkanDevice::new_for_drm_node(
+        let Some(instance) = VulkanInstance::probe(&[], optional)? else {
+            return Ok(None);
+        };
+        let Some(dev) = VulkanDevice::probe_drm_node(
             instance,
             ExactDeviceRequirements {
                 required_extensions: &[
@@ -68,7 +57,17 @@ impl Device {
                 require_timestamps: false,
                 selection_node: node,
             },
-        )?;
+            optional,
+        )?
+        else {
+            return Ok(None);
+        };
+        if optional
+            && (!crate::vk_window::external_image::supports_linear_rgba_export(&dev)?
+                || crate::vk_window::export::validate_sync_fd_export(&dev).is_err())
+        {
+            return Ok(None);
+        }
         let d = dev.report();
         let report = DeviceReport {
             physical_device_name: d.physical_device_name.clone(),
@@ -89,7 +88,7 @@ impl Device {
             .map_err(|_| "PRIME allocation exceeds usize")?;
         let ctx = GaneshContext::new(&dev)?;
         let signal = ExportableSyncFdSemaphore::new(dev.clone())?;
-        Ok((
+        Ok(Some((
             Self {
                 timer: VkTimer::disabled(),
                 gpu: Some(Box::new(Context { ctx, signal })),
@@ -99,13 +98,14 @@ impl Device {
                 size,
             },
             report,
-        ))
+        )))
     }
     pub fn quarantined(&self) -> bool {
         self.gpu.is_none()
     }
     pub fn draw(
         &mut self,
+        single: bool,
         paint: impl FnOnce(&Canvas) -> Result<(), String>,
     ) -> Result<Export, String> {
         let image = match self.first.take() {
@@ -158,31 +158,14 @@ impl Device {
                 .try_clone_to_owned()
                 .map_err(|e| e.to_string())?;
             let p = image.plane();
-            Ok(Export {
-                descriptor: Descriptor {
-                    version: 1,
-                    objects: vec![Object {
-                        fd: memory.as_raw_fd(),
-                        size: image.fd_allocation_size(),
-                        modifier: Modifier::Explicit(image.modifier()),
-                    }],
-                    layers: vec![Layer {
-                        fourcc: AB24,
-                        planes: vec![Plane {
-                            object_index: 0,
-                            offset: p.offset,
-                            pitch: p.pitch,
-                        }],
-                    }],
-                },
-                acquire: AcquireSync::SyncFile(SyncFile {
-                    acquire_fence_fd: fence.as_raw_fd(),
-                }),
-                #[cfg(feature = "wayland")]
-                _single: None,
-                _memory: memory,
-                _fence: fence,
-            })
+            Ok(Export::new(
+                memory,
+                image.fd_allocation_size(),
+                p.offset,
+                p.pitch,
+                Some(fence),
+                single,
+            ))
         })();
         // Unlike scanout we destroy the Vulkan wrappers here. Complete driver
         // work before returning; the duplicated DMA-BUF still owns its pages.

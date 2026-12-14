@@ -1,14 +1,20 @@
-//! Headless Vulkan output. Render only when a holder credit is available;
+//! Headless GPU output. Render only when a holder credit is available;
 //! pending edits coalesce in the normal retained pipeline while backpressured.
-#[cfg(feature = "wayland")]
+#[cfg(any(feature = "wayland", all(feature = "drm", feature = "opengl")))]
 pub(in crate::session) mod credit_hint;
+#[cfg(feature = "vulkan")]
 pub(in crate::session) mod device;
+pub(in crate::session) mod export;
+#[cfg(feature = "opengl")]
+mod gl;
 use super::*;
 use rustler::Encoder;
 use std::sync::atomic::AtomicUsize;
 #[derive(rustler::NifMap, Clone)]
 pub(super) struct Options {
     drm_node: Option<String>,
+    #[cfg(feature = "opengl")]
+    force_implicit_sync: bool,
     max_in_flight: usize,
     on_backpressure: String,
 }
@@ -28,7 +34,7 @@ impl Drop for Credit {
         self.wake.notify()
     }
 }
-struct Token(Mutex<Option<(device::Export, crate::tree::storage::Grant, Credit)>>);
+struct Token(Mutex<Option<(export::Export, crate::tree::storage::Grant, Credit)>>);
 #[rustler::resource_impl]
 impl Resource for Token {}
 #[rustler::nif(schedule = "DirtyIo")]
@@ -38,7 +44,34 @@ fn headless_prime_release_backend_token(t: ResourceArc<Token>) -> Atom {
 }
 impl Sink {
     pub fn new(s: &Start) -> Result<Self, String> {
-        let opts = s.headless.prime.clone();
+        let mut opts = s.headless.prime.clone();
+        if let Some(pin) = &s.vulkan_drm_node {
+            if s.rendering_api.kind != "vulkan" {
+                return Err("PRIME renderer.device requires the Vulkan rendering API".into());
+            }
+            if let Some(export) = &opts.drm_node
+                && export != pin
+            {
+                let physical = |path: &str| -> Result<std::path::PathBuf, String> {
+                    use std::os::unix::fs::MetadataExt;
+                    let dev = std::fs::metadata(path)
+                        .map_err(|e| format!("PRIME device {path}: {e}"))?
+                        .rdev();
+                    std::fs::canonicalize(format!(
+                        "/sys/dev/char/{}:{}/device",
+                        libc::major(dev),
+                        libc::minor(dev)
+                    ))
+                    .map_err(|e| format!("PRIME device {path}: {e}"))
+                };
+                if physical(export)? != physical(pin)? {
+                    return Err(
+                        "PRIME export and renderer devices must identify the same GPU".into(),
+                    );
+                }
+            }
+            opts.drm_node.get_or_insert_with(|| pin.clone());
+        }
         if opts.max_in_flight == 0 || opts.on_backpressure != "drop_new" {
             return Err("invalid PRIME credit policy".into());
         }
@@ -52,11 +85,11 @@ impl Sink {
     pub fn run(self, owner: &Owner, ready: &Ready, mut display: Display) -> Result<(), String> {
         let quota = owner.admission.media_quota();
         let preflight = quota.reserve_reader(self.size.0 as usize * self.size.1 as usize * 4)?;
-        let (mut device, report) = device::Device::new(self.opts.drm_node.as_deref(), self.size)?;
-        device.timer = stats::gpu::VkTimer::primary(&owner.stats, &device.dev);
+        let (mut device, selected) = Producer::new(owner, &self.opts, self.size)?;
+        let bytes = device.bytes();
         drop(preflight);
-        let mut first_grant = Some(quota.reserve_reader(device.bytes)?);
-        let _ = owner.selected.set(Selected::Vk(report));
+        let mut first_grant = Some(quota.reserve_reader(bytes)?);
+        let _ = owner.selected.set(selected);
         let (tx, rx) = bounded(1);
         let wake = Wake::Channel(tx);
         let holders = Arc::new(AtomicUsize::new(0));
@@ -67,7 +100,7 @@ impl Sink {
                 .send(Ok(wake.clone()))
                 .map_err(|_| "PRIME startup cancelled")?;
             while !owner.lifecycle.stop.load(Ordering::Acquire) {
-                let timer = device.timer.poll();
+                let timer = device.poll();
                 display.controls(owner, &mut env);
                 let control = display
                     .report_due(owner)
@@ -86,15 +119,17 @@ impl Sink {
                     let b = frame.value;
                     let grant = match first_grant.take() {
                         Some(g) => g,
-                        None => quota.reserve_reader(device.bytes)?,
+                        None => quota.reserve_reader(bytes)?,
                     };
                     let mut times = owner.stats.draw_times();
                     let export = times.time(
                         |t| &mut t.draw,
-                        || device.draw(|canvas| painter.record(canvas, &b.scene)),
+                        || {
+                            device.draw(self.opts.max_in_flight == 1, |canvas| {
+                                painter.record(canvas, &b.scene)
+                            })
+                        },
                     )?;
-                    #[cfg(feature = "wayland")]
-                    let export = export.with_credit_hint(self.opts.max_in_flight == 1);
                     owner.drawn(&b, times, false);
                     holders.fetch_add(1, Ordering::AcqRel);
                     let credit = Credit {
@@ -120,7 +155,7 @@ impl Sink {
                         )
                     })
                     .map_err(|_| "PRIME relay is gone")?;
-                    owner.stats.exported(device.bytes);
+                    owner.stats.exported(bytes);
                     if let Some(r) = &mut reg {
                         owner.videos.install(r, b.scene.video.as_deref())
                     }
@@ -151,5 +186,70 @@ impl Sink {
                 .quarantine("unproven headless PRIME GPU completion");
         }
         result
+    }
+}
+
+enum Producer {
+    #[cfg(feature = "vulkan")]
+    Vk(Box<device::Device>),
+    #[cfg(feature = "opengl")]
+    Gl(Box<gl::Producer>),
+}
+impl Producer {
+    fn new(owner: &Owner, opts: &Options, size: (u32, u32)) -> Result<(Self, Selected), String> {
+        let api = owner.api.as_str();
+        let path = match opts.drm_node.as_deref() {
+            Some(p) => p.to_owned(),
+            None => crate::dri::automatic()?.ok_or("no accessible headless PRIME device")?,
+        };
+        #[cfg(feature = "vulkan")]
+        if matches!(api, "auto" | "vulkan")
+            && let Some((mut d, report)) = device::Device::probe(Some(&path), size, api == "auto")?
+        {
+            d.timer = stats::gpu::VkTimer::primary(&owner.stats, &d.dev);
+            return Ok((Self::Vk(Box::new(d)), Selected::Vk(report)));
+        }
+        #[cfg(feature = "opengl")]
+        if matches!(api, "auto" | "opengl") {
+            let gl = gl::Producer::new(owner, &path, size, opts.force_implicit_sync)?;
+            return Ok((Self::Gl(Box::new(gl)), Selected::Gl));
+        }
+        Err(format!("no available headless {api} PRIME producer"))
+    }
+    fn bytes(&self) -> usize {
+        match self {
+            #[cfg(feature = "vulkan")]
+            Self::Vk(d) => d.bytes,
+            #[cfg(feature = "opengl")]
+            Self::Gl(d) => d.bytes,
+        }
+    }
+    fn poll(&mut self) -> Option<Instant> {
+        match self {
+            #[cfg(feature = "vulkan")]
+            Self::Vk(d) => d.timer.poll(),
+            #[cfg(feature = "opengl")]
+            Self::Gl(d) => d.gl.timer.poll(),
+        }
+    }
+    fn draw(
+        &mut self,
+        single: bool,
+        paint: impl FnOnce(&skia_safe::Canvas) -> Result<(), String>,
+    ) -> Result<export::Export, String> {
+        match self {
+            #[cfg(feature = "vulkan")]
+            Self::Vk(d) => d.draw(single, paint),
+            #[cfg(feature = "opengl")]
+            Self::Gl(d) => d.draw(single, paint),
+        }
+    }
+    fn quarantined(&self) -> bool {
+        match self {
+            #[cfg(feature = "vulkan")]
+            Self::Vk(d) => d.quarantined(),
+            #[cfg(feature = "opengl")]
+            Self::Gl(_) => false,
+        }
     }
 }

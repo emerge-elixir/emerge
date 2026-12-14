@@ -4,7 +4,7 @@ defmodule EmergeSkia.HeadlessPrimeSessionTest do
   alias EmergeSkia.{Assets, HeadlessPrimeSession, Options}
 
   @tag :linux_only
-  test "only a compiled Vulkan producer reaches PRIME device selection" do
+  test "only compiled GPU producers reach PRIME device selection" do
     missing = "/dev/dri/emerge_missing_#{System.pid()}"
     refute File.exists?(missing)
 
@@ -18,11 +18,17 @@ defmodule EmergeSkia.HeadlessPrimeSessionTest do
       config = %Emerge.Config{output: output, renderer: [api: api], assets: [otp_app: :emerge]}
       assert {:error, {:error, reason}} = EmergeSkia.start(config)
 
-      if api == :vulkan and not Enum.empty?(EmergeSkia.BuildConfig.compiled_vulkan_backends()) do
-        assert reason =~ "failed to open headless Vulkan DRM node #{missing}"
-      else
-        assert reason ==
-                 "retained headless PRIME output requires a compiled Vulkan producer; requested #{api}"
+      cond do
+        api in [:auto, :vulkan] and
+            not Enum.empty?(EmergeSkia.BuildConfig.compiled_vulkan_backends()) ->
+          assert reason =~ "failed to open headless Vulkan DRM node #{missing}"
+
+        api in [:auto, :opengl] and
+            not Enum.empty?(EmergeSkia.BuildConfig.compiled_opengl_backends()) ->
+          assert reason =~ "failed to open headless OpenGL DRM node #{missing}"
+
+        true ->
+          assert reason == "headless PRIME output has no compiled producer for #{api}"
       end
     end
   end

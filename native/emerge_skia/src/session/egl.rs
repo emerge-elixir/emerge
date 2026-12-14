@@ -1,3 +1,4 @@
+pub(super) mod image;
 use glutin::{api::egl::display::Display, display::GlDisplay};
 use std::{ffi::CString, sync::OnceLock};
 pub(in crate::session) fn bindings(display: &Display) -> Result<(), String> {
@@ -25,7 +26,7 @@ use raw_window_handle::GbmDisplayHandle;
 use skia_safe::gpu;
 use std::{
     fs::{File, OpenOptions},
-    os::unix::fs::FileTypeExt,
+    os::unix::fs::{FileTypeExt, MetadataExt},
     ptr::NonNull,
 };
 
@@ -54,13 +55,20 @@ fn err(e: impl std::fmt::Display) -> String {
     format!("headless OpenGL: {e}")
 }
 impl Gl {
+    pub fn display(&self) -> &Display {
+        &self._display.0
+    }
+    pub fn gbm(&self) -> &Device<File> {
+        &self._gbm
+    }
     pub fn open(path: &str, stats: &Collector) -> Result<Option<Self>, String> {
         let file = OpenOptions::new()
             .read(true)
             .write(true)
             .open(path)
             .map_err(|e| format!("failed to open headless OpenGL DRM node {path}: {e}"))?;
-        if !file.metadata().map_err(err)?.file_type().is_char_device() {
+        let metadata = file.metadata().map_err(err)?;
+        if !metadata.file_type().is_char_device() || libc::major(metadata.rdev()) != 226 {
             return Err(format!("not a DRM device: {path}"));
         }
         let gbm = Device::new(file).map_err(err)?;
@@ -118,6 +126,19 @@ impl Gl {
                 .contains("EGL_MESA_device_software")
         {
             return Ok(None);
+        }
+        let device = d.device().map_err(err)?;
+        if ![
+            device.drm_render_device_node_path(),
+            device.drm_device_node_path(),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|node| node.metadata().is_ok_and(|m| m.rdev() == metadata.rdev()))
+        {
+            return Err(format!(
+                "EGL device does not identify requested DRM node {path}"
+            ));
         }
         let interface = gpu::gl::Interface::new_load_with(|s| {
             if s == "eglGetCurrentDisplay" {

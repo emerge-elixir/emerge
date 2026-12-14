@@ -20,7 +20,8 @@ defmodule Emerge.Config.Renderer do
     absent from the installed renderer.
 
     On Wayland and Linux headless binary output, `:auto` tries Vulkan, then
-    OpenGL, then CPU raster at startup.
+    OpenGL, then CPU raster at startup. Headless PRIME tries only Vulkan
+    and OpenGL.
     It skips APIs not compiled into the renderer or unavailable on the hardware.
     Ambiguous device selection and runtime errors do not trigger a switch.
     `EmergeSkia.renderer_info/1` reports both the requested and selected API.

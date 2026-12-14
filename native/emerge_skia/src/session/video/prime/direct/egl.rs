@@ -1,34 +1,18 @@
 //! Bind EGLImage siblings in the current drawing context. The GL names and
 //! the producer lease stay alive through the last GPU read. No FBO read of
 //! the producer and no intermediate RGB target in the normal draw.
-use super::super::{egl::bindings, layout::NV12, probe, va};
+use super::super::{layout::NV12, probe, va};
 use super::{
     Acquired, Backend, Backing, Input, Owner, Picture, Reader, Source, Wake, probe_pixels,
 };
-use glutin::{
-    api::egl::display::Display,
-    display::{GetDisplayExtensions, GlDisplay},
-};
-use glutin_egl_sys::egl;
+use crate::session::egl::image::{Images, Plane};
+use glutin::api::egl::display::Display;
 use skia_safe::{
     AlphaType, ColorType, Data, FilterMode, Image, Rect, RuntimeEffect, SamplingOptions, gpu,
 };
-use std::{
-    ffi::{CStr, CString, c_void},
-    os::fd::AsRawFd,
-    path::Path,
-    ptr,
-};
+use std::os::fd::AsFd;
+use std::path::Path;
 use video_interop::AlphaMode;
-// EGL_EXT_image_dma_buf_import{,_modifiers} tokens not in glutin's bindings.
-const DMA_BUF: u32 = 0x3270;
-const FOURCC: i32 = 0x3271;
-const FD: i32 = 0x3272;
-const OFFSET: i32 = 0x3273;
-const PITCH: i32 = 0x3274;
-const MOD_LO: i32 = 0x3443;
-const MOD_HI: i32 = 0x3444;
-type BindImage = unsafe extern "system" fn(u32, *const c_void);
 #[derive(Copy, Clone)]
 pub(super) struct Recipe {
     modifier: u64,
@@ -40,9 +24,7 @@ impl Recipe {
     }
 }
 pub(super) struct Device {
-    egl: egl::Egl,
-    display: egl::types::EGLDisplay,
-    bind: BindImage,
+    images: Images,
     max: i32,
     nv12: Option<RuntimeEffect>,
 }
@@ -106,42 +88,11 @@ fn nv12_picture(
 }
 impl Device {
     fn new(display: &Display) -> Result<Self, String> {
-        if ![
-            "EGL_EXT_image_dma_buf_import",
-            "EGL_EXT_image_dma_buf_import_modifiers",
-        ]
-        .iter()
-        .all(|e| display.extensions().contains(e))
-        {
-            return Err("no EGL DMA-BUF modifier support".into());
-        }
-        bindings(display)?;
-        let proc = |s: &str| display.get_proc_address(&CString::new(s).unwrap());
-        let egl = egl::Egl::load_with(proc);
-        let bind = proc("glEGLImageTargetTexture2DOES");
-        let ext = unsafe { gl::GetString(gl::EXTENSIONS) };
-        if ext.is_null()
-            || !unsafe { CStr::from_ptr(ext.cast()) }
-                .to_bytes()
-                .split(|b| *b == b' ')
-                .any(|e| e == b"GL_OES_EGL_image")
-            || bind.is_null()
-            || !egl.CreateImageKHR.is_loaded()
-            || !egl.DestroyImageKHR.is_loaded()
-            || !egl.GetCurrentDisplay.is_loaded()
-        {
-            return Err("no EGLImage texture import".into());
-        }
+        let images = Images::new(display)?;
         let mut max = 0;
         unsafe { gl::GetIntegerv(gl::MAX_TEXTURE_SIZE, &mut max) };
         let nv12 = RuntimeEffect::make_for_shader(include_str!("nv12.sksl"), None).ok();
-        Ok(Self {
-            display: unsafe { egl.GetCurrentDisplay() },
-            egl,
-            bind: unsafe { std::mem::transmute::<*const c_void, BindImage>(bind) },
-            max,
-            nv12,
-        })
+        Ok(Self { images, max, nv12 })
     }
     fn plane(&self, p: &Acquired, i: usize, id: &mut u32) -> Result<gpu::BackendTexture, String> {
         let (w, h, offset, pitch, format, internal) = match (p.chroma, i) {
@@ -172,66 +123,18 @@ impl Device {
                 (p.width, p.height, p.offset, p.pitch, format, gl::RGBA8)
             }
         };
-        let attrs = [
-            egl::WIDTH as i32,
-            w,
-            egl::HEIGHT as i32,
-            h,
-            FOURCC,
-            format as i32,
-            FD,
-            p.fd.as_raw_fd(),
-            OFFSET,
-            offset,
-            PITCH,
-            pitch,
-            MOD_LO,
-            p.modifier as i32,
-            MOD_HI,
-            (p.modifier >> 32) as i32,
-            egl::NONE as i32,
-        ];
-        // SAFETY: this EGL display and its current GL context are live on this
-        // thread. EGL borrows the FD; the bound GL sibling keeps the storage
-        // alive after eglDestroyImageKHR, not the other way around.
-        unsafe {
-            let image = self.egl.CreateImageKHR(
-                self.display,
-                egl::NO_CONTEXT,
-                DMA_BUF,
-                ptr::null_mut(),
-                attrs.as_ptr(),
-            );
-            if image == egl::NO_IMAGE_KHR {
-                return Err(format!(
-                    "EGL rejected DMA-BUF plane {i}: {:#x}",
-                    self.egl.GetError()
-                ));
-            }
-            gl::GenTextures(1, id);
-            gl::BindTexture(gl::TEXTURE_2D, *id);
-            (self.bind)(gl::TEXTURE_2D, image);
-            gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, gl::LINEAR as i32);
-            gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, gl::CLAMP_TO_EDGE as i32);
-            gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, gl::CLAMP_TO_EDGE as i32);
-            gl::BindTexture(gl::TEXTURE_2D, 0);
-            let ok = self.egl.DestroyImageKHR(self.display, image);
-            let err = gl::GetError();
-            if ok == egl::FALSE || err != gl::NO_ERROR || *id == 0 {
-                return Err(format!("cannot bind DMA-BUF plane {i}: {err:#x}"));
-            }
-            Ok(gpu::backend_textures::make_gl(
-                (w, h),
-                gpu::Mipmapped::No,
-                gpu::gl::TextureInfo {
-                    target: gl::TEXTURE_2D,
-                    id: *id,
-                    format: internal,
-                    protected: gpu::Protected::No,
-                },
-                "video DMA-BUF",
-            ))
-        }
+        self.images.texture(
+            Plane {
+                size: (w, h),
+                format,
+                internal,
+                fd: p.fd.as_fd(),
+                offset,
+                pitch,
+                modifier: p.modifier,
+            },
+            id,
+        )
     }
     pub(super) fn bind(
         &self,

@@ -2,7 +2,7 @@
 //! drawing its asymmetric crop on the selected consumer device.
 use super::layout::{Acquired, Input};
 use crate::{
-    session::prime_output::device::{AB24, Device},
+    session::prime_output::{device::Device, export::AB24},
     vk_window::capabilities::DrmNodeId,
 };
 
@@ -15,7 +15,7 @@ pub(super) fn probe(
     if d.dev.identity().render_node != Some(node) {
         return Err("PRIME import probe opened a different GPU".into());
     }
-    let export = d.draw(|c| {
+    let export = d.draw(false, |c| {
         c.clear(skia_safe::Color::BLUE);
         let mut p = skia_safe::Paint::default();
         p.set_blend_mode(skia_safe::BlendMode::Src)

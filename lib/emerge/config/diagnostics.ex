@@ -61,7 +61,7 @@ defmodule Emerge.Config.Diagnostics do
 
   `snapshot.gpu.render_elapsed` measures the draw on the device timeline for
   supported OpenGL and Vulkan contexts on Wayland and DRM, and for headless
-  Vulkan PRIME output. OpenGL times the surface flush and resolve. Vulkan
+  binary and PRIME output. OpenGL times the surface flush and resolve. Vulkan
   timestamps bracket the flush and submission on the drawing queue. Both
   intervals can include stalls and gaps between commands. They do not measure
   shader busy time, video decode, compositor time or end-to-end latency.

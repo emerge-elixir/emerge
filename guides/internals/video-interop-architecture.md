@@ -132,10 +132,13 @@ Configure `%Emerge.Config.Headless{target: sink, frames: ...}` as `config.output
 binary output; `%Emerge.Config.PrimeFrames{}` selects leased DMA-BUF output.
 The cap is `config.renderer.target_fps`, not a nested headless option.
 
-Binary output is owned storage with no lease. PRIME output uses a bounded buffer
-pool and leased DMA-BUF storage. If all slots are in flight, the configured
-backpressure policy applies. A slot is reusable only after all holders retire
-and backend synchronization proves it safe.
+Binary output is owned storage with no lease. A GPU presenter reads it back
+from the retained drawing on its drawing context. PRIME exports a fresh linear
+ABGR8888 allocation with each credit, not a readback. Vulkan exports a sync file;
+OpenGL exports a native fence or completes the draw before publishing `:implicit`.
+Each credit owns its DMA-BUF and optional fence until the last holder retires.
+An exhausted producer coalesces pending edits rather than overwriting leased ink.
+The producer API does not select or qualify a receiving video reader.
 
 ## Emerge-to-Emerge transport
 

@@ -135,7 +135,7 @@ defmodule Emerge do
   | --- | --- |
   | `[]` or `[headless: [:raster]]` | None |
   | `[headless: [:opengl]]` | OpenGL |
-  | `[headless: [:vulkan]]` | Vulkan for PRIME export |
+  | `[headless: [:vulkan]]` | Vulkan for binary and PRIME output |
   | `[drm: [:raster]]` | DRM |
   | `[drm: [:opengl]]` | DRM and OpenGL |
   | `[headless: [:opengl], drm: [:opengl]]` | The same DRM and OpenGL |
@@ -237,8 +237,8 @@ defmodule Emerge do
   | No established path, or unknown system | `[]` | `:raster` with a frame consumer |
 
   DRM/raster also requires atomic KMS, dumb buffers, a compatible XRGB8888 plane
-  and leasing. It is not a legacy-KMS/fbdev fallback. Headless Vulkan currently
-  exports PRIME frames, not ordinary binary pixels; raster cannot export PRIME.
+  and leasing. It is not a legacy-KMS/fbdev fallback. On Linux, headless Vulkan and
+  OpenGL can draw binary or PRIME frames. Raster cannot export PRIME.
 
   Known defaults match Nerves' exported `NERVES_SYSTEM` package/version, such as
   `nerves_system_rpi5-portable-2.0.1`, not a `MIX_TARGET` nickname or CPU architecture.
