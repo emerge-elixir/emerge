@@ -126,3 +126,82 @@ fn a_numeric_move_rebases_the_live_extent_before_turning_and_charging_its_new_la
         }
     }
 }
+
+#[test]
+fn a_promoted_run_takes_the_viewport_and_cannot_reacquire_a_stale_front_host() {
+    use crate::tree::tests::nearby::mounted;
+    for (axis, kind, viewport) in [(1, 1, 200.), (2, 3, 240.)] {
+        for front in [false, true] {
+            let shape = if front { 4 } else { kind };
+            let owner = |field| {
+                node(
+                    2,
+                    shape,
+                    block(&[field, px(3 - axis, 16.), color([255, 0, 0]), vec![40, 1]]),
+                    &[],
+                )
+            };
+            let host = || {
+                let a = block(&[
+                    px(axis, 100.),
+                    px(3 - axis, 48.),
+                    color([0, 0, 255]),
+                    vec![40, 1],
+                ]);
+                if front {
+                    mounted(node(1, 4, a, &[]), &[(6, 2)])
+                } else {
+                    node(1, 4 - kind, a, &[2])
+                }
+            };
+            let goal = if front { px(axis, 80.) } else { vec![axis, 0] };
+            let keys = keyframes(
+                &[block(&[px(axis, 40.)]), block(&[goal])],
+                1000.,
+                "linear",
+                &[0],
+            );
+            let start = Instant::now();
+            let at = |ms| start + Duration::from_millis(ms);
+            let mut p = Publisher::new(0);
+            let mut t = Tree::for_session(0);
+            p.apply(&upload(&[host(), owner(keys)]), 1.)
+                .unwrap()
+                .install_at(&mut t, start);
+            let k = t.elements.ids[&2];
+            let tag = Attachment(k, t.elements.slots[k].attachment);
+            frame(&mut t, start);
+            t.motion_endpoints().observe(start);
+            let old = frame(&mut t, at(500));
+            let old_len = if front { 60. } else { 70. };
+            compare(&t, &old, upload(&[host(), owner(px(axis, old_len))]), tag);
+            let pin = old.rasterize().unwrap();
+            t.motion_endpoints().observe(at(500));
+            p.apply(&patch(1, 2, &[]), 1.)
+                .unwrap()
+                .install_at(&mut t, at(600));
+            assert_eq!(t.root, Some(k));
+            assert!(t.elements.slots[k].parent.is_none() && t.elements.slots[k].slot.is_none());
+            let end = if front { 80. } else { viewport };
+            for (ms, install) in [(600, false), (600, true), (750, true), (1000, true)] {
+                let s = frame(&mut t, at(ms));
+                let len = 40. + (end - 40.) * ms as f64 / 1000.;
+                compare(&t, &s, upload(&[owner(px(axis, len))]), tag);
+                if install {
+                    s.size_frame.observe(at(ms));
+                    t.motion_endpoints().observe(at(ms));
+                } else {
+                    drop(t.motion_endpoints());
+                    let stale = mounted(node(1, 4, block(&[]), &[]), &[(6, 2)]);
+                    assert_eq!(
+                        p.apply(&patch(2, 2, &[stale]), 1.).err().as_deref(),
+                        Some("unreachable patch record")
+                    );
+                }
+                assert_eq!(t.motion_active(), ms < 1000);
+            }
+            assert!(old.rasterize().unwrap() == pin);
+            assert!(old.hits.has_target(tag));
+        }
+    }
+}
