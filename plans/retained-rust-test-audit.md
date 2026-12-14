@@ -162,8 +162,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0501, T0506, T0507 (partial) | [Independent sibling and natural-parent curves (§139)](partial-coverage.md): Compute both prior sibling charges before the next goals. Check four curves through dense and sparse deadlines, separately checking the parent-owned natural offer without upward feedback. |
 | T0502, T0509 (partial) | [Coupled recovery with matching receipt history (§140)](partial-coverage.md): Compare refused preflight with a skipped opportunity and rejected output with an unobserved measured scene. Verify retry and later samples in sibling and natural-parent loops. |
 | T0510 (partial) | [Wrap before finite completion (§141)](partial-coverage.md): Preserve the finite sibling charge at an exact or missed foreign wrap. Check remaining easing, the original deadline, loop withdrawal and the separate parent-owned natural trajectory. |
+| T0416 (partial) | [Scaled weighted descendants during a fade (§142)](partial-coverage.md): Cut a displayed 125/75 split after losing a later sample. Match a literal fade at three scales on each axis, suppress both descendants’ hits and restore the whole lane after cleanup. |
 
-These 489 cases move to **Witness**: 918 witnessed, 99 partial, 0 gaps, 51 changed, 119 retired (including the separate contract change below).
+These 490 cases move to **Witness**: 919 witnessed, 98 partial, 0 gaps, 51 changed, 119 retired (including the separate contract change below).
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 
