@@ -21,39 +21,57 @@ impl Lane {
     fn wire(&self, parent: Bytes, child_ms: f64, curve: &str) -> Bytes {
         let axis = self.axis;
         let fill = vec![axis, 0];
-        let cross = px(3 - axis, 12.);
         let child = keyframes(
             &[block(&[px(axis, 40.)]), block(std::slice::from_ref(&fill))],
             child_ms,
             curve,
             &[0],
         );
-        upload(&[
+        self.pair(parent, child, None)
+    }
+
+    fn pair(&self, parent: Bytes, child: Bytes, outer: Option<Bytes>) -> Bytes {
+        let fill = vec![self.axis, 0];
+        let cross = px(3 - self.axis, 12.);
+        let host = outer.map(|keys| {
             node(
-                1,
+                4,
                 self.kind(),
-                block(&[fill.clone(), cross.clone(), parent]),
-                &[2, 3],
-            ),
-            node(
-                2,
-                4,
-                block(&[
-                    fill.clone(),
-                    cross.clone(),
-                    color([255, 0, 0]),
-                    vec![40, 1],
-                    child,
-                ]),
-                &[],
-            ),
-            node(
-                3,
-                4,
-                block(&[fill, cross, color([0, 0, 255]), vec![40, 1]]),
-                &[],
-            ),
-        ])
+                block(&[fill.clone(), cross.clone(), keys]),
+                &[1],
+            )
+        });
+        upload(
+            &host
+                .into_iter()
+                .chain([
+                    node(
+                        1,
+                        self.kind(),
+                        block(&[fill.clone(), cross.clone(), parent]),
+                        &[2, 3],
+                    ),
+                    node(
+                        2,
+                        4,
+                        block(&[
+                            fill.clone(),
+                            cross.clone(),
+                            color([255, 0, 0]),
+                            vec![40, 1],
+                            child,
+                        ]),
+                        &[],
+                    ),
+                    node(
+                        3,
+                        4,
+                        block(&[fill, cross, color([0, 0, 255]), vec![40, 1]]),
+                        &[],
+                    ),
+                ])
+                .collect::<Vec<_>>(),
+        )
     }
 
     fn check(&self, r: &Raster, room: f32, a: f32) {
@@ -361,6 +379,133 @@ fn one_moving_offer_is_solved_once_for_sixty_four_identical_consumers() {
             assert!(large <= small + 63 * 7);
             assert_eq!(panel, other);
             assert_eq!(hit, pick);
+        }
+    }
+}
+
+#[test]
+fn a_refused_parent_interval_cannot_publish_dependent_charges_or_move_their_deadline() {
+    #[derive(Debug, Clone, Copy)]
+    enum Case {
+        Late(bool),
+        Mixed,
+        Wrapper,
+    }
+    use Case::*;
+    for axis in [1, 2] {
+        let px_key = |n| block(&[px(axis, n)]);
+        let fill = || block(&[vec![axis, 0]]);
+        for scale in [0.5, 1., 2.] {
+            let lane = Lane { axis, scale };
+            let (w, h) = lane.xy(600. * scale, 12. * scale);
+            for case in [Late(false), Late(true), Mixed, Wrapper] {
+                let (doc, prior, loss, retry, last) = match case {
+                    Late(earlier) => (
+                        lane.pair(
+                            keyframes(&[fill(), px_key(400.), px_key(800.)], 2000., "linear", &[0]),
+                            keyframes(&[px_key(40.), px_key(40.), fill()], 2000., "linear", &[0]),
+                            None,
+                        ),
+                        if earlier {
+                            (1500, 600., 170.)
+                        } else {
+                            (1000, 400., 40.)
+                        },
+                        if earlier { 1750 } else { 1500 },
+                        (1750, 700., 272.5),
+                        (2000, 800., 400.),
+                    ),
+                    Mixed => (
+                        lane.wire(
+                            keyframes(&[px_key(200.), fill()], 2000., "linear", &[1]),
+                            1000.,
+                            "linear",
+                        ),
+                        (0, 200., 40.),
+                        500,
+                        (750, 350., 141.25),
+                        (2000, 200., 100.),
+                    ),
+                    Wrapper => (
+                        lane.pair(
+                            keyframes(&[px_key(200.), px_key(400.)], 4000., "linear", &[1]),
+                            keyframes(&[px_key(40.), fill()], 2000., "linear", &[0]),
+                            Some(keyframes(
+                                &[px_key(200.), px_key(600.)],
+                                1000.,
+                                "linear",
+                                &[0],
+                            )),
+                        ),
+                        (1500, 275., 113.125),
+                        2000,
+                        (2100, 305., 152.5),
+                        (4000, 200., 100.),
+                    ),
+                };
+                let mut r = Raster::with_tree(Tree::for_session(0));
+                let start = Instant::now();
+                let at = |ms| start + Duration::from_millis(ms);
+                Publisher::new(0)
+                    .apply(&doc, scale)
+                    .unwrap_or_else(|e| panic!("{case:?}: {e}"))
+                    .install_at(&mut r.tree, start);
+                let show = |r: &mut Raster, (ms, room, a)| {
+                    r.tree.sample_motion(at(ms));
+                    r.draw(w, h, scale).unwrap();
+                    lane.check(r, room, a);
+                    if matches!(case, Wrapper) {
+                        let host = bounds(r, 4);
+                        assert_eq!(
+                            lane.xy(host.width, host.height).0,
+                            if ms == 0 { 200. } else { 600. } * scale
+                        );
+                    }
+                    r.tree.motion_endpoints().observe(at(ms));
+                    assert_eq!(
+                        r.tree.motion_active(),
+                        !matches!(case, Late(_)) || ms < 2000
+                    );
+                };
+                show(
+                    &mut r,
+                    (0, if matches!(case, Late(_)) { 600. } else { 200. }, 40.),
+                );
+                if prior.0 != 0 {
+                    show(&mut r, prior);
+                }
+                let before = r.pixels().to_vec();
+                let picks = |r: &Raster| {
+                    (0..(600. * scale) as usize)
+                        .map(|i| {
+                            let (x, y) = lane.xy(i as f32 + 0.5, 2.);
+                            r.hit_at(x, y)
+                        })
+                        .collect::<Vec<_>>()
+                };
+                let installed = picks(&r);
+                r.tree.sample_motion(at(loss));
+                assert!(r.tree.layout(w, h, f32::MAX).is_err());
+                assert_eq!(
+                    r.prepare(w, h, scale)
+                        .unwrap()
+                        .submit(|candidate, _| {
+                            assert!(candidate != before);
+                            Err("refused dependent layout".into())
+                        })
+                        .unwrap_err(),
+                    "refused dependent layout"
+                );
+                drop(r.tree.motion_endpoints());
+                assert!(r.pixels() == before);
+                assert_eq!(picks(&r), installed);
+                assert!(r.tree.motion_active());
+                show(&mut r, retry);
+                if matches!(case, Mixed) {
+                    show(&mut r, (1000, 400., 200.));
+                }
+                show(&mut r, last);
+            }
         }
     }
 }
