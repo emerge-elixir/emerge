@@ -167,8 +167,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0576 (partial) | [Moved exit origin and failed cleanup (§144)](partial-coverage.md): Reprice a running fill in a smaller lane, then shrink the installed 52px. Refuse layout at removal and at the terminal; compare both retries, prior readers and complete cleanup on both axes. |
 | T0581 (partial) | [Compound moved ghost and same-name remount (§145)](partial-coverage.md): Wrapped and floating documents lose image, text and Nearby routes while retaining their installed pixels. Reject late SVG work, lose and retry the terminal, then fail cleanup layout before a fresh same-name run. |
 | T0563, T0575 (partial) | [Reversing a lane move (§§146–147)](partial-coverage.md): Failed computation and measured but undisplayed moves preserve the original pair on reversal. A displayed move changes the returning allocations. Check the same attachment, intermediate pixels, local hits, original deadline, resize and replacement. |
+| T0561, T0569 (partial) | [Displayed moves at repeat boundaries (§148)](partial-coverage.md): Move into a different paired offer, preserving the attachment and elapsed phase through an exact or missed wrap. Verify both lane allocations, local picks, dropped release, finite idle and continued looping. |
 
-These 496 cases move to **Witness**: 925 witnessed, 92 partial, 0 gaps, 51 changed, 119 retired (including the separate contract change below).
+These 498 cases move to **Witness**: 927 witnessed, 90 partial, 0 gaps, 51 changed, 119 retired (including the separate contract change below).
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 

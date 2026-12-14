@@ -959,3 +959,9 @@ User approved preserving the original pair when an accepted move is reversed bef
 Default Rust 1,017 / 8 ignored; CPU 988 / 7. Both strict library Clippy checks, formatting and 17 public controls passed. All eight 5,000-node/32-owner sparse cases had zero warm heap calls and zero visits to passive leaves. The default 20k rows delivered a frame and all six fitting content edits had zero heap calls from apply through seal.
 
 Matching release NIF rebuilt; full Mix seed 17 passed 1,461 (15 doctests, 1,446 tests), 49 excluded. No audit count change: T0563 and T0575 were already witnessed for failed computation in §146.
+
+## 148. Displayed moves during a run and across repeat boundaries (T0561, T0569; D2, D25, D31)
+
+Keep A in the 400px lane through release rather than reversing §146's move. On both axes move at 600ms for a single run, or exactly at 1s and after a missed reset at 1.1s for two cycles and a loop. Check the original attachment, pixels and inverse picks across both lanes, distinguishing elapsed phase in the new offer from a copied physical box. Discard and retry the final opportunity, check finite idle versus continued looping, and replay the old reader.
+
+**Results.** [Displayed moves](../native/emerge_skia/src/tree/tests/motion/adjacent/moves.rs) preserved the original attachment and elapsed phase. A single run repriced to 136px at 600ms and released at 200px; the original lane's passive peer regained 600px. Exact and late wraps gave 40 and 56px, then 120 at 1.5s. After the discarded 2s drawing, two cycles finished at 200 while the loop reset to 40 and reached 80 at 2.25s. Promote T0561/569 for occurrence, timing and native release under [retained move semantics](motion-across-moves.md), not historical pauses at the preceding 170/235px. Default Rust 1,018 / 8 ignored; CPU 989 / 7; 17 public controls passed.

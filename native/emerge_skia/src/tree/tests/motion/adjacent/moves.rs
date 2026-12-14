@@ -344,3 +344,85 @@ fn a_late_move_receipt_cannot_commit_a_second_separation_of_the_same_runs() {
     receipt.observe(at(2000));
     assert!(!t.motion_active());
 }
+
+#[test]
+fn a_displayed_move_keeps_the_original_deadline_and_repeat_phase_in_the_new_lane() {
+    for axis in [1, 2] {
+        let lanes = Lanes(axis);
+        let twice = [2, 0, 0, 0, 2];
+        for (repeat, shift) in [
+            (&[0][..], 600),
+            (&twice, 1000),
+            (&twice, 1100),
+            (&[1], 1000),
+            (&[1], 1100),
+        ] {
+            let start = Instant::now();
+            let at = |ms| start + Duration::from_millis(ms);
+            let mut t = Tree::for_session(0);
+            let mut p = Publisher::new(0);
+            let a = block(&[
+                vec![axis, 0],
+                px(3 - axis, 12.),
+                color([255, 0, 0]),
+                vec![40, 1],
+                keyframes(
+                    &[block(&[px(axis, 40.)]), block(&[vec![axis, 0]])],
+                    1000.,
+                    "linear",
+                    repeat,
+                ),
+            ]);
+            p.apply(&lanes.doc(a, lanes.peer([0, 0, 255])), 1.)
+                .unwrap()
+                .install_at(&mut t, start);
+            let key = t.elements.ids[&2];
+            let tag = Attachment(key, t.elements.slots[key].attachment);
+            let frame = |t: &mut Tree, ms, a, install| {
+                let s = lanes.draw(t, at(ms));
+                let moved = ms >= shift;
+                lanes.check(&s, tag, moved, a, if moved { 600 } else { 600 - a });
+                let receipt = t.motion_endpoints();
+                if install {
+                    s.size_frame.observe(at(ms));
+                    receipt.observe(at(ms));
+                }
+                s
+            };
+            frame(&mut t, 0, 40, true);
+            let once = repeat == [0];
+            let looping = repeat == [1];
+            let (before, len) = if once { (500, 170) } else { (750, 235) };
+            let old = frame(&mut t, before, len, true);
+            p.apply(&lanes.shift(true), 1.)
+                .unwrap()
+                .install_at(&mut t, at(shift));
+            // New goal 200, at the original 60%, 0% or 10% phase.
+            frame(
+                &mut t,
+                shift,
+                match shift {
+                    600 => 136,
+                    1000 => 40,
+                    _ => 56,
+                },
+                true,
+            );
+            let end = if once { 1000 } else { 2000 };
+            frame(
+                &mut t,
+                if once { 750 } else { 1500 },
+                if once { 160 } else { 120 },
+                true,
+            );
+            let last = if looping { 40 } else { 200 };
+            frame(&mut t, end, last, false);
+            assert!(t.motion_active());
+            frame(&mut t, end, last, true);
+            assert_eq!(t.motion_active(), looping);
+            frame(&mut t, end + 250, if looping { 80 } else { 200 }, true);
+            assert_eq!(t.motion_active(), looping);
+            lanes.check(&old, tag, false, len, 600 - len);
+        }
+    }
+}
