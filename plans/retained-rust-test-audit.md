@@ -205,6 +205,8 @@ These 555 cases move to **Witness**: 984 witnessed, 31 partial, 0 gaps, 53 chang
 
 **T0486 moves from Partial to Changed.** **T0491 moves from Partial to Changed.** [Parent loop resets (§§167–168)](partial-coverage.md): a finite child uses its own phase and the current pixel or mixed parent offer, not the last sampled offer. [The regression](../native/emerge_skia/src/tree/tests/motion/viewport/boundaries.rs) checks the split and inverse picks across both axes and skipped samples.
 
+**T0137 remains Partial pending a concurrency decision.** [The overlapping screenshot test (§179)](partial-coverage.md) verifies that an unexpired reader retains its installation and overlapping calls return `{:error, :busy}`, even for the same region. Historical on-demand captures could share one later result.
+
 ## Findings at the audited revision
 
 Of **1,187 removed tests**, **1,068** have an observable part. For **589** of those I found only partial coverage or no targeted check. Several tests defend the same behavior; these numbers count old test functions, **not** unique requirements, failing tests or percentages of parity.

@@ -1910,6 +1910,26 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
       output(r, :blue)
     end
 
+    test "overlapping screenshots cannot share an active pin or take a newer installation", %{
+      v: v,
+      r: r
+    } do
+      gate(r, :pinned, true)
+      opts = [region: {5, 5, 1, 1}]
+      read = Task.async(fn -> EmergeSkia.render_to_pixels(r, opts) end)
+      stage(:pinned, 2)
+      assert {:error, :busy} = EmergeSkia.render_to_pixels(r, opts)
+      send(v, {:pose, {:blue, :c}})
+      blue = stage(:installed, 3)
+      assert {:error, :busy} = EmergeSkia.render_to_pixels(r, opts)
+      assert {:error, :busy} = EmergeSkia.render_to_png(r, opts)
+      gate(r, :pinned, false)
+      assert {:ok, <<255, 0, 0, 255>>} = Task.await(read)
+      output(r, :blue)
+      assert stage(:pinned, 3) == blue
+      refute_received {:emerge_stage, :pinned, _, _}
+    end
+
     if @api == :headless do
       test "caller death in FEED and after a directory slice releases the writer and all private state",
            %{r: r, v: v} do
