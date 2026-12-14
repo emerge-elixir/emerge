@@ -656,6 +656,9 @@ fn a_content_retry_spends_only_the_interval_since_its_first_installation() {
         .install_at(&mut t, at(100));
     t.sample_motion(at(100));
     assert!(t.layout(600., 60., 131072.).is_err());
+    let admitted = verify(&mut t, at(100), 1., a, "Something", false)
+        .size_frame
+        .single_run();
     for (ms, phase, install) in [
         (150, 0., false),
         (200, 0., true),
@@ -665,6 +668,7 @@ fn a_content_retry_spends_only_the_interval_since_its_first_installation() {
         (1200, 1., true),
     ] {
         let scene = verify(&mut t, at(ms), 1., a + phase * (b - a), "Something", false);
+        assert!(admitted.ptr_eq(&scene.size_frame.single_run()));
         if install {
             scene.size_frame.observe(at(ms));
         }
@@ -832,5 +836,81 @@ fn a_scaled_move_keeps_the_first_shown_width_and_last_accepted_text() {
         assert_eq!(pick(&old, a + 2., 4.).1, 3);
         assert_eq!(pick(&old, 2., 64.).1, 5);
         assert!(old.rasterize().unwrap() == saved);
+    }
+}
+
+#[test]
+fn two_content_targets_cannot_displace_a_running_literal_box() {
+    let pair = |size: Option<(f64, f64)>| {
+        let (w, h) = size.map_or((vec![1, 1], vec![2, 1]), |(w, h)| (px(1, w), px(2, h)));
+        block(&[
+            w,
+            h,
+            color([255, 0, 0]),
+            vec![40, 1],
+            sidebar::policies(&[("width", 1000., "linear"), ("height", 1000., "linear")]),
+        ])
+    };
+    let doc = |size| {
+        upload(&[
+            node(1, 1, block(&[px(1, 200.), px(2, 80.)]), &[2, 3]),
+            node(2, 4, pair(size), &[4]),
+            node(4, 4, block(&[px(1, 40.), px(2, 20.)]), &[]),
+            node(
+                3,
+                4,
+                block(&[vec![1, 0], vec![2, 0], color([0, 0, 255]), vec![40, 1]]),
+                &[],
+            ),
+        ])
+    };
+    let reason = Some("unsupported change policy: group size requires a literal pixel dimension");
+    for scale in [0.5, 1., 2.] {
+        let mut p = Publisher::new(0);
+        let mut t = Tree::for_session(0);
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        assert_eq!(p.apply(&doc(None), scale).err().as_deref(), reason);
+        p.apply(&doc(Some((40., 20.))), scale)
+            .unwrap()
+            .install_at(&mut t, start);
+        let draw = |t: &mut Tree, ts, w, h| {
+            t.sample_motion(at(ts));
+            t.refresh(200. * scale, 80. * scale, scale).unwrap();
+            let s = t.seal().unwrap();
+            let r = t.layers.frames[t.elements.ids[&2]];
+            assert_eq!((r.width, r.height), (w * scale, h * scale));
+            let data = s.rasterize().unwrap();
+            for (x, y, id, rgba) in [
+                (w - 2., h - 2., Some(2), [255, 0, 0, 255]),
+                (w - 2., h + 2., None, [0; 4]),
+                (w + 2., h - 2., Some(3), [0, 0, 255, 255]),
+            ] {
+                let (x, y) = (x * scale, y * scale);
+                assert_eq!(s.hits.target_at(s.viewport, x, y).map(|p| p.1), id);
+                assert_eq!(
+                    data.as_chunks::<4>().0[(y * 200. * scale + x) as usize],
+                    rgba
+                );
+            }
+            s.size_frame.observe(at(ts));
+            s
+        };
+        let pin = draw(&mut t, 0, 40., 20.);
+        let old = pin.rasterize().unwrap();
+        let end = Some((120., 60.));
+        p.apply(&set(2, 4, pair(end)), scale)
+            .unwrap()
+            .install_at(&mut t, at(100));
+        draw(&mut t, 100, 40., 20.);
+        for wire in [set(2, 4, pair(None)), super::super::at(doc(None), 1)] {
+            assert_eq!(p.apply(&wire, scale).err().as_deref(), reason);
+            assert!(t.encode() == doc(end));
+        }
+        draw(&mut t, 600, 80., 40.);
+        assert!(t.motion_active());
+        draw(&mut t, 1100, 120., 60.);
+        assert!(!t.motion_active());
+        assert!(pin.rasterize().unwrap() == old);
     }
 }
