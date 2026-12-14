@@ -205,3 +205,99 @@ fn a_promoted_run_takes_the_viewport_and_cannot_reacquire_a_stale_front_host() {
         }
     }
 }
+
+#[test]
+fn a_two_axis_move_keeps_one_phase_across_linear_wrap_float_and_front_roles() {
+    use crate::tree::tests::nearby::mounted;
+    let size = |u: f64| [px(1, 40. + 40. * u), px(2, 40. + 20. * u)];
+    for from in [1, 3] {
+        for to in [1, 3, 2, 7, 4] {
+            for (before, after) in [(1., 1.), (0.5, 2.), (2., 0.5)] {
+                let host =
+                    |scale| block(&[px(1, 100.), px(2, 96.), number(78, scale), number(16, 10.)]);
+                let target = |moved: bool| {
+                    let children: &[u64] = if moved && to != 4 { &[2, 4] } else { &[4] };
+                    let n = node(20, to, host(after), children);
+                    if moved && to == 4 {
+                        mounted(n, &[(6, 2)])
+                    } else {
+                        n
+                    }
+                };
+                let doc = |moved: bool, fields: &[Bytes]| {
+                    let card = block(
+                        &fields
+                            .iter()
+                            .cloned()
+                            .chain([color([255, 0, 0]), vec![40, 1]])
+                            .chain((to == 7).then_some(vec![5, 0]))
+                            .collect::<Vec<_>>(),
+                    );
+                    upload(&[
+                        node(1, 3, block(&[px(1, 200.), px(2, 240.)]), &[10, 20]),
+                        node(10, from, host(before), if moved { &[3] } else { &[2, 3] }),
+                        target(moved),
+                        node(2, 4, card, &[]),
+                        node(
+                            3,
+                            4,
+                            block(&[vec![1, 0], vec![2, 0], color([0, 0, 255]), vec![40, 1]]),
+                            &[],
+                        ),
+                        node(
+                            4,
+                            5,
+                            block(&[text("AA BB")[2..].to_vec(), vec![40, 1]]),
+                            &[],
+                        ),
+                    ])
+                };
+                for curve in ["linear", "ease_in", "ease_out"] {
+                    let keys = |end: &[Bytes]| {
+                        keyframes(&[block(&size(0.)), block(end)], 1000., curve, &[0])
+                    };
+                    let mut p = Publisher::new(0);
+                    let mut t = Tree::for_session(0);
+                    let start = Instant::now();
+                    let at = |ms| start + Duration::from_millis(ms);
+                    p.apply(&doc(false, &[keys(&size(1.))]), 1.)
+                        .unwrap()
+                        .install_at(&mut t, start);
+                    let k = t.elements.ids[&2];
+                    let tag = Attachment(k, t.elements.slots[k].attachment);
+                    frame(&mut t, start);
+                    t.motion_endpoints().observe(start);
+                    let old = frame(&mut t, at(500));
+                    let plain =
+                        |moved, ms| doc(moved, &size(viewport::eased(curve, ms as f64 / 1000.)));
+                    compare(&t, &old, plain(false, 500), tag);
+                    let pin = old.rasterize().unwrap();
+                    t.motion_endpoints().observe(at(500));
+                    let symbolic = keys(&[vec![1, 0], vec![2, 0]]);
+                    assert_eq!(
+                        p.apply(&set(2, 4, block(&[symbolic])), 1.).err().as_deref(),
+                        Some("unsupported animation keyframe field: expected pixel length")
+                    );
+                    let edit = patch(
+                        1,
+                        1,
+                        &[edges(1, 3, &[10, 20]), edges(10, from, &[3]), target(true)],
+                    );
+                    p.apply(&edit, 1.).unwrap().install_at(&mut t, at(600));
+                    for ms in [600, 750, 1000] {
+                        let s = frame(&mut t, at(ms));
+                        compare(&t, &s, plain(true, ms), tag);
+                        if ms == 600 {
+                            drop(t.motion_endpoints());
+                        } else {
+                            s.size_frame.observe(at(ms));
+                            t.motion_endpoints().observe(at(ms));
+                        }
+                        assert_eq!(t.motion_active(), ms < 1000);
+                    }
+                    assert!(old.rasterize().unwrap() == pin);
+                }
+            }
+        }
+    }
+}
