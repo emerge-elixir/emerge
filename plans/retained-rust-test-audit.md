@@ -188,8 +188,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0471, T0472, T0473, T0478, T0483 (partial) | [Dependent parent intervals and lost drawing (§166)](partial-coverage.md): Reject real delivery in a later pixel segment with and without a prior sample, in a mixed interval and at release inside a looping pixel wrapper. Verify parent, child and residual charges on retry without recreating mutable forecast witnesses. |
 | T0514, T0515 (partial) | [Joint inputs at mixed release (§169)](partial-coverage.md): Fail preflight with changed padding, viewport and scale or a toggled adjacent scroll port. Retry with current allocations and port membership, preserving the earlier drawing and original loop deadline. |
 | T0508 (partial) | [Coupled cancellation (§170)](partial-coverage.md): Withdraw the last moving finite peer to a fixed charge. The other finite owner still eases over the original remaining hold interval, then follows the residual through the loop reset. |
+| T0376, T0377, T0378 (partial) | [Local arrival and Nearby clocks (§171)](partial-coverage.md): Join and cancel finite movers beside independent ordinary and escaping clocks. Reassign a slot, remount its host, and check both geometry and actual ticking membership through the different deadlines. |
 
-These 537 cases move to **Witness**: 966 witnessed, 49 partial, 0 gaps, 53 changed, 119 retired (including the separate contract changes below).
+These 540 cases move to **Witness**: 969 witnessed, 46 partial, 0 gaps, 53 changed, 119 retired (including the separate contract changes below).
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 

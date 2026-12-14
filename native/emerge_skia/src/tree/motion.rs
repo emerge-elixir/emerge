@@ -516,6 +516,10 @@ impl Motion {
         )
     }
     #[cfg(test)]
+    pub(in crate::tree) fn ticking(&self, k: Key) -> bool {
+        self.tracks.get(&k).is_some_and(|t| t.slot.is_some())
+    }
+    #[cfg(test)]
     pub(in crate::tree) fn reverse_active(&mut self) {
         self.active.reverse();
         for (i, k) in self.active.iter().enumerate() {
