@@ -201,13 +201,15 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0168 (partial) | [macOS host admission (§183)](partial-coverage.md): Public GL and explicit raster presentation requests raise before connecting or consuming a host request. A Unix socket peer verified the actual client handshake and uninterrupted automatic, Metal and raster tags, not Darwin rendering. |
 | T0160 (partial) | [Headless GPU drawing and DMA-BUF export (§§184–186)](partial-coverage.md): Binary and PRIME output on standalone GL and Vulkan, strict requests, hardware auto priority, installed captures and four live producer/consumer pairs. |
 
-These 559 cases move to **Witness**: 988 witnessed, 27 partial, 0 gaps, 53 changed, 119 retired (including the separate contract changes below).
+These 559 cases move to **Witness**: 988 witnessed, 24 partial, 0 gaps, 53 changed, 122 retired (including the separate dispositions below).
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 
 **T0412 moves from Partial to Changed.** [Continuous parent growth (§§129–130)](partial-coverage.md): the completed sibling follows its current joint share, not a second easing interval. [Both axes and sampling schedules](../native/emerge_skia/src/tree/tests/motion/adjacent.rs) check monotonic growth, exact sizes, pixels and local picks. Real resize edits still preserve the remaining interval.
 
 **T0486 moves from Partial to Changed.** **T0491 moves from Partial to Changed.** [Parent loop resets (§§167–168)](partial-coverage.md): a finite child uses its own phase and the current pixel or mixed parent offer, not the last sampled offer. [The regression](../native/emerge_skia/src/tree/tests/motion/viewport/boundaries.rs) checks the split and inverse picks across both axes and skipped samples.
+
+**T0279 moves from Partial to Retired.** **T0280 moves from Partial to Retired.** **T0281 moves from Partial to Retired.** [Template reachability (§187)](partial-coverage.md): the old tests constructed private primitive combinations excluded by both public DSLs and the old scene builder. Repeated backgrounds receive no tint; PNG passed as SVG fails rather than entering the raster tint profiler. Matched rejection, wrong-source pixels and atomic admission are tested.
 
 ## Findings at the audited revision
 

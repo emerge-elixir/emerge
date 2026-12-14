@@ -245,6 +245,37 @@ defmodule EmergeSkia.SvgPicturesTest do
     end
   end
 
+  test "only SVG leaves accept a template and only backgrounds accept tile fits" do
+    source = ~m"sample_assets/tile_quad.svg"
+    tint = Svg.color(:cyan)
+
+    for fit <- [:repeat, :repeat_x, :repeat_y] do
+      assert_raise ArgumentError, ~r/image_fit to be :contain or :cover/, fn ->
+        svg([tint, {:image_fit, fit}], source)
+      end
+
+      assert_raise ArgumentError, ~r/svg_color/, fn ->
+        el([Background.image(source, fit: fit), tint], none())
+      end
+    end
+
+    wrong = pixels(row([], [svg([image_fit(:cover) | axes(10, 6)], binary("not an SVG"))]), 10, 6)
+
+    for png <- [path("test_assets/alpha_grid.png"), binary(file("test_assets/alpha_grid.png"))] do
+      assert_raise ArgumentError, ~r/svg_color/, fn -> image([tint], png) end
+      # An admitted svg declaration does not turn a decoded PNG into a template.
+      cover = [image_fit(:cover) | axes(10, 6)]
+      actual = pixels(row([spacing(4)], [image(cover, png), svg([tint | cover], png)]), 24, 6)
+      plain = pixels(row([], [image(cover, png)]), 10, 6)
+      refute plain == wrong
+
+      for y <- 0..5, x <- 0..9 do
+        assert rgba(actual, 24, x, y) == rgba(plain, 10, x, y)
+        assert rgba(actual, 24, x + 14, y) == rgba(wrong, 10, x, y)
+      end
+    end
+  end
+
   test "template tint and group opacity apply once to overlapping translucent ink" do
     xml =
       ~S|<svg xmlns="http://www.w3.org/2000/svg" width="8" height="4"><rect width="6" height="4" fill="red" opacity="0.5"/><rect x="2" width="6" height="4" fill="blue" opacity="0.5"/></svg>|

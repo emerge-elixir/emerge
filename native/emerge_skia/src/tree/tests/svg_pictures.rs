@@ -325,3 +325,43 @@ fn a_vector_removed_before_first_draw_survives_idle_eviction_only_while_pinned()
         }
     }
 }
+
+#[test]
+fn a_template_requires_an_svg_leaf_and_never_admits_a_background_tile_fit() {
+    let attrs = |name: &str, expected: u8, fit: u8| {
+        block(&[
+            images::path(name),
+            vec![64, expected],
+            vec![54, fit],
+            vec![63, 0, 0, 255, 255],
+            px(1, 8.),
+            px(2, 8.),
+            vec![40, 1],
+        ])
+    };
+    let full = |a| upload(&[node(1, 9, a, &[])]);
+    let art = "sample_assets/tile_quad.svg";
+    let mut r = Raster::default();
+    r.tree.upload(&full(attrs(art, 1, 1))).unwrap();
+    settle(&mut r, &mut images::loader());
+    let cyan = [0, 255, 255, 255].repeat(64);
+    assert_eq!(r.draw(8., 8., 1.).unwrap(), cyan);
+    let original = r.tree.encode();
+    for (a, reason) in (2..=4)
+        .map(|fit| (attrs(art, 1, fit), "invalid image fit for this site"))
+        .chain([(
+            attrs(images::GRID, 0, 1),
+            "template color requires an SVG leaf",
+        )])
+    {
+        let wire = full(a.clone());
+        assert_eq!(Tree::default().upload(&wire).unwrap_err(), reason);
+        for edit in [wire, set(1, 9, a)] {
+            assert_eq!(r.tree.patch(&edit).unwrap_err(), reason);
+            assert_eq!(r.tree.encode(), original);
+            assert!(r.tree.next_image().is_none());
+            assert_eq!(r.draw(8., 8., 1.).unwrap(), cyan);
+            assert_eq!(r.hit_at(7.5, 7.5), Some((1, 7.5, 7.5)));
+        }
+    }
+}
