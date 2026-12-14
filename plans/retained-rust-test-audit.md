@@ -164,8 +164,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0510 (partial) | [Wrap before finite completion (§141)](partial-coverage.md): Preserve the finite sibling charge at an exact or missed foreign wrap. Check remaining easing, the original deadline, loop withdrawal and the separate parent-owned natural trajectory. |
 | T0416 (partial) | [Scaled weighted descendants during a fade (§142)](partial-coverage.md): Cut a displayed 125/75 split after losing a later sample. Match a literal fade at three scales on each axis, suppress both descendants’ hits and restore the whole lane after cleanup. |
 | T0417, T0420 (partial) | [Weighted source and direct exits (§143)](partial-coverage.md): Shrink from the displayed 375px rather than an undisplayed 40px revision. Compare direct pixel and opacity exits, no live size receipts or endpoint solves, and last branch release after terminal retry. |
+| T0576 (partial) | [Moved exit origin and failed cleanup (§144)](partial-coverage.md): Reprice a running fill in a smaller lane, then shrink the installed 52px. Refuse layout at removal and at the terminal; compare both retries, prior readers and complete cleanup on both axes. |
 
-These 492 cases move to **Witness**: 921 witnessed, 96 partial, 0 gaps, 51 changed, 119 retired (including the separate contract change below).
+These 493 cases move to **Witness**: 922 witnessed, 95 partial, 0 gaps, 51 changed, 119 retired (including the separate contract change below).
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 

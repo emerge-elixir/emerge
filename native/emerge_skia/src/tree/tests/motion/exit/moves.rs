@@ -19,6 +19,20 @@ fn install(t: &Tree, s: &paint::Scene, at: Instant) {
     s.size_frame.observe(at);
     t.motion_endpoints().observe(at);
 }
+fn cleanup(p: &mut Publisher, t: &mut Tree, at: Instant, scale: f32) -> paint::Scene {
+    assert!(p.has_finished_exit());
+    let mut d = p.cleanup(scale, None).unwrap();
+    while !d.apply_slice() {}
+    d.check_extent().unwrap();
+    let next = d.publish();
+    p.release(d, true);
+    next.install_at(t, at);
+    p.collected();
+    let scene = draw(t, at, scale);
+    assert!(!t.motion_active());
+    assert!(!p.has_finished_exit());
+    scene
+}
 fn start(wire: Bytes, at: Instant, scale: f32) -> (Tree, Publisher) {
     let (mut t, mut p) = (Tree::for_session(0), Publisher::new(0));
     p.apply(&wire, scale).unwrap().install_at(&mut t, at);
@@ -257,14 +271,7 @@ fn moving_a_decorated_paragraph_realigns_every_continuation_through_exit() {
                 install(&t, &ghost, ms(m));
             }
         }
-        assert!(p.has_finished_exit());
-        let mut d = p.cleanup(scale, None).unwrap();
-        while !d.apply_slice() {}
-        d.check_extent().unwrap();
-        let next = d.publish();
-        p.release(d, true);
-        next.install_at(&mut t, ms(1361));
-        let clean = draw(&mut t, ms(1361), scale);
+        let clean = cleanup(&mut p, &mut t, ms(1361), scale);
         assert_eq!(
             clean
                 .hits
@@ -393,5 +400,113 @@ fn a_moved_pane_retries_with_current_image_editor_scroll_and_scale() {
         );
         assert!(ghost.hits.captured(editor, 0., 0.).is_none());
         compare(&old, &before, 1., &[]);
+    }
+}
+
+#[test]
+fn a_moved_fill_retries_the_cut_and_terminal_from_its_new_installed_lane() {
+    for (axis, kind) in [(1, 1), (2, 3)] {
+        let root = 4 - kind;
+        let cross = px(3 - axis, 24.);
+        let fill = vec![axis, 0];
+        let card = |length, policy| {
+            block(&[
+                length,
+                cross.clone(),
+                color([255, 0, 0]),
+                vec![40, 1],
+                policy,
+            ])
+        };
+        let peer = block(&[fill.clone(), cross.clone(), color([0, 0, 255]), vec![40, 1]]);
+        let doc = |moved: bool, owner: Option<Bytes>| {
+            let first: &[u64] = if moved { &[3] } else { &[2, 3] };
+            let second: &[u64] = if moved && owner.is_some() {
+                &[2, 5]
+            } else {
+                &[5]
+            };
+            let rows = [
+                node(
+                    1,
+                    root,
+                    block(&[px(axis, 200.), px(3 - axis, 48.)]),
+                    &[10, 20],
+                ),
+                node(10, kind, block(&[px(axis, 200.), cross.clone()]), first),
+                node(20, kind, block(&[px(axis, 120.), cross.clone()]), second),
+                node(3, 4, peer.clone(), &[]),
+                node(5, 4, peer.clone(), &[]),
+            ];
+            upload(
+                &rows
+                    .into_iter()
+                    .chain(owner.map(|a| node(2, 4, a, &[])))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        for scale in [0.5, 2.] {
+            let expected =
+                |moved, w| ordinary(doc(moved, Some(card(px(axis, w), number(35, 1.)))), scale);
+            let at = Instant::now();
+            let ms = |m| at + Duration::from_millis(m);
+            let keys = keyframes(
+                &[block(&[px(axis, 40.)]), block(std::slice::from_ref(&fill))],
+                1000.,
+                "linear",
+                &[0],
+            );
+            // Install an exit owner before replacing its fade with a shrink.
+            let live = block(&[
+                fill.clone(),
+                cross.clone(),
+                color([255, 0, 0]),
+                vec![40, 1],
+                keys,
+                fade(),
+            ]);
+            let (mut t, mut p) = start(doc(false, Some(live)), at, scale);
+            let old = draw(&mut t, ms(500), scale);
+            install(&t, &old, ms(500));
+            let edit = patch(
+                1,
+                1,
+                &[
+                    edges(1, root, &[10, 20]),
+                    edges(10, kind, &[3]),
+                    edges(20, kind, &[2, 5]),
+                ],
+            );
+            p.apply(&edit, scale).unwrap().install_at(&mut t, ms(600));
+            let moved = draw(&mut t, ms(600), scale);
+            // Phase 0.6 against 60, not 100 or the last installed 70.
+            compare(&moved, &expected(true, 52.), scale, &[]);
+            install(&t, &moved, ms(600));
+            let shrink = card(px(axis, 1.), exit(run(axis, 1., 0., 400.)));
+            p.apply(&set(2, 4, shrink), scale)
+                .unwrap()
+                .install_at(&mut t, ms(650));
+            p.apply_with_frame(&patch(2, 0, &[]), scale, None, moved.exit_frame.clone())
+                .unwrap()
+                .install_at(&mut t, ms(700));
+            let mut shown = moved;
+            for (m, w) in [(700, 52.), (900, 26.), (1100, 0.)] {
+                if m != 900 {
+                    t.sample_motion(ms(m));
+                    assert!(t.layout(200. * scale, 240. * scale, f32::MAX).is_err());
+                    let (previous, hidden): (_, &[u64]) =
+                        if m == 700 { (52., &[]) } else { (26., &[2]) };
+                    compare(&shown, &expected(true, previous), scale, hidden);
+                    assert!(!p.has_finished_exit());
+                }
+                shown = draw(&mut t, ms(m), scale);
+                compare(&shown, &expected(true, w), scale, &[2]);
+                assert!(!p.has_finished_exit());
+                install(&t, &shown, ms(m));
+            }
+            let clean = cleanup(&mut p, &mut t, ms(1101), scale);
+            compare(&clean, &ordinary(doc(true, None), scale), scale, &[]);
+            compare(&old, &expected(false, 70.), scale, &[]);
+        }
     }
 }
