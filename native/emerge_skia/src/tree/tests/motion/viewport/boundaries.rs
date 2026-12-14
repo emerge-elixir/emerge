@@ -593,3 +593,133 @@ fn a_parent_reset_midway_through_a_finite_child_keeps_its_deadline() {
         }
     }
 }
+
+#[test]
+fn a_lost_release_preserves_dependent_clocks_and_the_full_natural_split() {
+    enum Case {
+        ToContent,
+        FromContent,
+        Together,
+        ChildLast,
+    }
+    use Case::*;
+    for axis in [1, 2] {
+        let cross = px(3 - axis, 12.);
+        let host = |field| block(&[field, cross.clone()]);
+        let root = |a, b, d| keyframes(&[block(&[a]), block(&[b])], d, "linear", &[0]);
+        let begin = Instant::now();
+        let ms = |n| begin + Duration::from_millis(n);
+        for scale in [0.5, 1., 2.] {
+            let lane = Lane { axis, scale };
+            let (w, h) = lane.xy(600. * scale, 12. * scale);
+            let natural = |parent| {
+                let fill = |ink, child, id| {
+                    node(
+                        id,
+                        4,
+                        block(&[vec![axis, 0], cross.clone(), color(ink), vec![40, 1]]),
+                        &[child],
+                    )
+                };
+                upload(&[
+                    node(1, lane.kind(), parent, &[2, 3]),
+                    fill([255, 0, 0], 4, 2),
+                    fill([0, 0, 255], 5, 3),
+                    node(4, 4, host(px(axis, 20.)), &[]),
+                    node(5, 4, host(px(axis, 580.)), &[]),
+                ])
+            };
+            let mut probe = Publisher::new(0);
+            let nested = lane.wire(root(px(axis, 200.), vec![axis, 1], 1000.), 2000., "linear");
+            assert!(probe.apply(&nested, scale).is_err());
+            for case in [ToContent, FromContent, Together, ChildLast] {
+                let mut p = Publisher::new(0);
+                let mut r = Raster::with_tree(Tree::for_session(0));
+                let (doc, prior, split, control) = match case {
+                    ToContent | FromContent => {
+                        let content = vec![axis, 1];
+                        let fixed = px(axis, 600.);
+                        let (a, b, split) = if matches!(case, ToContent) {
+                            (fixed, content, 20.)
+                        } else {
+                            (content, fixed, 300.)
+                        };
+                        let keys = root(a, b.clone(), 2000.);
+                        (
+                            natural(block(&[px(axis, 10.), cross.clone(), keys])),
+                            (600., 160.),
+                            split,
+                            natural(host(b)),
+                        )
+                    }
+                    Together | ChildLast => {
+                        let together = matches!(case, Together);
+                        let parent = root(
+                            px(axis, 200.),
+                            px(axis, 600.),
+                            if together { 2000. } else { 1000. },
+                        );
+                        let prior = if together { (400., 120.) } else { (600., 170.) };
+                        let cell =
+                            |ink| block(&[vec![axis, 0], cross.clone(), color(ink), vec![40, 1]]);
+                        let plain = upload(&[
+                            node(1, lane.kind(), host(px(axis, 600.)), &[2, 3]),
+                            node(2, 4, cell([255, 0, 0]), &[]),
+                            node(3, 4, cell([0, 0, 255]), &[]),
+                        ]);
+                        (lane.wire(parent, 2000., "linear"), prior, 300., plain)
+                    }
+                };
+                p.apply(&doc, scale).unwrap().install_at(&mut r.tree, begin);
+                for time in [0, 1000] {
+                    r.tree.sample_motion(ms(time));
+                    r.draw(w, h, scale).unwrap();
+                    r.tree.motion_endpoints().observe(ms(time));
+                    assert!(r.tree.motion_active());
+                }
+                lane.check(&r, prior.0, prior.1);
+                let old = r.pixels().to_vec();
+                let (x, y) = lane.xy(200. * scale, 2.);
+                let hit = r.hit_at(x, y).unwrap();
+                let mut cold = Raster::default();
+                cold.tree.upload_scaled(&control, scale).unwrap();
+                let expected = cold.draw(w, h, scale).unwrap().to_vec();
+                r.tree.sample_motion(ms(2000));
+                assert_eq!(
+                    r.prepare(w, h, scale)
+                        .unwrap()
+                        .submit(|candidate, _| {
+                            assert!(candidate == expected);
+                            Err("lost dependent release".into())
+                        })
+                        .unwrap_err(),
+                    "lost dependent release"
+                );
+                drop(r.tree.motion_endpoints());
+                assert!(r.tree.motion_active());
+                let ticking = |id| {
+                    r.tree
+                        .elements
+                        .attrs
+                        .motion
+                        .ticking(r.tree.elements.ids[&id])
+                };
+                assert_eq!(ticking(1), !matches!(case, ChildLast));
+                assert_eq!(ticking(2), matches!(case, Together | ChildLast));
+                assert!(old == r.pixels());
+                assert_eq!(r.hit_at(x, y), Some(hit));
+                for time in [2100, 2300] {
+                    r.tree.sample_motion(ms(time));
+                    assert!(r.draw(w, h, scale).unwrap() == expected);
+                    lane.check(&r, 600., split);
+                    for i in 0..(600. * scale) as u32 {
+                        let (x, y) = lane.xy(i as f32 + 0.5, 2.);
+                        assert_eq!(r.hit_at(x, y), cold.hit_at(x, y));
+                    }
+                    r.tree.motion_endpoints().observe(ms(time));
+                    assert!(!r.tree.motion_active());
+                }
+            }
+        }
+    }
+}
