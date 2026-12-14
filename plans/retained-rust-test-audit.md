@@ -198,8 +198,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0489, T0535 (partial) | [Natural and dependent releases (§178)](partial-coverage.md): Lose the terminal drawing at equal natural and literal parent extents with different child splits. Separately check a dependent release with coincident or staggered clocks, then recover against cold native geometry, pixels and picks. |
 | T0137 (partial) | [Coalesced screenshot requests (§§179–180)](partial-coverage.md): Serve overlapping pixel and PNG readers without public busy errors. Eight matching requests shared one installed read while the earlier pin retained its own pixels. Check independent timeouts, excess demand, shutdown, and private Wayland raster, OpenGL and Vulkan. |
 | T0148 (partial) | [Automatic Wayland selection (§§181–182)](partial-coverage.md): Omitted and automatic API requests select Vulkan, OpenGL or CPU raster in that order. Four matched builds, unavailable-driver controls, actual installed pixels and explicit dispatch checked; fatal validation errors do not fall through. |
+| T0168 (partial) | [macOS host admission (§183)](partial-coverage.md): Public GL and explicit raster presentation requests raise before connecting or consuming a host request. A Unix socket peer verified the actual client handshake and uninterrupted automatic, Metal and raster tags, not Darwin rendering. |
 
-These 557 cases move to **Witness**: 986 witnessed, 29 partial, 0 gaps, 53 changed, 119 retired (including the separate contract changes below).
+These 558 cases move to **Witness**: 987 witnessed, 28 partial, 0 gaps, 53 changed, 119 retired (including the separate contract changes below).
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 

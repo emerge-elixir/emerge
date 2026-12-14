@@ -1210,3 +1210,9 @@ User decision superseding §181's proposal: Vulkan → OpenGL → raster, accord
 
 Every automatic report kept requested `:auto`. Explicit unpinned Vulkan without a driver kept D8's raster fallback, not GL. With both APIs available and missing requested Khronos validation, automatic startup failed with the validation error. Four hardware Vulkan tests passed, including explicit device and capture. Default / CPU / Wayland-all Rust passed 1,049 / 1,019 / 1,079 (8 / 7 / 9 ignored), five strict library Clippy profiles and 38 public controls passed. T0148 covers automatic and explicit GL admission; Vulkan priority is the approved selection policy rather than an assertion from the historical test.
 Full matching Mix suite: 1,462 passed, 49 excluded.
+
+## §183 — macOS host admission boundary (T0168)
+
+Exercise public window startup against the real `Macos.Host` client with a private Unix socket peer, without starting AppKit. Compare invalid GPU and raster presentation requests with supported automatic, Metal and raster requests. Require no connection or new start request for a refused call; distinguish host admission from actual macOS rendering.
+
+**Results.** [The socket test](../test/emerge_skia/macos/admission_test.exs) starts through `EmergeSkia.start/1`. OpenGL, Vulkan and four explicit raster presentation combinations raised the relevant API errors before a host connection. On the live connection the same attempts interleaved with auto, Metal and raster consumed no request IDs. The peer received only those three supported tags in order, then EOF. This witnesses the historical startup refusal at the shipping host-client boundary: the protocol has no GL or raster-present tag for AppKit to reject. No claim about native Darwin window support. The initial absolute socket path exceeded the Unix path limit; the checkout-relative fixture passed six consecutive runs. Public controls 45 passed, native 1,049 / 8 ignored, CPU 1,019 / 7.
