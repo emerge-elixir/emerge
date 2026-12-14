@@ -160,8 +160,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0498 (partial) | [Nested foreign sample at failed release (§137)](partial-coverage.md): Recover a finite split alongside a clipped, independently looping child of a natural parent. Compare with uninterrupted output through the next foreign wrap under current parent-offer rules. |
 | T0500 (partial) | [Shared changing offer for 64 finite siblings (§138)](partial-coverage.md): Compare one and 64 finite consumers plus a passive peer. Check each charge, overflow clipping, one endpoint solve per changed offer, bounded pass traces and independent panel geometry. |
 | T0501, T0506, T0507 (partial) | [Independent sibling and natural-parent curves (§139)](partial-coverage.md): Compute both prior sibling charges before the next goals. Check four curves through dense and sparse deadlines, separately checking the parent-owned natural offer without upward feedback. |
+| T0502, T0509 (partial) | [Coupled recovery with matching receipt history (§140)](partial-coverage.md): Compare refused preflight with a skipped opportunity and rejected output with an unobserved measured scene. Verify retry and later samples in sibling and natural-parent loops. |
 
-These 486 cases move to **Witness**: 915 witnessed, 102 partial, 0 gaps, 51 changed, 119 retired (including the separate contract change below).
+These 488 cases move to **Witness**: 917 witnessed, 100 partial, 0 gaps, 51 changed, 119 retired (including the separate contract change below).
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 

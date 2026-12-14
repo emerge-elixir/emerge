@@ -527,3 +527,99 @@ fn a_forecast_pair_uses_its_cross_hosts_offer_and_preserves_clocks_on_edits() {
 }
 
 mod several;
+
+#[test]
+fn a_refused_sample_keeps_installed_ink_and_retries_with_the_correct_loop_history() {
+    for axis in [1, 2] {
+        let xy = |x, y| if axis == 1 { (x, y) } else { (y, x) };
+        let (w, h) = xy(600., 12.);
+        let picks = |r: &Raster| {
+            (0..600)
+                .step_by(5)
+                .map(|pos| {
+                    let (x, y) = xy(pos as f32 + 0.5, 2.);
+                    r.hit_at(x, y)
+                })
+                .collect::<Vec<_>>()
+        };
+        for nested in [false, true] {
+            for (end, fail, retry) in [(1000, 500, 750), (1000, 1000, 1100), (2000, 2000, 2100)] {
+                let doc = if nested {
+                    viewport::upward::doc(axis, [2, 3], end as f64, 2000., ["linear"; 2])
+                } else {
+                    mixed(axis, end as f64, "linear")
+                };
+                let start = Instant::now();
+                let at = |ms| start + Duration::from_millis(ms);
+                let mount = || {
+                    let mut r = Raster::with_tree(Tree::for_session(0));
+                    Publisher::new(0)
+                        .apply(&doc, 1.)
+                        .unwrap()
+                        .install_at(&mut r.tree, start);
+                    r
+                };
+                let show = |r: &mut Raster, ms| {
+                    r.tree.sample_motion(at(ms));
+                    r.draw(w, h, 1.).unwrap();
+                    r.tree.motion_endpoints().observe(at(ms));
+                    assert!(r.tree.motion_active());
+                };
+                for measured in [false, true] {
+                    let mut r = mount();
+                    let mut control = mount();
+                    for ms in [0, if fail == 500 { 250 } else { 500 }] {
+                        show(&mut r, ms);
+                        show(&mut control, ms);
+                    }
+                    let before = r.pixels().to_vec();
+                    let targets = picks(&r);
+                    r.tree.sample_motion(at(fail));
+                    if measured {
+                        // Measure and seal the same opportunity independently.
+                        // Neither stream has observed a terminal receipt yet:
+                        // acknowledging one would release that peer's reservation.
+                        control.tree.sample_motion(at(fail));
+                        control.tree.refresh(w, h, 1.).unwrap();
+                        let ready = control.tree.seal().unwrap().rasterize().unwrap();
+                        let error = r
+                            .prepare(w, h, 1.)
+                            .unwrap()
+                            .submit(|candidate, _| {
+                                assert!(candidate == ready && candidate != before);
+                                Err("refused loop sample".into())
+                            })
+                            .unwrap_err();
+                        assert_eq!(error, "refused loop sample");
+                        drop(r.tree.motion_endpoints());
+                    } else {
+                        assert!(r.tree.layout(w, h, f32::MAX).is_err());
+                    }
+                    assert!(r.pixels() == before);
+                    assert_eq!(picks(&r), targets);
+                    for ms in [retry, end + 250, end + 500] {
+                        show(&mut r, ms);
+                        show(&mut control, ms);
+                        if !nested && fail == 1000 && ms == 1250 {
+                            // A skipped solve leaves the old loop goal intact.
+                            // A measured terminal without a receipt reprices
+                            // 317 toward 320 over the remaining 900ms.
+                            let b = bounds(&r, 3);
+                            let expected = if measured { 317.5 } else { 320. };
+                            assert_eq!(xy(b.width, b.height).0, expected);
+                        }
+                        for id in 1..=3 {
+                            assert_eq!(
+                                bounds(&r, id),
+                                bounds(&control, id),
+                                "axis={axis} nested={nested} fail={fail} measured={measured} ms={ms} id={id}"
+                            );
+                        }
+                        assert!(r.pixels() == control.pixels());
+                        assert_eq!(picks(&r), picks(&control));
+                    }
+                }
+            }
+        }
+    }
+}
