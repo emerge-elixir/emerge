@@ -506,3 +506,49 @@ fn a_width_change_on_the_move_uses_the_previous_lanes_installed_share() {
         lanes.check(&old, tag, false, 170, 430);
     }
 }
+
+#[test]
+fn a_repriced_hold_keeps_its_deadline_in_the_new_lane() {
+    for axis in [1, 2] {
+        let lanes = Lanes(axis);
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut p = Publisher::new(0);
+        let mut t = Tree::for_session(0);
+        let a = two_keys(axis, px(axis, 40.), vec![axis, 0], 500., [255, 0, 0]);
+        let b = owner(axis, false, 2000., "linear", &[0]);
+        p.apply(&lanes.doc(a, b), 1.)
+            .unwrap()
+            .install_at(&mut t, start);
+        let k = t.elements.ids[&2];
+        let tag = Attachment(k, t.elements.slots[k].attachment);
+        let show = |t: &mut Tree, ms, a, b, deliver| {
+            let s = lanes.draw(t, at(ms));
+            lanes.check(&s, tag, ms >= 1200, a, b);
+            let end = t.motion_endpoints();
+            if deliver {
+                s.size_frame.observe(at(ms));
+                end.observe(at(ms));
+            }
+            assert_eq!(t.motion_active(), ms < 2000 || !deliver);
+            s
+        };
+        show(&mut t, 0, 40, 40, true);
+        show(&mut t, 500, 300, 105, true);
+        show(&mut t, 1000, 300, 170, true);
+        p.apply(&set(1, lanes.kind(), parent(axis, 520.)), 1.)
+            .unwrap()
+            .install_at(&mut t, at(1000));
+        let pin = show(&mut t, 1000, 300, 170, true);
+        show(&mut t, 1100, 296, 179, true);
+        p.apply(&lanes.shift(true), 1.)
+            .unwrap()
+            .install_at(&mut t, at(1200));
+        show(&mut t, 1200, 292, 188, true);
+        show(&mut t, 1600, 246, 354, true);
+        show(&mut t, 2000, 200, 520, false);
+        show(&mut t, 2000, 200, 520, true);
+        show(&mut t, 2200, 200, 520, true);
+        lanes.check(&pin, tag, false, 300, 170);
+    }
+}
