@@ -426,3 +426,83 @@ fn a_displayed_move_keeps_the_original_deadline_and_repeat_phase_in_the_new_lane
         }
     }
 }
+
+#[test]
+fn a_width_change_on_the_move_uses_the_previous_lanes_installed_share() {
+    let lanes = Lanes(1);
+    let changed = |width| {
+        block(&[
+            width,
+            px(2, 12.),
+            color([255, 0, 0]),
+            vec![40, 1],
+            sidebar::policy("width", 1000., "linear"),
+        ])
+    };
+    for (regular, delay) in [(true, 0), (false, 0), (false, 200)] {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut p = Publisher::new(0);
+        let mut t = Tree::for_session(0);
+        let a = if regular {
+            two_keys(1, px(1, 40.), vec![1, 0], 1000., [255, 0, 0])
+        } else {
+            changed(px(1, 40.))
+        };
+        p.apply(&lanes.doc(a, lanes.peer([0, 0, 255])), 1.)
+            .unwrap()
+            .install_at(&mut t, start);
+        let k = t.elements.ids[&2];
+        let tag = Attachment(k, t.elements.slots[k].attachment);
+        let show = |t: &mut Tree, ms, moved, a, deliver| {
+            let s = lanes.draw(t, at(ms));
+            lanes.check(&s, tag, moved, a, if moved { 600 } else { 600 - a });
+            if deliver {
+                s.size_frame.observe(at(ms));
+                t.motion_endpoints().observe(at(ms));
+            } else {
+                drop(t.motion_endpoints());
+            }
+            s
+        };
+        show(&mut t, 0, false, 40, true);
+        if !regular {
+            p.apply(&set(2, 4, changed(vec![1, 0])), 1.)
+                .unwrap()
+                .install_at(&mut t, start);
+            show(&mut t, 0, false, 40, true);
+        }
+        let old = show(&mut t, 500, false, 170, true);
+        show(&mut t, 600, false, 196, false);
+        let edit = patch(
+            20,
+            20,
+            &[
+                edges(20, 3, &[1, 10]),
+                edges(1, 1, &[3]),
+                edges(10, 1, &[2, 11]),
+                node(2, 4, changed(px(1, 100.)), &[]),
+            ],
+        );
+        if regular {
+            assert_eq!(
+                p.apply(&edit, 1.).err().as_deref(),
+                Some("attach pixel-width change at the unchanged plain width before retargeting")
+            );
+            show(&mut t, 600, false, 196, true);
+            show(&mut t, 1000, false, 300, true);
+            assert!(!t.motion_active());
+            continue;
+        }
+        p.apply(&edit, 1.).unwrap().install_at(&mut t, at(600));
+        if delay != 0 {
+            show(&mut t, 600, true, 170, false);
+        }
+        show(&mut t, 600 + delay, true, 170, true);
+        show(&mut t, 1100 + delay, true, 135, true);
+        assert!(t.motion_active());
+        show(&mut t, 1600 + delay, true, 100, true);
+        assert!(!t.motion_active());
+        lanes.check(&old, tag, false, 170, 430);
+    }
+}

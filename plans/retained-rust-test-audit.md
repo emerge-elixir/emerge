@@ -172,8 +172,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0564, T0580 (partial) | [Animated root promotion (§150)](partial-coverage.md): Promote a running container from a definite cross offer and a numeric owner from Nearby. Refuse an orphan host, retry without losing the root phase and verify the original attachment, pixels and inverse picks. |
 | T0562 (partial) | [Running owners across roles and units (§151)](partial-coverage.md): One numeric width/height clock moves to parallel, perpendicular, wrapped, paragraph and Nearby roles across three scale pairs and three curves. Check unchanged attachment and literal controls through release. |
 | T0574 (partial) | [Replacing an allocating parent (§152)](partial-coverage.md): A live kind edit fails, but a new perpendicular parent retains its animated child. Verify cross and paired fill offers through two wraps and numeric completion against cold controls. |
+| T0571 (partial) | [Move and retarget in one patch (§153)](partial-coverage.md): Interrupt a running fill change using its last installed 170px in the other lane. Check both peer allocations and delayed delivery. Introducing a new policy over regular motion instead fails atomically. |
 
-These 504 cases move to **Witness**: 933 witnessed, 84 partial, 0 gaps, 51 changed, 119 retired (including the separate contract change below).
+These 505 cases move to **Witness**: 934 witnessed, 83 partial, 0 gaps, 51 changed, 119 retired (including the separate contract change below).
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 
