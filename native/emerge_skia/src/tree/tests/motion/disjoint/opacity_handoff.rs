@@ -235,3 +235,57 @@ fn unchanged_opacity_releases_to_its_target_and_can_retarget_without_restarting_
     drop(show(&mut t, at(800), 78., 0.6171875, 12.));
     drop(show(&mut t, at(1400), 78., 0.125, 18.));
 }
+
+#[test]
+fn a_same_target_release_retry_starts_three_clocks_on_the_first_delivery() {
+    for full in [false, true] {
+        for delivered in [400, 650] {
+            let start = Instant::now();
+            let at = |ms| start + Duration::from_millis(ms);
+            let mut p = Publisher::new(0);
+            let mut t = Tree::for_session(0);
+            p.apply(&doc(declaration(40., 0.625, BOTH, true, true)), 1.)
+                .unwrap()
+                .install_at(&mut t, start);
+            let first = show(&mut t, start, 10., 0.125, 0.);
+            present(&t, &first, start);
+            drop(first);
+            let latest = || declaration(78., 0.75, BOTH, true, true);
+            p.apply(&set(2, 4, latest()), 1.)
+                .unwrap()
+                .install_at(&mut t, at(200));
+            let pinned = show(&mut t, at(200), 20., 0.1875, 0.);
+            present(&t, &pinned, at(200));
+            let saved = pinned.rasterize().unwrap();
+            let same = if full {
+                super::super::super::at(doc(latest()), 1)
+            } else {
+                set(2, 4, latest())
+            };
+            p.apply(&same, 1.).unwrap().install_at(&mut t, at(400));
+            t.sample_motion(at(400));
+            assert!(t.layout(120., 16., f32::MAX).is_err());
+            assert!(t.motion_active());
+            drop(show(&mut t, at(400), 30., 0.25, 8.));
+            drop(t.motion_endpoints());
+            assert!(t.motion_active());
+            for (elapsed, w, a, x) in [
+                (0, 30., 0.25, 8.),
+                (200, 54., 0.2578125, 10.),
+                (400, 78., 0.3125, 12.),
+                (800, 78., 0.75, 16.),
+                (1600, 78., 0.75, 24.),
+            ] {
+                let ts = at(delivered + elapsed);
+                let s = show(&mut t, ts, w, a, x);
+                present(&t, &s, ts);
+                assert_eq!(t.motion_active(), elapsed < 1600);
+            }
+            assert_eq!(
+                pinned.hits.target_at(pinned.viewport, 21., 3.).unwrap().1,
+                3
+            );
+            assert!(saved == pinned.rasterize().unwrap());
+        }
+    }
+}
