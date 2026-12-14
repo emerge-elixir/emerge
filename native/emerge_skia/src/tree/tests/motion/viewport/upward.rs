@@ -275,6 +275,14 @@ fn a_natural_parent_releases_without_advancing_or_restarting_its_looping_child()
                 for end in [2_000_000, 2_100_000, 2_001_100_000] {
                     run(2_000_000, &[0, 500_000, 1_750_000, end, end + 100_000]);
                 }
+                for wrap in [2_000_000, 2_100_000] {
+                    run(
+                        4_000_000,
+                        &[
+                            0, 500_000, 1_750_000, wrap, 2_500_000, 3_000_000, 4_000_000, 4_100_000,
+                        ],
+                    );
+                }
             }
         }
     }

@@ -623,3 +623,56 @@ fn a_refused_sample_keeps_installed_ink_and_retries_with_the_correct_loop_histor
         }
     }
 }
+
+#[test]
+fn a_foreign_wrap_keeps_the_finite_charge_at_the_first_observed_crossing() {
+    for axis in [1, 2] {
+        let band = Band {
+            axis,
+            order: [2, 3],
+            scale: 1.,
+        };
+        let wire = mixed(axis, 4000., "linear");
+        for crossing in [2000, 2100] {
+            let start = Instant::now();
+            let mut t = Tree::for_session(0);
+            let mut p = Publisher::new(0);
+            p.apply(&wire, 1.).unwrap().install_at(&mut t, start);
+            let show = |t: &mut Tree, ms, a, b| {
+                let now = start + Duration::from_millis(ms);
+                band.check(t, now, [a, b]);
+                t.motion_endpoints().observe(now);
+                assert!(t.motion_active());
+            };
+            show(&mut t, 0, 40., 200.);
+            show(&mut t, 500, 73.75, 290.);
+            show(&mut t, 1750, 76.09375, 477.5);
+            // Preserve the finite sample from the old goal of 600 - 477.5.
+            // The loop restarts at 200 on its own cycle, not at `crossing`.
+            let source = 40. + (122.5 - 40.) * crossing as f32 / 4000.;
+            let first_loop_goal = 600. - source;
+            let loop_at = |ms| 200. + (first_loop_goal - 200.) * (ms - 2000) as f32 / 2000.;
+            show(&mut t, crossing, source, loop_at(crossing));
+            let finite = |ms, goal| {
+                source + (goal - source) * (ms - crossing) as f32 / (4000 - crossing) as f32
+            };
+            let b = loop_at(2500);
+            show(&mut t, 2500, finite(2500, 600. - b), b);
+            let next_b = b + (600. - finite(2500, 400.) - b) / 3.;
+            show(&mut t, 3000, finite(3000, 600. - next_b), next_b);
+            show(&mut t, 4000, 400., 200.);
+            let blue = block(&[
+                vec![axis, 0],
+                px(3 - axis, 12.),
+                color([0, 0, 255]),
+                vec![40, 1],
+            ]);
+            let end = start + Duration::from_millis(4000);
+            p.apply(&set(3, 4, blue), 1.)
+                .unwrap()
+                .install_at(&mut t, end);
+            band.check(&mut t, end, [300., 300.]);
+            assert!(!t.motion_active());
+        }
+    }
+}
