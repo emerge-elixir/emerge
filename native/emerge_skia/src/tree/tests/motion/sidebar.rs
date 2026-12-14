@@ -1264,15 +1264,23 @@ fn finite_regular_siblings_hold_the_joint_goal_while_passive_fill_keeps_its_rese
                         t.refresh(w * scale, h * scale, scale).unwrap();
                         t.seal().unwrap()
                     };
+                    let solves = shapes::FillShares::take_endpoint_groups;
+                    solves();
                     let first = frame(&mut t, 0.);
                     let old = first.rasterize().unwrap();
                     t.motion_endpoints().observe(at);
-                    for step in 0..=2 * hz {
-                        let time = f64::from(step) / f64::from(hz);
+                    assert_eq!(solves(), 1);
+                    let samples = (0..2 * hz)
+                        .map(|step| f64::from(step) / f64::from(hz))
+                        .chain([1.999999, 2.]);
+                    for time in samples {
                         let a = from_a + (wa - from_a) * (time as f32).min(1.);
                         let b = from_b + (wb - from_b) * time as f32 / 2.;
                         let sizes = [a, b, 600. - a - b];
                         let s = frame(&mut t, time);
+                        if time < 2. {
+                            assert_eq!(solves(), 0, "unchanged sibling goals");
+                        }
                         let mut edge = 0.;
                         for (&id, v) in ids.iter().zip(sizes) {
                             let f = t.layers.frames[t.elements.ids[&id]];
@@ -1295,7 +1303,7 @@ fn finite_regular_siblings_hold_the_joint_goal_while_passive_fill_keeps_its_rese
                             );
                             edge += length / scale;
                         }
-                        if step == hz {
+                        if time == 1. {
                             let (x, y) = dim(wa * scale - 1., 2.);
                             let pixels = s.rasterize().unwrap();
                             let offset = 4 * (y as usize * (w * scale) as usize + x as usize);
@@ -1310,15 +1318,32 @@ fn finite_regular_siblings_hold_the_joint_goal_while_passive_fill_keeps_its_rese
                                 assert_eq!(if axis == 1 { u } else { v }, 50.);
                             }
                         }
-                        t.motion_endpoints()
-                            .observe(at + Duration::from_secs_f64(time));
+                        let now = at + Duration::from_secs_f64(time);
+                        if time == 2. {
+                            drop(t.motion_endpoints());
+                            assert!(t.motion_active());
+                            let retry = frame(&mut t, time);
+                            assert!(retry.rasterize().unwrap() == s.rasterize().unwrap());
+                        }
+                        t.motion_endpoints().observe(now);
+                        assert_eq!(t.motion_active(), time < 2.);
                     }
-                    assert!(!t.motion_active());
-                    let end = frame(&mut t, 4.).rasterize().unwrap();
                     let mut d = Tree::default();
                     d.upload(&doc(false)).unwrap();
                     d.refresh(w * scale, h * scale, scale).unwrap();
+                    for (id, rect) in d.frames() {
+                        assert_eq!(t.layers.frames[t.elements.ids[&id]], rect);
+                    }
+                    let end = frame(&mut t, 4.).rasterize().unwrap();
                     assert!(end == d.seal().unwrap().rasterize().unwrap());
+                    // An equal publication must not recreate a completed hold.
+                    p.apply(&super::super::at(doc(true), 1), scale)
+                        .unwrap()
+                        .install_at(&mut t, at + Duration::from_secs(4));
+                    assert!(frame(&mut t, 5.).rasterize().unwrap() == end);
+                    assert!(!t.motion_active());
+                    frame(&mut t, 6.);
+                    assert!(t.layers.trace.is_empty());
                     assert_eq!(old, first.rasterize().unwrap());
                 }
             }

@@ -417,19 +417,24 @@ fn a_fixed_pair_reoffer_changes_goals_not_the_already_sampled_charges() {
                         .install_at(&mut t, at(edit));
                     let [a, b] = old(edit);
                     let finish = if late { 2000 } else { 1000 };
-                    for ms in [edit, 750, 1000, 1500, 1750, 2000]
+                    let samples = [edit, 750, 1000, 1500, 1625, 1750]
                         .into_iter()
                         .filter(|n| *n >= edit)
-                    {
+                        .map(|ms| ms * 1000)
+                        .chain([1_999_999, 2_000_000]);
+                    for us in samples {
+                        let now = start + Duration::from_micros(us);
+                        let remaining = |end| phase(us - edit * 1000, (end - edit) * 1000);
                         band.check(
                             &mut t,
-                            at(ms),
+                            now,
                             [
-                                a + (next - a) * phase(ms - edit, finish - edit),
-                                b + (other - b) * phase(ms - edit, 2000 - edit),
+                                a + (next - a) * remaining(finish),
+                                b + (other - b) * remaining(2000),
                             ],
                         );
-                        t.motion_endpoints().observe(at(ms));
+                        t.motion_endpoints().observe(now);
+                        assert_eq!(t.motion_active(), us < 2_000_000);
                     }
                     assert!(!t.motion_active());
                     assert!(pin.rasterize().unwrap() == before);
