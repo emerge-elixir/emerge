@@ -509,3 +509,86 @@ fn a_refused_parent_interval_cannot_publish_dependent_charges_or_move_their_dead
         }
     }
 }
+
+#[test]
+fn a_parent_reset_midway_through_a_finite_child_keeps_its_deadline() {
+    enum Schedule {
+        Sparse,
+        BeforeReset,
+        SkipReset,
+    }
+    use Schedule::*;
+    for axis in [1, 2] {
+        let lane = Lane { axis, scale: 1. };
+        let (w, h) = lane.xy(600., 12.);
+        for mixed in [false, true] {
+            let keys = if mixed {
+                [px(axis, 200.), vec![axis, 0]]
+            } else {
+                [px(axis, 600.), px(axis, 800.)]
+            };
+            let doc = lane.wire(
+                keyframes(&keys.map(|k| block(&[k])), 2000., "linear", &[1]),
+                4000.,
+                "linear",
+            );
+            for schedule in [Sparse, BeforeReset, SkipReset] {
+                let mut r = Raster::with_tree(Tree::for_session(0));
+                let mut p = Publisher::new(0);
+                let start = Instant::now();
+                p.apply(&doc, 1.).unwrap().install_at(&mut r.tree, start);
+                let mut sample = |ms| {
+                    let now = start + Duration::from_millis(ms);
+                    r.tree.sample_motion(now);
+                    r.draw(w, h, 1.).unwrap();
+                    let phase = (ms % 2000) as f32 / 2000.;
+                    let room = if mixed {
+                        200. + 400. * phase
+                    } else {
+                        600. + 200. * phase
+                    };
+                    let a = bounds(&r, 2);
+                    let edge = lane.xy(a.width, a.height).0;
+                    if ms < 2000 || ms == 4000 {
+                        let expected = 40. + (room / 2. - 40.) * (ms as f32 / 4000.);
+                        lane.check(&r, room, expected);
+                    } else {
+                        // §167: the reset policy differs from main. Check ink and
+                        // inverse input on both sides of the actual split for now.
+                        assert!(edge > 40. && edge < room);
+                        lane.check(&r, room, edge);
+                    }
+                    r.tree.motion_endpoints().observe(now);
+                    assert!(r.tree.motion_active());
+                };
+                sample(0);
+                if mixed {
+                    sample(1750);
+                } else {
+                    sample(500);
+                    sample(1000);
+                    sample(1500);
+                }
+                if matches!(schedule, BeforeReset) {
+                    sample(1999);
+                }
+                if !matches!(schedule, SkipReset) {
+                    sample(2000);
+                }
+                sample(2500);
+                sample(4000);
+                let now = start + Duration::from_secs(4);
+                p.apply(
+                    &set(1, lane.kind(), block(&[px(axis, 600.), px(3 - axis, 12.)])),
+                    1.,
+                )
+                .unwrap()
+                .install_at(&mut r.tree, now);
+                r.tree.sample_motion(now);
+                r.draw(w, h, 1.).unwrap();
+                lane.check(&r, 600., 300.);
+                assert!(!r.tree.motion_active());
+            }
+        }
+    }
+}

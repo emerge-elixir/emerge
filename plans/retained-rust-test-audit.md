@@ -193,6 +193,8 @@ These 534 cases move to **Witness**: 963 witnessed, 54 partial, 0 gaps, 51 chang
 
 **T0412 moves from Partial to Changed.** [Continuous parent growth (§§129–130)](partial-coverage.md): the completed sibling follows its current joint share, not a second easing interval. [Both axes and sampling schedules](../native/emerge_skia/src/tree/tests/motion/adjacent.rs) check monotonic growth, exact sizes, pixels and local picks. Real resize edits still preserve the remaining interval.
 
+**T0486 and T0491 remain Partial.** [The mid-run reset comparison (§167)](partial-coverage.md) found different allocations and click targets when the parent loops before a finite child finishes. No decision yet on the historical previous-offer anchor versus the retained current offer.
+
 ## Findings at the audited revision
 
 Of **1,187 removed tests**, **1,068** have an observable part. For **589** of those I found only partial coverage or no targeted check. Several tests defend the same behavior; these numbers count old test functions, **not** unique requirements, failing tests or percentages of parity.

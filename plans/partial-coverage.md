@@ -1083,3 +1083,20 @@ Replace the successor during a captured entrance. Test withdrawal while its rele
 Reject a real raster candidate in the pixel segment after a viewport key, both with and without a previous sample in that segment. Compare the parent, dependent and residual charges and picks before refusal, at retry and joint completion. Exercise a repeating mixed parent and a looping pixel wrapper at a child deadline separately. Distinguish current ordinary allocations from the removed parallel witness and private corruption hooks. Keep the existing scaling and release fixtures.
 
 **Results.** [The 24-path check](../native/emerge_skia/src/tree/tests/motion/viewport/boundaries.rs) verified both axes at 0.5×/1×/2×. Every refusal preserved installed pixels and all sampled main-axis picks. With or without prior sampling of the second segment, retry at 1750ms gave 272.5/427.5 in 700px; both released to 400/400 at 2s. Mixed-parent retry gave 141.25/208.75 in 350px at 750ms. A repeating pixel wrapper gave 152.5/152.5 at 2100ms and 100/100 at wrap. The latter uses a 200→600px outer host; viewport keys on a root with a container child were refused (`viewport length keys require independent ordinary El leaves`). Promote T0471–473/478/483 for real refusal, current charges, both prior-sample paths and retry, not deliberate corruption of historical parallel policy records or a shared ancestor forecast. Default Rust 1,038 / 8 ignored; CPU 1,009 / 7; 17 public controls passed.
+
+## 167. A parent wraps while the child is still moving (T0486, T0491; D6, D31)
+
+Unlike §134, the child is only halfway done at the 2s wrap. Run the exact archived sparse schedules for pixel 600→800 and mixed 200→fill parent loops in a 600px viewport. Compare a near-boundary sample and an omitted boundary. Verify both axes, pixels, local coordinates and eventual finite release. Check whether the prior offer or the current one sets the boundary before deciding the audit outcome.
+
+**T0486/491 need a decision.** This is a discontinuous parent reset during an unfinished child, not continuous growth after a sibling finished (§130), a reset of the child's own clock or a simultaneous release (§134). A Row or Column repeats every 2s. A red 40px→fill child takes 4s and shares the parent with a passive blue fill. There are no gaps or insets. At 2s the parent resets and the child is halfway through its one run. [Both axes](../native/emerge_skia/src/tree/tests/motion/viewport/boundaries.rs) gave the following logical sizes:
+
+| Parent loop | Last archived opportunity before reset | Parent at 2s | Red at 2s, retained / main | Red at 2.5s, retained / main | Red at 4s, both |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 600→800px | 750px at 1.5s | 600 | 170 / 207.5 | 218.125 / 236.875 | 300 |
+| 200px→viewport fill | 550px at 1.75s | 200 | 70 / 157.5 | 108.75 / 155.625 | 100 |
+
+Retained evaluates `40 + (current_room/2 − 40) × elapsed/4s`. `main`’s assertions match advancing to 50% against the previous sample’s offer, then continuing over the remaining 2s toward the new joint goal. At 2s the mixed lane is 70 red / 130 blue rather than 157.5 red / 42.5 blue. A click at 120 hits blue at local 50 rather than red. At 190 in the pixel case blue wins at local 20 instead of red. Sampling at 1999ms gave 169.885 red in the mixed lane and 219.885 in the pixel lane: the reset can visibly shrink the child. The retained 2.5s sizes were identical whether or not the 1999ms or 2s opportunities ran. Removing the loop after the 4s release gave 300/300 and idle in all twelve cases.
+
+Recommend keeping the current-offer rule: previous sampling opportunities should not determine which child receives a click at the same time. Record as a changed contract if approved. The check currently asserts the original deadline, pre-wrap geometry, full charges, edge ink and local picks without choosing the disputed post-wrap split. No production change.
+
+Default Rust 1,039 / 8 ignored; CPU 1,010 / 7; 17 public controls passed. T0486 and T0491 remain Partial.
