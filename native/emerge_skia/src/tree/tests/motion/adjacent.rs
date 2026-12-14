@@ -1,4 +1,5 @@
 use super::*;
+mod moves;
 
 fn owner(axis: u8, turn: bool, ms: f64, curve: &str, repeat: &[u8]) -> Bytes {
     let keys = if turn {

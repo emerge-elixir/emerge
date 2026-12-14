@@ -929,3 +929,21 @@ Move a running pixel-to-fill owner from a wider to a narrower paired lane. Displ
 Move a wrapped or floating document with SVG, text and a Nearby front child, install it, then cut. Compare the fade against literal controls, withdrawing every child hit. Drop a terminal, retry and remount a running same-name owner across refused layout before the next successful display. Verify old reader isolation, new attachment, independent clock and no leftover private ink or routes. Use device scale and a paint exit instead of an unsupported turned symbolic shrink; §144 covers the moving size cut separately.
 
 **Results.** [The moved documents](../native/emerge_skia/src/tree/tests/motion/exit/moves.rs) retained their displayed 128px content through the fade at 0.5× and 2×. All four prior child routes disappeared, including the front mount. A real decoded lime SVG completion issued against the former red picture was refused; the quarter-alpha retry still matched the original art. A lost terminal kept that reader intact. After terminal delivery the same-name remount received a different key; refused layout left the terminal reader unchanged and first display started 80→120→160 on its own second. Full pixel and point comparisons matched ordinary controls. Promote T0581 for the compound move, stale artwork, input and remount lifecycle, not rotated size-key admission. Default Rust 1,014 / 8 ignored; CPU 985 / 7; 27 public controls passed.
+
+## 146. Failed reparenting detours before and during a hold (T0563, T0575; D2, D5, D31)
+
+In two paired lanes of 600 and 400px, move an active or early-finished fill owner to the smaller lane. Fail preflight and reverse without display, or seal the new placement and drop it before reversing. Compare restored allocations, pixel bands and inverse picks to an uninterrupted clock through the original 1s or 2s release. Distinguish the old installed reader from speculative placements. Run both axes; checkpoint the complete public suite as well.
+
+**Results.** [The two-lane test](../native/emerge_skia/src/tree/tests/motion/adjacent/moves.rs) checks the original attachment, pixels, local hits and old scene for both axes. With an active 1s owner beside passive fill, either kind of failed detour gave 235/365 at 750ms and 300/300 at 1s. With the 500ms finisher and 2s peer, **refusing computation** at 1.1s left 300/196 at 1.2s, 300/235 at 1.5s, then 300/300 and idle at 2s. Promote T0563 and T0575 for their failed-computation reversals. Neither historical test delivered a successfully measured detour.
+
+**Decision needed for the additional measured case.** At 1s the 600px lane shows A/B = 300/170 (130 unused); the separate 400px lane has one passive C. At 1.1s move A beside C: Measure gives A/C = 200/200 and B alone at 183 heading for 600. Discard that drawing and return A before the next display. The installed 1s reader stays intact, but the next successful display differs:
+
+| Time | Failed before Measure: A / B | Measured, discarded: A / B | Unused in 600px after discard | C after return |
+| --- | ---: | ---: | ---: | ---: |
+| 1.2s | 300 / 196 | 200 / 229⅓ | 170⅔ | 400 |
+| 1.5s | 300 / 235 | 237.5 / 255⅚ | 106⅔ | 400 |
+| 2s | 300 / 300 | 300 / 300 | 0 | 400 |
+
+The measured detour changes both cached destinations; the returning pair now interpolates from the 200px share and B’s progress towards 600. The user sees A shrink 100px and coordinate 250 switch to B (local 50) despite never seeing the move. A diagnostic run displaying the detour gave the same return. This is an explicit topology edit, not §130's continuously growing parent. The regression checks paint/input agreement and the original deadline without imposing either disputed intermediate trajectory on the measured return. No production change.
+
+Default Rust 1,015 / 8 ignored; CPU 986 / 7; 17 targeted public controls. Complete seed-17 Mix checkpoint: 1,461 passed (15 doctests, 1,446 tests), 49 excluded.
