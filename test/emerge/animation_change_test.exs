@@ -5,6 +5,25 @@ defmodule Emerge.AnimationChangeTest do
   alias Emerge.Engine.{AttrCodec, AttrValidation, Serialization}
   alias EmergeSkia.Native
 
+  test "layout and paint transforms cannot be combined across lifecycle specs in one declaration" do
+    for {layout, paint, name} <- [
+          {scale(2), Transform.scale(1.5), "scale"},
+          {rotate(90), Transform.rotate(45), "rotate"}
+        ],
+        [enter, other] <- [[layout, paint], [paint, layout]],
+        next <- [
+          other,
+          Animation.animate([[other], [other]], 250, :linear),
+          Animation.animate_exit([[other], [other]], 250, :linear)
+        ],
+        opening = Animation.animate_enter([[enter], [enter]], 250, :linear),
+        attrs <- [[opening, next], [next, opening]] do
+      assert_raise ArgumentError,
+                   ~r/does not allow layout #{name}\/1 together with Transform.#{name}\/1/,
+                   fn -> el(attrs, none()) end
+    end
+  end
+
   test "change keeps ordinary targets and independent field policies" do
     node =
       el(

@@ -211,6 +211,8 @@ These 563 cases move to **Witness**: 992 witnessed, 19 partial, 0 gaps, 54 chang
 
 **T0432–433 remain Partial.** [The held-entrance comparison (§192)](partial-coverage.md) shows a distinct release to a pending change on `main`. Neither the regular successor nor restoring base opacity establishes the change handoff or its failed-release clock.
 
+**T0370 remains Partial.** [Two separate declarations (§195)](partial-coverage.md) can hand off layout and paint transforms on the same occurrence on `main`, despite rejecting those fields together. Retained refuses the captured alias handoff. The historical held-width variant also delayed the regular transform past its owner’s deadline.
+
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 
 **T0412 moves from Partial to Changed.** [Continuous parent growth (§§129–130)](partial-coverage.md): the completed sibling follows its current joint share, not a second easing interval. [Both axes and sampling schedules](../native/emerge_skia/src/tree/tests/motion/adjacent.rs) check monotonic growth, exact sizes, pixels and local picks. Real resize edits still preserve the remaining interval.
