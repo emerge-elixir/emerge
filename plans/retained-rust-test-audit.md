@@ -174,8 +174,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0574 (partial) | [Replacing an allocating parent (§152)](partial-coverage.md): A live kind edit fails, but a new perpendicular parent retains its animated child. Verify cross and paired fill offers through two wraps and numeric completion against cold controls. |
 | T0571 (partial) | [Move and retarget in one patch (§153)](partial-coverage.md): Interrupt a running fill change using its last installed 170px in the other lane. Check both peer allocations and delayed delivery. Introducing a new policy over regular motion instead fails atomically. |
 | T0568 (partial) | [Moving an already repriced hold (§154)](partial-coverage.md): Move an early finisher with a visible remaining hold. Check the original 2s deadline, both lanes, the lost release, retry and idle replay on both axes. |
+| T0582 (partial) | [Arrival and withdrawal at a moved hold (§155)](partial-coverage.md): Fail and retry a new peer before or at the migrated deadline. Check both lanes through independent completion or withdrawal, including empty pixels and absent hits. |
 
-These 506 cases move to **Witness**: 935 witnessed, 82 partial, 0 gaps, 51 changed, 119 retired (including the separate contract change below).
+These 507 cases move to **Witness**: 936 witnessed, 81 partial, 0 gaps, 51 changed, 119 retired (including the separate contract change below).
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 

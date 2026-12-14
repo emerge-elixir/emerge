@@ -61,11 +61,20 @@ impl Lanes {
         t.seal().unwrap()
     }
     fn check(&self, s: &paint::Scene, owner: Attachment, moved: bool, a: usize, b: usize) {
+        self.check_lanes(s, owner, moved, [a, b, 400]);
+    }
+    fn check_lanes(
+        &self,
+        s: &paint::Scene,
+        owner: Attachment,
+        moved: bool,
+        [a, b, lower_end]: [usize; 3],
+    ) {
         let pixels = s.rasterize().unwrap();
         let stride = self.xy(600., 24.).0 as usize;
         for (lower, cross) in [(false, 4.), (true, 16.)] {
             let start = if moved == lower { a } else { 0 };
-            let end = if lower { 400 } else { start + b };
+            let end = if lower { lower_end } else { start + b };
             for i in 0..600 {
                 let (x, y) = self.xy(i as f32 + 0.5, cross + 0.5);
                 let pixel = pixels.as_chunks::<4>().0[y as usize * stride + x as usize];
@@ -509,6 +518,19 @@ fn a_width_change_on_the_move_uses_the_previous_lanes_installed_share() {
 
 #[test]
 fn a_repriced_hold_keeps_its_deadline_in_the_new_lane() {
+    moved_hold(None);
+}
+
+#[test]
+fn a_late_peer_can_join_and_withdraw_before_or_at_the_migrated_release() {
+    for arrival in [1400, 2000] {
+        for cancel in [false, true] {
+            moved_hold(Some((arrival, cancel)));
+        }
+    }
+}
+
+fn moved_hold(join: Option<(u64, bool)>) {
     for axis in [1, 2] {
         let lanes = Lanes(axis);
         let start = Instant::now();
@@ -522,15 +544,24 @@ fn a_repriced_hold_keeps_its_deadline_in_the_new_lane() {
             .install_at(&mut t, start);
         let k = t.elements.ids[&2];
         let tag = Attachment(k, t.elements.slots[k].attachment);
+        let deadline = join.map_or(2000, |(arrival, cancel)| {
+            2000.max(arrival + if cancel { 400 } else { 2000 })
+        });
         let show = |t: &mut Tree, ms, a, b, deliver| {
             let s = lanes.draw(t, at(ms));
-            lanes.check(&s, tag, ms >= 1200, a, b);
+            let lower_end = match join {
+                Some((arrival, cancel)) if ms >= arrival && !(cancel && ms >= arrival + 400) => {
+                    a + 40 + (ms - arrival).min(2000) as usize * 160 / 2000
+                }
+                _ => 400,
+            };
+            lanes.check_lanes(&s, tag, ms >= 1200, [a, b, lower_end]);
             let end = t.motion_endpoints();
             if deliver {
                 s.size_frame.observe(at(ms));
                 end.observe(at(ms));
             }
-            assert_eq!(t.motion_active(), ms < 2000 || !deliver);
+            assert_eq!(t.motion_active(), ms < deadline || !deliver);
             s
         };
         show(&mut t, 0, 40, 40, true);
@@ -544,11 +575,43 @@ fn a_repriced_hold_keeps_its_deadline_in_the_new_lane() {
         p.apply(&lanes.shift(true), 1.)
             .unwrap()
             .install_at(&mut t, at(1200));
-        show(&mut t, 1200, 292, 188, true);
-        show(&mut t, 1600, 246, 354, true);
-        show(&mut t, 2000, 200, 520, false);
-        show(&mut t, 2000, 200, 520, true);
-        show(&mut t, 2200, 200, 520, true);
+        let mut last = show(&mut t, 1200, 292, 188, true);
+        for (ms, a, b) in [
+            (1400, 269, 271),
+            (1600, 246, 354),
+            (1800, 223, 437),
+            (2000, 200, 520),
+            (2200, 200, 520),
+            (2400, 200, 520),
+        ] {
+            if let Some((arrival, cancel)) = join {
+                if ms == arrival {
+                    let green = two_keys(axis, px(axis, 40.), vec![axis, 0], 2000., [0, 255, 0]);
+                    p.apply(&set(11, 4, green), 1.)
+                        .unwrap()
+                        .install_at(&mut t, at(ms));
+                    t.sample_motion(at(ms));
+                    let (w, h) = lanes.xy(600., 24.);
+                    assert!(t.layout(w, h, f32::MAX).is_err());
+                    let (prev_a, prev_b) = if ms == 1400 { (292, 188) } else { (223, 437) };
+                    lanes.check(&last, tag, true, prev_a, prev_b);
+                    show(&mut t, ms, a, b, false);
+                } else if cancel && ms == arrival + 400 {
+                    p.apply(&set(11, 4, lanes.peer([0, 255, 0])), 1.)
+                        .unwrap()
+                        .install_at(&mut t, at(ms));
+                }
+            }
+            if ms == 2000 && join.is_none() {
+                show(&mut t, ms, a, b, false);
+            }
+            last = show(&mut t, ms, a, b, true);
+        }
+        if deadline > 2400 {
+            show(&mut t, deadline, 200, 520, false);
+            show(&mut t, deadline, 200, 520, true);
+        }
+        show(&mut t, deadline + 600, 200, 520, true);
         lanes.check(&pin, tag, false, 300, 170);
     }
 }
