@@ -199,3 +199,48 @@ fn a_finite_child_releases_on_both_directions_of_a_mixed_viewport_boundary() {
         }
     }
 }
+
+#[test]
+fn a_late_release_splits_the_current_pixel_interval_after_a_viewport_key() {
+    for axis in [1, 2] {
+        let parent = keyframes(
+            &[
+                block(&[vec![axis, 0]]),
+                block(&[px(axis, 200.)]),
+                block(&[px(axis, 400.)]),
+                block(&[px(axis, 600.)]),
+            ],
+            6000.,
+            "linear",
+            &[1],
+        );
+        for scale in [0.5, 1., 2.] {
+            let lane = Lane { axis, scale };
+            let (w, h) = lane.xy(600. * scale, 12. * scale);
+            let doc = lane.wire(parent.clone(), 4000., "linear");
+            let mut r = Raster::with_tree(Tree::for_session(0));
+            let start = Instant::now();
+            Publisher::new(0)
+                .apply(&doc, scale)
+                .unwrap()
+                .install_at(&mut r.tree, start);
+            for (ms, room) in [
+                (0, 600.),
+                (1000, 400.),
+                (2500, 250.),
+                (3750, 375.),
+                (4100, 410.),
+                (5000, 500.),
+                (6000, 600.),
+            ] {
+                let now = start + Duration::from_millis(ms);
+                r.tree.sample_motion(now);
+                r.draw(w, h, scale).unwrap();
+                let a = 40. + (room / 2. - 40.) * (ms as f32 / 4000.).min(1.);
+                lane.check(&r, room, a);
+                r.tree.motion_endpoints().observe(now);
+                assert!(r.tree.motion_active());
+            }
+        }
+    }
+}
