@@ -442,6 +442,11 @@ impl Receipt {
 pub(crate) struct Frame(Option<Arc<Vec<Receipt>>>);
 impl Frame {
     #[cfg(test)]
+    pub(in crate::tree) fn is_empty(&self) -> bool {
+        self.0.as_ref().is_none_or(|batch| batch.is_empty())
+    }
+
+    #[cfg(test)]
     pub(in crate::tree) fn single_run(&self) -> std::sync::Weak<Run> {
         let [Receipt::Size(run, _, _)] = self.0.as_ref().unwrap().as_slice() else {
             panic!("expected one size receipt");

@@ -137,3 +137,121 @@ fn a_fade_keeps_the_installed_descendant_split_but_neither_childs_hit() {
         }
     }
 }
+
+#[test]
+fn a_bounded_exit_takes_the_displayed_share_then_releases_the_private_branch() {
+    enum Cut {
+        Weighted,
+        Pixel,
+        Fade,
+    }
+    use Cut::*;
+    for (axis, kind) in [(1, 1), (2, 3)] {
+        let cross = px(3 - axis, 12.);
+        let card = |len, policies: &[Bytes]| {
+            block(
+                &[len, cross.clone(), color([255, 0, 0]), vec![40, 1]]
+                    .into_iter()
+                    .chain(policies.iter().cloned())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let doc = |a| {
+            upload(&[
+                node(1, kind, block(&[px(axis, 600.), cross.clone()]), &[2, 3]),
+                node(2, 4, a, &[]),
+                node(
+                    3,
+                    4,
+                    block(&[
+                        vec![axis, 0],
+                        cross.clone(),
+                        color([0, 0, 255]),
+                        vec![40, 1],
+                    ]),
+                    &[],
+                ),
+            ])
+        };
+        for scale in [0.5, 1., 2.] {
+            let lane = Lane { axis, kind, scale };
+            for cut in [Weighted, Pixel, Fade] {
+                let fade = exit(scalar_spec(35, &[1., 0.], 1000., "linear", &[0]));
+                let shrink = exit(keyframes(
+                    &[block(&[px(axis, 40.)]), block(&[px(axis, 0.)])],
+                    1000.,
+                    "linear",
+                    &[0],
+                ));
+                let first = match cut {
+                    Weighted => card(vec![axis, 0], &[lane.weighted(), fade]),
+                    Pixel => card(px(axis, 40.), std::slice::from_ref(&shrink)),
+                    Fade => card(px(axis, 40.), &[fade]),
+                };
+                let start = Instant::now();
+                let at = |ms| start + Duration::from_millis(ms);
+                let mut t = Tree::for_session(0);
+                let mut p = Publisher::new(0);
+                p.apply(&doc(first), scale)
+                    .unwrap()
+                    .install_at(&mut t, start);
+                lane.draw(&mut t, start);
+                t.motion_endpoints().observe(start);
+                let shown = lane.draw(&mut t, at(500));
+                t.motion_endpoints().observe(at(500));
+                let old = shown.rasterize().unwrap();
+                let (tag, id, ..) = shown.hits.target_at(shown.viewport, 2., 2.).unwrap();
+                assert_eq!(id, 2);
+                let source = if matches!(cut, Weighted) {
+                    // A symbolic allocation and a bounded size exit cannot
+                    // share a declaration. Change the policy, not the display.
+                    let edit = set(2, 4, card(px(axis, 40.), &[shrink]));
+                    p.apply(&edit, scale).unwrap().install_at(&mut t, at(550));
+                    assert!(lane.draw(&mut t, at(550)).rasterize().unwrap() != old);
+                    375.
+                } else {
+                    40.
+                };
+                p.apply_with_frame(&patch(2, 0, &[]), scale, None, shown.exit_frame.clone())
+                    .unwrap()
+                    .install_at(&mut t, at(600));
+                let records = t.elements.attrs.version.as_ref().unwrap();
+                let branch = std::sync::Arc::downgrade(
+                    records.projected.as_ref().unwrap().branch(tag.0).unwrap(),
+                );
+                let solves = shapes::FillShares::take_endpoint_groups;
+                solves();
+                for (ms, phase, install) in [
+                    (600, 0., true),
+                    (1100, 0.5, true),
+                    (1600, 1., false),
+                    (1600, 1., true),
+                ] {
+                    let (len, opacity) = if matches!(cut, Fade) {
+                        (source, 1. - phase)
+                    } else {
+                        (source * (1. - phase), 1.)
+                    };
+                    let plain = lane.plain(doc(card(px(axis, len), &[number(35, opacity)])));
+                    let ghost = lane.draw(&mut t, at(ms));
+                    lane.compare(&ghost, &plain);
+                    assert!(ghost.size_frame.is_empty());
+                    assert!(!ghost.hits.has_target(tag));
+                    if ms == 600 {
+                        assert!(ghost.rasterize().unwrap() == old);
+                    }
+                    assert!(!p.has_finished_exit());
+                    assert!(branch.upgrade().is_some());
+                    if install {
+                        t.motion_endpoints().observe(at(ms));
+                    }
+                }
+                assert_eq!(solves(), 0);
+                lane.clean(&mut p, &mut t, at(1600));
+                assert!(branch.upgrade().is_none());
+                assert!(shown.rasterize().unwrap() == old);
+                assert!(shown.hits.has_target(tag));
+            }
+        }
+    }
+}
