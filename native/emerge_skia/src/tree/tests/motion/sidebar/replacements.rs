@@ -788,3 +788,95 @@ fn equal_red_endpoints_do_not_prove_the_same_blue_reservation_on_retry() {
         }
     }
 }
+
+#[test]
+fn a_refused_viewport_pool_cannot_displace_the_fixed_change_at_release() {
+    let start = Instant::now();
+    let at = |us| start + Duration::from_micros(us);
+    for (axis, kind, field, reason) in [
+        (
+            1,
+            1,
+            "width",
+            "fill-width change requires a fixed-width Row with unrotated pixel or fill peers",
+        ),
+        (
+            2,
+            3,
+            "height",
+            "fill-height change requires a fixed-height Column with independent pixel or fill peers",
+        ),
+    ] {
+        let dim = |w, h| if axis == 1 { (w, h) } else { (h, w) };
+        let parent = |size| block(&[size, vec![3 - axis, 0]]);
+        let target = |n| {
+            block(&[
+                [vec![axis], number(3, n)].concat(),
+                vec![3 - axis, 0],
+                vec![40, 1],
+                color([255, 0, 0]),
+                policy(field, 1000., "linear"),
+            ])
+        };
+        let doc = |size| {
+            upload(&[
+                node(1, kind, parent(size), &[2, 3]),
+                node(2, 4, target(1.), &[]),
+                node(
+                    3,
+                    4,
+                    block(&[vec![1, 0], vec![2, 0], color([0, 0, 255]), vec![40, 1]]),
+                    &[],
+                ),
+            ])
+        };
+        let mut p = Publisher::new(0);
+        let mut t = Tree::for_session(0);
+        assert_eq!(p.apply(&doc(vec![axis, 0]), 1.).err().unwrap(), reason);
+        p.apply(&doc(px(axis, 600.)), 1.)
+            .unwrap()
+            .install_at(&mut t, start);
+        let show = |t: &mut Tree, us, viewport, red: f32| {
+            let (w, h) = dim(viewport, 100.);
+            t.sample_motion(at(us));
+            t.refresh(w, h, 1.).unwrap();
+            let s = t.seal().unwrap();
+            for (id, width) in [(2, red), (3, 600. - red)] {
+                let a = t.layers.frames[t.elements.ids[&id]];
+                assert!((dim(a.width, a.height).0 - width).abs() < 0.001);
+            }
+            for (x, id) in [(red - 0.5, 2), (red + 0.5, 3)] {
+                let (x, y) = dim(x, 1.);
+                assert_eq!(s.hits.target_at(s.viewport, x, y).unwrap().1, id);
+            }
+            s.size_frame.observe(at(us));
+            t.motion_endpoints().observe(at(us));
+            s
+        };
+        show(&mut t, 0, 600., 300.);
+        p.apply(&set(2, 4, target(3.)), 1.)
+            .unwrap()
+            .install_at(&mut t, start);
+        show(&mut t, 0, 600., 300.);
+        let mid = show(&mut t, 500000, 600., 375.);
+        let old = mid.rasterize().unwrap();
+        show(&mut t, 999999, 600., 449.99985);
+        let before = t.encode();
+        assert_eq!(
+            p.apply(&set(1, kind, parent(vec![axis, 0])), 1.)
+                .err()
+                .unwrap(),
+            reason
+        );
+        assert_eq!(t.encode(), before);
+        let end = show(&mut t, 1000000, 800., 450.);
+        assert!(!t.motion_active());
+        let (x, y) = dim(700., 1.);
+        assert!(end.hits.target_at(end.viewport, x, y).is_none());
+        assert_eq!(
+            end.rasterize().unwrap(),
+            show(&mut t, 2000000, 800., 450.).rasterize().unwrap()
+        );
+        assert_eq!(old, mid.rasterize().unwrap());
+    }
+}

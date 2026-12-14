@@ -205,6 +205,8 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 
 These 561 cases move to **Witness**: 990 witnessed, 22 partial, 0 gaps, 53 changed, 122 retired (including the separate dispositions below).
 
+**T0335 remains Partial.** [The viewport-change comparison (§190)](partial-coverage.md) isolates a public admission difference: `main` accepts a weighted change in a fill-width root Row, retained requires fixed width. Neither the regular viewport release nor the fixed-parent change demonstrates the historical 600/200 viewport-only release.
+
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 
 **T0412 moves from Partial to Changed.** [Continuous parent growth (§§129–130)](partial-coverage.md): the completed sibling follows its current joint share, not a second easing interval. [Both axes and sampling schedules](../native/emerge_skia/src/tree/tests/motion/adjacent.rs) check monotonic growth, exact sizes, pixels and local picks. Real resize edits still preserve the remaining interval.
