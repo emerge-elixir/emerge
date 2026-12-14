@@ -518,14 +518,7 @@ fn two_fill_goals_hold_the_earlier_allocation_without_sharing_a_clock() {
         p.apply(&super::super::at(doc(true), 1), 1.)
             .unwrap()
             .install_at(&mut t, at);
-        for (ms, a, b) in [
-            (0, 40, 40),
-            (500, 170, 105),
-            (1000, 300, 170),
-            (1500, 300, 235),
-            (2000, 300, 300),
-        ] {
-            let s = frame(&mut t, now(ms));
+        let check = |s: &paint::Scene, a: usize, b: usize| {
             let pixels = s.rasterize().unwrap();
             for x in 0..600 {
                 let (rgb, id) = if x < a {
@@ -545,9 +538,34 @@ fn two_fill_goals_hold_the_earlier_allocation_without_sharing_a_clock() {
                     id
                 );
             }
+        };
+        let show = |t: &mut Tree, ms, a, b, active| {
+            let s = frame(t, now(ms));
+            check(&s, a, b);
             s.size_frame.observe(now(ms));
-            assert_eq!(t.motion_active(), ms < 2000);
-        }
+            assert_eq!(t.motion_active(), active);
+            s
+        };
+        show(&mut t, 0, 40, 40, true);
+        show(&mut t, 500, 170, 105, true);
+        let held = show(&mut t, 1000, 300, 170, true);
+        show(&mut t, 1500, 300, 235, true);
+        check(&frame(&mut t, now(2000)), 300, 300);
+        assert!(t.motion_active());
+        check(&held, 300, 170);
+        show(&mut t, 2000, 300, 300, false);
+        show(&mut t, 2500, 300, 300, false);
+        assert!(t.layers.trace.is_empty());
+
+        // The next edit starts from both installed goals, not a held source.
+        p.apply(&super::super::at(doc(false), 1), 1.)
+            .unwrap()
+            .install_at(&mut t, now(2500));
+        show(&mut t, 2500, 300, 300, true);
+        show(&mut t, 3000, 170, 235, true);
+        show(&mut t, 3500, 40, 170, true);
+        show(&mut t, 4500, 40, 40, false);
+        check(&held, 300, 170);
     }
 }
 

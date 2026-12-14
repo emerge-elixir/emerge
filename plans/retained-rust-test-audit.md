@@ -153,8 +153,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0411, T0530 (partial) | [Continuous offers through a lost release (§128)](partial-coverage.md): Sample every step of four curves at three rates against independently calculated offers. Fail preflight and discard the child release, retry and follow the parent to its own end. |
 | T0375, T0390, T0391, T0394 (partial) | [Last microsecond and idle sibling release (§131)](partial-coverage.md): Check passive residual and unchanged goal solves at three rates and scales. Drop a terminal drawing, retry against cold geometry and repeat equal declarations. Check the remaining interval after an explicit resize. |
 | T0407 (partial) | [Two terminal parent allocations (§132)](partial-coverage.md): Reject simultaneous release, keep both installed splits, then retry with both movers or either one withdrawn. Require matching cold frames and terminal receipts before idle. |
+| T0393 (partial) | [Paired change reversal after a lost terminal (§133)](partial-coverage.md): Leave the held scene pinned through a dropped receipt and recovery. Confirm idle, reverse both policies from the displayed goals and check the independent return clocks. |
 
-These 474 cases move to **Witness**: 903 witnessed, 114 partial, 0 gaps, 51 changed, 119 retired (including the separate contract change below).
+These 475 cases move to **Witness**: 904 witnessed, 113 partial, 0 gaps, 51 changed, 119 retired (including the separate contract change below).
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 
