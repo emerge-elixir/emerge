@@ -244,3 +244,123 @@ fn a_late_release_splits_the_current_pixel_interval_after_a_viewport_key() {
         }
     }
 }
+
+#[test]
+fn one_moving_offer_is_solved_once_for_sixty_four_identical_consumers() {
+    for (axis, kind) in [(1, 1), (2, 3)] {
+        let lane = Lane { axis, scale: 1. };
+        let (w, h) = lane.xy(600., 24.);
+        let moving = |from, period, loops: bool, ink| {
+            block(&[
+                vec![axis, 0],
+                px(3 - axis, 12.),
+                color(ink),
+                vec![40, 1],
+                keyframes(
+                    &[block(&[px(axis, from)]), block(&[vec![axis, 0]])],
+                    period,
+                    "linear",
+                    &[u8::from(loops)],
+                ),
+            ])
+        };
+        let cell = moving(40., 1000., false, [255, 0, 0]);
+        let mount = |n: u64| {
+            let ids: Vec<_> = (10..10 + n).collect();
+            let children: Vec<_> = ids.iter().copied().chain([3]).collect();
+            let doc = upload(
+                &[
+                    node(
+                        1,
+                        4 - kind,
+                        block(&[px(axis, 600.), px(3 - axis, 24.)]),
+                        &[2, 4],
+                    ),
+                    node(2, kind, moving(200., 2000., true, [0, 0, 0]), &children),
+                    node(
+                        3,
+                        4,
+                        block(&[
+                            vec![axis, 0],
+                            px(3 - axis, 12.),
+                            color([0, 0, 255]),
+                            vec![40, 1],
+                        ]),
+                        &[],
+                    ),
+                    node(4, 4, moving(100., 3000., true, [0, 255, 0]), &[]),
+                ]
+                .into_iter()
+                .chain(ids.iter().map(|&id| node(id, 4, cell.clone(), &[])))
+                .collect::<Vec<_>>(),
+            );
+            let mut r = Raster::with_tree(Tree::for_session(0));
+            let start = Instant::now();
+            Publisher::new(0)
+                .apply(&doc, 1.)
+                .unwrap()
+                .install_at(&mut r.tree, start);
+            let solves = shapes::FillShares::take_endpoint_groups;
+            [0, 500, 1000, 1500].map(|ms| {
+                let now = start + Duration::from_millis(ms);
+                solves();
+                r.tree.sample_motion(now);
+                r.draw(w, h, 1.).unwrap();
+                assert_eq!(solves(), 1, "{n} consumers at {ms}ms");
+                let work = r.tree.layers.trace.len();
+                let room = 200. + ms as f32 / 5.;
+                let goal = room / (n + 1) as f32;
+                let size = 40. + (goal - 40.) * (ms as f32 / 1000.).min(1.);
+                let residual = (room - n as f32 * size).max(0.);
+                for (i, &id) in ids.iter().enumerate() {
+                    let f = bounds(&r, id);
+                    assert!((lane.xy(f.width, f.height).0 - size).abs() < 0.001);
+                    assert!((lane.xy(f.x, f.y).0 - i as f32 * size).abs() < 0.003);
+                }
+                let peer = bounds(&r, 3);
+                assert!((lane.xy(peer.width, peer.height).0 - residual).abs() < 0.003);
+                let other = bounds(&r, 4);
+                assert!(
+                    (lane.xy(other.width, other.height).0 - (100. + ms as f32 / 6.)).abs() < 0.001
+                );
+                let (x, y) = lane.xy(room + 2., 2.);
+                let off = 4 * (y as usize * w as usize + x as usize);
+                assert_eq!(&r.pixels()[off..off + 4], &[0; 4]);
+                assert!(r.hit_at(x, y).is_none());
+                let (x, y) = lane.xy(room - 2., 2.);
+                let (id, u, v) = r.hit_at(x, y).unwrap();
+                if residual > 0. {
+                    assert_eq!(id, 3);
+                    assert!((lane.xy(u as f32, v as f32).0 - (residual - 2.)).abs() < 0.003);
+                } else {
+                    let i = ((room - 2.) / size).floor();
+                    assert_eq!(id, ids[i as usize]);
+                    assert!((lane.xy(u as f32, v as f32).0 - (room - 2. - i * size)).abs() < 0.003);
+                }
+                let off = 4 * (y as usize * w as usize + x as usize);
+                assert_eq!(
+                    &r.pixels()[off..off + 4],
+                    if residual > 0. {
+                        &[0, 0, 255, 255]
+                    } else {
+                        &[255, 0, 0, 255]
+                    }
+                );
+                let (x, y) = lane.xy(90., 15.);
+                let hit = r.hit_at(x, y).unwrap();
+                assert_eq!(hit.0, 4);
+                r.tree.motion_endpoints().observe(now);
+                assert!(r.tree.motion_active());
+                (work, other, hit)
+            })
+        };
+        let one = mount(1);
+        let many = mount(64);
+        for ((small, panel, hit), (large, other, pick)) in one.into_iter().zip(many) {
+            // No more than one full seven-pass traversal per extra cell.
+            assert!(large <= small + 63 * 7);
+            assert_eq!(panel, other);
+            assert_eq!(hit, pick);
+        }
+    }
+}
