@@ -182,8 +182,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0421, T0422, T0424, T0426, T0428, T0431 (partial) | [Unmeasured fill retargets (§160)](partial-coverage.md): Distinguish refused and coalesced reversals, cancellation, retry and deadline reoffer. Verify the running interval, installed source and first-display timing, not acceptance-time progress. |
 | T0429 (partial) | [Identical regular remount versus replacement (§161)](partial-coverage.md): Remount the exact same keyframes and verify the new attachment and independent first display through release. Compare unchanged, refused and displayed controls. See T0427 below for uninstalled replacement reversals. |
 | T0427, T0549 (partial) | [Undisplayed regular reversals (§162)](partial-coverage.md): Restore the displayed phase before a new table appears, including after entrance, across repeated unshown edits, refits and independent changes. Displayed replacements, withdrawal and remount still restart. |
+| T0434, T0525 (partial) | [Refused edited fills in motion and at release (§163)](partial-coverage.md): Keep installed pixels and local picks across failed computation and lost output. Retry the accepted ink or weighted edit without resubmitting; only the new run awaits a first display. |
 
-These 522 cases move to **Witness**: 951 witnessed, 66 partial, 0 gaps, 51 changed, 119 retired (including the separate contract change below).
+These 524 cases move to **Witness**: 953 witnessed, 64 partial, 0 gaps, 51 changed, 119 retired (including the separate contract change below).
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 

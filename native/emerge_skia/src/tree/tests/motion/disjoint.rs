@@ -361,7 +361,7 @@ fn a_fill_mount_has_its_real_first_share_and_a_new_opacity_run_leaves_its_size_c
 }
 
 // A fresh plain publication at each known pose is independent of both clocks.
-fn ordinary_pose(t: &mut Tree, at: Instant, plain: Bytes, wh: [f32; 2]) -> paint::Scene {
+pub(super) fn ordinary_pose(t: &mut Tree, at: Instant, plain: Bytes, wh: [f32; 2]) -> paint::Scene {
     let [w, h] = wh;
     let mut reference = Tree::default();
     reference.upload(&plain).unwrap();

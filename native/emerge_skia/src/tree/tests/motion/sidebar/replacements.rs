@@ -616,3 +616,73 @@ fn a_regular_reversal_refits_the_offer_but_cannot_recover_a_withdrawn_clock() {
         verify(&old, 170);
     }
 }
+
+#[test]
+fn a_refused_edit_at_motion_or_release_leaves_the_displayed_split_until_retry() {
+    use super::super::disjoint::ordinary_pose;
+    for full in [false, true] {
+        for (when, replace, samples) in [
+            (250, true, [(400, 40.), (900, 245.), (1400, 450.)]),
+            (750, false, [(750, 235.), (1000, 300.), (1400, 300.)]),
+            (1000, false, [(1000, 300.), (1200, 300.), (1400, 300.)]),
+        ] {
+            let start = Instant::now();
+            let ms = |n| start + Duration::from_millis(n);
+            let mut p = Publisher::new(0);
+            let mut t = Tree::for_session(0);
+            p.apply(&row(owner(vec![1, 0], true, 1000.)), 1.)
+                .unwrap()
+                .install_at(&mut t, start);
+            show(&mut t, start, 40);
+            let (before, installed) = if replace { (250, 105) } else { (500, 170) };
+            let old = show(&mut t, ms(before), installed);
+            let goal = if replace { triple() } else { vec![1, 0] };
+            let alpha = if replace { 1. } else { 0.25 };
+            let card = |w, animation: Option<Bytes>| {
+                block(
+                    &[
+                        px(1, w),
+                        px(2, 20.),
+                        color([255, 0, 0]),
+                        vec![40, 1],
+                        number(35, alpha),
+                    ]
+                    .into_iter()
+                    .chain(animation)
+                    .collect::<Vec<_>>(),
+                )
+            };
+            let animated = card(
+                40.,
+                Some(keyframes(
+                    &[block(&[px(1, 40.)]), block(&[goal])],
+                    1000.,
+                    "linear",
+                    &[0],
+                )),
+            );
+            let edit = if full {
+                at(row(animated), 1)
+            } else {
+                set(2, 4, animated)
+            };
+            p.apply(&edit, 1.).unwrap().install_at(&mut t, ms(when));
+            t.sample_motion(ms(when));
+            assert!(t.layout(600., 20., f32::MAX).is_err());
+            let draw =
+                |t: &mut Tree, time, w| ordinary_pose(t, ms(time), row(card(w, None)), [600., 20.]);
+            drop(draw(&mut t, when, samples[0].1));
+            drop(t.motion_endpoints());
+            assert!(t.motion_active());
+            verify(&old, installed);
+            let deadline = if replace { 1400 } else { 1000 };
+            for (time, w) in samples {
+                let s = draw(&mut t, time, w);
+                s.size_frame.observe(ms(time));
+                t.motion_endpoints().observe(ms(time));
+                assert_eq!(t.motion_active(), time < deadline);
+            }
+            verify(&old, installed);
+        }
+    }
+}
