@@ -476,3 +476,102 @@ fn unmeasured_fill_edits_cannot_replace_the_running_interval_or_spend_the_retry_
         verify(&old, before);
     }
 }
+
+#[test]
+fn a_regular_reversal_and_a_same_name_remount_have_distinct_attachment_histories() {
+    #[derive(Debug, Clone, Copy)]
+    enum Detour {
+        Unchanged,
+        Refused,
+        Unmeasured,
+        Failed,
+        Dropped,
+        Displayed,
+        Remount,
+    }
+    use Detour::*;
+    let trace = |full: bool, path: Detour| {
+        let update = |attrs| {
+            if full {
+                at(row(attrs), 1)
+            } else {
+                set(2, 4, attrs)
+            }
+        };
+        let start = Instant::now();
+        let ms = |n| start + Duration::from_millis(n);
+        let mut t = Tree::for_session(0);
+        let mut p = Publisher::new(0);
+        let original = || owner(vec![1, 0], true, 1000.);
+        p.apply(&row(original()), 1.)
+            .unwrap()
+            .install_at(&mut t, start);
+        show(&mut t, start, 40);
+        let old = show(&mut t, ms(500), 170);
+        let tag = |s: &paint::Scene| s.hits.target_at(s.viewport, 5., 3.).unwrap().0;
+        match path {
+            Unchanged => (),
+            Refused => assert!(p.apply(&update(owner(triple(), true, 0.)), 1.).is_err()),
+            Remount => p
+                .apply(&order(1, 1, &[3]), 1.)
+                .unwrap()
+                .install_at(&mut t, ms(500)),
+            Unmeasured | Failed | Dropped | Displayed => {
+                p.apply(&update(owner(triple(), true, 1000.)), 1.)
+                    .unwrap()
+                    .install_at(&mut t, ms(500));
+                match path {
+                    Unmeasured => (),
+                    Failed => {
+                        t.sample_motion(ms(500));
+                        assert!(t.layout(600., 20., f32::MAX).is_err());
+                    }
+                    Dropped => {
+                        verify(&frame(&mut t, ms(500)), 40);
+                        drop(t.motion_endpoints());
+                    }
+                    _ => {
+                        show(&mut t, ms(500), 40);
+                        show(&mut t, ms(700), 122);
+                    }
+                }
+            }
+        }
+        let wire = if matches!(path, Remount) && !full {
+            patch(1, 1, &[edges(1, 1, &[2, 3]), node(2, 4, original(), &[])])
+        } else {
+            update(original())
+        };
+        p.apply(&wire, 1.).unwrap().install_at(&mut t, ms(750));
+        let s = frame(&mut t, ms(750));
+        assert_eq!(tag(&old) != tag(&s), matches!(path, Remount));
+        let width = |t: &Tree| t.layers.frames[t.elements.ids[&2]].width;
+        let first = width(&t);
+        verify(&s, first as usize);
+        s.size_frame.observe(ms(750));
+        t.motion_endpoints().observe(ms(750));
+        assert!(t.motion_active());
+        let one = frame(&mut t, ms(1000));
+        let second = width(&t);
+        verify(&one, second as usize);
+        one.size_frame.observe(ms(1000));
+        t.motion_endpoints().observe(ms(1000));
+        let active = t.motion_active();
+        show(&mut t, ms(1750), 300);
+        assert!(!t.motion_active());
+        verify(&old, 170);
+        (first, second, active)
+    };
+    for path in [
+        Unchanged, Refused, Unmeasured, Failed, Dropped, Displayed, Remount,
+    ] {
+        let sparse = trace(false, path);
+        assert_eq!(trace(true, path), sparse, "{path:?}");
+        match path {
+            Unchanged | Refused => assert_eq!(sparse, (235., 300., false)),
+            Displayed | Remount => assert_eq!(sparse, (40., 105., true)),
+            // §161: submission and input agreement only, pending the reversal decision.
+            Unmeasured | Failed | Dropped => (),
+        }
+    }
+}
