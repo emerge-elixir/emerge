@@ -394,3 +394,137 @@ fn replacing_the_parent_kind_keeps_the_child_run_and_changes_its_offer() {
         }
     }
 }
+
+#[test]
+fn a_root_wrapper_and_two_unshown_moves_preserve_the_original_three_cycles() {
+    for (axis, kind) in [(1, 1), (2, 3)] {
+        let across = 4 - kind;
+        let lane = |n| block(&[px(axis, n), px(3 - axis, 40.)]);
+        let wrapper = || node(40, 4, block(&[vec![1, 0], vec![2, 0]]), &[20]);
+        let peer = |id| {
+            node(
+                id,
+                4,
+                block(&[vec![1, 0], vec![2, 0], color([0, 0, 255]), vec![40, 1]]),
+                &[],
+            )
+        };
+        for dest in [kind, across] {
+            let doc = |moved: bool, fields: Vec<Bytes>| {
+                let root = node(
+                    20,
+                    across,
+                    block(&[px(axis, 200.), px(3 - axis, 80.)]),
+                    &[1, 10],
+                );
+                let owner = node(
+                    2,
+                    4,
+                    block(
+                        &[
+                            fields,
+                            vec![px(3 - axis, 16.), color([255, 0, 0]), vec![40, 1]],
+                        ]
+                        .concat(),
+                    ),
+                    &[],
+                );
+                let children = if moved {
+                    (&[3][..], &[2, 11][..])
+                } else {
+                    (&[2, 3][..], &[11][..])
+                };
+                let nodes = [
+                    root,
+                    node(1, kind, lane(200.), children.0),
+                    node(10, dest, lane(160.), children.1),
+                    owner,
+                    peer(3),
+                    peer(11),
+                ];
+                upload(
+                    &moved
+                        .then(wrapper)
+                        .into_iter()
+                        .chain(nodes)
+                        .collect::<Vec<_>>(),
+                )
+            };
+            for wrap_first in [false, true] {
+                for attach_first in [false, true] {
+                    for shift in [600, 1000, 2100] {
+                        let start = Instant::now();
+                        let at = |ms| start + Duration::from_millis(ms);
+                        let mut p = Publisher::new(0);
+                        let mut t = Tree::for_session(0);
+                        // A finite fill needs a main-axis pool; use a literal for the cross move.
+                        let (goal, mid, end) = if dest == kind {
+                            (vec![axis, 0], 70., 80.)
+                        } else {
+                            (px(axis, 160.), 100., 160.)
+                        };
+                        let keys = keyframes(
+                            &[block(&[px(axis, 40.)]), block(std::slice::from_ref(&goal))],
+                            1000.,
+                            "linear",
+                            &[2, 0, 0, 0, 3],
+                        );
+                        p.apply(&doc(false, vec![goal, keys]), 1.)
+                            .unwrap()
+                            .install_at(&mut t, start);
+                        let k = t.elements.ids[&2];
+                        let tag = Attachment(k, t.elements.slots[k].attachment);
+                        frame(&mut t, start);
+                        t.motion_endpoints().observe(start);
+                        let old = frame(&mut t, at(500));
+                        compare(&t, &old, doc(false, vec![px(axis, mid)]), tag);
+                        let pin = old.rasterize().unwrap();
+                        t.motion_endpoints().observe(at(500));
+                        let wrap = patch(20, 40, &[wrapper()]);
+                        let mut first = [
+                            edges(20, across, &[1, 10, 30]),
+                            edges(1, kind, &[3]),
+                            node(30, kind, lane(120.), &[2]),
+                        ];
+                        let mut second = [edges(20, across, &[1, 10]), edges(10, dest, &[2, 11])];
+                        if attach_first {
+                            first.reverse();
+                            second.reverse();
+                        }
+                        let moves = [patch(20, 20, &first), patch(20, 20, &second)];
+                        let edits = if wrap_first {
+                            [&wrap, &moves[0], &moves[1]]
+                        } else {
+                            [&moves[0], &moves[1], &wrap]
+                        };
+                        for edit in edits {
+                            p.apply(edit, 1.).unwrap().install_at(&mut t, at(shift));
+                        }
+                        t.sample_motion(at(shift));
+                        assert!(t.layout(200., 240., f32::MAX).is_err());
+                        assert!(old.hits.has_target(tag));
+                        assert!(old.rasterize().unwrap() == pin);
+
+                        for ms in [shift, shift + 100, 3000] {
+                            let s = frame(&mut t, at(ms));
+                            let phase = if ms == 3000 {
+                                1.
+                            } else {
+                                (ms % 1000) as f64 / 1000.
+                            };
+                            compare(
+                                &t,
+                                &s,
+                                doc(true, vec![px(axis, 40. + (end - 40.) * phase)]),
+                                tag,
+                            );
+                            s.size_frame.observe(at(ms));
+                            t.motion_endpoints().observe(at(ms));
+                            assert_eq!(t.motion_active(), ms < 3000);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

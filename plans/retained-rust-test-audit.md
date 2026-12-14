@@ -175,8 +175,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0571 (partial) | [Move and retarget in one patch (§153)](partial-coverage.md): Interrupt a running fill change using its last installed 170px in the other lane. Check both peer allocations and delayed delivery. Introducing a new policy over regular motion instead fails atomically. |
 | T0568 (partial) | [Moving an already repriced hold (§154)](partial-coverage.md): Move an early finisher with a visible remaining hold. Check the original 2s deadline, both lanes, the lost release, retry and idle replay on both axes. |
 | T0582 (partial) | [Arrival and withdrawal at a moved hold (§155)](partial-coverage.md): Fail and retry a new peer before or at the migrated deadline. Check both lanes through independent completion or withdrawal, including empty pixels and absent hits. |
+| T0579 (partial) | [Wrapping and moving twice without display (§156)](partial-coverage.md): Vary root wrapping and patch record order around a temporary lane. Retry at an interior phase, exact repeat and skipped repeat, checking the same attachment and ordinary frames through release. |
 
-These 507 cases move to **Witness**: 936 witnessed, 81 partial, 0 gaps, 51 changed, 119 retired (including the separate contract change below).
+These 508 cases move to **Witness**: 937 witnessed, 80 partial, 0 gaps, 51 changed, 119 retired (including the separate contract change below).
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 
