@@ -846,3 +846,96 @@ fn a_fill_entrance_starts_the_entire_regular_table_before_its_peer_finishes() {
         }
     }
 }
+
+#[test]
+fn a_completed_fill_entrance_returns_to_base_ink_before_the_joint_release() {
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    for (axis, kind, fade) in [(1, 1, false), (1, 1, true), (2, 3, true)] {
+        let parent = |room| block(&[px(axis, room), px(3 - axis, 12.)]);
+        let doc = |room, red, alpha, blue, live| {
+            let cell = |ink, size, opacity, policy| {
+                block(
+                    &[
+                        color(ink),
+                        px(3 - axis, 12.),
+                        vec![40, 1],
+                        number(35, opacity),
+                        if live { vec![axis, 0] } else { px(axis, size) },
+                    ]
+                    .into_iter()
+                    .chain(live.then_some(policy))
+                    .collect::<Vec<_>>(),
+                )
+            };
+            let keys = |paint: bool, duration| {
+                let row = |length, a| {
+                    block(
+                        &[length]
+                            .into_iter()
+                            .chain(paint.then(|| number(35, a)))
+                            .collect::<Vec<_>>(),
+                    )
+                };
+                keyframes(
+                    &[row(px(axis, 40.), 0.1), row(vec![axis, 0], 0.9)],
+                    duration,
+                    "linear",
+                    &[0],
+                )
+            };
+            upload(&[
+                node(1, kind, parent(room), &[2, 3]),
+                node(
+                    2,
+                    4,
+                    cell([255, 0, 0], red, alpha, enter(keys(fade, 1000.))),
+                    &[],
+                ),
+                node(3, 4, cell([0, 0, 255], blue, 1., keys(false, 2000.)), &[]),
+            ])
+        };
+        let wire = doc(600., 0., 0.25, 0., true);
+        let mut p = Publisher::new(0);
+        let mut t = Tree::for_session(0);
+        p.apply(&wire, 1.).unwrap().install_at(&mut t, start);
+        let show = |t: &mut Tree, ms, red, alpha, blue, install| {
+            let room = if ms > 2000 { 800. } else { 600. };
+            let wh = if axis == 1 {
+                [room as f32, 12.]
+            } else {
+                [12., room as f32]
+            };
+            let s = super::disjoint::ordinary_pose(
+                t,
+                at(ms),
+                doc(room, red, if fade { alpha } else { 0.25 }, blue, false),
+                wh,
+            );
+            if install {
+                s.size_frame.observe(at(ms));
+                t.motion_endpoints().observe(at(ms));
+            }
+            s
+        };
+        show(&mut t, 0, 40., 0.1, 40., true);
+        let pin = show(&mut t, 500, 170., 0.5, 105., true);
+        let old = pin.rasterize().unwrap();
+        show(&mut t, 1000, 300., 0.25, 170., false);
+        assert!(t.motion_active());
+        show(&mut t, 1250, 300., 0.25, 202.5, true);
+        assert!(t.motion_active());
+        show(&mut t, 1500, 300., 0.25, 235., true);
+        show(&mut t, 2000, 300., 0.25, 300., false);
+        assert!(t.motion_active());
+        show(&mut t, 2000, 300., 0.25, 300., true);
+        assert!(!t.motion_active());
+        show(&mut t, 2000, 300., 0.25, 300., true);
+        p.apply(&set(1, kind, parent(800.)), 1.)
+            .unwrap()
+            .install_at(&mut t, at(2500));
+        show(&mut t, 2500, 400., 0.25, 400., true);
+        assert!(!t.motion_active());
+        assert!(pin.rasterize().unwrap() == old);
+    }
+}

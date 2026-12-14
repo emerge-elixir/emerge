@@ -16,7 +16,7 @@ impl Track {
         if let Property::Enter(s, b, _) = &self.property
             && s.fill_alpha
         {
-            return b.attrs.fill_return();
+            return b.attrs.fill_fade_axis();
         }
         if self.fill_entrance() && self.pose.motion_effect == MotionEffect::RowKeyframes(false) {
             return Some(0);

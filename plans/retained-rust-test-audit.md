@@ -203,12 +203,13 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0761 (partial) | [Right-aligned text under a live loop (§188)](partial-coverage.md): Placement moves the label and its local pick without measurement, new glyph queries or strike replacement. Both public contracts exclude direct alignment keys. |
 | T0700 (partial) | [Isolated endpoint charges (§189)](partial-coverage.md): Read-only allocation ignores a 999→800 loop before layout and across reset. An alternate 50px cap leaves 550px under D6; the live scene and clock are untouched. |
 | T0335 (partial) | [Viewport-owned change release (§§190–191)](partial-coverage.md): Weighted root Row and Column changes keep their clock on resize, release to 600/200 at exactly 1s and drain. Real edits use installed geometry even alongside a resize. |
+| T0392 (partial) | [Base ink during the joint hold (§194)](partial-coverage.md): Release opacity to 0.25 while keeping the 300px entrance allocation beside a growing finite sibling. Check retry, pinned ink and hits, quiet release, and idle reallocation on both axes. |
 
-These 562 cases move to **Witness**: 991 witnessed, 20 partial, 0 gaps, 54 changed, 122 retired (including the separate dispositions below).
+These 563 cases move to **Witness**: 992 witnessed, 19 partial, 0 gaps, 54 changed, 122 retired (including the separate dispositions below).
 
 **T0547 moves from Partial to Changed.** [The installed entrance handoff (§193)](partial-coverage.md) starts all fields of `animate` at the owner’s own installed release. [Fixed-clock checks](../native/emerge_skia/src/tree/tests/motion/enter.rs) distinguish a common start from both legacy split clocks and waiting for the slower sibling.
 
-**T0392 and T0432–433 remain Partial.** [The held-entrance comparison (§192)](partial-coverage.md) shows a distinct release to base opacity or a pending change on `main`. The regular successor does not establish either case.
+**T0432–433 remain Partial.** [The held-entrance comparison (§192)](partial-coverage.md) shows a distinct release to a pending change on `main`. Neither the regular successor nor restoring base opacity establishes the change handoff or its failed-release clock.
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 

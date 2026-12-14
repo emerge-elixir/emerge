@@ -89,7 +89,7 @@ impl Attrs {
         self.has_rules() || self.states.rules
     }
     pub fn priced_group(&self) -> bool {
-        self.fill_return().is_some()
+        self.fill_fade_axis().is_some()
             || matches!(self.motion_effect, MotionEffect::ChangeGroup(m, _) if m & super::motion::fields::Field::Alpha.bit()!=0)
             || matches!(
                 self.motion_effect,

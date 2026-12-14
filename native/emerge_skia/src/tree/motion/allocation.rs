@@ -450,6 +450,13 @@ impl Motion {
         t.cache_interval(basis, [from, ends[1]], anchor, 0., peers);
         t.peer_clock = Some(run.clone());
     }
+    // Without a successor, dropping the charge would give the early finisher
+    // all residual space. Its paint has already reverted to the base.
+    pub(super) fn waits_for_fill_peer(&self, t: &Track) -> bool {
+        matches!(t.property, Property::Enter(..))
+            && !t.source.attrs.animation.follows()
+            && matches!(t.allocation.map(|a|a.peers), Some(Peers::Pair{peer,..}) if self.tracks.get(&peer).is_some_and(|p| !p.terminal))
+    }
     pub(in crate::tree) fn return_boundary(&self, k: Key) -> Option<Instant> {
         let t = self.tracks.get(&k)?;
         (t.allocation?.peers == Peers::Returning).then_some(t.start)

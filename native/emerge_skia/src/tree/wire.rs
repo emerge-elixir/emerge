@@ -403,10 +403,8 @@ impl Attrs {
             && self.exit_axes() == 0
             && self.layout_scale.is_none()
     }
-    pub(super) fn fill_return(&self) -> Option<usize> {
-        self.motion_effect
-            .keyframe_axis()
-            .filter(|_| self.animation.follows())
+    pub(super) fn fill_fade_axis(&self) -> Option<usize> {
+        Subtree::fade_axis(self.enter_geometry)
     }
     pub(super) fn has_fill_enter(&self) -> bool {
         self.motion_effect == MotionEffect::FillEnter
@@ -691,7 +689,9 @@ fn decode_funded(
         }
     }
     if fade_enter.is_some() || fade_return.is_some() {
-        let Some((axis, offset)) = fade_enter.filter(|(i, _)| Some(*i) == fade_return) else {
+        let Some((axis, offset)) =
+            fade_enter.filter(|(i, _)| !a.animation.sampled() || Some(*i) == fade_return)
+        else {
             return Err(
                 "a fill/opacity handoff requires matching entrance and regular keys".into(),
             );
@@ -707,17 +707,26 @@ fn decode_funded(
             return Err("a fill/opacity handoff requires an independent fill cell".into());
         }
         largest_px[axis] = largest_px[axis].max(ENTER_OFFSET_LIMIT);
-        a.motion_effect = [
-            MotionEffect::RowKeyframes(false),
-            MotionEffect::ColumnKeyframes(false),
-        ][axis];
-        a.animation.0 |= AnimationDecl::FOLLOW;
-        a.shape_at[1] = offset as u32;
-        a.shape_at[2] = FILL_TO_PIXEL;
-        a.shape_at[3] = 2;
-        a.enter_geometry = Subtree::FILL_RETURN << axis;
+        if fade_return.is_some() {
+            a.motion_effect = [
+                MotionEffect::RowKeyframes(false),
+                MotionEffect::ColumnKeyframes(false),
+            ][axis];
+            a.animation.0 |= AnimationDecl::FOLLOW;
+            a.shape_at[1] = offset as u32;
+            a.shape_at[2] = FILL_TO_PIXEL;
+            a.shape_at[3] = 2;
+        } else {
+            a.animation.set_offset(offset);
+            a.motion_effect = MotionEffect::Enter;
+            a.shape_at[2] = PIXEL_TO_FILL;
+            a.shape_at[3] = 1;
+        }
+        a.enter_geometry = Subtree::FILL_FADE << axis;
         if !live {
-            regular::Spec::from_attrs(&a, raw).apply(raw, 0., &mut a);
+            if fade_return.is_some() {
+                regular::Spec::from_attrs(&a, raw).apply(raw, 0., &mut a);
+            }
             a.motion_effect = MotionEffect::None;
             a.animation = AnimationDecl::default();
             a.enter_geometry = 0;

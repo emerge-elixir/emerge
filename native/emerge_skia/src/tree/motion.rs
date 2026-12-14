@@ -407,6 +407,9 @@ impl Track {
                 field.write(run.from, &mut self.pose);
             }
             Property::Enter(_, _, Pending::Group(g)) => g.write(&mut self.pose),
+            Property::Enter(s, captured, _) if s.fill_alpha => {
+                Spec::bind_fill_axis(captured, &mut self.pose)
+            }
             _ => (),
         }
     }
@@ -1095,27 +1098,30 @@ impl Tree {
     pub(crate) fn motion_endpoints(&self) -> Endpoints {
         let m = &self.elements.attrs.motion;
         let mut retires_exit = false;
-        let points: Vec<_> =
-            m.active
-                .iter()
-                .filter_map(|k| {
-                    let t = &m.tracks[k];
-                    if let Some(first) = &t.first
-                        && first.get().is_none()
-                    {
-                        #[cfg(test)]
-                        if t.current == Sample::Base {
-                            return None;
-                        }
-                        return Some(first.clone());
+        let points: Vec<_> = m
+            .active
+            .iter()
+            .filter_map(|k| {
+                let t = &m.tracks[k];
+                if let Some(first) = &t.first
+                    && first.get().is_none()
+                {
+                    #[cfg(test)]
+                    if t.current == Sample::Base {
+                        return None;
                     }
-                    let end = t.end.as_ref().filter(|p| {
-                        t.terminal && !t.holding_at(m.sampled_at) && p.get().is_none()
-                    })?;
-                    retires_exit |= matches!(t.property, Property::Exit(..));
-                    Some(end.clone())
-                })
-                .collect();
+                    return Some(first.clone());
+                }
+                let end = t.end.as_ref().filter(|p| {
+                    t.terminal
+                        && !t.holding_at(m.sampled_at)
+                        && !m.waits_for_fill_peer(t)
+                        && p.get().is_none()
+                })?;
+                retires_exit |= matches!(t.property, Property::Exit(..));
+                Some(end.clone())
+            })
+            .collect();
         Endpoints {
             points: (!points.is_empty()).then(|| points.into()),
             retires_exit,

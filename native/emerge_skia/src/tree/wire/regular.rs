@@ -656,9 +656,16 @@ impl Spec {
             .expect("validated captured entrance field")
             .1
     }
+    pub fn bind_fill_axis(captured: &declaration::Block, a: &mut Attrs) {
+        let i = captured.attrs.fill_fade_axis().unwrap();
+        a.motion_effect = [
+            MotionEffect::RowKeyframes(false),
+            MotionEffect::ColumnKeyframes(false),
+        ][i];
+    }
     pub fn apply_enter(self, captured: &declaration::Block, pos: f64, a: &mut Attrs) {
         if self.fill_alpha {
-            a.motion_effect = captured.attrs.motion_effect;
+            Self::bind_fill_axis(captured, a);
         }
         if captured.attrs.has_fill_enter() {
             // Bind the captured allocation table; fitting installs its pixel width.
@@ -676,7 +683,7 @@ impl Spec {
             Self::read_rows(
                 raw,
                 data,
-                (a.has_fill_enter() || a.fill_return().is_some()).then_some(1),
+                (a.has_fill_enter() || a.fill_fade_axis().is_some()).then_some(1),
                 false,
             )
             .expect("validated paired entrance")
@@ -708,7 +715,8 @@ impl Spec {
         Self::read_rows(
             raw,
             data,
-            a.motion_effect.length_table().then_some(a.shape_at[3]),
+            (a.motion_effect.length_table() || a.fill_fade_axis().is_some())
+                .then_some(a.shape_at[3]),
             a.motion_effect.material(),
         )
         .expect("validated regular spec")

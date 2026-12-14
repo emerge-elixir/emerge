@@ -41,6 +41,46 @@ defmodule EmergeSkia.LiveLengthChangeTest do
   defp viewport_lane(:column), do: {{10, 80}, &column/2, &height/1, width(fill()), 40}
 
   for policy <- [:reject, :warn_and_skip], axis <- [:row, :column] do
+    test "#{policy} returns to base opacity while the #{axis} peer is still growing" do
+      {size, lane, length, cross, stride} = viewport_lane(unquote(axis))
+
+      scene = fn ->
+        lane.([length.(px(80)), cross], [
+          el(
+            [
+              cross,
+              length.(fill()),
+              Background.color(:red),
+              Transform.alpha(0.25),
+              Animation.animate_enter(
+                [[length.(px(8)), Transform.alpha(0.1)], [length.(fill()), Transform.alpha(0.9)]],
+                500,
+                :linear
+              )
+            ],
+            none()
+          ),
+          el(
+            [
+              cross,
+              length.(fill()),
+              Background.color(:blue),
+              Animation.animate([[length.(px(8))], [length.(fill())]], 1000, :linear)
+            ],
+            none()
+          )
+        ])
+      end
+
+      Headless.mount(size, scene, [], unsupported_features: unquote(policy))
+      pixel = fn pixels, pos -> binary_part(pixels, pos * stride, 4) end
+      blue = <<0, 0, 255, 255>>
+      assert pixel.(Headless.pixels(), 0) == <<26, 0, 0, 26>>
+      held = fn frame -> pixel.(frame, 39) == <<64, 0, 0, 64>> and pixel.(frame, 40) == blue end
+      Headless.pixels_matching(&(held.(&1) and pixel.(&1, 68) == blue and pixel.(&1, 76) != blue))
+      Headless.pixels_matching(&(held.(&1) and pixel.(&1, 79) == blue))
+    end
+
     test "#{policy} starts regular opacity and size together after the #{axis} entrance" do
       {size, lane, length, cross, stride} = viewport_lane(unquote(axis))
 

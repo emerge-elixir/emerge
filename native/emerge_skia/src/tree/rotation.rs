@@ -189,6 +189,7 @@ impl Subtree {
     fn accepts_enter_successor(&mut self, a: &Attrs) -> bool {
         if !a.animation.sampled()
             || a.motion_effect == MotionEffect::Enter
+            || a.fill_fade_axis().is_some()
             || self.fill_enter() && (a.has_fill_enter() || a.allows_deferred_width())
         {
             return true;
@@ -209,12 +210,12 @@ impl Subtree {
     }
     pub fn with_layout(mut self, shape: Shape, a: &Attrs) -> Result<Self, String> {
         let fill_enter = self.fill_enter() || a.has_fill_enter();
-        let returning = self.captured_return().or(a.fill_return());
-        if let Some(i) = returning
+        let fade = self.captured_fade().or(a.fill_fade_axis());
+        if let Some(i) = fade
             && (self.mounts != 0
                 || self.children.pool & Dependencies::NONEMPTY != 0
                 || a.sizing.axis(i) != Length::Fill
-                || a.animation.sampled() && a.fill_return() != Some(i)
+                || a.animation.sampled() && a.fill_fade_axis() != Some(i)
                 || a.states.any()
                 || a.animation.has_exit()
                 || a.rotation != Rotation::default()
@@ -386,8 +387,13 @@ impl Subtree {
         if (kids.adjacent_pool(0) || kids.adjacent_pool(1)) && !forward_pair {
             return Err("adjacent length keys require a fixed linear pair with one once-only pixel-to-fill peer".into());
         }
-        if kids.pool & Dependencies::FILL_ENTER != 0 && kids.edge & Dependencies::PIXEL_GOAL != 0 {
-            if !forward_pair || !kids.multiple(usize::from(shape == Shape::Column)) {
+        if kids.pool & Dependencies::FILL_ENTER != 0
+            && (kids.multiple(0) || kids.multiple(1) || kids.edge & Dependencies::PIXEL_GOAL != 0)
+        {
+            if !forward_pair
+                || kids.edge & Dependencies::FORWARD_LEAF == 0
+                || !kids.multiple(usize::from(shape == Shape::Column))
+            {
                 return Err(
                     "a fill/opacity handoff requires a fixed pair with one pixel-to-fill sibling"
                         .into(),
@@ -576,23 +582,25 @@ impl Subtree {
         let width_peer = dynamic_peer(
             0,
             b.width,
-            matches!(
-                a.allocation_effect(),
-                MotionEffect::ChangeWidth
-                    | MotionEffect::FillEnter
-                    | MotionEffect::ShareWidth
-                    | MotionEffect::RowKeyframes(_)
-            ),
+            fade == Some(0)
+                || matches!(
+                    a.allocation_effect(),
+                    MotionEffect::ChangeWidth
+                        | MotionEffect::FillEnter
+                        | MotionEffect::ShareWidth
+                        | MotionEffect::RowKeyframes(_)
+                ),
         );
         let height_peer = dynamic_peer(
             1,
             b.height,
-            matches!(
-                a.allocation_effect(),
-                MotionEffect::ChangeHeight
-                    | MotionEffect::ShareHeight
-                    | MotionEffect::ColumnKeyframes(_)
-            ),
+            fade == Some(1)
+                || matches!(
+                    a.allocation_effect(),
+                    MotionEffect::ChangeHeight
+                        | MotionEffect::ShareHeight
+                        | MotionEffect::ColumnKeyframes(_)
+                ),
         );
         let solo = |axis| {
             u8::from(
@@ -656,14 +664,14 @@ impl Subtree {
                 && a.motion_effect.keyframe_axis() == Some(0)
                 && matches!(a.shape_at[2], LOOP_FORWARD | PIXEL_TO_WEIGHT);
         self.own = Dependencies {
-            row_widths: (u8::from(fill_enter) * (Dependencies::REGULAR | Dependencies::SOLO))
+            row_widths: (u8::from(fill_enter) * Dependencies::REGULAR)
+                | (u8::from(fill_enter && b.width != Length::Fill) * Dependencies::SOLO)
                 | (u8::from(!wrap_peer) * Dependencies::INVALID_WRAP_PEER)
                 | solo(0)
                 | (u8::from(a.allocation_effect() == MotionEffect::ShareWidth)
                     * Dependencies::CHANGE_FILL)
                 | (u8::from(
-                    returning == Some(0)
-                        || matches!(a.motion_effect, MotionEffect::RowKeyframes(_)),
+                    fade == Some(0) || matches!(a.motion_effect, MotionEffect::RowKeyframes(_)),
                 ) * Dependencies::REGULAR)
                 | (u8::from(!fill_enter && a.allocation_effect() == MotionEffect::ChangeWidth)
                     * Dependencies::CHANGE_PX)
@@ -675,8 +683,7 @@ impl Subtree {
                 ) * Dependencies::FORWARD)
                 | (u8::from(projects_offer) * Dependencies::PROJECTS)
                 | (u8::from(
-                    returning == Some(1)
-                        || matches!(a.motion_effect, MotionEffect::ColumnKeyframes(_)),
+                    fade == Some(1) || matches!(a.motion_effect, MotionEffect::ColumnKeyframes(_)),
                 ) * Dependencies::REGULAR)
                 | (u8::from(a.allocation_effect() == MotionEffect::ChangeHeight)
                     * Dependencies::CHANGE_PX)
@@ -689,7 +696,7 @@ impl Subtree {
             pool: (u8::from(
                 a.motion_effect.keyframe_axis().is_some() && a.shape_at[2] == FILL_TURN,
             ) * Dependencies::TURN)
-                | (u8::from(fill_enter || returning.is_some()) * Dependencies::FILL_ENTER)
+                | (u8::from(fill_enter || fade.is_some()) * Dependencies::FILL_ENTER)
                 | (u8::from(
                     a.motion_effect.keyframe_axis().is_some() && a.shape_at[2] == RESTART_FILL,
                 ) * Dependencies::RESTART)
@@ -715,7 +722,7 @@ impl Subtree {
                 } else {
                     0
                 }
-                | if returning.is_some()
+                | if fade.is_some() && a.animation.follows()
                     || a.motion_effect.keyframe_axis().is_some() && a.shape_at[2] == FILL_TO_PIXEL
                 {
                     Dependencies::PIXEL_GOAL

@@ -42,7 +42,7 @@ defmodule HeldEntrance do
       rescue
         e in RuntimeError ->
           case Exception.message(e) do
-            "renderer_upload failed: " <> reason when mode not in [:solo, :regular, :vertical] ->
+            "renderer_upload failed: " <> reason when mode == :change ->
               IO.inspect({mode, :refused, reason})
 
             _ ->
