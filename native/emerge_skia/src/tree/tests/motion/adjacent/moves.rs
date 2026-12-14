@@ -615,3 +615,97 @@ fn moved_hold(join: Option<(u64, bool)>) {
         lanes.check(&pin, tag, false, 300, 170);
     }
 }
+
+#[test]
+fn a_structural_edit_cannot_qualify_a_symbolic_source_by_equal_pixel_width() {
+    enum Source {
+        Moving,
+        Capped,
+        Plain,
+    }
+    let lanes = Lanes(1);
+    let cell = |width, armed: bool| {
+        block(
+            &[width, px(2, 12.), color([255, 0, 0]), vec![40, 1]]
+                .into_iter()
+                .chain(armed.then(|| sidebar::policy("width", 1000., "linear")))
+                .collect::<Vec<_>>(),
+        )
+    };
+    let plain = |w| cell(px(1, w), true);
+    for reverse in [false, true] {
+        for source in [Source::Moving, Source::Capped, Source::Plain] {
+            let start = Instant::now();
+            let at = |ms| start + Duration::from_millis(ms);
+            let mut p = Publisher::new(0);
+            let mut t = Tree::for_session(0);
+            let blue = || lanes.peer([0, 0, 255]);
+            let (a, b) = match source {
+                Source::Moving => (
+                    two_keys(1, px(1, 40.), vec![1, 0], 1000., [255, 0, 0]),
+                    owner(1, false, 2000., "linear", &[0]),
+                ),
+                Source::Capped => (cell(bounded::bound(1, 4, 170., None, false), false), blue()),
+                Source::Plain => (cell(px(1, 170.), false), blue()),
+            };
+            let original = lanes.doc(a, b);
+            p.apply(&original, 1.).unwrap().install_at(&mut t, start);
+            let k = t.elements.ids[&2];
+            let tag = Attachment(k, t.elements.slots[k].attachment);
+            let show = |t: &mut Tree, ms, moved, a, b| {
+                let s = lanes.draw(t, at(ms));
+                lanes.check(&s, tag, moved, a, b);
+                s.size_frame.observe(at(ms));
+                t.motion_endpoints().observe(at(ms));
+                s
+            };
+            let moving = matches!(source, Source::Moving);
+            let (a, b) = if moving { (40, 40) } else { (170, 430) };
+            show(&mut t, 0, false, a, b);
+            let width = if moving { 105 } else { 430 };
+            let pin = show(&mut t, 500, false, 170, width);
+            let mut fields = [attr_record(2, 4, plain(170.)), attr_record(3, 4, blue())];
+            if reverse {
+                fields.reverse();
+            }
+            let [first, last] = fields;
+            let edit = patch(
+                20,
+                20,
+                &[
+                    edges(20, 3, &[1, 10]),
+                    edges(1, 1, &[3]),
+                    edges(10, 1, &[2, 11]),
+                    first,
+                    last,
+                ],
+            );
+            if matches!(source, Source::Plain) {
+                p.apply(&edit, 1.).unwrap().install_at(&mut t, at(500));
+                show(&mut t, 500, true, 170, 600);
+                p.apply(&set(2, 4, plain(100.)), 1.)
+                    .unwrap()
+                    .install_at(&mut t, at(500));
+                show(&mut t, 500, true, 170, 600);
+                show(&mut t, 1000, true, 135, 600);
+                show(&mut t, 1500, true, 100, 600);
+            } else {
+                assert_eq!(
+                    p.apply(&edit, 1.).err().as_deref(),
+                    Some(
+                        "attach pixel-width change at the unchanged plain width before retargeting"
+                    )
+                );
+                assert!(t.encode() == original);
+                show(&mut t, 500, false, 170, width);
+                if moving {
+                    show(&mut t, 1000, false, 300, 170);
+                    assert!(t.motion_active());
+                    show(&mut t, 2000, false, 300, 300);
+                }
+            }
+            assert!(!t.motion_active());
+            lanes.check(&pin, tag, false, 170, width);
+        }
+    }
+}
