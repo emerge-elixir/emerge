@@ -368,3 +368,111 @@ fn two_independent_rows_commit_both_terminal_splits_or_neither() {
         assert!(r.tree.layers.trace.is_empty());
     }
 }
+
+#[test]
+fn unmeasured_fill_edits_cannot_replace_the_running_interval_or_spend_the_retry_clock() {
+    enum Edit {
+        Coalesced,
+        Reversed,
+        Due,
+        Reoffer,
+        Retry,
+        Cancel,
+        First,
+    }
+    use Edit::*;
+    for edit in [Coalesced, Reversed, Due, Reoffer, Retry, Cancel, First] {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut p = Publisher::new(0);
+        let mut t = Tree::for_session(0);
+        let fixed = || owner(px(1, 40.), false, 2000.);
+        p.apply(&row(fixed()), 1.)
+            .unwrap()
+            .install_at(&mut t, start);
+        let mut set_width = |t: &mut Tree, ms, attrs| {
+            p.apply(&set(2, 4, attrs), 1.)
+                .unwrap()
+                .install_at(t, at(ms))
+        };
+        let first = show(&mut t, start, 40);
+        let old = if matches!(edit, First) {
+            first
+        } else {
+            set_width(&mut t, 0, owner(vec![1, 0], false, 2000.));
+            show(&mut t, start, 40);
+            show(&mut t, at(500), 105)
+        };
+        let before = if matches!(edit, First) { 40 } else { 105 };
+        let pending = if matches!(edit, Cancel) {
+            block(&[vec![1, 0], px(2, 20.), color([255, 0, 0]), vec![40, 1]])
+        } else {
+            owner(triple(), false, 1000.)
+        };
+        set_width(
+            &mut t,
+            if matches!(edit, Coalesced) { 750 } else { 500 },
+            pending,
+        );
+        if !matches!(edit, Coalesced) {
+            t.sample_motion(at(500));
+            assert!(t.layout(600., 20., f32::MAX).is_err());
+        }
+        verify(&old, before);
+        match edit {
+            Coalesced | Reversed | Due => {
+                let due = matches!(edit, Due);
+                set_width(
+                    &mut t,
+                    if due { 2000 } else { 750 },
+                    owner(vec![1, 0], false, 9000.),
+                );
+                if !due {
+                    let s = frame(&mut t, at(750));
+                    assert_eq!(t.layers.frames[t.elements.ids[&2]].width, 137.5);
+                    for (x, id, local) in [(137., 2, 137.), (138., 3, 0.5)] {
+                        let (_, hit, u, _) = s.hits.target_at(s.viewport, x, 3.).unwrap();
+                        assert_eq!((hit, u), (id, local));
+                    }
+                    s.size_frame.observe(at(750));
+                    show(&mut t, at(1000), 170);
+                    assert!(t.motion_active());
+                }
+                show(&mut t, at(2000), 300);
+            }
+            Reoffer => {
+                set_width(&mut t, 2000, owner(vec![1, 0], false, 2000.));
+                // A different resolved destination is an edit even at the old deadline.
+                p.apply(&set(1, 1, block(&[px(1, 800.), px(2, 20.)])), 1.)
+                    .unwrap()
+                    .install_at(&mut t, at(2000));
+                for (ms, width) in [(2000, 105.), (3000, 252.5), (4000, 400.)] {
+                    t.sample_motion(at(ms));
+                    t.refresh(800., 20., 1.).unwrap();
+                    let s = t.seal().unwrap();
+                    assert_eq!(t.layers.frames[t.elements.ids[&2]].width, width);
+                    assert_eq!(s.hits.target_at(s.viewport, width + 2., 3.).unwrap().1, 3);
+                    s.size_frame.observe(at(ms));
+                    assert_eq!(t.motion_active(), ms < 4000);
+                }
+            }
+            Retry => {
+                show(&mut t, at(750), 105);
+                show(&mut t, at(1150), 243);
+                assert!(t.motion_active());
+                show(&mut t, at(1750), 450);
+            }
+            Cancel => {
+                show(&mut t, at(750), 300);
+                assert!(!t.elements.attrs.motion.has_tracks());
+            }
+            First => {
+                set_width(&mut t, 750, fixed());
+                show(&mut t, at(750), 40);
+            }
+        }
+        assert!(!t.motion_active());
+        assert!(!t.sample_motion(at(12000)));
+        verify(&old, before);
+    }
+}
