@@ -208,6 +208,8 @@ These 558 cases move to **Witness**: 987 witnessed, 28 partial, 0 gaps, 53 chang
 
 **T0486 moves from Partial to Changed.** **T0491 moves from Partial to Changed.** [Parent loop resets (§§167–168)](partial-coverage.md): a finite child uses its own phase and the current pixel or mixed parent offer, not the last sampled offer. [The regression](../native/emerge_skia/src/tree/tests/motion/viewport/boundaries.rs) checks the split and inverse picks across both axes and skipped samples.
 
+**T0160 remains Partial pending headless GL policy.** [The four-build check (§184)](partial-coverage.md) reproduced refusal of explicit binary GL and automatic and explicit GL PRIME before any device probe, despite working Wayland GL and explicit Vulkan PRIME.
+
 ## Findings at the audited revision
 
 Of **1,187 removed tests**, **1,068** have an observable part. For **589** of those I found only partial coverage or no targeted check. Several tests defend the same behavior; these numbers count old test functions, **not** unique requirements, failing tests or percentages of parity.
