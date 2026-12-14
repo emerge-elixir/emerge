@@ -42,6 +42,14 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     %{el | attrs: Map.put(el.attrs, :image_size, {0, 0})}
   end
 
+  test "alignment remains a placement attribute, not a discrete keyframe" do
+    loop = Animation.animate([[align_left()], [align_right()]], 100, :linear, :loop)
+
+    assert_raise ArgumentError, ~r/only supports animatable attributes; got :align_x/, fn ->
+      el([loop], text("Aligned"))
+    end
+  end
+
   test "an upward forecast never borrows a third or Nearby edge; keep the legal fixed pair after projection" do
     run = Animation.animate([[width(px(40))], [width(fill())]], 600, :linear, :loop)
     child = el([height(px(10)), run, Event.on_click(:owner)], none())

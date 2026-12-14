@@ -200,8 +200,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0148 (partial) | [Automatic Wayland selection (§§181–182)](partial-coverage.md): Omitted and automatic API requests select Vulkan, OpenGL or CPU raster in that order. Four matched builds, unavailable-driver controls, actual installed pixels and explicit dispatch checked; fatal validation errors do not fall through. |
 | T0168 (partial) | [macOS host admission (§183)](partial-coverage.md): Public GL and explicit raster presentation requests raise before connecting or consuming a host request. A Unix socket peer verified the actual client handshake and uninterrupted automatic, Metal and raster tags, not Darwin rendering. |
 | T0160 (partial) | [Headless GPU drawing and DMA-BUF export (§§184–186)](partial-coverage.md): Binary and PRIME output on standalone GL and Vulkan, strict requests, hardware auto priority, installed captures and four live producer/consumer pairs. |
+| T0761 (partial) | [Right-aligned text under a live loop (§188)](partial-coverage.md): Placement moves the label and its local pick without measurement, new glyph queries or strike replacement. Both public contracts exclude direct alignment keys. |
 
-These 559 cases move to **Witness**: 988 witnessed, 24 partial, 0 gaps, 53 changed, 122 retired (including the separate dispositions below).
+These 560 cases move to **Witness**: 989 witnessed, 23 partial, 0 gaps, 53 changed, 122 retired (including the separate dispositions below).
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 

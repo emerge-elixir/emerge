@@ -197,3 +197,78 @@ fn a_label_edit_cannot_replace_the_width_imposed_by_a_running_slot() {
         assert!(!r.tree.motion_active());
     }
 }
+
+#[test]
+fn a_loop_places_right_aligned_text_without_remeasuring_or_replacing_its_strike() {
+    let doc = |width| {
+        upload(&[
+            node(1, 4, block(&[width, px(2, 60.)]), &[2]),
+            node(
+                2,
+                5,
+                block(&[text("Aligned")[2..].to_vec(), vec![5, 2], vec![40, 1]]),
+                &[],
+            ),
+        ])
+    };
+    let spec = keyframes(
+        &[block(&[px(1, 80.)]), block(&[px(1, 240.)])],
+        100.,
+        "linear",
+        &[1],
+    );
+    let start = Instant::now();
+    let mut t = Tree::for_session(0);
+    Publisher::new(0)
+        .apply(&doc(spec), 1.)
+        .unwrap()
+        .install_at(&mut t, start);
+    t.refresh(240., 60., 1.).unwrap();
+    let first = t.seal().unwrap();
+    first.size_frame.observe(start);
+    t.motion_endpoints().observe(start);
+    let pixels = first.rasterize().unwrap();
+    let id = t.elements.ids[&2];
+    let initial = t.layers.frames[id];
+    assert!(initial.width > 0. && initial.width < 80.);
+    let strike = t.layers.text.strike(t.layers.runs[id]).clone();
+    assert_eq!(t.layers.text.shapes, 1);
+    for (ms, width) in [(75, 200.), (100, 80.), (175, 200.)] {
+        let at = start + Duration::from_millis(ms);
+        text::take_queries();
+        t.sample_motion(at);
+        t.refresh(240., 60., 1.).unwrap();
+        let s = t.seal().unwrap();
+        assert_eq!(text::take_queries(), (0, 0));
+        assert_eq!(t.layers.text.shapes, 1);
+        assert!(std::sync::Arc::ptr_eq(
+            &strike,
+            t.layers.text.strike(t.layers.runs[id])
+        ));
+        assert!(t.layers.trace.contains(&(Place, 2, Outputs::Both)));
+        assert!(
+            !t.layers
+                .trace
+                .iter()
+                .any(|&(p, id, _)| id == 2 && matches!(p, Measure | Flow | Reflow))
+        );
+        let x = width as f32 - initial.width;
+        assert_eq!(t.layers.frames[id], Rect { x, ..initial });
+        let mut cold = Raster::default();
+        cold.tree.upload(&doc(px(1, width))).unwrap();
+        let actual = s.rasterize().unwrap();
+        assert_eq!(actual, cold.draw(240., 60., 1.).unwrap());
+        assert_eq!(actual == pixels, ms == 100);
+        for left in [initial.x, 200. - initial.width] {
+            let pick = s
+                .hits
+                .target_at(s.viewport, left + 1., 2.)
+                .map(|h| (h.1, h.2, h.3));
+            assert_eq!(pick, (left == x).then_some((2, 1., 2.)));
+        }
+        s.size_frame.observe(at);
+        t.motion_endpoints().observe(at);
+        assert!(t.motion_active());
+    }
+    assert_eq!(first.rasterize().unwrap(), pixels);
+}
