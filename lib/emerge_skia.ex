@@ -602,6 +602,11 @@ defmodule EmergeSkia do
           timeout: 5_000
         )
 
+  Concurrent callers can request screenshots from the same renderer. Each
+  request reads the frame installed when the renderer handles it. Matching
+  pending requests can share a read. Waiting for an earlier capture counts
+  toward `timeout`, which defaults to 5,000 milliseconds.
+
   Supported options are `region: {x, y, width, height}`,
   `pixel_format: :rgba8888 | :rgb888`, `timeout`, `scale: 1.0`, and
   `background: :transparent`. macOS and headless PRIME do not support capture.
@@ -635,8 +640,9 @@ defmodule EmergeSkia do
       {:ok, png} = EmergeSkia.render_to_png(renderer, png: [compression: :default])
       File.write!("capture.png", png)
 
-  PNG capture accepts the same region, timeout, scale, and background options
-  as `render_to_pixels/2`, plus `png: [compression: :default]`. macOS and
+  PNG capture has the same concurrency and timeout behavior as `render_to_pixels/2`.
+  It accepts the same region, timeout, scale, and background options, plus
+  `png: [compression: :default]`. macOS and
   headless PRIME do not support capture.
   """
   @spec render_to_png(renderer(), keyword()) :: {:ok, binary()} | {:error, term()}

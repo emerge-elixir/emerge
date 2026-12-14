@@ -1910,22 +1910,23 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
       output(r, :blue)
     end
 
-    test "overlapping screenshots cannot share an active pin or take a newer installation", %{
+    test "concurrent screenshots share a read without replacing an earlier pinned frame", %{
       v: v,
       r: r
     } do
       gate(r, :pinned, true)
       opts = [region: {5, 5, 1, 1}]
-      read = Task.async(fn -> EmergeSkia.render_to_pixels(r, opts) end)
+      read = fn -> Task.async(fn -> EmergeSkia.render_to_pixels(r, opts) end) end
+      red = read.()
       stage(:pinned, 2)
-      assert {:error, :busy} = EmergeSkia.render_to_pixels(r, opts)
+      gate(r, :capture_queued, true)
       send(v, {:pose, {:blue, :c}})
       blue = stage(:installed, 3)
-      assert {:error, :busy} = EmergeSkia.render_to_pixels(r, opts)
-      assert {:error, :busy} = EmergeSkia.render_to_png(r, opts)
+      readers = for _ <- 1..8, do: read.()
+      for _ <- readers, do: stage(:capture_queued, 0)
       gate(r, :pinned, false)
-      assert {:ok, <<255, 0, 0, 255>>} = Task.await(read)
-      output(r, :blue)
+      assert {:ok, <<255, 0, 0, 255>>} = Task.await(red)
+      assert Task.await_many(readers) == List.duplicate({:ok, <<0, 0, 255, 255>>}, 8)
       assert stage(:pinned, 3) == blue
       refute_received {:emerge_stage, :pinned, _, _}
     end
@@ -2021,38 +2022,51 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
         click(r, :b)
       end
 
-      test "a timed-out pinned capture retains its slot until release, not its old frame", %{
-        v: v,
-        r: r
-      } do
+      test "a full screenshot queue waits within the original timeout", %{r: r} do
+        gate(r, :pinned, true)
+        opts = [region: {2, 2, 1, 1}]
+        reader = fn -> Task.async(fn -> EmergeSkia.render_to_pixels(r, opts) end) end
+        pin = reader.()
+        stage(:pinned, 2)
+        gate(r, :capture_queued, true)
+        expired = Task.async(fn -> EmergeSkia.render_to_pixels(r, [{:timeout, 250} | opts]) end)
+        stage(:capture_queued, 0)
+        readers = for _ <- 1..31, do: reader.()
+        for _ <- readers, do: stage(:capture_queued, 0)
+        assert {:error, "screenshot timed out"} = EmergeSkia.render_to_png(r, timeout: 50)
+        assert {:error, "screenshot timed out"} = Task.await(expired)
+        gate(r, :pinned, false)
+        assert Task.await_many([pin | readers]) == List.duplicate({:ok, <<255, 0, 0, 255>>}, 32)
+        stage(:pinned, 2)
+        refute_received {:emerge_stage, :pinned, _, _}
+        refute_received {:emerge_stage, :capture_queued, _, _}
+      end
+
+      test "an expired screenshot cannot cancel queued RGB and PNG readers", %{v: v, r: r} do
         gate(r, :pinned, true)
         read = Task.async(fn -> EmergeSkia.render_to_pixels(r, timeout: 250) end)
         stage(:pinned, 2)
-        assert {:error, :busy} = EmergeSkia.render_to_png(r)
+        gate(r, :capture_queued, true)
         send(v, {:pose, {:blue, :b}})
         stage(:installed, 3)
         click(r, :b)
+        png = Task.async(fn -> EmergeSkia.render_to_png(r, region: {5, 5, 2, 1}) end)
         assert {:error, "screenshot timed out"} = Task.await(read)
-        assert {:error, :busy} = EmergeSkia.render_to_pixels(r)
+
+        rgb =
+          Task.async(fn ->
+            EmergeSkia.render_to_pixels(r, region: {5, 5, 1, 1}, pixel_format: :rgb888)
+          end)
+
+        stage(:capture_queued, 0)
+        stage(:capture_queued, 0)
         gate(r, :pinned, false)
+        assert {:ok, <<0, 0, 255>>} = Task.await(rgb)
 
-        assert {:ok, <<0, 0, 255, 255>>} =
-                 capture_after_release(r, System.monotonic_time(:millisecond) + 1500)
+        assert {:ok, <<137, "PNG", _::binary-size(12), 2::32, 1::32, _::binary>>} =
+                 Task.await(png)
 
-        stage(:pinned, 3)
-        refute_received {:emerge_stage, :pinned, _, _}
-      end
-
-      defp capture_after_release(r, deadline) do
-        case EmergeSkia.render_to_pixels(r, region: {5, 5, 1, 1}) do
-          {:error, :busy} ->
-            assert System.monotonic_time(:millisecond) < deadline
-            Process.sleep(1)
-            capture_after_release(r, deadline)
-
-          result ->
-            result
-        end
+        output(r, :blue)
       end
 
       defp saturate_with_pinned_reader(r, v) do
@@ -2104,8 +2118,12 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
         v: v
       } do
         {id, read} = saturate_with_pinned_reader(r, v)
+        gate(r, :capture_queued, true)
+        others = for _ <- 1..4, do: Task.async(fn -> EmergeSkia.render_to_png(r) end)
+        for _ <- others, do: stage(:capture_queued, 0)
         tasks = for _ <- 1..4, do: Task.async(fn -> EmergeSkia.stop(r, timeout: 2000) end)
         assert {:error, "renderer is stopped"} = Task.await(read)
+        assert Task.await_many(others) == List.duplicate({:error, "renderer is stopped"}, 4)
         assert [:ok, :ok, :ok, :ok] = Task.await_many(tasks)
 
         assert {:ok, %{session_id: ^id, state: :stopped, cleanup_complete: true, failure: nil}} =

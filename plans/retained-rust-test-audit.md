@@ -196,16 +196,15 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0553 (partial) | [Four length owners and endpoints (§176)](partial-coverage.md): Enumerate 408 lane configurations, including a changing literal control. For every admitted pair compare quarter samples, residual allocation, pinned replay and all main-axis local picks with cold literal controls, excluding ghost routes. |
 | T0559, T0560 (partial) | [Foreign reset and forecast owner matrix (§177)](partial-coverage.md): Check all four owner sites, both axes and three scales against parent resets and peer forecasts. Fail each admitted boundary and verify the resulting local routes, clear tail and surviving clock on retry. |
 | T0489, T0535 (partial) | [Natural and dependent releases (§178)](partial-coverage.md): Lose the terminal drawing at equal natural and literal parent extents with different child splits. Separately check a dependent release with coincident or staggered clocks, then recover against cold native geometry, pixels and picks. |
+| T0137 (partial) | [Coalesced screenshot requests (§§179–180)](partial-coverage.md): Serve overlapping pixel and PNG readers without public busy errors. Eight matching requests shared one installed read while the earlier pin retained its own pixels. Check independent timeouts, excess demand, shutdown, and private Wayland raster, OpenGL and Vulkan. |
 
-These 555 cases move to **Witness**: 984 witnessed, 31 partial, 0 gaps, 53 changed, 119 retired (including the separate contract changes below).
+These 556 cases move to **Witness**: 985 witnessed, 30 partial, 0 gaps, 53 changed, 119 retired (including the separate contract changes below).
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 
 **T0412 moves from Partial to Changed.** [Continuous parent growth (§§129–130)](partial-coverage.md): the completed sibling follows its current joint share, not a second easing interval. [Both axes and sampling schedules](../native/emerge_skia/src/tree/tests/motion/adjacent.rs) check monotonic growth, exact sizes, pixels and local picks. Real resize edits still preserve the remaining interval.
 
 **T0486 moves from Partial to Changed.** **T0491 moves from Partial to Changed.** [Parent loop resets (§§167–168)](partial-coverage.md): a finite child uses its own phase and the current pixel or mixed parent offer, not the last sampled offer. [The regression](../native/emerge_skia/src/tree/tests/motion/viewport/boundaries.rs) checks the split and inverse picks across both axes and skipped samples.
-
-**T0137 remains Partial pending a concurrency decision.** [The overlapping screenshot test (§179)](partial-coverage.md) verifies that an unexpired reader retains its installation and overlapping calls return `{:error, :busy}`, even for the same region. Historical on-demand captures could share one later result.
 
 ## Findings at the audited revision
 

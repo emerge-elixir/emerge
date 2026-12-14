@@ -908,21 +908,50 @@ defmodule EmergeSkia.Native do
     if Enum.all?(
          [opts.pixel_format, opts.background, opts.png_compression],
          &bounded_binary?(&1, 32)
-       ),
-       do:
-         await(
-           opts.timeout_ms,
-           "screenshot timed out",
-           &renderer_capture_nif(renderer, opts, png?, &1)
-         ),
-       else: {:error, "unsupported screenshot options"}
+       ) do
+      deadline = System.monotonic_time(:millisecond) + opts.timeout_ms
+
+      await(
+        opts.timeout_ms,
+        "screenshot timed out",
+        &request_capture(renderer, opts, png?, &1, deadline, 1)
+      )
+    else
+      {:error, "unsupported screenshot options"}
+    end
+  end
+
+  # The native queue and the process-wide worker pool are bounded. Excess
+  # readers wait in their disposable reply process, never on a NIF scheduler.
+  defp request_capture(renderer, opts, png?, id, deadline, delay) do
+    remaining = deadline - System.monotonic_time(:millisecond)
+
+    if remaining <= 0 do
+      {:error, "screenshot timed out"}
+    else
+      case renderer_capture_nif(renderer, %{opts | timeout_ms: remaining}, png?, id) do
+        {:error, :busy} ->
+          receive do
+            {:DOWN, _, :process, _, _} -> exit(:normal)
+          after
+            min(delay, remaining) ->
+              request_capture(renderer, opts, png?, id, deadline, min(16, 2 * delay))
+          end
+
+        :ok ->
+          {:admitted, deadline}
+
+        error ->
+          error
+      end
+    end
   end
 
   defp renderer_capture_nif(_renderer, _opts, _png, _id), do: :erlang.nif_error(:nif_not_loaded)
 
   # A disposable return address keeps late binaries and session handles out of
   # the caller's mailbox. There is no waiting (even on a dirty scheduler) in
-  # the native entry. The request itself is admitted before starting its timer.
+  # the native entry. Capture includes admission in its timeout.
   defp await(ms, timeout, request) do
     caller = self()
     reply = :erlang.alias([:reply])
@@ -938,12 +967,11 @@ defmodule EmergeSkia.Native do
               {:ok, :ok}
 
             :ok ->
-              receive do
-                {:emerge_skia_reply, ^id, result} -> result
-                {:DOWN, ^parent, :process, ^caller, _} -> exit(:normal)
-              after
-                ms -> {:error, timeout}
-              end
+              await_reply(id, parent, caller, ms, timeout)
+
+            {:admitted, deadline} ->
+              remaining = max(0, deadline - System.monotonic_time(:millisecond))
+              await_reply(id, parent, caller, remaining, timeout)
 
             error ->
               error
@@ -964,6 +992,15 @@ defmodule EmergeSkia.Native do
     after
       :erlang.unalias(reply)
       Process.demonitor(ref, [:flush])
+    end
+  end
+
+  defp await_reply(id, parent, caller, ms, timeout) do
+    receive do
+      {:emerge_skia_reply, ^id, result} -> result
+      {:DOWN, ^parent, :process, ^caller, _} -> exit(:normal)
+    after
+      ms -> {:error, timeout}
     end
   end
 

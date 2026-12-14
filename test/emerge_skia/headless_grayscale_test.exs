@@ -21,6 +21,40 @@ defmodule EmergeSkia.HeadlessGrayscaleTest do
     renderer
   end
 
+  test "concurrent screenshots beyond the native queue each return their requested pixels" do
+    r = start({9, 2}, :gray2, false)
+
+    EmergeSkia.upload_tree(
+      r,
+      el([width(fill()), height(fill()), Background.color(gray())], none())
+    )
+
+    next()
+
+    tasks =
+      for n <- 1..96 do
+        Task.async(fn ->
+          receive do
+            :go -> :ok
+          end
+
+          region = {rem(n, 8), rem(n, 2), 2, 1}
+
+          if rem(n, 3) == 0 do
+            assert {:ok, <<137, "PNG", _::binary-size(12), 2::32, 1::32, _::binary>>} =
+                     EmergeSkia.render_to_png(r, region: region)
+          else
+            assert {:ok, <<116, 116, 116, 255, 116, 116, 116, 255>>} =
+                     EmergeSkia.render_to_pixels(r, region: region)
+          end
+        end)
+      end
+
+    Enum.each(tasks, &send(&1.pid, :go))
+    Task.await_many(tasks)
+    refute_received {"gray", _}
+  end
+
   defp next do
     assert_receive {"gray", %Frame{} = frame}, 2000
     assert :ok = VideoInterop.validate(frame)

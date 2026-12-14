@@ -12,7 +12,7 @@ struct Capture<'a> {
     timeout_ms: u32,
 }
 pub(super) type Rect = (u32, u32, u32, u32);
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Region(Option<Rect>);
 impl Region {
     fn bounds(self, (width, height): (u32, u32)) -> Result<Rect, String> {
@@ -80,9 +80,9 @@ impl From<&Installed> for Snapshot {
         }
     }
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Request {
     region: Region,
-    deadline: Instant,
     rgb: bool,
     png: bool,
 }
@@ -130,17 +130,26 @@ impl Readback {
         let _ = self.reply.try_send(pixels);
     }
 }
-fn capture(
-    r: &Session,
-    opts: Request,
-    pinned: Receiver<Result<Snapshot, String>>,
-) -> Result<Vec<u8>, String> {
-    let Request {
-        deadline, region, ..
-    } = opts;
-    let installed = pinned
-        .recv_deadline(deadline)
-        .map_err(|_| "screenshot timed out")??;
+fn capture(r: &Session, opts: Request, deadline: Instant) -> Result<Vec<u8>, String> {
+    let region = opts.region;
+    let (pin, pinned) = bounded(1);
+    loop {
+        if !r.running() {
+            return Err("renderer is stopped".into());
+        }
+        if Instant::now() >= deadline {
+            return Err("screenshot timed out".into());
+        }
+        if r.enqueue(mailbox::Envelope::pin(pin.clone())).is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    drop(pin);
+    let installed = pinned.recv_deadline(deadline).map_err(|e| match e {
+        crossbeam_channel::RecvTimeoutError::Disconnected => "renderer is stopped",
+        crossbeam_channel::RecvTimeoutError::Timeout => "screenshot timed out",
+    })??;
     #[cfg(feature = "stage-probes")]
     r.owner.probes.pause(
         probes::Stage::Pinned,
@@ -165,12 +174,15 @@ fn capture(
         };
         let (tx, rx) = bounded(1);
         requests
-            .try_send(Readback {
-                target,
+            .send_deadline(
+                Readback {
+                    target,
+                    deadline,
+                    region,
+                    reply: tx,
+                },
                 deadline,
-                region,
-                reply: tx,
-            })
+            )
             .map_err(|_| "GPU capture is unavailable or timed out")?;
         r.wake.notify();
         let pixels = rx
@@ -202,6 +214,56 @@ fn capture(
     }
     opts.encode((w, h, rgba))
 }
+
+// A burst owns one native job per renderer, not one thread or target per
+// caller. Only metadata waits here; each batch pins through the dispatcher.
+// None means idle. Some(empty) still owns the worker until its last drain;
+// checking for work and relinquishing ownership must be atomic.
+const WAITERS: usize = 32;
+#[derive(Default)]
+pub(super) struct Queue(Mutex<Option<Vec<Call>>>);
+struct Call {
+    pid: LocalPid,
+    id: u64,
+    opts: Request,
+    deadline: Instant,
+}
+impl Queue {
+    fn next(&self) -> Option<Vec<Call>> {
+        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let waiting = state.as_mut()?;
+        if waiting.is_empty() {
+            *state = None;
+            return None;
+        }
+        // Take all matching readers already pending, in arrival order. New
+        // requests cannot join a pin that may predate their installation.
+        let first = waiting[0].opts;
+        Some(waiting.extract_if(.., |c| c.opts == first).collect())
+    }
+}
+
+fn serve(r: ResourceArc<Session>) {
+    while let Some(calls) = r.owner.captures.next() {
+        // A shorter waiter must not cancel the shared read. Its BEAM timer
+        // remains independent, including while a device job is in progress.
+        let deadline = calls.iter().map(|c| c.deadline).max().unwrap();
+        let result = capture(&r, calls[0].opts, deadline);
+        OwnedEnv::new().run(|env| {
+            use rustler::Encoder;
+            let reply = result.map(|pixels| binary(env, &pixels)).encode(env);
+            for call in calls {
+                let value = if Instant::now() > call.deadline {
+                    (error(), "screenshot timed out").encode(env)
+                } else {
+                    reply
+                };
+                let _ = env.send(&call.pid, (control::emerge_skia_reply(), call.id, value));
+            }
+        });
+    }
+}
+
 #[rustler::nif(schedule = "DirtyIo")]
 fn renderer_capture_nif(
     env: Env,
@@ -213,34 +275,35 @@ fn renderer_capture_nif(
     let region = opts
         .region()
         .map_err(|e| rustler::Error::Term(Box::new(e)))?;
-    let req = Request {
-        region,
+    if !r.running() {
+        return Err(rustler::Error::Term(Box::new("renderer is stopping")));
+    }
+    let call = Call {
+        pid: env.pid(),
+        id,
         deadline: Instant::now() + Duration::from_millis(opts.timeout_ms.into()),
-        rgb: opts.pixel_format == "rgb888",
-        png,
+        opts: Request {
+            region,
+            rgb: opts.pixel_format == "rgb888",
+            png,
+        },
     };
-    if r.owner.capturing.swap(true, Ordering::AcqRel) {
-        return Err(rustler::Error::Term(Box::new(control::busy())));
-    }
-    struct Lease(ResourceArc<Session>);
-    impl Drop for Lease {
-        fn drop(&mut self) {
-            self.0.owner.capturing.store(false, Ordering::Release);
+    let busy = || rustler::Error::Term(Box::new(control::busy()));
+    let mut state = r.owner.captures.0.try_lock().map_err(|_| busy())?;
+    if let Some(waiting) = state.as_mut() {
+        if waiting.len() >= WAITERS {
+            return Err(busy());
         }
+        waiting.push(call);
+        drop(state);
+        #[cfg(feature = "stage-probes")]
+        r.owner
+            .probes
+            .hold(env, probes::Stage::CaptureQueued, id, 0);
+    } else {
+        let session = r.clone();
+        control::job(&control::CAPTURES, "emerge-capture", move || serve(session))?;
+        *state = Some(vec![call]);
     }
-    let lease = Lease(r.clone());
-    let pid = env.pid();
-    let (pin, pinned) = bounded(1);
-    control::job(&control::CAPTURES, "emerge-capture", move || {
-        let result = capture(&lease.0, req, pinned);
-        drop(lease);
-        let _ = OwnedEnv::new().send_and_clear(&pid, |env| {
-            (
-                control::emerge_skia_reply(),
-                id,
-                result.map(|rgba| binary(env, &rgba)),
-            )
-        });
-    })?;
-    r.enqueue(mailbox::Envelope::pin(pin))
+    Ok(atoms::ok())
 }

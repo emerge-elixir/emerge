@@ -15,6 +15,7 @@ pub(super) enum Stage {
     Installed,
     HoverSelected,
     Pinned,
+    CaptureQueued,
     Writer,
     Applied,
     Reject,
