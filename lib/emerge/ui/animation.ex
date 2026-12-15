@@ -318,6 +318,9 @@ defmodule Emerge.UI.Animation do
   first keyframe exactly. For example, when a layout scale gives way to
   paint scale, siblings jump back to their unscaled positions. Do not mix
   layout and paint versions of the same transform in one declaration.
+  In a fixed two-cell Row or Column, the entrance may also combine layout
+  scale with a pixel-to-fill transition beside a slower pixel-to-fill sibling.
+  The cell keeps its joint share, not its layout scale, during paint animation.
 
   On an El, a literal pixel width or height
   entrance can hand off to a change on that axis alongside regular translation,

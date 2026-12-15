@@ -15,6 +15,7 @@ pub(super) enum Prior {
     PaintSize(f64, f64),
     Length(u8, f64),
     FadedLength(u8, f64, Option<u8>),
+    ScaledLength(u8, f64, Option<scale::Factor>),
     Authored,
 }
 impl Prior {
@@ -463,6 +464,7 @@ impl Layers {
                     | Prior::PaintSize(..)
                     | Prior::Length(..)
                     | Prior::FadedLength(..)
+                    | Prior::ScaledLength(..)
                     | Prior::Authored
             ) {
                 let base =
@@ -486,6 +488,11 @@ impl Layers {
                 match &change.prior {
                     Prior::Authored => (),
                     Prior::Fields(values) => values.apply(&mut old),
+                    Prior::ScaledLength(i, n, scale) => {
+                        motion::fields::Field::ALL[*i as usize].write(*n, &mut old);
+                        old.layout_scale = *scale;
+                        old.pose.zoom = 1.;
+                    }
                     Prior::FadedLength(i, n, opacity) => {
                         motion::fields::Field::ALL[*i as usize].write(*n, &mut old);
                         old.opacity = *opacity;

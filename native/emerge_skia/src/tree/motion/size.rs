@@ -62,12 +62,12 @@ impl Pending {
                 fields::Field::Width | fields::Field::Height => {
                     previous.sizing.axis(field as usize) == Length::Px(to)
                 }
-                fields::Field::Alpha if spec.fill_alpha => {
+                fields::Field::Alpha if spec.fill_scalar => {
                     old.is_none() && previous.opacity == source.attrs.opacity
                 }
                 _ => old.is_none(),
             };
-            let measured = spec.fill_alpha && (field.bit() & 3 != 0);
+            let measured = spec.fill_scalar && (field.bit() & 3 != 0);
             let from = if fill || measured || unchanged {
                 to
             } else {
@@ -76,7 +76,7 @@ impl Pending {
             Run::for_field(source, field, from)
         };
         *self = if matches!(source.attrs.motion_effect, MotionEffect::ChangeGroup(..)) {
-            let measured = captured.attrs.fill_fade_axis().filter(|&i| {
+            let measured = captured.attrs.mixed_fill_axis().filter(|&i| {
                 previous.sizing.axis(i) != source.attrs.sizing.axis(i)
                     || matches!(self, Self::Group(_, Some(_)))
             });

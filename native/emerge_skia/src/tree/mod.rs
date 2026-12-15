@@ -689,18 +689,18 @@ impl Subtree {
     const ENTER_SCALE: u32 = 1 << 16;
     const ENTER_TURN: u32 = 1 << 17;
     const ENTER_LAYOUT: u32 = Self::ENTER_SCALE | Self::ENTER_TURN;
-    const FILL_FADE: u32 = 1 << 14;
-    fn captured_fade(self) -> Option<usize> {
-        Self::fade_axis(self.enter_geometry)
+    const MIXED_FILL: u32 = 1 << 14;
+    fn captured_mixed_fill(self) -> Option<usize> {
+        Self::mixed_axis(self.enter_geometry)
     }
-    fn fade_axis(mask: u32) -> Option<usize> {
-        (0..2).find(|i| mask & (Self::FILL_FADE << i) != 0)
+    fn mixed_axis(mask: u32) -> Option<usize> {
+        (0..2).find(|i| mask & (Self::MIXED_FILL << i) != 0)
     }
     const FILL_ENTER: u32 = 1 << 8;
     // Dropping paint from a captured pair must not revoke its dimension handoff.
     const PAIRED_ENTER: u32 = 1 << 9;
     fn captures_fill(&self) -> bool {
-        self.fill_enter() || self.captured_fade().is_some()
+        self.fill_enter() || self.captured_mixed_fill().is_some()
     }
     fn fill_enter(&self) -> bool {
         self.enter_geometry & Self::FILL_ENTER != 0

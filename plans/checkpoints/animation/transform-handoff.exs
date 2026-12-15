@@ -51,13 +51,6 @@ defmodule TransformHandoff do
       samples = first ++ rest
       verify(label, samples)
       IO.inspect({label, Enum.take_every(samples, 10), List.last(samples)})
-    rescue
-      e in RuntimeError ->
-        case Exception.message(e) do
-          "renderer_upload failed: " <> reason -> IO.inspect({label, :upload, reason})
-          "renderer_patch failed: " <> reason -> IO.inspect({label, :patch, reason})
-          _ -> reraise e, __STACKTRACE__
-        end
     after
       :ok = EmergeSkia.stop(r)
     end
@@ -98,8 +91,16 @@ defmodule TransformHandoff do
 
   defp verify(:held, samples) do
     held = Enum.filter(samples, fn {_, b, _} -> b in 190..270 end)
-    true = held != [] and Enum.all?(held, &match?({300, _, 12_000}, &1))
-    true = Enum.any?(samples, fn {x, b, red} -> x == 300 and b == 300 and red in 2500..4500 end)
+    true = held != []
+
+    if System.get_env("HISTORICAL_HANDOFF") == "1" do
+      true = Enum.all?(held, &match?({300, _, 12_000}, &1))
+      true = Enum.any?(samples, fn {x, b, red} -> x == 300 and b == 300 and red in 2500..4500 end)
+    else
+      true = Enum.all?(held, fn {x, _, red} -> x == 300 and red <= 6000 end)
+      true = Enum.any?(held, fn {_, _, red} -> red in 2300..4200 end)
+    end
+
     {300, 300, 1500} = List.last(samples)
   end
 

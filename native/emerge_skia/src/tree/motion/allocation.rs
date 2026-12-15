@@ -333,7 +333,7 @@ impl Track {
         match &self.property {
             Property::Enter(s, b, _)
                 if b.attrs.has_fill_enter()
-                    || s.fill_alpha && self.pose.motion_effect.keyframe_axis().is_some() =>
+                    || s.fill_scalar && self.pose.motion_effect.keyframe_axis().is_some() =>
             {
                 Some((*s, b))
             }
@@ -345,6 +345,13 @@ impl Track {
     }
 }
 impl Motion {
+    pub(in crate::tree) fn joint_goal(&self, k: Key) -> f32 {
+        self.tracks[&k].allocation.expect("fitted pair").ends[1]
+    }
+    pub(in crate::tree) fn start_scale(&self, k: Key, parent: f32) -> f32 {
+        let (s, b) = self.tracks[&k].pool_key().unwrap();
+        (parent * s.first_scale(&b.raw)).max(f32::EPSILON)
+    }
     pub(in crate::tree) fn pool_lengths(&self, k: Key) -> [Length; 2] {
         let t = &self.tracks[&k];
         let (s, b) = t.pool_key().unwrap();

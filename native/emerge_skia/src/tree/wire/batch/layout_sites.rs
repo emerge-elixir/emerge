@@ -153,8 +153,8 @@ impl Batch {
         let (shape, owner) = self.declaration(e, id);
         let returned = self
             .get(id)
-            .and_then(|s| s.stats.captured_fade())
-            .or(owner.fill_fade_axis());
+            .and_then(|s| s.stats.captured_mixed_fill())
+            .or(owner.mixed_fill_axis());
         if let Some(i) = returned
             && !self
                 .site_parent(e, id)

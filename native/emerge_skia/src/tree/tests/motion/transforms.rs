@@ -651,3 +651,82 @@ fn a_cross_edit_transform_handoff_jumps_to_the_authored_first_key() {
         }
     }
 }
+
+#[test]
+fn a_shared_fill_drops_layout_scale_at_its_own_paint_handoff() {
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let card = |attrs: Vec<Bytes>| {
+        block(&[&[px(2, 20.), color([255, 0, 0]), vec![40, 1]][..], &attrs].concat())
+    };
+    let doc = |red, blue: Vec<Bytes>| {
+        upload(&[
+            node(1, 1, block(&[px(1, 600.), px(2, 50.)]), &[2, 3]),
+            node(2, 4, card(red), &[]),
+            node(
+                3,
+                4,
+                block(&[&[px(2, 10.), color([0, 0, 255]), vec![40, 1]][..], &blue].concat()),
+                &[],
+            ),
+        ])
+    };
+    let fill = || vec![1, 0];
+    let mut opening = keyframes(
+        &[
+            block(&[number(78, 1.), px(1, 40.)]),
+            block(&[fill(), number(78, 2.)]),
+        ],
+        1000.,
+        "linear",
+        &[0],
+    );
+    opening[0] = 66;
+    let peer = keyframes(
+        &[block(&[px(1, 40.)]), block(&[fill()])],
+        2000.,
+        "linear",
+        &[0],
+    );
+    let wire = doc(vec![fill(), opening], vec![fill(), peer]);
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    p.apply(&wire, 1.).unwrap().install_at(&mut t, start);
+    let show = |t: &mut Tree, ms, red, layout, paint, blue, install| {
+        let plain = doc(
+            vec![
+                px(1, red / layout),
+                if layout == 1. {
+                    number(34, paint)
+                } else {
+                    number(78, layout)
+                },
+            ],
+            vec![px(1, blue)],
+        );
+        let s = super::disjoint::ordinary_pose(t, at(ms), plain, [600., 50.]);
+        if install {
+            s.size_frame.observe(at(ms));
+            t.motion_endpoints().observe(at(ms));
+        }
+        s
+    };
+    show(&mut t, 0, 40., 1., 1., 40., true);
+    show(&mut t, 250, 105., 1.25, 1., 72.5, true);
+    let next = scalar_spec(34, &[1., 0.5], 1000., "linear", &[0]);
+    p.apply(&set(2, 4, card(vec![fill(), next])), 1.)
+        .unwrap()
+        .install_at(&mut t, at(250));
+    let prior = show(&mut t, 750, 235., 1.75, 1., 137.5, true);
+    let ink = prior.rasterize().unwrap();
+    show(&mut t, 1000, 300., 1., 1., 170., false);
+    assert!(t.motion_active());
+    show(&mut t, 1250, 300., 1., 1., 202.5, true);
+    assert!(t.motion_active());
+    show(&mut t, 1750, 300., 1., 0.75, 267.5, true);
+    show(&mut t, 2000, 300., 1., 0.625, 300., true);
+    assert!(t.motion_active());
+    show(&mut t, 2250, 300., 1., 0.5, 300., true);
+    assert!(!t.motion_active());
+    assert!(ink == prior.rasterize().unwrap());
+}

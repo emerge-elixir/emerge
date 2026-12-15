@@ -944,7 +944,7 @@ defmodule EmergeSkia.FeatureProjection do
     viewport_cell?(cell) and no_overrides?(a) and is_nil(a[:animate_exit]) and
       case a[axis] do
         :fill ->
-          is_nil(a[:animate_change]) and paired_keys?(entrance, a[:animate], axis)
+          is_nil(a[:animate_change]) and paired_keys?(entrance, a, axis)
 
         {:px, n} when n <= @max_change_width ->
           is_nil(a[:animate]) and
@@ -966,16 +966,33 @@ defmodule EmergeSkia.FeatureProjection do
 
   defp entering_cell?(_, _), do: false
 
-  defp paired_keys?(entrance, regular, axis) do
+  defp paired_keys?(entrance, attrs, axis) do
+    regular = attrs[:animate]
     enter = Emerge.Engine.AttrValidation.normalize_animation!(:animate_enter, entrance)
 
     if is_nil(regular) do
-      (axis == :width and fill_enter_keys?(enter)) or fade_keys?(enter, axis, :enter)
+      (axis == :width and fill_enter_keys?(enter)) or fade_keys?(enter, axis, :enter) or
+        scale_fill_keys?(enter, attrs, axis)
     else
       fade_keys?(enter, axis, :enter) and
         fade_keys?(Emerge.Engine.AttrValidation.normalize_animation!(regular), axis, :return)
     end
   end
+
+  defp scale_fill_keys?(%{keyframes: [first, last], repeat: r}, attrs, axis)
+       when r in [:once, 1] do
+    cross = if axis == :width, do: :height, else: :width
+
+    match?({:px, n} when n <= 65_536, attrs[cross]) and
+      match?({:px, n} when n <= 65_536, first[axis]) and last[axis] == :fill and
+      is_nil(attrs[:scale]) and
+      Enum.all?([first, last], fn row ->
+        map_size(row) == 2 and is_number(row[:layout_scale]) and row.layout_scale >= 1 / 65536 and
+          row.layout_scale <= 65536
+      end)
+  end
+
+  defp scale_fill_keys?(_, _, _), do: false
 
   defp fade_keys?(%{keyframes: [first, last], repeat: repeat}, axis, phase)
        when repeat in [:once, 1] do

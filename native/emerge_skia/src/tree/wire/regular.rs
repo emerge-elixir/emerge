@@ -46,7 +46,7 @@ fn index(tag: u8) -> Result<usize> {
 pub(in crate::tree) struct Spec {
     bytes: decoration::Bytes,
     frames: u16,
-    pub(in crate::tree) fill_alpha: bool,
+    pub(in crate::tree) fill_scalar: bool,
     pub(in crate::tree) material: Option<Materials>,
     stride: usize,
     curve: Curve,
@@ -420,15 +420,16 @@ impl StillLengths {
     }
 }
 impl Spec {
-    // In a two-row fill/opacity handoff, the allocation solver reads the
-    // length while ordinary scalar sampling reads only alpha. Field order is
+    // In a mixed two-row handoff, the allocation solver reads the
+    // length while ordinary sampling reads opacity or layout scale. Field order is
     // immaterial; both belong to the same table and installed clock.
-    pub(super) fn fill_fade(data: &[u8], entering: bool) -> Option<usize> {
+    pub(super) fn mixed_fill(data: &[u8], entering: bool) -> Option<(usize, bool)> {
         let mut r = Reader(data);
         if r.count().ok()? != 2 {
             return None;
         }
         let mut axis = None;
+        let mut scale = None;
         for pixel in [entering, !entering] {
             let mut row = Reader(r.block().ok()?);
             if row.count().ok()? != 2 {
@@ -438,8 +439,17 @@ impl Spec {
             let mut size = false;
             for _ in 0..2 {
                 match row.byte().ok()? {
-                    ALPHA if !ink => {
-                        if !(0. ..=1.).contains(&row.signed().ok()?) {
+                    tag @ (ALPHA | 78) if !ink => {
+                        let layout = tag == 78;
+                        if scale.replace(layout).is_some_and(|prior| prior != layout) {
+                            return None;
+                        }
+                        let value = row.signed().ok()?;
+                        if layout {
+                            if !entering || !(1. / 65536. ..=65536.).contains(&value) {
+                                return None;
+                            }
+                        } else if !(0. ..=1.).contains(&value) {
                             return None;
                         }
                         ink = true;
@@ -466,7 +476,7 @@ impl Spec {
         }
         let (ms, _, cycles) = timing(&mut r, false).ok()?;
         check_duration(ms, cycles).ok()?;
-        axis.filter(|_| cycles == Some(1))
+        axis.zip(scale).filter(|_| cycles == Some(1))
     }
     // Each single-length row costs eight framing/tag bytes, plus one f64
     // for px or weighted fill. The prefix popcount locates any segment in
@@ -657,7 +667,7 @@ impl Spec {
             .1
     }
     pub fn bind_fill_axis(captured: &declaration::Block, a: &mut Attrs) {
-        let i = captured.attrs.fill_fade_axis().unwrap();
+        let i = captured.attrs.mixed_fill_axis().unwrap();
         a.motion_effect = [
             MotionEffect::RowKeyframes(false),
             MotionEffect::ColumnKeyframes(false),
@@ -675,7 +685,7 @@ impl Spec {
         {
             a.pose = Pose::default();
         }
-        if self.fill_alpha {
+        if self.fill_scalar {
             Self::bind_fill_axis(captured, a);
         }
         if captured.attrs.has_fill_enter() {
@@ -694,7 +704,7 @@ impl Spec {
             Self::read_rows(
                 raw,
                 data,
-                (a.has_fill_enter() || a.fill_fade_axis().is_some()).then_some(1),
+                (a.has_fill_enter() || a.mixed_fill_axis().is_some()).then_some(1),
                 false,
             )
             .expect("validated paired entrance")
@@ -726,7 +736,7 @@ impl Spec {
         Self::read_rows(
             raw,
             data,
-            (a.motion_effect.length_table() || a.fill_fade_axis().is_some())
+            (a.motion_effect.length_table() || a.mixed_fill_axis().is_some())
                 .then_some(a.shape_at[3]),
             a.motion_effect.material(),
         )
@@ -742,10 +752,10 @@ impl Spec {
             return Err("animation needs at least two keyframes".into());
         }
         let last = usize::from(frames) - 1;
-        let mut fill_alpha = false;
+        let mut fill_scalar = false;
         let (material, stride) = if let Some(mask) = pool {
             if frames == 2 {
-                fill_alpha = Reader(r.block()?).count()? == 2;
+                fill_scalar = Reader(r.block()?).count()? == 2;
             } else {
                 r.take(Self::pool_offset(mask, last))?;
             }
@@ -785,7 +795,7 @@ impl Spec {
         Ok(Self {
             bytes: decoration::Bytes::of(raw, data),
             frames,
-            fill_alpha,
+            fill_scalar,
             material,
             stride,
             curve,
@@ -822,13 +832,19 @@ impl Spec {
                     .all(|(tag, x)| values[index(tag).unwrap()] == Some(x))
             })
     }
+    pub(in crate::tree) fn first_scale(self, raw: &[u8]) -> f32 {
+        let (78, value) = self.fields(raw, 0).next().unwrap() else {
+            unreachable!("qualified layout scale key")
+        };
+        value as f32
+    }
     pub fn pool_lengths(self, raw: &[u8], mask: u32, pos: f64) -> [Length; 2] {
         let i = self.segment_index(pos);
         let off = self.bytes.start as usize + 2 + Self::pool_offset(mask, i);
         let mut r = Reader(&raw[off..]);
         std::array::from_fn(|_| {
             let data = r.block().unwrap();
-            let prefix = if data[2] == ALPHA { 9 } else { 0 };
+            let prefix = if matches!(data[2], ALPHA | 78) { 9 } else { 0 };
             Reader(&data[3 + prefix..]).animation_length(true).unwrap()
         })
     }
@@ -900,8 +916,8 @@ impl Spec {
     }
     fn fields(self, raw: &[u8], i: usize) -> impl Iterator<Item = (u8, f64)> + '_ {
         let mut data = &self.row(raw, i)[2..];
-        if self.fill_alpha {
-            data = if data[0] == ALPHA {
+        if self.fill_scalar {
+            data = if matches!(data[0], ALPHA | 78) {
                 &data[..9]
             } else {
                 &data[data.len() - 9..]

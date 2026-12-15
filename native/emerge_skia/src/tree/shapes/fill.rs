@@ -276,8 +276,11 @@ impl FillShares {
             && stats.children.multiple(axis)
         {
             let other = if owner == a { b } else { a };
-            if e.slots[other].stats.captured_fade() == Some(axis)
-                && e.attrs[other].size_alpha_change(axis)
+            let other_stats = &e.slots[other].stats;
+            let released_scale = other_stats.enter_geometry & Subtree::ENTER_SCALE != 0
+                && matches!(e.attrs[other].motion_effect, MotionEffect::PaintOnly(_));
+            if other_stats.captured_mixed_fill() == Some(axis)
+                && (released_scale || e.attrs[other].size_alpha_change(axis))
             {
                 let boundary = e.attrs.motion.take_change_boundary(other);
                 if boundary.is_some() || e.attrs.motion.allocation(owner) != Some(basis) {
@@ -286,7 +289,11 @@ impl FillShares {
                         unreachable!("qualified forward sibling")
                     };
                     let goal = Self::endpoint_split(e, k, inner, axis, scale, |c| {
-                        e.attrs.authored(c).sizing.axis(axis)
+                        if c == owner {
+                            Length::Fill
+                        } else {
+                            e.attrs.authored(c).sizing.axis(axis)
+                        }
                     })
                     .unwrap()
                     .share(1.);
@@ -298,6 +305,11 @@ impl FillShares {
                         false,
                         boundary,
                     );
+                }
+                // The released paint table owns no size clock. Keep its
+                // ordinary joint share, not the growing peer’s residual.
+                if released_scale {
+                    e.install_length(other, axis, e.attrs.motion.joint_goal(owner));
                 }
                 return;
             }
@@ -356,7 +368,14 @@ impl FillShares {
             for (c, peer) in [(a, b), (b, a)] {
                 let [from, to] = e.attrs.motion.pool_lengths(c);
                 let px = |l| match l {
-                    Length::Px(v) => scale::pixels(v, e.layout_scale(c)),
+                    Length::Px(v) => scale::pixels(
+                        v,
+                        if e.slots[c].stats.enter_geometry & Subtree::ENTER_SCALE != 0 {
+                            e.attrs.motion.start_scale(c, scale)
+                        } else {
+                            e.layout_scale(c)
+                        },
+                    ),
                     _ => 0.,
                 };
                 let end = goal

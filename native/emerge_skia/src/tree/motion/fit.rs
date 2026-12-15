@@ -14,7 +14,7 @@ pub(super) type Member = (Request, Key);
 impl Track {
     fn curve_axis(&self) -> Option<usize> {
         if let Property::Enter(s, _, _) = &self.property
-            && s.fill_alpha
+            && s.fill_scalar
         {
             return self.pose.motion_effect.keyframe_axis();
         }
@@ -79,7 +79,7 @@ impl Elements {
         }
         self.touch(k);
     }
-    fn install_length(&mut self, k: Key, i: usize, device: f32) {
+    pub(in crate::tree) fn install_length(&mut self, k: Key, i: usize, device: f32) {
         let v = f64::from(device) / f64::from(self.layout_scale(k));
         let t = self.attrs.motion.tracks.get_mut(&k).unwrap();
         let old = t.pose.sizing.axis(i);
@@ -307,7 +307,14 @@ impl Elements {
             let n = self
                 .attrs
                 .motion
-                .allocation_charge(c, self.layout_scale(c))
+                .allocation_charge(
+                    c,
+                    if self.slots[c].stats.enter_geometry & Subtree::ENTER_SCALE != 0 {
+                        self.layout_scale(p)
+                    } else {
+                        self.layout_scale(c)
+                    },
+                )
                 .expect("fitted owner");
             self.install_length(c, i, n);
         }

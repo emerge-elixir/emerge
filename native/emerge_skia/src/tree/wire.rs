@@ -406,8 +406,8 @@ impl Attrs {
     pub(super) fn size_alpha_change(&self, axis: usize) -> bool {
         matches!(self.motion_effect, MotionEffect::ChangeGroup(mask, None) if mask == Field::ALPHA | (1 << axis))
     }
-    pub(super) fn fill_fade_axis(&self) -> Option<usize> {
-        Subtree::fade_axis(self.enter_geometry)
+    pub(super) fn mixed_fill_axis(&self) -> Option<usize> {
+        Subtree::mixed_axis(self.enter_geometry)
     }
     pub(super) fn has_fill_enter(&self) -> bool {
         self.motion_effect == MotionEffect::FillEnter
@@ -600,7 +600,7 @@ fn decode_funded(
                     Ok(s) => regular = Some(s),
                     Err(e) if matches!(shape, Shape::El | Shape::Row | Shape::Column) => {
                         if shape == Shape::El
-                            && let Some(i) = regular::Spec::fill_fade(data, false)
+                            && let Some((i, _)) = regular::Spec::mixed_fill(data, false)
                         {
                             fade_return = Some(i);
                         } else if live {
@@ -628,8 +628,8 @@ fn decode_funded(
                 let (spec, reach) = match regular::Spec::decode(raw, data) {
                     Ok(s) => s,
                     Err(e) if shape == Shape::El => {
-                        if let Some(i) = regular::Spec::fill_fade(data, true) {
-                            fade_enter = Some((i, offset));
+                        if let Some((i, scale)) = regular::Spec::mixed_fill(data, true) {
+                            fade_enter = Some((i, offset, scale));
                         } else if live {
                             if !regular::Spec::fill_entrance(raw, data) {
                                 return Err(e);
@@ -695,8 +695,8 @@ fn decode_funded(
         }
     }
     if fade_enter.is_some() || fade_return.is_some() {
-        let Some((axis, offset)) =
-            fade_enter.filter(|(i, _)| !a.animation.sampled() || Some(*i) == fade_return)
+        let Some((axis, offset, scale)) =
+            fade_enter.filter(|(i, _, _)| !a.animation.sampled() || Some(*i) == fade_return)
         else {
             return Err(
                 "a fill/opacity handoff requires matching entrance and regular keys".into(),
@@ -737,7 +737,18 @@ fn decode_funded(
             a.shape_at[2] = PIXEL_TO_FILL;
             a.shape_at[3] = 1;
         }
-        a.enter_geometry = Subtree::FILL_FADE << axis;
+        a.enter_geometry = Subtree::MIXED_FILL << axis;
+        if scale {
+            if paint_scale
+                || pixel
+                || fade_return.is_some()
+                || !pixel_axes[1 - axis]
+                || largest_px[1 - axis] > ENTER_OFFSET_LIMIT
+            {
+                return Err("a layout scale entrance requires an independent fill cell with pixel cross size".into());
+            }
+            a.enter_geometry |= Subtree::ENTER_SCALE;
+        }
         if !live {
             if fade_return.is_some() {
                 regular::Spec::from_attrs(&a, raw).apply(raw, 0., &mut a);

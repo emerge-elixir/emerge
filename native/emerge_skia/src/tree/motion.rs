@@ -154,7 +154,7 @@ impl Sample {
                 *axis = Length::Px(v);
                 changed
             }
-            Self::Value(pos) if cached.is_some_and(|s| s.fill_alpha) => {
+            Self::Value(pos) if cached.is_some_and(|s| s.fill_scalar) => {
                 cached.unwrap().apply(&raw.raw, pos, a)
             }
             Self::Value(_) if a.motion_effect.resolved_axis().is_some() => false,
@@ -262,7 +262,12 @@ impl Track {
             return;
         }
         if let Some((axis, value)) = self.fitted() {
-            change.prior = if self.pool_key().is_some_and(|(s, _)| s.fill_alpha) {
+            change.prior = if self
+                .pool_key()
+                .is_some_and(|(_, b)| b.attrs.enter_geometry & Subtree::ENTER_SCALE != 0)
+            {
+                changes::Prior::ScaledLength(axis as u8, value, self.pose.layout_scale)
+            } else if self.pool_key().is_some_and(|(s, _)| s.fill_scalar) {
                 changes::Prior::FadedLength(axis as u8, value, self.pose.opacity)
             } else {
                 changes::Prior::Length(axis as u8, value)
@@ -346,7 +351,7 @@ impl Track {
                 None => return false,
             },
         };
-        if paint.is_some_and(|s| s.fill_alpha) {
+        if paint.is_some_and(|s| s.fill_scalar) {
             self.start_return();
         }
         self.property = property;
@@ -418,12 +423,14 @@ impl Track {
                 }
             }
             Property::Enter(s, captured, _)
-                if s.fill_alpha
+                if s.fill_scalar
+                    && !(captured.attrs.enter_geometry & Subtree::ENTER_SCALE != 0
+                        && self.source.attrs.animation.follows())
                     && self
                         .source
                         .attrs
                         .sizing
-                        .axis(captured.attrs.fill_fade_axis().unwrap())
+                        .axis(captured.attrs.mixed_fill_axis().unwrap())
                         == Length::Fill =>
             {
                 Spec::bind_fill_axis(captured, &mut self.pose)
@@ -781,7 +788,7 @@ impl Motion {
                         &t.source.attrs,
                         *spec,
                         captured,
-                        keep_fill || spec.fill_alpha && t.terminal,
+                        keep_fill || spec.fill_scalar && t.terminal,
                     );
                     if !t.terminal || keep_fill {
                         spec.apply_enter(captured, t.current.value().unwrap(), &mut t.pose);
@@ -1058,7 +1065,7 @@ impl Tree {
                 t.terminal = done;
                 continue;
             }
-            let fade = t.pool_key().is_some_and(|(s, _)| s.fill_alpha);
+            let fade = t.pool_key().is_some_and(|(s, _)| s.fill_scalar);
             if fade {
                 // Save both parts of the old pose before writing alpha. Ordinary
                 // fitting writes the size later, even on a constant-alpha span.
