@@ -190,32 +190,84 @@ defmodule EmergeSkia.ImageBackgroundsTest do
     end
   end
 
-  test "only exits can mix solids with one file and fit" do
+  for policy <- [:reject, :warn_and_skip], direction <- [:to_file, :from_file] do
+    test "#{policy} blends a contained image and gradient #{direction} without changing other paint" do
+      art = Background.uncropped("test_assets/single_axis_wide.svg")
+      ramp = Background.color(gradient([:blue, :cyan], 0))
+      warm = row([], [panel([art])])
+      picture = frame(warm, 40, 40)
+      colors = frame(row([], [panel([ramp])]), 40, 40)
+
+      {base, rows, first, last} =
+        case unquote(direction) do
+          :to_file ->
+            animated = Animation.animate([[ramp], [ramp]], 200, :linear, :loop)
+            # Neither key declares the interrupted regular gradient.
+            {animated, [[Background.color(:white)], [art]], colors, picture}
+
+          :from_file ->
+            {art, [[Background.color(:white)], [ramp]], picture, colors}
+        end
+
+      exit = Animation.animate_exit(rows, 500, :linear)
+      scene = row([], [panel([base, exit])])
+      assert frame(scene, 40, 40) == first
+
+      {pid, _} =
+        Headless.mount({40, 40}, fn -> warm end, [], unsupported_features: unquote(policy))
+
+      Headless.pixels_matching(&(&1 == picture))
+      send(pid, {:scene, fn -> scene end})
+      Headless.pixels_matching(&(&1 == first))
+      send(pid, {:scene, fn -> row([], []) end})
+      assert Headless.pixels() == first
+
+      mid =
+        Headless.pixels_matching(fn p ->
+          <<r, _, b, a>> = px(p, 40, 10, 15)
+          b in 60..195 and r + b == 255 and a == 255
+        end)
+
+      <<_, _, share, _>> = px(mid, 40, 10, 15)
+
+      for x <- [10, 30] do
+        <<0, green, 255, 255>> = px(colors, 40, x, 5)
+        <<0, g, ^share, ^share>> = px(mid, 40, x, 5)
+        assert abs(g - green * share / 255) <= 1
+      end
+
+      assert px(mid, 40, 0, 0) == <<0, 0, 0, 0>>
+      assert px(mid, 40, 1, 20) == <<255, 255, 0, 255>>
+      assert px(mid, 40, 20, 20) == <<0, 255, 0, 255>>
+      Headless.pixels_matching(&(&1 == last))
+      Headless.pixels_matching(&(&1 == :binary.copy(<<0>>, 40 * 40 * 4)))
+    end
+  end
+
+  test "only exits can mix solids and gradients with one file and fit" do
     file = Background.uncropped("test_assets/single_axis_wide.svg")
     solid = Background.color(:green)
+    ramp = Background.color(gradient([:red, :blue]))
     assert panel([Animation.animate_exit([[file], [solid]], 100, :linear)])
 
     for conflict <- [
           Background.image("test_assets/single_axis_wide.svg"),
           Background.uncropped("test_assets/alpha_grid.png")
         ] do
-      assert_raise ArgumentError, ~r/same source and fit/, fn ->
-        panel([Animation.animate_exit([[solid], [file], [solid], [conflict]], 100, :linear)])
+      for peer <- [solid, ramp] do
+        assert_raise ArgumentError, ~r/same source and fit/, fn ->
+          panel([Animation.animate_exit([[peer], [file], [peer], [conflict]], 100, :linear)])
+        end
       end
     end
 
-    for keys <- [
-          [solid, file, Background.color(gradient([:red, :blue]))],
-          [Background.color(gradient([:red, :blue])), file]
-        ] do
-      assert_raise ArgumentError, fn ->
-        panel([Animation.animate_exit(Enum.map(keys, &[&1]), 100, :linear)])
-      end
+    for keys <- [[solid, file, ramp], [ramp, file]] do
+      assert panel([Animation.animate_exit(Enum.map(keys, &[&1]), 100, :linear)])
     end
 
-    for run <- [&Animation.animate/3, &Animation.animate_enter/3] do
+    for run <- [&Animation.animate/3, &Animation.animate_enter/3], peer <- [solid, ramp] do
       assert_raise ArgumentError, ~r/compatible variant/, fn ->
-        panel([run.([[solid], [file]], 100, :linear)])
+        panel([run.([[peer], [file]], 100, :linear)])
       end
     end
   end

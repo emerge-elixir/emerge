@@ -263,11 +263,10 @@ defmodule Emerge.Engine.AttrValidation do
     [first | rest] = normalized
     first_keys = first |> Map.keys() |> MapSet.new()
 
-    # Compare files across intervening solids. A file and a gradient must
-    # not appear together just because the first key was a solid color.
+    # Compare files across intervening solid or gradient keys.
     reference =
       if owner_name == "animate_exit" and Map.has_key?(first, :background) do
-        material = Enum.find(normalized, first, &(not valid_color?(&1[:background])))
+        material = Enum.find(normalized, first, &match?({:image, _, _}, &1[:background]))
         %{first | background: material.background}
       else
         first
@@ -528,9 +527,9 @@ defmodule Emerge.Engine.AttrValidation do
          other,
          index
        ) do
-    unless file == other or valid_color?(other) do
+    unless file == other or valid_color?(other) or match?({:color_gradient, _, _}, other) do
       raise ArgumentError,
-            "animate_exit keyframe #{index} must use a solid color or an image with the same source and fit"
+            "animate_exit keyframe #{index} must use a color, gradient or image with the same source and fit"
     end
   end
 

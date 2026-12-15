@@ -46,7 +46,7 @@ defmodule Emerge.UI.Animation do
   - compatible gradients and shadows can share a regular spec with padding,
     border widths, rounded corners and spacing
   - image backgrounds must keep the same source and fit across keyframes;
-    exits can mix that file with solid colors
+    exits can mix that file with solid colors and gradients
   - `Border.shadow/1` and `Border.glow/2` must keep the same shadow count in
     each keyframe
 
@@ -140,13 +140,13 @@ defmodule Emerge.UI.Animation do
   instead. A solid color blends with every stop of a gradient, keeping its
   angle. Use 2 to 256 stops per gradient.
 
-  A file background can crossfade to a solid color or vice versa. Transparent
-  pixels and gaps around a `:contain` image change gradually. The child and
-  border stay visible. Use the same file and fit throughout. An exit cannot
-  mix a file and a gradient.
+  A file background can crossfade to a solid color or a gradient in either
+  direction. The gradient spans the whole box, including transparent pixels
+  and gaps around a `:contain` image. The child and border stay visible.
+  Use the same file and fit throughout.
 
       Animation.animate_exit(
-        [[Background.color(:blue)], [Background.uncropped("images/logo.svg")]],
+        [[Background.color(gradient([:blue, :cyan]))], [Background.uncropped("images/logo.svg")]],
         250,
         :linear
       )

@@ -104,11 +104,7 @@ fn a_color_exit_replaces_only_key_zero_with_the_installed_background() {
 #[test]
 fn a_color_exit_rejects_an_oversized_gradient_without_losing_the_installed_frame() {
     let at = Instant::now();
-    let ramp = [
-        vec![12, 0],
-        materials::gradient(&[[255, 0, 0, 255]; 257], 0.)[1..].to_vec(),
-    ]
-    .concat();
+    let ramp = gradients::gradient(&[[255, 0, 0, 255]; 257], 0.);
     let doc = strip(card(ramp.clone(), false));
     let mut p = Publisher::new(80);
     let mut t = Tree::for_session(80);
@@ -313,6 +309,7 @@ fn a_changed_exit_destination_cannot_replay_an_old_file_or_a_stale_ticket() {
             &[
                 block(&[color([0; 3])]),
                 block(&[art(GRID)]),
+                block(&[gradients::gradient(&[[0; 4]; 2], 0.)]),
                 block(&[art(WIDE)]),
             ],
             100.,

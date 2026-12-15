@@ -15,6 +15,7 @@ use skia_safe::{
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Brush {
     Solid(u32),
+    Background(u32, Rect),
     Font(u32, Rect),
     Svg(u32, Rect),
 }
@@ -35,6 +36,14 @@ pub(super) struct Material {
     pub(super) scale: f32,
 }
 impl Material {
+    // A gradient exit may reach a solid endpoint or continue through a
+    // solid segment. Keep its ordinary dither policy.
+    fn background_color(self, raw: &[u8]) -> Option<u32> {
+        match self.decor.background_gradient.get(raw) {
+            bytes @ [0 | 1, ..] => Some(Reader(bytes).color().unwrap()),
+            _ => self.background,
+        }
+    }
     pub(super) fn from_owner(e: &Elements, k: Key, mut copy: impl FnMut(Bytes) -> Bytes) -> Self {
         let a = &e.attrs[k];
         Self {
@@ -101,6 +110,10 @@ impl Materials {
     pub fn paint(&self, b: Brush) -> Paint {
         match b {
             Brush::Solid(c) => solid(c),
+            Brush::Background(i, r) => {
+                let (m, raw) = self.parts(i);
+                ink(m.background_color(raw), m.decor.background_gradient, raw, r)
+            }
             Brush::Svg(i, r) => {
                 let (m, raw) = self.parts(i);
                 ink(None, m.svg, raw, r)
@@ -154,12 +167,7 @@ impl Materials {
         canvas.clip_rect(sk(clip), ClipOp::Intersect, false);
         if phase != Phase::Border {
             if phase != Phase::Inset && (m.background.is_some() || d.background_gradient.len != 0) {
-                // A gradient exit may reach a solid endpoint or continue
-                // through a solid segment. Keep its ordinary dither policy.
-                let color = match d.background_gradient.get(raw) {
-                    bytes @ [0 | 1, ..] => Some(Reader(bytes).color().unwrap()),
-                    _ => m.background,
-                };
+                let color = m.background_color(raw);
                 let p = pass.paint(
                     ink(color, d.background_gradient, raw, r),
                     Ink::Fill {

@@ -246,6 +246,13 @@ pub(in crate::tree) struct Blend<'a> {
 impl Blend<'_> {
     pub(super) fn visit_exit(self, mut emit: impl FnMut(&[u8])) {
         let Self { from, to, u, .. } = self;
+        // A file has no ink payload. Keep its peer at full strength here;
+        // the image command supplies the complementary premultiplied weights.
+        let (from, to) = match (from, to) {
+            ([], []) => return emit(&[1, 0, 0, 0, 0]),
+            ([], ink) | (ink, []) => (ink, ink),
+            pair => pair,
+        };
         let stops = |ink: &[u8]| Ink::read(&mut Reader(ink)).count;
         let (a, b) = (stops(from), stops(to));
         // Keep solid endpoints solid, including their grayscale dither policy.

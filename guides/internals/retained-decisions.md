@@ -696,3 +696,11 @@ Apply [D54](#d54-start-background-exits-from-displayed-ink) to gradient backgrou
 Blend once before clipping, whole-element opacity and grayscale conversion. Keep ordinary endpoint paint, including the solid dither policy. At removal, bound and fund the private swatch from the frozen source and validated row sizes. A second removal enclosing an already departing child freezes its displayed blend. No new wire encoding or higher quota. Keep the 256-stop animation bound, the long-row stride proof, and the restrictions on file/gradient pairs and other clocks.
 
 [Installed swatches, interrupted motion, nested removal and retained frames](../../native/emerge_skia/src/tree/tests/motion/exit/gradients.rs) · [Public hover and retry under both policies](../../test/emerge_skia/live_exit_test.exs).
+
+### D58. Crossfade a file and a gradient on exit
+
+Extend [D55](#d55-crossfade-the-displayed-file-into-the-exit-color) and [D56](#d56-preload-one-exit-image-behind-a-solid-color) to gradients in either direction. This supersedes the file/gradient restriction in [D57](#d57-crossfade-exit-gradients-with-different-stop-counts). v0.5.1 rejected mixed keys and could hold a displayed image instead of interpolating. A file can now appear between gradients or solid colors. All file keys still share one source and fit; this does not change regular or entrance tables.
+
+Use the installed picture or gradient, not a hidden preload or the nominal first key. Keep the gradient at its own angle across the full border box, not just the fitted image. Weight its premultiplied pixels once against the frozen file, including transparent pixels and uncovered margins. Reuse the image command and the funded gradient swatch. Apply the common rounded mask, leave shadows, border and child paint independent, and never apply foreground SVG tint to the background.
+
+[Both directions, retained readers, tiled PNG and fitted SVG](../../native/emerge_skia/src/tree/tests/motion/exit/gradients.rs) · [Installed frames, interrupted gradient and file identity](../../test/emerge_skia/image_backgrounds_test.exs).

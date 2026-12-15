@@ -1604,7 +1604,7 @@ defmodule EmergeSkia.FeatureProjection do
 
   defp exit_axes(%{keyframes: [%{background: _} | _] = rows} = spec, attrs, kind) do
     if kind in @paint_boxes and paint_rows?(rows, [:background], :exit) and
-         exit_source?(attrs, rows) do
+         exit_source?(attrs) do
       exit_axes(%{spec | keyframes: Enum.map(rows, &Map.delete(&1, :background))}, attrs, kind)
     end
   end
@@ -1636,14 +1636,10 @@ defmodule EmergeSkia.FeatureProjection do
     not Map.has_key?(first, :width) and not Map.has_key?(first, :height)
   end
 
-  defp exit_source?(attrs, rows) do
-    gradient? = Enum.any?(rows, &match?({:color_gradient, _, _}, &1.background))
-    file? = Enum.any?(tl(rows), &match?({:image, _, _}, &1.background))
-
+  defp exit_source?(attrs) do
     supported? = fn row ->
       case row[:background] do
-        {:color_gradient, _, _} = g -> not file? and inline_gradient?(g)
-        {:image, _, _} -> not gradient?
+        {:color_gradient, _, _} = g -> inline_gradient?(g)
         _ -> true
       end
     end

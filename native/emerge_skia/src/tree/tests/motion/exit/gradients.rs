@@ -1,6 +1,6 @@
 use super::*;
 
-fn gradient(colors: &[[u8; 4]], angle: f64) -> Bytes {
+pub(super) fn gradient(colors: &[[u8; 4]], angle: f64) -> Bytes {
     [
         vec![12, 0],
         materials::gradient(colors, angle)[1..].to_vec(),
@@ -82,6 +82,65 @@ fn an_interrupted_regular_ramp_uses_the_installed_swatches_and_latest_destinatio
         check_blend(&half, &first, &second, 2);
         assert_eq!(ghost.rasterize().unwrap(), first);
         assert_eq!(shown.rasterize().unwrap(), first);
+    }
+}
+
+#[test]
+fn one_frozen_image_crossfades_with_both_gradients_and_survives_refresh() {
+    use crate::tree::tests::images::{GRID, load, loader, path};
+    let mut l = loader();
+    let at = Instant::now();
+    let ms = |n| at + Duration::from_millis(n);
+    let a = gradient(&[[200, 0, 0, 255], [0, 200, 0, 155]], 0.);
+    let b = gradient(&[[255, 0, 0, 0], [0, 0, 200, 155], [0, 50, 200, 255]], 90.);
+    let front = ordinary(a.clone());
+    let back = ordinary(b.clone());
+    for headroom in [0, 80] {
+        for (name, fit) in [
+            (GRID, 0),
+            (GRID, 2),
+            ("test_assets/single_axis_wide.svg", 0),
+        ] {
+            let file = [vec![12, 2], path(name)[1..].to_vec(), vec![fit]].concat();
+            let mut plain = Tree::default();
+            plain.upload(&strip(panel(file.clone(), fade()))).unwrap();
+            load(&mut plain, &mut l);
+            let image = draw(&mut plain, at).rasterize().unwrap();
+            let policy = exit(ramp_table(
+                &[color([0, 255, 0]), file.clone(), file, b.clone()],
+                300.,
+            ));
+            let wire = strip(panel(a.clone(), policy));
+            let mut d = Tree::default();
+            d.upload(&wire).unwrap();
+            assert!(!d.needs_images());
+            assert_eq!(draw(&mut d, at).rasterize().unwrap(), front);
+            let mut t = Tree::for_session(headroom);
+            let mut p = Publisher::new(headroom);
+            p.apply(&wire, 1.).unwrap().install_at(&mut t, at);
+            assert_eq!(draw(&mut t, at).rasterize().unwrap(), front);
+            load(&mut t, &mut l);
+            let shown = draw(&mut t, ms(10));
+            t.refresh_images();
+            let stale = t.next_image().unwrap().0;
+            p.apply_with_frame(&patch(2, 0, &[]), 1., None, shown.exit_frame.clone())
+                .unwrap()
+                .install_at(&mut t, ms(20));
+            assert!(!t.complete_image(&stale, crate::raster_assets::Source::Failed));
+            assert_eq!(draw(&mut t, ms(20)).rasterize().unwrap(), front);
+            t.motion_endpoints().observe(ms(30));
+            let entering = draw(&mut t, ms(80));
+            let full = draw(&mut t, ms(180)); // Between two identical file keys.
+            let leaving = draw(&mut t, ms(280));
+            let end = draw(&mut t, ms(330));
+            assert_eq!(end.rasterize().unwrap(), back);
+            assert_eq!(full.rasterize().unwrap(), image);
+            check_blend(&entering, &front, &image, 2);
+            check_blend(&leaving, &image, &back, 2);
+            assert!(leaving.hits.target_at(leaving.viewport, 6., 2.).is_none());
+            assert_eq!(shown.rasterize().unwrap(), front);
+            assert!(!t.needs_images());
+        }
     }
 }
 

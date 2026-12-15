@@ -192,8 +192,7 @@ pub(super) fn validate(r: &mut Reader, frames: usize, table: Materials) -> Resul
     Ok(reach)
 }
 // Unlike regular compound tables, validated exits may include pixel
-// dimensions, translation and opacity. Their nominal first key can also be
-// a file replaced by the installed gradient before the first sample.
+// dimensions, translation, opacity and one independently bound file.
 pub(super) fn sample<'a>(tag: u8, r: &mut Reader<'a>) -> &'a [u8] {
     match (tag, r.0) {
         (1 | 2, _) => r.take(9).unwrap(),
@@ -209,6 +208,10 @@ pub(super) fn payload(mut r: Reader<'_>, k: Material) -> &[u8] {
         let tag = r.byte().unwrap();
         let field = sample(tag, &mut r);
         if Material::for_tag(tag) == Some(k) {
+            // File pixels live at the background site, not in the swatch.
+            if k == Material::Background && field[0] == 2 {
+                return &[];
+            }
             return k.payload(field);
         }
     }

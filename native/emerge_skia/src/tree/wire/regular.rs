@@ -134,6 +134,16 @@ impl Reach {
 }
 // A file cannot collide with a packed u32 solid in the scalar row reader.
 const FILE: f64 = -1.;
+// Complementary share of the non-file paint, applied once at replay.
+fn backdrop_mix(from_file: bool, to_file: bool, u: f64) -> u8 {
+    let weight = match (from_file, to_file) {
+        (true, true) => 0.,
+        (true, false) => u,
+        (false, true) => 1. - u,
+        (false, false) => 1.,
+    };
+    (weight * 255.).round() as u8
+}
 
 // Both readers validate each framed row; only tracks that can run need a fixed stride.
 #[derive(PartialEq, Eq, Clone, Copy)]
@@ -417,9 +427,6 @@ pub(super) fn validate_exit(raw: &[u8], data: &[u8]) -> Result<Exit> {
     let bounded = !reach.symbolic
         && reach.max_offset <= ENTER_OFFSET_LIMIT
         && reach.max_px.iter().all(|n| *n <= ENTER_OFFSET_LIMIT);
-    if reach.exit_gradient && reach.backdrop.is_some() {
-        return Err(Attrs::EXIT_BACKGROUND_ERROR.into());
-    }
     Ok(Exit {
         gradient: reach.exit_gradient,
         axes: bounded.then_some(axes),
@@ -1196,7 +1203,9 @@ impl Spec {
         let solid;
         if self.segment_index(pos) == 0 {
             let span = installed.decor.background_gradient;
-            blend.from = if span.len == 0 {
+            blend.from = if installed.shows_backdrop() {
+                &[]
+            } else if span.len == 0 {
                 let [r, g, b, a] = installed.background.unwrap_or(0).to_be_bytes();
                 solid = [1, r, g, b, a];
                 &solid
@@ -1225,6 +1234,15 @@ impl Spec {
             let start = from.length(1);
             let height = Length::Px(start + (end - start) * self.eased(pos));
             return std::mem::replace(&mut a.sizing.height, height) != height;
+        }
+        if self.material.is_some() && a.backdrop.len != 0 {
+            let pair = self.blend(&source.raw, pos, Material::Background);
+            let file = if self.segment_index(pos) == 0 {
+                from.starts_on_file()
+            } else {
+                pair.from.is_empty()
+            };
+            a.backdrop_mix = backdrop_mix(file, pair.to.is_empty(), pair.u);
         }
         self.apply_selected(&source.raw, pos, a, Some(from), 0)
     }
@@ -1275,13 +1293,8 @@ impl Spec {
                 if from.is_none() {
                     continue; // Regular file rows are identical and bound statically.
                 }
-                let (color, weight) = match (x == FILE, y == FILE) {
-                    (true, true) => (0, 0.),
-                    (true, false) => (y as u32, u),
-                    _ => (x as u32, 1. - u),
-                };
-                let mix = (weight * 255.).round() as u8;
-                let color = (mix != 0).then_some(color);
+                let mix = backdrop_mix(x == FILE, y == FILE, u);
+                let color = (mix != 0).then_some(if x == FILE { y } else { x } as u32);
                 changed |= std::mem::replace(&mut a.backdrop_mix, mix) != mix;
                 changed |= std::mem::replace(&mut a.background, color) != color;
                 continue;

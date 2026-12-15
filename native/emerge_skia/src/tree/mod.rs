@@ -666,6 +666,9 @@ impl Attrs {
     fn has_art(&self) -> bool {
         self.image_src.len != 0 || self.backdrop.len != 0
     }
+    fn shows_backdrop(&self) -> bool {
+        self.backdrop.len != 0 && self.backdrop_mix != 255
+    }
     fn possible_backdrop(&self) -> bool {
         self.backdrop.len != 0 || self.states.art
     }

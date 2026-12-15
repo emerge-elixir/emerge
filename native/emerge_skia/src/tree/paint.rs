@@ -1633,7 +1633,7 @@ impl Output {
                     self.stack.push((k, Visit::Opacity(start), scope));
                 }
                 let material = paint.decorated.then(|| self.index.get(draw, e, k));
-                let backdrop = a.backdrop.len != 0 && a.backdrop_mix != 255;
+                let backdrop = a.shows_backdrop();
                 // The two funded masks are the outer box (shared by the backdrop
                 // and borrowed bitmap edges) and the ordinary inner content clip.
                 let outer_mask = |clips: &mut Clips| {
@@ -1660,7 +1660,7 @@ impl Output {
                         ctx,
                         (plane, layers.paint[k].transformed),
                         0,
-                        None,
+                        material.filter(|_| decor.background_gradient.len != 0),
                         &mut self.fits,
                     ) {
                         draw.scope.mask = outer.unwrap_or_else(|| outer_mask(&mut draw.clips));
@@ -1669,8 +1669,9 @@ impl Output {
                     }
                 }
                 if let Some(material) = material {
-                    if !backdrop && a.background.is_some_and(|v| v & 255 != 0)
-                        || decor.background_gradient.len != 0
+                    if !backdrop
+                        && (a.background.is_some_and(|v| v & 255 != 0)
+                            || decor.background_gradient.len != 0)
                         || decor.shadows.len != 0
                     {
                         draw.push(Command::Box {

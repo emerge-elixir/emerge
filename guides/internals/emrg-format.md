@@ -241,12 +241,14 @@ and the historical rollout. No extension or family bits are exchanged.
 - **Exit (`67`).** Once-only translation and/or alpha can apply to any non-root
   subtree. Removal freezes installed visual records, including ordinary and
   Nearby edges, without input. Only installation of the terminal exit frame
-  permits reclamation. Painted boxes can mix solid background (`12`) keys
-  with either files or gradients. Validate every key but start from the installed background, or clear
-  black if absent. All files share one source and fit. Preload a live file
+  permits reclamation. Painted boxes can mix solid, gradient and file
+  background (`12`) keys. Validate every key but start from the installed
+  background, or clear black if absent. All files share one source and fit.
+  Preload a live file
   destination through the background site. Neither detached output nor a
-  nominal first key opens an exit-only file. Blend image and solid pixels
-  with complementary premultiplied weights. Gradient exits allow 2–256 stops.
+  nominal first key opens an exit-only file. Blend image pixels with the
+  full-box solid or gradient using complementary premultiplied weights.
+  Gradient exits allow 2–256 stops.
   Pair equal counts and interpolate angles, or repeat a solid across its peer’s
   stops. Unequal counts crossfade the two rendered gradients instead. The
   paired swatch exists only in private paint storage, never on the wire.

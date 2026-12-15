@@ -103,6 +103,7 @@ pub(super) enum Effect {
     Tint(u32),
     Gradient(u32, Rect),
     Crossfade(u8, u32, Rect),
+    CrossfadeSwatch(u8, u32, Rect),
 }
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Sample {
@@ -279,16 +280,16 @@ impl Sample {
             bleed,
             fit,
             effect: if mix {
-                Some(Effect::Crossfade(
-                    a.backdrop_mix,
-                    a.background.unwrap_or(0),
-                    slot,
-                ))
-            } else {
+                Some(match gradient {
+                    Some(i) => Effect::CrossfadeSwatch(a.backdrop_mix, i, slot),
+                    None => Effect::Crossfade(a.backdrop_mix, a.background.unwrap_or(0), slot),
+                })
+            } else if leaf {
                 a.svg_color
-                    .filter(|_| leaf)
                     .map(Effect::Tint)
                     .or_else(|| gradient.map(|i| Effect::Gradient(i, slot)))
+            } else {
+                None
             },
             dst,
             clip,
@@ -304,15 +305,21 @@ impl Sample {
             Bleed::Host => view.body,
         }
     }
-    pub(super) fn bounds(&self) -> SkRect {
-        match self.effect {
-            Some(Effect::Crossfade(_, _, slot)) => sk(slot),
-            _ => self.dst,
+    fn crossfade(&self) -> Option<(u8, Brush, Rect)> {
+        match self.effect? {
+            Effect::Crossfade(share, color, slot) => Some((share, Brush::Solid(color), slot)),
+            Effect::CrossfadeSwatch(share, i, slot) => {
+                Some((share, Brush::Background(i, slot), slot))
+            }
+            _ => None,
         }
+    }
+    pub(super) fn bounds(&self) -> SkRect {
+        self.crossfade().map_or(self.dst, |(_, _, slot)| sk(slot))
     }
     // A group opacity must cover both halves of a crossfade.
     pub(super) fn is_bitmap(&self) -> bool {
-        if matches!(self.effect, Some(Effect::Crossfade(..))) {
+        if self.crossfade().is_some() {
             return false;
         }
         match &self.pixels {
@@ -340,7 +347,7 @@ impl Sample {
             self.relaxed_masks,
             pose::allowance(canvas.local_to_device_as_3x3(), 0.5),
         );
-        if let Some(Effect::Crossfade(share, color, slot)) = self.effect {
+        if let Some((share, brush, slot)) = self.crossfade() {
             // Add weighted premultiplied samples on transparent black. Two
             // source-over fades would dim the image twice and expose the parent.
             let rect = sk(slot);
@@ -350,7 +357,7 @@ impl Sample {
             canvas.restore();
             // Fade the composited source once, including overlapping SVG paths.
             canvas.draw_color(Color::BLACK.with_a(share), skia_safe::BlendMode::DstOut);
-            let mut paint = replay.pass.fill(materials, Brush::Solid(color));
+            let mut paint = replay.pass.fill(materials, brush);
             let alpha = (u16::from(share) * u16::from(paint.alpha()) + 127) / 255;
             paint
                 .set_alpha(alpha as u8)

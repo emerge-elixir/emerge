@@ -11,7 +11,7 @@ pub(in crate::tree) use visual::{Frozen, Look, Visual};
 enum Background {
     Keep,
     Solid(u32),
-    Gradient { bytes: u32 },
+    Gradient { bytes: u32, starts_on_file: bool },
 }
 #[derive(Clone, Copy, PartialEq)]
 pub(in crate::tree) struct Pose {
@@ -76,9 +76,18 @@ impl Pose {
             _ => None,
         }
     }
+    pub fn starts_on_file(self) -> bool {
+        matches!(
+            self.background,
+            Background::Gradient {
+                starts_on_file: true,
+                ..
+            }
+        )
+    }
     pub fn gradient_bytes(self) -> Option<u32> {
         match self.background {
-            Background::Gradient { bytes } => Some(bytes),
+            Background::Gradient { bytes, .. } => Some(bytes),
             _ => None,
         }
     }
@@ -93,7 +102,10 @@ impl Pose {
             // A new policy can arrive before its base is displayed. The frozen
             // root includes the installed interaction mask and any sampled ink.
             let installed = root.block.styled(root.frozen_style);
-            installed.check_exit_background(&root.block.raw, a.gradient_exit(), a.file_exit())?;
+            installed
+                .decor
+                .background_gradient
+                .check_exit_stops(&root.block.raw)?;
             if a.file_exit()
                 && (installed.backdrop_fit != a.backdrop_fit
                     || installed
@@ -106,8 +118,9 @@ impl Pose {
             self.background = if a.gradient_exit() || span.len != 0 {
                 Background::Gradient {
                     bytes: Spec::exit_background_bytes(b, span.get(&root.block.raw)),
+                    starts_on_file: installed.shows_backdrop(),
                 }
-            } else if installed.backdrop.len != 0 && installed.backdrop_mix != 255 {
+            } else if installed.shows_backdrop() {
                 Background::Keep
             } else {
                 Background::Solid(installed.background.unwrap_or(0))
@@ -153,7 +166,7 @@ impl Pose {
             a.height_floor = None;
         }
         match self.background {
-            Background::Gradient { bytes } => {
+            Background::Gradient { bytes, .. } => {
                 a.background = None;
                 a.decor.background_gradient = decoration::Bytes::exit_swatch(bytes);
             }
