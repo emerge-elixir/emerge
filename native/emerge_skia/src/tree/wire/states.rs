@@ -3,6 +3,12 @@
 use super::*;
 use std::sync::{Arc, OnceLock};
 
+// Bits in the selected paint mask, in States::inks order.
+pub(in crate::tree) const BACKGROUND: u8 = 1;
+pub(in crate::tree) const FONT: u8 = 2;
+pub(in crate::tree) const OPACITY: u8 = 4;
+pub(in crate::tree) const BORDER: u8 = 8;
+
 // Unstyled definitions pay one nullable pointer, never seven copies of Attrs.
 #[derive(Clone, Debug, Default)]
 pub(in crate::tree) struct Handle(Option<Arc<Info>>);
@@ -151,6 +157,9 @@ impl States {
         Ok(())
     }
     pub(in crate::tree) fn ink_mask(self, selected: u8) -> u8 {
+        if selected == 0 {
+            return 0;
+        }
         self.inks
             .into_iter()
             .enumerate()

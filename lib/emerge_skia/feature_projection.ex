@@ -26,6 +26,17 @@ defmodule EmergeSkia.FeatureProjection do
   @gradient_names ~w(black white red blue green cyan magenta yellow orange purple pink gray grey navy teal)a
   @max_change_width 1 <<< 64
   @containers [:el, :row, :column, :wrapped_row, :wrapped_column, :paragraph, :text_column]
+  @paint_boxes @containers ++ [:image, :video, :text_input, :multiline, :slider]
+  @solid_paint [
+    :background,
+    :font_color,
+    :border_color,
+    :move_x,
+    :move_y,
+    :rotate,
+    :scale,
+    :alpha
+  ]
   @features Keyword.keys(@attributes) ++ [:custom_font]
   @bits @features |> Enum.with_index() |> Map.new(fn {k, i} -> {k, 1 <<< i} end)
 
@@ -1348,12 +1359,7 @@ defmodule EmergeSkia.FeatureProjection do
                 f not in [:width, :height] or match?({:px, _}, attrs[f])
               end)
 
-          styles =
-            size_styles?(
-              attrs,
-              literal? and not Map.has_key?(fields, :alpha),
-              literal?
-            )
+          styles = size_styles?(attrs, literal?, literal?)
 
           supported_axis? =
             case fields do
@@ -1541,18 +1547,7 @@ defmodule EmergeSkia.FeatureProjection do
 
     styles? =
       no_overrides?(attrs) or
-        (size_styles?(
-           attrs,
-           not Map.has_key?(fields, :alpha) and
-             not Map.has_key?(first, :alpha),
-           true
-         ) and
-           (is_nil(axis) or match?({:px, _}, attrs[axis])) and
-           Enum.all?(@states, fn key ->
-             Enum.all?(Map.get(attrs, key, %{}), fn {field, _} ->
-               not Map.has_key?(first, field)
-             end)
-           end))
+        (size_styles?(attrs, true, true) and (is_nil(axis) or match?({:px, _}, attrs[axis])))
 
     not compound_table?(spec) and styles? and
       Enum.all?(
@@ -1708,24 +1703,13 @@ defmodule EmergeSkia.FeatureProjection do
   end
 
   defp enter_styles?(attrs, %{keyframes: [first | _]}) do
-    regular =
-      if attrs[:animate],
-        do: hd(Emerge.Engine.AttrValidation.normalize_animation!(attrs.animate).keyframes),
-        else: %{}
-
-    owned = Map.merge(first, regular) |> Map.merge(attrs[:animate_change] || %{})
-
     transforms? =
       (is_nil(attrs[:layout_rotate]) or not Map.has_key?(first, :rotate)) and
         (is_nil(attrs[:layout_scale]) or not Map.has_key?(first, :scale))
 
     transforms? and
       (no_overrides?(attrs) or
-         (is_nil(attrs[:animate_exit]) and
-            size_styles?(attrs, true, true) and
-            Enum.all?(@states, fn key ->
-              Enum.all?(Map.get(attrs, key, %{}), fn {f, _} -> not Map.has_key?(owned, f) end)
-            end)))
+         (is_nil(attrs[:animate_exit]) and size_styles?(attrs, true, true)))
   end
 
   defp enter_successor?(attrs) do
@@ -1773,8 +1757,8 @@ defmodule EmergeSkia.FeatureProjection do
 
   # Direct row lookup needs a common stride up to (but not including) the
   # last row. The terminal color may therefore use a different wire format.
-  defp solid_policy?(%{keyframes: [first | _] = rows} = spec, supported?, extra \\ []) do
-    keys = Enum.filter([:background, :font_color] ++ extra, &Map.has_key?(first, &1))
+  defp solid_policy?(%{keyframes: [first | _] = rows} = spec, supported?) do
+    keys = Enum.filter([:background, :font_color, :border_color], &Map.has_key?(first, &1))
 
     keys != [] and solid_rows?(rows, keys) and
       supported?.(%{spec | keyframes: Enum.map(rows, &Map.drop(&1, keys))})
@@ -1834,7 +1818,7 @@ defmodule EmergeSkia.FeatureProjection do
             Enum.all?(rows, &(&1.layout_scale >= 1 / 65_536 and &1.layout_scale <= 65_536))))
   end
 
-  # Eligible tracks may compose disjoint interaction paint.
+  # Material tables still require disjoint interaction paint.
   @box_keys [:padding, :spacing, :spacing_xy, :border_width, :border_radius]
   @inks [:background, :border_color, :font_color, :svg_color]
   defp compound_table?(%{keyframes: [first | _] = rows}) do
@@ -1878,26 +1862,18 @@ defmodule EmergeSkia.FeatureProjection do
       not scaled? and compound_table?(spec) ->
         compound_material?(kind, attrs, spec)
 
-      kind != :el and kind in @containers and entrance?(spec) ->
+      not scaled? and kind != :el and kind in @paint_boxes and entrance?(spec) ->
         no_overrides?(attrs) or
-          (is_nil(attrs[:animate_exit]) and size_styles?(attrs, true, true) and
-             Enum.all?(@states, fn key ->
-               Enum.all?(Map.get(attrs, key, %{}), fn {f, _} -> not Map.has_key?(first, f) end)
-             end))
+          (is_nil(attrs[:animate_exit]) and size_styles?(attrs, true, true)) or
+          (kind not in @containers and size_styles?(attrs))
 
       not size_styles?(
         attrs,
-        not scaled? and kind == :el and
-          is_nil(attrs[:animate_exit]) and
-            fields -- [:background, :font_color, :move_x, :move_y, :rotate, :scale] == [],
-        not scaled? and kind == :el and
-          is_nil(attrs[:animate_exit]) and :border_color not in fields
+        kind == :el and is_nil(attrs[:animate_exit]) and
+            (:alpha in fields or (not scaled? and fields -- @solid_paint == [])),
+        kind == :el and is_nil(attrs[:animate_exit]) and (not scaled? or :border_color in fields)
       ) ->
         false
-
-      not scaled? and kind in [:image, :video, :text_input, :multiline, :slider] and
-          entrance?(spec) ->
-        true
 
       not scaled? and fields -- [:font_size, :font_color | gaps] == [] and
         kind in (@containers ++ [:text, :text_input, :multiline]) and
@@ -1940,7 +1916,7 @@ defmodule EmergeSkia.FeatureProjection do
             else: spec
 
         supported? = &pixel_policy?(attrs, &1, :port)
-        supported?.(spec) or solid_policy?(spec, supported?, [:border_color])
+        supported?.(spec) or solid_policy?(spec, supported?)
 
       kind in [:text, :paragraph, :text_column] ->
         fields -- gaps == []

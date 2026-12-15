@@ -469,7 +469,14 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     end
   end
 
-  test "skipping a regular border-color conflict preserves the independent change and entrance" do
+  defp assert_kept(tree) do
+    for policy <- [:reject, :warn_and_skip] do
+      {_, kept} = EmergeSkia.upload_tree(start(config(policy)), tree)
+      assert Map.delete(kept.attrs, :__attrs_hash) == Map.delete(tree.attrs, :__attrs_hash)
+    end
+  end
+
+  test "focus can mask the regular border color after a paired entrance" do
     enter = Animation.animate_enter([[Transform.rotate(0)], [Transform.rotate(45)]], 400, :linear)
 
     card =
@@ -487,17 +494,10 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
         none()
       )
 
-    assert_raise RuntimeError, fn -> EmergeSkia.upload_tree(start(config(:reject)), card) end
-
-    assert capture_log(fn ->
-             {_, projected} = EmergeSkia.upload_tree(start(config(:warn_and_skip)), card)
-
-             assert Map.delete(projected.attrs, :__attrs_hash) ==
-                      Map.drop(card.attrs, [:__attrs_hash, :animate])
-           end) =~ "Animation.animate"
+    assert_kept(card)
   end
 
-  test "an inactive pressed color cannot claim captured ink" do
+  test "a pressed color can mask captured ink without removing the turn handoff" do
     tree =
       el(
         [
@@ -518,16 +518,7 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
         none()
       )
 
-    assert_raise RuntimeError, ~r/enter animation with interaction overrides/, fn ->
-      EmergeSkia.upload_tree(start(config(:reject)), tree)
-    end
-
-    assert capture_log(fn ->
-             {_, projected} = EmergeSkia.upload_tree(start(config(:warn_and_skip)), tree)
-
-             assert Map.delete(projected.attrs, :__attrs_hash) ==
-                      Map.drop(tree.attrs, [:__attrs_hash, :animate_enter])
-           end) =~ "Animation.animate_enter"
+    assert_kept(tree)
   end
 
   test "a dimension entrance cannot take over an uncaptured axis or a paint change" do
@@ -574,7 +565,7 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     end
   end
 
-  test "a paired track cannot claim an ink field owned by any interaction variant" do
+  test "a paired font color clock survives a matching focus style" do
     regular = Animation.animate([[Font.color(:red)], [Font.color(:blue)]], 800, :linear)
 
     card =
@@ -589,20 +580,7 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
         none()
       )
 
-    strict = start(config(:reject))
-
-    assert_raise RuntimeError, ~r/paired animation and interaction styles/, fn ->
-      EmergeSkia.upload_tree(strict, card)
-    end
-
-    skip = start(config(:warn_and_skip))
-
-    assert capture_log(fn ->
-             {_, kept} = EmergeSkia.upload_tree(skip, card)
-
-             assert Map.delete(kept.attrs, :__attrs_hash) ==
-                      Map.drop(card.attrs, [:animate_change, :__attrs_hash])
-           end) =~ "Animation.change"
+    assert_kept(card)
   end
 
   test "a regular paint clock doesn't admit a partially supported change group" do
@@ -1764,7 +1742,7 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     assert Enum.map(kept.children, & &1.attrs) == Enum.map(owner.children, & &1.attrs)
   end
 
-  test "even an inactive alpha override conflicts with an opacity clock, not a translation" do
+  test "an alpha override preserves an independent width change and opacity or translation clock" do
     change = Animation.change([width(px(24))], 400, :linear)
     state = Interactive.focused([Transform.alpha(0.25)])
 
@@ -1775,20 +1753,21 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
       )
     end
 
-    strict = start(config(:reject))
+    assert_kept(build.(&Transform.alpha/1))
+    assert_kept(build.(&Transform.move_x/1))
 
-    assert_raise RuntimeError, ~r/composition of paired animation and interaction styles/, fn ->
-      EmergeSkia.upload_tree(strict, build.(&Transform.alpha/1))
-    end
-
-    {_, ok} = EmergeSkia.upload_tree(strict, build.(&Transform.move_x/1))
-    assert Map.has_key?(ok.attrs, :animate)
-
-    {_, kept} =
-      upload_skipping(start(config(:warn_and_skip)), build.(&Transform.alpha/1), :animate)
-
-    assert kept.attrs.focused == %{alpha: 0.25}
-    refute Map.has_key?(kept.attrs, :animate)
+    assert_kept(
+      el(
+        [
+          width(px(24)),
+          height(px(16)),
+          state,
+          Animation.change([Transform.alpha(1)], 400, :linear),
+          Animation.animate([[Background.color(:red)], [Background.color(:blue)]], 800, :linear)
+        ],
+        none()
+      )
+    )
   end
 
   test "an image driven by height cannot supply a content-height Column operand" do

@@ -703,13 +703,9 @@ impl Spec {
             .flatten()
     }
     pub(super) fn supports_enter(self, reach: &Reach) -> bool {
-        let allowed = [12, 17, 31, 32, 33, 34, ALPHA]
-            .into_iter()
-            .fold(0, |mask, tag| mask | (1 << index(tag).unwrap()));
         self.material.is_none()
             && reach.backdrop.is_none()
-            && reach.fields != 0
-            && reach.fields & !allowed == 0
+            && reach.only(PAINT_FIELDS)
             && !reach.wide_zoom
             && reach.max_offset <= ENTER_OFFSET_LIMIT
     }
@@ -718,7 +714,7 @@ impl Spec {
         (axes != 0
             && self.material.is_none()
             && r.backdrop.is_none()
-            && r.only(&[1, 2, 12, 17, 31, 32, 33, 34, ALPHA])
+            && r.only(&[1, 2, 12, 15, 17, 31, 32, 33, 34, ALPHA])
             && r.max_px.iter().all(|v| *v <= ENTER_OFFSET_LIMIT)
             && !r.wide_zoom
             && r.max_offset <= ENTER_OFFSET_LIMIT)
@@ -1177,10 +1173,17 @@ impl Spec {
         let before = (a.offset, a.rotation, a.pose, a.opacity);
         for (tag, y) in self.fields(raw, i + 1) {
             let x = start[index(tag).unwrap()];
+            let ink = match tag {
+                12 => states::BACKGROUND,
+                17 => states::FONT,
+                ALPHA => states::OPACITY,
+                15 => states::BORDER,
+                _ => 0,
+            };
+            if masked & ink != 0 {
+                continue;
+            }
             if matches!(tag, 12 | 15 | 17) {
-                if tag == 12 && masked & 1 != 0 || tag == 17 && masked & 2 != 0 {
-                    continue;
-                }
                 let a0 = (x as u32).to_be_bytes();
                 let b = (y as u32).to_be_bytes();
                 let color = Some(u32::from_be_bytes(std::array::from_fn(|i| {

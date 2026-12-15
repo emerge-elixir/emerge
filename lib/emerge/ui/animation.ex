@@ -53,9 +53,13 @@ defmodule Emerge.UI.Animation do
   `animate/4` runs during normal retained updates. Use it for looping motion
   and other ongoing transitions. Images, SVGs, videos, text inputs, multiline
   inputs and sliders can animate translation, rotation, scale, opacity and solid
-  background or font colors together. Paint transforms move the visible control
+  background, border or font colors together. Paint transforms move the visible control
   and its hit targets without reallocating its layout slot. Font color affects
   text, not the pixels of a media source.
+
+  On supported tracks, `Emerge.UI.Interactive` styles temporarily override
+  animated solid colors and opacity, including during `animate_enter/4`.
+  Removing a style reveals the current value without restarting the animation.
 
       el(
         [

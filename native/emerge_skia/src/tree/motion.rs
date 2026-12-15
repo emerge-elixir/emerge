@@ -390,50 +390,63 @@ impl Track {
         self.terminal = done;
         true
     }
-    fn select_colors(&mut self, mask: u8) {
+    fn copy_inks(&mut self, mask: u8, inks: u8) {
         let a = self.source.styled(mask);
-        // A paired table and its states have disjoint ownership. Restore
-        // only the channels the states can select (including on leave);
-        // the other ink may be between regular rows, not at key zero.
-        let states = &self.source.attrs.states;
-        let mut inks = states.ink_mask(states.present());
-        if !matches!(self.property, Property::Enter(..))
-            && !self.source.attrs.motion_effect.paired_paint()
-            && !self.source.attrs.motion_effect.material()
-        {
-            inks |= 3;
-        }
-        if inks & 1 != 0 {
+        if inks & wire::states::BACKGROUND != 0 {
             self.pose.background = a.background;
             self.pose.decor.background_gradient = a.decor.background_gradient;
             self.pose.backdrop = a.backdrop;
             self.pose.backdrop_fit = a.backdrop_fit;
         }
-        if inks & 2 != 0 {
+        if inks & wire::states::FONT != 0 {
             self.pose.color = a.color;
             self.pose.font_gradient = a.font_gradient;
         }
-        if inks & 8 != 0 {
+        if inks & wire::states::BORDER != 0 {
             self.pose.decor.border_color = a.decor.border_color;
             self.pose.decor.border_gradient = a.decor.border_gradient;
         }
-        if inks & 4 != 0 {
+        if inks & wire::states::OPACITY != 0 {
             self.pose.opacity = a.opacity;
         }
-        if let Property::Regular(spec) = self.property {
-            self.current.apply_selected(
-                &mut self.pose,
-                &self.source,
-                Some(spec),
-                self.source.attrs.states.ink_mask(mask),
-            );
+    }
+    fn select_colors(&mut self, mask: u8) {
+        let states = &self.source.attrs.states;
+        let inks = states.ink_mask(states.present());
+        let masked = states.ink_mask(mask);
+        self.copy_inks(mask, inks);
+        if inks == masked {
+            return;
+        }
+        // Leaving a state can expose a sample without a clock tick. Until
+        // presentation, the release pose already belongs to the successors.
+        if let Property::Enter(spec, captured, _) = &self.property {
+            if self.terminal {
+                self.release_enter(mask);
+            } else {
+                spec.apply_selected(
+                    &captured.raw,
+                    self.current.value().unwrap(),
+                    &mut self.pose,
+                    None,
+                    masked,
+                );
+            }
+            return;
+        }
+        if let Some(spec) = self.property.spec() {
+            self.current
+                .apply_selected(&mut self.pose, &self.source, Some(spec), masked);
+        }
+        if let Property::ChangeGroup(_, g) = &self.property
+            && masked & wire::states::OPACITY == 0
+            && let Some((_, value)) = g.get(fields::Field::Alpha)
+        {
+            fields::Field::Alpha.write(value, &mut self.pose);
         }
     }
     fn release_enter(&mut self, style: u8) {
         self.pose.clone_from(&self.source.attrs);
-        if style != 0 {
-            self.select_colors(style);
-        }
         if self.source.attrs.animation.follows() {
             Spec::from_attrs(&self.source.attrs, &self.source.raw).apply(
                 &self.source.raw,
@@ -465,6 +478,9 @@ impl Track {
                 Spec::bind_fill_axis(captured, &mut self.pose)
             }
             _ => (),
+        }
+        if style != 0 {
+            self.copy_inks(style, self.source.attrs.states.ink_mask(style));
         }
     }
     fn fill_entrance(&self) -> bool {
@@ -1042,20 +1058,25 @@ impl Tree {
         for i in 0..e.attrs.motion.active.len() {
             let k = e.attrs.motion.active[i];
             let t = e.attrs.motion.tracks.get_mut(&k).unwrap();
+            let style = if t.source.attrs.states.any() {
+                e.attrs.active.get(&k).copied().unwrap_or(0)
+            } else {
+                0
+            };
+            let masked = t.source.attrs.states.ink_mask(style);
             if let Property::ChangeGroup(spec, g) = &t.property {
                 let paint =
                     spec.map(|s| (s, s.position(t.elapsed(at))))
                         .map(|(spec, (p, done, _))| {
                             let ink = t.current != Sample::Value(p)
-                                && spec.apply(&t.source.raw, p, &mut t.pose);
+                                && spec.apply_selected(&t.source.raw, p, &mut t.pose, None, masked);
                             (Sample::Value(p), done, ink)
                         });
-                let (extent, samples) = g.samples(at, &mut t.pose);
+                let (extent, samples) = g.samples(at, &mut t.pose, masked);
                 let dirty = extent || paint.is_some_and(|(_, _, ink)| ink);
                 if dirty {
                     if e.slots[k].change.before.is_none() {
-                        e.slots[k].change.style_before =
-                            e.attrs.active.get(&k).copied().unwrap_or(0);
+                        e.slots[k].change.style_before = style;
                     }
                     t.remember(&mut e.slots[k].change);
                 }
@@ -1078,10 +1099,9 @@ impl Tree {
             }
             let (v, done, cycle) = t.value(at);
             if matches!(t.property, Property::PaintSize(..)) {
-                if t.sample_paint_size(at, v, done, &mut e.slots[k].change) {
-                    if t.source.attrs.states.any() && e.slots[k].change.before.is_none() {
-                        e.slots[k].change.style_before =
-                            e.attrs.active.get(&k).copied().unwrap_or(0);
+                if t.sample_paint_size(at, v, done, masked, &mut e.slots[k].change) {
+                    if e.slots[k].change.before.is_none() {
+                        e.slots[k].change.style_before = style;
                     }
                     self.layers.exits.changed(k);
                     e.touch(k);
@@ -1161,28 +1181,22 @@ impl Tree {
                     );
                     true
                 }
-                Property::Enter(spec, captured, _) if !done => {
-                    spec.apply(&captured.raw, v.value().unwrap(), &mut t.pose)
-                }
+                Property::Enter(spec, captured, _) if !done => spec.apply_selected(
+                    &captured.raw,
+                    v.value().unwrap(),
+                    &mut t.pose,
+                    None,
+                    masked,
+                ),
                 Property::Enter(..) => {
-                    t.release_enter(e.attrs.active.get(&k).copied().unwrap_or(0));
+                    t.release_enter(style);
                     true
                 }
-                _ => {
-                    let mask = if t.source.attrs.states.any() {
-                        t.source
-                            .attrs
-                            .states
-                            .ink_mask(e.attrs.active.get(&k).copied().unwrap_or(0))
-                    } else {
-                        0
-                    };
-                    v.apply_selected(&mut t.pose, &t.source, t.property.spec(), mask)
-                }
+                _ => v.apply_selected(&mut t.pose, &t.source, t.property.spec(), masked),
             } || fade;
             if dirty {
                 if e.slots[k].change.before.is_none() {
-                    e.slots[k].change.style_before = e.attrs.active.get(&k).copied().unwrap_or(0);
+                    e.slots[k].change.style_before = style;
                 }
                 t.remember(&mut e.slots[k].change);
             }

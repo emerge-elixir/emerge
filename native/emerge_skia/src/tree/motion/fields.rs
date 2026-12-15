@@ -89,8 +89,9 @@ enum Component {
     Inset(u8),
 }
 impl Component {
-    fn write(self, v: f64, a: &mut Attrs) -> bool {
+    fn write(self, v: f64, a: &mut Attrs, masked: u8) -> bool {
         match self {
+            Self::Scalar(Field::Alpha) if masked & wire::states::OPACITY != 0 => false,
             Self::Scalar(f) => f.write(v, a),
             Self::Inset(i) => std::mem::replace(&mut a.sizing.padding[i as usize], v) != v,
         }
@@ -102,9 +103,9 @@ pub(in crate::tree) struct Snapshot {
     pub(in crate::tree) paint_position: Option<f64>,
 }
 impl Snapshot {
-    pub fn apply(&self, a: &mut Attrs) {
+    pub fn apply(&self, a: &mut Attrs, masked: u8) {
         for &(f, v) in &self.members {
-            f.write(v, a);
+            f.write(v, a, masked);
         }
     }
 }
@@ -168,7 +169,7 @@ impl Group {
     }
     pub(super) fn write(&self, pose: &mut Attrs) {
         for m in &self.members {
-            m.field.write(m.value, pose);
+            m.field.write(m.value, pose, 0);
         }
     }
     pub(super) fn previous(&mut self, pos: Option<f64>) -> Arc<Snapshot> {
@@ -204,6 +205,7 @@ impl Group {
         &self,
         at: Instant,
         pose: &mut Attrs,
+        masked: u8,
     ) -> (bool, arrayvec::ArrayVec<(f64, bool), 7>) {
         let mut dirty = false;
         let samples = self
@@ -212,7 +214,7 @@ impl Group {
             .map(|m| {
                 let (v, done) = m.run.sample(at);
                 let v = v.value().unwrap();
-                dirty |= m.field.write(v, pose);
+                dirty |= m.field.write(v, pose, masked);
                 (v, done)
             })
             .collect();

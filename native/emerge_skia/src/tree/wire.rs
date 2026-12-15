@@ -956,11 +956,7 @@ fn decode_funded(
         }
     }
     let ink_only = !states.any() || states.classify_ink(raw)?;
-    let style_inks = states.ink_mask(states.present());
-    states.lifecycle_ink = ink_only
-        && regular
-            .as_ref()
-            .is_none_or(|(s, r)| s.material.is_none() && r.ink_mask() & style_inks == 0);
+    states.lifecycle_ink = ink_only && regular.as_ref().is_none_or(|(s, _)| s.material.is_none());
     if shape != Shape::El && entrance.is_some() && declared_change.is_some() {
         return Err("container entrance cannot share a change policy".into());
     }
@@ -968,7 +964,7 @@ fn decode_funded(
     // usual, but reserve the row cursor for the disjoint regular paint spec.
     let disjoint = declared_change.is_some() && a.animation.sampled();
     // FOLLOW lets a captured dimension entrance release to both clocks, even if a
-    // later edit omits the entrance. No shared operand, style, or material table.
+    // later edit omits the entrance. No shared operand or material table.
     let successor_fields = declared_change
         .and_then(|(_, e)| e.handoff_mask())
         .filter(|mask| {
@@ -1214,7 +1210,7 @@ fn decode_funded(
                 && (!ink_only
                     || !states.paint_channels(
                         true,
-                        mask & Field::ALPHA == 0 && !a.animation.has_exit(),
+                        !a.animation.has_exit(),
                         !a.animation.has_exit(),
                     ))
         {
@@ -1307,9 +1303,8 @@ fn decode_funded(
         }
     }
     if disjoint {
-        // The change owner checks above validated the channels in all state variants.
-        // The union (not just the currently selected variant) must be
-        // disjoint from the paint table. Do not extend the opacity/fill proof.
+        // Styles mask samples, not clocks. Keep the separate restrictions on
+        // material tables, exits and shared allocation.
         if states.any()
             && (!states.lifecycle_ink
                 || a.animation.has_exit()
@@ -1375,10 +1370,7 @@ fn decode_funded(
         paint_angle |= reach.has(33);
         paint_scale |= reach.has(34);
         if states.any()
-            && (!shape.layout_container()
-                || a.animation.has_exit()
-                || !states.lifecycle_ink
-                || reach.ink_mask() & style_inks != 0)
+            && (!shape.layout_container() || a.animation.has_exit() || !states.lifecycle_ink)
         {
             return Err("unsupported enter animation with interaction overrides".into());
         }
@@ -1489,19 +1481,21 @@ fn decode_funded(
             a.animation.0 |= AnimationDecl::FOLLOW;
         }
         let compound = spec.material.is_some_and(|t| t.compound());
-        let container_paint = shape != Shape::El && shape.layout_container() && box_paint;
         let styles_ok = ink_only
-            && if compound || container_paint {
-                reach.ink_mask() & style_inks == 0 && (compound || !a.animation.has_exit())
+            && if compound {
+                reach.ink_mask() & states.ink_mask(states.present()) == 0
+            } else if shape != Shape::El && box_paint && shape.layout_container() {
+                !a.animation.has_exit()
             } else {
                 spec.material.is_none()
                     && states.paint_channels(
                         true,
-                        enter
-                            || shape == Shape::El
-                                && reach.only(&[12, 17, 31, 32, 33, 34])
-                                && !a.animation.has_exit(),
-                        !reach.has(15) && shape == Shape::El && !a.animation.has_exit(),
+                        !a.animation.has_exit()
+                            && (enter
+                                || box_paint
+                                || reach.has(35)
+                                || shape == Shape::El && spec.independent_paint(&reach)),
+                        !a.animation.has_exit() && (shape == Shape::El || box_paint),
                     )
             };
         if !owner_ok || states.any() && !styles_ok {

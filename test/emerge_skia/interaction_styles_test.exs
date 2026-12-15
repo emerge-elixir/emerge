@@ -85,6 +85,70 @@ defmodule EmergeSkia.InteractionStylesTest do
         3000
       )
 
+  for policy <- [:reject, :warn_and_skip] do
+    test "#{policy} keeps state priority through an entrance, its successor and a hovered patch" do
+      scene = fn fields ->
+        row([width(px(40)), height(px(24)), Border.width(2) | fields], [text("Ink")])
+      end
+
+      ink = fn bg, border, alpha ->
+        [Background.color(bg), Border.color(border), Font.color(:white), Transform.alpha(alpha)]
+      end
+
+      enter = ink.(:red, :white, 0.75)
+      first = ink.(:blue, :black, 0.25)
+      last = ink.(:blue, :yellow, 0.5)
+      still = fn fields -> raster(scene.(fields), 48, 24) end
+      play = [Animation.animate([first, last], 250, :linear)]
+
+      states = [
+        Interactive.mouse_over([Background.color(:green), Transform.alpha(1)]),
+        Interactive.focused([Background.color(:blue)]),
+        Interactive.mouse_down([Background.color(:red), Transform.alpha(0)]),
+        Event.on_focus(:focused)
+      ]
+
+      run = [Animation.animate_enter([enter, enter], 500, :linear) | play ++ states]
+      assert still.(run) == still.(first)
+
+      {pid, r} =
+        Headless.mount({48, 24}, fn -> scene.(run) end, [], unsupported_features: unquote(policy))
+
+      expect = fn fields ->
+        expected = still.(fields)
+        Headless.pixels_matching(&(&1 == expected))
+      end
+
+      expect.(enter)
+      :ok = Headless.move(r, 10, 4)
+      expect.(ink.(:green, :white, 1))
+      # An unmasked border reaches the successor's final key under hover.
+      expect.(ink.(:green, :yellow, 1))
+      :ok = tab(r)
+      assert_receive :focused
+      expect.(ink.(:blue, :yellow, 1))
+      :ok = Headless.button(r, :press, 10, 4)
+      expect.(ink.(:red, :yellow, 0))
+      :ok = Headless.button(r, :release, 10, 4)
+      expect.(ink.(:blue, :yellow, 1))
+      send(pid, {:scene, fn -> scene.(play) end})
+      expect.(last)
+    end
+  end
+
+  test "an opacity override does not permit competing opacity clocks" do
+    assert_raise ArgumentError, ~r/animate and change cannot own the same field/, fn ->
+      el(
+        [
+          Interactive.mouse_over([Transform.alpha(1)]),
+          Animation.change([Transform.alpha(0.5)], 300, :linear),
+          Animation.animate([[Transform.alpha(0)], [Transform.alpha(1)]], 400, :linear)
+        ],
+        none()
+      )
+    end
+  end
+
   test "nested paint, inherited font strikes and border insets match a static declaration" do
     attrs = [
       Font.family(:monospace),

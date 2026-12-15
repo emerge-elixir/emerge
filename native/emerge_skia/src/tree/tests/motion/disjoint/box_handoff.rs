@@ -491,9 +491,9 @@ fn sparse_style_edits_check_the_mounted_entrance_not_the_new_declaration() {
     p.apply(&set(3, 4, plain.clone()), 1.)
         .unwrap()
         .install_at(&mut t, at(100));
-    // No tag 66 or authored transform remains; an inactive style still conflicts
-    // with the capture, and its intermediate transform still needs a hit plane.
-    let bad = attrs(20., 12., 16., vec![state(60, &[color([0, 255, 0])])]);
+    // No tag 66 or authored transform remains. A transform override is still
+    // unsupported on this capture; an ink override can mask its background.
+    let bad = attrs(20., 12., 16., vec![state(60, &[number(33, 45.)])]);
     assert!(
         p.apply(&set(3, 4, bad), 1.)
             .err()
@@ -501,6 +501,10 @@ fn sparse_style_edits_check_the_mounted_entrance_not_the_new_declaration() {
             .contains("captured enter")
     );
     assert!(t.encode() == doc(plain));
+    let ink = attrs(20., 12., 16., vec![state(60, &[color([0, 255, 0])])]);
+    p.apply(&set(3, 4, ink), 1.)
+        .unwrap()
+        .install_at(&mut t, at(150));
     drop(show(&mut t, 200, 100, 30.));
     assert!(saved == pin.rasterize().unwrap());
 }

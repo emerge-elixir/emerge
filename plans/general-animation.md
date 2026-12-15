@@ -185,6 +185,10 @@ Verification: 768 native tests passed (7 ignored), 76 focused public tests, 58 i
 
 **Boundary, not an unfinished whitelist:** static `min`/`max` stay legal; animating the expressions is outside the public contract. Retain the stable first-pixel natural destination at supported sites. A finite size child under a parent animating to `content()` stays unsupported unless an independent intrinsic operand is defined and proved without feedback. Arbitrary cross-level forecasts, cycles requiring another layout solve, new easing APIs, animated event handlers and Elixir frame patches are not part of this plan. Resource and wire limits remain real; replace arbitrary shape/count cutoffs with checked demand, not with unlimited work.
 
+### Interaction priority after the family rollout
+
+[D51](../guides/internals/retained-decisions.md#d51-apply-interaction-colors-and-opacity-after-sampling) supersedes the earlier disjoint-style restrictions for supported solid background, font and border colors and opacity. Check all variants for supported properties, but distinguish overriding a sample from competing for its clock. [Capture, release, masked retarget and pinned-frame controls](../native/emerge_skia/src/tree/tests/motion/disjoint/priority.rs).
+
 ## Promotion and removal gates (apply to each slice)
 
 - **Correctness:** fixed-time whole-frame pixels, placed geometry, installed local picks/misses, stationary-pointer transitions, sparse replacement vs fresh mount, moved generations, pinned old scenes, dropped output and interrupted sources. Probe fractional device scale and between-key extrema (the widest rotated box need not be at a key). Check independent one-shot RGBA **and** PNG. Compare strict/skip including a legal sibling next to the refused policy.

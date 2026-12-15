@@ -481,13 +481,14 @@ impl Layers {
                         &e.attrs.version.as_ref().unwrap().get(k).unwrap().block
                     });
                 let mut old = base.styled(change.style_before).clone();
+                let masked = base.attrs.states.ink_mask(change.style_before);
                 let position = match &change.prior {
                     Prior::PaintSize(pos, _) => Some(*pos),
                     Prior::Fields(group) => group.paint_position,
                     _ => None,
                 };
                 if let Some(pos) = position
-                    && e.attrs.motion.restore_paint(k, base, pos, &mut old)
+                    && e.attrs.motion.restore_paint(k, base, pos, &mut old, masked)
                     && (base.attrs.motion_effect.font_material()
                         || e.attrs[k].motion_effect.font_material())
                 {
@@ -500,7 +501,7 @@ impl Layers {
                         old.sizing.width = Length::Px(*w);
                         old.sizing.height = Length::Px(*h);
                     }
-                    Prior::Fields(values) => values.apply(&mut old),
+                    Prior::Fields(values) => values.apply(&mut old, masked),
                     Prior::ScaledLength(i, n, scale) => {
                         motion::fields::Field::ALL[*i as usize].write(*n, &mut old);
                         old.layout_scale = *scale;

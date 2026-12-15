@@ -24,6 +24,7 @@ impl Track {
         at: Instant,
         pos: Sample,
         done: bool,
+        masked: u8,
         change: &mut changes::Change,
     ) -> bool {
         let Property::PaintSize(spec, ref run, previous, _) = self.property else {
@@ -50,7 +51,8 @@ impl Track {
             return changed;
         }
         let (size, size_done) = run.sample(at);
-        let ink = pos != self.current && pos.apply(&mut self.pose, &self.source, Some(spec));
+        let ink = pos != self.current
+            && pos.apply_selected(&mut self.pose, &self.source, Some(spec), masked);
         let size = size.value().unwrap();
         let extent = previous != size;
         fields::Field::ALL[i as usize].write(size, &mut self.pose);
@@ -95,12 +97,13 @@ impl Motion {
         base: &Arc<declaration::Block>,
         pos: f64,
         prior: &mut Attrs,
+        masked: u8,
     ) -> bool {
         let current = self.tracks.get(&k).filter(|t| Arc::ptr_eq(&t.source, base));
         let spec = current
             .and_then(|t| t.property.spec())
             .unwrap_or_else(|| Spec::from_attrs(&base.attrs, &base.raw));
-        spec.apply(&base.raw, pos, prior);
+        spec.apply_selected(&base.raw, pos, prior, None, masked);
         current.is_none_or(|t| t.current != Sample::Value(pos))
     }
     pub(super) fn paired_changes(&self, k: Key, source: &declaration::Block) -> Option<Paired> {

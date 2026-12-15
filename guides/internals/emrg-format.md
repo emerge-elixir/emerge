@@ -242,9 +242,12 @@ and the historical rollout. No extension or family bits are exchanged.
   never plays an exit; it can still display regular key zero.
 - **Change (`84`).** A supported paint table can coexist with disjoint literal
   dimension and scalar changes. Compare authored alpha before byte rounding.
-  Each changed field retains its own timing and installed value. Interaction
-  variants, including inactive ones, cannot compete for an owned field.
-  Check against the original entrance capture even if tag `66` was withdrawn.
+  Each changed field retains its own timing and installed value. Check against
+  the original entrance capture even if tag `66` was withdrawn.
+- **Interaction (`46`, `59`, `60`).** On supported scalar tracks, apply solid
+  background, font and border colors and opacity over the current sample, in
+  hover, focus, pressed order. These overrides do not own clocks. They mask
+  only the selected fields, including during entrance and release.
 
 ### Measured dimensions and shared space
 

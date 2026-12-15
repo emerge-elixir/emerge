@@ -56,6 +56,7 @@ branch stays in [API parity](../../plans/api-parity.md).
 - [D47](retained-decisions.md#d47-keep-selected-artwork-subscribed-beneath-sampled-paint): Fixed a retained first-frame crash when a regular or entering solid color hid a file background. The selected file stays subscribed while hidden; exits replay only displayed artwork. [Live and detached controls](../../test/emerge_skia/animated_background_test.exs).
 - [D49](retained-decisions.md#d49-animate-the-painted-box-of-media-and-controls): Restored regular paint animations on images, SVGs, videos, text inputs, multiline inputs and sliders. The displayed pose and local input coordinates stay together. [Media and control frames](../../test/emerge_skia/block_paint_animation_test.exs).
 - [D50](retained-decisions.md#d50-keep-slider-parameters-separate-from-reflow-timing): Resizing a slider during reflow no longer changes its range or step. The installed thumb and keyboard input now agree with the declared value. [Reflow and keyboard checks](../../test/emerge_skia/slider_input_test.exs).
+- [D51](retained-decisions.md#d51-apply-interaction-colors-and-opacity-after-sampling): Restored per-property interaction priority over animated solid colors and opacity, including entrances. Removing a style reveals the current animation value without restarting the clock. [Hover, focus, press and release](../../test/emerge_skia/interaction_styles_test.exs).
 
 ## Verified fix candidates
 
