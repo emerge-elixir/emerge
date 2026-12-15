@@ -394,7 +394,11 @@ const FILL_TURN: u32 = 4;
 const LOOP_FORWARD: u32 = 5;
 const FILL_TO_PIXEL: u32 = 6;
 const PIXEL_TO_WEIGHT: u32 = 7;
+const WEIGHTED_PARENT: u32 = 8;
 impl Attrs {
+    fn weighted_parent(&self) -> bool {
+        self.motion_effect.viewport_axis().is_some() && self.shape_at[2] == WEIGHTED_PARENT
+    }
     fn starts_at_natural(&self) -> bool {
         matches!(self.motion_effect, MotionEffect::NaturalParent(_)) && self.shape_at[3] == 2
     }

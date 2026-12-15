@@ -151,6 +151,13 @@ impl Batch {
     fn check_content_site(&self, e: &Elements, id: u64) -> Result<()> {
         self.check_exit_site(e, id)?;
         let (shape, owner) = self.declaration(e, id);
+        if owner.weighted_parent()
+            && !self
+                .site_parent(e, id)
+                .is_some_and(|p| self.declaration(e, p).0 == shape)
+        {
+            return Err("a weighted parent requires a matching outer lane".into());
+        }
         if shape == Shape::El
             && matches!(owner.motion_effect, MotionEffect::BoxKeys(_))
             && !self
@@ -378,6 +385,7 @@ impl Batch {
                 self.check_text_site(e, s.id)?;
             }
             if s.shape == Shape::El
+                || self.declaration(e, s.id).1.weighted_parent()
                 || s.shape == Shape::Row
                     && self.declaration(e, s.id).1.motion_effect == MotionEffect::ContentWidth
                 || s.shape == Shape::Column

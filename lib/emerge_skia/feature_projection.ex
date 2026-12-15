@@ -83,6 +83,7 @@ defmodule EmergeSkia.FeatureProjection do
               :height_pool,
               :keyframe_column,
               :fill_enter_row,
+              :weighted_lane,
               :fill_entrance_pair
             ],
           do: :wide_metrics,
@@ -99,7 +100,10 @@ defmodule EmergeSkia.FeatureProjection do
 
     child_site =
       cond do
-        paired_box?(e, host) ->
+        weighted_lane?(e) ->
+          :weighted_lane
+
+        (site == :weighted_lane and e.type in [:row, :column]) or paired_box?(e, host) ->
           if e.type == :row, do: :keyframe_row, else: :keyframe_column
 
         fill_entrance_pair?(e) ->
@@ -931,6 +935,31 @@ defmodule EmergeSkia.FeatureProjection do
 
   defp pool_keys(_, _, _), do: nil
 
+  defp weighted_lane?(%{type: k, attrs: a, children: [one, two], nearby: []})
+       when k in [:row, :column] do
+    axis = if k == :row, do: :width, else: :height
+
+    parent = fn
+      %{type: ^k, attrs: %{animate: spec} = attrs, children: [l, r], nearby: []} ->
+        rows = Emerge.Engine.AttrValidation.normalize_animation!(spec).keyframes
+
+        natural_geometry?(attrs) and match?([_, _], rows) and
+          Enum.all?(rows, &(map_size(&1) == 1 and fill_length?(&1[axis]))) and
+          Enum.any?(rows, &match?({:fill, _}, &1[axis])) and
+          upward_roles(l, r, axis) == [:fill, :finite]
+
+      _ ->
+        false
+    end
+
+    natural_geometry?(a) and is_nil(a[:animate]) and pixel_operand?(a[axis]) and
+      a[:space_evenly] != true and
+      ((parent.(one) and upward_role(two, axis) == :fill) or
+         (parent.(two) and upward_role(one, axis) == :fill))
+  end
+
+  defp weighted_lane?(_), do: false
+
   defp paired_box?(%{type: k, attrs: a, children: kids, nearby: []}, host)
        when k in [:row, :column] and length(kids) in 1..2 do
     role = fn %{attrs: attrs} = c ->
@@ -1285,7 +1314,7 @@ defmodule EmergeSkia.FeatureProjection do
           # The parent checked the whole pool, including each regular owner.
           if rail_width?(host, element, spec) and
                (paired_box?(element, host) or cross_loop?(element, spec, host, incoming) or
-                  site in [:keyframe_row, :keyframe_column] or
+                  site in [:weighted_lane, :keyframe_row, :keyframe_column] or
                   natural_parent?(element, spec, {host, incoming}) or
                   moving_main?(element, {host, incoming}) or
                   regular?(kind, attrs, spec) or

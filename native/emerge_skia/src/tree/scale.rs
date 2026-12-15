@@ -174,6 +174,7 @@ impl Inputs {
             return Err("content parent keyframes need a linear viewport root or independently cross-offered ordinary loop leaves".into());
         }
         if viewport.is_some()
+            && !a.weighted_parent()
             && self.height_site != HeightSite::Root
             && !viewport.is_some_and(cross)
         {

@@ -162,6 +162,11 @@ defmodule Emerge.UI.Animation do
   its allocation until their group can release together. Loops are not finite
   waiters. Text, images, scroll clipping and hit regions follow the real layout.
 
+  A nested Row or Column can animate between two fill weights alongside a
+  passive fill sibling in a fixed lane of the same orientation. The renderer
+  resolves each weight before interpolating. In 600px, `fill(1)` to `fill(3)`
+  beside `fill()` gives 300px to 450px, with 375px at linear halfway.
+
   A two-key animation can take both pixel dimensions of an El to `fill()`
   together in a fixed Row or Column, alone or with a passive fill sibling.
   The linear parent can itself animate from pixels to viewport fill, or

@@ -511,10 +511,32 @@ impl Elements {
                 }
                 Request::Offer(k, i) => {
                     if let Some(offer) = self.curve_offer(k, i, viewport) {
-                        let n = self
-                            .attrs
-                            .motion
-                            .viewport_extent(k, offer, self.layout_scale(k));
+                        let n = if self.attrs.authored(k).weighted_parent() {
+                            let p = self.layout_parent(k).unwrap();
+                            let t = &self.attrs.motion.tracks[&k];
+                            let spec = t.property.spec().unwrap();
+                            let phase = t.current.value().unwrap();
+                            let ends = spec
+                                .pool_lengths(&t.source.raw, t.source.attrs.shape_at[3], phase)
+                                .map(|key| {
+                                    shapes::FillShares::endpoint_split(
+                                        self,
+                                        p,
+                                        offer,
+                                        i,
+                                        self.layout_scale(p),
+                                        |c| if c == k { key } else { Length::Fill },
+                                    )
+                                    .unwrap()
+                                    .share(key.weight().unwrap())
+                                });
+                            spec.pool_sample_since(phase, ends, 0.)
+                        } else {
+                            self.attrs
+                                .motion
+                                .viewport_extent(k, offer, self.layout_scale(k))
+                        };
+
                         self.install_length(k, i, n);
                     }
                 }

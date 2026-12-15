@@ -523,6 +523,7 @@ impl Spec {
         if !(2..=32).contains(&n) {
             return Err("expected 2 to 32 allocation keyframes".into());
         }
+        let mut weighted = false;
         let mut natural = false;
         let mut mask = 0;
         let mut joint = n == 2;
@@ -550,11 +551,12 @@ impl Spec {
             if shape != Shape::El
                 && !(matches!((shape, axis), (Shape::Row, 1) | (Shape::Column, 2))
                     && (l == Length::Fill
-                        || n == 2 && l == Length::Content
+                        || n == 2 && (l == Length::Content || l.weight().is_some())
                         || matches!(l,Length::Px(v) if v<=ENTER_OFFSET_LIMIT)))
             {
                 return Err("viewport keys require bounded main-axis pixels or fill".into());
             }
+            weighted |= shape != Shape::El && l != Length::Fill && l.weight().is_some();
             reverse &= if i == 0 {
                 l.weight().is_some()
             } else {
@@ -583,6 +585,9 @@ impl Spec {
         }
         let (ms, _, cycles) = timing(&mut r, false)?;
         check_duration(ms, cycles)?;
+        if weighted && (!joint || pixel_start) {
+            return Err("weighted parents need two fill keys".into());
+        }
         if shape != Shape::El && natural {
             if cycles != Some(1) || !matches!(mask, 1 | 2) {
                 return Err("content parent requires a once-only interval".into());
@@ -601,6 +606,7 @@ impl Spec {
             },
             mask,
             match cycles {
+                _ if weighted => WEIGHTED_PARENT,
                 None if n == 2 && simple => LOOP_FORWARD,
                 Some(1) if simple && n == 3 => FILL_TURN,
                 Some(1) if simple => PIXEL_TO_FILL,

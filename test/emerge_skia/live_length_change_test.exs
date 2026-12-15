@@ -74,6 +74,41 @@ defmodule EmergeSkia.LiveLengthChangeTest do
   defp viewport_lane(:column), do: {{10, 80}, &column/2, &height/1, width(fill()), 40}
 
   for policy <- [:reject, :warn_and_skip], axis <- [:row, :column] do
+    test "#{policy} pays the outer #{axis} its weighted parent’s sampled size" do
+      {size, lane, len, cross, stride} = viewport_lane(unquote(axis))
+
+      scene = fn ->
+        keys = fn a, b -> Animation.animate([[len.(a)], [len.(b)]], 500, :linear) end
+        base = [len.(fill()), cross]
+
+        inner =
+          lane.([keys.(fill(1), fill(3)), cross], [
+            el([keys.(px(8), fill()), Background.color(:red) | base], none()),
+            el([Background.color(:blue) | base], none())
+          ])
+
+        lane.([len.(px(80)), cross], [inner, el([Background.color(:green) | base], none())])
+      end
+
+      Headless.mount(size, scene, [], unsupported_features: unquote(policy))
+      pixel = fn bytes, pos -> binary_part(bytes, pos * stride, 4) end
+      red = <<255, 0, 0, 255>>
+      blue = <<0, 0, 255, 255>>
+
+      Headless.pixels_matching(
+        &(pixel.(&1, 7) == red and pixel.(&1, 8) == blue and pixel.(&1, 40) != blue)
+      )
+
+      Headless.pixels_matching(
+        &(pixel.(&1, 13) == red and pixel.(&1, 44) == blue and pixel.(&1, 56) != blue)
+      )
+
+      Headless.pixels_matching(
+        &(pixel.(&1, 29) == red and pixel.(&1, 30) == blue and pixel.(&1, 59) == blue and
+            pixel.(&1, 60) != blue)
+      )
+    end
+
     test "#{policy} resolves both fill axes together in a #{axis}" do
       lane = if unquote(axis) == :row, do: &row/2, else: &column/2
 

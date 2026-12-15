@@ -723,3 +723,110 @@ fn a_lost_release_preserves_dependent_clocks_and_the_full_natural_split() {
         }
     }
 }
+
+#[test]
+fn a_weighted_parent_resolves_both_splits_before_its_children_and_pays_the_outer_lane() {
+    for axis in [1, 2] {
+        for scale in [0.5, 1., 2.] {
+            for reverse in [false, true] {
+                let lane = Lane { axis, scale };
+                let kind = lane.kind();
+                let cross = px(3 - axis, 12.);
+                let fill = vec![axis, 0];
+                let weight = |n: f64| block(&[[vec![axis, 3], n.to_be_bytes().to_vec()].concat()]);
+                let keys = keyframes(&[weight(1.), weight(3.)], 2000., "linear", &[1]);
+                let finite = keyframes(
+                    &[block(&[px(axis, 40.)]), block(std::slice::from_ref(&fill))],
+                    2000.,
+                    "linear",
+                    &[0],
+                );
+                let parent = block(&[keys, cross.clone()]);
+                let bad = upload(&[node(1, kind, parent.clone(), &[])]);
+                assert!(Publisher::new(0).apply(&bad, scale).is_err());
+                let wire = upload(&[
+                    node(
+                        10,
+                        kind,
+                        block(&[px(axis, 600.), cross.clone()]),
+                        if reverse { &[11, 1] } else { &[1, 11] },
+                    ),
+                    node(1, kind, parent, &[2, 3]),
+                    node(
+                        2,
+                        4,
+                        block(&[
+                            fill.clone(),
+                            cross.clone(),
+                            finite,
+                            color([255, 0, 0]),
+                            vec![40, 1],
+                        ]),
+                        &[],
+                    ),
+                    node(
+                        3,
+                        4,
+                        block(&[fill.clone(), cross.clone(), color([0, 0, 255]), vec![40, 1]]),
+                        &[],
+                    ),
+                    node(
+                        11,
+                        4,
+                        block(&[fill, cross.clone(), color([0, 255, 0]), vec![40, 1]]),
+                        &[],
+                    ),
+                ]);
+                let mut r = Raster::with_tree(Tree::for_session(0));
+                let mut p = Publisher::new(0);
+                let start = Instant::now();
+                let (w, h) = lane.xy(600. * scale, 12. * scale);
+                p.apply(&wire, scale)
+                    .unwrap()
+                    .install_at(&mut r.tree, start);
+                for ms in [0, 500, 1750, 2100, 2500] {
+                    let at = start + Duration::from_millis(ms);
+                    r.tree.sample_motion(at);
+                    r.draw(w, h, scale).unwrap();
+                    let room = 300. + 150. * ((ms % 2000) as f32 / 2000.);
+                    let red = 40. + (room / 2. - 40.) * (ms as f32 / 2000.).min(1.);
+                    let off = if reverse { 600. - room } else { 0. };
+                    for (id, len, pos) in [
+                        (1, room, off),
+                        (2, red, off),
+                        (3, room - red, off + red),
+                        (11, 600. - room, if reverse { 0. } else { room }),
+                    ] {
+                        let f = bounds(&r, id);
+                        assert!(
+                            (lane.xy(f.width, f.height).0 - len * scale).abs() < 0.001,
+                            "{id} {ms}: {f:?} expected {len}"
+                        );
+                        if id != 1 {
+                            let (x, y) = lane.xy((pos + 5.) * scale, 3. * scale);
+                            let (hit, u, v) = r.hit_at(x, y).unwrap();
+                            assert_eq!(hit, id);
+                            assert!((lane.xy(u as f32, v as f32).0 - 5.).abs() < 0.001);
+                        }
+                    }
+                    r.tree.motion_endpoints().observe(at);
+                    assert!(r.tree.motion_active());
+                    assert_eq!(
+                        r.tree
+                            .elements
+                            .attrs
+                            .motion
+                            .ticking(r.tree.elements.ids[&2]),
+                        ms < 2000
+                    );
+                    if ms == 500 {
+                        assert!(
+                            p.apply(&set(11, 4, block(&[px(axis, 100.), cross.clone()])), scale)
+                                .is_err()
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
