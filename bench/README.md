@@ -16,7 +16,7 @@ Select the actual render node, not just the first card. For example:
 scripts/performance-lock.sh shared env MIX_ENV=test mix compile
 scripts/performance-lock.sh exclusive env MIX_ENV=test \
   ERL_LIBS="$PWD/../emerge_demo/_build/dev/lib" \
-  EMERGE_DRM_TEST_RENDER_NODE=/dev/dri/renderD128 \
+  EMERGE_DRM_TEST_RENDER_NODE=/dev/dri/renderD128 HEADROOM=0 FRAMES=960 \
   elixir -pa _build/test/lib/emerge/ebin bench/showcase_frames.exs
 ```
 
@@ -27,12 +27,16 @@ After 48 warmup frames, measure `FRAMES` delivery intervals (default 240).
 `CAP=240` for pacing. Over-budget counts use 1000/240 ms, not the cap.
 `API=opengl` or `API=vulkan` must be available in the build. `HEADROOM`
 overrides the demo's spare tree percentage, not its workspace byte limit.
-`SHOWCASE_MODE=mount` checks unmodified uploads and first frames instead.
+The [4K run](../plans/checkpoints/performance/showcase-4k.md) used 0% because
+Interaction exceeded the limit with the demo's default 80%. Omit `HEADROOM`
+and set `SHOWCASE_MODE=mount` to check unmodified uploads and first frames.
 A failed tab fails the run after reporting the other tabs.
 
-This measures delivery of exported frames, **not** fence completion or
-Wayland presentation. PRIME draw time includes target setup, recording,
-flush and export. GPU query samples are separate and may lag delivery.
+This measures delivery of exported frames, **not** Wayland presentation.
+The consumer does not wait on fences. Vulkan PRIME waits for GPU completion
+before export returns; OpenGL can pass a fence instead. PRIME draw time
+includes target setup, recording, flush and export. GPU query samples are
+separate and may lag delivery.
 The Video Interop page shows its startup state, not live streams. This is
 not a test of input, scrolling or tab-switch latency.
 

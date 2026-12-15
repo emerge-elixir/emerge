@@ -16,7 +16,7 @@ EMRG.
 
 ## 0. Establish the baseline before changing replay
 
-- [ ] Register a retained `renderer` Criterion target gated by
+- [x] Register a retained `renderer` Criterion target gated by
       `bench-diagnostics` in [Cargo.toml][cargo]. `autobenches = false`;
       the historical target in [bench/README.md][bench] is not runnable on
       this branch. Start with **only** the harness on the base revision.
@@ -24,6 +24,10 @@ EMRG.
       `--save-baseline`; repeat with `--baseline` before landing. Use
       `scripts/performance-lock.sh exclusive` for measurements, `shared`
       for builds/tests.
+
+[4K Showcase checkpoint][showcase]: saved both baselines at `32f3aa8d`.
+Improving the existing glyph table removed a direct replay bottleneck;
+this is not evidence for subtree caching.
 
 - [ ] Replay deterministic sequences of sealed scenes on a fresh or cleared
       target, and separately drive the same updates through a live viewport
@@ -394,6 +398,7 @@ public policy knobs.
   ../guides/internals/layout-refresh-render-flow.md#renderer-paint-layer-cache
 [cargo]: ../native/emerge_skia/Cargo.toml
 [bench]: ../bench/README.md
+[showcase]: checkpoints/performance/showcase-4k.md
 [layers]: ../native/emerge_skia/src/tree/layers.rs
 [paint]: ../native/emerge_skia/src/tree/paint.rs
 [scroll]: retained-scroll-composition.md#measured-work-cards--view-source
