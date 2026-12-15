@@ -136,23 +136,27 @@ impl Advances {
             .filter(|&id| (id as usize) < self.widths.len())
             .unwrap_or(0) as u16
     }
-    // Single-line editors have complete, dense strikes. Match the shape
-    // loop's left-to-right f32 operations even across replay batch boundaries.
+    // Editor strikes are dense. Resolve the cmap once per field, even when
+    // every glyph is on a different row.
+    pub(super) fn mapped<'a>(
+        &'a self,
+        text: &'a str,
+    ) -> impl Iterator<Item = (u16, Break, f32)> + 'a {
+        let cmap = self.source.cmap();
+        text.chars().map(move |ch| {
+            let id = self.glyph(&cmap, ch);
+            (id, Break::of(ch), self.widths[id as usize] * self.scale)
+        })
+    }
+    // Match the shape loop's left-to-right f32 operations across batches.
     pub(super) fn positions<'a>(
         &'a self,
         text: &'a str,
         spacing: Spacing,
     ) -> impl Iterator<Item = (u16, f32)> + 'a {
-        let cmap = self.source.cmap();
         let mut pen = Pen::default();
-        text.chars().map(move |ch| {
-            let id = self.glyph(&cmap, ch);
-            let x = pen.step(
-                (Break::of(ch), self.widths[id as usize] * self.scale),
-                spacing,
-            );
-            (id, x)
-        })
+        self.mapped(text)
+            .map(move |(id, br, width)| (id, pen.step((br, width), spacing)))
     }
     pub(super) fn advances<'a>(
         &'a self,

@@ -14,6 +14,60 @@ fn field(w: f64, h: f64, y: f64, content: &str) -> Bytes {
 }
 
 #[test]
+fn streamed_rows_match_expanded_glyphs_across_batches_breaks_and_pinned_edits() {
+    let mut t = Tree::for_session(0);
+    let mut p = Publisher::new(0);
+    let samples = [
+        "W".repeat(editor::INLINE),
+        "W".repeat(editor::INLINE + 1),
+        "éβ a\n\nXyz\t \r\n".repeat(60),
+        "wide word 中 café ".repeat(75),
+        "short".to_owned(),
+    ];
+    let frames = samples
+        .iter()
+        .enumerate()
+        .map(|(i, value)| {
+            let attrs = block(&[
+                px(1, 111.),
+                px(2, 164.),
+                number(16, 13.),
+                vec![7, 1],
+                vec![30, (i % 3) as u8],
+                vec![47, 1],
+                vec![48, 1],
+                number(49, -0.75),
+                number(50, 1.25),
+                fraction(86, 0.5),
+                text(value)[2..].to_vec(),
+            ]);
+            let full = upload(&[node(1, 12, attrs.clone(), &[])]);
+            let edit = if i == 0 {
+                full.clone()
+            } else {
+                set(1, 12, attrs)
+            };
+            p.apply(&edit, 1.).unwrap().install(&mut t);
+            let mut reference = Tree::with_headroom(0);
+            reference.upload(&full).unwrap();
+            let frame = |t: &mut Tree| {
+                t.refresh(128., 180., 1.).unwrap();
+                t.seal().unwrap()
+            };
+            let compact = frame(&mut t);
+            let expanded = frame(&mut reference);
+            if value.len() > editor::INLINE {
+                assert!(compact.packed_counts()[1] < expanded.packed_counts()[1]);
+            }
+            (compact, expanded.rasterize().unwrap())
+        })
+        .collect::<Vec<_>>();
+    for (scene, pixels) in frames {
+        assert!(scene.rasterize().unwrap() == pixels);
+    }
+}
+
+#[test]
 fn shared_bands_keep_partial_selection_edges_across_an_empty_row_and_aligned_rules() {
     // Select four leading/trailing spaces partially, plus the full middle row.
     let value = "    \n\n      \n    ";

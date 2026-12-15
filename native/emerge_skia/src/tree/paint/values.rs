@@ -1,8 +1,24 @@
-//! One packed, immutable UTF-8 image per single-line reader. Occurrences,
+//! One packed, immutable UTF-8 image per editor reader. Occurrences,
 //! including private departures, are independent even for shared declarations.
 //! Every field can grow to LIMIT simultaneously, before or after a publication.
 use super::*;
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Stream {
+    Line {
+        revision: u64,
+        pos: [f32; 2],
+        clip: Option<Rect>,
+        snap_owner: bool,
+    },
+    Rows {
+        origin: editor_rows::Origin,
+        ascent: f32,
+        lengths: usize,
+        points: usize,
+        count: u16,
+    },
+}
 struct Value {
     range: Range<usize>,
     stream: Option<(Arc<text::Advances>, text::Spacing)>,
@@ -23,6 +39,8 @@ impl Values {
     pub(super) fn replay(
         &self,
         k: Key,
+        stream: Stream,
+        drawing: &Drawing,
         mut draw: impl FnMut(&[u16], &[Point]) -> Result<(), String>,
     ) -> Result<(), String> {
         let v = &self.ranges[&k];
@@ -30,13 +48,47 @@ impl Values {
         let mut ids = [0; editor::INLINE];
         let mut points = [Point::default(); editor::INLINE];
         let mut n = 0;
-        for (id, x) in pens.positions(&self.bytes[v.range.clone()], *spacing) {
+        let mut emit = |id, point| -> Result<(), String> {
             ids[n] = id;
-            points[n].x = x;
+            points[n] = point;
             n += 1;
             if n == ids.len() {
                 draw(&ids, &points)?;
                 n = 0;
+            }
+            Ok(())
+        };
+        let value = &self.bytes[v.range.clone()];
+        match stream {
+            Stream::Line { .. } => {
+                for (id, x) in pens.positions(value, *spacing) {
+                    emit(id, Point::new(x, 0.))?;
+                }
+            }
+            Stream::Rows {
+                origin,
+                ascent,
+                lengths,
+                points,
+                count,
+            } => {
+                // The immutable layout already chose all breaks, including
+                // empty lines. Replay never measures or wraps a second time.
+                let mut glyphs = pens
+                    .mapped(value)
+                    .filter(|(_, br, _)| *br != text::Break::Hard);
+                for i in 0..usize::from(count) {
+                    let row = drawing.positions[points + i];
+                    let x = origin.x(row.x);
+                    let mut pen = text::Pen::default();
+                    for (id, br, width) in
+                        glyphs.by_ref().take(usize::from(drawing.ids[lengths + i]))
+                    {
+                        let dx = pen.step((br, width), *spacing);
+                        emit(id, Point::new(x + dx, row.y + ascent))?;
+                    }
+                }
+                debug_assert!(glyphs.next().is_none());
             }
         }
         if n > 0 {
@@ -70,12 +122,12 @@ pub(in crate::tree) struct Bank {
     dirty: bool,
 }
 impl Bank {
-    pub(in crate::tree) fn credit(single: usize, bytes: usize) -> u128 {
+    pub(in crate::tree) fn credit(editors: usize, bytes: usize) -> u128 {
         use base_price::{allocation, array, hash};
-        if single == 0 {
+        if editors == 0 {
             return 0;
         }
-        let n = single as u128;
+        let n = editors as u128;
         hash::<true, Key, Option<(usize, f32)>>(n)
             + allocation::<true>(1024)
             + (SESSION_READERS + 1) as u128
@@ -83,14 +135,14 @@ impl Bank {
                     + array::<true, u8>(bytes as u128)
                     + allocation::<true>(256))
     }
-    pub(in crate::tree) fn new(single: usize, bytes: usize) -> Result<Option<Box<Self>>, String> {
-        if single == 0 {
+    pub(in crate::tree) fn new(editors: usize, bytes: usize) -> Result<Option<Box<Self>>, String> {
+        if editors == 0 {
             return Ok(None);
         }
         let mut fields = HashMap::new();
-        fields.try_reserve(single).map_err(pool::capacity_error)?;
+        fields.try_reserve(editors).map_err(pool::capacity_error)?;
         let mut images = Buffers::new(SESSION_READERS);
-        images.reserve([single, bytes], Budget(0))?;
+        images.reserve([editors, bytes], Budget(0))?;
         Ok(Some(Box::new(Self {
             fields,
             images,
@@ -126,15 +178,15 @@ impl Bank {
         if self.dirty {
             let out = &mut self.images.build;
             out.clear();
-            for (&k, stream) in &self.fields {
+            for &k in self.fields.keys() {
                 let value = e.editor_value(k);
                 let start = out.bytes.len();
                 debug_assert!(
                     value.len() <= editor::LIMIT && start + value.len() <= out.bytes.capacity()
                 );
                 out.bytes.push_str(value);
-                let stream =
-                    stream.map(|_| (text.strike(runs[k]).pens.clone(), runs[k].metrics.spacing));
+                let stream = (value.len() > editor::INLINE)
+                    .then(|| (text.strike(runs[k]).pens.clone(), runs[k].metrics.spacing));
                 out.streamed |= stream.is_some();
                 out.ranges.insert(
                     k,

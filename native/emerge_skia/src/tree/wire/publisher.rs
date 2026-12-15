@@ -15,7 +15,8 @@ struct Totals {
     glyphs: usize,
     editors: usize,
     // Live fields can all grow; frozen fields have an exact immutable size.
-    frozen_single: usize,
+    frozen: usize,
+    frozen_multi: usize,
     frozen_bytes: usize,
     sliders: usize,
     styled: usize,
@@ -183,7 +184,8 @@ impl Capacity {
         }
         let window = port.window_draw_demand(height, scale);
         let single = t.editors - t.multiline;
-        let live = single - t.frozen_single;
+        let live_multi = t.multiline - t.frozen_multi;
+        let live = t.editors - t.frozen;
         let value_bytes = live
             .checked_mul(editor::LIMIT)
             .and_then(|b| b.checked_add(t.frozen_bytes))
@@ -201,17 +203,11 @@ impl Capacity {
                 t.nodes,
                 t.glyphs
                     .checked_add(
-                        t.multiline
+                        live_multi
                             .checked_mul(editor::LIMIT)
                             .ok_or(storage::LIMIT)?,
                     )
-                    .and_then(|g| {
-                        g.checked_add(live.checked_mul(editor::INLINE)?)?
-                            .checked_add(
-                                t.frozen_bytes
-                                    .min(t.frozen_single.checked_mul(editor::INLINE)?),
-                            )
-                    })
+                    .and_then(|g| g.checked_add((live - live_multi).checked_mul(editor::INLINE)?))
                     .ok_or(storage::LIMIT)?,
                 t.prose.words,
                 t.images,
@@ -384,7 +380,7 @@ impl Capacity {
             0,    // sampled text metrics, charged below
             0,    // passive allocation fields, charged below
             SESSION_READERS + 3, // draw builders, pinned poses and installed membership
-            0,    // packed single-line value images charged below
+            0,    // packed editor value images charged below
             0,    // inline masks and commands still covered by the per-word base
             0,    // recording credits use their actual independent high waters
         ];
@@ -406,13 +402,13 @@ impl Capacity {
         };
         let markers = sites.markers();
         let extra = extra + markers;
-        // One point per nonempty decorated row, even with both a selection
-        // and a marked range. An empty row after a final LF takes no point.
-        let band_points = multi * editor::LIMIT;
+        // Short fields spend at most two points per scalar. Long fields
+        // share one point per nonempty row between glyphs and all bands.
+        const { assert!(2 * editor::INLINE <= editor::LIMIT) };
         let draw = [
             2 * owners + inline_commands + extra,
             glyphs,
-            glyphs + band_points,
+            glyphs,
             2 * materials + words + clip_nearby,
             materials,
             bytes,
@@ -492,14 +488,12 @@ impl Capacity {
             .checked_add(
                 usize::try_from(
                     paint::editor_bank_credit(single, multi, SESSION_READERS)
-                        + paint::values::Bank::credit(single, value_bytes)
-                        + base_price::array::<true, skia_safe::Point>(band_points as u128)
-                            * (SESSION_READERS + 1) as u128
+                        + paint::values::Bank::credit(editors, value_bytes)
                         + interaction::styles::credit(styled)
                         + text::Strikes::sample_credit(sampled_texts, SESSION_READERS, catalog)
                         + motion::Motion::credit(animations, distribution)
                         + motion::size::Bank::credit(changes, field_sets)
-                        + motion::exit::Bank::credit(exits, exit_members, dynamic, multi)
+                        + motion::exit::Bank::credit(exits, exit_members, dynamic)
                         + paint::hover_credit(hover, SESSION_READERS)
                         + paint::slider_credit(sliders, SESSION_READERS)
                         + paint::bound_stop_credit(bound, SESSION_READERS),
@@ -513,8 +507,8 @@ impl Capacity {
                 eprintln!(
                     "editors: single={single} multi={multi} glyphs={glyphs} pens={} values={} exits={}",
                     paint::editor_bank_credit(single, multi, SESSION_READERS),
-                    paint::values::Bank::credit(single, value_bytes),
-                    motion::exit::Bank::credit(exits, exit_members, dynamic, multi)
+                    paint::values::Bank::credit(editors, value_bytes),
+                    motion::exit::Bank::credit(exits, exit_members, dynamic)
                 );
             }
             let stores = base_room.price::<false>();
@@ -539,7 +533,7 @@ impl Capacity {
             .editors
             .try_reserve(editors)
             .map_err(pool::capacity_error)?;
-        t.layers.values = paint::values::Bank::new(single, value_bytes)?;
+        t.layers.values = paint::values::Bank::new(editors, value_bytes)?;
         t.output.reserve_editor_stops(single, multi)?;
         t.elements
             .sliders

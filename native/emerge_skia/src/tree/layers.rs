@@ -319,8 +319,9 @@ impl Measuring<'_> {
             || run.metrics.face != ctx.face
             || run.metrics.size != font_size
             || run.metrics.spacing != spacing;
-        let single = self.e.slots[k].shape == Shape::TextInput && l.values.is_some();
-        let stream = single && text.len() > editor::INLINE;
+        let shape = self.e.slots[k].shape;
+        let field = shape.editor() && l.values.is_some();
+        let stream = field && shape == Shape::TextInput && text.len() > editor::INLINE;
         let changed = if !needs_measure {
             false
         } else if stream {
@@ -330,7 +331,7 @@ impl Measuring<'_> {
             l.values.as_mut().unwrap().changed(k, Some((len, end)));
             true
         } else {
-            if single {
+            if field {
                 l.values.as_mut().unwrap().changed(k, None);
             }
             l.text.measure(text, len, ctx.face, font_size, spacing, run)

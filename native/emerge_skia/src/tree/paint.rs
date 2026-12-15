@@ -835,15 +835,12 @@ enum Command {
         phase: Phase,
     },
     Field {
-        pos: [f32; 2],
-        clip: Option<Rect>,
-        snap_owner: bool,
         bounds: Rect,
         face: text::Face,
         size: f32,
         color: Brush,
         key: Key,
-        revision: u64,
+        stream: values::Stream,
     },
     Glyphs {
         pos: [f32; 2],
@@ -2110,11 +2107,13 @@ impl Output {
             draw.push(if line.as_ref().is_some_and(editor_line::Line::streamed) {
                 Command::Field {
                     key: k,
-                    revision: run.revision,
-                    snap_owner,
-                    pos: glyphs.pos,
+                    stream: values::Stream::Line {
+                        revision: run.revision,
+                        snap_owner,
+                        pos: glyphs.pos,
+                        clip: mask,
+                    },
                     color: brush,
-                    clip: mask,
                     bounds,
                     face: run.metrics.face,
                     size: run.metrics.size,
@@ -3122,31 +3121,48 @@ fn replay_inner(
                         );
                     }
                     Command::Glyphs {
-                        pos,
                         face,
                         size,
-                        clip,
                         bounds,
-                        snap_owner,
                         color,
                         ..
                     }
                     | Command::Field {
-                        pos,
                         face,
                         size,
-                        clip,
                         bounds,
-                        snap_owner,
                         color,
                         ..
                     } => {
+                        let (pos, clip, snap_owner) = match cmd {
+                            Command::Glyphs {
+                                pos,
+                                clip,
+                                snap_owner,
+                                ..
+                            }
+                            | Command::Field {
+                                stream:
+                                    values::Stream::Line {
+                                        pos,
+                                        clip,
+                                        snap_owner,
+                                        ..
+                                    },
+                                ..
+                            } => (*pos, *clip, *snap_owner),
+                            Command::Field {
+                                stream: values::Stream::Rows { .. },
+                                ..
+                            } => ([0., 0.], Some(*bounds), false),
+                            _ => unreachable!(),
+                        };
                         let paint = pass.paint(draw.materials.paint(*color), Ink::Protected);
-                        let clip = if *snap_owner {
+                        let clip = if snap_owner {
                             clip.map(|c| snap_clip(canvas, c))
                                 .filter(|r| r.intersection(*bounds) != Some(*bounds))
                         } else {
-                            *clip
+                            clip
                         };
                         if let Some(r) = clip {
                             canvas.save();
@@ -3162,7 +3178,7 @@ fn replay_inner(
                                 GlyphPaintRun {
                                     ids,
                                     positions,
-                                    origin: *pos,
+                                    origin: pos,
                                     face: *face,
                                     size: *size,
                                 },
@@ -3171,13 +3187,13 @@ fn replay_inner(
                         };
                         let result = (|| {
                             let Command::Glyphs { range, points, .. } = cmd else {
-                                let Command::Field { key, .. } = cmd else {
+                                let Command::Field { key, stream, .. } = cmd else {
                                     unreachable!()
                                 };
                                 return replay
                                     .values
                                     .expect("sealed editor values")
-                                    .replay(*key, emit);
+                                    .replay(*key, *stream, draw, emit);
                             };
                             let mut r = range.clone();
 

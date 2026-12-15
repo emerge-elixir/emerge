@@ -143,7 +143,17 @@ fn multiline_forms_fit_cold_and_during_replacement_with_pinned_readers() {
     let form = |first, n, exits: bool| {
         let ids = (first..first + n).collect::<Vec<_>>();
         let root = node(1, 3, block(&[px(1, 80.), px(2, 48.), vec![7, 1]]), &ids);
-        let fields = [vec![1, 0], px(2, 24.), vec![56, 1], text("a")[2..].to_vec()];
+        let value = if exits {
+            "a long line\n".repeat(32)
+        } else {
+            "a".to_owned()
+        };
+        let fields = [
+            vec![1, 0],
+            px(2, 24.),
+            vec![56, 1],
+            text(&value)[2..].to_vec(),
+        ];
         let attrs = block(
             &fields
                 .into_iter()

@@ -11,7 +11,7 @@ pub(super) struct Origin {
     scroll: bool,
 }
 impl Origin {
-    fn x(self, extent: f32) -> f32 {
+    pub(super) fn x(self, extent: f32) -> f32 {
         self.left + multiline::row_offset(extent, self.align, self.width, self.scroll)
     }
 }
@@ -251,8 +251,13 @@ pub(super) fn paint(
     let mut selected = None;
     let mut marked = None;
     let mut caret = None;
+    // A long live field uses the same (width, y) as its bands. Record
+    // nonempty row lengths alongside them, not an additional glyph array.
+    // The detached reference has no reader bank and always emits glyphs.
+    let stream = l.values.is_some() && e.editor_value(k).len() > editor::INLINE;
+    let lengths = draw.ids.len();
     let start = draw.positions.len();
-    if bits != 0 || selection.is_some() {
+    if stream || bits != 0 || selection.is_some() {
         visit(&mut |r, x, y| {
             let range = r.range();
             if let Some(s) = selection
@@ -285,7 +290,10 @@ pub(super) fn paint(
             let underline = mark
                 .as_ref()
                 .is_some_and(|m| include(m.clone(), &mut marked));
-            if (bits != 0 && r.width > 0.) || highlight || underline {
+            if stream && !range.is_empty() {
+                draw.ids.push(r.end - r.start);
+                draw.positions.push(Point::new(r.width, y));
+            } else if (bits != 0 && r.width > 0.) || highlight || underline {
                 draw.positions.push(Point::new(r.width, y));
             }
         });
@@ -303,26 +311,46 @@ pub(super) fn paint(
             clip,
         });
     }
-    let points = draw.positions.len();
-    let start = draw.ids.len();
-    visit(&mut |r, x, y| {
-        for (id, pen) in src.positions(r) {
-            draw.ids.push(id);
-            draw.positions.push(Point::new(x + pen, y + m.ascent));
+    if stream {
+        debug_assert_eq!(bands.len(), draw.ids.len() - lengths);
+        if !bands.is_empty() {
+            draw.push(Command::Field {
+                bounds: clip,
+                face: m.face,
+                size: m.size,
+                color: brush,
+                key: k,
+                stream: values::Stream::Rows {
+                    origin,
+                    ascent: m.ascent,
+                    lengths,
+                    points: bands.start,
+                    count: bands.len() as u16,
+                },
+            });
         }
-    });
-    if draw.ids.len() > start {
-        draw.push(Command::Glyphs {
-            pos: [0., 0.],
-            clip: Some(clip),
-            snap_owner: false,
-            bounds: clip,
-            face: m.face,
-            size: m.size,
-            color: brush,
-            range: start..draw.ids.len(),
-            points,
+    } else {
+        let points = draw.positions.len();
+        let start = draw.ids.len();
+        visit(&mut |r, x, y| {
+            for (id, pen) in src.positions(r) {
+                draw.ids.push(id);
+                draw.positions.push(Point::new(x + pen, y + m.ascent));
+            }
         });
+        if draw.ids.len() > start {
+            draw.push(Command::Glyphs {
+                pos: [0., 0.],
+                clip: Some(clip),
+                snap_owner: false,
+                bounds: clip,
+                face: m.face,
+                size: m.size,
+                color: brush,
+                range: start..draw.ids.len(),
+                points,
+            });
+        }
     }
     if bits != 0 && !bands.is_empty() {
         draw.push(Command::EditorBands {

@@ -167,11 +167,8 @@ pub(in crate::tree) struct Bank {
     rebuild: bool,
 }
 impl Bank {
-    pub fn credit(exits: usize, rows: usize, resources: usize, editors: usize) -> u128 {
+    pub fn credit(exits: usize, rows: usize, resources: usize) -> u128 {
         Receipts::<Visual>::credit(resources)
-            + (SESSION_READERS + 1) as u128
-                * editors.min(resources) as u128
-                * base_price::allocation::<true>((editor::LIMIT + 32) as u128)
             + Receipts::<Pose>::credit(exits)
             + Receipts::<Member>::credit(rows)
             + base_price::hash::<true, Key, ()>(2 * exits as u128)

@@ -69,7 +69,6 @@ impl Look {
 #[derive(Clone)]
 pub(in crate::tree) struct Visual {
     pub look: Look,
-    pub value: Option<Arc<str>>,
     resolved: Option<(usize, f64)>,
     pose: Option<Attrs>,
     material: Option<(Spec, f64)>,
@@ -79,7 +78,6 @@ impl PartialEq for Visual {
         self.pose.is_none()
             && b.pose.is_none()
             && self.look == b.look
-            && self.value == b.value
             && self.resolved == b.resolved
     }
 }
@@ -117,11 +115,6 @@ impl Visual {
     ) -> Self {
         Self {
             look: Look::at(k, e, s),
-            value: e
-                .editors
-                .get(&k)
-                .filter(|v| v.wrap.is_some())
-                .map(|v| Arc::from(v.value.as_str())),
             pose: e.attrs.motion.get(k).cloned(),
             resolved: Self::extent(k, e, frames),
             material: e.attrs.motion.tracks.get(&k).and_then(|t| {
@@ -138,11 +131,11 @@ impl Visual {
         &self,
         r: &declaration::Record,
         mask: u8,
-        single: Option<&str>,
+        value: Option<&str>,
         q: &mut storage::Allowance,
     ) -> Result<Arc<declaration::Block>, String> {
         let b = &r.block;
-        let value = single.or(self.value.as_deref()).map(str::as_bytes);
+        let value = value.map(str::as_bytes);
         if self.pose.is_none() && value.is_none() && self.resolved.is_none() {
             return Ok(b.clone());
         }

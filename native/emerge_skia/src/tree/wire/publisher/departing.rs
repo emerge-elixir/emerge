@@ -359,12 +359,22 @@ pub(super) fn project<'a>(
         for (k, r) in &b.members {
             let a = &r.block.attrs;
             t.count(r.shape, a, &r.block.raw, &r.stats, true);
-            if r.shape == Shape::TextInput {
-                t.frozen_single += 1;
-                t.frozen_bytes = t
-                    .frozen_bytes
-                    .checked_add(a.leaf.text().get(&r.block.raw).len())
-                    .ok_or(storage::LIMIT)?;
+            if r.shape.editor() {
+                let bytes = a.leaf.text().get(&r.block.raw).len();
+                t.frozen += 1;
+                t.frozen_bytes = t.frozen_bytes.checked_add(bytes).ok_or(storage::LIMIT)?;
+                let slots = if r.shape == Shape::Multiline {
+                    t.frozen_multi += 1;
+                    // A short row can use a glyph point and a band point.
+                    if bytes <= editor::INLINE {
+                        2 * bytes
+                    } else {
+                        bytes
+                    }
+                } else {
+                    bytes.min(editor::INLINE)
+                };
+                t.glyphs = t.glyphs.checked_add(slots).ok_or(storage::LIMIT)?;
             }
 
             let parent = r.parent.unwrap();
