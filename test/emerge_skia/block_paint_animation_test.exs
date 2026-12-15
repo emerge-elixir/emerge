@@ -1,0 +1,102 @@
+defmodule EmergeSkia.BlockPaintAnimationTest do
+  use ExUnit.Case, async: true
+  use Emerge.UI
+  alias Emerge.TestSupport.{BoxAssertions, Headless}
+
+  @svg "test_assets/single_axis_wide.svg"
+  @png "test_assets/alpha_grid.png"
+
+  defp first do
+    [
+      Background.color(:blue),
+      Font.color(:white),
+      Transform.move_x(0),
+      Transform.move_y(0),
+      Transform.alpha(1),
+      Transform.rotate(0),
+      Transform.scale(1)
+    ]
+  end
+
+  defp last do
+    [
+      Transform.scale(0.5),
+      Transform.rotate(90),
+      Transform.alpha(0.75),
+      Transform.move_y(-2),
+      Transform.move_x(4),
+      Font.color(:green),
+      Background.color(:yellow)
+    ]
+  end
+
+  defp scene(fields) do
+    attrs = [width(px(72)), height(px(40)), padding(4) | fields]
+
+    column([width(fill()), height(fill())], [
+      image([Event.on_click(:photo) | attrs], @png),
+      svg([Svg.color(:green) | attrs], @svg),
+      video(attrs, :preview),
+      Input.text(attrs, "single"),
+      Input.multiline(attrs, "two\nlines"),
+      Input.slider([Slider.config(min: 10, max: 30, step: 2) | attrs], 16)
+    ])
+  end
+
+  defp pixels(fields) do
+    EmergeSkia.TreeRenderer.render_to_pixels(
+      scene(fields),
+      [width: 80, height: 240, otp_app: :emerge],
+      5000
+    )
+  end
+
+  test "a playing feed follows the sampled pose and its label inherits the sampled text color" do
+    build = fn fields ->
+      video([width(px(72)), height(px(40)), Nearby.below(el([], text("Label"))) | fields], :feed)
+    end
+
+    {pid, renderer} = Headless.mount({96, 80}, fn -> build.(last()) end)
+    empty = Headless.pixels()
+    Headless.accepted_state(pid, 1)
+    sample = VideoInterop.Frame.binary(<<255, 0, 0>>, width: 1, height: 1, pixel_format: :rgb888)
+    assert :ok = Emerge.submit_video_frame(pid, :feed, sample)
+    final = Headless.pixels_matching(&(&1 != empty))
+    # Only the inherited label can be green; the feed is red on yellow.
+    assert Enum.any?(for(<<r, g, b, _ <- final>>, do: g > r and g > b))
+    send(pid, {:scene, fn -> build.(first()) end})
+    start = Headless.pixels_matching(&(&1 != final))
+    assert binary_part(start, 4 * (96 * 20 + 36), 4) == <<255, 0, 0, 255>>
+    send(pid, {:scene, fn -> build.([Animation.animate([first(), last()], 300, :linear)]) end})
+    Headless.pixels_matching(&(&1 != start and &1 != final))
+    Headless.pixels_matching(&(&1 == final))
+    assert {:ok, ^final} = EmergeSkia.render_to_pixels(renderer)
+  end
+
+  for policy <- [:reject, :warn_and_skip] do
+    test "#{policy} samples media and controls as whole boxes, including inverse picks and restored files" do
+      base = [Background.image(@svg)]
+      run = [Animation.animate([first(), last()], 400, :linear) | base]
+      initial = pixels(first())
+      final = pixels(last())
+      restored = pixels(base)
+      assert pixels(run) == initial
+      assert restored != initial and initial != final
+
+      {pid, renderer} =
+        Headless.mount({80, 240}, fn -> scene(base) end, [:pointer_button],
+          unsupported_features: unquote(policy)
+        )
+
+      Headless.pixels_matching(&(&1 == restored))
+      send(pid, {:scene, fn -> scene(run) end})
+      Headless.pixels_matching(&(&1 == initial))
+      Headless.pixels_matching(&(&1 != initial and &1 != final and &1 != restored))
+      Headless.pixels_matching(&(&1 == final))
+      BoxAssertions.click(renderer, {40.0, 12.0}, :photo, {24.0, 20.0})
+      send(pid, {:scene, fn -> scene(base) end})
+      Headless.pixels_matching(&(&1 == restored))
+      BoxAssertions.click(renderer, {40.0, 12.0}, :photo, {40.0, 12.0})
+    end
+  end
+end

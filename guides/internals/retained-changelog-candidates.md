@@ -54,6 +54,7 @@ branch stays in [API parity](../../plans/api-parity.md).
 
 - [D46](retained-decisions.md#d46-seek-only-within-certified-installed-hit-windows): Faster lookup within ordered hit windows preserves installed callback order and local coordinates. Leave uses the departing row’s geometry; drag capture and ordinary mouse events keep independent recipients. [Callback traces](../../test/emerge_skia/installed_listeners_test.exs).
 - [D47](retained-decisions.md#d47-keep-selected-artwork-subscribed-beneath-sampled-paint): Fixed a retained first-frame crash when a regular or entering solid color hid a file background. The selected file stays subscribed while hidden; exits replay only displayed artwork. [Live and detached controls](../../test/emerge_skia/animated_background_test.exs).
+- [D49](retained-decisions.md#d49-animate-the-painted-box-of-media-and-controls): Restored regular paint animations on images, SVGs, videos, text inputs, multiline inputs and sliders. The displayed pose and local input coordinates stay together. [Media and control frames](../../test/emerge_skia/block_paint_animation_test.exs).
 
 ## Verified fix candidates
 

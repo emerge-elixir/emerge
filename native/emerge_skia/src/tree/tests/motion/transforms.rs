@@ -35,6 +35,143 @@ fn hit(s: &paint::Scene, x: f32, y: f32) -> Option<(u64, f64, f64)> {
 }
 
 #[test]
+fn painted_controls_keep_their_local_picks_and_ink_when_a_slider_value_changes() {
+    use interaction::styles;
+    let fields = |step: u8, mask| {
+        let u = f64::from(step) / 4.;
+        let bg = if mask & 4 != 0 {
+            [0, 0, 200]
+        } else if mask & 1 != 0 {
+            [200, 80, 0]
+        } else {
+            [40 * step, 0, 200]
+        };
+        let ink = if mask & 2 != 0 { 220 } else { 40 * step };
+        [
+            color(bg),
+            vec![17, 0, 30, ink, 0],
+            number(31, 16. * u),
+            number(32, 4. * u),
+            number(33, 90. * u),
+            number(34, 1. - 0.5 * u),
+            number(35, 1. - 0.5 * u),
+        ]
+    };
+    let animated = [
+        keyframes(
+            &[block(&fields(0, 0)), block(&fields(4, 0))],
+            100.,
+            "linear",
+            &[0],
+        ),
+        state(46, &[color([200, 80, 0])]),
+        state(59, &[vec![17, 0, 30, 220, 0]]),
+        state(60, &[color([0, 0, 200])]),
+    ];
+    let control = |extra: &[Bytes], paint: &[Bytes]| {
+        block(&[&[px(1, 80.), px(2, 40.)][..], extra, paint].concat())
+    };
+    let slider = |value, paint: &[Bytes]| {
+        control(
+            &[
+                number(80, 0.),
+                number(81, 100.),
+                number(82, value),
+                number(83, 5.),
+            ],
+            paint,
+        )
+    };
+    let doc = |value, editor_paint: &[Bytes], slider_paint: &[Bytes]| {
+        upload(&[
+            node(1, 3, block(&[px(1, 100.), px(2, 100.)]), &[2, 3]),
+            node(
+                2,
+                12,
+                control(&[text("ab\ncd")[2..].to_vec()], editor_paint),
+                &[],
+            ),
+            node(3, 13, slider(value, slider_paint), &[4, 5, 6]),
+            node(4, 4, block(&[px(2, 4.), color([70; 3])]), &[]),
+            node(5, 4, block(&[px(2, 4.), color([140; 3])]), &[]),
+            node(6, 4, block(&[px(1, 12.), px(2, 12.), color([250; 3])]), &[]),
+        ])
+    };
+    let at = Instant::now();
+    for headroom in [0, 80] {
+        let mut p = Publisher::new(headroom);
+        let mut t = Tree::for_session(headroom);
+        p.apply(&doc(25., &animated, &animated), 1.)
+            .unwrap()
+            .install_at(&mut t, at);
+        present_initial(&mut t, at, 100., 100., 1.);
+        let [editor, slider_key] = [2, 3].map(|id| {
+            let k = t.elements.ids[&id];
+            Attachment(k, t.elements.slots[k].attachment)
+        });
+        let styles = styles::Inbox::default();
+        let pins = [(0, 0), (1, 1), (2, 3), (3, 7), (4, 0)].map(|(step, mask)| {
+            let time = at + Duration::from_millis(u64::from(step) * 25);
+            let value = if step < 2 { 25. } else { 75. };
+            if step == 2 {
+                p.apply(&set(3, 13, slider(value, &animated)), 1.)
+                    .unwrap()
+                    .install_at(&mut t, time);
+            }
+            let mut active = styles::Selection::default();
+            if mask & 1 != 0 {
+                active.over.push(editor);
+            }
+            active.focus = (mask & 2 != 0).then_some(editor);
+            active.down = (mask & 4 != 0).then_some(editor);
+            styles.post(&active);
+            styles.collect(&mut t, false);
+            t.sample_motion(time);
+            t.refresh(100., 100., 1.).unwrap();
+            let mut plain = Tree::for_session(0);
+            let reference = doc(value, &fields(step, mask), &fields(step, 0));
+            Publisher::new(0)
+                .apply(&reference, 1.)
+                .unwrap()
+                .install(&mut plain);
+            plain.refresh(100., 100., 1.).unwrap();
+            (t.seal().unwrap(), plain.seal().unwrap())
+        });
+        for (i, (frame, expected)) in pins.into_iter().enumerate() {
+            assert!(
+                frame.rasterize().unwrap() == expected.rasterize().unwrap(),
+                "step {i}"
+            );
+            assert_eq!(
+                frame
+                    .navigation
+                    .as_ref()
+                    .unwrap()
+                    .slider(slider_key)
+                    .unwrap()
+                    .1,
+                [6., 68.]
+            );
+            let pick = |s: &paint::Scene, x, y| {
+                s.hits
+                    .listener_at(s.viewport, x, y)
+                    .map(|h| (h.id, h.local))
+            };
+            for x in (0..100).step_by(3) {
+                for y in (0..100).step_by(3) {
+                    let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
+                    assert_eq!(
+                        pick(&frame, x, y),
+                        pick(&expected, x, y),
+                        "step {i} at {x},{y}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn one_sample_composes_all_fields_like_one_direct_edit_even_when_rows_are_reordered() {
     let start = Instant::now();
     let at = |ms| start + Duration::from_millis(ms);

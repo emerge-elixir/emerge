@@ -155,7 +155,7 @@ impl<'a> Reader<'a> {
             0 if a.backdrop.len == 0 => {
                 (a.background, a.decor.background_gradient) = self.ink(raw)?
             }
-            2 if !matches!(shape, Shape::Text | Shape::Empty)
+            2 if shape.paints_box()
                 && a.backdrop.len == 0
                 && a.background.is_none()
                 && a.decor.background_gradient.len == 0 =>
@@ -455,6 +455,9 @@ fn decode_attrs(raw: &[u8], shape: Shape) -> Result<(Attrs, key_bindings::Offset
     decode_funded(raw, shape, None, &Default::default(), false)
 }
 impl Shape {
+    fn paints_box(self) -> bool {
+        !matches!(self, Self::Text | Self::Empty)
+    }
     fn reflow_card(self, axis: usize) -> bool {
         matches!(
             self,
@@ -1446,10 +1449,9 @@ fn decode_funded(
             }
         }
         let transform = standalone_regular && reach.only(&[78, 79]);
+        let box_paint = shape.paints_box() && spec.supports_enter(&reach);
         let owner_ok = match spec.material {
-            None if main_pixels => true,
-            None if shape.layout_container() && spec.supports_enter(&reach) => true,
-            None if transform => true,
+            None if main_pixels || box_paint || transform => true,
             Some(table) if table.has(regular::Material::Svg) => {
                 if shape != Shape::Image || !a.svg_expected {
                     return Err("Svg.color/1 requires svg/2 in animations".into());
@@ -1467,8 +1469,7 @@ fn decode_funded(
         let enter = a.motion_effect == MotionEffect::Enter || a.change_enter();
         if !enter
             && (!disjoint || successor_fields.is_some())
-            && (spec.supports_enter(&reach) || pixel_successor)
-            && (shape == Shape::El || shape.layout_container() && spec.supports_enter(&reach))
+            && (box_paint || shape == Shape::El && pixel_successor)
         {
             a.animation.0 |= AnimationDecl::FOLLOW;
         }
@@ -1488,8 +1489,7 @@ fn decode_funded(
             a.animation.0 |= AnimationDecl::FOLLOW;
         }
         let compound = spec.material.is_some_and(|t| t.compound());
-        let container_paint =
-            shape != Shape::El && shape.layout_container() && spec.supports_enter(&reach);
+        let container_paint = shape != Shape::El && shape.layout_container() && box_paint;
         let styles_ok = ink_only
             && if compound || container_paint {
                 reach.ink_mask() & style_inks == 0 && (compound || !a.animation.has_exit())

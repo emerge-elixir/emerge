@@ -1895,6 +1895,10 @@ defmodule EmergeSkia.FeatureProjection do
       ) ->
         false
 
+      not scaled? and kind in [:image, :video, :text_input, :multiline, :slider] and
+          entrance?(spec) ->
+        true
+
       not scaled? and fields -- [:font_size, :font_color | gaps] == [] and
         kind in (@containers ++ [:text, :text_input, :multiline]) and
           (:font_color not in fields or solid_rows?(spec.keyframes, [:font_color])) ->
