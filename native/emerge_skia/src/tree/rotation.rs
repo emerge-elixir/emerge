@@ -8,6 +8,7 @@ use operands::Operands;
 /// local width first; that width need not depend on its parent's split.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Dependencies {
+    reflow_driver: bool,
     weighted: bool,
     weighted_loop: bool,
     pub projected_pair: bool,
@@ -128,6 +129,7 @@ impl Dependencies {
 
     pub fn union(self, child: Self) -> Self {
         Self {
+            reflow_driver: self.reflow_driver || child.reflow_driver,
             weighted: self.weighted || child.weighted,
             projected_pair: self.projected_pair || child.projected_pair,
             weighted_loop: self.weighted_loop || child.weighted_loop,
@@ -420,6 +422,19 @@ impl Subtree {
             && !a.scroll.port()
             && a.rotation == Rotation::default()
             && a.layout_scale.is_none();
+        if a.reflow_change().is_some()
+            && (self.mounts != 0 || kids.roles(0) != 4 || kids.roles(1) != 4)
+        {
+            return Err("a reflow change requires fixed pixel cells".into());
+        }
+        if kids.reflow_driver
+            && (shape != Shape::Row
+                || self.direct != 1
+                || !stationary
+                || !matches!(b.width,Length::Px(v) if v<=wire::CHANGE_WIDTH_LIMIT))
+        {
+            return Err("a reflow change needs an independent pixel Row".into());
+        }
         if kids.weighted {
             let i = usize::from(shape == Shape::Column);
             if !stationary
@@ -813,6 +828,7 @@ impl Subtree {
                 && matches!(a.shape_at[2], LOOP_FORWARD | PIXEL_TO_WEIGHT);
         self.own = Dependencies {
             projected_pair: projected,
+            reflow_driver: a.reflow_change().is_some(),
             weighted: a.weighted_parent(),
             weighted_loop: a.motion_effect.keyframe_axis().is_some()
                 && a.shape_at[2] == WEIGHTED_LOOP,

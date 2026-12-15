@@ -215,6 +215,9 @@ impl Elements {
                     k,
                 ));
             }
+            if let Some(i) = a.reflow_change() {
+                return Some((Request::Offer(k, 1 - i), k));
+            }
             if let Some(i) = a.shared_change_axis() {
                 return self.layout_parent(k).map(|p| (Request::Change(p, i), k));
             }

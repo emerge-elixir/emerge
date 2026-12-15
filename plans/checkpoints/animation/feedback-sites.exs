@@ -1,5 +1,5 @@
 # MIX_ENV=test mix run --no-compile plans/checkpoints/animation/feedback-sites.exs
-# Set HISTORICAL_FEEDBACK=1 for the matched main build; it must admit every site.
+# Both matched builds must now admit every site.
 # This checks live admission and delivery,
 # not historical projection counts or exact phase at a compositor callback.
 defmodule FeedbackSites do
@@ -48,16 +48,6 @@ defmodule FeedbackSites do
         end
 
         IO.inspect({site, :moving})
-      rescue
-        e in RuntimeError ->
-          if site in [:control, :single_axis] or System.get_env("HISTORICAL_FEEDBACK") == "1",
-            do: reraise(e, __STACKTRACE__)
-
-          case Exception.message(e) do
-            "renderer_upload failed: " <> reason -> IO.inspect({site, :upload, reason})
-            "renderer_patch failed: " <> reason -> IO.inspect({site, :patch, reason})
-            _ -> reraise e, __STACKTRACE__
-          end
       after
         :ok = EmergeSkia.stop(r)
       end

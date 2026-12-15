@@ -340,6 +340,7 @@ enum DeclaredAxis {
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum PaintDemand {
+    Reflow,
     #[default]
     Scalar,
     Alpha,
@@ -405,7 +406,16 @@ impl Attrs {
     fn starts_at_natural(&self) -> bool {
         matches!(self.motion_effect, MotionEffect::NaturalParent(_)) && self.shape_at[3] == 2
     }
+    fn reflow_change(&self) -> Option<usize> {
+        match self.motion_effect {
+            MotionEffect::PaintSize(i, PaintDemand::Reflow) => Some(i as usize),
+            _ => None,
+        }
+    }
     fn shared_paint_axis(&self) -> Option<usize> {
+        if self.reflow_change().is_some() {
+            return None;
+        }
         let MotionEffect::PaintSize(i, _) = self.motion_effect else {
             return None;
         };
@@ -487,7 +497,10 @@ impl MotionEffect {
             || self.viewport_axis().is_some()
             || matches!(
                 self,
-                Self::FillEnter | Self::NaturalParent(_) | Self::BoxKeys(_)
+                Self::FillEnter
+                    | Self::NaturalParent(_)
+                    | Self::BoxKeys(_)
+                    | Self::PaintSize(_, PaintDemand::Reflow)
             )
     }
     fn moving_main(self) -> bool {

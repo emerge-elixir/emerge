@@ -171,6 +171,12 @@ defmodule Emerge.UI.Animation do
   width from pixels to fill without declaring a static width. The Slider still
   imposes the full travel and the current value’s fraction of that travel.
 
+  A WrappedRow or Column of fixed pixel cells, alone in a fixed-width Row,
+  can alternate pixel and fill width keys while changing height from pixels
+  to `content()`. The height curve keeps its installed start and duration.
+  As cells wrap, its destination is the natural height at the current width.
+  After the change finishes, height follows content without another transition.
+
   A two-key animation can take both pixel dimensions of an El to `fill()`
   together in a fixed Row or Column, alone or with a passive fill sibling.
   The linear parent can itself animate from pixels to viewport fill, or

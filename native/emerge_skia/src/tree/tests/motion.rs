@@ -18,6 +18,7 @@ mod ordinary_endpoints;
 mod paint_peer;
 pub(super) mod pixel_goal;
 mod pixels;
+mod reflow;
 mod repeats;
 mod reveal;
 mod routes;

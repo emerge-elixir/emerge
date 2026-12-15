@@ -11,6 +11,14 @@ impl Track {
         Some((run, *value, *done))
     }
 
+    fn set_reflow_size(&mut self, i: usize, value: f64, done: bool) {
+        let Property::PaintSize(_, _, previous, boundary) = &mut self.property else {
+            unreachable!()
+        };
+        *previous = value;
+        *boundary = done;
+        fields::Field::ALL[i].write(value, &mut self.pose);
+    }
     pub(super) fn sample_paint_size(
         &mut self,
         at: Instant,
@@ -24,6 +32,23 @@ impl Track {
         let MotionEffect::PaintSize(i, _) = self.source.attrs.motion_effect else {
             unreachable!()
         };
+        if self.pose.reflow_change().is_some() {
+            let (size, size_done) = if self.source.attrs.sizing.axis(i as usize) == Length::Content
+            {
+                run.natural(at, self.intrinsic_operand.get().map_or(previous, f64::from))
+            } else {
+                run.sample(at)
+            };
+            let value = size.value().unwrap();
+            let changed = pos != self.current || value != previous;
+            if changed {
+                self.remember(change);
+            }
+            self.current = pos;
+            self.terminal = done;
+            self.set_reflow_size(i as usize, value, size_done);
+            return changed;
+        }
         let (size, size_done) = run.sample(at);
         let ink = pos != self.current && pos.apply(&mut self.pose, &self.source, Some(spec));
         let size = size.value().unwrap();
@@ -49,6 +74,13 @@ pub(super) enum Paired {
     Group(Box<fields::Group>),
 }
 impl Motion {
+    pub(in crate::tree) fn reflow_operand(&mut self, k: Key, i: usize, n: f32) {
+        let t = self.tracks.get_mut(&k).unwrap();
+        t.intrinsic_operand.set(Some(n));
+        let (run, _, _) = t.paint_size().unwrap();
+        let (size, done) = run.natural(self.sampled_at.unwrap_or(t.start), f64::from(n));
+        t.set_reflow_size(i, size.value().unwrap(), done);
+    }
     // Invalidation can refer to an older publication. Use the already parsed
     // row table on ordinary ticks, never a new spec to interpret old bytes.
     pub(in crate::tree) fn restore_paint(
@@ -74,6 +106,15 @@ impl Motion {
         };
         let i = usize::from(i);
         let f = fields::Field::ALL[i];
+        if source.attrs.reflow_change().is_some() {
+            let goal = match source.attrs.sizing.axis(i) {
+                Length::Content => None,
+                Length::Px(v) => Some(v),
+                _ => unreachable!(),
+            };
+            let (r, value) = self.run_toward(k, i, goal, Self::timing(source)[i].unwrap());
+            return Some(Paired::Dimension(f, r, value));
+        }
         // Curve fitting resolves the joint goal at the actual offer, not at bind.
         if source.attrs.shared_paint_axis().is_some() {
             let (run, value) = self.tracks.get(&k)?.axis_run(i)?;

@@ -4,6 +4,48 @@ defmodule EmergeSkia.LiveFeedbackGroupTest do
   alias Emerge.TestSupport.Headless
   alias EmergeSkia.TreeRenderer
 
+  for policy <- [:reject, :warn_and_skip], kind <- [:wrapped_row, :column] do
+    test "#{policy} reflows the changing height without pausing a #{kind} width loop" do
+      build = if unquote(kind) == :wrapped_row, do: &wrapped_row/2, else: &column/2
+
+      scene = fn h ->
+        cells =
+          for id <- 1..8,
+              do: el([key(id), width(px(4)), height(px(2)), Background.color(:blue)], none())
+
+        card =
+          build.(
+            [
+              key(:box),
+              Background.color(:red),
+              Animation.animate([[width(px(8))], [width(fill())]], 1200, :linear, :loop),
+              Animation.change([height(h)], 500, :linear)
+            ],
+            cells
+          )
+
+        row([width(px(60)), height(px(24))], [card])
+      end
+
+      {pid, _} =
+        Headless.mount({60, 24}, fn -> scene.(px(20)) end, [],
+          unsupported_features: unquote(policy)
+        )
+
+      red = <<255, 0, 0, 255>>
+      clear = <<0, 0, 0, 0>>
+      pixel = fn bytes, x, y -> binary_part(bytes, 4 * (60 * y + x), 4) end
+      Headless.pixels_matching(&(pixel.(&1, 7, 19) == red and pixel.(&1, 8, 19) == clear))
+      send(pid, {:scene, fn -> scene.(content()) end})
+      Headless.pixels_matching(&(pixel.(&1, 12, 10) == red and pixel.(&1, 1, 19) == clear))
+      height = if unquote(kind) == :wrapped_row, do: 2, else: 16
+
+      Headless.pixels_matching(
+        &(pixel.(&1, 1, height) == clear and pixel.(&1, 42, height - 1) == red)
+      )
+    end
+  end
+
   for policy <- [:reject, :warn_and_skip], axis <- [:width, :height] do
     test "#{policy} releases a finite #{axis} between two continuing weighted loops" do
       {lane, dim, cross, size, stride} =
@@ -32,7 +74,9 @@ defmodule EmergeSkia.LiveFeedbackGroupTest do
             cell.(:green, 80, fill(2), 600, :loop)
           ])
         end,
-        [], unsupported_features: unquote(policy))
+        [],
+        unsupported_features: unquote(policy)
+      )
 
       pixel = fn bytes, i -> binary_part(bytes, i * stride, 4) end
       red = <<255, 0, 0, 255>>

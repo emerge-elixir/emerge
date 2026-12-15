@@ -131,22 +131,35 @@ impl Run {
         self.done.load(Ordering::Acquire)
     }
     pub(super) fn sample(&self, at: Instant) -> (Sample, bool) {
+        self.toward(at, self.to)
+    }
+    // Reflow changes the measured operand, not this run's source or deadline.
+    pub(super) fn natural(&self, at: Instant, to: f64) -> (Sample, bool) {
+        if self.finished()
+            || self.first.get().is_none()
+                && !f64::from_bits(self.shown.load(Ordering::Acquire)).is_finite()
+        {
+            return (Sample::Value(to), true);
+        }
+        self.toward(at, to)
+    }
+    fn toward(&self, at: Instant, to: f64) -> (Sample, bool) {
         let (t, from) = self.first.get().map_or((0., self.from), |&(start, from)| {
             (
                 at.saturating_duration_since(start).as_secs_f64() / self.duration.as_secs_f64(),
                 from,
             )
         });
-        if t >= 1. || from == self.to && !self.coincident {
-            (Sample::Value(self.to), true)
+        if t >= 1. || from == to && !self.coincident {
+            (Sample::Value(to), true)
         } else {
             (
                 Sample::Value({
                     let u = self.curve.ease(t);
-                    if from.signum() == self.to.signum() {
-                        from + (self.to - from) * u
+                    if from.signum() == to.signum() {
+                        from + (to - from) * u
                     } else {
-                        from * (1. - u) + self.to * u
+                        from * (1. - u) + to * u
                     }
                 }),
                 false,
@@ -367,9 +380,24 @@ impl Motion {
         to: f64,
         (duration, curve): wire::AxisTiming,
     ) -> (Arc<Run>, f64) {
+        self.run_toward(k, i, Some(to), (duration, curve))
+    }
+    pub(super) fn run_toward(
+        &self,
+        k: Key,
+        i: usize,
+        goal: Option<f64>,
+        (duration, curve): wire::AxisTiming,
+    ) -> (Arc<Run>, f64) {
         let old = self.tracks.get(&k).and_then(|t| t.axis_run(i));
         if let Some((run, value)) = old
-            && run.to == to
+            && (if self.tracks[&k].source.attrs.reflow_change() == Some(i)
+                && self.tracks[&k].source.attrs.sizing.axis(i) == Length::Content
+            {
+                None
+            } else {
+                Some(run.to)
+            }) == goal
         {
             return (run.clone(), value);
         }
@@ -377,13 +405,14 @@ impl Motion {
             .map(|(r, _)| r.shown.clone())
             .unwrap_or_else(|| Arc::new(AtomicU64::new(f64::NAN.to_bits())));
         let last = f64::from_bits(shown.load(Ordering::Acquire));
+        let to = goal.unwrap_or(0.);
         let from = if last.is_finite() { last } else { to };
         (
             Arc::new(Run {
                 shown,
                 first: Default::default(),
                 done: Default::default(),
-                coincident: false,
+                coincident: goal.is_none(),
                 from,
                 to,
                 duration,

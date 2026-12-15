@@ -1509,6 +1509,17 @@ impl Layers {
     // Reflow. Refresh the installed curve, not the result of the layout pass.
     fn refresh_length_operand(&mut self, e: &mut Elements, k: Key, i: usize) {
         let effect = e.attrs[k].motion_effect;
+        if e.attrs[k].reflow_change() == Some(i)
+            && e.attrs.authored(k).sizing.axis(i) == Length::Content
+        {
+            let mut cx = self.reflow_context(e, k, Basis::Offered, Length::Content);
+            let h = e.slots[k].shape.reflow(e, k, &mut cx).fit;
+            e.attrs
+                .motion
+                .reflow_operand(k, i, h / self.context[k].inputs.scale);
+            self.constrained.discard(k);
+            return;
+        }
         let natural = match (i, effect) {
             (0, MotionEffect::ContentWidth) | (1, MotionEffect::ContentHeight) => false,
             (0, MotionEffect::RowKeyframes(true)) | (1, MotionEffect::ColumnKeyframes(true)) => {

@@ -151,6 +151,9 @@ impl Batch {
     fn check_content_site(&self, e: &Elements, id: u64) -> Result<()> {
         self.check_exit_site(e, id)?;
         let (shape, owner) = self.declaration(e, id);
+        if owner.reflow_change().is_some() && self.site_parent(e, id).is_none() {
+            return Err("a reflow change requires an ordinary parent".into());
+        }
         if owner.weighted_parent()
             && !self
                 .site_parent(e, id)
@@ -398,6 +401,7 @@ impl Batch {
                 self.check_text_site(e, s.id)?;
             }
             if s.shape == Shape::El
+                || self.declaration(e, s.id).1.reflow_change().is_some()
                 || self.declaration(e, s.id).1.weighted_parent()
                 || s.shape == Shape::Row
                     && self.declaration(e, s.id).1.motion_effect == MotionEffect::ContentWidth

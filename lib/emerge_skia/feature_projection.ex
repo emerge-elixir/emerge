@@ -83,6 +83,7 @@ defmodule EmergeSkia.FeatureProjection do
               :height_pool,
               :keyframe_column,
               :fill_enter_row,
+              :reflow_driver,
               :weighted_lane,
               :fill_entrance_pair
             ],
@@ -100,6 +101,9 @@ defmodule EmergeSkia.FeatureProjection do
 
     child_site =
       cond do
+        reflow_lane?(e) ->
+          :reflow_driver
+
         weighted_lane?(e) ->
           :weighted_lane
 
@@ -987,6 +991,38 @@ defmodule EmergeSkia.FeatureProjection do
 
   defp projected_pair?(_, _), do: false
 
+  defp reflow_lane?(%{
+         type: :row,
+         attrs: host,
+         children: [
+           %{
+             type: kind,
+             attrs: %{animate: spec, animate_change: %{height: _} = policy} = a,
+             children: [_ | _] = kids,
+             nearby: []
+           }
+         ]
+       })
+       when kind in [:wrapped_row, :column] and map_size(policy) == 1 do
+    rows = Emerge.Engine.AttrValidation.normalize_animation!(spec).keyframes
+
+    offer_host?(%{attrs: host}) and natural_geometry?(host) and pixel_operand?(host[:width]) and
+      natural_geometry?(Map.delete(a, :animate_change)) and unpadded?(a) and
+      (a[:height] == :content or pixel_operand?(a[:height])) and length(rows) <= 32 and
+      Enum.with_index(rows)
+      |> Enum.all?(fn {row, i} ->
+        map_size(row) == 1 and
+          if rem(i, 2) == 0,
+            do: match?({:px, n} when n <= 65_536, row[:width]),
+            else: row[:width] == :fill
+      end) and
+      Enum.all?(kids, fn c ->
+        upward_role(c, :width) == :pixel and upward_role(c, :height) == :pixel
+      end)
+  end
+
+  defp reflow_lane?(_), do: false
+
   defp loop_pair?(%{type: k, attrs: a, children: [_, _, _] = kids, nearby: []})
        when k in [:row, :column] do
     axis = if k == :row, do: :width, else: :height
@@ -1328,7 +1364,7 @@ defmodule EmergeSkia.FeatureProjection do
               not Map.has_key?(attrs, :layout_rotate) and
               attrs[:scrollbar_x] != true and attrs[:scrollbar_y] != true
 
-          if qualified?,
+          if qualified? or site == :reflow_driver,
             do: {kept, mask},
             else: {Map.delete(kept, :animate_change), mask ||| @bits.animate_change}
 
@@ -1379,7 +1415,7 @@ defmodule EmergeSkia.FeatureProjection do
           if symbolic_rail?(host, element, spec) or
                (rail_width?(host, element, spec) and
                   (paired_box?(element, host) or cross_loop?(element, spec, host, incoming) or
-                     site in [:weighted_lane, :keyframe_row, :keyframe_column] or
+                     site in [:reflow_driver, :weighted_lane, :keyframe_row, :keyframe_column] or
                      natural_parent?(element, spec, {host, incoming}) or
                      moving_main?(element, {host, incoming}) or
                      regular?(kind, attrs, spec) or

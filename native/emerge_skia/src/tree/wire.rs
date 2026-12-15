@@ -466,6 +466,7 @@ fn decode_funded(
     let mut fill_enter_at = None;
     let (mut fade_enter, mut fade_return) = (None, None);
     let mut box_keys = None;
+    let mut reflow_keys = None;
     let mut still_fill = false;
     let mut still_font_enter = None;
     let (mut layout_angle, mut paint_angle, mut paint_scale) = (false, false, false);
@@ -600,6 +601,12 @@ fn decode_funded(
                 let data = r.block()?;
                 match regular::Spec::decode(raw, data) {
                     Ok(s) => regular = Some(s),
+                    Err(_)
+                        if matches!(shape, Shape::WrappedRow | Shape::Column)
+                            && let Some(keys @ (0, _, _)) = regular::Spec::reflow_keys(data) =>
+                    {
+                        reflow_keys = Some(keys)
+                    }
                     Err(e) if matches!(shape, Shape::El | Shape::Row | Shape::Column) => {
                         if let Some(keys) = regular::Spec::box_keys(data) {
                             box_keys = Some(keys);
@@ -699,6 +706,37 @@ fn decode_funded(
     for (i, pixel) in pixel_axes.into_iter().enumerate() {
         if a.exit_axes() & (1 << i) != 0 && pixel {
             a.declared_axes[i] = DeclaredAxis::Pixel;
+        }
+    }
+    if let Some((i, first, mask)) = reflow_keys {
+        let Some((at, MotionEffect::ChangeHeight)) = declared_change.take() else {
+            return Err("a reflow width table needs a height policy".into());
+        };
+        if entrance.is_some()
+            || still_enter.is_some()
+            || still_font_enter.is_some()
+            || a.animation.has_exit()
+            || states.any()
+            || a.scroll.port()
+            || layout_angle
+            || a.layout_scale.is_some()
+            || a.sizing.padding != [0.; 4]
+            || a.decor.border != [0.; 4]
+            || !matches!(a.sizing.height, Length::Content | Length::Px(_))
+            || largest_px[1] > CHANGE_WIDTH_LIMIT
+        {
+            return Err("a reflow height change needs a plain pixel or content target".into());
+        }
+        a.sizing.width = Length::Px(first);
+        a.line_floor = None;
+        largest_px[i] = ENTER_OFFSET_LIMIT;
+        largest_px[1 - i] = CHANGE_WIDTH_LIMIT;
+        if live {
+            a.motion_effect = MotionEffect::PaintSize((1 - i) as u8, PaintDemand::Reflow);
+            a.shape_at[0] = at as u32;
+            a.shape_at[3] = mask;
+        } else {
+            a.animation = AnimationDecl::default();
         }
     }
     if let Some(([w, h], goal)) = box_keys {
@@ -1055,7 +1093,7 @@ fn decode_funded(
                 }
             }
         }
-    } else if a.changes_size() {
+    } else if a.changes_size() && a.reflow_change().is_none() {
         let axis = usize::from(a.motion_effect == MotionEffect::ChangeHeight);
         let content = axis == 0
             && a.sizing.width == Length::Content

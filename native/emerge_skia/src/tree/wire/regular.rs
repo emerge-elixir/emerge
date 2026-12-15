@@ -534,6 +534,23 @@ impl Spec {
     fn pool_offset(mask: u32, i: usize) -> usize {
         8 * (i + (mask & ((1u32 << i) - 1)).count_ones() as usize)
     }
+    pub(super) fn reflow_keys(data: &[u8]) -> Option<(usize, f64, u32)> {
+        let (effect, mask, _) = Self::validate_pool(data, Shape::El).ok()?;
+        let i = effect.keyframe_axis()?;
+        let mut r = Reader(data);
+        let count = r.count().ok()?;
+        let mut first = None;
+        for index in 0..count {
+            match Reader(&r.block().ok()?[3..]).animation_length(true).ok()? {
+                Length::Px(v) if index % 2 == 0 && v <= ENTER_OFFSET_LIMIT => {
+                    first.get_or_insert(v);
+                }
+                Length::Fill if index % 2 == 1 => (),
+                _ => return None,
+            }
+        }
+        Some((i, first?, mask))
+    }
     pub fn validate_pool(data: &[u8], shape: Shape) -> Result<(MotionEffect, u32, u32)> {
         let mut r = Reader(data);
         let n = r.count()?;

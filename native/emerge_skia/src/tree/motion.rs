@@ -161,7 +161,8 @@ impl Sample {
                 cached.unwrap().apply(&raw.raw, pos, a)
             }
             Self::Value(_)
-                if a.motion_effect.resolved_axis().is_some()
+                if a.reflow_change().is_some()
+                    || a.motion_effect.resolved_axis().is_some()
                     || matches!(a.motion_effect, MotionEffect::BoxKeys(_)) =>
             {
                 false
@@ -270,7 +271,10 @@ impl Track {
         {
             return;
         }
-        if matches!(self.pose.motion_effect, MotionEffect::BoxKeys(_)) || self.pose.cross_keys() {
+        if matches!(self.pose.motion_effect, MotionEffect::BoxKeys(_))
+            || self.pose.cross_keys()
+            || self.pose.reflow_change().is_some()
+        {
             change.prior = changes::Prior::BoxSize(self.pose.pixel_keys());
             return;
         }
