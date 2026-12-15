@@ -364,7 +364,7 @@ fn shared_growth(fail_growth: bool) {
 }
 
 #[test]
-fn paragraph_ports_select_settled_word_owners_including_floats_and_empty_exporters() {
+fn paragraph_ports_select_settled_spans_floats_inline_boxes_and_empty_exporters() {
     let attrs = |w, scroll, pos| {
         block(&[
             px(1, w),
@@ -402,7 +402,14 @@ fn paragraph_ports_select_settled_word_owners_including_floats_and_empty_exporte
         .into_iter()
         .chain(ids.iter().enumerate().flat_map(|(i, &id)| {
             let owner = node(id, 4, prose::wrapper(12), &[id + 1]);
-            if i % 7 == 0 {
+            if i % 5 == 4 {
+                let child = chip(id + 1);
+                if i % 10 == 4 {
+                    vec![owner, mounted(child, &[(3, id + 2)]), chip(id + 2)]
+                } else {
+                    vec![owner, child]
+                }
+            } else if i % 7 == 0 {
                 vec![
                     mounted(owner, &[(2, id + 2)]),
                     node(

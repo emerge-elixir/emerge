@@ -61,7 +61,7 @@ pub(super) struct Paragraphs {
 }
 // An inline declaration owns a consecutive slice of the paragraph's words.
 // Keep the slice with its settled site; selecting late spans must not walk
-// earlier declarations or their words. Floats and empty owners have no words.
+// earlier declarations or their words. Atomic boxes and floats have no words.
 #[derive(Default)]
 struct Site {
     frame: Rect,
@@ -162,7 +162,7 @@ impl Paragraphs {
         align: Alignment,
         runs: &SecondaryMap<Key, Run>,
         text: &TextStore,
-        float_size: impl Fn(Key) -> FloatSize,
+        box_size: impl Fn(Key) -> FloatSize,
     ) -> (f32, bool) {
         let size = e.attrs[k].sizing;
         let scale = e.layout_scale(k);
@@ -193,6 +193,8 @@ impl Paragraphs {
         let mut flow = Lines::new(
             e,
             &mut self.scratch,
+            &mut self.sites,
+            e.children(k),
             &mut self.floats,
             band,
             top,
@@ -200,24 +202,18 @@ impl Paragraphs {
             align,
         );
         let mut has_floats = false;
-        for &owner in e.children(k) {
+        for (i, &owner) in e.children(k).iter().enumerate() {
+            flow.sites.insert(owner, Site::default());
             if let Some(side) = e.float_side(owner) {
                 has_floats = true;
-                let rect = flow.add_float(side, float_size(owner));
-                self.sites.insert(
-                    owner,
-                    Site {
-                        frame: rect,
-                        ..Site::default()
-                    },
-                );
+                flow.sites[owner].frame = flow.add_float(side, box_size(owner));
                 continue;
             }
-            self.sites.insert(owner, Site::default());
             let Some(source) = e.span_source(owner) else {
+                flow.inline_box(i, box_size(owner).outer);
                 continue;
             };
-            self.sites.insert(source, Site::default());
+            flow.sites.insert(source, Site::default());
             let phrase = Phrase {
                 s: e.text(source),
                 source,
@@ -299,6 +295,11 @@ const EPS: f32 = 0.001;
 struct Lines<'a> {
     elements: &'a Elements,
     words: &'a mut Vec<Fragment>,
+    sites: &'a mut SecondaryMap<Key, Site>,
+    owners: &'a [Key],
+    // Disjoint declaration ranges, not artificial words. Align each box
+    // once after the line's final height and remaining width are known.
+    boxes: std::ops::Range<usize>,
     floats: &'a mut Floats,
     band: Band,
     x: f32,
@@ -311,11 +312,18 @@ struct Lines<'a> {
     start: usize,
     text_right: f32,
     band_right: f32,
+    // Keep the pen in the first item's coordinates. A taller item can
+    // reach a wider left float lower down; shift the entire line once.
+    line_left: Option<f32>,
+    shift: f32,
 }
 impl<'a> Lines<'a> {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         elements: &'a Elements,
         words: &'a mut Vec<Fragment>,
+        sites: &'a mut SecondaryMap<Key, Site>,
+        owners: &'a [Key],
         floats: &'a mut Floats,
         band: Band,
         y: f32,
@@ -327,6 +335,9 @@ impl<'a> Lines<'a> {
             start: words.len(),
             elements,
             words,
+            sites,
+            owners,
+            boxes: 0..0,
             floats,
             band,
             y,
@@ -338,6 +349,8 @@ impl<'a> Lines<'a> {
             align_items_y: false,
             text_right: x,
             band_right: band.right,
+            line_left: None,
+            shift: 0.,
         }
     }
     fn band(&self, y: f32, height: f32) -> (f32, f32) {
@@ -347,9 +360,10 @@ impl<'a> Lines<'a> {
         self.band.next_bottom(self.floats, y)
     }
     fn finish_line(&mut self, end: usize) {
-        let dx = self
-            .align
-            .offset((self.band_right - self.text_right).max(0.), 0.);
+        let dx = self.shift
+            + self
+                .align
+                .offset((self.band_right - self.text_right).max(0.), 0.);
         let line = &mut self.words[self.start..end];
         if self.align_items_y {
             for item in line.chunk_by_mut(|a, b| a.owner == b.owner) {
@@ -363,7 +377,20 @@ impl<'a> Lines<'a> {
                 word.shift(dx, 0.);
             }
         }
+        for &c in &self.owners[std::mem::take(&mut self.boxes)] {
+            if self.elements.float_side(c).is_none() && self.elements.span_source(c).is_none() {
+                let f = &mut self.sites[c].frame;
+                f.x += dx;
+                f.y += self
+                    .elements
+                    .alignment(c, 1)
+                    .offset(self.h, f.height)
+                    .max(0.);
+            }
+        }
         self.start = end;
+        self.line_left = None;
+        self.shift = 0.;
         self.align_items_y = false;
     }
     fn occupy(&mut self, align_y: Alignment, height: f32, text_right: f32, band_right: f32) {
@@ -382,6 +409,22 @@ impl<'a> Lines<'a> {
     fn advance_line(&mut self) {
         self.newline(self.y + self.h + self.line_gap, self.words.len());
     }
+    fn inline_box(&mut self, i: usize, [width, height]: [f32; 2]) {
+        let right = self.room(self.words.len(), height, true, |_| width);
+        let owner = self.owners[i];
+        self.sites[owner].frame = Rect {
+            x: self.x,
+            y: self.y,
+            width,
+            height,
+        };
+        if self.boxes.is_empty() {
+            self.boxes.start = i;
+        }
+        self.boxes.end = i + 1;
+        self.x = coordinate(self.x + width);
+        self.occupy(Alignment::Start, height, self.x, right);
+    }
     fn add_float(&mut self, side: Alignment, size: FloatSize) -> Rect {
         if self.h > 0. && self.x > self.band(self.y, 1.).0 + EPS {
             self.advance_line();
@@ -391,8 +434,14 @@ impl<'a> Lines<'a> {
         self.x = self.x.max(self.band(self.y, 1.).0);
         rect
     }
+    fn available(&self, height: f32) -> (f32, f32, f32) {
+        let (left, right) = self.band(self.y, self.h.max(height));
+        let origin = self.line_left.unwrap_or(left);
+        let shift = left - origin;
+        (origin, right - shift, shift)
+    }
     fn space(&mut self, w: f32, closing: f32, carry: bool, height: f32) {
-        let (l, r) = self.band(self.y, self.h.max(height));
+        let (l, r, _) = self.available(height);
         self.x = self.x.max(l);
         if self.x > l + EPS && self.x + w + closing > r {
             self.advance_line();
@@ -406,19 +455,23 @@ impl<'a> Lines<'a> {
     // the reserved scratch. Only committed words participate in line alignment.
     fn room(&mut self, end: usize, height: f32, atomic: bool, need: impl Fn(bool) -> f32) -> f32 {
         loop {
-            let (left, right) = self.band(self.y, self.h.max(height));
+            let (left, right, shift) = self.available(height);
             self.x = self.x.max(left);
-            let width = need(end == self.start);
+            let empty = self.line_left.is_none();
+            let width = need(empty);
             let empty_band = right - left <= EPS;
-            if (empty_band || (atomic && end == self.start && !self.band.fits(width, left, right)))
+            if empty
+                && (empty_band || (atomic && !self.band.fits(width, left, right)))
                 && let Some(y) = self.next_bottom(self.y)
             {
                 self.newline(y, end);
-            } else if (self.x > left + EPS || (atomic && end != self.start))
+            } else if (self.x > left + EPS || ((atomic || empty_band) && !empty))
                 && self.x + width > right
             {
                 self.newline(self.y + self.h + self.line_gap, end);
             } else {
+                self.line_left = Some(left);
+                self.shift = shift;
                 return right;
             }
         }
@@ -466,7 +519,7 @@ impl<'a> Lines<'a> {
             let right = self.room(self.words.len(), height, false, |empty| {
                 opening(empty) + w + r
             });
-            let opening = opening(self.words.len() == self.start);
+            let opening = opening(self.words.len() == self.start && self.boxes.is_empty());
             let x = if first && leading && self.y == leading_origin.1 {
                 leading_origin.0
             } else {

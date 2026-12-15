@@ -34,10 +34,22 @@ impl Batch {
                 .is_some_and(|p| self.declaration(e, p).0 == Shape::Paragraph)
     }
     fn inline_text(&self, e: &Elements, id: u64) -> bool {
-        self.inline_owner(e, id)
-            || self
-                .site_parent(e, id)
-                .is_some_and(|p| self.declaration(e, p).0 == Shape::El && self.inline_owner(e, p))
+        match self.declaration(e, id).0 {
+            Shape::Text => {
+                self.inline_owner(e, id)
+                    || self.site_parent(e, id).is_some_and(|p| {
+                        self.declaration(e, p).0 == Shape::El && self.inline_owner(e, p)
+                    })
+            }
+            Shape::El => {
+                self.inline_owner(e, id)
+                    && self
+                        .layout_children(e, id)
+                        .next()
+                        .is_some_and(|c| self.declaration(e, c).0 == Shape::Text)
+            }
+            _ => false,
+        }
     }
     // A closed El can move (or switch float side) without naming its Text.
     // No other unvisited descendant changes whether it supplies prose.
@@ -438,7 +450,9 @@ impl Batch {
                 })
                 || ordinary.next().is_some()
             {
-                return Err("Nearby needs an inline El owner, not a paragraph continuation on Text or an unsupported span".into());
+                return Err(
+                    "Nearby needs an inline El owner, not a paragraph continuation on Text".into(),
+                );
             }
         }
         for &i in &self.post {
@@ -458,7 +472,7 @@ impl Batch {
                 self.check_content_site(e, s.id)?;
             }
             let a = self.declaration(e, s.id).1;
-            if a.possible_backdrop() && self.inline_owner(e, s.id) {
+            if a.possible_backdrop() && self.inline_text(e, s.id) {
                 return Err(format!(
                     "{:?} file backgrounds require a block box, not a paragraph span",
                     s.shape

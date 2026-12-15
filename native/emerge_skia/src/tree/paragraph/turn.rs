@@ -44,6 +44,8 @@ impl Lines<'_> {
         let mut local = Lines::new(
             e,
             self.words,
+            self.sites,
+            self.owners,
             &mut clear,
             Band::new([0.; 2], 0., f32::MAX, 0.),
             0.,

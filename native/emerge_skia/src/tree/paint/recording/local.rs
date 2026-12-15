@@ -11,7 +11,7 @@ struct SpanInput {
 }
 fn span_input(e: &Elements, l: &Layers, k: Key) -> Option<SpanInput> {
     let h = e.layout_parent(k)?;
-    if e.slots[h].shape != Shape::Paragraph || e.float_side(k).is_some() {
+    if e.slots[h].shape != Shape::Paragraph || !e.is_span(k) {
         return None;
     }
     let f = l.paint[h].frame;

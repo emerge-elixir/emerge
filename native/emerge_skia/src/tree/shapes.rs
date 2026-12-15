@@ -264,7 +264,7 @@ impl Shape {
         matches!(self, Self::Paragraph | Self::TextColumn)
     }
     pub fn reads_prose_box(self, e: &Elements, c: Key) -> bool {
-        self == Self::TextColumn || (self == Self::Paragraph && e.float_side(c).is_some())
+        self == Self::TextColumn || (self == Self::Paragraph && !e.is_span(c))
     }
     pub fn uses_glyphs(self) -> bool {
         with_shape!(self, |S| PayloadOf::<S>::USES_GLYPHS)

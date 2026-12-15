@@ -20,7 +20,7 @@ fn float_demand(e: &Elements, c: Key, local: Demand) -> [f32; 2] {
     let (w, h) = a.rotation.extent(w, local.h);
     [w, h]
 }
-pub(super) fn float_edge(e: &Elements, c: Key, local: Demand) -> Constraint {
+pub(super) fn intrinsic_edge(e: &Elements, c: Key, local: Demand) -> Constraint {
     Constraint::Available(float_demand(e, c, local)[1])
 }
 fn float_size(e: &Elements, c: Key, local: Demand, fits: &SecondaryMap<Key, Fit>) -> FloatSize {
@@ -139,9 +139,9 @@ impl Layers {
 impl ReflowCx<'_> {
     pub fn paragraph(&mut self, e: &Elements, k: Key) -> Heights {
         let h = self.layers.lines(e, k, None, self.basis);
-        // A capped or fill-height float keeps its intrinsic outer box even
+        // A capped or fill-height float or inline box keeps its intrinsic size even
         // when its lines wrap. Its descendants still use the resolved lines.
-        if e.is_prose_float(k) && !self.height.grows_with_content(e.raw(k)) {
+        if e.intrinsic_prose_box(k) && !self.height.grows_with_content(e.raw(k)) {
             self.measured_height.into()
         } else {
             self.box_height(h).max(self.measured_height).into()

@@ -536,13 +536,13 @@ Keep one glyph command and at most one decoration command. Omitted separators pa
 
 Restore v0.5.1’s separate paints. `Background.image/2` covers the rounded border box behind inset shadows and content. It contributes no intrinsic size, child or listener. A foreground image, SVG or video uses the padded content box and its own fit. `Svg.color/1` affects only the foreground. This applies to every block owner, including Paragraph, TextColumn, both editors, Slider and floated blocks.
 
-Reject a file background on a non-floating inline paragraph owner, including in an inactive interaction style. v0.5.1 accepted but ignored file backgrounds on text continuations. Do not silently drop the file or invent a tile origin across fragments. Inline color backgrounds are unchanged.
+Reject a file background on an inline text span, including in an inactive interaction style. v0.5.1 accepted but ignored file backgrounds on text continuations. Do not silently drop the file or invent a tile origin across fragments. Inline color backgrounds are unchanged.
 
 Identify opens, fitted readers and failures by occurrence **and** foreground/background role. Price both roles before admission, but coalesce visible decode targets by source. A background change never replaces foreground dimensions. Freeze both displayed sources on exit, not the live subscriptions. [Block styles and installed frames](../../test/emerge_skia/block_backgrounds_test.exs) · [Inline rejection](../../test/emerge_skia/image_backgrounds_test.exs) · [Fits and pinned frames](../../native/emerge_skia/src/tree/tests/images/backgrounds.rs) · [Exit replay](../../native/emerge_skia/src/tree/tests/motion/exit/backgrounds.rs).
 
 ### D34. Reject scrollbars on inline paragraph spans
 
-An inline `el` can occupy several line fragments. Their enclosing rectangle is a placement reference, not a viewport. v0.5.1 accepted scrollbar declarations here, but its paragraph renderer painted fragments without scrollbar chrome. Reject `scrollbar_x()` and `scrollbar_y()` on that span rather than silently ignoring them or creating a scrollport across unrelated words. A bounded paragraph, surrounding block or floated `el` can own a scrollport.
+An inline `el(attrs, text(...))` can occupy several line fragments. Their enclosing rectangle is a placement reference, not a viewport. v0.5.1 accepted scrollbar declarations here, but its paragraph renderer painted fragments without scrollbar chrome. Reject `scrollbar_x()` and `scrollbar_y()` on that span rather than silently ignoring them or creating a scrollport across unrelated words. A bounded paragraph, surrounding block or floated `el` can own a scrollport.
 
 Check the final site on upload and patch, including when a kept `el` loses its float alignment. A refusal must leave the previous revision usable and its installed frame intact. [Cold admission](../../native/emerge_skia/src/tree/tests/scrolling.rs) · [Both axes, installed float and recovery](../../test/emerge_skia/paragraph_flow_test.exs).
 
@@ -551,3 +551,11 @@ Check the final site on upload and patch, including when a kept `el` loses its f
 A scrolled row can lose its top edge while still showing its bottom. In that case hide `above`, not `below`. Apply the same rule to the local left and right edges, including after a turn. Require positive visible area of the host and a positive-length segment of the attachment edge common to all exposed windows. An edge flush with a wall still counts from inside; a single tangent point does not. `in_front` retains the area test, `behind_content` stays local, and a zero-size anchor still tests its origin.
 
 Compose records which slots escape. Project caches the hidden subset on the host. A change to an unused edge must not rebuild a recording. Draw and hit submission consult the same mask before visiting a panel or its descendants, so hidden tooltips cannot block clicks. [Installed pixels and local clicks](../../test/emerge_skia/scrolling_test.exs) · [Wrapped inline tooltip](../../test/emerge_skia/nearby_layers_test.exs) · [Fractional scroll, rounded corners and pinned readers](../../native/emerge_skia/src/tree/tests/scrolling/anchors.rs).
+
+### D36. Place inline blocks as single line items
+
+v0.5.1 skipped non-floating paragraph children without a direct text source. Give them a real box instead. Text and `el(attrs, text(...))` still wrap between words. Other non-floats, including a nested `el`, keep their own layout and move intact to the next available line. As with floats, offer intrinsic width constrained by the paragraph, not a shrinking remainder. A box wider than a clear line can overflow. Left and right floats still exclude width across lines.
+
+Use the tallest occupied item for each line, including insets and layout rotation. Test the full line height against float exclusions before aligning its items. Store each inline block in its ordinary paragraph site, not as a fabricated word. This needs no extra fragment reservation. Its aligned border box anchors all six Nearby slots; the panels never affect the line. Paint the block in declaration order among the spans, after float paint. The restrictions in D33 and D34 apply to text continuations, not to blocks with their own box.
+
+[Installed and detached frames, floats and clicks](../../test/emerge_skia/inline_blocks_test.exs) · [Line height and stacked floats](../../native/emerge_skia/src/tree/tests/prose/boundaries.rs) · [Closed moves and pinned readers](../../native/emerge_skia/src/tree/tests/nearby/inline.rs).

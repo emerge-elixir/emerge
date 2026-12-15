@@ -838,10 +838,7 @@ impl Layers {
             self.text_changed(k, e)
         }
         if let Some(p) = e.inline_host(k) {
-            let item_y_changed = parent == Some(Shape::Paragraph)
-                && old.align[1].unwrap_or_default() != next.align[1].unwrap_or_default();
-            if item_y_changed
-                || a.padding != b.padding
+            if a.padding != b.padding
                 || old.rotation != next.rotation
                 || (shape == Shape::Text && old.leaf.text().get(old_raw) != e.text(k).as_bytes())
             {
@@ -857,6 +854,12 @@ impl Layers {
         {
             self.enqueue(Pass::Measure, k, e);
             self.enqueue(Pass::Place, k, e);
+        }
+        if parent == Some(Shape::Paragraph)
+            && next.float_side().is_none()
+            && old.align[1].unwrap_or_default() != next.align[1].unwrap_or_default()
+        {
+            self.parent(Pass::Reflow, k, e);
         }
         if old.align[0] != next.align[0] && parent == Some(Shape::Paragraph) {
             if old.float_side().is_some() != next.float_side().is_some() {
@@ -1073,7 +1076,7 @@ impl Layers {
         }
         let parent = e.layout_parent(k);
         if height {
-            if e.slots[k].shape == Shape::Paragraph && e.is_prose_float(k) {
+            if e.slots[k].shape == Shape::Paragraph && e.intrinsic_prose_box(k) {
                 // Mixed policies can change whether wrapped content grows a
                 // floating paragraph without changing its intrinsic clamp.
                 self.enqueue(Pass::Reflow, k, e);

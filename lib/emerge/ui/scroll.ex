@@ -27,9 +27,10 @@ defmodule Emerge.UI.Scroll do
   fixed `height(px(...))`, a fixed `width(px(...))`, or a parent that gives the
   element bounded `fill()` space.
 
-  An inline `el` can span multiple lines of a paragraph and cannot own a
-  scrollbar. Apply the scrollbar to the bounded paragraph or a surrounding
-  block instead. A floated `el` retains its own box and can scroll.
+  An inline `el(attrs, text(...))` can span multiple lines of a paragraph
+  and cannot own a scrollbar. Apply the scrollbar to the bounded paragraph
+  or a surrounding block instead. A floated `el` or an `el` wrapping a
+  non-text child retains its own box and can scroll.
 
   Style the container normally with helpers such as `Background.color/1`,
   `Border.rounded/1`, `padding/1`, and `spacing/1`.

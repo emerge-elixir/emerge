@@ -14,6 +14,8 @@ The anchor is the host's **local border box**, not its padded content box or its
 
 An offer is not a compulsory size. A fixed panel can overflow. For a host at `(10,20)` sized `80×40`, a centered `20×10` panel in `below` starts at `(40,60)`, regardless of host padding.
 
+A non-floating paragraph child other than Text or El → Text is an [inline block](retained-decisions.md#d36-place-inline-blocks-as-single-line-items). Its placed border box anchors all six slots. It moves to the next available line as a unit, without charging the line for its mounts. A left or right float keeps its own box and excludes width across lines.
+
 In `paragraph(attrs, [el([Nearby.below(menu)], text(phrase))])`, the `el` is one anchor even when the phrase wraps. A fill-width menu uses the left, bottom and width of the box enclosing **all aligned continuations**. The wrapper's own background and click regions still follow the individual lines; uncovered gaps aren't wrapper hits. Bare `text/1` has no attribute list. A raw mount on the inline Text instead of its El owner is not supported.
 
 The [scheduler](../../plans/nearby-layout-scheduling.md) finishes Place for the host's rank before starting layout for its mounts. An Image sized from its allocated height and a content-width `wrapped_column` therefore offer their placed width. A side panel whose local height determines its turned width reads the host's actual height, including shared document flow. A mount does not reopen host layout or require a second paragraph solve.

@@ -94,7 +94,10 @@ defmodule EmergeSkia.ImageBackgroundsTest do
           row(attrs, []),
           column(attrs, []),
           wrapped_row(attrs, []),
-          wrapped_column(attrs, [])
+          wrapped_column(attrs, []),
+          paragraph([], [row(attrs, [])]),
+          paragraph([], [el(attrs, none())]),
+          paragraph([], [image([padding(10) | attrs], "test_assets/alpha_grid.png")])
         ] do
       assert px(frame(host, 20, 20), 20, 10, 10) == <<255, 0, 0, 255>>
     end
@@ -110,9 +113,8 @@ defmodule EmergeSkia.ImageBackgroundsTest do
           Interactive.mouse_over([file]),
           Interactive.focused([file]),
           Interactive.mouse_down([file])
-        ],
-        span <- [el([bg], text("span")), image([bg], "test_assets/media.gif"), row([bg], [])] do
-      tree = paragraph([], [span])
+        ] do
+      tree = paragraph([], [el([bg], text("span"))])
       {bad, _} = DiffState.diff_and_encode_binary(base, tree)
       assert {:error, reason} = Native.tree_patch(r, bad)
       assert reason =~ "file backgrounds require a block box"

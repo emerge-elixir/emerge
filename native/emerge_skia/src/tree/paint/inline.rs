@@ -89,6 +89,22 @@ pub(super) enum Part {
     Backdrop,
     Content,
 }
+// Atomic inline boxes paint as ordinary subtrees at their declaration
+// ordinal, interleaved with text rather than in the earlier float pass.
+pub(super) fn visit(
+    e: &Elements,
+    l: &Layers,
+    k: Key,
+    owner: Key,
+    branch: Branch,
+    host: image::Host,
+) -> Visit {
+    if e.span_source(owner).is_some() {
+        Visit::Inline(Span::at(l, k, owner), branch)
+    } else {
+        Visit::Node { host, branch }
+    }
+}
 impl Output {
     /// Match declarations to aligned fragments once, including empty owners.
     /// The stack pops them in source order, after ordinary float painting.
@@ -98,8 +114,8 @@ impl Output {
         k: Key,
         l: &Layers,
         side: usize,
-        scope: Scope,
-        branch: Branch,
+        (scope, branch): (Scope, Branch),
+        host: image::Host,
     ) -> bool {
         let park = l.parts.at(k).side(side).port.exports;
         for &owner in l.scroll.children_rev(e, k) {
@@ -113,14 +129,13 @@ impl Output {
                         .push((owner, Visit::ReleaseFloat(bands::Chain::default()), scope));
                 }
             } else {
-                let words = l.paragraphs.words_at(owner);
-                if !words.is_empty() || !e.order(owner).tags.is_empty() {
-                    let span = Span {
-                        paragraph: k,
-                        first: words.start,
-                        end: words.end,
-                    };
-                    self.stack.push((owner, Visit::Inline(span, branch), scope));
+                let item = visit(e, l, k, owner, branch, host);
+                let needed = match item {
+                    Visit::Inline(s, _) => s.first != s.end || !e.order(owner).tags.is_empty(),
+                    _ => l.parts.at(owner).side(side).port.nonempty,
+                };
+                if needed {
+                    self.stack.push((owner, item, scope));
                 }
             }
         }

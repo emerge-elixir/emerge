@@ -198,7 +198,7 @@ fn bare_empty_text_adds_no_glyphs_or_indent_and_removing_all_spans_clears_the_li
 }
 
 #[test]
-fn a_nonfloating_row_has_a_height_floor_but_no_inline_ink_or_hit() {
+fn an_inline_row_advances_the_pen_and_only_the_tallest_item_sets_line_height() {
     let mut r = words(&["Hi", "There"]);
     layout(&mut r, 200.);
     let ink = r.pixels().to_vec();
@@ -216,17 +216,64 @@ fn a_nonfloating_row_has_a_height_floor_but_no_inline_ink_or_hit() {
     for height in [20., 50., 10.] {
         r.tree.patch(&set(12, 1, row(height))).unwrap();
         layout(&mut r, 200.);
-        assert_eq!(origins(&r), positions);
+        let [x, y] = positions[1];
+        assert_eq!(origins(&r), [positions[0], [x + 50., y]]);
         assert_eq!(bounds(&r, 3).y, marker.y.max(height as f32));
-        let body = marker.y.floor() as usize * 200 * 4;
-        assert!(r.pixels()[..body] == ink[..body]);
-        assert_eq!(bounds(&r, 12), Rect::default());
-        assert_eq!(r.hit_at(2., 2.), None);
+        assert_eq!(
+            bounds(&r, 12),
+            Rect {
+                x,
+                y: 0.,
+                width: 50.,
+                height: height as f32
+            }
+        );
+        assert_eq!(
+            r.pixels().as_chunks::<4>().0[400 + x as usize + 2],
+            [255, 0, 0, 255]
+        );
+        assert_eq!(r.hit_at(x + 2., 2.), Some((12, 2., 2.)));
         assert_eq!(r.hit_at(2., bounds(&r, 3).y + 1.), Some((3, 2., 1.)));
     }
     r.tree.patch(&order(2, 7, &[10, 11])).unwrap();
     layout(&mut r, 200.);
     assert!(r.pixels() == ink);
+}
+
+#[test]
+fn a_tall_inline_item_fits_the_whole_line_against_stacked_floats_or_waits_below_them() {
+    let float = |id, w, h| node(id, 4, block(&[px(1, w), px(2, h), vec![5, 0]]), &[]);
+    let row = |w| nearby::chip(w, 40., [255, 0, 0], true);
+    let mut r = Raster::default();
+    r.tree
+        .upload(&upload(&[
+            node(1, 7, block(&[px(1, 100.)]), &[2, 3, 4, 5]),
+            float(2, 20., 20.),
+            float(3, 60., 40.),
+            node(
+                4,
+                4,
+                block(&[px(1, 10.), px(2, 10.), vec![6, 2], vec![40, 1]]),
+                &[],
+            ),
+            node(5, 1, row(30.), &[]),
+        ]))
+        .unwrap();
+    for (w, first, second) in [
+        (30., (60., 30.), (70., 0.)),
+        (31., (20., 0.), (60., 10.)),
+        (41., (20., 0.), (0., 60.)),
+        (30., (60., 30.), (70., 0.)),
+    ] {
+        r.tree.patch(&set(5, 1, row(w))).unwrap();
+        draw(&mut r);
+        check_fresh(&r);
+        for (id, (x, y)) in [(4, first), (5, second)] {
+            let b = bounds(&r, id);
+            assert_eq!((b.x, b.y), (x, y));
+            assert_eq!(r.hit_at(x + 2., y + 3.), Some((id, 2., 3.)));
+        }
+    }
 }
 
 #[test]

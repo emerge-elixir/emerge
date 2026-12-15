@@ -197,7 +197,7 @@ enum Placement {
     },
     // Reflow already resolved this rectangle relative to its document or
     // paragraph. Switching coordinate systems matters even at (0,0).
-    Occupied(Key), // float or document block: site is the parent-facing slot
+    Occupied(Key), // inline block, float or document block: parent-facing slot
     Inline(Key),   // span or its Text: site is the unturned local frame
 }
 impl Placement {
@@ -712,6 +712,19 @@ impl Layers {
         {
             self.enqueue(Context, k, e);
         }
+        // A kept El can switch between continuations and an atomic box
+        // without changing its measured dimensions or its paragraph edge.
+        if moved
+            && node.shape == Shape::El
+            && e.parent_shape(k) == Some(Shape::Paragraph)
+            && self
+                .context
+                .get(k)
+                .is_some_and(|ctx| ctx.inline_host != e.inline_host(k))
+        {
+            self.enqueue(Context, k, e);
+            self.parent(Reflow, k, e);
+        }
         if moved {
             self.invalidate_linear_operand(e, k);
             self.projection_order_changed(k, e);
@@ -1217,7 +1230,7 @@ impl Layers {
             return None;
         }
         let style = e.attrs[p].sizing;
-        if e.slots[p].shape == Shape::TextColumn && !e.is_prose_float(k) {
+        if e.slots[p].shape == Shape::TextColumn && e.float_side(k).is_none() {
             return Some(document::BLOCK_HEIGHT);
         }
         if let Some(px) = e.slots[p].shape.cross_height_px(style) {
@@ -1724,8 +1737,8 @@ impl Layers {
             m
         };
         let edge = if shape.projects_height(&e.attrs[k]) {
-            if e.is_prose_float(k) {
-                Some(document::float_edge(e, k, m))
+            if e.intrinsic_prose_box(k) {
+                Some(document::intrinsic_edge(e, k, m))
             } else {
                 self.known_height_edge(e, k)
             }
@@ -1843,7 +1856,7 @@ impl Layers {
                 // A side float searches for a band with its *measured*
                 // dimensions before placing the reflowed box. Its actual fit
                 // and even the document's aggregate measure can stay equal.
-                if e.is_prose_float(k) {
+                if e.intrinsic_prose_box(k) {
                     self.parent(Reflow, k, e);
                 }
             }
@@ -2129,8 +2142,8 @@ impl Layers {
                 Placement::Occupied(host) => {
                     let slot = self.placed_site(host, k);
                     let local = if rotation.mixes_axes() {
-                        let edge = if e.is_prose_float(k) {
-                            document::float_edge(e, k, self.measures[k].local)
+                        let edge = if e.intrinsic_prose_box(k) {
+                            document::intrinsic_edge(e, k, self.measures[k].local)
                         } else {
                             document::BLOCK_HEIGHT
                         };

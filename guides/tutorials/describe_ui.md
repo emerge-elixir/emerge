@@ -112,6 +112,8 @@ for control markers; reserve front nearby content for actual overlays. Mouse/dra
 coordinates are always relative to the listener element, not the nearby host.
 See [Handle input](handle_input.md) and `Emerge.UI.Event` for pointer interactions.
 
+Inside a paragraph, an image normally moves to the next line as a unit if it doesn't fit. A tall image increases the height of that line only. Put `align_left()` or `align_right()` on the image to let several lines of text flow beside it instead. In either case, attach `Nearby.above(tooltip)` directly to the image. The tooltip follows the image without taking up space.
+
 To attach a menu to a phrase in a paragraph, put `Nearby.below(menu)` on the `el` that wraps the text. The menu appears once below the whole phrase, even if the phrase spans several lines. Give the menu `width(fill())` to match that wrapped phrase's width, not the width of the paragraph.
 
 A dropdown attached to a scrolling row can extend past the scroll container

@@ -1316,7 +1316,7 @@ impl Output {
         }
         if !e
             .layout_parent(k)
-            .is_some_and(|p| e.slots[p].shape == Shape::Paragraph && e.float_side(k).is_none())
+            .is_some_and(|p| e.slots[p].shape == Shape::Paragraph && e.is_span(k))
         {
             for &c in e.children(k) {
                 self.exports(e, l, c, side, branch);
@@ -1825,7 +1825,7 @@ impl Output {
             }
             let mut ordinal = self.stack.len();
             let park_floats =
-                paragraph && self.inline_visits(e, k, layers, side, content, child_branch);
+                paragraph && self.inline_visits(e, k, layers, side, (content, child_branch), host);
             let mut coverage = if side == 0
                 && !paragraph
                 && e.children(k).len() > 1
@@ -1934,7 +1934,7 @@ impl Output {
                         let float = e.float_side(c).is_some();
                         if floating == Some(false) {
                             if !float {
-                                (c, Visit::Inline(inline::Span::at(l, k, c), branch))
+                                (c, inline::visit(e, l, k, c, branch, host))
                             } else if park && l.parts.at(c).side(side).port.exports {
                                 (c, Visit::ReleaseFloat(bands::Chain::default()))
                             } else {

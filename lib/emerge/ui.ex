@@ -371,20 +371,29 @@ defmodule Emerge.UI do
   end
 
   @doc """
-  A paragraph lays out inline text children with word wrapping.
+  A paragraph lays out text and inline blocks from left to right.
 
-  Children should be `text/1` elements or `el/2`-wrapped text elements.
-  Words flow left-to-right and wrap at the container width. `center_x/0`,
-  `align_right/0`, and `align_left/0` on the paragraph also align each wrapped
-  line within its content area, including the last line. Padding, borders, and
-  floating children reduce the available line width.
+  `text/1` and `el(attrs, text(...))` wrap between words. Other children,
+  such as images, rows and inputs, stay in one piece. If an inline block
+  doesn't fit beside the preceding words, it moves to the next available line.
+  The tallest item sets that line's height. Use `align_top/0` (the default),
+  `center_y/0` or `align_bottom/0` on a shorter item to position it in the line.
+
+  To let several lines of text flow around an image instead, put `align_left/0`
+  or `align_right/0` on the image. A float reduces the available line width
+  alongside it without increasing the height of each line. A Nearby panel
+  attached to either kind of image takes no space in the paragraph.
+
+  `center_x/0`, `align_right/0` and `align_left/0` on the paragraph align each
+  wrapped line within its content area, including the last line. Padding and
+  borders also reduce the available line width.
 
   Explicit `Font.center/0`, `Font.align_right/0`, or `Font.align_left/0` on the
   paragraph takes precedence over its horizontal alignment helper. Without either,
   inherited font text alignment applies; otherwise lines are left-aligned.
   The paragraph's width and placement in its parent still follow normal layout.
 
-  Inline `el` wrappers support `Background.color/1`, every `Border` variant,
+  Inline `el` text wrappers support `Background.color/1`, every `Border` variant,
   outer/inner shadows and glow. No implicit background is painted. A wrapped
   phrase gets one complete decoration box per line, including
   spaces between its words, rather than a border around each word. Padding and

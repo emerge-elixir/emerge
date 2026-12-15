@@ -24,7 +24,12 @@ defmodule Emerge.UI.Nearby do
   like dropdown menus and tooltips that should stay attached to a control
   without pushing later siblings around.
 
-  ## Complex background elements 
+  In a paragraph, attach a tooltip directly to an inline image, button or
+  other block. It follows the block when the line wraps. For a phrase, use
+  `el([Nearby.above(tooltip)], text(phrase))` to attach one tooltip to the
+  box enclosing all its lines. Neither tooltip affects line breaks or height.
+
+  ## Complex background elements
 
   `Nearby.behind_content/1` is a little different: it lives between background
   and the element content. Use it to create placeholders, highlights, or any UI

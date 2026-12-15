@@ -28,7 +28,7 @@ impl LayoutBehaviour for Paragraph {
     }
     fn offer_widths(node: Mounted<'_, Children>, cx: &mut FlowCx<'_>) {
         for &c in node.children() {
-            // A float uses its intrinsic width constrained by the paragraph,
+            // Floats and inline blocks use intrinsic width capped by the paragraph,
             // not all remaining space after an earlier float.
             // It is an offer, not an allocated share: a minimum may overflow.
             cx.offer_intrinsic_width(c);

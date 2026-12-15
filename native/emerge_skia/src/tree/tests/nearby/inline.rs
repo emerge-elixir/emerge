@@ -33,6 +33,98 @@ fn floats_and_spans_submit_their_menus_in_declaration_order_once() {
 }
 
 #[test]
+fn a_closed_inline_box_switches_to_a_phrase_and_back_while_readers_keep_the_old_anchor() {
+    let content = |span| {
+        let child = if span { 6 } else { 4 };
+        let wrap = mounted(edges(3, 4, &[child]), &[(4, 5)]);
+        if span {
+            patch(3, 3, &[wrap, node(6, 5, text("ABC DEF"), &[])])
+        } else {
+            patch(
+                3,
+                3,
+                &[wrap, node(4, 1, chip(30., 10., [255, 0, 0], true), &[])],
+            )
+        }
+    };
+    let doc = upload(&[
+        node(1, 3, block(&[number(16, 14.)]), &[2, 3]),
+        node(2, 7, block(&[px(1, 80.)]), &[7]),
+        mounted(
+            node(3, 4, block(&[px(1, 30.), px(2, 10.), vec![6, 2]]), &[4]),
+            &[(4, 5)],
+        ),
+        node(4, 1, chip(30., 10., [255, 0, 0], true), &[]),
+        node(
+            5,
+            4,
+            block(&[vec![1, 0], px(2, 6.), vec![40, 1], color([0, 255, 0])]),
+            &[],
+        ),
+        node(7, 4, chip(40., 24., [0, 0, 255], true), &[]),
+    ]);
+    for headroom in [0, 80] {
+        let mut live = Tree::for_session(0);
+        let mut publisher = Publisher::new(headroom);
+        let mut detached = Tree::with_headroom(headroom);
+        let pins = [
+            doc.clone(),
+            patch(1, 1, &[edges(1, 3, &[2]), edges(2, 7, &[7, 3])]),
+            content(true),
+            content(false),
+            set(3, 4, block(&[px(1, 30.), px(2, 10.), vec![6, 1]])),
+        ]
+        .iter()
+        .enumerate()
+        .map(|(i, bytes)| {
+            publisher.apply(bytes, 1.).unwrap().install(&mut live);
+            if i == 0 {
+                detached.upload(bytes).unwrap();
+            } else {
+                detached.patch(bytes).unwrap();
+            }
+            let mut cold = Tree::with_headroom(headroom);
+            cold.upload(&detached.encode()).unwrap();
+            for t in [&mut live, &mut detached, &mut cold] {
+                t.refresh(120., 96., 1.).unwrap();
+            }
+            let rect = |t: &Tree, id| t.frames().find(|&(key, _)| key == id).unwrap().1;
+            let panel = rect(&cold, 5);
+            let host = rect(&cold, 3);
+            assert_eq!(
+                (panel.x, panel.y, panel.width),
+                (host.x, host.y + host.height, host.width)
+            );
+            if i == 2 {
+                assert!(host.height > 24.);
+            } else {
+                assert_eq!(
+                    (host.x, host.y),
+                    [(0., 24.), (40., 14.), (0., 0.), (40., 14.), (40., 7.)][i]
+                );
+            }
+            let pixels = cold.seal().unwrap().rasterize().unwrap();
+            for t in [&live, &detached] {
+                assert_eq!(rect(t, 3), host);
+                assert_eq!(rect(t, 5), panel);
+                assert_eq!(t.layers.paragraphs.words, if i == 2 { 2 } else { 0 });
+            }
+            assert!(detached.seal().unwrap().rasterize().unwrap() == pixels);
+            (live.seal().unwrap(), pixels, panel)
+        })
+        .collect::<Vec<_>>();
+        for (frame, pixels, panel) in pins {
+            assert!(frame.rasterize().unwrap() == pixels);
+            let pick = frame
+                .hits
+                .target_at(frame.viewport, panel.x + 2., panel.y + 3.)
+                .unwrap();
+            assert_eq!(pick.1, 5);
+        }
+    }
+}
+
+#[test]
 fn continuation_backdrops_then_local_behind_then_ink_and_nested_escape() {
     let menu = || block(&[vec![1, 0], vec![2, 0], color([0, 255, 0]), vec![40, 1]]);
     let wrapper = |rgb| block(&[color(rgb), vec![40, 1]]);

@@ -914,8 +914,17 @@ impl Elements {
     fn float_side(&self, k: Key) -> Option<Alignment> {
         self.attrs[k].float_side()
     }
-    fn is_prose_float(&self, k: Key) -> bool {
-        self.parent_shape(k).is_some_and(Shape::has_prose_sites) && self.float_side(k).is_some()
+    // Floats and atomic inline boxes take the same intrinsic offer. Only
+    // floats exclude subsequent lines; only text spans supply fragments.
+    fn intrinsic_prose_box(&self, k: Key) -> bool {
+        match self.parent_shape(k) {
+            Some(Shape::Paragraph) => !self.is_span(k),
+            Some(Shape::TextColumn) => self.float_side(k).is_some(),
+            _ => false,
+        }
+    }
+    fn is_span(&self, owner: Key) -> bool {
+        self.float_side(owner).is_none() && self.span_source(owner).is_some()
     }
     /// Source of the words for a non-floating paragraph child.
     fn span_source(&self, owner: Key) -> Option<Key> {
@@ -929,11 +938,11 @@ impl Elements {
             _ => None,
         }
     }
-    /// The paragraph owns a direct non-float and, for an El, its text source.
+    /// Only text continuations bypass ordinary block layout and painting.
     fn inline_host(&self, k: Key) -> Option<Key> {
         let p = self.layout_parent(k)?;
         if self.slots[p].shape == Shape::Paragraph {
-            return self.float_side(k).is_none().then_some(p);
+            return self.is_span(k).then_some(p);
         }
         (self.slots[k].shape == Shape::Text
             && self.slots[p].shape == Shape::El

@@ -1,6 +1,6 @@
 # Nearby: layers and depth within a layer
 
-**Implemented on retained block anchors and inline El→Text owners.** The [original band checks](#verification-and-limits) cover visual order; [layout after host placement](nearby-layout-scheduling.md) covers settled offers and multiline anchors. Keep one ownership tree. In the current renderer a *paint layer* is a **run of paint visits**, not a layout pass, a numeric z-index or a Skia surface. Within a run, depth is the existing painter's order: local phases, children in declaration order, mounts on one host in attribute order. A later eligible hit wins in the reverse of that order. Neither alignment nor a slot tag breaks ties.
+**Implemented on retained block anchors, [inline blocks](../test/emerge_skia/inline_blocks_test.exs) and inline El→Text owners.** The [original band checks](#verification-and-limits) cover visual order; [layout after host placement](nearby-layout-scheduling.md) covers settled offers and multiline anchors. Keep one ownership tree. In the current renderer a *paint layer* is a **run of paint visits**, not a layout pass, a numeric z-index or a Skia surface. Within a run, depth is the existing painter's order: local phases, children in declaration order, mounts on one host in attribute order. A later eligible hit wins in the reverse of that order. Neither alignment nor a slot tag breaks ties.
 
 ## Observable order
 

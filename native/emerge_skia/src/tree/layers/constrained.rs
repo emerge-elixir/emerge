@@ -35,8 +35,8 @@ impl HeightOffers {
             }
             Self::Declared(s) => s.assigned_height(e, c),
             Self::Group(shares) => shares.height(e, c, l.slot_basis(e, c)),
-            Self::Prose if e.is_prose_float(c) => {
-                Some(document::float_edge(e, c, basis).resolve_height(e, c, basis.h))
+            Self::Prose if e.intrinsic_prose_box(c) => {
+                Some(document::intrinsic_edge(e, c, basis).resolve_height(e, c, basis.h))
             }
             Self::Prose => None,
         }
