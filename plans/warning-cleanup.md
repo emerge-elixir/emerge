@@ -21,3 +21,8 @@
 ## Follow-up: verify intentional warnings
 
 Assert the expected feature diagnostics at the relevant upload, projection and patch sites, including the independently rejected size exit. Keep warnings observable to applications and fail tests if the expected warning goes missing. Recheck full output and the remaining native profiles.
+
+- The two test modules now check the specific warning for every previously noisy case. Repeated projections on one renderer share a capture because the renderer deduplicates its diagnostics. Application logging, rejection and projection are unchanged.
+- The first focused run exposed one intermittent entrance assertion (transparent instead of blue). Five isolated repetitions and the unchanged two-file retry passed. Split the two policy cases into independent ExUnit mailboxes so a terminal frame from one renderer cannot be read as the other's first frame. Kept all pixel assertions. The slider replacement test also waits for revision 2 and verifies that the old blue track is gone: its previous thumb alone could satisfy the final check before the viewport rerendered.
+- The 73 focused diagnostic tests passed three consecutive runs; the slider test passed six. Final full Mix with warnings as errors: 1,514 passed (one additional test from the split), 49 excluded, no warnings or errors in output. Strict Credo, formatting and repeat native suite (1,084 passed, 8 ignored) clean.
+- Strict all-target Clippy also passed the default release build and the separate DRM raster, Vulkan and OpenGL configurations on Rust 1.98.0. The combined Linux and diagnostics check passed on 1.91.0 as well as 1.98.0 and 1.100.1. No warning allowances added.

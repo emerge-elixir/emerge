@@ -162,6 +162,16 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     r
   end
 
+  defp assert_skip(feature, fun) do
+    {result, log} = with_log([level: :warning], fun)
+    assert log =~ "skipping unsupported Animation.#{feature}/"
+    result
+  end
+
+  defp upload_skipping(renderer, tree, feature) do
+    assert_skip(feature, fn -> EmergeSkia.upload_tree(renderer, tree) end)
+  end
+
   defp shown(color, msg) do
     Input.button(
       [
@@ -231,7 +241,7 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
       end
 
       skip = start(config(:warn_and_skip))
-      {_, assigned} = EmergeSkia.upload_tree(skip, tree)
+      {_, assigned} = upload_skipping(skip, tree, :animate)
       refute assigned.attrs[:animate]
       assert assigned.attrs.width == {:px, 60}
       assert Enum.any?(assigned.children, &(&1.attrs[:on_click] == {self(), :owner}))
@@ -931,35 +941,37 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
 
     parent_run = Animation.animate([[Transform.move_x(1)], [Transform.move_x(4)]], 300, :linear)
 
-    for {tree, slot} <- [
-          {row([width(px(60))], [pool]), :child},
-          {el([width(content())], pool), :child},
-          {el([width(fill()), rotate(10)], pool), :child},
-          {el([width(fill()), scale(2)], pool), :child},
-          {el([width(fill()), scrollbar_x()], pool), :child},
-          {el([width(fill()), parent_run], pool), :child},
-          {el([width(fill()), Nearby.in_front(pool)], none()), :nearby}
-        ] do
-      assert_raise RuntimeError, ~r/renderer_upload failed:/, fn ->
-        EmergeSkia.upload_tree(strict, tree)
-      end
-
-      projected = EmergeSkia.FeatureProjection.project(permissive, tree)
-      assert projected.attrs == tree.attrs
-
-      kept =
-        case slot do
-          :child ->
-            hd(projected.children)
-
-          :nearby ->
-            {_, e} = hd(projected.nearby)
-            e
+    assert_skip(:animate, fn ->
+      for {tree, slot} <- [
+            {row([width(px(60))], [pool]), :child},
+            {el([width(content())], pool), :child},
+            {el([width(fill()), rotate(10)], pool), :child},
+            {el([width(fill()), scale(2)], pool), :child},
+            {el([width(fill()), scrollbar_x()], pool), :child},
+            {el([width(fill()), parent_run], pool), :child},
+            {el([width(fill()), Nearby.in_front(pool)], none()), :nearby}
+          ] do
+        assert_raise RuntimeError, ~r/renderer_upload failed:/, fn ->
+          EmergeSkia.upload_tree(strict, tree)
         end
 
-      assert %{attrs: %{width: {:px, 9}, on_click: _} = attrs} = hd(kept.children)
-      refute Map.has_key?(attrs, :animate)
-    end
+        projected = EmergeSkia.FeatureProjection.project(permissive, tree)
+        assert projected.attrs == tree.attrs
+
+        kept =
+          case slot do
+            :child ->
+              hd(projected.children)
+
+            :nearby ->
+              {_, e} = hd(projected.nearby)
+              e
+          end
+
+        assert %{attrs: %{width: {:px, 9}, on_click: _} = attrs} = hd(kept.children)
+        refute Map.has_key?(attrs, :animate)
+      end
+    end)
   end
 
   test "a rapidly changing offer cannot add an endpoint scan across passive peers" do
@@ -973,7 +985,7 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
                  ~r/moving regular length pool supports at most one passive peer/,
                  fn -> EmergeSkia.upload_tree(start(config(:reject)), tree) end
 
-    {_, assigned} = EmergeSkia.upload_tree(start(config(:warn_and_skip)), tree)
+    {_, assigned} = upload_skipping(start(config(:warn_and_skip)), tree, :animate)
     assert assigned.attrs.animate == tree.attrs.animate
     assert [%{attrs: %{width: {:px, 9}, on_click: _} = attrs}, _, _] = assigned.children
     refute Map.has_key?(attrs, :animate)
@@ -995,7 +1007,7 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
                    ~r/repeating fill starts require a stationary pool with at most eight direct children/,
                    fn -> EmergeSkia.upload_tree(start(config(:reject)), tree) end
 
-      {_, kept} = EmergeSkia.upload_tree(start(config(:warn_and_skip)), tree)
+      {_, kept} = upload_skipping(start(config(:warn_and_skip)), tree, :animate)
       assert kept.attrs[:animate] == tree.attrs[:animate]
       assert %{attrs: %{width: {:px, 10}, on_click: _} = plain} = hd(kept.children)
       refute Map.has_key?(plain, :animate)
@@ -1029,7 +1041,7 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
         EmergeSkia.upload_tree(strict, tree)
       end
 
-      {_, projected} = EmergeSkia.upload_tree(start(config(:warn_and_skip)), tree)
+      {_, projected} = upload_skipping(start(config(:warn_and_skip)), tree, :animate)
       kept = if nested?, do: hd(projected.children), else: projected
       assert %{width: {:px, 45}, on_click: _} = kept.attrs
       refute Map.has_key?(kept.attrs, :animate)
@@ -1061,7 +1073,7 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
         EmergeSkia.upload_tree(strict, tree)
       end
 
-      {_, assigned} = EmergeSkia.upload_tree(permissive, tree)
+      {_, assigned} = upload_skipping(permissive, tree, :animate)
       refute Map.has_key?(assigned.attrs, :animate)
       assert assigned.attrs.svg_color == tree.attrs.svg_color
     end
@@ -1135,7 +1147,7 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
       EmergeSkia.upload_tree(strict, tree)
     end
 
-    {_, assigned} = EmergeSkia.upload_tree(permissive, tree)
+    {_, assigned} = upload_skipping(permissive, tree, :animate_exit)
     assert [kept] = assigned.children
 
     assert Map.delete(kept.attrs, :__attrs_hash) ==
@@ -1166,9 +1178,11 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     Headless.pixels_matching(&(binary_part(&1, 0, 4) == <<0, 255, 0, 255>>))
   end
 
-  test "a paired entrance hands off to the regular run on binary headless" do
-    for policy <- [:reject, :warn_and_skip] do
-      r = start(config(policy))
+  # Each renderer needs its own mailbox: a late terminal frame from one policy
+  # must not be mistaken for the other policy's first entrance frame.
+  for policy <- [:reject, :warn_and_skip] do
+    test "#{policy}: a paired entrance hands off to the regular run on binary headless" do
+      r = start(config(unquote(policy)))
 
       tree =
         el(
@@ -1276,7 +1290,7 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
           EmergeSkia.upload_tree(start(config(:reject)), tree)
         end
 
-        {_, projected} = EmergeSkia.upload_tree(start(config(:warn_and_skip)), tree)
+        {_, projected} = upload_skipping(start(config(:warn_and_skip)), tree, :animate)
 
         for {old, new} <- Enum.zip(kids, projected.children) do
           want = if old.key == :fill, do: Map.delete(old.attrs, :animate), else: old.attrs
@@ -1311,7 +1325,7 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
 
       for children <- [tree.children, Enum.reverse(tree.children)] do
         {_, projected} =
-          EmergeSkia.upload_tree(start(config(:warn_and_skip)), %{tree | children: children})
+          upload_skipping(start(config(:warn_and_skip)), %{tree | children: children}, :animate)
 
         for {old, new} <- Enum.zip(children, projected.children) do
           # Only the pair-specific policy conflicts. Its plain 6px slot permits
@@ -1370,7 +1384,7 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
 
     skip = start(config(:warn_and_skip))
     {s, _} = EmergeSkia.upload_tree(skip, direct)
-    {s, projected} = EmergeSkia.patch_tree(skip, s, tree)
+    {s, projected} = assert_skip(:animate, fn -> EmergeSkia.patch_tree(skip, s, tree) end)
     assert [moving, label] = projected.children
     refute Map.has_key?(moving.attrs, :animate)
     assert %{width: :fill, on_click: {_, :moving}} = moving.attrs
@@ -1404,7 +1418,9 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
 
           s
         else
-          {s, %{children: [moving, photo]}} = EmergeSkia.patch_tree(r, s, make.(fill()))
+          {s, %{children: [moving, photo]}} =
+            assert_skip(:animate, fn -> EmergeSkia.patch_tree(r, s, make.(fill())) end)
+
           refute Map.has_key?(moving.attrs, :animate)
           assert %{width: :fill, on_click: {_, :moving}} = moving.attrs
           assert %{width: :content, height: :fill, on_click: {_, :photo}} = photo.attrs
@@ -1473,7 +1489,7 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
                    ~r/Row allocation|stationary pixel Row|passive allocation peers/,
                    fn -> EmergeSkia.upload_tree(strict, scene) end
 
-      {_, projected} = EmergeSkia.upload_tree(start(config(:warn_and_skip)), scene)
+      {_, projected} = upload_skipping(start(config(:warn_and_skip)), scene, :animate_enter)
       [first | rest] = projected.children
 
       assert Map.delete(first.attrs, :__attrs_hash) ==
@@ -1500,7 +1516,7 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
       EmergeSkia.upload_tree(start(config(:reject)), tree)
     end
 
-    {_, projected} = EmergeSkia.upload_tree(start(config(:warn_and_skip)), tree)
+    {_, projected} = upload_skipping(start(config(:warn_and_skip)), tree, :animate_enter)
 
     assert Map.delete(hd(projected.children).attrs, :__attrs_hash) ==
              Map.drop(owner.attrs, [:__attrs_hash, :animate_enter])
@@ -1523,7 +1539,7 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
         EmergeSkia.upload_tree(start(config(:reject)), tree)
       end
 
-      {_, projected} = EmergeSkia.upload_tree(start(config(:warn_and_skip)), tree)
+      {_, projected} = upload_skipping(start(config(:warn_and_skip)), tree, :animate_enter)
 
       assert Map.delete(projected.attrs, :__attrs_hash) ==
                Map.drop(tree.attrs, [:__attrs_hash, :animate_enter])
@@ -1558,7 +1574,7 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
         EmergeSkia.upload_tree(strict, tree)
       end
 
-      {_, assigned} = EmergeSkia.upload_tree(permissive, tree)
+      {_, assigned} = upload_skipping(permissive, tree, :animate_enter)
 
       assert Map.delete(assigned.attrs, :__attrs_hash) ==
                Map.drop(tree.attrs, [:__attrs_hash, :animate_enter])
@@ -1652,7 +1668,7 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
       EmergeSkia.upload_tree(strict, tree)
     end
 
-    {_, assigned} = EmergeSkia.upload_tree(start(config(:warn_and_skip)), tree)
+    {_, assigned} = upload_skipping(start(config(:warn_and_skip)), tree, :change)
     assert %{width: {:px, 7}, height: :content} = assigned.attrs
     refute Map.has_key?(assigned.attrs, :animate_change)
   end
@@ -1672,23 +1688,27 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
       )
     end
 
-    for {wrap, body} <- [
-          {&row([width(fill())], [&1]), none()},
-          {&column([width(fill())], [&1]),
-           paragraph([width(fill()), height(fill())], [text("two lines")])},
-          {&column([width(fill())], [&1]), column([], [text("nested")])}
-        ] do
-      tree = wrap.(panel.(body))
+    assert_skip(:change, fn ->
+      for {wrap, body} <- [
+            {&row([width(fill())], [&1]), none()},
+            {&column([width(fill())], [&1]),
+             paragraph([width(fill()), height(fill())], [text("two lines")])},
+            {&column([width(fill())], [&1]), column([], [text("nested")])}
+          ] do
+        tree = wrap.(panel.(body))
 
-      assert_raise RuntimeError, ~r/renderer_upload failed:/, fn ->
-        EmergeSkia.upload_tree(strict, tree)
+        assert_raise RuntimeError, ~r/renderer_upload failed:/, fn ->
+          EmergeSkia.upload_tree(strict, tree)
+        end
+
+        assert %{
+                 children: [%{attrs: %{height: :content, on_click: _} = attrs, children: [^body]}]
+               } =
+                 EmergeSkia.FeatureProjection.project(permissive, tree)
+
+        refute Map.has_key?(attrs, :animate_change)
       end
-
-      assert %{children: [%{attrs: %{height: :content, on_click: _} = attrs, children: [^body]}]} =
-               EmergeSkia.FeatureProjection.project(permissive, tree)
-
-      refute Map.has_key?(attrs, :animate_change)
-    end
+    end)
   end
 
   test "a content-height Column cannot take a child whose height depends on the owner" do
@@ -1713,7 +1733,7 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     end
 
     permissive = start(config(:warn_and_skip))
-    {_, %{children: [kept]}} = EmergeSkia.upload_tree(permissive, tree)
+    {_, %{children: [kept]}} = upload_skipping(permissive, tree, :change)
 
     assert Map.delete(kept.attrs, :__attrs_hash) ==
              Map.drop(owner.attrs, [:__attrs_hash, :animate_change])
@@ -1734,7 +1754,7 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     end
 
     {_, %{children: [kept, sibling]}} =
-      EmergeSkia.upload_tree(start(config(:warn_and_skip)), tree)
+      upload_skipping(start(config(:warn_and_skip)), tree, :change)
 
     assert Map.has_key?(sibling.attrs, :animate_change)
 
@@ -1763,7 +1783,10 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
 
     {_, ok} = EmergeSkia.upload_tree(strict, build.(&Transform.move_x/1))
     assert Map.has_key?(ok.attrs, :animate)
-    {_, kept} = EmergeSkia.upload_tree(start(config(:warn_and_skip)), build.(&Transform.alpha/1))
+
+    {_, kept} =
+      upload_skipping(start(config(:warn_and_skip)), build.(&Transform.alpha/1), :animate)
+
     assert kept.attrs.focused == %{alpha: 0.25}
     refute Map.has_key?(kept.attrs, :animate)
   end
@@ -1787,7 +1810,7 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
       EmergeSkia.upload_tree(strict, tree)
     end
 
-    {_, %{children: [kept]}} = EmergeSkia.upload_tree(start(config(:warn_and_skip)), tree)
+    {_, %{children: [kept]}} = upload_skipping(start(config(:warn_and_skip)), tree, :change)
     assert Map.has_key?(kept.attrs, :on_click) and not Map.has_key?(kept.attrs, :animate_change)
     assert kept.attrs.height == :content
 
@@ -1811,20 +1834,22 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     change = Animation.change([height(content())], 300, :linear)
     panel = fn length -> column([width(fill())], [el([length | attrs], body)]) end
 
-    for wrap <- [
-          fn col -> el(fill_host, el(fill_host, col)) end,
-          fn col -> el([Nearby.in_front(col) | fill_host], none()) end,
-          fn col -> el([Scroll.scrollbar_y() | fill_host], col) end
-        ] do
-      doc = wrap.(panel.(change))
+    assert_skip(:change, fn ->
+      for wrap <- [
+            fn col -> el(fill_host, el(fill_host, col)) end,
+            fn col -> el([Nearby.in_front(col) | fill_host], none()) end,
+            fn col -> el([Scroll.scrollbar_y() | fill_host], col) end
+          ] do
+        doc = wrap.(panel.(change))
 
-      assert_raise RuntimeError, ~r/content height change requires/, fn ->
-        EmergeSkia.upload_tree(strict, doc)
+        assert_raise RuntimeError, ~r/content height change requires/, fn ->
+          EmergeSkia.upload_tree(strict, doc)
+        end
+
+        assert EmergeSkia.FeatureProjection.project(permissive, doc) ==
+                 wrap.(panel.(height(content())))
       end
-
-      assert EmergeSkia.FeatureProjection.project(permissive, doc) ==
-               wrap.(panel.(height(content())))
-    end
+    end)
   end
 
   test "unqualified text width policies keep the plain declaration but not a partial clock" do
@@ -1832,24 +1857,26 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     strict = start(config(:reject))
     change = Animation.change([width(content())], 100, :linear)
 
-    for {wrap, card} <- [
-          {&column([], [&1]), el([change], text("S"))},
-          {&row([Font.letter_spacing(-1)], [&1]), el([change], text("S"))},
-          {&row([], [&1]), el([change, Border.width(1)], text("S"))},
-          {&row([], [&1]), el([change, Interactive.mouse_over([Font.size(33)])], text("S"))},
-          {&row([], [&1]), el([change], el([], text("S")))}
-        ] do
-      tree = wrap.(card)
+    assert_skip(:change, fn ->
+      for {wrap, card} <- [
+            {&column([], [&1]), el([change], text("S"))},
+            {&row([Font.letter_spacing(-1)], [&1]), el([change], text("S"))},
+            {&row([], [&1]), el([change, Border.width(1)], text("S"))},
+            {&row([], [&1]), el([change, Interactive.mouse_over([Font.size(33)])], text("S"))},
+            {&row([], [&1]), el([change], el([], text("S")))}
+          ] do
+        tree = wrap.(card)
 
-      assert_raise RuntimeError, ~r/renderer_upload failed:/, fn ->
-        EmergeSkia.upload_tree(strict, tree)
+        assert_raise RuntimeError, ~r/renderer_upload failed:/, fn ->
+          EmergeSkia.upload_tree(strict, tree)
+        end
+
+        assert %{children: [%{attrs: %{width: :content} = attrs}]} =
+                 EmergeSkia.FeatureProjection.project(permissive, tree)
+
+        refute Map.has_key?(attrs, :animate_change)
       end
-
-      assert %{children: [%{attrs: %{width: :content} = attrs}]} =
-               EmergeSkia.FeatureProjection.project(permissive, tree)
-
-      refute Map.has_key?(attrs, :animate_change)
-    end
+    end)
   end
 
   test "both policies render a registered font; a missing or invalid file still fails" do

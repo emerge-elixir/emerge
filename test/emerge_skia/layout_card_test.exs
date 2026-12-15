@@ -332,7 +332,10 @@ defmodule EmergeSkia.LayoutCardTest do
             EmergeSkia.upload_tree(r, tree)
           end
         else
-          {_, %{children: [box]}} = EmergeSkia.upload_tree(r, tree)
+          {{_, %{children: [box]}}, log} =
+            ExUnit.CaptureLog.with_log(fn -> EmergeSkia.upload_tree(r, tree) end)
+
+          assert log =~ "skipping unsupported Animation.animate_exit/4"
           assert Map.has_key?(box.attrs, :animate)
           refute Map.has_key?(box.attrs, :animate_exit)
           assert box.attrs.on_click == {self(), :box}

@@ -186,6 +186,13 @@ defmodule EmergeSkia.SliderGeometryTest do
       {:scene, fn -> Input.slider([Slider.config(filled_track: video([], :stream))], 1.0) end}
     )
 
-    assert Headless.pixels_matching(&(sample(&1, 100, 91, 16) == <<255, 255, 255, 255>>))
+    # The preceding click can also put the old thumb at the right edge.
+    # Wait for the replacement's empty video track as well as its thumb.
+    assert Headless.accepted_state(pid, 2).vdom.kind == :slider
+
+    assert Headless.pixels_matching(fn pixels ->
+             sample(pixels, 100, 91, 16) == <<255, 255, 255, 255>> and
+               sample(pixels, 100, 12, 16) != <<0, 0, 255, 255>>
+           end)
   end
 end
