@@ -2,16 +2,19 @@
 //! ink against the port. This decision controls admission to the common FIFO;
 //! a sealed scene needs neither the geometry used here nor a live-tree lookup.
 use super::*;
+use nearby::Hidden;
 use skia_safe::Matrix;
 mod window;
 use window::{Area, Window};
 
 impl Layers {
-    pub(in crate::tree) fn shows_anchor(&self, e: &Elements, k: Key) -> bool {
+    pub(in crate::tree) fn hidden_slots(&self, e: &Elements, k: Key) -> Hidden {
         if self.scroll.exhaustive() {
-            Geometry::of(self).visible(e, k)
+            Geometry::of(self).hidden(e, k, self.parts.at(k).anchor_slots())
         } else {
-            self.projected.get(k).is_none_or(|p| !p.anchor_hidden)
+            self.projected
+                .get(k)
+                .map_or(Hidden::default(), |p| p.anchor_hidden)
         }
     }
     pub(in crate::tree) fn outer_window_changed(&mut self, e: &Elements, k: Key) {
@@ -41,10 +44,10 @@ impl Layers {
         }
     }
     pub(super) fn refresh_anchor(&mut self, e: &Elements, k: Key) -> bool {
-        let hidden = !Geometry::of(self).visible(e, k);
-        let changed = hidden != std::mem::replace(&mut self.projected[k].anchor_hidden, hidden);
-        self.edge_epoch += u64::from(changed);
-        changed && !hidden
+        let hidden = Geometry::of(self).hidden(e, k, self.parts.at(k).anchor_slots());
+        let old = std::mem::replace(&mut self.projected[k].anchor_hidden, hidden);
+        self.edge_epoch += u64::from(hidden != old);
+        hidden.reveals(old)
     }
     pub(super) fn refresh_scroll_bindings(&mut self, e: &Elements, host: Option<Key>, port: Key) {
         let jobs = &mut self.projection_jobs;
@@ -60,26 +63,24 @@ impl Layers {
             &self.parts,
             self.paint[port]
                 .content
-                .map(|_| !self.projected[port].anchor_hidden),
+                .map(|_| self.projected[port].anchor_hidden),
             |k| {
-                let port = e.attrs[k].scroll.port();
-                let hidden = !port && !geometry.visible(e, k);
-                if port {
+                if e.attrs[k].scroll.port() {
                     jobs.schedule(e.depth(k), k, ProjectionWake::Exposure);
-                } else if hidden != self.projected[k].anchor_hidden {
-                    self.projected[k].anchor_hidden = hidden;
-                    self.edge_epoch += 1;
-                    // The host is already projected in this stable run. Only
-                    // its escaping roots may be missing on first exposure.
-                    if !hidden {
-                        for (slot, c) in e.nearby(k) {
-                            if slot.escapes() {
-                                jobs.schedule(e.depth(c), c, ProjectionWake::Exposure);
-                            }
+                    return Hidden::default();
+                }
+                let hidden = geometry.hidden(e, k, self.parts.at(k).anchor_slots());
+                let old = std::mem::replace(&mut self.projected[k].anchor_hidden, hidden);
+                self.edge_epoch += u64::from(hidden != old);
+                // The host is already projected. Wake only newly exposed slots.
+                if hidden.reveals(old) {
+                    for (slot, c) in e.nearby(k) {
+                        if hidden.shows(slot) && !old.shows(slot) {
+                            jobs.schedule(e.depth(c), c, ProjectionWake::Exposure);
                         }
                     }
                 }
-                !hidden
+                hidden
             },
         );
     }
@@ -97,14 +98,15 @@ impl<'a> Geometry<'a> {
             viewport: l.viewport,
         }
     }
-    fn visible(&self, e: &Elements, host: Key) -> bool {
+    fn hidden(&self, e: &Elements, host: Key, slots: u8) -> Hidden {
         self.exposed(
             e,
             host,
             Scope::Anchor,
             Matrix::new_identity(),
-            Area::new(self.frames[host]),
+            Area::new(self.frames[host], slots),
         )
+        .mounted(slots)
     }
     fn exposed(
         &self,
@@ -113,7 +115,7 @@ impl<'a> Geometry<'a> {
         mut scope: Scope,
         mut m: Matrix,
         area: Area<'_>,
-    ) -> bool {
+    ) -> Hidden {
         loop {
             let node = &e.slots[k];
             let a = &e.attrs[k];
@@ -132,15 +134,18 @@ impl<'a> Geometry<'a> {
                 f.y - base.y + pixels(a.offset[1], ctx.scale) - scroll[1],
             ));
             let Some(p) = node.parent else {
-                return matches!(scope, Scope::Anchor)
-                    || area.within(Window::new(m, self.viewport, [0.; 4]), |a| a.visible());
+                return if matches!(scope, Scope::Anchor) {
+                    Hidden::default()
+                } else {
+                    area.within(Window::new(m, self.viewport, [0.; 4]), |a| a.hidden())
+                };
             };
             let parent = &e.attrs[p];
             let escape = node.slot.is_some_and(Slot::escapes);
             scope = match scope {
                 // Submenus of an already admitted panel do not have to reach
                 // its original port. A new ordinary scroll edge starts a test.
-                Scope::Anchor if escape => return true,
+                Scope::Anchor if escape => return Hidden::default(),
                 Scope::Anchor if node.slot.is_none() && parent.scroll.port() => Scope::Ordinary,
                 _ if escape => Scope::Escape,
                 s => s,

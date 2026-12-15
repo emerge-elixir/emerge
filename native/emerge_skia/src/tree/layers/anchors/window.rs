@@ -79,7 +79,7 @@ impl Window {
     // A vertical chord has two endpoints. Their supporting line slopes tell
     // on which side of x two disjoint chords could meet. If the line misses
     // this window altogether, its center gives that direction directly.
-    fn section(&self, x: f64) -> Result<[End; 2], bool> {
+    fn section(&self, x: f64, edge: bool) -> Result<[End; 2], bool> {
         let p = std::array::from_fn::<_, 2, _>(|i| self.origin[i] + x * self.dx[i]);
         let center_right = || {
             let [u, v] = std::array::from_fn(|i| self.size[i] * 0.5 - p[i]);
@@ -90,7 +90,9 @@ impl Window {
         for (i, &v) in p.iter().enumerate() {
             let dy = self.dy[i];
             if dy == 0. {
-                if v <= 0. || v >= self.size[i] {
+                // A flush edge is still attached. The separate positive-area
+                // test excludes a host merely touching from the outside.
+                if v < 0. || v > self.size[i] || (!edge && (v == 0. || v == self.size[i])) {
                     return Err(center_right());
                 }
                 continue;
@@ -119,14 +121,16 @@ impl Window {
             let norm = dot(self.dy, self.dy);
             let cross = u[0] * self.dy[1] - u[1] * self.dy[0];
             let disc = r * r * norm - cross * cross;
-            if disc <= 0. {
+            if disc < 0. || (!edge && disc == 0.) {
                 return Err(center_right());
             }
             let along = if j == 0 { -disc.sqrt() } else { disc.sqrt() };
             let t = (along - dot(u, self.dy)) / norm;
             let normal = std::array::from_fn(|i| u[i] + t * self.dy[i]);
             end.y += t;
-            end.slope = -dot(normal, self.dx) / along;
+            if !edge {
+                end.slope = -dot(normal, self.dx) / along;
+            }
         }
         Ok(ends)
     }
@@ -149,22 +153,28 @@ struct Guard<'a> {
 pub(super) struct Area<'a> {
     bounds: [Pair; 2],
     guards: Option<&'a Guard<'a>>,
-    point: bool,
+    extent: [f32; 2],
+    slots: u8,
 }
 impl Area<'_> {
-    pub(super) fn new(f: Rect) -> Self {
+    pub(super) fn new(f: Rect, slots: u8) -> Self {
         Self {
             bounds: [[0., f.width.into()], [0., f.height.into()]],
             guards: None,
-            point: f.width == 0. || f.height == 0.,
+            extent: [f.width, f.height],
+            slots,
         }
     }
-    pub(super) fn within(self, w: Window, then: impl FnOnce(Area<'_>) -> bool) -> bool {
+    pub(super) fn within(self, w: Window, then: impl FnOnce(Area<'_>) -> Hidden) -> Hidden {
         let Some(bounds) = w.bounds() else {
-            return false;
+            return Hidden::ALL;
         };
-        if self.point {
-            return w.contains_origin() && then(self);
+        if self.extent.contains(&0.) {
+            return if w.contains_origin() {
+                then(self)
+            } else {
+                Hidden::ALL
+            };
         }
         let bounds = std::array::from_fn(|i| {
             [
@@ -173,7 +183,7 @@ impl Area<'_> {
             ]
         });
         if bounds.iter().any(|[lo, hi]| lo >= hi) {
-            return false;
+            return Hidden::ALL;
         }
         let rect = w.radii == [0.; 4]
             && ((w.dx[1] == 0. && w.dy[0] == 0.) || (w.dx[0] == 0. && w.dy[1] == 0.));
@@ -184,10 +194,64 @@ impl Area<'_> {
         then(Area {
             bounds,
             guards: if rect { self.guards } else { Some(&guard) },
-            point: false,
+            ..self
         })
     }
-    pub(super) fn visible(self) -> bool {
+    pub(super) fn hidden(self) -> Hidden {
+        if !self.visible() {
+            return Hidden::ALL;
+        }
+        let mut hidden = Hidden::default();
+        if !self.extent.contains(&0.) && self.slots != Slot::Front.bit() {
+            for (axis, ends) in [[Slot::Left, Slot::Right], [Slot::Above, Slot::Below]]
+                .into_iter()
+                .enumerate()
+            {
+                for (i, slot) in ends.into_iter().enumerate() {
+                    if self.slots & slot.bit() == 0 {
+                        continue;
+                    }
+                    let at = if i == 0 {
+                        0.
+                    } else {
+                        f64::from(self.extent[axis])
+                    };
+                    if self.bounds[axis][i] != at || !self.edge_visible(axis, at) {
+                        hidden.hide(slot);
+                    }
+                }
+            }
+        }
+        hidden
+    }
+    // Intersect the actual host edge with *all* guards in the same local
+    // coordinates. The rectangular fast path already trimmed this interval.
+    fn edge_visible(self, axis: usize, at: f64) -> bool {
+        let [mut lo, mut hi] = self.bounds[1 - axis];
+        for g in std::iter::successors(self.guards, |g| g.parent) {
+            let w = &g.window;
+            let section = if axis == 0 {
+                w.section(at, true)
+            } else {
+                Window {
+                    dx: w.dy,
+                    dy: w.dx,
+                    ..*w
+                }
+                .section(at, true)
+            };
+            let Ok([a, b]) = section else {
+                return false;
+            };
+            lo = lo.max(a.y);
+            hi = hi.min(b.y);
+            if lo >= hi {
+                return false;
+            }
+        }
+        true
+    }
+    fn visible(self) -> bool {
         let Some(first) = self.guards else {
             return true;
         };
@@ -201,7 +265,7 @@ impl Area<'_> {
             let (mut lower, mut upper) = (End::flat(top), End::flat(bottom));
             let mut miss = None;
             for g in std::iter::successors(Some(first), |g| g.parent) {
-                match g.window.section(x) {
+                match g.window.section(x, false) {
                     Ok([lo, hi]) => {
                         if lo.y > lower.y {
                             lower = lo;
@@ -240,11 +304,14 @@ impl Area<'_> {
 mod tests {
     use super::*;
     fn area(w: f32, h: f32) -> Area<'static> {
-        Area::new(Rect {
-            width: w,
-            height: h,
-            ..Rect::default()
-        })
+        Area::new(
+            Rect {
+                width: w,
+                height: h,
+                ..Rect::default()
+            },
+            u8::MAX,
+        )
     }
     #[test]
     fn tilted_bounds_and_edge_contact_are_not_area_intersections() {
@@ -256,7 +323,12 @@ mod tests {
                 size: [10.; 2],
                 radii: [0.; 4],
             };
-            assert_eq!(area(1., 1.).within(diamond, |a| a.visible()), expected);
+            assert_eq!(
+                area(1., 1.)
+                    .within(diamond, |a| a.hidden())
+                    .shows(Slot::Front),
+                expected
+            );
         }
     }
     #[test]
@@ -279,9 +351,45 @@ mod tests {
                 radii: [5.; 4],
             };
             assert_eq!(
-                area(20., 20.).within(first, |a| a.within(turned, |a| a.visible())),
+                area(20., 20.)
+                    .within(first, |a| a.within(turned, |a| a.hidden()))
+                    .shows(Slot::Front),
                 visible
             );
+        }
+    }
+    #[test]
+    fn directional_edges_use_the_local_axes_and_a_common_visible_segment() {
+        // A quarter turn maps the host's local top to the device right.
+        let turned = Window {
+            origin: [11., 0.],
+            dx: [0., 1.],
+            dy: [-1., 0.],
+            size: [10.; 2],
+            radii: [0.; 4],
+        };
+        let hidden = area(10., 10.).within(turned, |a| a.hidden());
+        assert!(!hidden.shows(Slot::Above));
+        for s in [Slot::Below, Slot::Left, Slot::Right, Slot::Front] {
+            assert!(hidden.shows(s));
+        }
+
+        // Each rounded window reaches the top, but their chords only touch
+        // at x=5. The common patch underneath still admits a front overlay.
+        let circle = |x| Window {
+            origin: [x, 1.],
+            dx: [1., 0.],
+            dy: [0., 1.],
+            size: [10.; 2],
+            radii: [5.; 4],
+        };
+        for shift in [-0.01, 0., 0.01] {
+            let hidden = area(10., 6.).within(circle(3.), |a| {
+                a.within(circle(-3. + shift), |a| a.hidden())
+            });
+            assert_eq!(hidden.shows(Slot::Above), shift > 0.);
+            assert!(hidden.shows(Slot::Front));
+            assert!(hidden.shows(Slot::Below));
         }
     }
     #[test]
@@ -299,7 +407,12 @@ mod tests {
                 size: [10.; 2],
                 radii: [5.; 4],
             };
-            assert_eq!(area(0., 0.).within(window, |a| a.visible()), expected);
+            assert_eq!(
+                area(0., 0.)
+                    .within(window, |a| a.hidden())
+                    .shows(Slot::Front),
+                expected
+            );
         }
     }
 }

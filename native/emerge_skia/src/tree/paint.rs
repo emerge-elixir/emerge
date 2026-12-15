@@ -281,7 +281,7 @@ struct Port {
     children: usize,
     seen_at_parent: Option<(Option<Slot>, usize, u64)>,
     exports: bool,
-    boundary: bool,
+    boundary: u8, // escaping slot mask, including currently hidden mounts
     guarded: bool,
 }
 pub(super) const CARET: u8 = 4;
@@ -341,7 +341,7 @@ pub(super) struct Projected {
 pub(super) struct ProjectionSlot {
     pub(super) exposure_changed: bool,
     pub projection: Option<Projected>,
-    pub(super) anchor_hidden: bool,
+    pub(super) anchor_hidden: nearby::Hidden,
     drawing: Local,
 }
 // Disjoint inline fields of actual slot allocations, not whole mixed-purpose
@@ -442,7 +442,10 @@ impl Composition {
         std::array::from_fn(|s| self.side(s).port.revision)
     }
     pub(super) fn anchors(self) -> bool {
-        self.side(0).port.boundary || self.side(1).port.boundary
+        self.anchor_slots() != 0
+    }
+    pub(super) fn anchor_slots(self) -> u8 {
+        self.side(0).port.boundary | self.side(1).port.boundary
     }
     pub(super) fn independent_children(self) -> bool {
         self.independent_children
@@ -609,7 +612,7 @@ pub(super) fn compose(l: &mut Layers, e: &Elements, k: Key, requested: Outputs) 
         // changes the wire but neither order, even when both contribute.
         let mut counts = [0usize; 3];
         let mut exports = false;
-        let mut boundary = false;
+        let mut boundary = 0;
         if let Some(facts) = indexed {
             // A changed child already sent its precise side up the workset. The
             // range root summarizes ordinary contributors, including hidden ones.
@@ -636,11 +639,11 @@ pub(super) fn compose(l: &mut Layers, e: &Elements, k: Key, requested: Outputs) 
             .map(|&c| (None, c))
             .chain(order.nearby().map(|(s, c)| (Some(s), c)))
         {
-            let escapes = role.is_some_and(Slot::escapes);
-            boundary |= escapes;
+            let escape = role.filter(|s| s.escapes());
+            boundary |= escape.map_or(0, Slot::bit);
             let port = &mut parts.side_mut(c, side).unwrap().port;
             if port.nonempty {
-                exports |= escapes || port.exports;
+                exports |= escape.is_some() || port.exports;
                 let count = &mut counts[match role {
                     None => 0,
                     Some(Slot::Behind) => 1,
@@ -1978,12 +1981,14 @@ impl Output {
         side: usize,
         branch: &mut Branch,
     ) {
-        if !self.packing_local && layers.parts.at(k).side(side).port.boundary {
-            if layers.shows_anchor(e, k) {
-                for (slot, child) in e.nearby(k) {
-                    if slot.escapes() && layers.parts.at(child).side(side).port.nonempty {
-                        self.bands.push(child, *branch);
-                    }
+        if !self.packing_local && layers.parts.at(k).side(side).port.boundary != 0 {
+            let hidden = layers.hidden_slots(e, k);
+            for (slot, child) in e.nearby(k) {
+                if slot.escapes()
+                    && hidden.shows(slot)
+                    && layers.parts.at(child).side(side).port.nonempty
+                {
+                    self.bands.push(child, *branch);
                 }
             }
             branch.depth += 1;

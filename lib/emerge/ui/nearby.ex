@@ -42,11 +42,15 @@ defmodule Emerge.UI.Nearby do
 
   ## Clipping
 
-  A menu on a scrolling item moves with the item. As long as any part of the
-  item's border box is inside the visible scroll area, the menu can draw and
-  receive clicks outside that area. When the item scrolls fully out, the whole
-  menu disappears and no longer blocks clicks, even if the menu itself would
-  overlap the scroll area. Scrolling the item back into view restores it.
+  A menu on a scrolling item can draw and receive clicks outside the scroll
+  area while its attachment edge is visible. `above/1` follows the top edge,
+  `below/1` the bottom, and `on_left/1` and `on_right/1` their respective sides.
+  For example, when the top of a row scrolls out, its `above/1` tooltip
+  disappears and stops blocking clicks even if the bottom of the row is still
+  visible. Scrolling the edge back into view restores the tooltip.
+
+  `in_front/1` follows the whole box and remains visible while any part of the
+  item is visible. `behind_content/1` stays with the local content.
 
   Mount a panel directly on the scroll container to keep it stationary.
   Use `Emerge.UI.clip_nearby/0` on the item, the container, or another ancestor

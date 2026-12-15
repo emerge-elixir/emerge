@@ -461,7 +461,71 @@ defmodule EmergeSkia.ScrollingTest do
     end
   end
 
-  test "the last visible part of an anchor keeps its whole menu, not the other way around" do
+  defp directional(axis, offset) do
+    {stack, scroll} =
+      if axis == :y,
+        do: {&column/2, [scrollbar_y(), scroll_y(offset / 40)]},
+        else: {&row/2, [scrollbar_x(), scroll_x(offset / 40)]}
+
+    panels = [
+      Nearby.above(card(:top, 8, 8, :green, [center_x()])),
+      Nearby.below(card(:bottom, 8, 8, :green, [center_x()])),
+      Nearby.on_left(card(:left, 8, 8, :green, [center_y()])),
+      Nearby.on_right(card(:right, 8, 8, :green, [center_y()]))
+    ]
+
+    el(
+      [
+        width(px(100)),
+        height(px(100)),
+        padding(30),
+        Background.color(:yellow),
+        Event.on_click(:paper)
+      ],
+      stack.([width(px(40)), height(px(40)) | scroll], [
+        card(:before, 20, 20, :red),
+        card(:host, 40, 40, :white, panels),
+        card(:after, 20, 20, :red)
+      ])
+    )
+  end
+
+  for axis <- [:x, :y] do
+    test "directional panels follow their own host edges when scrolling on #{axis}" do
+      check_directional(unquote(axis))
+    end
+  end
+
+  defp check_directional(axis) do
+    {pid, r} = Headless.mount({100, 100}, fn -> directional(axis, 20) end, [:pointer_button])
+
+    for {offset, i} <- Enum.with_index([20, 21, 19, 20, 19, 21, 20]) do
+      if i > 0, do: send(pid, {:scene, fn -> directional(axis, offset) end})
+      frame = installed(r, directional(axis, offset))
+      # At 20 the host is flush with all four walls. One pixel of scroll
+      # hides one edge only. All four panel centres stay outside the port.
+      {dx, dy} = if axis == :x, do: {20 - offset, 0}, else: {0, 20 - offset}
+
+      for {name, x, y, show} <- [
+            {:top, 50, 26, dy >= 0},
+            {:bottom, 50, 74, dy <= 0},
+            {:left, 26, 50, dx >= 0},
+            {:right, 74, 50, dx <= 0}
+          ] do
+        x = x + dx
+        y = y + dy
+
+        assert pixel(frame, 100, x, y) ==
+                 if(show, do: <<0, 255, 0, 255>>, else: <<255, 255, 0, 255>>)
+
+        point = {x * 1.0, y * 1.0}
+        {target, local} = if show, do: {name, {4.0, 4.0}}, else: {:paper, point}
+        BoxAssertions.click(r, point, target, local)
+      end
+    end
+  end
+
+  test "the last visible part of an anchor keeps its in_front overlay, not the other way around" do
     # The row starts at y=50. At offset 0 it only touches the port. Its knob
     # still overlaps the nav; neither its ink nor its listener should be there.
     {pid, r} = Headless.mount({100, 100}, fn -> page(:open, 0.0) end, [:pointer_button])

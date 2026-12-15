@@ -13,7 +13,35 @@ pub(super) enum Slot {
     Left,
     Front,
 }
+// Stored once per projected host. One side can leave the window while
+// another tooltip on the same host is still attached. Behind stays local.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub(super) struct Hidden(u8);
+impl Hidden {
+    pub const ALL: Self = Self(
+        Slot::Above.bit()
+            | Slot::Right.bit()
+            | Slot::Below.bit()
+            | Slot::Left.bit()
+            | Slot::Front.bit(),
+    );
+    pub fn mounted(self, slots: u8) -> Self {
+        Self(self.0 & slots)
+    }
+    pub fn hide(&mut self, slot: Slot) {
+        self.0 |= slot.bit();
+    }
+    pub fn shows(self, slot: Slot) -> bool {
+        self.0 & slot.bit() == 0
+    }
+    pub fn reveals(self, old: Self) -> bool {
+        old.0 & !self.0 != 0
+    }
+}
 impl Slot {
+    pub const fn bit(self) -> u8 {
+        1 << self as u8
+    }
     pub fn decode(tag: u8) -> Result<Self, String> {
         match tag {
             1 => Ok(Self::Behind),

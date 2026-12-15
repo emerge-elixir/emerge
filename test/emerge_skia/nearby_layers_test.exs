@@ -263,6 +263,45 @@ defmodule EmergeSkia.NearbyLayersTest do
     end
   end
 
+  test "a wrapped phrase loses its above tooltip as soon as its first line crosses the port" do
+    size = {120, 100}
+
+    scene = fn offset ->
+      tip =
+        el([width(px(32)), height(px(8)), Background.color(:green), Event.on_click(:tip)], none())
+
+      phrase = el([Nearby.above(tip), Background.color(:blue)], text("AAA BBB CCC DDD"))
+
+      body =
+        column([width(px(80)), height(px(96))], [
+          el([height(px(16))], none()),
+          paragraph([width(px(48)), Font.size(16), Font.family(:monospace)], [phrase])
+        ])
+
+      column([width(fill()), height(fill()), Background.color(:yellow), Event.on_click(:paper)], [
+        el([height(px(24))], none()),
+        el([width(px(80)), height(px(32)), scrollbar_y(), scroll_y(offset / 64)], body)
+      ])
+    end
+
+    {pid, r} = Headless.mount(size, fn -> scene.(16) end, [:pointer_button])
+
+    for {offset, i} <- Enum.with_index([16, 17, 16]) do
+      if i > 0, do: send(pid, {:scene, fn -> scene.(offset) end})
+      frame = Headless.pixels()
+      assert frame == export(scene.(offset), size)
+      assert {:ok, ^frame} = EmergeSkia.render_to_pixels(r)
+
+      if offset == 16 do
+        assert sample(frame, 120, 5, 20) == <<0, 255, 0, 255>>
+        BoxAssertions.click(r, {5.0, 20.0}, :tip, {5.0, 4.0})
+      else
+        assert sample(frame, 120, 5, 20) == <<255, 255, 0, 255>>
+        BoxAssertions.click(r, {5.0, 20.0}, :paper, {5.0, 20.0})
+      end
+    end
+  end
+
   test "a scrolled inline escape keeps its owner's inverse on both sides of the port" do
     size = {120, 100}
 

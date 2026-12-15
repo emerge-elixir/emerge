@@ -609,15 +609,15 @@ impl Ports {
         host: Option<Key>,
         port: Key,
         parts: &Parts,
-        shell_admitted: Option<bool>,
-        mut inspect: impl FnMut(Key) -> bool,
+        shell_hidden: Option<nearby::Hidden>,
+        mut inspect: impl FnMut(Key) -> nearby::Hidden,
     ) {
         fn visit(
             e: &Elements,
             k: Key,
             parts: &Parts,
             follows_content: bool,
-            inspect: &mut impl FnMut(Key) -> bool,
+            inspect: &mut impl FnMut(Key) -> nearby::Hidden,
         ) {
             #[cfg(test)]
             crate::tree::tests::BINDING_VISITS.set(crate::tree::tests::BINDING_VISITS.get() + 1);
@@ -631,11 +631,15 @@ impl Ports {
                 inspect(k);
                 return;
             }
-            let admitted = !follows || !parts.at(k).anchors() || inspect(k);
+            let hidden = if follows && parts.at(k).anchors() {
+                inspect(k)
+            } else {
+                nearby::Hidden::default()
+            };
             for c in
                 std::iter::successors(parts.at(k).binding_child, |c| parts.at(*c).binding_sibling)
             {
-                if admitted || !e.slots[c].slot.is_some_and(Slot::escapes) {
+                if e.slots[c].slot.is_none_or(|s| hidden.shows(s)) {
                     visit(e, c, parts, follows, inspect);
                 }
             }
@@ -665,14 +669,14 @@ impl Ports {
         }
         // A nested port's own mounts don't move with its rows, but its outer
         // port can move the entire shell. Include the fixed side of that shell.
-        if let Some(admitted) = shell_admitted {
+        if let Some(hidden) = shell_hidden {
             for c in std::iter::successors(parts.at(port).binding_child, |c| {
                 parts.at(*c).binding_sibling
             }) {
                 // Mount links precede ordinary children. Unaffected panels
                 // aren't linked, even if the port owns many stationary menus.
                 let Some(slot) = e.slots[c].slot else { break };
-                if admitted || !slot.escapes() {
+                if hidden.shows(slot) {
                     visit(e, c, parts, true, &mut inspect);
                 }
             }

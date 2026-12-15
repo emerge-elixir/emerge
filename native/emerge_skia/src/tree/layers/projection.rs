@@ -365,7 +365,9 @@ impl Layers {
             if self.paint[p].content.is_some() && self.projection(p).is_none() {
                 return;
             }
-            if e.slots[k].slot.is_some_and(Slot::escapes) && !self.shows_anchor(e, p) {
+            if let Some(slot) = e.slots[k].slot.filter(|s| s.escapes())
+                && !self.hidden_slots(e, p).shows(slot)
+            {
                 return;
             }
             let mut parent = self.painted(p);

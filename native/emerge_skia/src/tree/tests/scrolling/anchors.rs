@@ -28,7 +28,7 @@ pub(in crate::tree::tests) fn corner_scene() -> Bytes {
         ),
         node(3, 4, box_attrs(40., 80.), &[4]),
         mounted(
-            node(4, 4, block(&[px(1, 4.), px(2, 4.), number(32, 38.)]), &[]),
+            node(4, 4, block(&[px(1, 4.), px(2, 4.), number(32, 34.)]), &[]),
             &[(4, 5)],
         ),
         mounted(
@@ -38,7 +38,7 @@ pub(in crate::tree::tests) fn corner_scene() -> Bytes {
                 block(&[
                     px(1, 20.),
                     px(2, 10.),
-                    number(32, 6.),
+                    number(32, 10.),
                     color([0, 255, 0]),
                     vec![40, 1],
                 ]),
@@ -82,7 +82,9 @@ fn a_corner_can_hide_the_anchor_without_changing_the_selected_row() {
         }
         let a = fast.seal().unwrap();
         let b = slow.seal().unwrap();
-        let visible = offset > 6.; // at (4,32) the host just touches the radius-20 circle
+        // The host is partly visible even at 6, but its bottom edge only
+        // touches the radius-20 circle at (4,32). Below needs a segment.
+        let visible = offset > 6.;
         let y = 46;
         for x in [2, 9] {
             let (rgba, target) = if !visible {
@@ -118,6 +120,74 @@ fn a_corner_can_hide_the_anchor_without_changing_the_selected_row() {
     let (pinned, px) = held.unwrap();
     assert_eq!(pinned.rasterize().unwrap(), px);
     assert_eq!(sample(&pinned, 2, 46).1, Some((6, 2., 4.25)));
+}
+
+#[test]
+fn a_fractional_scroll_hides_only_the_departing_edge_even_when_the_panel_is_inside() {
+    // Move the Above panel back over the host. It must not keep itself alive.
+    let doc = upload(&[
+        node(1, 3, block(&[px(1, 40.), px(2, 40.), vec![7, 1]]), &[2, 3]),
+        mounted(
+            node(
+                2,
+                4,
+                block(&[px(1, 40.), px(2, 40.), color([255, 0, 0]), vec![40, 1]]),
+                &[],
+            ),
+            &[(2, 4), (4, 5)],
+        ),
+        node(3, 4, box_attrs(40., 40.), &[]),
+        node(
+            4,
+            4,
+            block(&[px(1, 10.), px(2, 8.), number(32, 20.), color([0, 255, 0])]),
+            &[],
+        ),
+        node(
+            5,
+            4,
+            block(&[px(1, 10.), px(2, 8.), color([0, 0, 255]), vec![40, 1]]),
+            &[],
+        ),
+    ]);
+    for headroom in [0, 80] {
+        let mut live = Tree::for_session(0);
+        Publisher::new(headroom)
+            .apply(&doc, 1.)
+            .unwrap()
+            .install(&mut live);
+        let mut slow = Tree::with_headroom(headroom);
+        slow.layers.scroll.exhaustive = true;
+        slow.upload(&doc).unwrap();
+        let pins = [0., 0.25, 0.5, 0., 0.25]
+            .into_iter()
+            .enumerate()
+            .map(|(i, offset)| {
+                for t in [&mut live, &mut slow] {
+                    if i != 0 {
+                        recordings::move_to(t, 1, offset, i as u64);
+                    }
+                    t.refresh(40., 60., 1.).unwrap();
+                }
+                let frame = live.seal().unwrap();
+                let reference = slow.seal().unwrap();
+                assert!(frame.rasterize().unwrap() == reference.rasterize().unwrap());
+                let over = if offset == 0. {
+                    ([0, 255, 0, 255], None)
+                } else {
+                    ([255, 0, 0, 255], Some((2, 5., 16. + offset)))
+                };
+                let below = ([0, 0, 255, 255], Some((5, 5., 4. + offset)));
+                assert_eq!(sample(&reference, 5, 16), over);
+                assert_eq!(sample(&reference, 5, 44), below);
+                (frame, over, below)
+            })
+            .collect::<Vec<_>>();
+        for (frame, over, below) in pins {
+            assert_eq!(sample(&frame, 5, 16), over);
+            assert_eq!(sample(&frame, 5, 44), below);
+        }
+    }
 }
 
 #[test]

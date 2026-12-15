@@ -115,8 +115,9 @@ See [Handle input](handle_input.md) and `Emerge.UI.Event` for pointer interactio
 To attach a menu to a phrase in a paragraph, put `Nearby.below(menu)` on the `el` that wraps the text. The menu appears once below the whole phrase, even if the phrase spans several lines. Give the menu `width(fill())` to match that wrapped phrase's width, not the width of the paragraph.
 
 A dropdown attached to a scrolling row can extend past the scroll container
-and stay clickable there while any part of the row is still in view. Once the
-row scrolls fully out, its dropdown disappears too. Add `clip_nearby()` to the
+and stay clickable there while its attachment edge is in view. A `below`
+dropdown disappears when the row’s bottom edge leaves the scroll area, even
+if the top of the row remains visible. Add `clip_nearby()` to the
 container if you want the dropdown to stop at its edge. To keep a panel
 stationary instead, attach it directly to the container.
 
