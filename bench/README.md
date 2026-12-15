@@ -6,6 +6,36 @@ For the retained renderer, see the [first shared-surface comparison against `mai
 
 The [clickable-row RAM baseline](../plans/checkpoints/performance/clickable-rows-memory.md) records the current 20,000-row upload and the 256-row control. Run [`clickable_rows_memory.exs`](clickable_rows_memory.exs) in a fresh VM per sample; it is not part of `mix bench`. `ROWS_PROFILE=attributes` counts distinct authored maps, native blocks, subtree labels and styles without text content, without starting a renderer; use `ROWS_PROFILE=attribute_patches` for sparse, repeated and all-unique production wire controls. See the [attribute storage checkpoint](../plans/shared-element-attributes.md#implemented-table-first-declarations).
 
+## 4K Showcase frame throughput (Linux)
+
+Use a compiled sibling `../emerge_demo` with matching APIs. Load this tree's
+compiled Emerge first; do not rebuild or change the demo's path dependency.
+Select the actual render node, not just the first card. For example:
+
+```sh
+scripts/performance-lock.sh shared env MIX_ENV=test mix compile
+scripts/performance-lock.sh exclusive env MIX_ENV=test \
+  ERL_LIBS="$PWD/../emerge_demo/_build/dev/lib" \
+  EMERGE_DRM_TEST_RENDER_NODE=/dev/dri/renderD128 \
+  elixir -pa _build/test/lib/emerge/ebin bench/showcase_frames.exs
+```
+
+Each tab gets a fresh headless PRIME session with one frame credit. The
+moving marker forces changed output without re-rendering the UI on the BEAM.
+After 48 warmup frames, measure `FRAMES` delivery intervals (default 240).
+`CAP=1000` leaves room to measure throughput above the 240 FPS goal; use
+`CAP=240` for pacing. Over-budget counts use 1000/240 ms, not the cap.
+`API=opengl` or `API=vulkan` must be available in the build. `HEADROOM`
+overrides the demo's spare tree percentage, not its workspace byte limit.
+`SHOWCASE_MODE=mount` checks unmodified uploads and first frames instead.
+A failed tab fails the run after reporting the other tabs.
+
+This measures delivery of exported frames, **not** fence completion or
+Wayland presentation. PRIME draw time includes target setup, recording,
+flush and export. GPU query samples are separate and may lag delivery.
+The Video Interop page shows its startup state, not live streams. This is
+not a test of input, scrolling or tab-switch latency.
+
 ## Elixir / BEAM
 
 Run all Elixir benchmarks:
