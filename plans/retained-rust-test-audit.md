@@ -205,8 +205,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0335 (partial) | [Viewport-owned change release (§§190–191)](partial-coverage.md): Weighted root Row and Column changes keep their clock on resize, release to 600/200 at exactly 1s and drain. Real edits use installed geometry even alongside a resize. |
 | T0392 (partial) | [Base ink during the joint hold (§194)](partial-coverage.md): Release opacity to 0.25 while keeping the 300px entrance allocation beside a growing finite sibling. Check retry, pinned ink and hits, quiet release, and idle reallocation on both axes. |
 | T0370 (partial) | [Sequential transform ownership (§§195,197–198)](partial-coverage.md): `tree/tests/motion/transforms.rs` checks scale and rotation, both directions, nonidentity first keys, retries and shared fill. No opposite writes during the active entrance; release uses the authored jump, not the extra historical sibling delay. |
+| T0543 (partial) | [Checked motion generations (§199)](partial-coverage.md): `tree/tests/motion/sidebar/replacements.rs::exhausted_motion_generations_cannot_prepare_or_replace_a_live_run` verifies the last two real motion receipts, repeated failure before publication, pinned pixels, local hits and original deadline. |
 
-These 564 cases move to **Witness**: 993 witnessed, 16 partial, 0 gaps, 56 changed, 122 retired (including the separate dispositions below).
+These 565 cases move to **Witness**: 994 witnessed, 15 partial, 0 gaps, 56 changed, 122 retired (including the separate dispositions below).
 
 **T0547 moves from Partial to Changed.** [The installed entrance handoff (§193)](partial-coverage.md) starts all fields of `animate` at the owner’s own installed release. [Fixed-clock checks](../native/emerge_skia/src/tree/tests/motion/enter.rs) distinguish a common start from both legacy split clocks and waiting for the slower sibling.
 

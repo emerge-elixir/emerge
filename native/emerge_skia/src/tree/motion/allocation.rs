@@ -71,8 +71,10 @@ impl Motion {
         };
         // A restart or remount has no matching half, even with identical keys.
         let other = self.tracks.get(&peer)?.detour.as_ref()?;
-        (saved.split == other.split && self.edits.as_ref()?.pending(saved.split))
-            .then_some((parent, peer))
+        (saved.split == other.split
+            && other.allocation.peers == (Peers::Pair { parent, peer: k })
+            && self.edits.as_ref()?.pending(saved.split))
+        .then_some((parent, peer))
     }
 }
 
@@ -121,7 +123,7 @@ impl Elements {
             return;
         }
         let m = &mut self.attrs.motion;
-        let split = m.edits.get_or_insert_default().issue();
+        let split = m.edits.get_or_insert_default().issue(self.topology);
         for key in [k, peer] {
             let t = m.tracks.get_mut(&key).unwrap();
             t.detour = Some(Detour {

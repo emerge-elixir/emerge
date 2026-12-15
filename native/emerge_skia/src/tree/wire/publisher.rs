@@ -538,6 +538,7 @@ struct Change {
 type RootSlots = SmallVec<[u16; 4]>;
 type FormerEdge = (Attachment, Option<Slot>, u16);
 pub(crate) struct Publication {
+    generation: u64,
     _descriptors: storage::Grant,
     version: Records,
     root: Option<Key>,
@@ -729,6 +730,12 @@ impl Publisher {
         height: Option<f32>,
         shown: impl FnOnce() -> Result<ExitFrame>,
     ) -> Result<Draft> {
+        // Reserve identity before staging. Cancellation does not consume it.
+        let generation = self
+            .elements
+            .topology
+            .checked_add(1)
+            .ok_or("publication generation exhausted")?;
         self.held.collect(&mut self.elements);
         let b = &mut self.batch;
         let e = &mut self.elements;
@@ -1155,7 +1162,7 @@ impl Publisher {
                 autofocus_mount: old.map_or_else(
                     || {
                         if block.attrs.autofocus && block.attrs.actions.focusable() {
-                            e.topology + 1
+                            generation
                         } else {
                             0
                         }
@@ -1271,6 +1278,7 @@ impl Publisher {
             .flat_map(|p| p.branches.iter().map(|b| b.done.clone()))
             .collect();
         let publication = Some(Publication {
+            generation,
             _descriptors: descriptors,
             projection,
             root,
@@ -1376,6 +1384,10 @@ impl Publisher {
             );
             eprintln!("listener_writer nodes={} bytes={bytes}", self.totals.nodes);
         }
+    }
+    #[cfg(test)]
+    pub(in crate::tree) fn set_test_generation(&mut self, n: u64) {
+        self.elements.topology = n;
     }
     #[cfg(any(test, feature = "bench-diagnostics"))]
     pub(in crate::tree) fn listener_slots(&self) -> [(usize, usize); 3] {
@@ -1580,7 +1592,8 @@ impl Publication {
             .version
             .replace(self.version.clone())
             .unwrap_or_default();
-        e.topology += 1;
+        e.topology = self.generation;
+        e.attrs.motion.generation = self.generation;
         // Backgrounds can disappear without detaching their hosts. Withdraw
         // subscriptions before adding any new ones within the reserved count.
         if !rebuild && e.images.active != 0 {

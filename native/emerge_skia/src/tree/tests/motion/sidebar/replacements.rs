@@ -1031,3 +1031,54 @@ fn a_sparse_pixel_to_fill_change_cannot_borrow_the_viewport_through_a_wrapper() 
         );
     }
 }
+
+#[test]
+fn exhausted_motion_generations_cannot_prepare_or_replace_a_live_run() {
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let first = || owner(vec![1, 0], true, 1000.);
+    p.apply(&row(first()), 1.)
+        .unwrap()
+        .install_at(&mut t, start);
+    show(&mut t, start, 40);
+    p.set_test_generation(u64::MAX - 2);
+    p.apply(&set(2, 4, owner(vec![1, 0], true, 2000.)), 1.)
+        .unwrap()
+        .install_at(&mut t, start);
+    let early = frame(&mut t, start);
+    let stale = t.motion_endpoints();
+    assert_eq!(stale.edit_generation(), Some(u64::MAX - 1));
+    early.size_frame.observe(start);
+    stale.observe(start);
+    let old = show(&mut t, at(500), 105);
+    p.apply(&set(2, 4, owner(triple(), true, 1000.)), 1.)
+        .unwrap()
+        .install_at(&mut t, at(500));
+    let pin = frame(&mut t, at(500));
+    let last = t.motion_endpoints();
+    assert_eq!(last.edit_generation(), Some(u64::MAX));
+    assert_eq!(t.elements.topology, u64::MAX);
+    for edit in [set(2, 4, first()), super::at(row(first()), 1)] {
+        let result = p.apply(&edit, 1.);
+        assert_eq!(
+            result.err().as_deref(),
+            Some("publication generation exhausted")
+        );
+        assert_eq!(t.elements.topology, u64::MAX);
+        stale.observe(at(600));
+        assert_eq!(t.motion_endpoints().edit_generation(), Some(u64::MAX));
+        verify(&old, 105);
+        verify(&pin, 40);
+        assert!(t.motion_active());
+    }
+    pin.size_frame.observe(at(500));
+    last.observe(at(500));
+    assert_eq!(t.motion_endpoints().edit_generation(), None);
+    show(&mut t, at(1000), 245);
+    show(&mut t, at(1500), 450);
+    assert!(!t.motion_active());
+    verify(&old, 105);
+    verify(&pin, 40);
+}

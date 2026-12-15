@@ -30,12 +30,11 @@ impl Edits {
     fn credit() -> u128 {
         base_price::allocation::<true>((size_of::<AtomicU64>() + 2 * size_of::<usize>()) as u128)
     }
-    fn issue(&mut self) -> u64 {
-        self.latest = self
-            .latest
-            .checked_add(1)
-            .expect("motion edit ticket exhausted");
-        self.latest
+    fn issue(&mut self, generation: u64) -> u64 {
+        // Separations and replacements in one publication share its receipt.
+        debug_assert!(generation >= self.latest && generation != 0);
+        self.latest = generation;
+        generation
     }
     fn observe(&self) {
         self.installed.fetch_max(self.latest, Ordering::Release);
@@ -75,6 +74,10 @@ pub(crate) struct Endpoints {
     edits: Option<Edits>,
 }
 impl Endpoints {
+    #[cfg(test)]
+    pub(in crate::tree) fn edit_generation(&self) -> Option<u64> {
+        self.edits.as_ref().map(|e| e.latest)
+    }
     #[cfg(test)]
     pub(in crate::tree) fn single_point(&self) -> std::sync::Weak<OnceLock<Instant>> {
         let Some([point]) = self.points.as_deref() else {
@@ -223,7 +226,7 @@ impl Property {
     }
 }
 impl Track {
-    fn interrupt(&mut self, edits: &mut Option<Edits>) -> Option<Interrupted> {
+    fn interrupt(&mut self, edits: &mut Option<Edits>, generation: u64) -> Option<Interrupted> {
         self.property.spec()?;
         let start = match &self.first {
             None => self.start, // installed entrance handoff
@@ -244,7 +247,7 @@ impl Track {
                 Property::NaturalStart(_, from) => from.get().copied(),
                 _ => None,
             },
-            ticket: edits.get_or_insert_default().issue(),
+            ticket: edits.get_or_insert_default().issue(generation),
         })
     }
     fn needs_length_fit(&self) -> bool {
@@ -543,6 +546,7 @@ impl Track {
 }
 #[derive(Default)]
 pub(super) struct Motion {
+    pub(super) generation: u64,
     pub(super) sizes: size::Bank,
     sampled_at: Option<Instant>, // layout reads the same opportunity as the owners
     tracks: HashMap<Key, Track>,
@@ -872,7 +876,7 @@ impl Motion {
                 return;
             }
             if !mounted_enter {
-                interrupted = t.interrupt(&mut self.edits);
+                interrupted = t.interrupt(&mut self.edits, self.generation);
             }
             self.remove(k);
         }
