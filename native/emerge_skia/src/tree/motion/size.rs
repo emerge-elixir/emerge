@@ -127,7 +127,7 @@ impl Run {
         self.done.store(from == self.to, Ordering::Release);
         from
     }
-    pub(super) fn finished(&self) -> bool {
+    pub(in crate::tree) fn finished(&self) -> bool {
         self.done.load(Ordering::Acquire)
     }
     pub(super) fn sample(&self, at: Instant) -> (Sample, bool) {

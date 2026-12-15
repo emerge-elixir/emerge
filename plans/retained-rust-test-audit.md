@@ -212,8 +212,9 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0516 (partial) | [Imposed rail widths (§204)](partial-coverage.md): `tests/slider.rs` and public three-slot Slider controls verify actual rail extents, inverse hits and finite retirement while the parent and sibling loop. |
 | T0512, T0518 (partial) | [Projected mixed inputs (§205)](partial-coverage.md): `motion/feedback.rs` checks independent finite interpolation and actual projected charges on both axes with a moving parent, scale and rotation, and a numeric cross field on the loop. |
 | T0511, T0517 (partial) | [Content under a width loop (§206)](partial-coverage.md): `motion/reflow.rs` verifies one installed height run through changing line counts, a stable Column target, reset and detached first poses. |
+| T0513 (partial) | [Failed reflow receipts (§207)](partial-coverage.md): `motion/reflow.rs` rejects a malformed dependency, refuses layout and drops a measured drawing before checking the original height receipt, installed hits and retry deadline. |
 
-These 574 cases move to **Witness**: 1003 witnessed, 5 partial, 0 gaps, 57 changed, 122 retired (including the separate dispositions below).
+These 575 cases move to **Witness**: 1004 witnessed, 4 partial, 0 gaps, 57 changed, 122 retired (including the separate dispositions below).
 
 **T0547 moves from Partial to Changed.** [The installed entrance handoff (§193)](partial-coverage.md) starts all fields of `animate` at the owner’s own installed release. [Fixed-clock checks](../native/emerge_skia/src/tree/tests/motion/enter.rs) distinguish a common start from both legacy split clocks and waiting for the slower sibling.
 
@@ -222,7 +223,7 @@ These 574 cases move to **Witness**: 1003 witnessed, 5 partial, 0 gaps, 57 chang
 
 **T0578 moves from Partial to Changed.** [The simultaneous-axis move (§201)](partial-coverage.md) refits both offers at elapsed phase rather than freezing both installed dimensions at the first opportunity after moving. Same final size and deadline.
 
-**T0513 and T0519 remain Partial.** [Matched actor measurements (§200)](partial-coverage.md) distinguish working single-axis controls from previously refused content transitions under reflow. `main` delivered the public examples. Refusal does not witness the missing results or timing.
+**T0519 remains Partial.** [Matched actor measurements (§200)](partial-coverage.md) distinguish working single-axis controls from previously refused content transitions under reflow. `main` delivered the public examples. Refusal does not witness the missing results or timing.
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 

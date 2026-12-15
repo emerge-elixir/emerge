@@ -1425,3 +1425,9 @@ Qualify an independently offered WrappedRow or Column with fixed cells, a pixel/
 **Result.** A paired size run reads the natural height from ordinary Reflow at the current fitted width. The changing natural target is not a new edit. The same receipt survives line-count changes and the width reset. At 500ms the 80→600 loop reaches 210px; eight 40×20 cells need two lines, so the halfway height is 120px. A Column at identical phases needs 160px and reaches 180px. At 1s the WrappedRow is 340×20; its width resets to 80 at 2s and its height immediately follows to 80. Cold geometry, complete rasters, local picks, pinned readers and detached first poses agree at all three scales. The three remaining matched probes now move, including a four-key repeat; removed the diagnostic allowance for refusal at any site.
 
 **Verification.** 93 public checks including both projection modes, Rust 1,069/1,038 passed (8/7 ignored), both strict library profiles clean; 23 existing test warnings.
+
+## §207 — Failed reflow receipts (T0513)
+
+Reject a real invalid sparse cell and layout, drop a measured drawing and retry at the original 750ms opportunity. Prove the installed pixels and picks survive and that the same height run finishes only at successful release. Do not reproduce mutable history corruption from the former projection cache.
+
+**Result.** A malformed sparse cell, refused device scale and rejected raster submission cannot replace the installed hit at (64,180), its pixels or the change run. The lost 500ms drawing is 210×120 with no such hit. The same receipt reaches 275×80 at 750ms. Discarding the 340×20 terminal does not finish it; installing the 366×20 retry does. The retained model stores no mutable historical query or copied input tree to corrupt. Rust 1,070/1,039 passed (8/7 ignored), 23 public checks, 23 existing test warnings.

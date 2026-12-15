@@ -121,3 +121,55 @@ fn a_width_loop_reflows_the_current_content_goal_without_restarting_either_clock
         }
     }
 }
+
+#[test]
+fn a_refused_reflow_and_a_dropped_drawing_cannot_advance_or_replace_the_height_receipt() {
+    let mut r = Raster::with_tree(Tree::for_session(0));
+    let mut p = Publisher::new(0);
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    p.apply(&doc(2, owner(driver(), px(2, 200.), true)), 1.)
+        .unwrap()
+        .install_at(&mut r.tree, start);
+    let initial = compare(&mut r.tree, 2, start, 1., 80., 200.);
+    show(&r.tree, &initial, start);
+    p.apply(&set(2, 2, owner(driver(), vec![2, 1], true)), 1.)
+        .unwrap()
+        .install_at(&mut r.tree, start);
+    let first = compare(&mut r.tree, 2, start, 1., 80., 200.);
+    r.draw(600., 240., 1.).unwrap();
+    show(&r.tree, &first, start);
+    let receipt = first.size_frame.single_run();
+    let pinned = r.pixels().to_vec();
+    let hit = r.hit_at(64., 180.).unwrap();
+    assert_eq!(hit.0, 2);
+    assert!(
+        p.apply(&set(3, 4, block(&[vec![1, 0], px(2, 20.)])), 1.)
+            .is_err()
+    );
+    r.tree.sample_motion(at(500));
+    assert!(r.tree.layout(600., 240., f32::MAX).is_err());
+    let result = r.prepare(600., 240., 1.).unwrap().submit(|candidate, _| {
+        assert!(candidate != pinned);
+        Err("refused reflow".into())
+    });
+    assert_eq!(result.unwrap_err(), "refused reflow");
+    drop(r.tree.motion_endpoints());
+    assert_eq!(r.hit_at(64., 180.), Some(hit));
+    assert!(r.pixels() == pinned);
+    let lost = compare(&mut r.tree, 2, at(500), 1., 210., 120.);
+    assert!(lost.hits.target_at(lost.viewport, 64., 180.).is_none());
+    for (ms, w, h, install) in [
+        (750, 275., 80., true),
+        (1000, 340., 20., false),
+        (1100, 366., 20., true),
+    ] {
+        let scene = compare(&mut r.tree, 2, at(ms), 1., w, h);
+        assert!(receipt.ptr_eq(&scene.size_frame.single_run()));
+        if install {
+            show(&r.tree, &scene, at(ms));
+        }
+        assert_eq!(receipt.upgrade().unwrap().finished(), ms == 1100);
+    }
+    assert!(first.rasterize().unwrap() == pinned);
+}
