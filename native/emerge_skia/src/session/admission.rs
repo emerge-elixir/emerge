@@ -146,6 +146,21 @@ impl Admission {
     pub(super) fn media_quota(&self) -> &storage::Quota {
         &self.storage.media
     }
+    // Recheck the ticket after any competing configure, commit or close.
+    // Atomic::try_update isn't stable on our Rust 1.91 minimum.
+    fn transition(&self, next: impl Fn(u64) -> Option<u64>) -> bool {
+        let mut state = self.state.load(Ordering::Acquire);
+        while let Some(new) = next(state) {
+            match self
+                .state
+                .compare_exchange_weak(state, new, Ordering::AcqRel, Ordering::Acquire)
+            {
+                Ok(_) => return true,
+                Err(actual) => state = actual,
+            }
+        }
+        false
+    }
     pub fn geometry(&self, view: Option<((u32, u32), f32)>) {
         let bits = view.map_or_else(
             || {
@@ -159,11 +174,9 @@ impl Admission {
         if self.display.swap(bits, Ordering::AcqRel) != bits {
             // Linearize aperture invalidation with the NIF's commit CAS. A winning
             // commit belongs to the old display; a losing draft must be reproved.
-            let _ = self
-                .state
-                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |s| {
-                    (s != 0 && s & (CLOSED | 3) == 0).then_some(s | CANCEL)
-                });
+            self.transition(|s| {
+                (s != 0 && s & (CLOSED | CANCEL | COMMIT) == 0).then_some(s | CANCEL)
+            });
             self.event.notify();
         }
     }

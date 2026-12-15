@@ -298,7 +298,7 @@ fn indexed_bmp(bpp: u8, colors: usize, rows: [[u8; 4]; 2]) -> Vec<u8> {
     }
     b[26] = 1;
     b[28] = bpp;
-    for (i, color) in b[54..].chunks_exact_mut(4).enumerate() {
+    for (i, color) in b[54..].as_chunks_mut::<4>().0.iter_mut().enumerate() {
         color.copy_from_slice(&[0, 0, i as u8, 7]);
     }
     b.extend(rows.into_iter().flatten());

@@ -488,8 +488,10 @@ fn a_scale_change_rebases_installed_translation_not_an_unshown_edit() {
     let edge = |s: &Scene| {
         s.rasterize()
             .unwrap()
-            .chunks_exact(4)
-            .position(|rgba| rgba == [255, 0, 0, 255])
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .position(|rgba| *rgba == [255, 0, 0, 255])
     };
     p.apply(&strip(card(5.)), 2.)
         .unwrap()
@@ -789,8 +791,10 @@ fn pixel_exit_reads_the_last_parent_offer_and_rebases_it_at_the_cut() {
     let edge = |s: &Scene| {
         s.rasterize()
             .unwrap()
-            .chunks_exact(4)
-            .position(|rgba| rgba == [0, 0, 255, 255])
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .position(|rgba| *rgba == [0, 0, 255, 255])
             .unwrap()
     };
     let small = draw(&mut t, 80., 2.);
@@ -945,12 +949,14 @@ fn a_cut_after_policy_withdrawal_keeps_the_installed_text_reveal_not_just_box_si
     let shown = draw(&mut t);
     let saved = shown.rasterize().unwrap();
     let overflow = |p: &[u8]| {
-        p.chunks_exact(4)
+        p.as_chunks::<4>()
+            .0
+            .iter()
             .enumerate()
             .any(|(i, c)| i % 120 > 20 && c[3] != 0)
     };
     assert!(!overflow(&saved));
-    assert!(saved.chunks_exact(4).any(|c| c[3] != 0));
+    assert!(saved.as_chunks::<4>().0.iter().any(|c| c[3] != 0));
     p.apply(&set(2, 4, attrs(false)), 1.)
         .unwrap()
         .install_at(&mut t, at);

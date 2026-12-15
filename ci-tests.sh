@@ -16,7 +16,7 @@ run_quality() {
   mix format --check-formatted
   retry_build mix compile --force --warnings-as-errors
   mix credo --strict
-  retry_build cargo clippy --manifest-path native/emerge_skia/Cargo.toml "${native_cargo_args[@]}" -- -D warnings
+  retry_build cargo clippy --all-targets --manifest-path native/emerge_skia/Cargo.toml "${native_cargo_args[@]}" -- -D warnings
 }
 
 run_tests() {

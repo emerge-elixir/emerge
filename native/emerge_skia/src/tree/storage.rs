@@ -19,6 +19,19 @@ struct Account {
     peak: AtomicUsize,
     wake: Wake,
 }
+/// Reserve bytes or job slots without ever publishing an over-limit count.
+/// Return the previous count so the caller can record the exact peak.
+pub(crate) fn try_claim(used: &AtomicUsize, n: usize, limit: usize) -> Result<usize, usize> {
+    let mut old = used.load(Acquire);
+    while let Some(new) = old.checked_add(n).filter(|&v| v <= limit) {
+        match used.compare_exchange_weak(old, new, AcqRel, Acquire) {
+            Ok(previous) => return Ok(previous),
+            Err(actual) => old = actual,
+        }
+    }
+    Err(old)
+}
+
 #[derive(Clone)]
 pub(crate) struct Quota(Arc<Account>);
 impl Quota {
@@ -63,9 +76,7 @@ impl Quota {
         self.take(n, n)
     }
     fn claim(&self, n: usize) -> Result<usize, usize> {
-        self.0.used.fetch_update(AcqRel, Acquire, |s| {
-            s.checked_add(n).filter(|&v| v <= self.0.limit)
-        })
+        try_claim(&self.0.used, n, self.0.limit)
     }
     fn take(&self, n: usize, total: usize) -> Result<Grant, String> {
         let a = &self.0;
@@ -210,6 +221,27 @@ impl Default for Storage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn competing_claims_return_distinct_previous_counts_and_never_exceed_the_limit() {
+        let count = AtomicUsize::new(0);
+        let mut previous = std::thread::scope(|scope| {
+            let workers = [(); 4].map(|_| {
+                scope.spawn(|| {
+                    std::iter::from_fn(|| try_claim(&count, 1, 32).ok()).collect::<Vec<_>>()
+                })
+            });
+            workers
+                .into_iter()
+                .flat_map(|w| w.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        previous.sort_unstable();
+        assert_eq!(previous, (0..32).collect::<Vec<_>>());
+        assert_eq!(try_claim(&count, 1, 32), Err(32));
+        assert_eq!(try_claim(&count, usize::MAX, usize::MAX), Err(32));
+        assert_eq!(count.load(Acquire), 32);
+    }
+
     #[test]
     fn configured_workspace_limit_funds_two_grants_but_does_not_change_other_accounts() {
         let cap = MAX_WORKSPACE_LIMIT;

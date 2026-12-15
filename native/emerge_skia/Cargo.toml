@@ -63,7 +63,6 @@ wayland = [
     "dep:wayland-backend",
     "dep:wayland-protocols",
     "dep:raw-window-handle",
-    "dep:arboard",
 ]
 # Presenter and rendering API features are independent. Raster/headless are baseline.
 drm = ["dep:drm", "dep:evdev", "dep:emerge_input", "embedded-freetype"]
@@ -133,7 +132,6 @@ glutin_egl_sys = { version = "0.7", optional = true }
 # evdev is retained only for Linux key-code constants, not device/event decoding.
 evdev = { version = "0.13", optional = true }
 emerge_input = { path = "../emerge_input", optional = true }
-arboard = { version = "3.6", default-features = false, features = ["wayland-data-control"], optional = true }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 video-interop = "0.1.3"

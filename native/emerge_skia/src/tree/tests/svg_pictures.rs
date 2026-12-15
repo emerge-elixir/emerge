@@ -120,7 +120,7 @@ fn mixed_sizes_record_once_per_resident_content_not_per_occurrence_or_edit() {
         let n = if distinct { 128 } else { 1 };
         assert_eq!(l.pictures.counts(), (n, n));
         let original = r.draw(640., 180., 1.).unwrap().to_vec();
-        assert!(original.chunks_exact(4).any(|p| p[2] == 255));
+        assert!(original.as_chunks::<4>().0.iter().any(|p| p[2] == 255));
         for (w, cover, tint, scale) in [
             (32., true, true, 1.5),
             (18., false, true, 2.),
@@ -132,7 +132,7 @@ fn mixed_sizes_record_once_per_resident_content_not_per_occurrence_or_edit() {
             assert!(!r.tree.needs_images());
             let pixels = r.draw(640., 180., scale).unwrap();
             if tint {
-                assert!(pixels.chunks_exact(4).any(|p| p == [255, 0, 0, 255]));
+                assert!(pixels.as_chunks::<4>().0.contains(&[255, 0, 0, 255]));
             }
             assert!(r.tree.next_image().is_none());
         }

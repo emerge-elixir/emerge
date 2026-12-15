@@ -59,7 +59,7 @@ fn queued_and_open_images_reveal_dots_once_without_changing_slots_or_pinned_scen
     );
     let dots = loading.rasterize().unwrap();
     assert!(!t.motion_active());
-    assert!(dots.chunks_exact(4).enumerate().all(|(i, rgba)| {
+    assert!(dots.as_chunks::<4>().0.iter().enumerate().all(|(i, rgba)| {
         rgba[3] == 0 || ((28..52).contains(&(i % 80)) && (8..32).contains(&(i / 160)))
     }));
     for x in [40, 120] {

@@ -280,7 +280,12 @@ fn shrinking_a_column_clips_nested_glyphs_without_remeasuring_or_resizing_them()
     let wide = draw(&mut r).to_vec();
     let frames = [bounds(&r, 2), bounds(&r, 3)];
     let mut clipped = wide.clone();
-    for (y, line) in clipped.chunks_exact_mut(180 * 4).enumerate() {
+    for (y, line) in clipped
+        .as_chunks_mut::<{ 180 * 4 }>()
+        .0
+        .iter_mut()
+        .enumerate()
+    {
         let right = if y < 10 { 21 } else { 0 };
         line[4 * right..].fill(0);
     }

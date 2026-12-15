@@ -67,7 +67,9 @@ fn changing_width_reveals_only_the_allocated_slice_of_descendant_ink_and_hits() 
             let plain = render(&mut t, 0);
             let full = plain.rasterize().unwrap();
             assert!(
-                full.chunks_exact(4)
+                full.as_chunks::<4>()
+                    .0
+                    .iter()
                     .enumerate()
                     .any(|(i, p)| i % 200 > 40 && i % 200 < 100 && p[3] > 0)
             );

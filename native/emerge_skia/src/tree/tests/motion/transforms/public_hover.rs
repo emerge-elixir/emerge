@@ -50,8 +50,10 @@ fn public_hover_wires() {
         let origin = first
             .rasterize()
             .unwrap()
-            .chunks_exact(4)
-            .position(|rgba| rgba == plain)
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .position(|rgba| *rgba == plain)
             .unwrap();
         let (x, y) = (origin % w + 130, origin / w + 41);
         let hit = |s: &paint::Scene, x: usize| {

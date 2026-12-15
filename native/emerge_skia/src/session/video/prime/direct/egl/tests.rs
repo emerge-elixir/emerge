@@ -109,14 +109,14 @@ fn scaled_nv12_crop_clamps_luma_and_chroma_before_sampling() {
     let mut bytes = [0; 11 * 6 * 4];
     let info = skia_safe::ImageInfo::new((11, 6), ColorType::RGBA8888, AlphaType::Premul, None);
     assert!(target.read_pixels(&info, &mut bytes, 44, (0, 0)));
-    for (i, p) in bytes.chunks_exact(4).enumerate() {
+    for (i, p) in bytes.as_chunks::<4>().0.iter().enumerate() {
         if (1..10).contains(&(i % 11)) && (1..5).contains(&(i / 11)) {
             assert!(
                 p[0] >= 254 && p[1] <= 3 && p[2] <= 1 && p[3] == 255,
                 "{i} {p:?}"
             );
         } else {
-            assert_eq!(p, [0, 0, 255, 255]);
+            assert_eq!(*p, [0, 0, 255, 255]);
         }
     }
 }

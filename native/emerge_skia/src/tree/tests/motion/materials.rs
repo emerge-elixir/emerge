@@ -510,7 +510,7 @@ fn regular_solid_background_and_inherited_text_ink_match_ordinary_edits() {
     let target = frame(&mut d, at, 90., 30.).rasterize().unwrap();
     assert!(first.rasterize().unwrap() != target);
     assert!(mid.rasterize().unwrap() == target);
-    assert!(target.chunks_exact(4).any(|p| p != &target[..4]));
+    assert!(target.as_chunks::<4>().0.iter().any(|p| p != &target[..4]));
 }
 
 #[test]
@@ -1328,7 +1328,7 @@ fn a_variable_material_directory_is_shared_but_larger_blends_still_need_room() {
     let at = Instant::now();
     let attrs = |n| {
         let fields = |i: usize| {
-            let bg = if i % 3 == 0 {
+            let bg = if i.is_multiple_of(3) {
                 color([i as u8, 0, 0])
             } else {
                 [

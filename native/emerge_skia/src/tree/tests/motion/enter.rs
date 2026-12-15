@@ -45,7 +45,7 @@ fn check(s: &paint::Scene, x: usize, rgb: [u8; 3]) {
             .hits
             .target_at(s.viewport, i as f32 + 0.5, 2.)
             .map(|(_, id, x, y)| (id, x, y));
-        assert_eq!(hit, inside.then(|| (2, i as f64 + 0.5 - x as f64, 2.)));
+        assert_eq!(hit, inside.then_some((2, i as f64 + 0.5 - x as f64, 2.)));
     }
 }
 #[test]

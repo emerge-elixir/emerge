@@ -532,7 +532,7 @@ mod tests {
             for (row, want) in m
                 .buffer()
                 .chunks_exact(m.stride() as usize)
-                .zip(expected.chunks_exact(64 * 4))
+                .zip(expected.as_chunks::<{ 64 * 4 }>().0)
             {
                 for (p, q) in row[..64 * 4]
                     .as_chunks::<4>()

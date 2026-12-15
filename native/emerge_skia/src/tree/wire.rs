@@ -1137,7 +1137,8 @@ fn decode_funded(
     }
     if a.motion_effect == MotionEffect::ChangeHeight && !pixel_axes[1] && !literal_fill[1] {
         a.motion_effect = MotionEffect::ContentHeight;
-        if !(shape == Shape::El || shape == Shape::Column && !a.animation.has_exit() && !disjoint)
+        let plain_column = shape == Shape::Column && !a.animation.has_exit() && !disjoint;
+        if shape != Shape::El && !plain_column
             || a.sizing.height != Length::Content
             || !literal_content_height
             || a.sizing.width != Length::Fill
@@ -1629,7 +1630,7 @@ fn decode_funded(
         {
             a.declared_axes[0] = DeclaredAxis::SampledAuto;
         }
-        if !enter && !(live && a.animation.follows()) {
+        if !(enter || live && a.animation.follows()) {
             spec.apply(raw, 0., &mut a);
             if live && reach.has(78) {
                 // The admitted domain is the unanimated baseline; the writer

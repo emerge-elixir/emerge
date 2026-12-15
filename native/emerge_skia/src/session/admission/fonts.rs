@@ -105,16 +105,12 @@ impl Admission {
                 "display changed or renderer stopped during font registration",
             );
         }
-        if self
-            .state
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |state| {
-                // An unseen startup face needs no aperture; a configure arriving
-                // during preload must not make an otherwise valid startup fail.
-                (state == MAINTENANCE || state == (MAINTENANCE | CANCEL))
-                    .then_some(MAINTENANCE | COMMIT)
-            })
-            .is_err()
-        {
+        // An unseen startup face needs no aperture; a configure arriving
+        // during preload must not make an otherwise valid startup fail.
+        if !self.transition(|state| {
+            (state == MAINTENANCE || state == (MAINTENANCE | CANCEL))
+                .then_some(MAINTENANCE | COMMIT)
+        }) {
             return Err("display changed or renderer stopped during font registration".into());
         }
         writer.set_fonts(catalog);

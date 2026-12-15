@@ -67,7 +67,7 @@ fn zero_width_anchors_keep_two_spaces_and_an_inkless_line() {
         layout(&mut anchored, w);
         layout(&mut translated, w);
         let line = ..height.floor() as usize * w as usize * 4;
-        assert!(anchored.pixels()[line.clone()] == translated.pixels()[line]);
+        assert!(anchored.pixels()[line] == translated.pixels()[line]);
         assert_eq!(origins(&anchored), [[indent, origins(&single)[0][1]]]);
         assert_eq!(bounds(&anchored, 3).y, height);
         assert_eq!(right_edge(&anchored), indent + right_edge(&single));

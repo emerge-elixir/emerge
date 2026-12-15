@@ -164,7 +164,9 @@ fn a_whitespace_run_has_no_terminal_gap_and_its_rule_uses_the_measured_width() {
         r.tree.patch(&set(2, 5, leaf(s))).unwrap();
         let pixels = draw(&mut r);
         let max_x = pixels
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .enumerate()
             .filter(|(_, p)| p[3] != 0)
             .map(|(i, _)| i % 180)

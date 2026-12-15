@@ -682,8 +682,10 @@ fn geometry_painter_replays_registered_outlines_from_the_sealed_frame() {
     let shifted = draw(&spaced);
     assert_ne!(shifted, mono);
     for (a, b) in mono
-        .chunks_exact(120 * 4)
-        .zip(shifted.chunks_exact(120 * 4))
+        .as_chunks::<{ 120 * 4 }>()
+        .0
+        .iter()
+        .zip(shifted.as_chunks::<{ 120 * 4 }>().0)
     {
         assert_eq!(&a[..20 * 4], &b[..20 * 4]);
         assert_eq!(&a[20 * 4..111 * 4], &b[29 * 4..]);

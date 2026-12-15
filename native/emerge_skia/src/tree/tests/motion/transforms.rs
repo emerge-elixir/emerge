@@ -367,7 +367,7 @@ fn a_child_starting_outside_the_scroll_clip_moves_into_its_pixels_and_hit_window
         if visible {
             assert_eq!(hit(&s, 5., 45.), Some((3, 5., 5.)));
         } else {
-            assert!(!hit(&s, 5., 45.).is_some_and(|(id, _, _)| id == 3));
+            assert!(hit(&s, 5., 45.).is_none_or(|(id, _, _)| id != 3));
         }
     }
 }

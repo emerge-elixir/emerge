@@ -19,10 +19,7 @@ pub(super) fn job(
             self.0.fetch_sub(1, Ordering::Release);
         }
     }
-    count
-        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
-            (n < 32).then_some(n + 1)
-        })
+    crate::tree::storage::try_claim(count, 1, 32)
         .map_err(|_| rustler::Error::Term(Box::new(busy())))?;
     let slot = Slot(count);
     std::thread::Builder::new()

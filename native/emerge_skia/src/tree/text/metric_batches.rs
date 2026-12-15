@@ -47,7 +47,7 @@ fn face(i: usize) -> Face {
         } else {
             Family::Sans
         },
-        weight: if i % 2 == 0 {
+        weight: if i.is_multiple_of(2) {
             Weight::Regular
         } else {
             Weight::Bold

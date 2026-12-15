@@ -200,7 +200,7 @@ fn a_late_segment_sample_keeps_the_previous_goal_but_not_a_replayed_sibling_anch
             "ease_in",
             vec![
                 (1000, 300., 72.5),
-                (1500, 170., 237.90179),
+                (1500, 170., 237.901_8),
                 (2000, 40., 560.),
             ],
         ),

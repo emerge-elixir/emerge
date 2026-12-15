@@ -79,13 +79,12 @@ fn withdrawing_a_held_weight_releases_470_to_the_passive_peer() {
                     .unwrap();
                 plain.refresh(w * scale, h * scale, scale).unwrap();
                 let d = plain.seal().unwrap();
-                for i in 0..3 {
+                for (i, expected) in sizes.into_iter().enumerate() {
                     let f = t.layers.frames[t.elements.ids[&(2 + i as u64)]];
                     let v = if axis == 1 { f.width } else { f.height };
                     assert!(
-                        (f64::from(v / scale) - sizes[i]).abs() < 0.001,
-                        "{axis}/{ms} owner {i}: {v}, expected {}",
-                        sizes[i]
+                        (f64::from(v / scale) - expected).abs() < 0.001,
+                        "{axis}/{ms} owner {i}: {v}, expected {expected}"
                     );
                 }
                 assert!(s.rasterize().unwrap() == d.rasterize().unwrap());

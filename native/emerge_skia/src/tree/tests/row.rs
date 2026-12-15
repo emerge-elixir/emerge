@@ -172,7 +172,7 @@ fn narrowing_a_row_clips_the_existing_glyph_run_without_measuring_it_again() {
     let wide = draw(&mut r).to_vec();
     let frame = bounds(&r, 2);
     let mut cropped = wide.clone();
-    for line in cropped.chunks_exact_mut(180 * 4) {
+    for line in cropped.as_chunks_mut::<{ 180 * 4 }>().0 {
         line[21 * 4..].fill(0)
     }
     assert_ne!(cropped, wide);
