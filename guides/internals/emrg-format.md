@@ -229,8 +229,9 @@ and the historical rollout. No extension or family bits are exchanged.
   slots. Validate every row and charge reachable intermediate data and the
   compiled row index; the index is not on the wire. Detached output uses key zero.
 - **Entrance (`66`).** Only a new live attachment captures an entrance; later
-  edits cannot replay it. Paint entrances can run on layout containers. On an
-  eligible El, a change may take over captured literal dimensions, translation,
+  edits cannot replay it. Bounded paint entrances can run on layout containers,
+  images, SVGs, videos, text editors and sliders. On an eligible El, a change
+  may take over captured literal dimensions, translation,
   rotation, scale or alpha. Each successor starts at its installed source with
   its own timing. Only installation of the release frame starts pending runs.
   A withdrawn field returns to its authored value. Detached output ignores the clock.

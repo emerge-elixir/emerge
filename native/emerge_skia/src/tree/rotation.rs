@@ -319,7 +319,7 @@ impl Subtree {
 
         if self.mounted_enter
             && (a.states.any()
-                && (!shape.layout_container() || a.animation.has_exit() || !a.states.lifecycle_ink)
+                && (!shape.paints_box() || a.animation.has_exit() || !a.states.lifecycle_ink)
                 || !opposite
                     && captured & motion::fields::Field::Turn.bit() != 0
                     && a.rotation != Rotation::default()

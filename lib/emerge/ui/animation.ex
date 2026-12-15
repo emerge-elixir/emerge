@@ -86,9 +86,11 @@ defmodule Emerge.UI.Animation do
   it is added later to an already retained node.
 
   The enter spec is captured at mount time, so changing it later does not
-  affect the currently running enter animation. A layout container can enter
-  with paint translation, rotation, scale or opacity. Its children move
-  together without changing the space allocated to its siblings.
+  affect the currently running enter animation. Layout containers, images,
+  SVGs, videos, text inputs, multiline inputs and sliders can enter with paint
+  translation, rotation, scale, opacity and solid background, border or font
+  colors. The painted box, including its children and hit targets, moves
+  without changing the space allocated to siblings.
 
   When an enter animation finishes, the element renders with its plain attrs
   again. To end on a different value, set it as a plain attr too.
@@ -309,9 +311,8 @@ defmodule Emerge.UI.Animation do
       ], text("Moving"))
 
   On such a card, `Interactive.mouse_over/1`, `Interactive.focused/1` and
-  `Interactive.mouse_down/1`
-  may select solid background, border or font colors, or opacity between 0 and 1,
-  when neither animation owns the selected channel. Selection follows installed hit geometry;
+  `Interactive.mouse_down/1` may override solid background, border or font
+  colors, or opacity between 0 and 1. Selection follows installed hit geometry;
   entering or leaving the card does not restart its slide or resize.
 
   Content width and height also transition when text, children or intrinsic font/image
@@ -407,7 +408,7 @@ defmodule Emerge.UI.Animation do
 
   On an El, a literal pixel width or height
   entrance can hand off to a change on that axis alongside regular translation,
-  opacity, or solid background/font color. If the entrance animates both axes,
+  opacity, or solid background, border or font color. If the entrance animates both axes,
   either or both can have change policies. Each changed target starts from its
   axis’s final entrance size and follows its own duration and curve. An unchanged
   target releases directly to its authored size.
@@ -420,8 +421,8 @@ defmodule Emerge.UI.Animation do
   likewise hand off with or without a size change. Rotation retains its authored
   angle: a target of 720 degrees is not the same change as a target of 360.
   Regular paint may run alongside changes only on different fields. On an
-  eligible El without an exit, hover, focus and press may select solid background,
-  border or font colors and bounded opacity that none of the clocks owns.
+  eligible box without an exit, hover, focus and press may override solid
+  background, border or font colors and bounded opacity even while animated.
   Selecting or clearing a style does not restart the entrance or its successors.
   """
   @spec animate_enter(keyframes(), number(), curve()) :: animate_enter_attr()

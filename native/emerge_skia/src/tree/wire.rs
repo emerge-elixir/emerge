@@ -361,14 +361,13 @@ pub(super) fn change_timing(data: &[u8]) -> Result<ChangeTiming> {
     Ok(axes)
 }
 impl MotionEffect {
-    // A group keeps exact turn and zoom scalars in slots 1 and 3. Slot 0
-    // is available because a material table cannot follow a captured entrance.
+    // A single changed axis may need slot 0 for timing. Otherwise keep
+    // slot 1 free for the slider value or a change group's exact turn.
     fn entrance_slot(self) -> usize {
-        if matches!(self, Self::ChangeGroup(..)) {
-            0
-        } else {
-            1
-        }
+        usize::from(matches!(
+            self,
+            Self::ChangeWidth | Self::ChangeHeight | Self::PaintSize(..)
+        ))
     }
     fn handoff_mask(self) -> Option<u8> {
         match self {
@@ -455,9 +454,6 @@ fn decode_attrs(raw: &[u8], shape: Shape) -> Result<(Attrs, key_bindings::Offset
     decode_funded(raw, shape, None, &Default::default(), false)
 }
 impl Shape {
-    fn paints_box(self) -> bool {
-        !matches!(self, Self::Text | Self::Empty)
-    }
     fn reflow_card(self, axis: usize) -> bool {
         matches!(
             self,
@@ -717,7 +713,7 @@ fn decode_funded(
                         Some(reach.max_font.max(reach.max_gap * (4. * u16::MAX as f64)));
                     continue;
                 }
-                if !(shape.layout_container() && spec.supports_enter(&reach)
+                if !(shape.paints_box() && spec.supports_enter(&reach)
                     || shape == Shape::El
                         && (spec.entrance_axes(&reach).is_some()
                             || reach.only(&[78])
@@ -920,7 +916,7 @@ fn decode_funded(
                 MotionEffect::ColumnKeyframes(false),
             ][axis];
             a.animation.0 |= AnimationDecl::FOLLOW;
-            a.shape_at[1] = offset as u32;
+            a.shape_at[a.motion_effect.entrance_slot()] = offset as u32;
             a.shape_at[2] = FILL_TO_PIXEL;
             a.shape_at[3] = 2;
         } else if change {
@@ -1369,9 +1365,7 @@ fn decode_funded(
         }
         paint_angle |= reach.has(33);
         paint_scale |= reach.has(34);
-        if states.any()
-            && (!shape.layout_container() || a.animation.has_exit() || !states.lifecycle_ink)
-        {
+        if states.any() && (a.animation.has_exit() || !states.lifecycle_ink) {
             return Err("unsupported enter animation with interaction overrides".into());
         }
         if a.changes() || regular.is_some() {

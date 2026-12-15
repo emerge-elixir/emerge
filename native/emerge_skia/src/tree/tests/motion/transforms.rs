@@ -36,6 +36,15 @@ fn hit(s: &paint::Scene, x: f32, y: f32) -> Option<(u64, f64, f64)> {
 
 #[test]
 fn painted_controls_keep_their_local_picks_and_ink_when_a_slider_value_changes() {
+    painted_controls(false);
+}
+
+#[test]
+fn a_slider_value_edit_during_entrance_preserves_the_capture_and_installed_handoff() {
+    painted_controls(true);
+}
+
+fn painted_controls(enter: bool) {
     use interaction::styles;
     let fields = |step: u8, mask| {
         let u = f64::from(step) / 4.;
@@ -68,6 +77,18 @@ fn painted_controls_keep_their_local_picks_and_ink_when_a_slider_value_changes()
         state(59, &[vec![17, 0, 30, 220, 0]]),
         state(60, &[color([0, 0, 200])]),
     ];
+    let mounted = if enter {
+        let mut capture = keyframes(
+            &[block(&fields(4, 0)), block(&fields(0, 0))],
+            100.,
+            "linear",
+            &[0],
+        );
+        capture[0] = 66;
+        [vec![capture], animated.to_vec()].concat()
+    } else {
+        animated.to_vec()
+    };
     let control = |extra: &[Bytes], paint: &[Bytes]| {
         block(&[&[px(1, 80.), px(2, 40.)][..], extra, paint].concat())
     };
@@ -101,7 +122,7 @@ fn painted_controls_keep_their_local_picks_and_ink_when_a_slider_value_changes()
     for headroom in [0, 80] {
         let mut p = Publisher::new(headroom);
         let mut t = Tree::for_session(headroom);
-        p.apply(&doc(25., &animated, &animated), 1.)
+        p.apply(&doc(25., &mounted, &mounted), 1.)
             .unwrap()
             .install_at(&mut t, at);
         present_initial(&mut t, at, 100., 100., 1.);
@@ -110,10 +131,17 @@ fn painted_controls_keep_their_local_picks_and_ink_when_a_slider_value_changes()
             Attachment(k, t.elements.slots[k].attachment)
         });
         let styles = styles::Inbox::default();
-        let pins = [(0, 0), (1, 1), (2, 3), (3, 7), (4, 0)].map(|(step, mask)| {
-            let time = at + Duration::from_millis(u64::from(step) * 25);
-            let value = if step < 2 { 25. } else { 75. };
-            if step == 2 {
+        let samples = if enter {
+            // Prepare the release at 100ms, install at 150ms. The last sample
+            // is halfway through the successor, not at its terminal key.
+            [(0, 4, 0), (25, 3, 1), (50, 2, 3), (100, 0, 7), (200, 2, 0)]
+        } else {
+            [(0, 0, 0), (25, 1, 1), (50, 2, 3), (75, 3, 7), (100, 4, 0)]
+        };
+        let pins = samples.map(|(ms, step, mask)| {
+            let time = at + Duration::from_millis(ms);
+            let value = if ms < 50 { 25. } else { 75. };
+            if ms == 50 {
                 p.apply(&set(3, 13, slider(value, &animated)), 1.)
                     .unwrap()
                     .install_at(&mut t, time);
@@ -135,7 +163,13 @@ fn painted_controls_keep_their_local_picks_and_ink_when_a_slider_value_changes()
                 .unwrap()
                 .install(&mut plain);
             plain.refresh(100., 100., 1.).unwrap();
-            (t.seal().unwrap(), plain.seal().unwrap())
+            let frame = t.seal().unwrap();
+            if enter && ms == 100 {
+                t.motion_endpoints()
+                    .observe(at + Duration::from_millis(150));
+                assert!(t.motion_active());
+            }
+            (frame, plain.seal().unwrap())
         });
         for (i, (frame, expected)) in pins.into_iter().enumerate() {
             assert!(

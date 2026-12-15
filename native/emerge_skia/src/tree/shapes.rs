@@ -148,6 +148,9 @@ define_shapes!(
 );
 
 impl Shape {
+    pub fn paints_box(self) -> bool {
+        !matches!(self, Self::Text | Self::Empty)
+    }
     pub fn layout_container(self) -> bool {
         matches!(
             self,

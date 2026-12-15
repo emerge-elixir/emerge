@@ -74,6 +74,45 @@ defmodule EmergeSkia.BlockPaintAnimationTest do
   end
 
   for policy <- [:reject, :warn_and_skip] do
+    test "#{policy} captures a paint entrance on media and controls and releases to the latest base" do
+      enter = Animation.animate_enter([last(), last()], 700, :linear)
+      captured = pixels(last())
+      base = pixels(first())
+      assert pixels([enter | first()]) == base
+      restored = pixels([])
+      refute restored in [base, captured]
+
+      {pid, renderer} =
+        Headless.mount({80, 240}, fn -> scene([enter | first()]) end, [:pointer_button],
+          unsupported_features: unquote(policy)
+        )
+
+      Headless.pixels_matching(&(&1 == captured))
+      BoxAssertions.click(renderer, {40.0, 12.0}, :photo, {24.0, 20.0})
+      send(pid, {:scene, fn -> scene([]) end})
+      Headless.pixels_matching(&(&1 == restored))
+      BoxAssertions.click(renderer, {40.0, 12.0}, :photo, {40.0, 12.0})
+    end
+
+    test "#{policy} hands off from a transparent entrance to regular key zero on every box" do
+      hidden = [Transform.alpha(0)]
+      enter = Animation.animate_enter([hidden, hidden], 300, :linear)
+      regular = Animation.animate([first(), last()], 400, :linear)
+      start = pixels(first())
+      final = pixels(last())
+      blank = pixels(hidden)
+      assert pixels([enter, regular]) == start
+
+      Headless.mount({80, 240}, fn -> scene([enter, regular]) end, [],
+        unsupported_features: unquote(policy)
+      )
+
+      Headless.pixels_matching(&(&1 == blank))
+      Headless.pixels_matching(&(&1 == start))
+      Headless.pixels_matching(&(&1 not in [blank, start, final]))
+      Headless.pixels_matching(&(&1 == final))
+    end
+
     test "#{policy} samples media and controls as whole boxes, including inverse picks and restored files" do
       base = [Background.image(@svg)]
       run = [Animation.animate([first(), last()], 400, :linear) | base]

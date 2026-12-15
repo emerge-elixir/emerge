@@ -1454,7 +1454,7 @@ defmodule EmergeSkia.FeatureProjection do
 
           if content_lifecycle?(kind, attrs, spec, :enter) or
                ((kind == :el or
-                   (kind in @containers and
+                   (kind in @paint_boxes and
                       is_nil(attrs[:animate_change]) and entrance?(spec) and
                       successor?(attrs[:animate]))) and
                   enter_styles?(attrs, spec) and
