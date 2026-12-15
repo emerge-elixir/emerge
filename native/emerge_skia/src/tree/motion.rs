@@ -397,6 +397,7 @@ impl Track {
             self.pose.decor.background_gradient = a.decor.background_gradient;
             self.pose.backdrop = a.backdrop;
             self.pose.backdrop_fit = a.backdrop_fit;
+            self.pose.backdrop_mix = a.backdrop_mix;
         }
         if inks & wire::states::FONT != 0 {
             self.pose.color = a.color;

@@ -233,6 +233,9 @@ impl States {
                                 next.background = None;
                                 next.decor.background_gradient = Default::default();
                                 r.background(&mut next, raw, shape)?;
+                                if a.file_exit() {
+                                    next.bind_exit_file(raw, a.backdrop, a.backdrop_fit)?;
+                                }
                             }
                             63 if shape == Shape::Image && next.svg_expected => {
                                 (next.svg_color, next.svg_gradient) = r.ink(raw)?

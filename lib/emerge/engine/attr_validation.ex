@@ -263,6 +263,16 @@ defmodule Emerge.Engine.AttrValidation do
     [first | rest] = normalized
     first_keys = first |> Map.keys() |> MapSet.new()
 
+    # Compare files across intervening solids. A file and a gradient must
+    # not appear together just because the first key was a solid color.
+    reference =
+      if owner_name == "animate_exit" and Map.has_key?(first, :background) do
+        material = Enum.find(normalized, first, &(not valid_color?(&1[:background])))
+        %{first | background: material.background}
+      else
+        first
+      end
+
     if MapSet.size(first_keys) == 0 do
       raise ArgumentError, "#{owner_name} keyframes must not be empty"
     end
@@ -276,7 +286,7 @@ defmodule Emerge.Engine.AttrValidation do
               "#{owner_name} keyframe #{index} must use the same attribute set as keyframe 1"
       end
 
-      Enum.each(first, fn {key, first_value} ->
+      Enum.each(reference, fn {key, first_value} ->
         validate_animation_compatibility!(
           owner_name,
           key,
@@ -410,6 +420,12 @@ defmodule Emerge.Engine.AttrValidation do
             validate_border_width!(attrs_owner, value)
             value
 
+          :background ->
+            case normalize_decorative_value!(attrs_owner, key, value) do
+              {:image, source} -> {:image, source, :cover}
+              other -> other
+            end
+
           :layout_scale ->
             validate_layout_scale_attr!(attrs_owner, value)
             value
@@ -500,6 +516,19 @@ defmodule Emerge.Engine.AttrValidation do
     if border_width_shape(first) != border_width_shape(other) do
       raise ArgumentError,
             "#{owner_name} keyframe #{index} must keep :border_width in the same variant as keyframe 1"
+    end
+  end
+
+  defp validate_animation_compatibility!(
+         "animate_exit",
+         :background,
+         {:image, _, _} = file,
+         other,
+         index
+       ) do
+    unless file == other or valid_color?(other) do
+      raise ArgumentError,
+            "animate_exit keyframe #{index} must use a solid color or an image with the same source and fit"
     end
   end
 

@@ -224,6 +224,146 @@ fn a_frozen_file_blends_premultiplied_pixels_including_holes_and_uncovered_margi
     }
 }
 
+fn to_file(name: &str) -> Bytes {
+    let policy = exit(keyframes(
+        &[
+            block(&[color([0, 255, 0])]),
+            block(&[art(name)]),
+            block(&[color([0, 0, 255])]),
+        ],
+        200.,
+        "linear",
+        &[0],
+    ));
+    bar(&[policy])
+}
+
+#[test]
+fn the_installed_destination_is_hidden_until_the_cut_and_frozen_across_both_segments() {
+    let mut l = loader();
+    let at = Instant::now();
+    let ms = |n| at + Duration::from_millis(n);
+    for headroom in [0, 80] {
+        let wire = strip(to_file(GRID));
+        let mut d = Tree::default();
+        d.upload(&wire).unwrap();
+        assert_eq!(d.encode(), wire);
+        assert!(!d.needs_images());
+        let red = draw(&mut d, at).rasterize().unwrap();
+        let mut picture = Tree::default();
+        picture.upload(&strip(card(art(GRID), false))).unwrap();
+        load(&mut picture, &mut l);
+        let image = draw(&mut picture, at).rasterize().unwrap();
+        let mut t = Tree::for_session(headroom);
+        let mut p = Publisher::new(headroom);
+        p.apply(&wire, 1.).unwrap().install_at(&mut t, at);
+        assert_eq!(draw(&mut t, at).rasterize().unwrap(), red);
+        load(&mut t, &mut l);
+        let shown = draw(&mut t, ms(10));
+        assert_eq!(shown.rasterize().unwrap(), red);
+        t.refresh_images();
+        let stale = t.next_image().unwrap().0;
+        p.apply_with_frame(&patch(2, 0, &[]), 1., None, shown.exit_frame.clone())
+            .unwrap()
+            .install_at(&mut t, ms(20));
+        assert!(!t.complete_image(&stale, Source::Failed));
+        assert_eq!(draw(&mut t, ms(20)).rasterize().unwrap(), red);
+        t.motion_endpoints().observe(ms(30));
+        let entering = draw(&mut t, ms(80));
+        let file = draw(&mut t, ms(130));
+        let leaving = draw(&mut t, ms(180));
+        let end = draw(&mut t, ms(230));
+        let blue = end.rasterize().unwrap();
+        assert_eq!(&blue[..4], &[0, 0, 255, 255]);
+        assert_eq!(file.rasterize().unwrap(), image);
+        for (mid, base) in [(&entering, &red), (&leaving, &blue)] {
+            let pixels = mid.rasterize().unwrap();
+            for ((&a, &b), x) in image.iter().zip(base).zip(pixels) {
+                assert!((i16::from(a) + i16::from(b) - 2 * i16::from(x)).abs() <= 3);
+            }
+            assert!(mid.hits.target_at(mid.viewport, 6., 2.).is_none());
+        }
+        assert_eq!(shown.rasterize().unwrap(), red);
+        assert!(!t.needs_images());
+    }
+}
+
+#[test]
+fn a_changed_exit_destination_cannot_replay_an_old_file_or_a_stale_ticket() {
+    let mut l = loader();
+    let at = Instant::now();
+    let mut t = Tree::for_session(0);
+    let mut p = Publisher::new(0);
+    let wire = strip(to_file(GRID));
+    p.apply(&wire, 1.).unwrap().install_at(&mut t, at);
+    load(&mut t, &mut l);
+    let shown = draw(&mut t, at);
+    let mut d = Tree::default();
+    d.upload(&wire).unwrap();
+    let policy = |source| {
+        exit(keyframes(
+            &[block(&[color([0; 3])]), block(&[art(source)])],
+            100.,
+            "linear",
+            &[0],
+        ))
+    };
+    for conflict in [
+        block(&[art(WIDE), policy(GRID)]),
+        bar(&[state(46, &[art(WIDE)]), policy(GRID)]),
+        bar(&[exit(keyframes(
+            &[
+                block(&[color([0; 3])]),
+                block(&[art(GRID)]),
+                block(&[art(WIDE)]),
+            ],
+            100.,
+            "linear",
+            &[0],
+        ))]),
+    ] {
+        let bad = set_bar(conflict);
+        let err = d.patch(&bad).unwrap_err();
+        assert!(err.contains("source and fit"), "{err}");
+        assert_eq!(p.apply(&bad, 1.).err().unwrap(), err);
+        assert_eq!(d.encode(), wire);
+    }
+    let target = crate::tree::images::Site::Background(t.elements.ids[&2]);
+    t.refresh_images();
+    let stale = t.next_image().unwrap().0;
+    p.apply(&set_bar(to_file(WIDE)), 1.)
+        .unwrap()
+        .install_at(&mut t, at);
+    assert!(matches!(
+        t.elements.images.source_at(target),
+        Source::Pending
+    ));
+    assert!(!t.complete_image(&stale, Source::Failed));
+    let remove = patch(2, 0, &[]);
+    let err = p
+        .apply_with_frame(&remove, 1., None, shown.exit_frame.clone())
+        .err()
+        .unwrap();
+    assert!(err.contains("not in the installed frame"), "{err}");
+    load(&mut t, &mut l);
+    let updated = draw(&mut t, at);
+    assert_eq!(updated.rasterize().unwrap(), shown.rasterize().unwrap());
+    p.apply_with_frame(&remove, 1., None, updated.exit_frame.clone())
+        .unwrap()
+        .install_at(&mut t, at);
+    let ghost = draw(&mut t, at);
+    t.motion_endpoints().observe(at);
+    let file = draw(&mut t, at + Duration::from_millis(100));
+    let mut ordinary = Tree::default();
+    ordinary.upload(&strip(card(art(WIDE), false))).unwrap();
+    load(&mut ordinary, &mut l);
+    assert_eq!(
+        file.rasterize().unwrap(),
+        draw(&mut ordinary, at).rasterize().unwrap()
+    );
+    assert_eq!(ghost.rasterize().unwrap(), shown.rasterize().unwrap());
+}
+
 #[test]
 fn long_color_exits_require_common_nonterminal_stride_before_publication() {
     let row = block(&[color([0, 0, 200])]);

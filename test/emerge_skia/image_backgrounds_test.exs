@@ -99,7 +99,7 @@ defmodule EmergeSkia.ImageBackgroundsTest do
     )
   end
 
-  for policy <- [:reject, :warn_and_skip], source <- [:base, :hover] do
+  for policy <- [:reject, :warn_and_skip], source <- [:base, :hover, :regular] do
     test "#{policy} blends the installed #{source} image into a color without fading the border or child" do
       art = Background.uncropped("test_assets/single_axis_wide.svg")
 
@@ -107,14 +107,11 @@ defmodule EmergeSkia.ImageBackgroundsTest do
         case unquote(source) do
           :base -> [art]
           :hover -> [Background.color(:white), Interactive.mouse_over([art])]
+          :regular -> [Animation.animate([[art], [art]], 100, :linear)]
         end
 
-      exit =
-        Animation.animate_exit(
-          [[Background.color(:green)], [Background.color(:blue)]],
-          500,
-          :linear
-        )
+      first_key = if unquote(source) == :base, do: art, else: Background.color(:green)
+      exit = Animation.animate_exit([[first_key], [Background.color(:blue)]], 500, :linear)
 
       scene = row([], [panel([exit | fields])])
       first = frame(row([], [panel([art])]), 40, 40)
@@ -156,6 +153,73 @@ defmodule EmergeSkia.ImageBackgroundsTest do
     end
   end
 
+  for policy <- [:reject, :warn_and_skip] do
+    test "#{policy} keeps a destination file hidden until the color exits" do
+      art = Background.uncropped("test_assets/single_axis_wide.svg")
+      blue = Background.color(:blue)
+      exit = Animation.animate_exit([[Background.color(:green)], [art]], 480, :linear)
+      plain = row([], [panel([blue])])
+      scene = row([], [panel([blue, exit])])
+      first = frame(plain, 40, 40)
+      assert frame(scene, 40, 40) == first
+      warm = row([], [panel([art])])
+      last = frame(warm, 40, 40)
+
+      {pid, _} =
+        Headless.mount({40, 40}, fn -> warm end, [], unsupported_features: unquote(policy))
+
+      Headless.pixels_matching(&(&1 == last))
+      send(pid, {:scene, fn -> scene end})
+      Headless.pixels_matching(&(&1 == first))
+      send(pid, {:scene, fn -> row([], []) end})
+      assert Headless.pixels() == first
+
+      mid =
+        Headless.pixels_matching(fn p ->
+          case px(p, 40, 10, 15) do
+            <<red, 0, blue, 255>> when blue in 60..195 -> red + blue == 255
+            _ -> false
+          end
+        end)
+
+      <<_, _, b, _>> = px(mid, 40, 10, 15)
+      assert px(mid, 40, 10, 5) == <<0, 0, b, b>>
+      assert px(mid, 40, 20, 20) == <<0, 255, 0, 255>>
+      Headless.pixels_matching(&(&1 == last))
+      Headless.pixels_matching(&(&1 == :binary.copy(<<0>>, 40 * 40 * 4)))
+    end
+  end
+
+  test "only exits can mix solids with one file and fit" do
+    file = Background.uncropped("test_assets/single_axis_wide.svg")
+    solid = Background.color(:green)
+    assert panel([Animation.animate_exit([[file], [solid]], 100, :linear)])
+
+    for conflict <- [
+          Background.image("test_assets/single_axis_wide.svg"),
+          Background.uncropped("test_assets/alpha_grid.png")
+        ] do
+      assert_raise ArgumentError, ~r/same source and fit/, fn ->
+        panel([Animation.animate_exit([[solid], [file], [solid], [conflict]], 100, :linear)])
+      end
+    end
+
+    for keys <- [
+          [solid, file, Background.color(gradient([:red, :blue]))],
+          [Background.color(gradient([:red, :blue])), file]
+        ] do
+      assert_raise ArgumentError, fn ->
+        panel([Animation.animate_exit(Enum.map(keys, &[&1]), 100, :linear)])
+      end
+    end
+
+    for run <- [&Animation.animate/3, &Animation.animate_enter/3] do
+      assert_raise ArgumentError, ~r/compatible variant/, fn ->
+        panel([run.([[solid], [file]], 100, :linear)])
+      end
+    end
+  end
+
   test "file backgrounds require a block box, including in dormant styles" do
     file = Background.image("test_assets/single_axis_wide.svg")
     attrs = [width(px(20)), height(px(20)), file]
@@ -181,6 +245,7 @@ defmodule EmergeSkia.ImageBackgroundsTest do
 
     for bg <- [
           file,
+          Animation.animate_exit([[Background.color(:red)], [file]], 100, :linear),
           Interactive.mouse_over([file]),
           Interactive.focused([file]),
           Interactive.mouse_down([file])

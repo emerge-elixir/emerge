@@ -124,12 +124,7 @@ impl Departure {
                     .filter(|&p| e.slots[p].shape == Shape::Slider && e.slots[root].slot.is_none())
                     .map(|_| usize::from(sequence));
                 capture.branch(root, role)?;
-                let installed = &capture.entries[0].1;
-                let from = from.for_cut(
-                    &r.block,
-                    r.stats.enter_axes(),
-                    installed.block.styled(installed.frozen_style),
-                )?;
+                let from = from.for_cut(&r.block, r.stats.enter_axes(), &capture.entries[0].1)?;
                 let loans = capture.loans.into_boxed_slice();
                 let entries = capture.entries.into_boxed_slice();
                 let owned = (!loans.is_empty()).then(|| {

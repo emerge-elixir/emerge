@@ -44,7 +44,8 @@ defmodule Emerge.UI.Animation do
     metrics. A supported interaction color temporarily replaces only the ink
   - compatible gradients and shadows can share a regular spec with padding,
     border widths, rounded corners and spacing
-  - image backgrounds must keep the same source and fit across keyframes
+  - image backgrounds must keep the same source and fit across keyframes;
+    exits can mix that file with solid colors
   - `Border.shadow/1` and `Border.glow/2` must keep the same shadow count in
     each keyframe
 
@@ -128,13 +129,25 @@ defmodule Emerge.UI.Animation do
   on exit; siblings follow its sampled extent without restoring its input. A
   retained child moved elsewhere remains live at its new site.
 
-  A solid `Background.color/1` exit starts from the last displayed color,
-  including a hover color or an interrupted animation. If the box had no
-  background, it starts transparent. The first key still needs a color, but
-  only the later keys supply destinations. A displayed file background
-  crossfades into the first destination color. Transparent pixels and gaps
-  around a `:contain` image fill gradually. The child and border stay visible.
-  A gradient cannot be the source of a solid color exit.
+  A background exit starts from the last displayed paint, including a hover
+  color or an interrupted animation. If the box had no background, it starts
+  transparent. The first key still needs a background, but only the later
+  keys supply destinations.
+
+  A file background can crossfade to a solid color or vice versa. Transparent
+  pixels and gaps around a `:contain` image change gradually. The child and
+  border stay visible. Use the same file and fit throughout; gradient and
+  file-to-file transitions are not supported.
+
+      Animation.animate_exit(
+        [[Background.color(:blue)], [Background.uncropped("images/logo.svg")]],
+        250,
+        :linear
+      )
+
+  A destination file loads while the element is mounted. Removal freezes
+  the image state from the last displayed frame, so a late load cannot
+  replace it during the exit.
 
       el(
         [

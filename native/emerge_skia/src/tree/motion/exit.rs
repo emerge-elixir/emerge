@@ -62,21 +62,32 @@ impl Pose {
     pub fn length(self, i: usize) -> f64 {
         f64::from(self.extent[i]) / f64::from(self.scale)
     }
-    pub fn background(self) -> u32 {
-        self.ink[0].unwrap_or(0)
+    pub fn background(self) -> Option<u32> {
+        self.ink[0]
     }
     pub fn for_cut(
         mut self,
         b: &declaration::Block,
         enter: u8,
-        installed: &Attrs,
+        root: &declaration::Record,
     ) -> Result<Self, String> {
         let a = &b.attrs;
         if a.background_exit() {
             // A new policy can arrive before its base is displayed. The frozen
             // root includes the installed interaction mask and any sampled ink.
+            let installed = root.block.styled(root.frozen_style);
             installed.check_exit_background()?;
-            self.ink[0] = installed.background;
+            if a.file_exit()
+                && (installed.backdrop_fit != a.backdrop_fit
+                    || installed
+                        .backdrop
+                        .differs(&root.block.raw, a.backdrop, &b.raw))
+            {
+                return Err("exit image destination is not in the installed frame".into());
+            }
+            // None now denotes an actual displayed file, not missing paint.
+            self.ink[0] = (installed.backdrop.len == 0 || installed.backdrop_mix == 255)
+                .then_some(installed.background.unwrap_or(0));
         }
         let regular = if a.animation.follows() {
             Spec::from_attrs(a, &b.raw).cut_channels(&b.raw).0

@@ -84,6 +84,7 @@ impl Curve {
 pub(super) struct Reach {
     fields: u32,
     pub(super) backdrop: Option<(decoration::Bytes, ImageFit)>,
+    file_destination: bool,
     pub max_font: f64,
     pub max_border: f64,
     pub max_radius: f64,
@@ -130,6 +131,9 @@ impl Reach {
         self.max_offset
     }
 }
+// A file cannot collide with a packed u32 solid in the scalar row reader.
+const FILE: f64 = -1.;
+
 // Both readers validate each framed row; only tracks that can run need a fixed stride.
 #[derive(PartialEq, Eq, Clone, Copy)]
 enum Mode {
@@ -240,11 +244,12 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
             }
             fields |= bit;
             match tag {
-                12 if !exit && k.0.first() == Some(&2) => {
+                12 if k.0.first() == Some(&2) => {
                     k.byte()?;
                     let src = k.artwork(raw, false)?;
                     let fit = k.image_fit(true)?;
-                    if i == 0 {
+                    reach.file_destination |= exit && i != 0;
+                    if i == 0 || exit && reach.backdrop.is_none() {
                         reach.backdrop = Some((src, fit));
                     } else if !reach
                         .backdrop
@@ -257,7 +262,7 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
                     continue;
                 }
                 12 | 15 | 17 => {
-                    if tag == 12 && (reach.backdrop.is_some() || k.byte()? != 0) {
+                    if tag == 12 && (!exit && reach.backdrop.is_some() || k.byte()? != 0) {
                         return Err("expected a solid animated background".into());
                     }
                     k.color()?;
@@ -386,16 +391,25 @@ pub(super) fn content_height(data: &[u8], exit: bool) -> Option<f64> {
     check_duration(ms, cycles).ok()?;
     (px <= ENTER_OFFSET_LIMIT).then_some(px)
 }
-pub(super) fn validate_exit(data: &[u8]) -> Result<(Option<u8>, bool)> {
+pub(super) struct Exit {
+    pub axes: Option<u8>,
+    pub background: bool,
+    pub file: Option<(decoration::Bytes, ImageFit)>,
+}
+pub(super) fn validate_exit(raw: &[u8], data: &[u8]) -> Result<Exit> {
     let mut r = Reader(data);
-    let reach = rows(&mut r, Mode::Exit, data)?;
+    let reach = rows(&mut r, Mode::Exit, raw)?;
     let (ms, _, cycles) = timing(&mut r, true)?;
     check_duration(ms, cycles)?;
     let axes = u8::from(reach.has(1)) | (u8::from(reach.has(2)) << 1);
     let bounded = !reach.symbolic
         && reach.max_offset <= ENTER_OFFSET_LIMIT
         && reach.max_px.iter().all(|n| *n <= ENTER_OFFSET_LIMIT);
-    Ok((bounded.then_some(axes), reach.has(12)))
+    Ok(Exit {
+        axes: bounded.then_some(axes),
+        background: reach.has(12),
+        file: reach.backdrop.filter(|_| reach.file_destination),
+    })
 }
 /// One-shot layout only needs the first row, but *every* endpoint and timing
 /// field must validate. No fixed-stride Spec or live length track is built.
@@ -1033,11 +1047,6 @@ impl Spec {
             };
         }
         std::iter::from_fn(move || {
-            // File source and fit were proven identical and bound at admission.
-            // Only its constant-length header is read on a paint pulse.
-            if let [12, 2, _, hi, lo, ..] = data {
-                data = &data[6 + usize::from(u16::from_be_bytes([*hi, *lo]))..];
-            }
             while let Some((&tag, rest)) = data.split_first()
                 && self.material.is_some_and(|t| {
                     t.compound() && Material::for_tag(tag).is_some_and(|k| t.has(k))
@@ -1051,7 +1060,12 @@ impl Spec {
             let skip = usize::from(matches!(tag, 1 | 2)); // validated pixel discriminator
             let ink = matches!(tag, 12 | 15 | 17);
             let mut packed = None;
-            if ink {
+            if let [12, 2, _, hi, lo, ..] = data {
+                // The source and fit were checked at admission. Only the
+                // constant-size header is read on a pulse.
+                packed = Some(FILE);
+                data = &data[6 + usize::from(u16::from_be_bytes([*hi, *lo]))..];
+            } else if ink {
                 let mut r = Reader(&rest[usize::from(tag == 12)..]);
                 packed = Some(f64::from(r.color().unwrap()));
                 data = r.0;
@@ -1162,7 +1176,7 @@ impl Spec {
             start[index(tag).unwrap()] = if let Some(p) = from.filter(|_| i == 0) {
                 match tag {
                     1 | 2 => p.length(usize::from(tag - 1)),
-                    12 => f64::from(p.background()),
+                    12 => p.background().map_or(FILE, f64::from),
                     31 | 32 => p.offset()[(tag - 31) as usize],
                     35 => p.alpha(),
                     _ => x,
@@ -1187,20 +1201,20 @@ impl Spec {
             if masked & ink != 0 {
                 continue;
             }
-            if tag == 12 && from.is_some() && a.backdrop.len != 0 {
-                // The installed file is an endpoint, not a transparent color.
-                // Keep its frozen binding intact for replay of earlier samples.
-                let mix = if i == 0 {
-                    (u * 255.).round() as u8
-                } else {
-                    255
-                };
-                changed |= std::mem::replace(&mut a.backdrop_mix, mix) != mix;
-                if i == 0 {
-                    let color = (mix != 0).then_some(y as u32);
-                    changed |= std::mem::replace(&mut a.background, color) != color;
-                    continue;
+            if tag == 12 && (x == FILE || y == FILE) {
+                if from.is_none() {
+                    continue; // Regular file rows are identical and bound statically.
                 }
+                let (color, weight) = match (x == FILE, y == FILE) {
+                    (true, true) => (0, 0.),
+                    (true, false) => (y as u32, u),
+                    _ => (x as u32, 1. - u),
+                };
+                let mix = (weight * 255.).round() as u8;
+                let color = (mix != 0).then_some(color);
+                changed |= std::mem::replace(&mut a.backdrop_mix, mix) != mix;
+                changed |= std::mem::replace(&mut a.background, color) != color;
+                continue;
             }
             if matches!(tag, 12 | 15 | 17) {
                 let a0 = (x as u32).to_be_bytes();
@@ -1209,7 +1223,9 @@ impl Spec {
                     (f64::from(a0[i]) + (f64::from(b[i]) - f64::from(a0[i])) * u).round() as u8
                 })));
                 let (v, g) = if tag == 12 {
-                    if from.is_none() && !self.material.is_some_and(|t| t.compound()) {
+                    if a.backdrop.len != 0 && (from.is_some() || a.file_exit()) {
+                        changed |= std::mem::replace(&mut a.backdrop_mix, 255) != 255;
+                    } else if !self.material.is_some_and(|t| t.compound()) {
                         changed |= a.backdrop.len != 0;
                         a.backdrop = Default::default();
                     }

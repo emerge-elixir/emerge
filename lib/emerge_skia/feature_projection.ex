@@ -1603,7 +1603,7 @@ defmodule EmergeSkia.FeatureProjection do
   defp content_keys?(_, _), do: false
 
   defp exit_axes(%{keyframes: [%{background: _} | _] = rows} = spec, attrs, kind) do
-    if kind in @paint_boxes and solid_rows?(rows, [:background]) and exit_source?(attrs) do
+    if kind in @paint_boxes and solid_rows?(rows, [:background], true) and exit_source?(attrs) do
       exit_axes(%{spec | keyframes: Enum.map(rows, &Map.delete(&1, :background))}, attrs, kind)
     end
   end
@@ -1624,6 +1624,15 @@ defmodule EmergeSkia.FeatureProjection do
       true ->
         nil
     end
+  end
+
+  defp paint_exit?(nil), do: true
+
+  defp paint_exit?(exit) do
+    %{keyframes: [first | _]} =
+      Emerge.Engine.AttrValidation.normalize_animation!(:animate_exit, exit)
+
+    not Map.has_key?(first, :width) and not Map.has_key?(first, :height)
   end
 
   defp exit_source?(attrs) do
@@ -1784,13 +1793,14 @@ defmodule EmergeSkia.FeatureProjection do
       supported?.(%{spec | keyframes: Enum.map(rows, &Map.drop(&1, keys))})
   end
 
-  defp solid_rows?(rows, keys) do
+  defp solid_rows?(rows, keys, files? \\ false) do
     widths =
       Enum.map(rows, fn row ->
         Enum.reduce_while(keys, 0, fn key, n ->
           case row[key] do
             {:color_rgb, _} -> {:cont, n + 4}
             {:color_rgba, _} -> {:cont, n + 5}
+            {:image, src, _} when files? -> {:cont, n + 4 + file_name_bytes(src)}
             name when is_atom(name) -> {:cont, n + 3 + byte_size(Atom.to_string(name))}
             _ -> {:halt, :unsupported}
           end
@@ -1800,6 +1810,10 @@ defmodule EmergeSkia.FeatureProjection do
     :unsupported not in widths and
       (length(rows) <= 32 or length(Enum.uniq(Enum.drop(widths, -1))) == 1)
   end
+
+  defp file_name_bytes(%Emerge.Assets.Ref{path: path}), do: byte_size(path)
+  defp file_name_bytes({:path, path}), do: byte_size(path)
+  defp file_name_bytes(name), do: byte_size(to_string(name))
 
   defp scaled_regular?(
          %{type: :el, attrs: attrs},
@@ -1903,7 +1917,7 @@ defmodule EmergeSkia.FeatureProjection do
       kind == :el and
         match?({:image, _, _}, first[:background]) and
           fields -- [:background, :move_x, :move_y, :alpha] == [] ->
-        no_overrides?(attrs) and is_nil(attrs[:animate_exit]) and
+        no_overrides?(attrs) and paint_exit?(attrs[:animate_exit]) and
           Enum.all?(spec.keyframes, &(&1.background == first.background))
 
       kind == :el and fields == [:box_shadow] and

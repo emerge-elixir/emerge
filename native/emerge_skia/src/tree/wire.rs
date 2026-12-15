@@ -379,7 +379,24 @@ impl MotionEffect {
     }
 }
 impl Attrs {
-    const EXIT_BACKGROUND_ERROR: &str = "a solid background exit cannot start from a gradient";
+    const EXIT_BACKGROUND_ERROR: &str = "a background exit cannot start from a gradient";
+    fn check_exit_file(&self, raw: &[u8], file: decoration::Bytes, fit: ImageFit) -> Result<()> {
+        if self.backdrop.len != 0
+            && (self.backdrop_fit != fit || self.backdrop.differs(raw, file, raw))
+        {
+            return Err("a background exit requires the same source and fit throughout".into());
+        }
+        Ok(())
+    }
+    fn bind_exit_file(&mut self, raw: &[u8], file: decoration::Bytes, fit: ImageFit) -> Result<()> {
+        self.check_exit_file(raw, file, fit)?;
+        // Preload the single funded backdrop without painting it over a color.
+        self.backdrop_mix = if self.backdrop.len == 0 { 255 } else { 0 };
+        self.backdrop = file;
+        self.backdrop_fit = fit;
+        self.secondary_policy_at |= Self::FILE_EXIT;
+        Ok(())
+    }
     pub(in crate::tree) fn check_exit_background(&self) -> Result<()> {
         if self.decor.background_gradient.len != 0 {
             return Err(Self::EXIT_BACKGROUND_ERROR.into());
@@ -487,6 +504,7 @@ fn decode_funded(
     let mut still_pool = None;
     let (mut still_regular, mut still_enter) = (None, None);
     let mut regular = None;
+    let mut exit_file = None;
     let mut declared_change = None;
     let mut entrance = None;
     let mut content_enter = None;
@@ -625,7 +643,12 @@ fn decode_funded(
                 }
                 let offset = (raw.len() - r.0.len()) as u32;
                 let data = r.block()?;
-                let (axes, background) = regular::validate_exit(data)?;
+                let regular::Exit {
+                    axes,
+                    background,
+                    file,
+                } = regular::validate_exit(raw, data)?;
+                exit_file = file;
                 if background && !shape.paints_box() {
                     return Err("a background exit requires a painted box".into());
                 }
@@ -759,6 +782,9 @@ fn decode_funded(
     }
     if !r.0.is_empty() {
         return Err("trailing attribute bytes".into());
+    }
+    if let Some((file, fit)) = exit_file {
+        a.check_exit_file(raw, file, fit)?;
     }
     if a.background_exit() {
         a.check_exit_background()?;
@@ -1753,6 +1779,13 @@ fn decode_funded(
             .map(|n| n.abs() * (4. * u16::MAX as f64))
             .fold(0., f64::max)
     };
+    if let Some((file, fit)) = exit_file {
+        if live {
+            a.bind_exit_file(raw, file, fit)?;
+        } else {
+            a.check_exit_file(raw, file, fit)?;
+        }
+    }
     a.largest_length_px = largest_px[0].max(largest_px[1]).max(pen_extent(&a));
     if states.any() {
         let source = a.clone();
@@ -1760,6 +1793,9 @@ fn decode_funded(
             let (v, fonts) = v?;
             if a.background_exit() {
                 v.check_exit_background()?;
+                if !live && let Some((file, fit)) = exit_file {
+                    v.check_exit_file(raw, file, fit)?;
+                }
             }
             states.wide_metrics |= v.wide_label_metrics();
             states.fonts.merge(fonts);
@@ -1782,6 +1818,11 @@ fn decode_funded(
         }
         a.actions.styles(states.present());
         a.states = states::Handle::new(states, quota)?;
+    }
+    // Detached exports validate the same sites but never subscribe to an
+    // exit-only file. Record its presence after checking ordinary styles.
+    if !live && exit_file.is_some() {
+        a.secondary_policy_at |= Attrs::FILE_EXIT;
     }
     // Layout reads padding plus the border inset; paint retains the border itself.
     if !sampled_padding {

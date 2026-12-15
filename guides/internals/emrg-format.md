@@ -241,11 +241,13 @@ and the historical rollout. No extension or family bits are exchanged.
 - **Exit (`67`).** Once-only translation and/or alpha can apply to any non-root
   subtree. Removal freezes installed visual records, including ordinary and
   Nearby edges, without input. Only installation of the terminal exit frame
-  permits reclamation. Painted boxes can include solid background (`12`)
-  keys. Validate every key but replace the first color with the installed
-  solid color, or clear black if absent. An installed file crossfades into
-  the first destination using complementary premultiplied weights. Gradient
-  sources remain unsupported. Above 32 rows, nonterminal color rows require a common stride.
+  permits reclamation. Painted boxes can mix solid and file background (`12`)
+  keys. Validate every key but start from the installed background, or clear
+  black if absent. All files share one source and fit. Preload a live file
+  destination through the background site. Neither detached output nor a
+  nominal first key opens an exit-only file. Blend image and solid pixels
+  with complementary premultiplied weights. Gradient sources remain unsupported.
+  Above 32 rows, nonterminal background rows require a common stride.
   Size exits require a non-root layout container and
   independently bounded literal pixel operands. A detached tree validates but
   never plays an exit; it can still display regular key zero.

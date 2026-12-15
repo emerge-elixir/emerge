@@ -472,7 +472,7 @@ impl Batch {
                 self.check_content_site(e, s.id)?;
             }
             let a = self.declaration(e, s.id).1;
-            if a.possible_backdrop() && self.inline_text(e, s.id) {
+            if (a.possible_backdrop() || a.file_exit()) && self.inline_text(e, s.id) {
                 return Err(format!(
                     "{:?} file backgrounds require a block box, not a paragraph span",
                     s.shape

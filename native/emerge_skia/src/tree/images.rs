@@ -44,9 +44,16 @@ impl Site {
     }
 }
 #[derive(Clone, Copy, Default)]
+enum BackgroundRequest {
+    #[default]
+    Unchanged,
+    Replace,
+    Preload,
+}
+#[derive(Clone, Copy, Default)]
 pub(super) struct Requests {
     foreground: bool,
-    background: bool,
+    background: BackgroundRequest,
 }
 impl Requests {
     pub fn between(old: Option<(&Attrs, &[u8])>, a: &Attrs, raw: &[u8]) -> Self {
@@ -55,12 +62,24 @@ impl Requests {
                 && old.is_none_or(|(b, prev)| {
                     b.svg_expected != a.svg_expected || b.image_src.differs(prev, a.image_src, raw)
                 }),
-            background: a.backdrop.len != 0
-                && old.is_none_or(|(b, prev)| b.backdrop.differs(prev, a.backdrop, raw)),
+            background: if a.backdrop.len == 0
+                || old.is_some_and(|(b, prev)| !b.backdrop.differs(prev, a.backdrop, raw))
+            {
+                BackgroundRequest::Unchanged
+            } else if a.file_exit() && a.backdrop_mix == 255 {
+                BackgroundRequest::Preload
+            } else {
+                BackgroundRequest::Replace
+            },
         }
     }
     pub fn submit(self, images: &mut Images, k: Key) {
-        if self.background {
+        if !matches!(self.background, BackgroundRequest::Unchanged) {
+            // A replacement may keep displaying the old picture, but an unseen
+            // destination must never borrow another file while its open is pending.
+            if matches!(self.background, BackgroundRequest::Preload) {
+                images.remove_site(Site::Background(k));
+            }
             images.request(Site::Background(k));
         }
         if self.foreground {
