@@ -23,6 +23,10 @@ defmodule EmergeSkia.LiveExitTest do
         []
       end
 
+    strip_with(departed)
+  end
+
+  defp strip_with(departed) do
     row(
       [width(fill()), height(fill())],
       departed ++
@@ -75,7 +79,121 @@ defmodule EmergeSkia.LiveExitTest do
     Headless.pixels_matching(&(ink(&1, 1) == <<0, 0, 255, 255>>))
   end
 
+  defp color_exit(fields, destination \\ :green) do
+    exit =
+      Animation.animate_exit(
+        [[Background.color(:red)], [Background.color(destination)]],
+        400,
+        :linear
+      )
+
+    card = el([key(:card), width(px(24)), height(fill()), exit | fields], none())
+    strip_with([card])
+  end
+
+  defp detached(tree) do
+    EmergeSkia.TreeRenderer.render_to_pixels(
+      tree,
+      [otp_app: :emerge, width: 80, height: 16],
+      5000
+    )
+  end
+
   for policy <- [:reject, :warn_and_skip] do
+    test "#{policy} starts a background exit from clear, not its authored red key" do
+      first = detached(color_exit([]))
+      assert ink(first, 0) == <<0, 0, 0, 0>>
+
+      assert_raise RuntimeError, ~r/unsupported named color unknown/, fn ->
+        detached(color_exit([], :unknown))
+      end
+
+      {:ok, renderer} =
+        EmergeSkia.start(%Emerge.Config{
+          output: %Emerge.Config.Headless{target: self(), size: {80, 16}},
+          renderer: [api: :raster, unsupported_features: unquote(policy)],
+          assets: [otp_app: :emerge]
+        })
+
+      on_exit(fn -> EmergeSkia.stop(renderer) end)
+      {state, accepted} = EmergeSkia.upload_tree(renderer, color_exit([]))
+      assert hd(accepted.children).attrs.animate_exit
+      assert Headless.pixels() == first
+
+      assert_raise RuntimeError, ~r/unsupported named color unknown/, fn ->
+        EmergeSkia.patch_tree(renderer, state, color_exit([], :unknown))
+      end
+
+      assert {:ok, ^first} = EmergeSkia.render_to_pixels(renderer)
+      EmergeSkia.patch_tree(renderer, state, strip(false, []))
+      assert Headless.pixels() == first
+
+      Headless.pixels_matching(fn p ->
+        case ink(p, 0) do
+          <<0, g, 0, a>> when a in 50..220 -> abs(g - a * a / 255) <= 1
+          _ -> false
+        end
+      end)
+
+      Headless.pixels_matching(&(ink(&1, 0) == <<0, 0, 255, 255>>))
+    end
+
+    test "#{policy} shrinks and recolors from the installed regular key" do
+      regular = run(:regular, [[Background.color(:green)], [Background.color(:green)]])
+
+      exit =
+        Animation.animate_exit(
+          [
+            [Background.color(:red), width(px(60)), Transform.alpha(0)],
+            [width(px(0)), Transform.alpha(0), Background.color(:white)]
+          ],
+          480,
+          :linear
+        )
+
+      scene = strip(true, [regular, exit])
+      first = detached(scene)
+      assert ink(first, 22) == <<0, 255, 0, 255>>
+
+      {pid, _} =
+        Headless.mount({80, 16}, fn -> scene end, [], unsupported_features: unquote(policy))
+
+      assert Headless.pixels() == first
+      send(pid, {:scene, fn -> strip(false, []) end})
+      assert Headless.pixels() == first
+
+      Headless.pixels_matching(fn p ->
+        case ink(p, 1) do
+          <<r, a, r, a>> when a in 80..195 and r > 0 -> ink(p, 21) == <<0, 0, 255, 255>>
+          _ -> false
+        end
+      end)
+
+      Headless.pixels_matching(&(ink(&1, 0) == <<0, 0, 255, 255>>))
+    end
+
+    test "#{policy} blends from installed hover ink after the route is gone" do
+      scene =
+        color_exit([Background.color(:white), Interactive.mouse_over([Background.color(:blue)])])
+
+      {pid, r} =
+        Headless.mount({80, 16}, fn -> scene end, [], unsupported_features: unquote(policy))
+
+      assert Headless.pixels() == detached(scene)
+      Headless.move(r, 10, 5)
+      Headless.pixels_matching(&(ink(&1, 10) == <<0, 0, 255, 255>>))
+      send(pid, {:scene, fn -> strip(false, []) end})
+
+      Headless.pixels_matching(fn p ->
+        case ink(p, 10) do
+          <<0, g, b, 255>> when g in 40..210 -> (g + b) in 254..256
+          _ -> false
+        end
+      end)
+
+      Headless.pixels_matching(&(ink(&1, 10) == <<0, 0, 255, 255>>))
+    end
+
     for kind <- [:regular, :entrance] do
       test "#{policy} freezes the displayed #{kind} pixel width for a paint-only cut" do
         spec = run(unquote(kind), [[width(px(20))], [width(px(44))]])

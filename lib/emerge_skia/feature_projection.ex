@@ -1429,7 +1429,7 @@ defmodule EmergeSkia.FeatureProjection do
           axes =
             if content_lifecycle?(kind, attrs, spec, :exit),
               do: [:height],
-              else: exit_axes(spec, attrs)
+              else: exit_axes(spec, attrs, kind)
 
           turning? =
             is_list(axes) and axes != [] and
@@ -1602,7 +1602,13 @@ defmodule EmergeSkia.FeatureProjection do
 
   defp content_keys?(_, _), do: false
 
-  defp exit_axes(%{keyframes: [first | _] = rows} = spec, attrs) do
+  defp exit_axes(%{keyframes: [%{background: _} | _] = rows} = spec, attrs, kind) do
+    if kind in @paint_boxes and solid_rows?(rows, [:background]) and solid_exit_source?(attrs) do
+      exit_axes(%{spec | keyframes: Enum.map(rows, &Map.delete(&1, :background))}, attrs, kind)
+    end
+  end
+
+  defp exit_axes(%{keyframes: [first | _] = rows} = spec, attrs, _kind) do
     axes = Enum.filter([:width, :height], &Map.has_key?(first, &1))
 
     cond do
@@ -1618,6 +1624,21 @@ defmodule EmergeSkia.FeatureProjection do
       true ->
         nil
     end
+  end
+
+  defp solid_exit_source?(attrs) do
+    solid? = fn row -> not Map.has_key?(row, :background) or inline_solid?(row.background) end
+
+    solid?.(attrs) and
+      Enum.all?(@states, fn key ->
+        not Map.has_key?(attrs, key) or
+          solid?.(Emerge.Engine.AttrValidation.normalize_state_style!(key, attrs[key]))
+      end) and
+      (is_nil(attrs[:animate]) or
+         Enum.all?(
+           Emerge.Engine.AttrValidation.normalize_animation!(attrs.animate).keyframes,
+           solid?
+         ))
   end
 
   # Resolve the transient before falling back to ordinary regular/change pools.

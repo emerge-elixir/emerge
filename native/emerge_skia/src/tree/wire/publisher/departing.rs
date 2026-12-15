@@ -111,7 +111,6 @@ impl Departure {
                         + n * (size_of::<(Key, Arc<Record>)>() + size_of::<Mount>() + 128),
                 )?;
                 let r = records.get(root).unwrap();
-                let from = from.for_cut(&r.block, r.stats.enter_axes())?;
                 let mut capture = Capture {
                     batch: b,
                     e,
@@ -125,6 +124,12 @@ impl Departure {
                     .filter(|&p| e.slots[p].shape == Shape::Slider && e.slots[root].slot.is_none())
                     .map(|_| usize::from(sequence));
                 capture.branch(root, role)?;
+                let installed = &capture.entries[0].1;
+                let from = from.for_cut(
+                    &r.block,
+                    r.stats.enter_axes(),
+                    installed.block.styled(installed.frozen_style),
+                )?;
                 let loans = capture.loans.into_boxed_slice();
                 let entries = capture.entries.into_boxed_slice();
                 let owned = (!loans.is_empty()).then(|| {

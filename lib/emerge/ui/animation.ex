@@ -125,7 +125,14 @@ defmodule Emerge.UI.Animation do
   and Nearby content can fade or move together, but none take input. The
   ghost keeps its place in layout or overlay order until its last exit frame
   is displayed. A container with a bounded pixel width or height can shrink
-  on exit; siblings follow its sampled extent without restoring its input. A retained child moved elsewhere remains live at its new site.
+  on exit; siblings follow its sampled extent without restoring its input. A
+  retained child moved elsewhere remains live at its new site.
+
+  A solid `Background.color/1` exit starts from the last displayed color,
+  including a hover color or an interrupted animation. If the box had no
+  background, it starts transparent. The first key still needs a color, but
+  only the later keys supply destinations. File and gradient backgrounds
+  cannot be used as the source of a solid color exit.
 
       el(
         [

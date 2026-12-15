@@ -62,8 +62,22 @@ impl Pose {
     pub fn length(self, i: usize) -> f64 {
         f64::from(self.extent[i]) / f64::from(self.scale)
     }
-    pub fn for_cut(self, b: &declaration::Block, enter: u8) -> Result<Self, String> {
+    pub fn background(self) -> u32 {
+        self.ink[0].unwrap_or(0)
+    }
+    pub fn for_cut(
+        mut self,
+        b: &declaration::Block,
+        enter: u8,
+        installed: &Attrs,
+    ) -> Result<Self, String> {
         let a = &b.attrs;
+        if a.background_exit() {
+            // A new policy can arrive before its base is displayed. The frozen
+            // root includes the installed interaction mask and any sampled ink.
+            installed.check_exit_background()?;
+            self.ink[0] = installed.background;
+        }
         let regular = if a.animation.follows() {
             Spec::from_attrs(a, &b.raw).cut_channels(&b.raw).0
         } else {

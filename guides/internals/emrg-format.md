@@ -241,7 +241,11 @@ and the historical rollout. No extension or family bits are exchanged.
 - **Exit (`67`).** Once-only translation and/or alpha can apply to any non-root
   subtree. Removal freezes installed visual records, including ordinary and
   Nearby edges, without input. Only installation of the terminal exit frame
-  permits reclamation. Size exits require a non-root layout container and
+  permits reclamation. Painted boxes can include solid background (`12`)
+  keys. Validate every key but replace the first color with the installed
+  solid color, or clear black if absent. File and gradient sources are not
+  clear. Above 32 rows, nonterminal color rows require a common stride.
+  Size exits require a non-root layout container and
   independently bounded literal pixel operands. A detached tree validates but
   never plays an exit; it can still display regular key zero.
 - **Change (`84`).** A supported paint table can coexist with disjoint literal

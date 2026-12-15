@@ -600,7 +600,7 @@ struct Attrs {
     // Group slot zero holds an entrance offset OR intermediate material growth:
     // a regular material table cannot follow a captured entrance.
     shape_at: [u32; 4],
-    secondary_policy_at: u32, // exit spec + axes, or the change table for an exit-free paired group
+    secondary_policy_at: u32, // exit spec + flags, or the change table for an exit-free paired group
 
     // Admission also checks operands masked by a tighter bound. This is not a layout input.
     largest_length_px: f64,
@@ -671,7 +671,11 @@ impl Attrs {
         usize::from(self.image_src.len != 0 || shape == Shape::Video)
             + usize::from(self.possible_backdrop())
     }
+    const BACKGROUND_EXIT: u32 = 1 << 28;
     const CONTENT_EXIT: u32 = 1 << 29;
+    fn background_exit(&self) -> bool {
+        self.secondary_policy_at & Self::BACKGROUND_EXIT != 0
+    }
     fn content_exit(&self) -> bool {
         self.secondary_policy_at & Self::CONTENT_EXIT != 0
     }
@@ -704,7 +708,7 @@ impl Attrs {
     }
     fn exit_offset(&self) -> usize {
         if self.animation.has_exit() {
-            (self.secondary_policy_at & (Self::CONTENT_EXIT - 1)) as usize
+            (self.secondary_policy_at & (Self::BACKGROUND_EXIT - 1)) as usize
         } else {
             0
         }

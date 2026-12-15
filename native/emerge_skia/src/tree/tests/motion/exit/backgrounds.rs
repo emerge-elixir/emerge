@@ -27,6 +27,162 @@ fn draw(t: &mut Tree, at: Instant) -> paint::Scene {
     t.seal().unwrap()
 }
 
+fn recolor() -> Bytes {
+    exit(keyframes(
+        &[
+            block(&[number(31, 44.), color([255, 0, 255])]),
+            block(&[vec![12, 0, 1, 0, 0, 200, 255], number(31, 4.)]),
+            block(&[number(31, 0.), color([0, 200, 0])]),
+        ],
+        200.,
+        "linear",
+        &[0],
+    ))
+}
+
+#[test]
+fn a_color_exit_replaces_only_key_zero_with_the_installed_background() {
+    for headroom in [0, 80] {
+        for mode in [0, 65, 66] {
+            let start = Instant::now();
+            let ms = |n| start + Duration::from_millis(n);
+            let mut t = Tree::for_session(headroom);
+            let mut p = Publisher::new(headroom);
+            let mut fields = vec![px(1, 20.), px(2, 10.), vec![40, 1], fade()];
+            if mode != 0 {
+                let mut animation = keyframes(
+                    &[block(&[color([200, 0, 0])]), block(&[color([0, 200, 0])])],
+                    100.,
+                    "linear",
+                    &[0],
+                );
+                animation[0] = mode;
+                fields.extend([color([255, 255, 255]), animation]);
+            }
+            p.apply(&strip(block(&fields)), 1.)
+                .unwrap()
+                .install_at(&mut t, start);
+            present_initial(&mut t, start, 80., 10., 1.);
+            let shown = draw(&mut t, ms(50));
+            let front = shown.rasterize().unwrap();
+            let card = shown.hits.target_at(shown.viewport, 6., 2.).unwrap().0;
+            if mode != 0 {
+                assert_eq!(&front[..4], [100, 100, 0, 255]);
+                assert_ne!(draw(&mut t, ms(75)).rasterize().unwrap(), front);
+            }
+            // A new exit policy wins, but its unseen red base does not.
+            p.apply(&set_bar(bar(&[recolor()])), 1.)
+                .unwrap()
+                .install_at(&mut t, ms(80));
+            p.apply_with_frame(&patch(2, 0, &[]), 1., None, shown.exit_frame.clone())
+                .unwrap()
+                .install_at(&mut t, ms(90));
+            let ghost = draw(&mut t, ms(90));
+            t.motion_endpoints().observe(ms(100));
+            let mid = draw(&mut t, ms(150));
+            let key = draw(&mut t, ms(200));
+            let end = draw(&mut t, ms(300));
+            assert_eq!(ghost.rasterize().unwrap(), front);
+            let expected = if mode == 0 {
+                [0, 0, 50, 128]
+            } else {
+                [50, 50, 100, 255]
+            };
+            assert_eq!(&mid.rasterize().unwrap()[8..12], &expected);
+            assert_eq!(&key.rasterize().unwrap()[16..20], &[0, 0, 200, 255]);
+            assert_eq!(&end.rasterize().unwrap()[..4], &[0, 200, 0, 255]);
+            for scene in [&ghost, &mid, &key, &end] {
+                assert!(!scene.hits.has_target(card));
+                assert!(scene.hits.target_at(scene.viewport, 6., 2.).is_none());
+            }
+            assert!(shown.hits.has_target(card));
+            assert_eq!(shown.rasterize().unwrap(), front);
+        }
+    }
+}
+
+#[test]
+fn a_color_exit_never_treats_installed_artwork_as_absent() {
+    let at = Instant::now();
+    let ramp = [
+        vec![12, 0],
+        materials::gradient(&[[255, 0, 0, 255], [0, 0, 255, 255]], 0.)[1..].to_vec(),
+    ]
+    .concat();
+    let doc = strip(card(ramp.clone(), false));
+    let mut p = Publisher::new(80);
+    let mut t = Tree::for_session(80);
+    let mut d = Tree::default();
+    d.upload(&doc).unwrap();
+    p.apply(&doc, 1.).unwrap().install_at(&mut t, at);
+    let shown = draw(&mut t, at);
+    let front = shown.rasterize().unwrap();
+    let solid = block(&[color([20, 30, 40])]);
+    for field in [
+        ramp.clone(),
+        art(WIDE),
+        state(46, std::slice::from_ref(&ramp)),
+        state(59, &[art(WIDE)]),
+        keyframes(&[solid, block(&[ramp])], 100., "linear", &[0]),
+    ] {
+        let bad = set_bar(block(&[px(1, 20.), px(2, 10.), recolor(), field]));
+        let err = d.patch(&bad).unwrap_err();
+        assert!(err.contains("solid or absent"), "{err}");
+        assert_eq!(p.apply(&bad, 1.).err().unwrap(), err);
+        assert_eq!(d.encode(), doc);
+    }
+    let good = set_bar(bar(&[recolor()]));
+    d.patch(&good).unwrap();
+    p.apply(&good, 1.).unwrap().install_at(&mut t, at);
+    let remove = patch(2, 0, &[]);
+    // The policy has changed but the old gradient is still on screen.
+    let err = p
+        .apply_with_frame(&remove, 1., None, shown.exit_frame.clone())
+        .err()
+        .unwrap();
+    assert!(err.contains("solid or absent"), "{err}");
+    let red = draw(&mut t, at);
+    p.apply_with_frame(&remove, 1., None, red.exit_frame.clone())
+        .unwrap()
+        .install_at(&mut t, at);
+    let ghost = draw(&mut t, at);
+    assert_eq!(&ghost.rasterize().unwrap()[..4], &[255, 0, 0, 255]);
+    t.motion_endpoints().observe(at);
+    let mid = draw(&mut t, at + Duration::from_millis(50));
+    assert_eq!(&mid.rasterize().unwrap()[8..12], &[128, 0, 100, 255]);
+    assert_eq!(shown.rasterize().unwrap(), front);
+}
+
+#[test]
+fn long_color_exits_require_common_nonterminal_stride_before_publication() {
+    let row = block(&[color([0, 0, 200])]);
+    let long = block(&[vec![12, 0, 1, 0, 200, 0, 255]]);
+    let wire = |variant| {
+        let mut rows = vec![row.clone(); 33];
+        rows[variant] = long.clone();
+        strip(bar(&[exit(keyframes(&rows, 320., "linear", &[0]))]))
+    };
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    let mut d = Tree::default();
+    let invalid = wire(1);
+    assert!(d.upload(&invalid).unwrap_err().contains("stride"));
+    assert!(p.apply(&invalid, 1.).err().unwrap().contains("stride"));
+    let at = Instant::now();
+    let valid = wire(32);
+    d.upload(&valid).unwrap();
+    p.apply(&valid, 1.).unwrap().install_at(&mut t, at);
+    let shown = draw(&mut t, at);
+    p.apply_with_frame(&patch(2, 0, &[]), 1., None, shown.exit_frame.clone())
+        .unwrap()
+        .install_at(&mut t, at);
+    let ghost = draw(&mut t, at);
+    t.motion_endpoints().observe(at);
+    let mid = draw(&mut t, at + Duration::from_millis(315));
+    assert_eq!(&mid.rasterize().unwrap()[..4], &[0, 100, 100, 255]);
+    assert_eq!(ghost.rasterize().unwrap(), shown.rasterize().unwrap());
+}
+
 #[test]
 fn a_hidden_open_tracks_replacement_and_refresh_until_the_entrance_releases() {
     let start = Instant::now();

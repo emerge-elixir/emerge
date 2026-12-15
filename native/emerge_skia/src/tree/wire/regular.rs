@@ -169,11 +169,14 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
         };
         let variable = material.is_some_and(|k| k.variable(frames, row));
         let small_gradient = variable && material != Some(Material::Shadows);
-        if mode == Mode::Run
+        // Color exits use the regular row reader. Detached symbolic lengths
+        // without color still need no direct row lookup.
+        let first = *stride.get_or_insert(row.len());
+        if (mode == Mode::Run || exit && reach.has(12))
             && !variable
             && !(material.is_none() && frames <= 32)
             && i + 1 < frames
-            && stride.replace(row.len()).is_some_and(|s| s != row.len())
+            && row.len() != first
         {
             return Err("inconsistent animation row stride".into());
         }
@@ -225,7 +228,7 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
             if mode == Mode::StillLengths && !matches!(tag, 1 | 2) {
                 return Err("unsupported symbolic keyframe composition".into());
             }
-            if exit && !matches!(tag, 1 | 2 | 31 | 32 | ALPHA) {
+            if exit && !matches!(tag, 1 | 2 | 12 | 31 | 32 | ALPHA) {
                 return Err("unsupported exit keyframe field".into());
             }
             if matches!(tag, 52 | 63) || tag >= PAD {
@@ -237,7 +240,7 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
             }
             fields |= bit;
             match tag {
-                12 if k.0.first() == Some(&2) => {
+                12 if !exit && k.0.first() == Some(&2) => {
                     k.byte()?;
                     let src = k.artwork(raw, false)?;
                     let fit = k.image_fit(true)?;
@@ -383,16 +386,16 @@ pub(super) fn content_height(data: &[u8], exit: bool) -> Option<f64> {
     check_duration(ms, cycles).ok()?;
     (px <= ENTER_OFFSET_LIMIT).then_some(px)
 }
-pub(super) fn validate_exit(data: &[u8]) -> Result<Option<u8>> {
+pub(super) fn validate_exit(data: &[u8]) -> Result<(Option<u8>, bool)> {
     let mut r = Reader(data);
     let reach = rows(&mut r, Mode::Exit, data)?;
     let (ms, _, cycles) = timing(&mut r, true)?;
     check_duration(ms, cycles)?;
     let axes = u8::from(reach.has(1)) | (u8::from(reach.has(2)) << 1);
-    Ok((!reach.symbolic
+    let bounded = !reach.symbolic
         && reach.max_offset <= ENTER_OFFSET_LIMIT
-        && reach.max_px.iter().all(|n| *n <= ENTER_OFFSET_LIMIT))
-    .then_some(axes))
+        && reach.max_px.iter().all(|n| *n <= ENTER_OFFSET_LIMIT);
+    Ok((bounded.then_some(axes), reach.has(12)))
 }
 /// One-shot layout only needs the first row, but *every* endpoint and timing
 /// field must validate. No fixed-stride Spec or live length track is built.
@@ -757,7 +760,7 @@ impl Spec {
     }
     pub fn from_exit(a: &Attrs, raw: &[u8]) -> Self {
         let data = Reader(&raw[a.exit_offset()..]).block().unwrap();
-        Self::read(raw, data).expect("validated translation exit")
+        Self::read(raw, data).expect("validated exit")
     }
     pub fn final_operand(self, raw: &[u8], field: Field) -> f64 {
         self.fields(raw, usize::from(self.frames) - 1)
@@ -1159,6 +1162,7 @@ impl Spec {
             start[index(tag).unwrap()] = if let Some(p) = from.filter(|_| i == 0) {
                 match tag {
                     1 | 2 => p.length(usize::from(tag - 1)),
+                    12 => f64::from(p.background()),
                     31 | 32 => p.offset()[(tag - 31) as usize],
                     35 => p.alpha(),
                     _ => x,

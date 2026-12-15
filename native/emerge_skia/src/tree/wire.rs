@@ -379,6 +379,13 @@ impl MotionEffect {
     }
 }
 impl Attrs {
+    const EXIT_BACKGROUND_ERROR: &str = "a background exit requires a solid or absent background";
+    pub(in crate::tree) fn check_exit_background(&self) -> Result<()> {
+        if self.backdrop.len != 0 || self.decor.background_gradient.len != 0 {
+            return Err(Self::EXIT_BACKGROUND_ERROR.into());
+        }
+        Ok(())
+    }
     pub(super) fn covers_change(&self, captured: u8, fields: u8) -> bool {
         if self.animation.has_exit() && fields & !(3 | Field::ALPHA) != 0 {
             return false;
@@ -618,7 +625,10 @@ fn decode_funded(
                 }
                 let offset = (raw.len() - r.0.len()) as u32;
                 let data = r.block()?;
-                let axes = regular::validate_exit(data)?;
+                let (axes, background) = regular::validate_exit(data)?;
+                if background && !shape.paints_box() {
+                    return Err("a background exit requires a painted box".into());
+                }
                 if live
                     && axes.is_none()
                     && shape == Shape::Column
@@ -632,6 +642,9 @@ fn decode_funded(
                 }
                 if let Some(axes) = axes {
                     a.secondary_policy_at = offset | (u32::from(axes) << 30);
+                }
+                if background {
+                    a.secondary_policy_at |= Attrs::BACKGROUND_EXIT;
                 }
                 a.animation.declare_exit();
             }
@@ -746,6 +759,17 @@ fn decode_funded(
     }
     if !r.0.is_empty() {
         return Err("trailing attribute bytes".into());
+    }
+    if a.background_exit() {
+        a.check_exit_background()?;
+        if regular.as_ref().is_some_and(|(spec, reach)| {
+            reach.backdrop.is_some()
+                || spec
+                    .material
+                    .is_some_and(|m| m.has(regular::Material::Background))
+        }) {
+            return Err(Attrs::EXIT_BACKGROUND_ERROR.into());
+        }
     }
     // A static layout turn reserves space independently of the paint turn.
     // Compose only after reading both tags, in either wire order. A sampled
@@ -1736,6 +1760,9 @@ fn decode_funded(
         let source = a.clone();
         for v in states.variants(&source, raw, shape, catalog) {
             let (v, fonts) = v?;
+            if a.background_exit() {
+                v.check_exit_background()?;
+            }
             states.wide_metrics |= v.wide_label_metrics();
             states.fonts.merge(fonts);
             states.art |= v.backdrop != source.backdrop;
