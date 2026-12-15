@@ -370,9 +370,11 @@ impl Attributes {
         }
     }
     pub fn get(&self, k: Key) -> Option<&Attrs> {
-        if let Some(a) = self.motion.get(k) {
-            return Some(a);
-        }
+        self.motion.get(k).or_else(|| self.selected(k))
+    }
+    // Interaction selects a declaration. A motion sample can temporarily
+    // replace its paint, but does not change the selected asset subscription.
+    pub fn selected(&self, k: Key) -> Option<&Attrs> {
         match &self.version {
             Some(v) => {
                 let r = v.get(k)?;

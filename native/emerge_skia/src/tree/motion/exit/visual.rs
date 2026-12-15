@@ -57,7 +57,8 @@ impl Look {
             field: e.field_look(k),
             slider_role: None,
             fraction: e.sliders.get(&k).map(|v| v.fraction),
-            image: e.images.bound(k).then(|| e.images.source(k).clone()),
+            // An exit replays only the displayed paint, not a file hidden by motion.
+            image: e.attrs[k].has_art().then(|| e.images.source(k).clone()),
             port: e.attrs[k].scroll.tracked().then(|| s.view(k)),
         }
     }

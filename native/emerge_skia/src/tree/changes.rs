@@ -124,6 +124,9 @@ impl Elements {
             self.slots[k].change.before =
                 self.attrs.version.as_ref().and_then(|v| v.get(k)).cloned();
         }
+        // Cancel queued and in-flight opens even when the displayed pose
+        // has no artwork. The exit binds its own frozen pixels, if any.
+        self.withdraw_art(k);
         self.attrs.motion.freeze(k);
         self.sliders.remove(&k);
         self.editors.remove(&k);

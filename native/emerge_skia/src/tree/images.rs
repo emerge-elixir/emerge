@@ -128,6 +128,12 @@ impl Images {
     }
 }
 impl Elements {
+    // Resolve the same source that install/style selection subscribed to,
+    // even while a solid keyframe hides it until the entrance releases.
+    fn subscribed_art(&self, k: Key) -> (&[u8], bool) {
+        let a = self.attrs.selected(k).expect("subscribed declaration");
+        (a.image_src.get(self.raw(k)), a.svg_expected)
+    }
     pub fn withdraw_art(&mut self, k: Key) {
         if let Some(old) = self.images.remove(k) {
             // A -> color -> A can fold before compute, but the final A has a
@@ -193,7 +199,7 @@ impl Tree {
             if !slot.private()
                 && slot.detached.is_none()
                 && e.images.bound(k)
-                && matches!(e.attrs[k].image_src.get(e.raw(k)).first(), Some(1 | 2))
+                && matches!(e.subscribed_art(k).0.first(), Some(1 | 2))
             {
                 e.images.request(k);
             }
@@ -216,7 +222,7 @@ impl Tree {
         for i in (0..self.elements.images.queue.len()).rev() {
             let e = &mut self.elements;
             let k = e.images.queue[i].key;
-            let raw = e.attrs[k].image_src.get(e.raw(k));
+            let (raw, _) = e.subscribed_art(k);
             let art = match raw[0] {
                 1 => {
                     pictures.named(std::str::from_utf8(&raw[3..]).expect("validated logical name"))
@@ -252,8 +258,7 @@ impl Tree {
         let b = &mut e.images.slots[k];
         b.queued = None;
         let ticket = Ticket::Open(k, b.generation);
-        let a = &e.attrs[k];
-        let raw = a.image_src.get(e.raw(k));
+        let (raw, svg_expected) = e.subscribed_art(k);
         let input = match raw[0] {
             4 => {
                 let id = raw[1..].try_into().unwrap();
@@ -280,7 +285,7 @@ impl Tree {
                 }
             }
         };
-        Some((ticket, Request::Open(input, a.svg_expected)))
+        Some((ticket, Request::Open(input, svg_expected)))
     }
     pub(crate) fn complete_image(&mut self, ticket: &Ticket, source: Source) -> bool {
         let e = &mut self.elements;

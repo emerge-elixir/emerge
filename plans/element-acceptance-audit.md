@@ -2,6 +2,8 @@
 
 **Baseline:** `v0.5.1` (`644e921bdae10db8a151b7d4e04aa086908b51b4`). **Compared with:** `3a5732be700471aebe88a9d2af686cf81fa6d819` on `refactor/retained-layers`, including the Aerie fixes. Audit only; no renderer or application changes.
 
+**Follow-up:** P0 (the P1 crash in §1) is fixed. The counts and ledger below describe the audited revisions, not a rerun of the full matrix.
+
 ## What to fix first
 
 1. **A file background plus a solid background animation can crash the tree actor.** This is worse than a refusal: upload returns, but no first frame arrives. It reproduces on four ordinary containers, without input, edits or a complex layout.
@@ -207,7 +209,7 @@ The 69 sequences that failed **before** patch were `edit/{scale,turn,enterfill}`
 
 ## 9. Prioritized follow-up plan
 
-- [ ] **P0:** Add the serial P1 reproduction as an installed-frame test, including real and unresolved artwork. Fix source tracking, verify exit replay, cancellation and no stale subscriptions. Test both helpers and all four owners.
+- [x] **P0:** File opens, warm-picture lookup and refresh now follow the selected declaration rather than sampled paint. A solid keyframe hides the file without losing it. On removal, cancel live subscriptions and freeze only the displayed artwork. The [serial frame tests](../test/emerge_skia/animated_background_test.exs) cover both helpers on all four owners plus width-and-color El, with a real PNG and a missing tiled file. They compare live endpoints, restored backgrounds and detached output. [Fixed-clock tests](../native/emerge_skia/src/tree/tests/motion/exit/backgrounds.rs) cover replacement, refresh, stale tickets, warm SVGs, queued and in-flight cancellation, and exit replay before and after release. No admission changes.
 - [ ] **P1:** Recover ordinary labels/prose, negative spacing where well-defined, real block backgrounds, scroll and legitimate inline placements. Decide separately whether irrelevant fit, callbacks and non-SVG tint should remain rejected. Make errors name the element, field and site rather than internal tags.
 - [ ] **P1:** Address multiline and distinct-font pressure with measured storage accounting, including replacement during exits. No quota bump, weaker editing promise or silent fallback. Keep the existing Aerie inline/overlay sidebar, scrolling padding, nested disclosure and editable-table controls green.
 - [ ] **P1:** Restore independent paint, typography, material and change combinations before tackling interdependent layout. Include the release's documented mixed fill/pixel change, the detached-only reflow failures, custom Slider slots and all three interaction states. Keep validation consistent between strict live, detached and optional projection without silently dropping a requested policy.
