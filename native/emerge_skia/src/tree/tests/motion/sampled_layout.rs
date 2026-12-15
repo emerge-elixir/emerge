@@ -830,6 +830,106 @@ fn inherited_type_curves_rewrap_and_move_installed_carets() {
 }
 
 #[test]
+fn one_typography_clock_keeps_its_metrics_while_states_mask_the_sampled_color() {
+    use interaction::styles;
+    let ink = |r, g, b| vec![17, 0, r, g, b];
+    let fields = |step: u8, mask| {
+        let color = match mask {
+            1 => ink(0, 200, 0),
+            3 => ink(20, 20, 200),
+            7 => ink(200, 100, 0),
+            _ => ink(step * 50, 0, 200 - step * 50),
+        };
+        let u = f64::from(step);
+        [
+            number(16, 10. + 3. * u),
+            color,
+            number(49, u / 2. - 1.),
+            number(50, u),
+        ]
+    };
+    let doc = |attrs: &[Bytes], label| {
+        upload(&[
+            node(1, 3, block(&[&[px(1, 82.)][..], attrs].concat()), &[2, 6]),
+            node(2, 7, block(&[vec![1, 0]]), &[3]),
+            node(3, 5, text(label), &[]),
+            node(
+                6,
+                10,
+                block(&[px(1, 78.), px(2, 28.), text("Measure me")[2..].to_vec()]),
+                &[],
+            ),
+        ])
+    };
+    let mut last = fields(4, 0);
+    last.reverse();
+    let wire = doc(
+        &[
+            keyframes(&[block(&fields(0, 0)), block(&last)], 800., "linear", &[0]),
+            state(46, &[ink(0, 200, 0)]),
+            state(59, &[ink(20, 20, 200)]),
+            state(60, &[ink(200, 100, 0)]),
+        ],
+        "Alpha bravo",
+    );
+    let at = Instant::now();
+    for headroom in [0, 80] {
+        let mut p = Publisher::new(headroom);
+        let mut t = Tree::for_session(headroom);
+        p.apply(&wire, 1.).unwrap().install_at(&mut t, at);
+        let key = select(&mut t);
+        let k = t.elements.ids[&1];
+        let owner = Attachment(k, t.elements.slots[k].attachment);
+        present_initial(&mut t, at, 120., 160., 1.);
+        let styles = styles::Inbox::default();
+        let pins = [(0, 0), (1, 1), (2, 3), (3, 7), (3, 0)].map(|(step, mask)| {
+            let time = at + Duration::from_millis(u64::from(step) * 200);
+            let label = if step >= 2 {
+                "Alpha gamma"
+            } else {
+                "Alpha bravo"
+            };
+            if step == 2 {
+                p.apply(&set(3, 5, text(label)), 1.)
+                    .unwrap()
+                    .install_at(&mut t, time);
+            }
+            let mut active = styles::Selection::default();
+            if mask & 1 != 0 {
+                active.over.push(owner);
+            }
+            active.focus = (mask & 2 != 0).then_some(owner);
+            active.down = (mask & 4 != 0).then_some(owner);
+            styles.post(&active);
+            styles.collect(&mut t, false);
+            t.sample_motion(time);
+            let mut plain = Tree::for_session(0);
+            Publisher::new(0)
+                .apply(&doc(&fields(step, mask), label), 1.)
+                .unwrap()
+                .install(&mut plain);
+            let other = select(&mut plain);
+            for tree in [&mut t, &mut plain] {
+                tree.refresh(120., 160., 1.).unwrap();
+            }
+            let reference = plain.seal().unwrap();
+            (
+                t.seal().unwrap(),
+                reference.rasterize().unwrap(),
+                carets(&reference, other),
+            )
+        });
+        assert_ne!(pins[0].2, pins[3].2);
+        assert_eq!(pins[3].2, pins[4].2);
+        assert!(pins[3].1 != pins[4].1);
+        for (frame, pixels, picks) in pins {
+            assert!(frame.rasterize().unwrap() == pixels);
+            assert_eq!(carets(&frame, key), picks);
+        }
+    }
+}
+
+#[test]
 fn a_sparse_first_reader_inherits_the_current_sample_without_ticking_an_empty_branch() {
     let at = Instant::now();
     let mid = at + Duration::from_millis(500);

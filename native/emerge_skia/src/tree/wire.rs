@@ -707,7 +707,7 @@ fn decode_funded(
                     }
                     Err(e) => return Err(e),
                 };
-                if !live && reach.has(16) && shape == Shape::El {
+                if !live && reach.has(16) && !reach.has(17) && shape == Shape::El {
                     // Validate all metrics and timing without creating a transient clock
                     // or applying its first strike to the ordinary one-shot layout.
                     still_font_enter =
@@ -1407,9 +1407,8 @@ fn decode_funded(
     let sampled_padding = regular.as_ref().is_some_and(|(_, r)| r.has(3) || r.has(14));
     if let Some((spec, reach)) = regular {
         if live && reach.has(16) {
-            if !reach.only(&[16, 49, 50]) {
-                return Err("a live font size table requires compatible typography fields".into());
-            }
+            // Spec::decode verified the metric table. A solid color on the
+            // same clock still needs sampled strikes for the entire subtree.
             a.motion_effect = MotionEffect::FontMetrics;
         }
         let main_pixels = match shape {
@@ -1455,19 +1454,7 @@ fn decode_funded(
                 shape == Shape::Image && a.svg_expected
             }
             Some(table) if table.compound() => shape.layout_container() || shape == Shape::Image,
-            None if reach.only(&[16, 49, 50]) => matches!(
-                shape,
-                Shape::Text
-                    | Shape::Paragraph
-                    | Shape::TextColumn
-                    | Shape::TextInput
-                    | Shape::Multiline
-                    | Shape::El
-                    | Shape::Row
-                    | Shape::Column
-                    | Shape::WrappedRow
-                    | Shape::WrappedColumn
-            ),
+            None if reach.typography() => shape.layout_container() || shape.uses_glyphs(),
             None if reach.only(&[3, 4, 49, 50]) => matches!(
                 shape,
                 Shape::El | Shape::Row | Shape::Column | Shape::WrappedRow | Shape::WrappedColumn

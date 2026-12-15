@@ -39,8 +39,9 @@ defmodule Emerge.UI.Animation do
   - solid backgrounds can animate to other solid backgrounds
   - `Background.color(gradient([...]))` can animate to another gradient background
     with the same number of stops (colors and angle are interpolated)
-  - font size and letter/word spacing can change together; inherited text rewraps
-    and editor carets follow the sampled metrics
+  - `animate/4` can change font size, letter and word spacing, and solid font
+    color together. Inherited text rewraps and editor carets follow the sampled
+    metrics. A supported interaction color temporarily replaces only the ink
   - compatible gradients and shadows can share a regular spec with padding,
     border widths, rounded corners and spacing
   - image backgrounds must keep the same source and fit across keyframes

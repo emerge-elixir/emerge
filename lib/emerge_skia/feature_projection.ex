@@ -1776,26 +1776,25 @@ defmodule EmergeSkia.FeatureProjection do
   defp solid_policy?(%{keyframes: [first | _] = rows} = spec, supported?, extra \\ []) do
     keys = Enum.filter([:background, :font_color] ++ extra, &Map.has_key?(first, &1))
 
-    if keys != [] do
-      widths =
-        Enum.map(rows, fn row ->
-          Enum.reduce_while(keys, 0, fn key, n ->
-            case row[key] do
-              {:color_rgb, _} -> {:cont, n + 4}
-              {:color_rgba, _} -> {:cont, n + 5}
-              name when is_atom(name) -> {:cont, n + 3 + byte_size(Atom.to_string(name))}
-              _ -> {:halt, :unsupported}
-            end
-          end)
-        end)
+    keys != [] and solid_rows?(rows, keys) and
+      supported?.(%{spec | keyframes: Enum.map(rows, &Map.drop(&1, keys))})
+  end
 
-      :unsupported not in widths and
-        (length(Enum.uniq(Enum.drop(widths, -1))) == 1 or
-           length(rows) <= 32) and
-        supported?.(%{spec | keyframes: Enum.map(rows, &Map.drop(&1, keys))})
-    else
-      false
-    end
+  defp solid_rows?(rows, keys) do
+    widths =
+      Enum.map(rows, fn row ->
+        Enum.reduce_while(keys, 0, fn key, n ->
+          case row[key] do
+            {:color_rgb, _} -> {:cont, n + 4}
+            {:color_rgba, _} -> {:cont, n + 5}
+            name when is_atom(name) -> {:cont, n + 3 + byte_size(Atom.to_string(name))}
+            _ -> {:halt, :unsupported}
+          end
+        end)
+      end)
+
+    :unsupported not in widths and
+      (length(rows) <= 32 or length(Enum.uniq(Enum.drop(widths, -1))) == 1)
   end
 
   defp scaled_regular?(
@@ -1896,8 +1895,9 @@ defmodule EmergeSkia.FeatureProjection do
       ) ->
         false
 
-      not scaled? and fields -- [:font_size | gaps] == [] and
-          kind in (@containers ++ [:text, :text_input, :multiline]) ->
+      not scaled? and fields -- [:font_size, :font_color | gaps] == [] and
+        kind in (@containers ++ [:text, :text_input, :multiline]) and
+          (:font_color not in fields or solid_rows?(spec.keyframes, [:font_color])) ->
         true
 
       kind == :el and

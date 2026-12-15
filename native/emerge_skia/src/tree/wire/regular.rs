@@ -111,6 +111,9 @@ impl Reach {
                     .fold(0, |mask, &tag| mask | (1 << index(tag).unwrap()))
                 == 0
     }
+    pub fn typography(&self) -> bool {
+        self.only(&[16, 17, 49, 50])
+    }
     pub fn entrance_fields(&self) -> u8 {
         Field::ALL
             .into_iter()
@@ -683,7 +686,7 @@ impl Spec {
     pub(super) fn decode(raw: &[u8], data: &[u8]) -> Result<(Self, Reach)> {
         let mut r = Reader(data);
         let reach = rows(&mut r, Mode::Run, raw)?;
-        if reach.has(16) && !reach.only(&[16, 49, 50]) {
+        if reach.has(16) && !reach.typography() {
             return Err("font size keyframes require a metric table".into());
         }
         let spec = Self::read(raw, data)?;

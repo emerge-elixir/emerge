@@ -35,7 +35,45 @@ defmodule EmergeSkia.SampledStylesTest do
     ])
   end
 
+  defp typography(mode, last) do
+    attrs = fields([Font.size(12), Font.color(:red)], [Font.color(last), Font.size(21)], mode)
+    editor = [width(fill()), height(px(30)) | attrs]
+    ink = fields([Font.color(:red)], [Font.color(last)], mode)
+
+    column([width(fill())], [
+      el(attrs, text("Label")),
+      paragraph([width(fill()) | attrs], [text("one two three")]),
+      Input.text(editor, "single"),
+      Input.multiline(editor, "wrapped words"),
+      Input.text([width(fill()), height(px(22)) | ink], "color only")
+    ])
+  end
+
   for policy <- [:reject, :warn_and_skip] do
+    test "#{policy} keeps size and solid ink together on containers and editors" do
+      opts = [width: 120, height: 200, otp_app: :emerge]
+
+      pixels = fn mode, color ->
+        TreeRenderer.render_to_pixels(typography(mode, color), opts, 5000)
+      end
+
+      first = pixels.(:first, :blue)
+      assert pixels.(:run, :blue) == first
+      blue = pixels.(:last, :blue)
+      green = pixels.(:last, :green)
+      assert first != blue and blue != green
+
+      {pid, _} =
+        Headless.mount({120, 200}, fn -> typography(:run, :blue) end, [],
+          unsupported_features: unquote(policy)
+        )
+
+      assert Headless.pixels() == first
+      Headless.pixels_matching(&(&1 == blue))
+      send(pid, {:scene, fn -> typography(:run, :green) end})
+      Headless.pixels_matching(&(&1 == green))
+    end
+
     test "#{policy} samples text and compound box styles before ordinary flow and picking" do
       opts = [width: 80, height: 100, otp_app: :emerge]
 
