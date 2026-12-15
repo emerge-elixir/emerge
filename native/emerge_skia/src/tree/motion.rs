@@ -119,7 +119,7 @@ pub(super) enum Sample {
     Background(u32),
 }
 impl Sample {
-    fn value(self) -> Option<f64> {
+    pub(super) fn value(self) -> Option<f64> {
         match self {
             Self::Value(pos) => Some(pos),
             #[cfg(test)]

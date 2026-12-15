@@ -1208,6 +1208,7 @@ defmodule EmergeSkia.FeatureProjection do
                   change_entrance?(%{element | attrs: attrs}, spec)) and
                (entrance?(spec) or
                   pixel_entrance?(spec, attrs) or
+                  layout_entrance?(element, spec) or
                   (site == :fill_enter_row and fill_enter?(val))),
              do: {kept, mask},
              else: {Map.delete(kept, :animate_enter), mask ||| @bits.animate_enter}
@@ -1538,6 +1539,13 @@ defmodule EmergeSkia.FeatureProjection do
   end
 
   defp scaled_regular?(_, _), do: false
+
+  defp layout_entrance?(%{attrs: a} = el, %{keyframes: [first | _]} = spec) do
+    map_size(first) == 1 and viewport_cell?(el) and no_overrides?(a) and
+      Enum.all?([:width, :height], &match?({:px, n} when n <= 65_536, a[&1])) and
+      Enum.all?([:animate, :animate_exit, :animate_change, :rotate, :scale], &is_nil(a[&1])) and
+      sampled_transform?(el, spec)
+  end
 
   defp sampled_transform?(%{attrs: a}, %{keyframes: [first | _] = rows}) do
     Map.keys(first) -- [:layout_scale, :layout_rotate] == [] and size_styles?(a) and

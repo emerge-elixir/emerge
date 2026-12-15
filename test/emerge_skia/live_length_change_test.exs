@@ -37,6 +37,39 @@ defmodule EmergeSkia.LiveLengthChangeTest do
     )
   end
 
+  for policy <- [:reject, :warn_and_skip] do
+    test "#{policy} respects the jump from layout scale to regular paint scale" do
+      scene = fn anim ->
+        row([key(:root), width(px(100)), height(px(50))], [
+          el([key(:owner), width(px(40)), height(px(20)), Background.color(:red), anim], none()),
+          el([key(:peer), width(px(12)), height(px(10)), Background.color(:blue)], none())
+        ])
+      end
+
+      opening = Animation.animate_enter([[scale(1)], [scale(2)]], 500, :linear)
+      follow = Animation.animate([[Transform.scale(0.5)], [Transform.scale(1)]], 500, :linear)
+
+      {pid, _} =
+        Headless.mount({100, 50}, fn -> scene.(opening) end, [],
+          unsupported_features: unquote(policy)
+        )
+
+      pixel = fn data, x, y -> binary_part(data, (100 * y + x) * 4, 4) end
+      red = <<255, 0, 0, 255>>
+      blue = <<0, 0, 255, 255>>
+      clear = <<0, 0, 0, 0>>
+      Headless.pixels_matching(&(pixel.(&1, 50, 5) == red))
+      send(pid, {:scene, fn -> scene.(follow) end})
+      Headless.pixels_matching(&(pixel.(&1, 70, 5) == red))
+
+      Headless.pixels_matching(
+        &(pixel.(&1, 40, 5) == blue and pixel.(&1, 5, 10) == clear and pixel.(&1, 20, 10) == red)
+      )
+
+      Headless.pixels_matching(&(pixel.(&1, 40, 5) == blue and pixel.(&1, 1, 10) == red))
+    end
+  end
+
   defp viewport_lane(:row), do: {{80, 10}, &row/2, &width/1, height(fill()), 4}
   defp viewport_lane(:column), do: {{10, 80}, &column/2, &height/1, width(fill()), 40}
 

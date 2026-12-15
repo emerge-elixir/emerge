@@ -664,6 +664,17 @@ impl Spec {
         ][i];
     }
     pub fn apply_enter(self, captured: &declaration::Block, pos: f64, a: &mut Attrs) {
+        // The later declaration already contains regular row zero. An
+        // opposite-space transform must not leak into the captured pose.
+        if let MotionEffect::LayoutTransform(_) = a.motion_effect {
+            a.rotation = Rotation::default();
+            a.layout_scale = None;
+            a.pose = Pose::default();
+        } else if captured.attrs.enter_geometry & Subtree::ENTER_LAYOUT != 0
+            && a.animation.follows()
+        {
+            a.pose = Pose::default();
+        }
         if self.fill_alpha {
             Self::bind_fill_axis(captured, a);
         }

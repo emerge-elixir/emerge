@@ -312,6 +312,13 @@ defmodule Emerge.UI.Animation do
   successor, opacity returns to its plain value when the entrance ends,
   even while the cell keeps its share for a slower sibling.
 
+  A fixed-pixel El can enter with layout `scale/1` or `rotate/1`. A later
+  edit can replace that declaration with a regular `Transform.scale/1` or
+  `Transform.rotate/1` animation, or vice versa. The release uses the new
+  first keyframe exactly. For example, when a layout scale gives way to
+  paint scale, siblings jump back to their unscaled positions. Do not mix
+  layout and paint versions of the same transform in one declaration.
+
   On an El, a literal pixel width or height
   entrance can hand off to a change on that axis alongside regular translation,
   opacity, or solid background/font color. If the entrance animates both axes,

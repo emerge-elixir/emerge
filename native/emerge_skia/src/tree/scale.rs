@@ -256,10 +256,15 @@ impl Inputs {
             return Err("font size exceeds device range".into());
         }
         let parent_max = self.upper_scale.max(self.scale);
-        let upper = if a.animation.0 & super::AnimationDecl::SCALE != 0 {
-            let [lo, hi] = a
-                .motion_scale_range
-                .map(|v| factor(parent_max, f64::from(v), nested));
+        let captured_scale = subtree.enter_geometry & super::Subtree::ENTER_SCALE != 0;
+        let upper = if captured_scale || a.animation.0 & super::AnimationDecl::SCALE != 0 {
+            // A later declaration may no longer contain the mounted table.
+            let range = if captured_scale {
+                [1. / 65536., 65536.]
+            } else {
+                a.motion_scale_range
+            };
+            let [lo, hi] = range.map(|v| factor(parent_max, f64::from(v), nested));
             if lo <= 0. || !hi.is_finite() {
                 return Err("animated layout scale exceeds device range".into());
             }

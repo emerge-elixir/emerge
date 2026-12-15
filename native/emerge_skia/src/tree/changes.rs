@@ -539,7 +539,13 @@ impl Layers {
                     change.style_before
                 };
                 let mut prior = base.styled(style).clone();
-                if change.enter_before && source.attrs.has_fill_enter() {
+                if change.enter_before
+                    && (source.attrs.enter_geometry & Subtree::ENTER_LAYOUT != 0
+                        || matches!(prior.motion_effect, MotionEffect::LayoutTransform(_)))
+                {
+                    spec.unwrap()
+                        .apply_enter(source, old.value().unwrap(), &mut prior);
+                } else if change.enter_before && source.attrs.has_fill_enter() {
                     spec.unwrap().apply_enter(source, 0., &mut prior);
                 } else if change.exit_before {
                     e.attrs.motion.prior_exit(k, *old, &mut prior);

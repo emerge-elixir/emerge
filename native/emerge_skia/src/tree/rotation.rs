@@ -243,6 +243,36 @@ impl Subtree {
             );
         }
         let captured = self.enter_fields();
+        let layout = self.enter_geometry & Self::ENTER_LAYOUT;
+        let opposite = match a.motion_effect {
+            MotionEffect::LayoutTransform(true) => captured == motion::fields::Field::Zoom.bit(),
+            MotionEffect::LayoutTransform(false) => captured == motion::fields::Field::Turn.bit(),
+            _ => false,
+        };
+        if matches!(a.motion_effect, MotionEffect::LayoutTransform(_))
+            && self.mounted_enter
+            && !opposite
+        {
+            return Err("a layout successor requires the matching paint entrance".into());
+        }
+        if layout != 0
+            && (self.mounts != 0
+                || self.children.pool & Dependencies::NONEMPTY != 0
+                || !a.bounded_pixel_axes(3)
+                || a.states.any()
+                || a.animation.has_exit()
+                || a.scroll.port()
+                || a.layout_scale.is_some()
+                || a.rotation != Rotation::default()
+                || (a.animation.sampled()
+                    && !matches!(
+                        a.motion_effect,
+                        MotionEffect::Enter | MotionEffect::PaintOnly(_)
+                    )))
+        {
+            return Err("captured layout transform requires an independent pixel El".into());
+        }
+
         if self.mounted_enter
             && (a.states.any()
                 && (!shape.layout_container()
@@ -251,9 +281,12 @@ impl Subtree {
                     || a.states.ink_mask(a.states.present())
                         & (self.enter_geometry >> Self::INK_SHIFT) as u8
                         != 0)
-                || captured & motion::fields::Field::Turn.bit() != 0
+                || !opposite
+                    && captured & motion::fields::Field::Turn.bit() != 0
                     && a.rotation != Rotation::default()
-                || captured & motion::fields::Field::Zoom.bit() != 0 && a.layout_scale.is_some()
+                || !opposite
+                    && captured & motion::fields::Field::Zoom.bit() != 0
+                    && a.layout_scale.is_some()
                 || !self.accepts_enter_successor(a))
         {
             return Err("combining a captured enter with regular/change animation or interaction overrides is unsupported".into());

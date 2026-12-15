@@ -596,3 +596,58 @@ fn layout_and_paint_transforms_conflict_but_only_layout_moves_the_peer() {
         }
     }
 }
+
+#[test]
+fn a_cross_edit_transform_handoff_jumps_to_the_authored_first_key() {
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    for (layout, paint, base, peak, first) in [(78, 34, 1., 2., 0.5), (79, 33, 0., 90., 30.)] {
+        for (opening, regular) in [(layout, paint), (paint, layout)] {
+            let card = |a| block(&[px(1, 40.), px(2, 20.), color([255, 0, 0]), vec![40, 1], a]);
+            let doc = |a| {
+                upload(&[
+                    node(1, 1, block(&[px(1, 160.), px(2, 90.)]), &[2, 3]),
+                    node(2, 4, card(a), &[]),
+                    node(
+                        3,
+                        4,
+                        block(&[px(1, 12.), px(2, 10.), color([0, 0, 255]), vec![40, 1]]),
+                        &[],
+                    ),
+                ])
+            };
+            let mut entrance = scalar_spec(opening, &[base, peak], 1000., "linear", &[0]);
+            entrance[0] = 66;
+            let mut p = Publisher::new(0);
+            let mut t = Tree::for_session(0);
+            p.apply(&doc(entrance), 1.)
+                .unwrap()
+                .install_at(&mut t, start);
+            let show = |t: &mut Tree, ms, tag, value, install| {
+                let s =
+                    super::disjoint::ordinary_pose(t, at(ms), doc(number(tag, value)), [160., 90.]);
+                if install {
+                    s.size_frame.observe(at(ms));
+                    t.motion_endpoints().observe(at(ms));
+                }
+                s
+            };
+            show(&mut t, 0, opening, base, true);
+            show(&mut t, 250, opening, base + (peak - base) * 0.25, true);
+            let next = scalar_spec(regular, &[first, peak], 1000., "linear", &[0]);
+            p.apply(&set(2, 4, card(next)), 1.)
+                .unwrap()
+                .install_at(&mut t, at(250));
+            let pin = show(&mut t, 750, opening, base + (peak - base) * 0.75, true);
+            let old = pin.rasterize().unwrap();
+            show(&mut t, 1000, regular, first, false);
+            assert!(t.motion_active());
+            show(&mut t, 1250, regular, first, true);
+            assert!(t.motion_active());
+            show(&mut t, 1750, regular, (first + peak) / 2., true);
+            show(&mut t, 2250, regular, peak, true);
+            assert!(!t.motion_active());
+            assert!(old == pin.rasterize().unwrap());
+        }
+    }
+}

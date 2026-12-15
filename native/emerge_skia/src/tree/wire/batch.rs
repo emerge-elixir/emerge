@@ -444,7 +444,7 @@ impl Batch {
                             return (false, 0);
                         }
                         let plain = a.motion_effect == MotionEffect::Enter && fields & 3 == 1;
-                        (true, fields | (u16::from(plain) * Subtree::UNCHANGED_WIDTH))
+                        (true, fields | (u32::from(plain) * Subtree::UNCHANGED_WIDTH))
                     },
                     |k| {
                         let m = e.slots[k].stats;

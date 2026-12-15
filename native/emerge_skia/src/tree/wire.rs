@@ -655,7 +655,10 @@ fn decode_funded(
                     continue;
                 }
                 if !(shape.layout_container() && spec.supports_enter(&reach)
-                    || shape == Shape::El && spec.entrance_axes(&reach).is_some())
+                    || shape == Shape::El
+                        && (spec.entrance_axes(&reach).is_some()
+                            || reach.only(&[78])
+                            || reach.only(&[79])))
                 {
                     return Err(
                         "unsupported enter animation: expected bounded pixel size, solid ink, translation or alpha"
@@ -1083,8 +1086,28 @@ fn decode_funded(
                 "pixel entrance requires independent pixel axes and a bounded exit source".into(),
             );
         }
-        a.enter_geometry = u16::from(reach.entrance_fields())
-            | (u16::from(reach.ink_mask()) << Subtree::INK_SHIFT);
+        a.enter_geometry = u32::from(reach.entrance_fields())
+            | (u32::from(reach.ink_mask()) << Subtree::INK_SHIFT);
+        if reach.has(78) || reach.has(79) {
+            if pixel_axes != [true, true]
+                || regular.is_some()
+                || declared_change.is_some()
+                || states.any()
+                || a.animation.has_exit()
+                || a.scroll.port()
+                || paint_angle
+                || paint_scale
+                || layout_angle
+                || a.layout_scale.is_some()
+            {
+                return Err("layout transform entrance requires an independent pixel El".into());
+            }
+            a.enter_geometry = if reach.has(78) {
+                Subtree::ENTER_SCALE
+            } else {
+                Subtree::ENTER_TURN
+            };
+        }
         paint_angle |= reach.has(33);
         paint_scale |= reach.has(34);
         if states.any()
@@ -1195,6 +1218,21 @@ fn decode_funded(
             && (spec.supports_enter(&reach) || pixel_successor)
             && (shape == Shape::El || shape.layout_container() && spec.supports_enter(&reach))
         {
+            a.animation.0 |= AnimationDecl::FOLLOW;
+        }
+        if transform
+            && shape == Shape::El
+            && pixel_axes == [true, true]
+            && !a.animation.has_exit()
+            && !states.any()
+            && !a.scroll.port()
+            && !paint_angle
+            && !paint_scale
+            && !layout_angle
+            && a.layout_scale.is_none()
+            && (reach.only(&[78]) || reach.only(&[79]))
+        {
+            a.motion_effect = MotionEffect::LayoutTransform(reach.has(78));
             a.animation.0 |= AnimationDecl::FOLLOW;
         }
         let compound = spec.material.is_some_and(|t| t.compound());

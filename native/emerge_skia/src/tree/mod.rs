@@ -351,9 +351,10 @@ enum MotionEffect {
     #[default]
     None,
     Alpha,
-    LiteralPair(u8), // finite goal on a pixel axis
-    LiteralLoop(u8), // current pixel charge; never extends a finite deadline
-    PaintOnly(bool), // scalar paint transforms; bool prices the opacity group
+    LiteralPair(u8),       // finite goal on a pixel axis
+    LiteralLoop(u8),       // current pixel charge; never extends a finite deadline
+    PaintOnly(bool),       // scalar paint transforms; bool prices the opacity group
+    LayoutTransform(bool), // independent regular layout scale (true) or turn
     Material,
     FontMaterial,
     FontMetrics, // sampled strike demand, not a local layout scale
@@ -542,7 +543,7 @@ struct Attrs {
     align: [Option<Alignment>; 2],
     space_evenly: bool,
     // The mask belongs to the mount declaration, not to the scalar wire offsets.
-    enter_geometry: u16,
+    enter_geometry: u32,
     // A change group binds only the raw operands it reads (Field::raw_slot).
     // Group slot zero holds an entrance offset OR intermediate material growth:
     // a regular material table cannot follow a captured entrance.
@@ -668,7 +669,7 @@ struct Subtree {
     reads_anchor_height: bool,
     // Per attachment: the writer must still price a captured enter after an attribute edit.
     mounted_enter: bool,
-    enter_geometry: u16,
+    enter_geometry: u32,
     mounts: usize,
     escapes: usize,
     child_group_runs: usize,
@@ -685,16 +686,19 @@ impl Subtree {
     // Low two bits are captured literal pixel axes. A captured sharing entrance
     // instead needs proof of its linear site, even after its declaration is withdrawn.
     const INK_SHIFT: u32 = 10;
-    const FILL_FADE: u16 = 1 << 14;
+    const ENTER_SCALE: u32 = 1 << 16;
+    const ENTER_TURN: u32 = 1 << 17;
+    const ENTER_LAYOUT: u32 = Self::ENTER_SCALE | Self::ENTER_TURN;
+    const FILL_FADE: u32 = 1 << 14;
     fn captured_fade(self) -> Option<usize> {
         Self::fade_axis(self.enter_geometry)
     }
-    fn fade_axis(mask: u16) -> Option<usize> {
+    fn fade_axis(mask: u32) -> Option<usize> {
         (0..2).find(|i| mask & (Self::FILL_FADE << i) != 0)
     }
-    const FILL_ENTER: u16 = 1 << 8;
+    const FILL_ENTER: u32 = 1 << 8;
     // Dropping paint from a captured pair must not revoke its dimension handoff.
-    const PAIRED_ENTER: u16 = 1 << 9;
+    const PAIRED_ENTER: u32 = 1 << 9;
     fn captures_fill(&self) -> bool {
         self.fill_enter() || self.captured_fade().is_some()
     }
@@ -702,7 +706,7 @@ impl Subtree {
         self.enter_geometry & Self::FILL_ENTER != 0
     }
     // If unchanged, even a retired literal entrance can only have released to the original width.
-    const UNCHANGED_WIDTH: u16 = 128;
+    const UNCHANGED_WIDTH: u32 = 128;
     fn enter_axes(&self) -> u8 {
         self.enter_geometry as u8 & 3
     }
