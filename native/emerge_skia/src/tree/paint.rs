@@ -1067,16 +1067,27 @@ impl Output {
         keys: usize,
         count: usize,
         bytes: usize,
-        words: usize,
+        prose: paragraph::Demand,
         guards: usize,
         b: Budget,
     ) -> Result<(), String> {
         if count != 0 || guards != 0 {
             self.hits
-                .reserve([0, 2 * count + 2 * words + guards, 0, 0], b)?;
+                .reserve([0, 2 * count + prose.hits + guards, 0, 0], b)?;
             self.index.reserve(keys)?;
-            self.draw
-                .reserve([0, 0, 0, 2 * count + words + guards, count, bytes, 0, 0], b)?;
+            self.draw.reserve(
+                [
+                    0,
+                    0,
+                    0,
+                    2 * count + prose.words + guards,
+                    count,
+                    bytes,
+                    0,
+                    0,
+                ],
+                b,
+            )?;
         }
         Ok(())
     }
@@ -1151,7 +1162,7 @@ impl Output {
             [
                 // The qualified unbanded root emits its fill, window call,
                 // and chrome (at most one thumb per axis). Its glyphs exist only in the local bank.
-                flat_glyphs.map_or(4, |_| 2 * owners + 5 * words + extra_commands),
+                flat_glyphs.map_or(4, |_| 2 * owners + extra_commands),
                 flat_glyphs.map_or(0, |(g, _)| g),
                 flat_glyphs.map_or(0, |(g, extra)| g + extra),
                 0,

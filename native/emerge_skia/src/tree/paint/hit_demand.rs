@@ -255,13 +255,12 @@ impl HitDemand {
     pub(in crate::tree) fn new(
         t: Subtree,
         sites: Sites,
-        words: usize,
+        inline: usize,
         exhaustive: bool,
         height: Option<f32>,
         scale: f32,
     ) -> Self {
         let h = t.hit;
-        let inline = 2 * words; // wrapper and source can both listen on every line
         let body = if sites.ports != 0 && sites.instances != 0 {
             sites.owners // banded Owner calls can replace listener-free ancestors
         } else {

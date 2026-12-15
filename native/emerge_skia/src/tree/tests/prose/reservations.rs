@@ -1,5 +1,67 @@
 use super::*;
 
+#[test]
+fn sparse_listener_changes_fund_each_continuation_and_keep_old_readers() {
+    let source = |active| block(&[text(&"W ".repeat(80))[2..].to_vec(), vec![40, active]]);
+    let full = upload(&[
+        node(1, 3, block(&[px(1, 48.), px(2, 120.), vec![7, 1]]), &[2]),
+        node(2, 7, host(24., 0), &[3]),
+        node(3, 4, block(&[]), &[4]),
+        node(4, 5, source(0), &[]),
+    ]);
+    let mut t = Tree::for_session(0);
+    let mut writer = Publisher::new(0);
+    let mut install = |wire: Bytes, hits, decorations| {
+        writer.apply(&wire, 1.).unwrap().install(&mut t);
+        t.refresh(48., 120., 1.).unwrap();
+        assert_eq!(
+            t.layers.paragraphs.demand,
+            paragraph::Demand {
+                words: 80,
+                hits,
+                decorations
+            }
+        );
+        t.seal().unwrap()
+    };
+    let frames = [
+        (install(full, 0, 0), 2),
+        (install(set(3, 4, wrapper(90)), 80, 160), 3),
+        (install(set(4, 5, source(1)), 160, 160), 4),
+        (install(set(3, 4, block(&[])), 80, 0), 4),
+        (install(set(4, 5, source(0)), 0, 0), 2),
+    ];
+    for (scene, id) in &frames {
+        assert_eq!(scene.hits.target_at(scene.viewport, 8., 8.).unwrap().1, *id);
+    }
+    assert_eq!(
+        frames[0].0.rasterize().unwrap(),
+        frames[4].0.rasterize().unwrap()
+    );
+}
+
+#[test]
+fn a_sparse_parent_rule_change_funds_all_bare_fragments() {
+    let full = upload(&[
+        node(1, 7, block(&[px(1, 30.)]), &[2]),
+        node(2, 5, text(&"W ".repeat(200)), &[]),
+    ]);
+    let mut writer = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    for (wire, commands) in [
+        (full, 200),
+        (
+            set(1, 7, block(&[px(1, 30.), vec![47, 1], vec![48, 1]])),
+            600,
+        ),
+    ] {
+        writer.apply(&wire, 1.).unwrap().install(&mut t);
+        t.refresh(30., 6000., 1.).unwrap();
+        assert_eq!(t.layers.paragraphs.demand.hits, 0);
+        assert_eq!(t.seal().unwrap().packed_counts()[0], commands);
+    }
+}
+
 // Include the live stream, staging, publication and release. No layout,
 // rasterization or BEAM work can hide regressions in the reservation path.
 #[test]

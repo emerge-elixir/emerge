@@ -53,41 +53,61 @@ impl Batch {
     }
     // A closed El can move (or switch float side) without naming its Text.
     // No other unvisited descendant changes whether it supplies prose.
-    pub(in crate::tree::wire) fn paragraph_words(&self, e: &Elements, old: usize) -> usize {
-        let (removed, added) = self.entries.iter().fold((0, 0), |(removed, added), s| {
-            let before = e.live(s.id).map_or(0, |k| match e.slots[k].shape {
-                Shape::Text if e.inline_host(k).is_some() => usize::from(e.attrs[k].words.max(1)),
-                Shape::El if e.inline_host(k).is_some() => e
-                    .children(k)
-                    .first()
-                    .filter(|&&c| {
-                        e.slots[c].shape == Shape::Text && self.get(e.slots[c].id).is_none()
-                    })
-                    .map_or(0, |c| usize::from(e.attrs[*c].words.max(1))),
-                _ => 0,
-            });
-            let next = if !s.attached {
-                0
-            } else {
-                match s.shape {
-                    Shape::Text if self.inline_text(e, s.id) => {
-                        usize::from(self.declaration(e, s.id).1.words.max(1))
-                    }
-                    Shape::El => self
-                        .layout_children(e, s.id)
-                        .filter(|c| {
-                            self.get(*c).is_none()
-                                && e.slots[e.ids[c]].shape == Shape::Text
-                                && self.inline_text(e, *c)
-                        })
-                        .map(|c| usize::from(e.attrs[e.ids[&c]].words.max(1)))
-                        .sum(),
-                    _ => 0,
+    pub(in crate::tree::wire) fn paragraph_demand(
+        &self,
+        e: &Elements,
+        old: paragraph::Demand,
+    ) -> paragraph::Demand {
+        let mut removed = paragraph::Demand::default();
+        let mut added = paragraph::Demand::default();
+        for s in &self.entries {
+            if !matches!(s.shape, Shape::El | Shape::Text) {
+                continue;
+            }
+            if let Some(k) = e.live(s.id)
+                && let Some(host) = e.inline_host(k)
+            {
+                if s.shape == Shape::Text {
+                    let p = e.slots[k].parent.unwrap();
+                    removed.span(&e.attrs[k], (p != host).then(|| &e.attrs[p]));
+                } else if let Some(&c) = e.children(k).first()
+                    && self.get(e.slots[c].id).is_none()
+                {
+                    removed.span(&e.attrs[c], Some(&e.attrs[k]));
                 }
+            }
+            let Some(p) = s.parent.filter(|_| s.attached && s.slot.is_none()) else {
+                continue;
             };
-            (removed + before, added + next)
-        });
-        old - removed + added
+            if s.shape == Shape::El {
+                if let Some(c) = self.layout_children(e, s.id).next()
+                    && self.get(c).is_none()
+                    && e.slots[e.ids[&c]].shape == Shape::Text
+                    && self.inline_owner(e, s.id)
+                {
+                    added.span(&e.attrs[e.ids[&c]], Some(self.declaration(e, s.id).1));
+                }
+            } else {
+                let a = self.declaration(e, s.id).1;
+                match self.declaration(e, p) {
+                    (Shape::Paragraph, _) if a.float_side().is_none() => added.span(a, None),
+                    (Shape::El, wrapper)
+                        if wrapper.float_side().is_none()
+                            && self.site_parent(e, p).is_some_and(|host| {
+                                self.declaration(e, host).0 == Shape::Paragraph
+                            }) =>
+                    {
+                        added.span(a, Some(wrapper))
+                    }
+                    _ => (),
+                }
+            }
+        }
+        paragraph::Demand {
+            words: old.words - removed.words + added.words,
+            hits: old.hits - removed.hits + added.hits,
+            decorations: old.decorations - removed.decorations + added.decorations,
+        }
     }
     fn check_slider_slots(&self, e: &Elements, id: u64) -> Result<()> {
         if self.layout_children(e, id).take(2).any(|c| {

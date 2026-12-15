@@ -380,7 +380,10 @@ pub(super) fn project<'a>(
                             .and_then(|k| map.get(&k).or_else(|| public(k)))
                             .is_some_and(|p| p.shape == Shape::Paragraph)))
             {
-                t.words += usize::from(a.words.max(1));
+                t.prose.span(
+                    a,
+                    (parent.shape == Shape::El).then_some(&parent.block.attrs),
+                );
             }
             let inputs = parent.inputs.ordinary(r.slot.is_none()).child(
                 a,

@@ -123,7 +123,7 @@ fn kept_multiline_sources_move_to_block_layout_and_reject_bad_ink_atomically() {
         r.tree.patch(&edit).unwrap();
         draw(&mut r);
         check_fresh(&r);
-        if r.tree.layers.paragraphs.words == 0 {
+        if r.tree.layers.paragraphs.demand.words == 0 {
             let run = r.tree.layers.runs[r.tree.elements.ids[&3]];
             assert_eq!(bounds(&r, 3).height, 2. * run.metrics.height);
         } else {
@@ -166,12 +166,12 @@ fn a_closed_wrapper_can_switch_between_inline_float_and_ordinary_at_the_same_ori
         draw(&mut r);
         check_fresh(&r);
         let expected = if matches!(side, Some(0 | 2)) { 0 } else { 5 };
-        assert_eq!(r.tree.layers.paragraphs.words, expected);
+        assert_eq!(r.tree.layers.paragraphs.demand.words, expected);
     }
     r.tree.patch(&patch(1, 2, &[])).unwrap();
     draw(&mut r);
     check_fresh(&r);
-    assert_eq!(r.tree.layers.paragraphs.words, 0);
+    assert_eq!(r.tree.layers.paragraphs.demand.words, 0);
     r.tree
         .patch(&patch(2, 1, &[node(1, 7, block(&[px(1, 60.)]), &[2])]))
         .unwrap();

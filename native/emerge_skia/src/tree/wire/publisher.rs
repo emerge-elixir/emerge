@@ -38,7 +38,7 @@ struct Totals {
     had_scroll_callback: bool,
     poses: usize,
     hosts: usize,
-    words: usize,
+    prose: paragraph::Demand,
     materials: usize,
     material_bytes: usize,
     rules: usize,
@@ -139,7 +139,7 @@ impl Totals {
 // A workspace is sent only on growth. Its arrays are provisioned against the
 // declaration, not borrowed from a computing tree. In steady state a turn
 // carries no computed stores. Two glyph generations can overlap in measure.
-const DIMENSIONS: usize = 37;
+const DIMENSIONS: usize = 39;
 #[derive(Clone, Copy)]
 struct Capacity {
     // Already reserved by the writer for old and staged generational keys.
@@ -177,7 +177,7 @@ impl Capacity {
     ) -> Result<Self> {
         let sites = paint::Sites::for_tree(t.nodes, t.scrolls, t.images, tree);
         let port = framed.unwrap_or(tree);
-        let mut hits = paint::HitDemand::new(port, sites, t.words, false, height, scale);
+        let mut hits = paint::HitDemand::new(port, sites, t.prose.hits, false, height, scale);
         if framed.is_some() {
             hits.flat += paint::HEADER_NODES;
         }
@@ -213,7 +213,7 @@ impl Capacity {
                             )
                     })
                     .ok_or(storage::LIMIT)?,
-                t.words,
+                t.prose.words,
                 t.images,
                 t.materials,
                 t.material_bytes,
@@ -229,7 +229,6 @@ impl Capacity {
                     + tree.extra_commands()?
                     + t.images
                     + 2 * t.groups
-                    + if t.groups != 0 { 2 * t.words } else { 0 }
                     // Window programs already fund both rules per visible text;
                     // only the exhaustive flat/recording path needs this extent.
                     + if window.is_none() && t.rules != 0 { 2 * t.texts } else { 0 },
@@ -256,6 +255,8 @@ impl Capacity {
                 t.distribution,
                 t.video_room,
                 value_bytes,
+                t.prose.hits,
+                t.prose.commands(t.rules),
             ],
             window,
         })
@@ -327,6 +328,8 @@ impl Capacity {
             distribution,
             _video_room,
             value_bytes,
+            inline_hits,
+            inline_commands,
         ] = self.dimensions;
         let editors = single + multi;
         let hits = paint::HitDemand {
@@ -382,6 +385,8 @@ impl Capacity {
             0,    // passive allocation fields, charged below
             SESSION_READERS + 3, // draw builders, pinned poses and installed membership
             0,    // packed single-line value images charged below
+            0,    // inline masks and commands still covered by the per-word base
+            0,    // recording credits use their actual independent high waters
         ];
         let legacy = std::iter::once(keys)
             .chain(self.dimensions)
@@ -405,7 +410,7 @@ impl Capacity {
         // and a marked range. An empty row after a final LF takes no point.
         let band_points = multi * editor::LIMIT;
         let draw = [
-            2 * owners + 5 * words + extra,
+            2 * owners + inline_commands + extra,
             glyphs,
             glyphs + band_points,
             2 * materials + words + clip_nearby,
@@ -416,7 +421,7 @@ impl Capacity {
         ];
         let hit = [
             flat,
-            2 * materials + 2 * words + clip_nearby,
+            2 * materials + inline_hits + clip_nearby,
             poses + 2 * scrolls,
             scrolls,
         ];
@@ -823,10 +828,10 @@ impl Publisher {
         }
         let tree = b.root_stats(e);
         check_declarations(t.nodes, t.raw, tree.mounts, media.bytes())?;
-        t.words = if t.hosts != 0 {
-            b.paragraph_words(e, t.words)
+        t.prose = if t.hosts != 0 {
+            b.paragraph_demand(e, t.prose)
         } else {
-            0
+            paragraph::Demand::default()
         };
         // Reserve fresh generational keys without removing any accepted key.
         // Abandoning a draft just returns these unpublished reservations.
@@ -1813,7 +1818,7 @@ impl Publication {
         t.layers.scale_declarations = self.totals.scales;
         t.layers.text_count = self.totals.texts;
         t.layers.paragraphs.hosts = self.totals.hosts;
-        t.layers.paragraphs.words = self.totals.words;
+        t.layers.paragraphs.demand = self.totals.prose;
         e.images.active = self.totals.images;
     }
 }
@@ -1874,7 +1879,7 @@ mod hit_pricing {
         }
         assert_eq!((t.nodes, t.scrolls, t.hosts), (60_001, 1, 0));
         let sites = paint::Sites::new(t.nodes, t.scrolls, t.images, root.escapes);
-        let hit = paint::HitDemand::new(root, sites, t.words, false, None, 1.);
+        let hit = paint::HitDemand::new(root, sites, t.prose.hits, false, None, 1.);
         let draw = root.window_draw_demand(None, 1.).unwrap();
         assert_eq!(
             (

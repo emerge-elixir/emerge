@@ -107,7 +107,7 @@ fn a_closed_inline_box_switches_to_a_phrase_and_back_while_readers_keep_the_old_
             for t in [&live, &detached] {
                 assert_eq!(rect(t, 3), host);
                 assert_eq!(rect(t, 5), panel);
-                assert_eq!(t.layers.paragraphs.words, if i == 2 { 2 } else { 0 });
+                assert_eq!(t.layers.paragraphs.demand.words, if i == 2 { 2 } else { 0 });
             }
             assert!(detached.seal().unwrap().rasterize().unwrap() == pixels);
             (live.seal().unwrap(), pixels, panel)

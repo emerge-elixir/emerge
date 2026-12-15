@@ -48,10 +48,43 @@ impl Fragment {
         self.bounds.y += dy;
     }
 }
+// One word can occupy a whole continuation. The flat and local emitters
+// share this bound, regardless of wrap width or current visibility.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub(super) struct Demand {
+    pub words: usize,
+    pub hits: usize,
+    pub decorations: usize,
+}
+impl Demand {
+    pub fn span(&mut self, text: &Attrs, wrapper: Option<&Attrs>) {
+        let n = usize::from(text.words.max(1));
+        self.words += n;
+        self.hits += n * usize::from(text.actions.any());
+        if let Some(a) = wrapper {
+            self.hits += n * usize::from(a.actions.any());
+            // Under + border for a material; a solid fill only paints under.
+            self.decorations += n * if a.priced_material()
+                || a.states.any()
+                || a.animation.sampled()
+                || a.animation.has_exit()
+            {
+                2
+            } else {
+                usize::from(a.background.is_some())
+            };
+        }
+    }
+    pub fn commands(self, rules: usize) -> usize {
+        // Rules can be inherited from outside a sparse patch. Opacity wraps
+        // the entire span once, already paid by the ordinary group count.
+        self.words * if rules == 0 { 1 } else { 3 } + self.decorations
+    }
+}
 #[derive(Default)]
 pub(super) struct Paragraphs {
     pub hosts: usize,
-    pub words: usize,
+    pub demand: Demand,
     solutions: SecondaryMap<Key, Solution>,
     data: Pool<Fragment>,
     sites: SecondaryMap<Key, Site>,

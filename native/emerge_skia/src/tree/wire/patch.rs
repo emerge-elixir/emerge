@@ -19,7 +19,7 @@ struct Demand {
     images: usize,
     groups: usize,
     poses: usize,
-    words: usize,
+    prose: paragraph::Demand,
     materials: usize,
     material_bytes: usize,
     rules: usize,
@@ -47,7 +47,7 @@ impl Demand {
             images: e.images.active,
             groups: t.output.groups,
             poses: t.output.poses,
-            words: t.layers.paragraphs.words,
+            prose: t.layers.paragraphs.demand,
             materials: t.output.materials,
             material_bytes: t.output.material_bytes,
             rules: t.output.rules,
@@ -381,12 +381,12 @@ impl Tree {
             self.budget,
         )?;
         self.layers.text.ensure(peak, d.resident, self.budget)?;
-        d.words = if d.prose_hosts > 0 {
-            b.paragraph_words(&self.elements, d.words)
+        d.prose = if d.prose_hosts > 0 {
+            b.paragraph_demand(&self.elements, d.prose)
         } else {
-            0
+            paragraph::Demand::default()
         };
-        let words = d.words;
+        let words = d.prose.words;
         self.layers.reserve_ranks(
             self.elements.slots.capacity(),
             self.budget.capacity(tree.mounts),
@@ -395,7 +395,7 @@ impl Tree {
         let hits = paint::HitDemand::new(
             tree,
             sites,
-            words,
+            d.prose.hits,
             self.layers.scroll.exhaustive(),
             (self.layers.viewport.height > 0.).then_some(self.layers.viewport.height),
             scale,
@@ -431,7 +431,7 @@ impl Tree {
             self.elements.slots.capacity(),
             d.materials,
             d.material_bytes,
-            words,
+            d.prose,
             paint::extra_clip_masks(d.clip_nearby, d.scrolls),
             self.budget,
         )?;
@@ -453,7 +453,7 @@ impl Tree {
                 + 4 * d.scrolls
                 + tree.extra_commands()?
                 + 2 * d.groups
-                + if d.groups > 0 { 2 * words } else { 0 }
+                + d.prose.commands(d.rules)
                 + if d.rules > 0 { 2 * d.texts } else { 0 },
             d.groups + 3 * tree.mounts + d.scrolls + markers,
             self.budget,
@@ -616,7 +616,7 @@ impl Tree {
         e.live_bytes = d.live_bytes;
         self.layers.text_count = d.texts;
         self.layers.paragraphs.hosts = d.prose_hosts;
-        self.layers.paragraphs.words = d.words;
+        self.layers.paragraphs.demand = d.prose;
         self.output.materials = d.materials;
         self.output.material_bytes = d.material_bytes;
         self.output.rules = d.rules;
