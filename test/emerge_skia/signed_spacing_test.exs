@@ -91,6 +91,38 @@ defmodule EmergeSkia.SignedSpacingTest do
     end
   end
 
+  for policy <- [:reject, :warn_and_skip] do
+    test "#{policy}: animation uses the winning gap in each row on mount and patch" do
+      scene = fn rows ->
+        fn ->
+          row([width(fill()), height(fill()), Animation.animate(rows, 160, :linear)], [
+            box(:red),
+            box(:blue)
+          ])
+        end
+      end
+
+      a = [spacing_xy(2, 9), spacing(-5)]
+      b = [spacing(-2), spacing_xy(8, 12)]
+      forward = scene.([a, b])
+      reverse = scene.([b, a])
+      overlap = frame(@size, [{0, 0, 20, 20, @red}, {15, 0, 20, 20, @blue}])
+      apart = frame(@size, [{0, 0, 20, 20, @red}, {28, 0, 20, 20, @blue}])
+      assert detached(forward) == overlap
+      assert detached(reverse) == apart
+
+      {pid, r} =
+        Headless.mount(@size, forward, [:pointer_button], unsupported_features: unquote(policy))
+
+      assert Headless.pixels() == overlap
+      Headless.pixels_matching(&(&1 == apart))
+      click(r, {30.0, 4.0}, :blue, {2.0, 4.0})
+      send(pid, {:scene, reverse})
+      Headless.pixels_matching(&(&1 == overlap))
+      click(r, {17.0, 4.0}, :blue, {2.0, 4.0})
+    end
+  end
+
   test "fill reclaims the gap, while space_evenly replaces it after allocation" do
     build = fn extra ->
       fn ->

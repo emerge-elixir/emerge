@@ -270,12 +270,7 @@ defmodule Emerge.UI.Internal.Validation do
   end
 
   defp put_attr(acc, key, value, warn_overrides) do
-    acc =
-      case key do
-        :spacing -> Map.delete(acc, :spacing_xy)
-        :spacing_xy -> Map.delete(acc, :spacing)
-        _ -> acc
-      end
+    acc = AttrValidation.drop_spacing_alias(acc, key)
 
     if warn_overrides do
       maybe_warn_override(acc, key, value)

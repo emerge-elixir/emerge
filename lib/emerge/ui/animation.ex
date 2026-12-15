@@ -26,6 +26,11 @@ defmodule Emerge.UI.Animation do
   Every keyframe must use the same attribute set throughout the animation.
   Width and height accept pixels, content, fill and weighted fill; other attrs must stay compatible.
 
+  `spacing/1` and `spacing_xy/2` describe one gap. In a keyframe list, the last
+  non-nil declaration wins, just as in an ordinary attribute list. A map has
+  no declaration order, so use only one of the two keys. You can animate from
+  `spacing(-4)` to `spacing_xy(8, 12)`; the first gap means `{-4, -4}`.
+
   Examples:
 
   - widths/heights can animate between pixels, content, fill and weighted fill

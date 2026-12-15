@@ -30,6 +30,10 @@ defmodule Emerge.Engine.AttrValidation do
           "#{style_key} must be a list/map of decorative attributes, got: #{inspect(other)}"
   end
 
+  def drop_spacing_alias(attrs, :spacing), do: Map.delete(attrs, :spacing_xy)
+  def drop_spacing_alias(attrs, :spacing_xy), do: Map.delete(attrs, :spacing)
+  def drop_spacing_alias(attrs, _key), do: attrs
+
   def normalize_animation!(spec), do: normalize_animation!(:animate, spec)
 
   def normalize_animation!(owner, %{} = spec)
@@ -250,6 +254,7 @@ defmodule Emerge.Engine.AttrValidation do
       |> Enum.map(fn {keyframe, index} ->
         normalize_animation_keyframe!(owner_name, keyframe, index)
       end)
+      |> normalize_spacing_track()
 
     if length(normalized) < 2 do
       raise ArgumentError, "#{owner_name} expects at least 2 keyframes"
@@ -308,6 +313,24 @@ defmodule Emerge.Engine.AttrValidation do
           "#{owner_name} expects :keyframes to be a list of keyframe attr lists/maps, got: #{inspect(other)}"
   end
 
+  # Keep uniform tables unchanged. When the winning gap changes form, use
+  # one pair per row so key validation and native sampling see a single field.
+  defp normalize_spacing_track([first | rest] = rows)
+       when is_map_key(first, :spacing) or is_map_key(first, :spacing_xy) do
+    other = if Map.has_key?(first, :spacing), do: :spacing_xy, else: :spacing
+
+    if Enum.any?(rest, &Map.has_key?(&1, other)) do
+      Enum.map(rows, fn
+        %{spacing: gap} = row -> row |> Map.delete(:spacing) |> Map.put(:spacing_xy, {gap, gap})
+        row -> row
+      end)
+    else
+      rows
+    end
+  end
+
+  defp normalize_spacing_track(rows), do: rows
+
   defp gradient_stop_counts({key, {:color_gradient, colors, _}}), do: [{key, length(colors)}]
 
   defp gradient_stop_counts({:box_shadow, shadows}) do
@@ -330,6 +353,11 @@ defmodule Emerge.Engine.AttrValidation do
   end
 
   defp normalize_animation_keyframe!(owner_name, attrs, index) when is_map(attrs) do
+    if not is_nil(attrs[:spacing]) and not is_nil(attrs[:spacing_xy]) do
+      raise ArgumentError,
+            "#{owner_name} keyframe #{index} map cannot set both :spacing and :spacing_xy; use a list for ordered overrides"
+    end
+
     Enum.reduce(attrs, %{}, fn {key, value}, acc ->
       case normalize_animation_attr!("#{owner_name} keyframe #{index}", {key, value}) do
         :skip -> acc
@@ -410,6 +438,7 @@ defmodule Emerge.Engine.AttrValidation do
 
   defp put_animation_attr(acc, key, value) do
     acc
+    |> drop_spacing_alias(key)
     |> Map.put(key, value)
     |> validate_animation_transform_conflicts!()
   end

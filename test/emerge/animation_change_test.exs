@@ -162,6 +162,43 @@ defmodule Emerge.AnimationChangeTest do
     refute Map.has_key?(node.attrs, :spacing)
   end
 
+  test "each keyframe keeps the last spacing declaration before comparing fields" do
+    for owner <- [:animate, :animate_enter, :animate_exit],
+        rows <- [
+          [[spacing(10), spacing_xy(-5, 6)], [spacing_xy(2, 3), spacing(4), nil]],
+          [%{spacing_xy: {-5, 6}, spacing: nil}, [spacing(4), {:spacing_xy, nil}]]
+        ] do
+      spec = %{keyframes: rows, duration: 200, curve: :linear}
+      attrs = %{owner => spec}
+      normalized = el([{owner, spec}], none()).attrs[owner]
+      assert normalized.keyframes == [%{spacing_xy: {-5, 6}}, %{spacing_xy: {4, 4}}]
+      assert AttrCodec.decode_attrs(AttrCodec.encode_attrs(attrs)) == %{owner => normalized}
+    end
+
+    uniform = Animation.animate([[spacing_xy(5, 6), spacing(-2)], [spacing(8)]], 100, :linear)
+    assert el([uniform], none()).attrs.animate.keyframes == [%{spacing: -2}, %{spacing: 8}]
+  end
+
+  test "spacing aliases cannot hide ambiguous maps, missing keys or another clock" do
+    ambiguous = %{spacing: 1, spacing_xy: {2, 3}}
+
+    assert_raise ArgumentError, ~r/keyframe 2 map cannot set both :spacing and :spacing_xy/, fn ->
+      el([Animation.animate([[spacing(4)], ambiguous], 100, :linear)], none())
+    end
+
+    rows = [[spacing_xy(1, 2), spacing(3)], [spacing(4), spacing_xy(5, 6)]]
+
+    assert_raise ArgumentError, ~r/keyframe 3 must use the same attribute set/, fn ->
+      el([Animation.animate(rows ++ [[padding(5)]], 100, :linear)], none())
+    end
+
+    for key <- [spacing(7), spacing_xy(7, 8)] do
+      assert_raise ArgumentError, ~r/animate and change cannot own the same field/, fn ->
+        el([Animation.animate(rows, 100, :linear), Animation.change([key], 120, :linear)], none())
+      end
+    end
+  end
+
   test "canonical policy collisions reject either owner order and late fields" do
     timing = %{duration: 500, curve: :linear}
 
