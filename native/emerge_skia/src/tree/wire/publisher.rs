@@ -482,6 +482,13 @@ impl Capacity {
             .ok_or(storage::LIMIT)?;
         #[cfg(any(test, feature = "bench-diagnostics"))]
         if std::env::var_os("ROWS_BASE_PRICE").is_some() {
+            if single != 0 {
+                eprintln!(
+                    "editors: single={single} multi={multi} glyphs={glyphs} pens={} exits={}",
+                    paint::editor_bank_credit(single, multi, SESSION_READERS),
+                    motion::exit::Bank::credit(exits, exit_members, dynamic, editors)
+                );
+            }
             let stores = base_room.price::<false>();
             let base: u128 = stores.iter().map(|(_, n)| n).sum();
             eprintln!(

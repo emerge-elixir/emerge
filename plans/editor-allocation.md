@@ -50,3 +50,20 @@ Keep ordinary retained text layout, dense strike coverage for future input, the 
 5. **Validate real interaction and document results.** Deliver actual binary frames, edit first/middle/last rows by pointer and Tab, scroll off and back, type into several fields before presentation, paste, collapse mid-edit, remount, and repeat until retained capacity plateaus. Verify installed routes, exact callbacks, frozen text and zero ghost input. Check no field-specific reserve on passive rows, no new warm allocator traffic, and no regression of 20k clickable rows, fitting edits or Notes/Departures. Report grant, heap and RSS deltas, fitting edit latency and any cold growth cost. Repeat the external Aerie helper probe if available; distinguish it from a desktop session.
 
 For implementation passes run `cargo test` in `native/emerge_skia/`, CPU-only tests, Rust 1.91 checks, strict library Clippy, formatting and matched-NIF `mix test`. Include `single_line_edit`, `single_line_selection`, `focused_keys`, `multiline_geometry`, `disclosure`, stage isolation and Wayland input controls. Do not raise limits, weaken assertions or add exclusions to pass a gate.
+
+## Implementation checkpoint — preserve independent maximum edits
+
+The proposed burst would require an aggregate refusal or deferral once several fields retained large values. `Prediction::splice` can send immediately, including while a replacement is already prepared, and `Mounted::replaces` can retain a longer prediction on echo. Avoid that decision entirely: **bound the expanded representation, not the input**. Keep the existing glyph and stop path for short single-line values; represent overflow by immutable UTF-8 with the exact admitted dense advances, generating the same scalar geometry in bounded batches. Pre-fund UTF-8 backing for every field and all overlapping readers via the existing uninitialized typed arena. One byte per ASCII scalar instead of a glyph, text pool, IDs, positions and caret arrays per reader. No aggregate token or cold input growth, no reduction of any edit promise. The trade-off is extra computation on long lines; test exact geometry, replay cost and the ordinary short path independently. Multiline and detached keep their existing representation. Price and verify each store before reducing reserves.
+
+### 1. Baseline
+
+`MIX_ENV=test mix run plans/checkpoints/editor-table.exs` delivered 110 of 144 mount cases before the fix. Set `EDITOR_WIRES` to an existing directory to export the 72 pairs. From `native/emerge_skia` run `ROWS_BASE_PRICE=1 EDITOR_HEADROOM=80 EDITOR_WIRE=/tmp/fields/groups-distinct-13.emrg cargo test editor_table_workspace -- --nocapture`. The process-isolated probe counts malloc requests (including Skia), replays the pinned reader after the sparse patch, and prints Linux process high-water RSS, not an RSS delta. A refused wire fails this probe deliberately.
+
+| Nested fields / headroom | Glyph capacity | Stops credit | Exit credit | Total workspace | Cold requested | Peak KiB |
+|---|---:|---:|---:|---:|---:|---:|
+| 13 / 0 | 852,128 | 41,324,544 | 10,498,048 | 277,580,576 | 196,937,537 | 74,452 |
+| 13 / 80 | 1,533,831 | 76,242,944 | 19,255,296 | 501,801,066 | 341,295,711 | 96,632 |
+| 14 / 80 | 1,651,819 | 82,591,744 | 20,828,160 | 540,866,258 refused | — | — |
+| 20 / 0 | 1,310,971 | 63,545,344 | 16,109,568 | 426,603,962 | 296,524,401 | 89,548 |
+
+At 13 / 80: 343,115,312 base + 158,685,754 recording. The cold backing breakdown includes 49,119,696 text (old/new overlap) and 92,601,540 flat builder/readers. Document account including fields, history, declarations and sparse overlap peaks at 6,858,401; patch requested 206,037. Workspace fails first. At 360 funded fields the existing exit string classes alone would consume 270 MiB, so share immutable text with exit capture. Native default/CPU 1,078/1,047 passed, 40 focused Mix checks, strict library lint and Rust 1.91 checks passed.

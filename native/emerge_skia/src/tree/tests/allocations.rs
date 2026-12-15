@@ -3120,3 +3120,57 @@ fn synchronous_fill_and_paint_only_retries_need_no_warm_heap_traffic() {
         }
     });
 }
+
+#[test]
+fn editor_table_workspace() {
+    heap_test(|counter| {
+        let wires = std::env::var_os("EDITOR_WIRE");
+        let (full, edit) = if let Some(path) = wires {
+            let path = std::path::Path::new(&path);
+            (
+                std::fs::read(path).unwrap(),
+                std::fs::read(path.with_extension("patch")).unwrap(),
+            )
+        } else {
+            let field = |s| block(&[vec![1, 0], px(2, 20.), text(s)[2..].to_vec()]);
+            (
+                upload(&[
+                    node(1, 3, block(&[vec![1, 0], vec![2, 0], vec![7, 1]]), &[2, 3]),
+                    node(2, 10, field("1"), &[]),
+                    node(3, 10, field("2"), &[]),
+                ]),
+                set(3, 10, field("43")),
+            )
+        };
+        let storage = storage::Storage::default();
+        let percent = std::env::var("EDITOR_HEADROOM").map_or(80, |n| n.parse().unwrap());
+        let mut writer = Publisher::with_storage(percent, storage.clone());
+        let mut t = Tree::for_session(0);
+        let frame = |t: &mut Tree| {
+            t.refresh(320., 240., 1.).unwrap();
+            t.seal().unwrap()
+        };
+        let (mount, calls) = counter.measure(|| writer.apply_at(&full, 1., Some(240.)));
+        let traffic = (counter.requested)();
+        mount.unwrap().install(&mut t);
+        let shown = frame(&mut t);
+        let pixels = shown.rasterize().unwrap();
+        let ((), patch) = counter.measure(|| {
+            writer
+                .apply_with_frame(&edit, 1., Some(240.), shown.exit_frame.clone())
+                .unwrap()
+                .install(&mut t)
+        });
+        let patch_bytes = (counter.requested)();
+        let next = frame(&mut t);
+        assert_eq!(pixels, shown.rasterize().unwrap());
+        assert_eq!(pixels.len(), next.rasterize().unwrap().len());
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        eprintln!(
+            "editor table: headroom={percent} mount={calls:?}/{traffic} patch={patch:?}/{patch_bytes} document={:?} workspace={:?} {}",
+            storage.document.bytes(),
+            storage.workspace.bytes(),
+            status.lines().find(|l| l.starts_with("VmHWM")).unwrap()
+        );
+    });
+}
