@@ -79,12 +79,11 @@ jobs. Complete the signal lazily at the existing visible replay edge:
    last accepted edit: ten coalesced updates yield at most one opportunity.
    Don't sweep siblings or count skipped targets, hidden rows or extra passes.
 
-3. Try the **highest eligible stable subtree** after `N` such observations
-   and the configured visible-frame minimum. A hit skips its entire body;
-   a build suppresses nested builds. On bypass or a changing parent, continue
-   normally so stable children can win. Age out unseen evidence with the
-   cache. Sweep `N = 1, 2, 4, 8` offline; no per-widget scores or per-node
-   timers.
+3. **Nominate, don't allocate.** After `N` such observations and the
+   configured visible-frame minimum, compare the candidate with direct
+   replay and its children (section 5). Keep the highest stable subtree as a
+   benchmark control. Age out unseen evidence with the cache. Sweep
+   `N = 1, 2, 4, 8` offline; no per-widget scores or per-node timers.
 
 **Trace gate:** after mount and three clock updates, root and clock have
 three updates each; the untouched panel has zero updates and three visible
@@ -223,7 +222,89 @@ payload. Keep only the simplest winning representation per measured backend.
       styles, one hovered row, inherited changes, different widths and
       all-unique controls. Abandon splitting if direct fills are cheaper.
 
-## 5. Bound cost and qualify rollout
+## 5. Choose layers under two separate budgets
+
+A background shared by 300 rows costs **one allocation but 300 composites**.
+One large transparent panel can cost more bandwidth than replaying its few
+labels. Limit work per frame separately from bytes held across frames. Spare
+memory is not a reason to cache more.
+
+### Compare direct replay, one parent and selected children
+
+Estimate time saved over the same short window for each alternative:
+
+```text
+net saving = sum(direct time - hit time) - extra build time
+```
+
+Sum over predicted visible uses, not historical hits. Start with the previous
+window's matching uses, reset on content change and test the prediction on
+held-out traces. Charge the extra cost of a build frame over direct replay
+once, including upload and first composite. Count only subsequent uses as
+hits. A resident payload needs no build, but can still lose to direct replay.
+
+1. Fit costs per rendering API from the section 3 benchmarks. Estimate direct
+   work from recorded commands and glyphs. Price each composite's fixed draw
+   and texture-switch cost plus sampled and blended pixels, counting overdraw.
+   Don't add overlapping CPU and GPU intervals or require live GPU timers.
+2. Fold a bounded shortlist from visible replay bottom-up. For each range,
+   compare direct, one cached parent, or direct own ink plus a mix of cached
+   and direct children. Never count the same commands twice. Charge shared
+   storage and builds once, but price every use. Keep direct and a few
+   alternatives. Drop any that cost more time for no saving in bytes or
+   composite work.
+3. Choose the greatest positive saving that fits both budgets. Cap total
+   estimated composite time per frame, **including hits**, separately from
+   the new-store limit. Defer builds that would exhaust frame slack. Within
+   measurement noise prefer fewer bytes and draws, including no cache.
+4. Apply the choice on the next ordinary replay. Recheck versions, visibility
+   and remaining budgets in paint order. A parent hit skips its body; a build
+   suppresses nested builds. On bypass let children compete. No second tree
+   walk, forced redraw or allocation for every document node.
+
+### Adapt GPU residency to actual pressure
+
+The configured `max_bytes` (default 640 MiB) is a ceiling, not a target.
+Start with a smaller soft cap in multiples of one physical viewport's color
+buffer, bounded by an absolute safety limit and all configured limits.
+
+| Selected presenter | Starting policy to benchmark                          |
+| ------------------ | ----------------------------------------------------- |
+| Wayland            | Small shared budget; leave room for other clients.    |
+| Direct DRM         | Try more only after sustained headroom and real wins. |
+| Headless / unknown | Assume sharing.                                       |
+
+Use the actual drawing device, not environment variables or the scanout node.
+DRM controls display, not exclusive GPU access: [render clients][drm] can
+still compete. Treat unified memory as shared with the CPU on either path.
+
+- On Vulkan, sample [VK_EXT_memory_budget][vk] when available for the heap
+  backing the cache. `heapBudget` is a changing process guideline, not free
+  VRAM. Don't sum heaps. Reserve room for upcoming target replacement, MSAA,
+  video and presentation buffers not yet in `heapUsage`.
+
+  ```text
+  headroom = max(0, heapBudget - heapUsage - reserve)
+  growth   = max(0, min(soft_cap - charged, share * headroom - pending))
+  ```
+
+  `charged` includes resident, reserved and retiring cache bytes. Only
+  **new** bytes may draw from a fraction (`share`) of spare headroom;
+  existing allocations already contribute to usage. Track reservations
+  since the sample (`pending`) across renderers sharing that heap so they
+  can't each spend the same allowance. Sweep `share` rather than guessing
+  a universal percentage.
+- On GL or with missing, ambiguous or stale samples, use the conservative
+  cap. Ganesh cache usage describes one context, not available GPU memory.
+  Never infer free VRAM from total RAM or require a new driver extension.
+- Sample periodically during active rendering, never per node or via GPU
+  waits. On low headroom or allocation failure, stop building and trim
+  unpinned entries promptly. Resume in small steps after several samples
+  above a higher recovery threshold. Without telemetry, back off failed
+  allocations and retry within the conservative cap on a later draw. Don't
+  let a lost sample raise the cap.
+
+## 6. Qualify rollout
 
 ### Ownership
 
@@ -234,10 +315,11 @@ limits, retained references, replacement overlap, scratch and in-flight GPU
 work separately. Picture byte estimates exclude referenced objects; don't
 ship an unbounded variant.
 
-Evict stale then least-recently-used entries. Invalidate on context loss and
-release on the owner before teardown. Build offscreen, replay directly on
-failure. A store never installs pixels or routes; only successful handoff
-does.
+Evict stale entries first. Compare LRU with evicting the least expected time
+saved per byte. Don't displace a useful entry for a smaller predicted win.
+Invalidate on context loss and release on the owner before teardown. Build
+offscreen, replay directly on failure. A store never installs pixels or
+routes; only successful handoff does.
 
 ### Integration
 
@@ -264,6 +346,22 @@ public policy knobs.
       alternating paired release runs for decisions; publish source/fixture
       hashes, hardware, flags, raw samples and rejected variants under
       `plans/checkpoints/performance/`.
+
+- [ ] Find the point where more layers slow the frame. Sweep 1, 8, 64 and
+      512 composites at fixed total area, then vary area and alpha overlap
+      at fixed count. Compare shared and unique images, one parent, selected
+      children and direct replay. Include selection overhead. On small scenes
+      compare the shortlist with exhaustive legal choices offline. Prefer
+      the simpler policy if the extra selection work doesn't pay for itself.
+
+- [ ] Sweep soft caps of 0, ½, 1, 2 and 4 viewport buffers and vary the
+      composite allowance independently. Compare fixed and adaptive budgets
+      on Wayland and DRM, idle and with a competing GPU client. Inject low,
+      stale and oscillating budgets, concurrent viewports and resize spikes.
+      Track composites, blended pixels, peak live and pending bytes, trims
+      and rebuilds. Require prompt backoff, no eviction/rebuild loop and a
+      repeatable p95 win before choosing a larger budget. These sweep values
+      are experiments, not defaults.
 
 - [ ] Report median/p95 tree, seal, CPU draw, build, hit, submit and delivered
       frame latency, missed frames, [GPU elapsed][timers] with sample coverage,
@@ -306,6 +404,8 @@ public policy knobs.
 [gpu]: ../native/emerge_skia/src/tree/paint/gpu.rs
 [window]: ../native/emerge_skia/src/tree/paint/recording.rs
 [rows]: shared-element-attributes.md#evidence-what-actually-repeats
+[drm]: https://docs.kernel.org/gpu/drm-uapi.html#render-nodes
+[vk]: https://docs.vulkan.org/spec/latest/chapters/memory.html
 [cache]: ../lib/emerge/config/renderer_cache.ex
 [limits]: ../lib/emerge/config/paint_layer_cache.ex
 [startup]: ../native/emerge_skia/src/session/mod.rs
