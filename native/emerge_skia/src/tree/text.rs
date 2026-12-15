@@ -424,43 +424,9 @@ impl Strike {
         )
     }
 }
-// Strike resources are admitted before mutation. Count distinct declarations,
-// not mounts; changing a size over time must not retain unbounded font tables.
-const SIZE_LIMIT: usize = 64;
-#[derive(Clone, Copy)]
-pub(super) struct Sizes {
-    entries: [(f64, usize); SIZE_LIMIT],
-}
-impl Default for Sizes {
-    fn default() -> Self {
-        Self {
-            entries: [(0., 0); SIZE_LIMIT],
-        }
-    }
-}
-impl Sizes {
-    pub fn add(&mut self, size: f64) -> Result<(), String> {
-        let i = self
-            .entries
-            .iter()
-            .position(|&(s, n)| n != 0 && s == size)
-            .or_else(|| self.entries.iter().position(|&(_, n)| n == 0))
-            .ok_or("too many distinct declared font sizes")?;
-        self.entries[i] = (size, self.entries[i].1 + 1);
-        Ok(())
-    }
-    pub fn remove(&mut self, size: f64) {
-        let entry = self
-            .entries
-            .iter_mut()
-            .find(|(s, n)| *n != 0 && *s == size)
-            .expect("declared font size");
-        entry.1 -= 1;
-    }
-}
+
 #[derive(Default)]
 pub(super) struct TextStore {
-    pub sizes: Sizes,
     pub samples: strikes::Samples,
     pub strikes: std::sync::Arc<strikes::Strikes>,
     pub glyphs: Pool<Glyph>,

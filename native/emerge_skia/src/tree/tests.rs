@@ -433,18 +433,6 @@ fn rejecting_a_strike_keeps_pending_inputs_and_layout() {
     let k = t.elements.ids[&2];
     assert_eq!(t.layers.runs[k].metrics.size, 24.);
     assert_eq!(t.layers.text.glyphs.get(&t.layers.runs[k].span).len(), 4);
-    // Declared sizes are counted, not appended forever as attributes change.
-    let ids: Vec<_> = (102..=166).collect();
-    let mut nodes = vec![node(101, 3, block(&[]), &ids)];
-    nodes.extend(
-        ids.iter()
-            .map(|&i| node(i, 4, block(&[number(16, i as f64)]), &[])),
-    );
-    assert_eq!(
-        t.patch(&at(upload(&nodes), 1)).unwrap_err(),
-        "too many distinct declared font sizes"
-    );
-    assert_eq!(t.encode(), before);
 }
 
 #[test]

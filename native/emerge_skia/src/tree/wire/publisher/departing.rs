@@ -367,9 +367,6 @@ pub(super) fn project<'a>(
                     .ok_or(storage::LIMIT)?;
             }
 
-            for n in a.declared_font_sizes() {
-                t.sizes.add(n)?;
-            }
             let parent = r.parent.unwrap();
             let parent = map.get(&parent).or_else(|| public(parent)).unwrap();
             if r.shape == Shape::Text

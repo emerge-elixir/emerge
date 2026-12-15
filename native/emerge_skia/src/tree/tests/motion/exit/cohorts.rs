@@ -57,6 +57,88 @@ fn cleanup(p: &mut Publisher, t: &mut Tree, at: Instant) {
 }
 
 #[test]
+fn replacing_64_font_sizes_retains_the_exiting_text_until_presentation() {
+    let labels = |first: u64| {
+        let ids = (first..first + 64).collect::<Vec<_>>();
+        let root = node(1, 1, block(&[px(1, 2048.), px(2, 32.)]), &ids);
+        upload(
+            &std::iter::once(root)
+                .chain(ids.iter().flat_map(|&id| {
+                    let attrs = block(&[
+                        px(1, 16.),
+                        px(2, 32.),
+                        number(16, 8. + id as f64 / 8.),
+                        vec![40, 1],
+                        fade(),
+                    ]);
+                    [
+                        node(id, 4, attrs, &[id + 200]),
+                        node(id + 200, 5, text("i"), &[]),
+                    ]
+                }))
+                .collect::<Vec<_>>(),
+        )
+    };
+    let frame = |t: &mut Tree, at| {
+        t.sample_motion(at);
+        t.refresh(2048., 32., 1.).unwrap();
+        t.seal().unwrap()
+    };
+    let hit = |s: &Scene, x| s.hits.target_at(s.viewport, x, 3.).map(|(_, id, _, _)| id);
+    let start = Instant::now();
+    let end = start + Duration::from_millis(180);
+    for headroom in [0, 80] {
+        let mut p = Publisher::new(headroom);
+        let mut t = Tree::for_session(headroom);
+        p.apply(&labels(2), 1.).unwrap().install_at(&mut t, start);
+        let old = frame(&mut t, start);
+        let original = old.rasterize().unwrap();
+        assert_eq!(t.layers.text.strikes.resident(), 64);
+        assert!(original.iter().any(|&v| v != 0));
+        t.motion_endpoints().observe(start);
+        let next = labels(66);
+        p.apply_with_frame(&at(next.clone(), 1), 1., None, old.exit_frame.clone())
+            .unwrap()
+            .install_at(&mut t, start);
+        let both = frame(&mut t, start);
+        assert_eq!(t.layers.text.strikes.resident(), 128);
+        t.motion_endpoints().observe(start);
+        let half = frame(&mut t, start + Duration::from_millis(90));
+        let terminal = frame(&mut t, end);
+        t.motion_endpoints().observe(end);
+        cleanup(&mut p, &mut t, end);
+        let after = frame(&mut t, end);
+        // The current table needs only the new readers and its bounded warm set.
+        assert!((64..=72).contains(&t.layers.text.strikes.resident()));
+        let mut cold = Tree::with_headroom(headroom);
+        cold.upload(&next).unwrap();
+        let replacement = frame(&mut cold, end).rasterize().unwrap();
+        assert!(after.rasterize().unwrap() == replacement);
+        assert!(old.rasterize().unwrap() == original);
+        assert_eq!(hit(&old, 3.), Some(2));
+        assert_eq!(hit(&after, 3.), Some(66));
+        for (s, alpha) in [(&both, 255), (&half, 128), (&terminal, 0)] {
+            let pixels = s.rasterize().unwrap();
+            assert_eq!(hit(s, 3.), None);
+            assert_eq!(hit(s, 1027.), Some(66));
+            for ((row, old), new) in pixels
+                .chunks_exact(8192)
+                .zip(original.chunks_exact(8192))
+                .zip(replacement.chunks_exact(8192))
+            {
+                assert!(row[4096..] == new[..4096]);
+                assert!(
+                    row[..4096]
+                        .iter()
+                        .zip(old)
+                        .all(|(&v, &a)| (v as i32 - (i32::from(a) * alpha + 127) / 255).abs() <= 1)
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn one_receipt_anchors_every_enter_and_exit_but_recycled_names_retire_independently() {
     let start = Instant::now();
     let ms = |n| start + Duration::from_millis(n);

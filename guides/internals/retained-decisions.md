@@ -64,8 +64,9 @@ layout or paint-input preparation, check peak
 old/candidate overlap, detached residents, glyphs and scratch before accepting
 the edit. Startup-only `Config.Renderer.tree_headroom_percent` defaults to 80,
 range 0–1000; fitting updates spend the reserve, not top it up. Input limits
-include 64 MiB per wire body, one million nodes, root depth 0 through 512,
-64 declared font sizes and 64 levels of length operators. A refused edit leaves
+include 64 MiB per wire body, one million nodes, root depth 0 through 512
+and 64 levels of length operators. [D42](#d42-budget-font-resources-not-declared-sizes)
+removes the initial 64-size ceiling. A refused edit leaves
 prior state usable. Zero heap calls were checked for first compute **after**
 reservation and fitting edits through prepared draw/hit inputs, not for
 provisioning, drawing, BEAM messages or display. [Configuration test](../../test/emerge_skia/config_control_test.exs) ·
@@ -595,3 +596,9 @@ Restore `spacing/1` and `spacing_xy/2` as signed lengths, following [elm-ui’s 
 Use the signed gap for intrinsic sums, remaining fill space and wrapping. Floor content demand at zero before adding insets. Active `space_evenly/0` still replaces the main gap after choosing breaks. In prose, keep distinct continuations even at equal Y, and account for floats when a later block or line moves backwards. Keep existing scale and animation bounds by checking magnitude. This does not relax validation of dimensions or insets, or add animation sites.
 
 [Installed and detached layouts](../../test/emerge_skia/signed_spacing_test.exs) · [Overlapping scroll windows with five readers](../../native/emerge_skia/src/tree/tests/scrolling/window_lookup.rs).
+
+### D42. Budget font resources, not declared sizes
+
+Remove the separate 64-size declaration counter from live, detached and departing trees. Different authored sizes need not allocate any font metrics; the same size may need several faces or device scales. Keep finite device-size checks, the 64 MiB font table budget, the tighter styled budget and the 1,024-key style planning limits. A refusal still preserves the accepted tree. No change to memory quotas or wire format.
+
+[Admission checks](../../native/emerge_skia/src/tree/tests/font_publication.rs) found zero resident strikes for 1,025 differently sized empty containers. An oversized interaction plan still failed atomically. [Replacing 64 text labels](../../native/emerge_skia/src/tree/tests/motion/exit/cohorts.rs) needed 128 resident strikes during the fades and at most 72 after cleanup (64 current plus up to eight warm), with five frames retained at both 0% and 80% headroom. Removing `text::Sizes` also removes its 1,024-byte inline array per copy on 64-bit targets. [Public cold renders and patches](../../test/emerge_skia/font_size_admission_test.exs).

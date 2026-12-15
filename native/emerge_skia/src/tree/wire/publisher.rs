@@ -43,7 +43,6 @@ struct Totals {
     material_bytes: usize,
     rules: usize,
     scales: usize,
-    sizes: text::Sizes,
 }
 impl Totals {
     fn count(&mut self, shape: Shape, a: &Attrs, raw: &[u8], stats: &Subtree, add: bool) {
@@ -787,14 +786,9 @@ impl Publisher {
         }
         let departing = departing::Departure::prepare(b, e, &mut rows.document, shown)?;
         let mut t = self.totals;
-        // Withdraw first: a batch may replace every one of the 64 font sizes.
         for s in &b.entries {
             if let Some(k) = e.live(s.id) {
-                let a = &e.attrs[k];
-                t.count(s.shape, a, e.raw(k), &e.slots[k].stats, false);
-                for n in a.declared_font_sizes() {
-                    t.sizes.remove(n);
-                }
+                t.count(s.shape, &e.attrs[k], e.raw(k), &e.slots[k].stats, false);
             }
         }
         let mut new = 0;
@@ -824,9 +818,6 @@ impl Publisher {
                 s.artwork = images::Requests::between(old.map(|k| (&e.attrs[k], e.raw(k))), a, raw);
             }
             t.count(s.shape, a, raw, &s.stats, true);
-            for n in a.declared_font_sizes() {
-                t.sizes.add(n)?;
-            }
         }
         let tree = b.root_stats(e);
         check_declarations(t.nodes, t.raw, tree.mounts, media.bytes())?;
@@ -1817,7 +1808,6 @@ impl Publication {
         t.root = self.root;
         t.layers.prepared_scale = self.scale;
         t.layers.text.install_strikes(self.strikes);
-        t.layers.text.sizes = self.totals.sizes;
         t.layers.scale_declarations = self.totals.scales;
         t.layers.text_count = self.totals.texts;
         t.layers.paragraphs.hosts = self.totals.hosts;

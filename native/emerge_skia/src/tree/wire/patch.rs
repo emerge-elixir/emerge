@@ -26,7 +26,6 @@ struct Demand {
     multiline_glyphs: usize,
     new_glyphs: usize,
     new_ids: usize,
-    sizes: text::Sizes,
 }
 impl Demand {
     fn new(t: &Tree) -> Self {
@@ -55,7 +54,6 @@ impl Demand {
             multiline_glyphs: t.output.multiline_glyphs,
             new_glyphs: 0,
             new_ids: 0,
-            sizes: t.layers.text.sizes,
         }
     }
     fn discard(&mut self, e: &Elements, k: Key) {
@@ -170,7 +168,6 @@ impl Tree {
         let mut d = Demand::new(self);
         let e = &self.elements;
         let l = &mut self.layers;
-        // Withdraw old declarations first: all 64 font sizes may be replaced in one batch.
         for s in &b.entries {
             if let Some(&k) = e.ids.get(&s.id)
                 && e.slots[k].detached.is_none()
@@ -192,9 +189,6 @@ impl Tree {
                 d.material_bytes -= e.attrs[k].priced_bytes();
                 d.rules -= usize::from(e.attrs[k].priced_rules());
                 d.scales -= usize::from(e.attrs[k].layout_scale.is_some());
-                for size in e.attrs[k].declared_font_sizes() {
-                    d.sizes.remove(size);
-                }
             }
         }
         for s in &mut b.entries {
@@ -264,9 +258,6 @@ impl Tree {
             d.material_bytes += a.priced_bytes();
             d.rules += usize::from(a.priced_rules());
             d.scales += usize::from(a.layout_scale.is_some());
-            for size in a.declared_font_sizes() {
-                d.sizes.add(size)?;
-            }
             if let Some(k) = existing {
                 let m = &e.slots[k];
                 if s.inserted
@@ -642,7 +633,6 @@ impl Tree {
         self.output.poses = d.poses;
         e.images.active = d.images;
         self.layers.scale_declarations = d.scales;
-        self.layers.text.sizes = d.sizes;
         b.publish_domains(e, &mut self.layers);
     }
 }

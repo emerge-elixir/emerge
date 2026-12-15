@@ -45,6 +45,40 @@ fn stops(scene: &Scene, key: Attachment) -> Vec<usize> {
         .collect()
 }
 #[test]
+fn unused_sizes_need_no_strikes_and_overfull_style_plans_still_refuse_atomically() {
+    let ids = (2..=1026).collect::<Vec<_>>();
+    let rows = |styled| {
+        upload(
+            &std::iter::once(node(1, 3, block(&[]), &ids))
+                .chain(ids.iter().map(|&id| {
+                    let size = number(16, 8. + id as f64 / 64.);
+                    let attr = if styled { state(46, &[size]) } else { size };
+                    node(id, 4, block(&[attr]), &[])
+                }))
+                .collect::<Vec<_>>(),
+        )
+    };
+    let wire = rows(false);
+    let bad = at(rows(true), 1);
+    let mut publisher = Publisher::new(0);
+    let mut live = Tree::for_session(0);
+    let mut detached = Tree::with_headroom(0);
+    publisher.apply(&wire, 1.).unwrap().install(&mut live);
+    detached.upload(&wire).unwrap();
+    let expected = "font strike workspace capacity exceeded";
+    assert_eq!(publisher.apply(&bad, 1.).err().as_deref(), Some(expected));
+    assert_eq!(detached.patch(&bad).unwrap_err(), expected);
+    for t in [&live, &detached] {
+        assert_eq!(t.layers.text.strikes.resident(), 0);
+        assert_eq!(t.encode(), wire);
+    }
+    let retry = set(2, 4, block(&[number(16, 42.)]));
+    publisher.apply(&retry, 1.).unwrap().install(&mut live);
+    detached.patch(&retry).unwrap();
+    assert_eq!(live.encode(), detached.encode());
+}
+
+#[test]
 fn five_font_readers_keep_their_own_glyphs_wrap_and_editor_stops() {
     let storage = storage::Storage::default();
     let mut w = Publisher::with_storage(0, storage.clone());
