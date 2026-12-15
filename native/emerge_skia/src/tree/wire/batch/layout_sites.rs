@@ -217,6 +217,19 @@ impl Batch {
                 );
             }
         }
+        if owner.motion_effect.keyframe_axis() == Some(0)
+            && owner.declared_axes[0] == DeclaredAxis::SampledAuto
+        {
+            if let Some(parent) = self.site_parent(e, id)
+                && self.declaration(e, parent).0 == Shape::Slider
+                && self.layout_children(e, parent).take(2).any(|c| c == id)
+            {
+                return Ok(());
+            }
+            if owner.shape_at[2] == PIXEL_TO_FILL {
+                return Err("regular fill keys require a plain main-axis participant".into());
+            }
+        }
         if owner.loop_axis().is_some()
             && owner
                 .direct_offer_axis(|| self.site_parent(e, id).map(|p| self.declaration(e, p).0))

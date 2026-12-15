@@ -387,3 +387,95 @@ fn a_runtime_value_moves_the_thumb_and_fill_without_measuring_the_slots() {
         assert!(t.layers.trace.is_empty());
     }
 }
+
+#[test]
+fn a_looping_slider_imposes_both_rail_widths_through_the_finite_release() {
+    use std::time::{Duration, Instant};
+    let keys = |a, from, end, ms, repeat| {
+        motion::keyframes(
+            &[block(&[px(a, from)]), block(&[end])],
+            ms,
+            "linear",
+            &[repeat],
+        )
+    };
+    for axis in [1, 2] {
+        let doc = |pose: Option<f64>| {
+            let rail = |id, ink, from, ms, repeat| {
+                let mut a = vec![px(2, 8.), color(ink), vec![40, 1]];
+                if pose.is_none() {
+                    a.push(keys(1, from, vec![1, 0], ms, repeat));
+                }
+                node(id, 4, block(&a), &[])
+            };
+            let mut host = vec![
+                number(80, 0.),
+                number(81, 100.),
+                number(82, 50.),
+                number(83, 1.),
+                px(
+                    1,
+                    if axis == 1 {
+                        pose.unwrap_or(600.)
+                    } else {
+                        600.
+                    },
+                ),
+                px(2, if axis == 2 { pose.unwrap_or(600.) } else { 40. }),
+            ];
+            if pose.is_none() {
+                host.push(keys(axis, 600., px(axis, 800.), 2000., 1));
+            }
+            upload(&[
+                node(1, 13, block(&host), &[2, 3, 4]),
+                rail(2, [255, 0, 0], 40., 1000., 0),
+                rail(3, [0, 0, 255], 200., 2000., 1),
+                node(4, 4, block(&[px(1, 40.), px(2, 40.)]), &[]),
+            ])
+        };
+        let mut t = Tree::for_session(0);
+        let mut p = Publisher::new(0);
+        let start = Instant::now();
+        p.apply(&doc(None), 1.).unwrap().install_at(&mut t, start);
+        let h = if axis == 1 { 40. } else { 800. };
+        for ms in [0, 250, 500, 750, 1000, 1500, 2100] {
+            let at = start + Duration::from_millis(ms);
+            let size = 600. + (ms % 2000) as f64 / 10.;
+            let mut cold = Tree::default();
+            cold.upload(&doc(Some(size))).unwrap();
+            cold.refresh(800., h, 1.).unwrap();
+            t.sample_motion(at);
+            t.refresh(800., h, 1.).unwrap();
+            let s = t.seal().unwrap();
+            let travel = if axis == 1 { size as f32 - 40. } else { 560. };
+            for (id, width) in [(2, travel), (3, travel * 0.5)] {
+                let k = t.elements.ids[&id];
+                let f = t.layers.frames[k];
+                assert_eq!(f.width, width);
+                assert_eq!(f, cold.layers.frames[cold.elements.ids[&id]]);
+                let x = if id == 2 { travel - 1. } else { 24. };
+                let (_, target, u, v) = s.hits.target_at(s.viewport, x, f.y + 4.).unwrap();
+                assert_eq!((target, u, v), (id, f64::from(x) - 20., 4.));
+            }
+            assert!(s.rasterize().unwrap() == cold.seal().unwrap().rasterize().unwrap());
+            if ms != 1000 {
+                t.motion_endpoints().observe(at);
+            }
+            assert!(t.motion_active());
+            assert_eq!(
+                t.elements.attrs.motion.ticking(t.elements.ids[&2]),
+                ms <= 1000
+            );
+            if ms == 500 {
+                assert!(
+                    p.apply(&set(2, 4, block(&[px(1, 90.), px(2, 8.)])), 1.)
+                        .is_err()
+                );
+            }
+        }
+        let mut still = Tree::default();
+        still.upload(&doc(None)).unwrap();
+        still.refresh(800., h, 1.).unwrap();
+        assert_eq!(still.layers.frames[still.elements.ids[&2]].width, 560.);
+    }
+}

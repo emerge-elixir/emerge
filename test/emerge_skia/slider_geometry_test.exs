@@ -43,6 +43,50 @@ defmodule EmergeSkia.SliderGeometryTest do
   end
 
   for policy <- [:reject, :warn_and_skip] do
+    test "#{policy} keeps the two symbolic rails at the moving slider’s imposed extents" do
+      scene = fn ->
+        rail = fn ink, start, ms, repeat ->
+          el(
+            [
+              height(px(8)),
+              Background.color(ink),
+              Animation.animate([[width(px(start))], [width(fill())]], ms, :linear, repeat)
+            ],
+            none()
+          )
+        end
+
+        thumb = el([width(px(10)), height(px(10))], none())
+
+        Input.slider(
+          [
+            width(px(100)),
+            height(px(32)),
+            Animation.animate([[width(px(100))], [width(px(180))]], 800, :linear, :loop),
+            Slider.config(
+              track: rail.(:red, 5, 400, :once),
+              filled_track: rail.(:blue, 10, 800, :loop),
+              thumb: thumb
+            )
+          ],
+          0.5
+        )
+      end
+
+      Headless.mount({180, 32}, scene, [], unsupported_features: unquote(policy))
+
+      travel = fn p, w ->
+        sample(p, 180, div(w, 2) - 2, 16) == <<0, 0, 255, 255>> and
+          sample(p, 180, div(w, 2) + 2, 16) == <<255, 0, 0, 255>> and
+          sample(p, 180, w - 7, 16) == <<255, 0, 0, 255>> and
+          sample(p, 180, w - 3, 16) == <<0, 0, 0, 0>>
+      end
+
+      Headless.pixels_matching(&travel.(&1, 100))
+      Headless.pixels_matching(fn p -> Enum.any?(148..170, &travel.(p, &1)) end)
+      Headless.pixels_matching(fn p -> Enum.any?(100..120, &travel.(p, &1)) end)
+    end
+
     test "#{policy} keeps the slider travel while the rail's width and opacity sample advances" do
       run =
         Animation.animate(

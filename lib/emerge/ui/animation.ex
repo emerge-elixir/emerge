@@ -167,6 +167,10 @@ defmodule Emerge.UI.Animation do
   resolves each weight before interpolating. In 600px, `fill(1)` to `fill(3)`
   beside `fill()` gives 300px to 450px, with 375px at linear halfway.
 
+  A Slider can animate its pixel width or height. Its two rails may animate
+  width from pixels to fill without declaring a static width. The Slider still
+  imposes the full travel and the current value’s fraction of that travel.
+
   A two-key animation can take both pixel dimensions of an El to `fill()`
   together in a fixed Row or Column, alone or with a passive fill sibling.
   The linear parent can itself animate from pixels to viewport fill, or

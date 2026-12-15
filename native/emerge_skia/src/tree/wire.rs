@@ -458,6 +458,7 @@ fn decode_funded(
     let mut literal_fill = [false; 2];
     let mut literal_content_height = false;
     let mut paint_offsets = [0; 5];
+    let mut still_rail = false;
     let (mut still_regular, mut still_enter) = (None, None);
     let mut regular = None;
     let mut declared_change = None;
@@ -613,6 +614,15 @@ fn decode_funded(
                             a.shape_at[3] = mask;
                             a.shape_at[2] = joint;
                         } else {
+                            still_rail = shape == Shape::El
+                                && matches!(
+                                    regular::Spec::validate_pool(data, shape),
+                                    Ok((
+                                        MotionEffect::RowKeyframes(false),
+                                        _,
+                                        PIXEL_TO_FILL | LOOP_FORWARD
+                                    ))
+                                );
                             still_regular =
                                 Some(regular::StillLengths::read(data, shape).map_err(|_| e)?);
                         }
@@ -883,8 +893,8 @@ fn decode_funded(
         largest_px[0] = largest_px[0].max(CHANGE_WIDTH_LIMIT);
     }
     if let Some(axis) = a.motion_effect.keyframe_axis() {
-        let omitted =
-            a.loop_axis() == Some(axis) && [a.sizing.width, a.sizing.height][axis] == Length::Auto;
+        let omitted = (a.loop_axis() == Some(axis) || axis == 0 && a.shape_at[2] == PIXEL_TO_FILL)
+            && a.sizing.axis(axis) == Length::Auto;
         if omitted {
             a.declared_axes[axis] = DeclaredAxis::SampledAuto;
         }
@@ -1197,6 +1207,7 @@ fn decode_funded(
             a.motion_effect = MotionEffect::FontMetrics;
         }
         let main_pixels = match shape {
+            Shape::Slider => reach.only(&[1]) || reach.only(&[2]),
             Shape::Row => reach.only(&[1]),
             Shape::Column => reach.only(&[2]),
             _ => false,
@@ -1488,7 +1499,11 @@ fn decode_funded(
             {
                 return Err("unsupported one-shot symbolic length composition".into());
             }
+            let imposed = still_rail && draw && a.sizing.width == Length::Auto;
             still.prepare(&mut a, &mut largest_px, draw);
+            if imposed {
+                a.declared_axes[0] = DeclaredAxis::SampledAuto;
+            }
         }
     }
     a.pose_declared = layout_angle || paint_angle || paint_scale;

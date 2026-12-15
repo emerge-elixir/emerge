@@ -219,6 +219,11 @@ impl Elements {
                 return self.layout_parent(k).map(|p| (Request::Change(p, i), k));
             }
             let i = t.curve_axis()?;
+            // Slider Flow owns the rail extent. Its regular clock still samples
+            // and retires, but there is no sibling allocation to fit.
+            if i == 0 && self.parent_shape(k) == Some(Shape::Slider) {
+                return None;
+            }
             let request = if matches!(a.motion_effect, MotionEffect::NaturalParent(_)) {
                 Some(Request::Natural(k, i))
             } else if a.direct_offer_axis(|| self.parent_shape(k)).is_some() {

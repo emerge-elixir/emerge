@@ -1326,15 +1326,16 @@ defmodule EmergeSkia.FeatureProjection do
           spec = Emerge.Engine.AttrValidation.normalize_animation!(val)
 
           # The parent checked the whole pool, including each regular owner.
-          if rail_width?(host, element, spec) and
-               (paired_box?(element, host) or cross_loop?(element, spec, host, incoming) or
-                  site in [:weighted_lane, :keyframe_row, :keyframe_column] or
-                  natural_parent?(element, spec, {host, incoming}) or
-                  moving_main?(element, {host, incoming}) or
-                  regular?(kind, attrs, spec) or
-                  sampled_transform?(element, spec) or
-                  scaled_regular?(element, spec) or
-                  extended_regular?(kind, attrs, spec)),
+          if symbolic_rail?(host, element, spec) or
+               (rail_width?(host, element, spec) and
+                  (paired_box?(element, host) or cross_loop?(element, spec, host, incoming) or
+                     site in [:weighted_lane, :keyframe_row, :keyframe_column] or
+                     natural_parent?(element, spec, {host, incoming}) or
+                     moving_main?(element, {host, incoming}) or
+                     regular?(kind, attrs, spec) or
+                     sampled_transform?(element, spec) or
+                     scaled_regular?(element, spec) or
+                     extended_regular?(kind, attrs, spec))),
              do: {kept, mask},
              else: {Map.delete(kept, :animate), mask ||| @bits.animate}
 
@@ -1357,6 +1358,15 @@ defmodule EmergeSkia.FeatureProjection do
       {Map.put(kept, :__attrs_hash, Attrs.attrs_hash(kept)), mask}
     end
   end
+
+  defp symbolic_rail?(:slider_rail, %{type: :el, attrs: a}, %{
+         keyframes: [%{width: {:px, n}} = first, %{width: :fill}],
+         repeat: r
+       })
+       when n <= 65_536 and map_size(first) == 1 and r in [:loop, :once, 1],
+       do: is_nil(a[:width]) and natural_geometry?(a)
+
+  defp symbolic_rail?(_, _, _), do: false
 
   defp rail_width?(
          :slider_rail,
@@ -1777,6 +1787,11 @@ defmodule EmergeSkia.FeatureProjection do
       true ->
         false
     end
+  end
+
+  defp regular?(:slider, attrs, %{keyframes: [first | _] = rows}) do
+    Map.keys(first) in [[:width], [:height]] and natural_geometry?(attrs) and
+      Enum.all?(rows, fn row -> match?([{:px, v}] when v <= 65_536, Map.values(row)) end)
   end
 
   defp regular?(kind, attrs, %{keyframes: [first | _] = rows} = spec) do

@@ -484,6 +484,7 @@ impl Subtree {
             && (matches!(pair_length,Length::Px(v) if v<=wire::CHANGE_WIDTH_LIMIT)
                 || pair_length == Length::Fill);
         if kids.cell & 16 != 0
+            && shape != Shape::Slider
             && !upward
             && !(fixed_pair
                 && matches!(shape, Shape::Row | Shape::Column)
@@ -569,7 +570,7 @@ impl Subtree {
         }
         // Cross-width loops in a Column do not share a split or a deadline.
         // Each candidate is checked at its incoming site in batch + domains.
-        let width_pool = kids.regular_width() && shape != Shape::Column;
+        let width_pool = kids.regular_width() && !matches!(shape, Shape::Column | Shape::Slider);
         if width_pool
             && (kids.changes_fill()
                 || kids.competing(0)

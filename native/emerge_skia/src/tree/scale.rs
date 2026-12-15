@@ -213,6 +213,7 @@ impl Inputs {
                 let cross = if plain { definite & !main } else { 0 };
                 ((definite & main) << 2) | cross | (cross << 4)
             }
+            Shape::Slider => 4, // rail widths are imposed in Flow, never divided
             Shape::WrappedRow if plain => (definite & 1) << 2,
             Shape::El if plain => definite,
             _ => 0,
