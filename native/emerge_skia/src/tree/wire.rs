@@ -403,6 +403,9 @@ impl Attrs {
             && self.exit_axes() == 0
             && self.layout_scale.is_none()
     }
+    pub(super) fn size_alpha_change(&self, axis: usize) -> bool {
+        matches!(self.motion_effect, MotionEffect::ChangeGroup(mask, None) if mask == Field::ALPHA | (1 << axis))
+    }
     pub(super) fn fill_fade_axis(&self) -> Option<usize> {
         Subtree::fade_axis(self.enter_geometry)
     }
@@ -696,8 +699,12 @@ fn decode_funded(
                 "a fill/opacity handoff requires matching entrance and regular keys".into(),
             );
         };
-        if a.sizing.axis(axis) != Length::Fill
-            || declared_change.is_some()
+        let change = declared_change.is_some_and(|(_, effect)| {
+            matches!(effect, MotionEffect::ChangeGroup(mask, None) if mask == Field::ALPHA | (1 << axis))
+        });
+        let pixel = pixel_axes[axis] && largest_px[axis] <= CHANGE_WIDTH_LIMIT;
+        if !(a.sizing.axis(axis) == Length::Fill && declared_change.is_none()
+            || pixel && fade_return.is_none() && (declared_change.is_none() || change))
             || a.animation.has_exit()
             || states.any()
             || layout_angle
@@ -716,6 +723,11 @@ fn decode_funded(
             a.shape_at[1] = offset as u32;
             a.shape_at[2] = FILL_TO_PIXEL;
             a.shape_at[3] = 2;
+        } else if change {
+            // Slot zero is the captured table. The change policy supplies its
+            // own timing and alpha operand, not a second regular animation.
+            a.shape_at[0] = offset as u32;
+            a.shape_at[3] = 1;
         } else {
             a.animation.set_offset(offset);
             a.motion_effect = MotionEffect::Enter;

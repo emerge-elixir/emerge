@@ -148,9 +148,10 @@ impl Group {
             .find(|m| m.field == field)
             .map(|m| (&m.run, m.value))
     }
-    pub(super) fn install_sources(&self, at: Instant) {
-        for member in &self.members {
-            member.run.install_source(at);
+    pub(super) fn install_sources(&mut self, at: Instant) {
+        for member in &mut self.members {
+            member.value = member.run.install_source(at);
+            member.done = member.run.finished();
         }
     }
     pub(super) fn finished(&self) -> bool {

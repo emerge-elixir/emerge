@@ -177,6 +177,12 @@ impl Interval {
 }
 
 impl Track {
+    pub(super) fn leave_pair(&mut self) -> Option<Key> {
+        match self.allocation.take()?.peers {
+            Peers::Pair { peer, .. } => Some(peer),
+            _ => None,
+        }
+    }
     pub(super) fn start_return(&mut self) {
         if let Some(a) = &mut self.allocation {
             a.dirty = true;
@@ -325,7 +331,12 @@ impl Track {
     // Enter reads the immutable mount table, even after its declaration is gone.
     pub(super) fn pool_key(&self) -> Option<(Spec, &declaration::Block)> {
         match &self.property {
-            Property::Enter(s, b, _) if b.attrs.has_fill_enter() || s.fill_alpha => Some((*s, b)),
+            Property::Enter(s, b, _)
+                if b.attrs.has_fill_enter()
+                    || s.fill_alpha && self.pose.motion_effect.keyframe_axis().is_some() =>
+            {
+                Some((*s, b))
+            }
             Property::Regular(s) if self.source.attrs.motion_effect.keyframe_axis().is_some() => {
                 Some((*s, &self.source))
             }
@@ -455,7 +466,13 @@ impl Motion {
     pub(super) fn waits_for_fill_peer(&self, t: &Track) -> bool {
         matches!(t.property, Property::Enter(..))
             && !t.source.attrs.animation.follows()
+            && !t.pending_fill_change()
             && matches!(t.allocation.map(|a|a.peers), Some(Peers::Pair{peer,..}) if self.tracks.get(&peer).is_some_and(|p| !p.terminal))
+    }
+    pub(in crate::tree) fn take_change_boundary(&mut self, k: Key) -> Option<Instant> {
+        let at = self.return_boundary(k)?;
+        self.tracks.get_mut(&k).unwrap().allocation = None;
+        Some(at)
     }
     pub(in crate::tree) fn return_boundary(&self, k: Key) -> Option<Instant> {
         let t = self.tracks.get(&k)?;
@@ -690,7 +707,10 @@ impl Motion {
                     } else {
                         spec.pool_sample_since(pos, ends, old.anchor)
                     };
-                    let hold_end = if t.terminal && boundary.is_none_or(|_| pos >= 1.) {
+                    let hold_end = if t.terminal
+                        && !matches!(peer_track.property, Property::ChangeGroup(..))
+                        && boundary.is_none_or(|_| pos >= 1.)
+                    {
                         // A changed target may move an early finisher until the group's
                         // remaining deadline. Replacing the peer cannot restart that hold.
                         let p = &self.tracks[&peer];

@@ -305,7 +305,10 @@ defmodule Emerge.UI.Animation do
   entrance release frame is installed. In a fixed two-cell Row or Column,
   a fill cell can enter from a pixel size to fill with opacity, then animate
   from fill to pixels with opacity while its sibling animates from pixels to
-  fill. Use two keyframes and `:once` for each animation. Without a regular
+  fill. Use two keyframes and `:once` for each animation. A cell with a plain
+  pixel size can instead receive a `change/3` edit to its size and opacity
+  during that entrance. Both changes start at the installed entrance endpoint,
+  each with its own duration and curve. Without a pending change or regular
   successor, opacity returns to its plain value when the entrance ends,
   even while the cell keeps its share for a slower sibling.
 

@@ -13,10 +13,10 @@ pub(super) enum Request {
 pub(super) type Member = (Request, Key);
 impl Track {
     fn curve_axis(&self) -> Option<usize> {
-        if let Property::Enter(s, b, _) = &self.property
+        if let Property::Enter(s, _, _) = &self.property
             && s.fill_alpha
         {
-            return b.attrs.fill_fade_axis();
+            return self.pose.motion_effect.keyframe_axis();
         }
         if self.fill_entrance() && self.pose.motion_effect == MotionEffect::RowKeyframes(false) {
             return Some(0);

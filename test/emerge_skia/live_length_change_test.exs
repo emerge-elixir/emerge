@@ -41,6 +41,67 @@ defmodule EmergeSkia.LiveLengthChangeTest do
   defp viewport_lane(:column), do: {{10, 80}, &column/2, &height/1, width(fill()), 40}
 
   for policy <- [:reject, :warn_and_skip], axis <- [:row, :column] do
+    test "#{policy} starts a shared #{axis} size and alpha change at entrance release" do
+      {size, lane, length, cross, stride} = viewport_lane(unquote(axis))
+
+      scene = fn changed ->
+        target =
+          if changed,
+            do: [Animation.change([length.(px(24)), Transform.alpha(0.2)], 500, :linear)],
+            else: [length.(px(8)), Transform.alpha(1)]
+
+        lane.([length.(px(80)), cross], [
+          el(
+            [
+              key(:owner),
+              cross,
+              Background.color(:red),
+              Animation.animate_enter(
+                [[length.(px(8)), Transform.alpha(0)], [length.(fill()), Transform.alpha(1)]],
+                500,
+                :linear
+              )
+              | target
+            ],
+            none()
+          ),
+          el(
+            [
+              key(:peer),
+              cross,
+              length.(fill()),
+              Background.color(:blue),
+              Animation.animate([[length.(px(8))], [length.(fill())]], 1000, :linear)
+            ],
+            none()
+          )
+        ])
+      end
+
+      {pid, _} =
+        Headless.mount(size, fn -> scene.(false) end, [], unsupported_features: unquote(policy))
+
+      pixel = fn pixels, pos -> binary_part(pixels, pos * stride, 4) end
+      blue = <<0, 0, 255, 255>>
+
+      Headless.pixels_matching(fn pixels ->
+        <<_, _, _, a>> = pixel.(pixels, 0)
+        a in 45..149 and pixel.(pixels, 32) != blue
+      end)
+
+      send(pid, {:scene, fn -> scene.(true) end})
+      Headless.pixels_matching(&(pixel.(&1, 39) == <<255, 0, 0, 255>> and pixel.(&1, 40) == blue))
+
+      Headless.pixels_matching(fn pixels ->
+        <<_, _, _, a>> = pixel.(pixels, 0)
+        a in 125..180 and pixel.(pixels, 35) == blue and pixel.(pixels, 76) != blue
+      end)
+
+      Headless.pixels_matching(
+        &(pixel.(&1, 23) == <<51, 0, 0, 51>> and pixel.(&1, 24) == blue and pixel.(&1, 79) == blue)
+      )
+    end
+
     test "#{policy} returns to base opacity while the #{axis} peer is still growing" do
       {size, lane, length, cross, stride} = viewport_lane(unquote(axis))
 

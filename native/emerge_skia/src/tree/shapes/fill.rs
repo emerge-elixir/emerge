@@ -269,6 +269,39 @@ impl FillShares {
                 .follow_literal(owner, peer, basis, (cycle, gap.to_bits()), ends);
             return;
         }
+        // A released change is no longer a pool key. Price its authored
+        // destination once, not its intermediate width on each sample. The
+        // remaining regular owner continues at the installed boundary.
+        if let [a, b] = *kids
+            && stats.children.multiple(axis)
+        {
+            let other = if owner == a { b } else { a };
+            if e.slots[other].stats.captured_fade() == Some(axis)
+                && e.attrs[other].size_alpha_change(axis)
+            {
+                let boundary = e.attrs.motion.take_change_boundary(other);
+                if boundary.is_some() || e.attrs.motion.allocation(owner) != Some(basis) {
+                    let [Length::Px(from), Length::Fill] = e.attrs.motion.pool_lengths(owner)
+                    else {
+                        unreachable!("qualified forward sibling")
+                    };
+                    let goal = Self::endpoint_split(e, k, inner, axis, scale, |c| {
+                        e.attrs.authored(c).sizing.axis(axis)
+                    })
+                    .unwrap()
+                    .share(1.);
+                    e.attrs.motion.continue_segment(
+                        owner,
+                        other,
+                        basis,
+                        [scale::pixels(from, scale), goal],
+                        false,
+                        boundary,
+                    );
+                }
+                return;
+            }
+        }
         if e.attrs.motion.allocation(owner) == Some(basis) {
             return;
         }

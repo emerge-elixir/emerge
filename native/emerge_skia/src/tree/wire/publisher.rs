@@ -60,7 +60,7 @@ impl Totals {
         );
         count(
             &mut self.exits,
-            usize::from(a.animation.has_exit() || stats.fill_enter()),
+            usize::from(a.animation.has_exit() || stats.captures_fill()),
         );
         count(
             &mut self.field_sets,
@@ -1618,7 +1618,7 @@ impl Publication {
             let private = self.version.projected.is_some() && self.version.public(k).is_none();
             t.layers.exits.bind(
                 k,
-                !private && (r.block.attrs.animation.has_exit() || r.stats.fill_enter()),
+                !private && (r.block.attrs.animation.has_exit() || r.stats.captures_fill()),
                 !private && r.block.attrs.animation.has_exit(),
             );
             t.layers.exits.changed_branch(k, &old, &self.version);

@@ -731,6 +731,15 @@ fn static_tiles_need_no_new_layout_during_entrance_handoff_and_no_packing_at_idl
 
 #[test]
 fn a_fill_entrance_starts_the_entire_regular_table_before_its_peer_finishes() {
+    fill_handoff(false);
+}
+
+#[test]
+fn a_fill_entrance_starts_size_and_alpha_changes_at_the_same_installation() {
+    fill_handoff(true);
+}
+
+fn fill_handoff(change: bool) {
     let start = Instant::now();
     let at = |ms| start + Duration::from_millis(ms);
     for (axis, kind, wh) in [(1, 1, [600., 12.]), (2, 3, [12., 600.])] {
@@ -776,9 +785,20 @@ fn a_fill_entrance_starts_the_entire_regular_table_before_its_peer_finishes() {
             "linear",
             &[0],
         );
-        for schedule in 0..4 {
+        for schedule in 0..if change { 6 } else { 4 } {
+            let field = if axis == 1 { "width" } else { "height" };
             let retry = schedule == 1;
-            let mut rows = vec![fill(), enter.clone(), regular.clone()];
+            let mut rows = if change {
+                vec![px(axis, 40.), number(35, 1.), enter.clone()]
+            } else {
+                vec![fill(), enter.clone(), regular.clone()]
+            };
+            if schedule == 5 {
+                rows.push(sidebar::policies(&[
+                    (field, 1000., "linear"),
+                    ("alpha", 1000., "linear"),
+                ]));
+            }
             if retry {
                 rows.reverse();
             }
@@ -797,6 +817,78 @@ fn a_fill_entrance_starts_the_entire_regular_table_before_its_peer_finishes() {
             show(&mut t, 0, 40., 0., 40., true);
             let pin = show(&mut t, 500, 170., 0.5, 105., true);
             let old = pin.rasterize().unwrap();
+            if change {
+                if schedule >= 4 {
+                    show(&mut t, 1000, 40., 1., 170., true);
+                    assert!(t.motion_active());
+                    show(&mut t, 1500, 40., 1., 365., true);
+                    show(&mut t, 2000, 40., 1., 560., true);
+                    assert!(!t.motion_active());
+                    continue;
+                }
+                let mut target = vec![
+                    px(axis, 200.),
+                    number(35, 0.2),
+                    sidebar::policies(&[
+                        if schedule == 2 {
+                            ("alpha", 500., "ease_in")
+                        } else {
+                            ("alpha", 1000., "linear")
+                        },
+                        (field, 1000., "linear"),
+                    ]),
+                ];
+                if schedule != 3 {
+                    target.push(enter.clone());
+                }
+                let update = if schedule == 2 {
+                    super::at(doc(target.clone(), vec![fill(), peer.clone()]), 1)
+                } else {
+                    set(2, 4, card([255, 0, 0], target.clone()))
+                };
+                p.apply(&update, 1.).unwrap().install_at(&mut t, at(500));
+                show(&mut t, 750, 235., 0.75, 137.5, true);
+                if retry {
+                    t.sample_motion(at(1000));
+                    assert!(t.layout(wh[0], wh[1], f32::MAX).is_err());
+                    assert!(t.motion_active());
+                }
+                show(&mut t, 1000, 300., 1., 170., !retry);
+                assert!(t.motion_active());
+                if retry {
+                    show(&mut t, 1250, 300., 1., 202.5, true);
+                    assert!(t.motion_active());
+                    show(&mut t, 1625, 262.5, 0.7, 301.25, true);
+                    show(&mut t, 2000, 225., 0.4, 400., true);
+                    assert!(t.motion_active());
+                    assert!(!t.elements.attrs.motion.ticking(t.elements.ids[&3]));
+                } else {
+                    if schedule == 2 {
+                        show(&mut t, 1250, 275., 0.9, 227.5, true);
+                    }
+                    show(
+                        &mut t,
+                        1500,
+                        250.,
+                        if schedule == 2 { 0.2 } else { 0.6 },
+                        285.,
+                        true,
+                    );
+                }
+                let deadline = if retry { 2250 } else { 2000 };
+                show(&mut t, deadline, 200., 0.2, 400., false);
+                assert!(t.motion_active());
+                show(&mut t, deadline, 200., 0.2, 400., true);
+                assert!(!t.motion_active());
+                show(&mut t, 2500, 200., 0.2, 400., true);
+                assert!(old == pin.rasterize().unwrap());
+                let mut detached = Tree::default();
+                detached
+                    .upload(&doc(target, vec![fill(), peer.clone()]))
+                    .unwrap();
+                show(&mut detached, 0, 200., 0.2, 40., false);
+                continue;
+            }
             let rebind = |opacity| {
                 set(
                     2,

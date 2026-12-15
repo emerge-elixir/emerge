@@ -21,7 +21,7 @@ pub(in crate::tree) enum Pending {
     #[default]
     None,
     One(fields::Field, Arc<Run>),
-    Group(Box<fields::Group>),
+    Group(Box<fields::Group>, Option<usize>), // axis sourced from the installed joint allocation
 }
 impl Pending {
     pub(super) fn prepare(
@@ -36,7 +36,8 @@ impl Pending {
             *self = Self::None;
             return;
         };
-        if let Self::Group(g) = self
+        if let Self::Group(g, _) = self
+            && !renew_fill
             && g.matches_targets(source, mask)
         {
             return;
@@ -46,7 +47,7 @@ impl Pending {
             let to = field.target(&source.attrs, &source.raw);
             let old = match &*self {
                 Self::One(f, r) if *f == field => Some(r),
-                Self::Group(g) => g.get(field).map(|(r, _)| r),
+                Self::Group(g, _) => g.get(field).map(|(r, _)| r),
                 _ => None,
             };
             if !renew_fill
@@ -61,9 +62,13 @@ impl Pending {
                 fields::Field::Width | fields::Field::Height => {
                     previous.sizing.axis(field as usize) == Length::Px(to)
                 }
+                fields::Field::Alpha if spec.fill_alpha => {
+                    old.is_none() && previous.opacity == source.attrs.opacity
+                }
                 _ => old.is_none(),
             };
-            let from = if fill || unchanged {
+            let measured = spec.fill_alpha && (field.bit() & 3 != 0);
+            let from = if fill || measured || unchanged {
                 to
             } else {
                 spec.final_operand(&captured.raw, field)
@@ -71,11 +76,18 @@ impl Pending {
             Run::for_field(source, field, from)
         };
         *self = if matches!(source.attrs.motion_effect, MotionEffect::ChangeGroup(..)) {
-            Self::Group(fields::Group::new(fields::Field::of(mask).map(|f| {
-                let r = run(f);
-                let from = r.from;
-                (f, r, from)
-            })))
+            let measured = captured.attrs.fill_fade_axis().filter(|&i| {
+                previous.sizing.axis(i) != source.attrs.sizing.axis(i)
+                    || matches!(self, Self::Group(_, Some(_)))
+            });
+            Self::Group(
+                fields::Group::new(fields::Field::of(mask).map(|f| {
+                    let r = run(f);
+                    let from = r.from;
+                    (f, r, from)
+                })),
+                measured,
+            )
         } else if fill
             && previous.sizing.width == source.attrs.sizing.width
             && matches!(self, Self::None)
@@ -165,6 +177,12 @@ impl Track {
         match &self.property {
             Property::NaturalStart(_, first) if first.get().is_none() => {
                 std::iter::once(Receipt::Content(first.clone(), self.initial_extent())).collect()
+            }
+            Property::Enter(_, _, Pending::Group(g, Some(axis))) if self.terminal => {
+                let axis = *axis;
+                let (run, _) = g.get(fields::Field::ALL[axis]).unwrap();
+                let from = placed.get(k).expect("placed fill owner").length(axis);
+                std::iter::once(Receipt::Fill(run.clone(), from)).collect()
             }
             Property::Enter(_, _, Pending::One(_, run)) if self.at_fill_endpoint() => {
                 std::iter::once(Receipt::Fill(

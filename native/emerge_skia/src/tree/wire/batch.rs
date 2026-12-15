@@ -386,6 +386,10 @@ impl Batch {
                     1 << usize::from(height_share(next.allocation_effect()))
                 };
                 if !before.changes_size()
+                    && !e.slots[k]
+                        .stats
+                        .captured_fade()
+                        .is_some_and(|i| next.size_alpha_change(i))
                     && !((e.slots[k].stats.unchanged_enter_width()
                         || e.slots[k].stats.fill_enter())
                         && next.allows_deferred_width())

@@ -24,12 +24,13 @@ defmodule HeldEntrance do
         if samples == [], do: raise("no frames")
         held = Enum.filter(samples, fn {w, b, _} -> w == 300 and b in 181..285 end)
 
-        if mode in [:regular, :vertical] and System.get_env("HISTORICAL_HANDOFF") != "1" do
-          true = List.last(samples) == {40, 560, 51}
+        if mode in [:regular, :vertical, :change] and System.get_env("HISTORICAL_HANDOFF") != "1" do
+          {goal, blues} = if mode == :change, do: {200, 245..325}, else: {40, 310..430}
+          true = List.last(samples) == {goal, 600 - goal, 51}
 
           true =
             Enum.any?(samples, fn {r, b, a} ->
-              r in 145..195 and b in 310..430 and abs(a - (51 + (r - 40) * 204 / 260)) < 2
+              a in 125..180 and b in blues and abs(a - (51 + (r - goal) * 204 / (300 - goal))) < 2
             end)
         else
           verify(mode, held, List.last(samples))
@@ -39,15 +40,6 @@ defmodule HeldEntrance do
           {mode, length(samples), List.first(samples), List.first(held), List.last(held),
            List.last(samples)}
         )
-      rescue
-        e in RuntimeError ->
-          case Exception.message(e) do
-            "renderer_upload failed: " <> reason when mode == :change ->
-              IO.inspect({mode, :refused, reason})
-
-            _ ->
-              reraise e, __STACKTRACE__
-          end
       after
         :ok = EmergeSkia.stop(r)
       end

@@ -190,6 +190,7 @@ impl Subtree {
         if !a.animation.sampled()
             || a.motion_effect == MotionEffect::Enter
             || a.fill_fade_axis().is_some()
+            || self.captured_fade().is_some_and(|i| a.size_alpha_change(i))
             || self.fill_enter() && (a.has_fill_enter() || a.allows_deferred_width())
         {
             return true;
@@ -214,8 +215,9 @@ impl Subtree {
         if let Some(i) = fade
             && (self.mounts != 0
                 || self.children.pool & Dependencies::NONEMPTY != 0
-                || a.sizing.axis(i) != Length::Fill
-                || a.animation.sampled() && a.fill_fade_axis() != Some(i)
+                || !matches!(a.sizing.axis(i), Length::Fill | Length::Px(_))
+                || a.fill_fade_axis().is_some_and(|axis| axis != i)
+                || a.animation.sampled() && a.fill_fade_axis().is_none() && !a.size_alpha_change(i)
                 || a.states.any()
                 || a.animation.has_exit()
                 || a.rotation != Rotation::default()

@@ -205,11 +205,11 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0335 (partial) | [Viewport-owned change release (§§190–191)](partial-coverage.md): Weighted root Row and Column changes keep their clock on resize, release to 600/200 at exactly 1s and drain. Real edits use installed geometry even alongside a resize. |
 | T0392 (partial) | [Base ink during the joint hold (§194)](partial-coverage.md): Release opacity to 0.25 while keeping the 300px entrance allocation beside a growing finite sibling. Check retry, pinned ink and hits, quiet release, and idle reallocation on both axes. |
 
-These 563 cases move to **Witness**: 992 witnessed, 19 partial, 0 gaps, 54 changed, 122 retired (including the separate dispositions below).
+These 563 cases move to **Witness**: 992 witnessed, 17 partial, 0 gaps, 56 changed, 122 retired (including the separate dispositions below).
 
 **T0547 moves from Partial to Changed.** [The installed entrance handoff (§193)](partial-coverage.md) starts all fields of `animate` at the owner’s own installed release. [Fixed-clock checks](../native/emerge_skia/src/tree/tests/motion/enter.rs) distinguish a common start from both legacy split clocks and waiting for the slower sibling.
 
-**T0432–433 remain Partial.** [The held-entrance comparison (§192)](partial-coverage.md) shows a distinct release to a pending change on `main`. Neither the regular successor nor restoring base opacity establishes the change handoff or its failed-release clock.
+**T0432 moves from Partial to Changed.** **T0433 moves from Partial to Changed.** [The shared entrance change regression (§196)](partial-coverage.md) checks both axes, ordinary pixels and picks, independent policies and a failed layout plus discarded release. Unlike [the historical split (§192)](partial-coverage.md), neither change starts until the owner’s release is installed. A retry at 1.25s starts both there; the peer still finishes at 2s. See `tree/tests/motion/enter.rs::a_fill_entrance_starts_size_and_alpha_changes_at_the_same_installation` and `live_length_change_test.exs`.
 
 **T0370 remains Partial.** [Two separate declarations (§195)](partial-coverage.md) can hand off layout and paint transforms on the same occurrence on `main`, despite rejecting those fields together. Retained refuses the captured alias handoff. The historical held-width variant also delayed the regular transform past its owner’s deadline.
 

@@ -286,7 +286,7 @@ impl Track {
         {
             let paint = self.source.attrs.animation.follows().then_some(0.);
             change.prior = match pending {
-                Pending::Group(g) => changes::Prior::Fields(g.previous(paint)),
+                Pending::Group(g, _) => changes::Prior::Fields(g.previous(paint)),
                 Pending::One(_, run) if paint.is_some() => changes::Prior::PaintSize(0., run.from),
                 Pending::One(_, run) => {
                     changes::Prior::Sample(Sample::Value(run.from), self.source.clone())
@@ -319,8 +319,13 @@ impl Track {
             .follows()
             .then(|| Spec::from_attrs(&self.source.attrs, &self.source.raw));
         let (property, value, done) = match std::mem::take(pending) {
-            Pending::Group(g) => {
+            Pending::Group(mut g, measured) => {
                 g.install_sources(installed);
+                if measured.is_some() {
+                    self.pose.clone_from(&self.source.attrs);
+                    g.write(&mut self.pose);
+                    self.start_return();
+                }
                 let done = paint.is_none() && g.finished();
                 (Property::ChangeGroup(paint, g), 0., done)
             }
@@ -406,8 +411,21 @@ impl Track {
             Property::Enter(_, _, Pending::One(field, run)) => {
                 field.write(run.from, &mut self.pose);
             }
-            Property::Enter(_, _, Pending::Group(g)) => g.write(&mut self.pose),
-            Property::Enter(s, captured, _) if s.fill_alpha => {
+            Property::Enter(_, captured, Pending::Group(g, measured)) => {
+                g.write(&mut self.pose);
+                if measured.is_some() {
+                    Spec::bind_fill_axis(captured, &mut self.pose);
+                }
+            }
+            Property::Enter(s, captured, _)
+                if s.fill_alpha
+                    && self
+                        .source
+                        .attrs
+                        .sizing
+                        .axis(captured.attrs.fill_fade_axis().unwrap())
+                        == Length::Fill =>
+            {
                 Spec::bind_fill_axis(captured, &mut self.pose)
             }
             _ => (),
@@ -422,6 +440,12 @@ impl Track {
             && self.fill_entrance()
     }
     fn pending_fill_change(&self) -> bool {
+        if matches!(
+            &self.property,
+            Property::Enter(_, _, Pending::Group(_, Some(_)))
+        ) {
+            return true;
+        }
         matches!(&self.property, Property::Enter(_, b, Pending::One(..)) if b.attrs.has_fill_enter())
     }
     fn needs_plain_width(&self) -> bool {
@@ -752,7 +776,13 @@ impl Motion {
                 t.remember(change);
                 t.pose.clone_from(&source.attrs);
                 if let Property::Enter(spec, captured, pending) = &mut t.property {
-                    pending.prepare(source, &t.source.attrs, *spec, captured, keep_fill);
+                    pending.prepare(
+                        source,
+                        &t.source.attrs,
+                        *spec,
+                        captured,
+                        keep_fill || spec.fill_alpha && t.terminal,
+                    );
                     if !t.terminal || keep_fill {
                         spec.apply_enter(captured, t.current.value().unwrap(), &mut t.pose);
                     }
@@ -1087,6 +1117,13 @@ impl Tree {
             }
             t.current = v;
             t.terminal = done;
+            if release && fade && t.pose.motion_effect.keyframe_axis().is_none() {
+                let peer = t.leave_pair();
+                e.attrs.motion.fit_topology = None;
+                if let Some(peer) = peer {
+                    e.attrs.motion.invalidate_pool(peer);
+                }
+            }
             if dirty {
                 self.layers.exits.changed(k);
                 e.touch(k);

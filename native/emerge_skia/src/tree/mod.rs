@@ -695,6 +695,9 @@ impl Subtree {
     const FILL_ENTER: u16 = 1 << 8;
     // Dropping paint from a captured pair must not revoke its dimension handoff.
     const PAIRED_ENTER: u16 = 1 << 9;
+    fn captures_fill(&self) -> bool {
+        self.fill_enter() || self.captured_fade().is_some()
+    }
     fn fill_enter(&self) -> bool {
         self.enter_geometry & Self::FILL_ENTER != 0
     }

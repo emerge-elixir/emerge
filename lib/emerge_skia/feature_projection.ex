@@ -941,8 +941,27 @@ defmodule EmergeSkia.FeatureProjection do
   defp fill_entrance_pair?(_), do: false
 
   defp entering_cell?(%{attrs: %{animate_enter: entrance} = a} = cell, axis) do
-    viewport_cell?(cell) and no_overrides?(a) and a[axis] == :fill and is_nil(a[:animate_exit]) and
-      is_nil(a[:animate_change]) and paired_keys?(entrance, a[:animate], axis)
+    viewport_cell?(cell) and no_overrides?(a) and is_nil(a[:animate_exit]) and
+      case a[axis] do
+        :fill ->
+          is_nil(a[:animate_change]) and paired_keys?(entrance, a[:animate], axis)
+
+        {:px, n} when n <= @max_change_width ->
+          is_nil(a[:animate]) and
+            (is_nil(a[:animate_change]) or
+               match?(
+                 %{^axis => _, alpha: _} = fields when map_size(fields) == 2,
+                 a[:animate_change]
+               )) and
+            fade_keys?(
+              Emerge.Engine.AttrValidation.normalize_animation!(:animate_enter, entrance),
+              axis,
+              :enter
+            )
+
+        _ ->
+          false
+      end
   end
 
   defp entering_cell?(_, _), do: false
