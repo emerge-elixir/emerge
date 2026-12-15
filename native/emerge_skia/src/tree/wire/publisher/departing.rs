@@ -359,6 +359,13 @@ pub(super) fn project<'a>(
         for (k, r) in &b.members {
             let a = &r.block.attrs;
             t.count(r.shape, a, &r.block.raw, &r.stats, true);
+            if r.shape == Shape::TextInput {
+                t.frozen_single += 1;
+                t.frozen_bytes = t
+                    .frozen_bytes
+                    .checked_add(a.leaf.text().get(&r.block.raw).len())
+                    .ok_or(storage::LIMIT)?;
+            }
 
             for n in a.declared_font_sizes() {
                 t.sizes.add(n)?;

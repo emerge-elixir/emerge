@@ -87,7 +87,9 @@ impl GeometryPainter {
         replay_inner(
             canvas,
             &scene.drawing,
-            recording::Replay::root(scene.hits.tables()).video(scene.video.as_deref()),
+            recording::Replay::root(scene.hits.tables())
+                .values(scene.exit_frame.values.as_deref())
+                .video(scene.video.as_deref()),
             &mut |canvas, run, paint| {
                 let strike = scene
                     .fonts

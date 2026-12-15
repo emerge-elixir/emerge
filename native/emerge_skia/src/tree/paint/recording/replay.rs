@@ -10,6 +10,7 @@ pub(in crate::tree::paint) struct Replay<'a> {
     pub pass: Pass,
     pub tables: &'a Tables,
     pub video: Option<&'a crate::video_frames::Pose>,
+    pub values: Option<&'a crate::tree::paint::values::Values>,
     pub children: Option<Children<'a>>,
     outer: Option<&'a Boundary<'a>>,
     pub limit: Option<pose::Aperture>,
@@ -45,6 +46,10 @@ impl Boundary<'_> {
     }
 }
 impl<'a> Replay<'a> {
+    pub fn values(mut self, v: Option<&'a crate::tree::paint::values::Values>) -> Self {
+        self.values = v;
+        self
+    }
     pub fn video(mut self, v: Option<&'a crate::video_frames::Pose>) -> Self {
         self.video = v;
         self
@@ -54,6 +59,7 @@ impl<'a> Replay<'a> {
             tables,
             children: None,
             video: None,
+            values: None,
             pass: Pass::Color,
             outer: None,
             limit: None,

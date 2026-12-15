@@ -14,6 +14,9 @@ struct Totals {
     raw: usize,
     glyphs: usize,
     editors: usize,
+    // Live fields can all grow; frozen fields have an exact immutable size.
+    frozen_single: usize,
+    frozen_bytes: usize,
     sliders: usize,
     styled: usize,
     animations: usize,
@@ -140,7 +143,7 @@ impl Totals {
 // A workspace is sent only on growth. Its arrays are provisioned against the
 // declaration, not borrowed from a computing tree. In steady state a turn
 // carries no computed stores. Two glyph generations can overlap in measure.
-const DIMENSIONS: usize = 36;
+const DIMENSIONS: usize = 37;
 #[derive(Clone, Copy)]
 struct Capacity {
     // Already reserved by the writer for old and staged generational keys.
@@ -183,6 +186,12 @@ impl Capacity {
             hits.flat += paint::HEADER_NODES;
         }
         let window = port.window_draw_demand(height, scale);
+        let single = t.editors - t.multiline;
+        let live = single - t.frozen_single;
+        let value_bytes = live
+            .checked_mul(editor::LIMIT)
+            .and_then(|b| b.checked_add(t.frozen_bytes))
+            .ok_or(storage::LIMIT)?;
         Ok(Self {
             key_slots: keys,
             framed: framed.is_some() && window.is_some(),
@@ -195,7 +204,18 @@ impl Capacity {
             dimensions: [
                 t.nodes,
                 t.glyphs
-                    .checked_add(t.editors.checked_mul(editor::LIMIT).ok_or(storage::LIMIT)?)
+                    .checked_add(
+                        t.multiline
+                            .checked_mul(editor::LIMIT)
+                            .ok_or(storage::LIMIT)?,
+                    )
+                    .and_then(|g| {
+                        g.checked_add(live.checked_mul(editor::INLINE)?)?
+                            .checked_add(
+                                t.frozen_bytes
+                                    .min(t.frozen_single.checked_mul(editor::INLINE)?),
+                            )
+                    })
                     .ok_or(storage::LIMIT)?,
                 t.words,
                 t.images,
@@ -224,7 +244,7 @@ impl Capacity {
                 hits.members,
                 sites.instances,
                 sites.hit_instances,
-                t.editors - t.multiline,
+                single,
                 t.bound,
                 t.multiline,
                 t.sliders,
@@ -239,6 +259,7 @@ impl Capacity {
                 tree.text_readers.sampled() as usize,
                 t.distribution,
                 t.video_room,
+                value_bytes,
             ],
             window,
         })
@@ -309,6 +330,7 @@ impl Capacity {
             sampled_texts,
             distribution,
             _video_room,
+            value_bytes,
         ] = self.dimensions;
         let editors = single + multi;
         let hits = paint::HitDemand {
@@ -363,6 +385,7 @@ impl Capacity {
             0,    // sampled text metrics, charged below
             0,    // passive allocation fields, charged below
             SESSION_READERS + 3, // draw builders, pinned poses and installed membership
+            0,    // packed single-line value images charged below
         ];
         let legacy = std::iter::once(keys)
             .chain(self.dimensions)
@@ -466,7 +489,7 @@ impl Capacity {
             .checked_add(
                 usize::try_from(
                     paint::editor_bank_credit(single, multi, SESSION_READERS)
-                        + paint::values::Bank::credit(single)
+                        + paint::values::Bank::credit(single, value_bytes)
                         + base_price::array::<true, skia_safe::Point>(band_points as u128)
                             * (SESSION_READERS + 1) as u128
                         + interaction::styles::credit(styled)
@@ -487,7 +510,7 @@ impl Capacity {
                 eprintln!(
                     "editors: single={single} multi={multi} glyphs={glyphs} pens={} values={} exits={}",
                     paint::editor_bank_credit(single, multi, SESSION_READERS),
-                    paint::values::Bank::credit(single),
+                    paint::values::Bank::credit(single, value_bytes),
                     motion::exit::Bank::credit(exits, exit_members, dynamic, multi)
                 );
             }
@@ -513,7 +536,7 @@ impl Capacity {
             .editors
             .try_reserve(editors)
             .map_err(pool::capacity_error)?;
-        t.layers.values = paint::values::Bank::new(single)?;
+        t.layers.values = paint::values::Bank::new(single, value_bytes)?;
         t.output.reserve_editor_stops(single, multi)?;
         t.elements
             .sliders

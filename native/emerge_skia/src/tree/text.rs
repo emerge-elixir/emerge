@@ -312,16 +312,16 @@ impl Strike {
     fn shape<const SPACED: bool>(
         &self,
         text: &str,
-        data: &mut [Glyph],
+        mut emit: impl FnMut(Glyph),
         spacing: Spacing,
-    ) -> Metrics {
+    ) -> (Metrics, f32) {
         let mut ink = skia_safe::Rect::default();
         let mut width = 0.;
         let mut overhang = self.dense_overhang;
         let [ascent, descent] = self.vertical();
         let mut pen = Pen::default();
         let cmap = self.source.cmap();
-        for (i, (ch, g)) in text.chars().zip(data).enumerate() {
+        for (i, ch) in text.chars().enumerate() {
             let id = self.glyph_id(&cmap, ch);
             let br = Break::of(ch);
             let (w, mut rect) = self.metric(id);
@@ -340,12 +340,12 @@ impl Strike {
                 pen.end += w * self.scale;
                 x
             };
-            *g = Glyph {
+            emit(Glyph {
                 id,
                 anchor: ch == '\u{200b}',
                 line_break: br,
                 pos: Point::new(pos, 0.),
-            };
+            });
             rect.offset((if SPACED { pos / self.scale } else { width }, 0.));
             if i == 0 {
                 ink = rect
@@ -361,26 +361,29 @@ impl Strike {
         let right = ink.right * self.scale;
         let x = ink.left * self.scale;
         let y = ink.top * self.scale;
-        Metrics {
-            face: self.face,
-            size: self.size,
-            spacing,
-            inline_overhang: overhang,
-            width: if SPACED {
-                pen.end
-            } else {
-                width + left + (right - width).max(0.)
+        (
+            Metrics {
+                face: self.face,
+                size: self.size,
+                spacing,
+                inline_overhang: overhang,
+                width: if SPACED {
+                    pen.end
+                } else {
+                    width + left + (right - width).max(0.)
+                },
+                height: descent - ascent,
+                ascent: -ascent,
+                left: if SPACED { 0. } else { left },
+                ink: Rect {
+                    x,
+                    y,
+                    width: right - x,
+                    height: ink.bottom * self.scale - y,
+                },
             },
-            height: descent - ascent,
-            ascent: -ascent,
-            left: if SPACED { 0. } else { left },
-            ink: Rect {
-                x,
-                y,
-                width: right - x,
-                height: ink.bottom * self.scale - y,
-            },
-        }
+            pen.end,
+        )
     }
 }
 // Strike resources are admitted before mutation. Count distinct declarations,
@@ -458,6 +461,38 @@ impl TextStore {
         self.strings.ensure(4 * peak, n, b)?;
         self.glyphs.ensure(peak, n, b)
     }
+    // Long live fields keep only the metrics and end of the run. The same
+    // immutable dense strike supplies positions at replay and input time.
+    pub fn measure_field(
+        &mut self,
+        text: &str,
+        face: Face,
+        size: f32,
+        spacing: Spacing,
+        run: &mut Run,
+    ) -> f32 {
+        let strike = self
+            .samples
+            .get(&self.strikes, StrikeKey::new(face, size), run.sampled);
+        debug_assert!(strike.sparse.is_none() && strike.sample_ids.is_none());
+        let (metrics, end) = if spacing.active() {
+            strike.shape::<true>(text, |_| {}, spacing)
+        } else {
+            strike.shape::<false>(text, |_| {}, spacing)
+        };
+        self.release(*run);
+        *run = Run {
+            metrics,
+            revision: run.revision + 1,
+            sampled: run.sampled,
+            ..Run::default()
+        };
+        #[cfg(test)]
+        {
+            self.shapes += 1;
+        }
+        end
+    }
     pub fn measure(
         &mut self,
         text: &str,
@@ -490,11 +525,12 @@ impl TextStore {
             let key = StrikeKey::new(face, size);
             let strike = self.samples.get(&self.strikes, key, run.sampled);
             let glyphs = self.glyphs.alloc(n);
-            let buffer = self.glyphs.write(glyphs);
-            let metrics = if spacing.active() {
-                strike.shape::<true>(text, buffer, spacing)
+            let mut buffer = self.glyphs.write(glyphs).iter_mut();
+            let put = |g| *buffer.next().unwrap() = g;
+            let (metrics, _) = if spacing.active() {
+                strike.shape::<true>(text, put, spacing)
             } else {
-                strike.shape::<false>(text, buffer, spacing)
+                strike.shape::<false>(text, put, spacing)
             };
             #[cfg(test)]
             {

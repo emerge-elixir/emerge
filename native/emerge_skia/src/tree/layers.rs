@@ -319,13 +319,23 @@ impl Measuring<'_> {
             || run.metrics.face != ctx.face
             || run.metrics.size != font_size
             || run.metrics.spacing != spacing;
-        if needs_measure
-            && self.e.slots[k].shape == Shape::TextInput
-            && let Some(v) = &mut l.values
-        {
-            v.changed(k);
-        }
-        let changed = needs_measure && l.text.measure(text, len, ctx.face, font_size, spacing, run);
+        let single = self.e.slots[k].shape == Shape::TextInput && l.values.is_some();
+        let stream = single && text.len() > editor::INLINE;
+        let changed = if !needs_measure {
+            false
+        } else if stream {
+            let end = l
+                .text
+                .measure_field(text, ctx.face, font_size, spacing, run);
+            l.values.as_mut().unwrap().changed(k, Some((len, end)));
+            true
+        } else {
+            if single {
+                l.values.as_mut().unwrap().changed(k, None);
+            }
+            l.text.measure(text, len, ctx.face, font_size, spacing, run)
+        };
+
         let size = Demand {
             min_w: run.metrics.width,
             w: run.metrics.width,
@@ -340,7 +350,9 @@ impl Measuring<'_> {
                 l.enqueue(Reflow, p, self.e);
             }
         }
-        l.bounds.set(self.e.slots[k].index, len, len, false);
+        let expanded = if stream { 0 } else { len };
+        l.bounds
+            .set(self.e.slots[k].index, expanded, expanded, false);
         if self.e.slots[k].shape == Shape::Multiline {
             let lines = l.text.lines(l.runs[k]);
             let (w, h) = lines

@@ -703,3 +703,59 @@ fn a_front_menu_is_scaled_once_even_when_a_live_sibling_changes_scale_at_removal
         assert_eq!(&old.rasterize().unwrap()[..4], &[255, 0, 0, 255]);
     }
 }
+
+#[test]
+fn a_frozen_long_field_keeps_installed_bytes_through_a_discarded_shorter_value() {
+    let at = Instant::now();
+    let (mut p, mut t) = editor_row(at);
+    let k = t.elements.ids[&9];
+    let key = Attachment(k, t.elements.slots[k].attachment);
+    let field = t.elements.editors[&k].input.clone();
+    let inbox = editor::Inbox::default();
+    assert!(inbox.pick(key, &field, editor::Pick::Caret(0, false)));
+    assert!(
+        inbox
+            .append(
+                key,
+                &field,
+                &"www".repeat(240),
+                at,
+                false,
+                |_| unreachable!()
+            )
+            .unwrap()
+    );
+    assert!(inbox.collect(&mut t));
+    let shown = draw(&mut t, at);
+    let pixels = shown.rasterize().unwrap();
+    assert_eq!(
+        shown
+            .exit_frame
+            .values
+            .as_ref()
+            .unwrap()
+            .get(k)
+            .unwrap()
+            .len(),
+        726
+    );
+    p.apply(&set(9, 10, text("i")), 1.)
+        .unwrap()
+        .install_at(&mut t, at);
+    let discarded = draw(&mut t, at);
+    assert!(pixels != discarded.rasterize().unwrap());
+    p.apply_with_frame(&patch(2, 0, &[]), 1., None, shown.exit_frame.clone())
+        .unwrap()
+        .install_at(&mut t, at);
+    let gone = draw(&mut t, at);
+    assert!(pixels == gone.rasterize().unwrap());
+    assert!(!t.elements.editors.contains_key(&k));
+    assert!(
+        gone.navigation
+            .as_ref()
+            .and_then(|n| n.editor(key))
+            .is_none()
+    );
+    assert!(gone.hits.listener_at(gone.viewport, 2., 8.).is_none());
+    assert!(pixels == shown.rasterize().unwrap());
+}

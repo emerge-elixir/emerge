@@ -818,6 +818,17 @@ enum Command {
         clip: Rect,
         phase: Phase,
     },
+    Field {
+        pos: [f32; 2],
+        clip: Option<Rect>,
+        snap_owner: bool,
+        bounds: Rect,
+        face: text::Face,
+        size: f32,
+        color: Brush,
+        key: Key,
+        revision: u64,
+    },
     Glyphs {
         pos: [f32; 2],
         clip: Option<Rect>,
@@ -2055,21 +2066,38 @@ impl Output {
                 y: glyphs.pos[1] + run.metrics.ink.y,
                 ..run.metrics.ink
             };
-            draw.push(Command::Glyphs {
-                snap_owner,
-                pos: glyphs.pos,
-                color: brush,
-                clip: if snap_owner { clip } else { glyphs.clip },
-                bounds: if snap_owner {
-                    ink
-                } else {
-                    glyphs.clip.unwrap_or(ink)
-                },
-                face: run.metrics.face,
-                size: run.metrics.size,
-                range: start..draw.ids.len(),
-                points,
+            let bounds = if snap_owner {
+                ink
+            } else {
+                glyphs.clip.unwrap_or(ink)
+            };
+            let mask = if snap_owner { clip } else { glyphs.clip };
+            draw.push(if line.as_ref().is_some_and(editor_line::Line::streamed) {
+                Command::Field {
+                    key: k,
+                    revision: run.revision,
+                    snap_owner,
+                    pos: glyphs.pos,
+                    color: brush,
+                    clip: mask,
+                    bounds,
+                    face: run.metrics.face,
+                    size: run.metrics.size,
+                }
+            } else {
+                Command::Glyphs {
+                    snap_owner,
+                    pos: glyphs.pos,
+                    color: brush,
+                    clip: mask,
+                    bounds,
+                    face: run.metrics.face,
+                    size: run.metrics.size,
+                    range: start..draw.ids.len(),
+                    points,
+                }
             });
+
             if glyphs.rules & CARET != 0
                 && ctx.rules & 1 == 0
                 && let Some(line) = &line
@@ -2419,6 +2447,7 @@ impl Scene {
             self.hits.tables(),
             self.fonts.as_ref(),
             self.video.as_deref(),
+            self.exit_frame.values.as_deref(),
         )
     }
     pub fn same_hover_frame(&self, other: &Self) -> bool {
@@ -2444,6 +2473,13 @@ impl Scene {
             && !other.has_video
             && self.viewport == other.viewport
             && self.same_fonts(other)
+            // A stream command names a key, not its glyph arrays. A fresh
+            // workspace can reuse a run revision with different text.
+            && match (&self.exit_frame.values,&other.exit_frame.values) {
+                (Some(a),Some(b)) => (!a.streamed && !b.streamed) || Arc::ptr_eq(a,b),
+                (Some(v),_) | (_,Some(v))=>!v.streamed,
+                _=>true,
+            }
             && self.hits.tables().same_picture(other.hits.tables())
             && (Arc::ptr_eq(&self.drawing, &other.drawing) || self.drawing == other.drawing)
     }
@@ -2530,6 +2566,9 @@ impl Tree {
     }
     pub(crate) fn collect_output(&mut self) {
         let (e, l, o) = (&mut self.elements, &mut self.layers, &mut self.output);
+        if let Some(bank) = &mut l.values {
+            bank.prepare(e, &l.text, &l.runs);
+        }
         o.collect(e, self.root, l);
         // Growing a shared fitted bitmap changes the ink of thumbnails already
         // compiled from it. Reopen those recorded readers before issuing the
@@ -2595,7 +2634,7 @@ impl Tree {
         }
         o.fits.bind(&mut o.draw.build);
         let values = if let Some(bank) = &mut self.layers.values {
-            Some(bank.snapshot(&self.elements)?)
+            Some(bank.snapshot()?)
         } else {
             None
         };
@@ -2696,6 +2735,7 @@ impl Raster {
             &self.tree.output.local.maps.current,
             self.tree.layers.text.scene_fonts().as_ref(),
             None,
+            self.tree.layers.values.as_ref().map(|b| b.drawing()),
         )
         .unwrap()
     }
@@ -2748,6 +2788,7 @@ impl Raster {
                     &self.tree.output.local.maps.current,
                     self.tree.layers.text.scene_fonts().as_ref(),
                     None,
+                    self.tree.layers.values.as_ref().map(|b| b.drawing()),
                 )
             })
             .transpose()?;
@@ -2793,6 +2834,7 @@ fn rasterize(
     tables: &Tables,
     fonts: Option<&text::SceneFonts>,
     video: Option<&crate::video_frames::Pose>,
+    values: Option<&values::Values>,
 ) -> Result<Vec<u8>, String> {
     let w = viewport.width.ceil() as usize;
     let h = viewport.height.ceil() as usize;
@@ -2818,7 +2860,7 @@ fn rasterize(
         raster_replay(
             surface.canvas(),
             draw,
-            recording::Replay::root(tables).video(video),
+            recording::Replay::root(tables).values(values).video(video),
             fonts,
         )?;
     }
@@ -3048,8 +3090,16 @@ fn replay_inner(
                         pos,
                         face,
                         size,
-                        range,
-                        points,
+                        clip,
+                        bounds,
+                        snap_owner,
+                        color,
+                        ..
+                    }
+                    | Command::Field {
+                        pos,
+                        face,
+                        size,
                         clip,
                         bounds,
                         snap_owner,
@@ -3071,24 +3121,37 @@ fn replay_inner(
                                 false,
                             );
                         }
+                        let mut emit = |ids: &[u16], positions: &[Point]| {
+                            glyphs(
+                                canvas,
+                                GlyphPaintRun {
+                                    ids,
+                                    positions,
+                                    origin: *pos,
+                                    face: *face,
+                                    size: *size,
+                                },
+                                &paint,
+                            )
+                        };
                         let result = (|| {
+                            let Command::Glyphs { range, points, .. } = cmd else {
+                                let Command::Field { key, .. } = cmd else {
+                                    unreachable!()
+                                };
+                                return replay
+                                    .values
+                                    .expect("sealed editor values")
+                                    .replay(*key, emit);
+                            };
                             let mut r = range.clone();
+
                             while !r.is_empty() {
                                 let ids = draw.ids.chunk(r.clone());
                                 let x = points + (r.start - range.start);
                                 let positions = draw.positions.chunk(x..x + r.len());
                                 let n = ids.len().min(positions.len());
-                                glyphs(
-                                    canvas,
-                                    GlyphPaintRun {
-                                        ids: &ids[..n],
-                                        positions: &positions[..n],
-                                        origin: *pos,
-                                        face: *face,
-                                        size: *size,
-                                    },
-                                    &paint,
-                                )?;
+                                emit(&ids[..n], &positions[..n])?;
                                 r.start += n;
                             }
                             Ok::<(), String>(())

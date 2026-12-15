@@ -17,18 +17,54 @@ pub(super) fn inner(e: &Elements, k: Key, ctx: PaintContext) -> Rect {
 }
 pub(super) struct Line<'a> {
     glyphs: &'a [text::Glyph],
+    stream: Option<Stream<'a>>,
     end: f32,
     pub origin: f32,
     pub inner: Rect,
     pub caret_width: f32,
 }
+#[derive(Clone, Copy)]
+struct Stream<'a> {
+    text: &'a str,
+    pens: &'a text::Advances,
+    spacing: text::Spacing,
+    scalars: usize,
+}
+impl Stream<'_> {
+    fn edge(self, i: usize) -> Option<f32> {
+        (i < self.scalars).then(|| {
+            self.pens
+                .positions(self.text, self.spacing)
+                .nth(i)
+                .unwrap()
+                .1
+        })
+    }
+}
 impl<'a> Line<'a> {
-    pub fn new(e: &Elements, l: &'a Layers, k: Key, ctx: PaintContext) -> Option<Self> {
+    pub fn streamed(&self) -> bool {
+        self.stream.is_some()
+    }
+    pub fn new(e: &'a Elements, l: &'a Layers, k: Key, ctx: PaintContext) -> Option<Self> {
         let field = e.field_look(k);
         let run = l.runs.get(k)?;
         let m = run.metrics;
         let glyphs = l.text.glyphs.get(&run.span);
-        let end = l.text.end_advance(run);
+        let (stream, end) =
+            if let Some((scalars, end)) = l.values.as_ref().and_then(|b| b.stream(k)) {
+                (
+                    Some(Stream {
+                        text: e.editor_value(k),
+                        pens: &l.text.strike(*run).pens,
+                        spacing: m.spacing,
+                        scalars,
+                    }),
+                    end,
+                )
+            } else {
+                (None, l.text.end_advance(run))
+            };
+
         let inner = inner(e, k, ctx);
         let aligned = match ctx.text_align {
             Alignment::Start => 0.,
@@ -37,8 +73,12 @@ impl<'a> Line<'a> {
         };
         let caret_width = (m.size * 0.08).max(1.).min(inner.width);
         let caret = field
-            .and_then(|v| glyphs.get(v.selection.cursor))
-            .map_or(end, |g| g.pos.x);
+            .and_then(|v| {
+                stream
+                    .and_then(|s| s.edge(v.selection.cursor))
+                    .or_else(|| glyphs.get(v.selection.cursor).map(|g| g.pos.x))
+            })
+            .unwrap_or(end);
         let focused = field.is_some_and(|v| v.focused);
         let origin = if e.slots[k].shape == Shape::Multiline {
             0. // Multiline alignment is per visual row, never per unwrapped run.
@@ -66,6 +106,7 @@ impl<'a> Line<'a> {
             }
         };
         Some(Self {
+            stream,
             glyphs,
             end,
             inner,
@@ -89,7 +130,12 @@ impl<'a> Line<'a> {
         }
     }
     pub fn edge(&self, i: usize) -> f32 {
-        self.origin + self.glyphs.get(i).map_or(self.end, |g| g.pos.x)
+        self.origin
+            + self
+                .stream
+                .and_then(|s| s.edge(i))
+                .or_else(|| self.glyphs.get(i).map(|g| g.pos.x))
+                .unwrap_or(self.end)
     }
     pub fn settle(&self, field: &editor::Mounted, left: f32) {
         field
@@ -154,7 +200,7 @@ impl Cache {
                         buf.stops.row(row, src.stops(row));
                     },
                 );
-            } else if e.editor_value(k).len() > editor::INLINE {
+            } else if line.streamed() {
                 buf.strike = Some(l.text.strike(run).pens.clone());
                 buf.stops.x.push(line.end);
             } else {

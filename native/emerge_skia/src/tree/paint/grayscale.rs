@@ -73,7 +73,8 @@ impl Scene {
         );
         let mut target =
             surfaces::wrap_pixels(&info, pixels, w, None).ok_or("invalid grayscale surface")?;
-        let mut replay = recording::Replay::root(self.hits.tables());
+        let mut replay =
+            recording::Replay::root(self.hits.tables()).values(self.exit_frame.values.as_deref());
         replay.pass = pass;
         if pass == Pass::Color {
             target.canvas().clear(Color::WHITE);

@@ -243,3 +243,62 @@ fn five_readers_keep_the_spacing_and_wrap_of_the_installed_custom_editor() {
         assert_eq!(picks, stops(&s));
     }
 }
+
+#[test]
+fn streamed_editor_ink_matches_expanded_detached_runs_across_batches_and_scales() {
+    // Put the first visible ink beyond two replay batches. Combining marks,
+    // whitespace, synthetic italic, signed gaps and right alignment must use
+    // the same uninterrupted pen and bounds as the full glyph buffer.
+    let value = format!("{}W e\u{301}猫 iW", " a".repeat(271));
+    let mut writer = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    let pins = [(1., 0.), (0.5, -1.), (2., 2.), (1., -5.), (1., 0.)].map(|(scale, gap)| {
+        let attrs = block(&[
+            vec![1, 0],
+            vec![2, 0],
+            vec![30, 2],
+            number(49, gap),
+            number(50, gap / 2.),
+            number(16, 16.),
+            b"\x14\x00\x06italic".to_vec(),
+            text(&value)[2..].to_vec(),
+        ]);
+        let doc = upload(&[node(1, 10, attrs.clone(), &[])]);
+        let edit = if t.root.is_none() {
+            doc.clone()
+        } else {
+            set(1, 10, attrs)
+        };
+        writer.apply(&edit, scale).unwrap().install(&mut t);
+        t.refresh(160., 48., scale).unwrap();
+        let s = t.seal().unwrap();
+        let actual = s.rasterize().unwrap();
+        let mut reference = Tree::default();
+        reference.upload_scaled(&doc, scale).unwrap();
+        reference.refresh(160., 48., scale).unwrap();
+        let full = reference.seal().unwrap();
+        let run = t.layers.runs[t.root.unwrap()];
+        let expanded = reference.layers.runs[reference.root.unwrap()];
+        assert_eq!(run.metrics, expanded.metrics);
+        assert!(t.layers.text.glyphs.get(&run.span).is_empty());
+        let glyphs = reference.layers.text.glyphs.get(&expanded.span);
+        assert_eq!(glyphs.len(), value.chars().count());
+        let pens = t
+            .layers
+            .text
+            .strike(run)
+            .pens
+            .positions(&value, run.metrics.spacing);
+        assert!(pens.eq(glyphs.iter().map(|g| (g.id, g.pos.x))));
+        assert!(actual.as_chunks::<4>().0.iter().any(|p| p[3] != 0));
+        assert!(
+            actual == full.rasterize().unwrap(),
+            "scale={scale} gap={gap}"
+        );
+        assert!(s.rasterize_gray().unwrap() == full.rasterize_gray().unwrap());
+        (s, actual)
+    });
+    for (s, pixels) in pins {
+        assert!(pixels == s.rasterize().unwrap());
+    }
+}

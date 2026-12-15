@@ -77,3 +77,18 @@ For each funded single-line occurrence `k`, `max(committed[k].len(), display[k].
 ### 3. Installed picks
 
 Cap the existing shared single-line stop cache at 256 scalar positions plus the end. Above 256 UTF-8 bytes keep just the end and the immutable dense advances; recover individual positions from the scene's UTF-8, not the current prediction. Cache identity, marked mapping and basis remain per attachment. This avoids copying any stops on selection-only updates. No change to wrapped lines. Coincident and reversed stops and midpoint ties matched the expanded picker. A five-reader 255→256→259 byte series followed by marked text and cancellation retained its distinct rasters, caret reveal and picks with zero allocator calls in the fitting updates and installed picks. Native default/CPU 1,081/1,050 passed, 40 focused rebuilt-NIF Mix checks, both strict library lints and Rust 1.91 checks passed.
+
+### 4. Bounded expansion, including departures
+
+`Capacity::for_tree` now funds at most 256 expanded glyphs per live single-line field, plus ordinary text and full multiline demand. Both old/new text pools, flat builders and recording stock use the same bound. Above 256 bytes the ordinary shape loop emits metrics without retaining per-scalar records. A stream command names the key and revision; the immutable image supplies UTF-8, spacing and exact dense advances. Raster, grayscale and GPU use the same continuous pen in 256-glyph stack batches. Batch boundaries never open an opacity group or restart spacing. Distinct stream images cannot alias on run revision alone. Detached rendering still expands ordinary runs. Pinned controls matched full expansion for glyph IDs, every x, metrics, RGBA and gray pixels at three scales with signed spacing and italic ink after two batch boundaries.
+
+A quick reopen during the old exit first exceeded quota by funding maximum future typing on **both** branches. A cut has no such right. The existing private projection pass now counts those immutable bytes once per occurrence; they bound both the packed payload and (capped by the inline maximum) expanded glyphs. Live replacements still get independent maximum values. An installed 726-byte field survived a discarded one-byte replacement through removal with its exact pixels and no input. The external 200-field helper passed both normal disclosure and reopening 65 ms into the 150 ms exit.
+
+| Nested fields / headroom | Workspace credits | Cold requested | Peak KiB |
+|---|---:|---:|---:|
+| 13 / 0 | 12,695,906 | 27,028,345 | 47,336 |
+| 13 / 80 | 23,868,864 | 34,511,715 | 47,456 |
+| 200 / 0 | 185,921,940 | 242,938,100 | 61,432 |
+| 200 / 80 | 354,970,912 | 352,857,996 | 64,316 |
+
+200 / 80: 97,366 glyph capacity, 19,623,936 pens, 201,584,640 value images, 3,731,456 exit receipts; 267,811,296 total base + 87,159,616 recording. Peak document 96,349,920; sparse patch requested 206,037. All 144 public mounts delivered. Native default/CPU 1,083/1,052 passed; 40 focused rebuilt-NIF Mix checks, strict library lint and Rust 1.91 checks passed. Test lint retained the 23 pre-existing warnings.
