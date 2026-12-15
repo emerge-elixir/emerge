@@ -11,6 +11,11 @@ autobenches = false
 name = "emerge_skia"
 crate-type = ["cdylib", "rlib"]
 
+[[bench]]
+name = "renderer"
+harness = false
+required-features = ["bench-diagnostics"]
+
 [features]
 default = ["wayland", "opengl"]
 bench-diagnostics = []

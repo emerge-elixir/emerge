@@ -13,6 +13,8 @@ mod layers;
 mod multiline;
 mod nearby;
 mod paint;
+#[cfg(feature = "bench-diagnostics")]
+pub mod renderer_bench;
 pub(crate) mod slider;
 use nearby::{Edges, OrderSpan, Orders, Slot};
 mod paragraph;

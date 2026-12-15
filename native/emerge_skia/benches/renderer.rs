@@ -1,0 +1,63 @@
+use criterion::{Criterion, criterion_group, criterion_main};
+use emerge_skia::tree::renderer_bench::Frame;
+use std::{hint::black_box, time::Duration};
+
+fn renderer(c: &mut Criterion) {
+    let mut group = c.benchmark_group("renderer");
+    group.warm_up_time(Duration::from_millis(500));
+    group.measurement_time(Duration::from_secs(2));
+    group.sample_size(30);
+    let load = |name: &str| std::fs::read(format!("../../bench/renderer/{name}")).unwrap();
+    for case in [
+        "counter",
+        "label",
+        "fade",
+        "translate",
+        "changing",
+        "rectangle",
+        "unchanged",
+        "callback",
+    ] {
+        let base = if case == "rectangle" {
+            "solid.emrg"
+        } else {
+            "panel.emrg"
+        };
+        let frames = Frame::pair(&load(base), &load(&format!("{case}.patch")));
+        let [a, b] = &frames;
+        let skip = matches!(case, "unchanged" | "callback");
+        let changed = a
+            .pixels()
+            .chunks_exact(4)
+            .zip(b.pixels().chunks_exact(4))
+            .filter(|(x, y)| x != y)
+            .count();
+        eprintln!("{case}: {changed} pixels changed");
+        assert_eq!(changed == 0, skip);
+        assert_eq!(a.same_drawing(b), skip);
+        if skip {
+            group.bench_function(format!("same_drawing/{case}"), |bench| {
+                bench.iter(|| black_box(a).same_drawing(black_box(b)))
+            });
+            continue;
+        }
+        group.bench_function(format!("raster_pair/{case}"), |bench| {
+            bench.iter(|| {
+                for frame in &frames {
+                    black_box(frame.pixels());
+                }
+            })
+        });
+        #[cfg(all(target_os = "linux", any(feature = "vulkan", feature = "opengl")))]
+        if matches!(case, "counter" | "rectangle") {
+            let mut record = emerge_skia::tree::renderer_bench::geometry_replay();
+            group.bench_function(format!("geometry_pair/{case}"), |bench| {
+                bench.iter(|| frames.iter().for_each(&mut record))
+            });
+        }
+    }
+    group.finish();
+}
+
+criterion_group!(benches, renderer);
+criterion_main!(benches);
