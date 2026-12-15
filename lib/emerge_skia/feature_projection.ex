@@ -1237,6 +1237,31 @@ defmodule EmergeSkia.FeatureProjection do
 
   defp label?(_, _), do: false
 
+  defp box_change?(kind, attrs, fields)
+       when map_size(fields) == 1 and kind in [:el, :row, :column] do
+    plain? =
+      is_nil(attrs[:animate]) and is_nil(attrs[:animate_enter]) and is_nil(attrs[:animate_exit]) and
+        is_nil(attrs[:layout_rotate]) and is_nil(attrs[:layout_scale]) and no_overrides?(attrs)
+
+    case fields do
+      %{padding: _} ->
+        plain? and zero_edges?(attrs[:border_width]) and bounded_padding?(attrs[:padding])
+
+      _ ->
+        {cross, main} = if kind == :column, do: {:width, :height}, else: {:height, :width}
+
+        kind != :el and plain? and Map.has_key?(fields, cross) and pixel_operand?(attrs[cross]) and
+          attrs[main] == :fill and attrs[:scrollbar_x] != true and attrs[:scrollbar_y] != true
+    end
+  end
+
+  defp box_change?(_, _, _), do: false
+
+  defp bounded_padding?(n) when is_number(n), do: n >= 0 and n <= 65_536
+  defp bounded_padding?(v) when is_tuple(v), do: Enum.all?(Tuple.to_list(v), &bounded_padding?/1)
+  defp bounded_padding?(v) when is_map(v), do: Enum.all?(Map.values(v), &bounded_padding?/1)
+  defp bounded_padding?(_), do: false
+
   defp unpadded?(attrs), do: zero_edges?(attrs[:padding]) and zero_edges?(attrs[:border_width])
   defp zero_edges?(nil), do: true
   defp zero_edges?(n) when is_number(n), do: n == 0
@@ -1384,9 +1409,10 @@ defmodule EmergeSkia.FeatureProjection do
               not Map.has_key?(attrs, :layout_rotate) and
               attrs[:scrollbar_x] != true and attrs[:scrollbar_y] != true
 
-          if qualified? or site == :reflow_driver or reflow_lane?(element),
-            do: {kept, mask},
-            else: {Map.delete(kept, :animate_change), mask ||| @bits.animate_change}
+          if qualified? or box_change?(kind, attrs, fields) or site == :reflow_driver or
+               reflow_lane?(element),
+             do: {kept, mask},
+             else: {Map.delete(kept, :animate_change), mask ||| @bits.animate_change}
 
         {:animate_exit, val}, {kept, mask} ->
           spec = Emerge.Engine.AttrValidation.normalize_animation!(:animate_exit, val)

@@ -83,9 +83,22 @@ impl Field {
         }
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Component {
+    Scalar(Field),
+    Inset(u8),
+}
+impl Component {
+    fn write(self, v: f64, a: &mut Attrs) -> bool {
+        match self {
+            Self::Scalar(f) => f.write(v, a),
+            Self::Inset(i) => std::mem::replace(&mut a.sizing.padding[i as usize], v) != v,
+        }
+    }
+}
 #[derive(Debug, Default)]
 pub(in crate::tree) struct Snapshot {
-    members: arrayvec::ArrayVec<(Field, f64), 7>,
+    members: arrayvec::ArrayVec<(Component, f64), 7>,
     pub(in crate::tree) paint_position: Option<f64>,
 }
 impl Snapshot {
@@ -96,7 +109,7 @@ impl Snapshot {
     }
 }
 struct Member {
-    field: Field,
+    field: Component,
     run: Arc<size::Run>,
     value: f64,
     done: bool,
@@ -107,6 +120,28 @@ pub(in crate::tree) struct Group {
 }
 impl Group {
     pub(super) fn new(fields: impl Iterator<Item = (Field, Arc<size::Run>, f64)>) -> Box<Self> {
+        Self::components(fields.map(|(f, r, v)| (Component::Scalar(f), r, v)))
+    }
+    pub(super) fn padding(
+        old: Option<&Self>,
+        target: [f64; 4],
+        timing: wire::AxisTiming,
+    ) -> Box<Self> {
+        // A retarget replaces the whole vector from its installed presentation.
+        let same = old.is_some_and(|g| g.members.iter().zip(target).all(|(m, v)| m.run.to == v));
+        Self::components(target.into_iter().enumerate().map(|(i, to)| {
+            let before = old.map(|g| &g.members[i]);
+            let (run, v) = if let Some(m) = before
+                && same
+            {
+                (m.run.clone(), m.value)
+            } else {
+                size::Run::retarget(before.map(|m| &m.run), Some(to), timing)
+            };
+            (Component::Inset(i as u8), run, v)
+        }))
+    }
+    fn components(fields: impl Iterator<Item = (Component, Arc<size::Run>, f64)>) -> Box<Self> {
         Box::new(Self {
             members: fields
                 .map(|(field, run, value)| {
@@ -125,7 +160,10 @@ impl Group {
     pub(super) fn matches_targets(&self, source: &declaration::Block, mask: u8) -> bool {
         self.members.len() == mask.count_ones() as usize
             && self.members.iter().all(|m| {
-                mask & m.field.bit() != 0 && m.run.to == m.field.target(&source.attrs, &source.raw)
+                let Component::Scalar(f) = m.field else {
+                    return false;
+                };
+                mask & f.bit() != 0 && m.run.to == f.target(&source.attrs, &source.raw)
             })
     }
     pub(super) fn write(&self, pose: &mut Attrs) {
@@ -145,7 +183,7 @@ impl Group {
     pub(super) fn get(&self, field: Field) -> Option<(&Arc<size::Run>, f64)> {
         self.members
             .iter()
-            .find(|m| m.field == field)
+            .find(|m| m.field == Component::Scalar(field))
             .map(|m| (&m.run, m.value))
     }
     pub(super) fn install_sources(&mut self, at: Instant) {

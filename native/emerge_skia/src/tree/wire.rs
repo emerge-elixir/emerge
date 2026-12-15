@@ -326,15 +326,21 @@ pub(super) const ENTER_OFFSET_LIMIT: f64 = 65_536.;
 pub(super) const CHANGE_WIDTH_LIMIT: f64 = (1u128 << 64) as f64;
 use motion::fields::Field;
 pub(super) type AxisTiming = (std::time::Duration, regular::Curve);
-pub(super) fn change_timing(data: &[u8]) -> Result<[Option<AxisTiming>; 7]> {
+// Padding is one policy, not four independently selectable scalar fields.
+pub(super) const PADDING: usize = Field::ALL.len();
+pub(super) type ChangeTiming = [Option<AxisTiming>; PADDING + 1];
+pub(super) fn change_timing(data: &[u8]) -> Result<ChangeTiming> {
     let mut r = Reader(data);
     let n = r.count()?;
     if !(1..=7).contains(&n) {
         return Err("unsupported change policy: expected one to seven fields".into());
     }
-    let mut axes = [None; 7];
+    let mut axes = [None; PADDING + 1];
     for _ in 0..n {
-        let axis = Field::named(r.string()?).ok_or("unsupported change policy field")? as usize;
+        let axis = match r.string()? {
+            "padding" if n == 1 => PADDING,
+            name => Field::named(name).ok_or("unsupported change policy field")? as usize,
+        };
         let d = std::time::Duration::try_from_secs_f64(r.number()? / 1000.)
             .map_err(|_| "invalid change duration")?;
         if d.is_zero() || std::time::Instant::now().checked_add(d).is_none() {
@@ -420,7 +426,10 @@ impl Attrs {
             && (self.enter_geometry != 0 || self.has_fill_enter())
     }
     pub(super) fn changes(&self) -> bool {
-        matches!(self.motion_effect, MotionEffect::ChangeGroup(..)) || self.changes_size()
+        matches!(
+            self.motion_effect,
+            MotionEffect::ChangeGroup(..) | MotionEffect::ChangePadding
+        ) || self.changes_size()
     }
     pub(super) fn changes_size(&self) -> bool {
         if let MotionEffect::ChangeGroup(m, _) = self.motion_effect {
@@ -585,6 +594,7 @@ fn decode_funded(
                     .filter(|&f| times[f as usize].is_some())
                     .fold(0, |m, f| m | f.bit());
                 let effect = match mask {
+                    0 if times[PADDING].is_some() => MotionEffect::ChangePadding,
                     1 => MotionEffect::ChangeWidth,
                     2 => MotionEffect::ChangeHeight,
                     m => MotionEffect::ChangeGroup(m, None),
@@ -1099,6 +1109,27 @@ fn decode_funded(
                 "unsupported height change: expected a fill-width content-height accordion".into(),
             );
         }
+    } else if a.motion_effect == MotionEffect::ChangePadding {
+        if !matches!(shape, Shape::El | Shape::Row | Shape::Column)
+            || states.padding_at == 0
+            || states.any()
+            || a.animation.has_exit()
+            || entrance.is_some()
+            || layout_angle
+            || a.layout_scale.is_some()
+            || a.decor.border != [0.; 4]
+            || !a
+                .sizing
+                .padding
+                .iter()
+                .all(|v| (0. ..=ENTER_OFFSET_LIMIT).contains(v))
+        {
+            return Err(
+                "a padding change requires bounded insets on a plain unbordered El, Row or Column"
+                    .into(),
+            );
+        }
+        largest_px[0] = largest_px[0].max(ENTER_OFFSET_LIMIT);
     } else if let MotionEffect::ChangeGroup(mask, _) = a.motion_effect {
         if shape != Shape::El
             || a.scroll.port()
@@ -1163,7 +1194,14 @@ fn decode_funded(
                 "content width Row requires a bounded fixed height and plain layout".into(),
             );
         }
-        if !(shape == Shape::El || content_row)
+        let linear_cross = matches!((shape, axis), (Shape::Column, 0) | (Shape::Row, 1))
+            && pixel_axes[axis]
+            && a.sizing.axis(1 - axis) == Length::Fill
+            && !states.any()
+            && !a.animation.has_exit()
+            && a.layout_scale.is_none()
+            && !disjoint;
+        if !(shape == Shape::El || content_row || linear_cross)
             || !(pixel_axes[axis] || content || literal_fill[axis])
             || (states.any()
                 && (!ink_only
@@ -1175,7 +1213,10 @@ fn decode_funded(
             || a.scroll.port()
             || layout_angle
         {
-            return Err("unsupported dimension change: expected a pixel-sized El or a content-width label, without scrolling, layout rotation or unqualified interaction styles".into());
+            let field = ["width", "height"][axis];
+            return Err(format!(
+                "unsupported dimension change: {shape:?} {field} needs a supported size and layout; check scrolling, layout rotation and interaction styles"
+            ));
         }
         if content {
             a.motion_effect = MotionEffect::ContentWidth;

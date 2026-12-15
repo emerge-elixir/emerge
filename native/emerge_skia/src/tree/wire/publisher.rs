@@ -64,13 +64,17 @@ impl Totals {
         );
         count(
             &mut self.field_sets,
-            usize::from(matches!(a.motion_effect, MotionEffect::ChangeGroup(..))),
+            usize::from(matches!(
+                a.motion_effect,
+                MotionEffect::ChangeGroup(..) | MotionEffect::ChangePadding
+            )),
         );
         count(&mut self.styled, usize::from(a.states.any()));
         count(
             &mut self.changes,
             match a.motion_effect {
                 MotionEffect::ChangeGroup(m, _) => m.count_ones() as usize,
+                MotionEffect::ChangePadding => 4,
                 _ => usize::from(a.changes_size() || a.starts_at_natural()),
             },
         );

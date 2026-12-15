@@ -104,6 +104,31 @@ impl Pending {
     }
 }
 impl Run {
+    pub(super) fn retarget(
+        old: Option<&Arc<Self>>,
+        goal: Option<f64>,
+        (duration, curve): wire::AxisTiming,
+    ) -> (Arc<Self>, f64) {
+        let shown = old
+            .map(|r| r.shown.clone())
+            .unwrap_or_else(|| Arc::new(AtomicU64::new(f64::NAN.to_bits())));
+        let last = f64::from_bits(shown.load(Ordering::Acquire));
+        let to = goal.unwrap_or(0.);
+        let from = if last.is_finite() { last } else { to };
+        (
+            Arc::new(Run {
+                shown,
+                first: Default::default(),
+                done: Default::default(),
+                coincident: goal.is_none(),
+                from,
+                to,
+                duration,
+                curve,
+            }),
+            from,
+        )
+    }
     pub(super) fn for_field(
         source: &declaration::Block,
         field: fields::Field,
@@ -300,8 +325,26 @@ impl Motion {
             }
             t.remember(change);
         }
-        if let MotionEffect::ChangeGroup(mask, None) = source.attrs.motion_effect {
-            let g = self.change_group(k, source, mask);
+        let group = match source.attrs.motion_effect {
+            MotionEffect::ChangeGroup(mask, None) => Some(self.change_group(k, source, mask)),
+            MotionEffect::ChangePadding => {
+                let old = self.tracks.get(&k).and_then(|t| match &t.property {
+                    Property::ChangeGroup(None, g)
+                        if t.source.attrs.motion_effect == MotionEffect::ChangePadding =>
+                    {
+                        Some(g.as_ref())
+                    }
+                    _ => None,
+                });
+                Some(fields::Group::padding(
+                    old,
+                    source.attrs.sizing.padding,
+                    Self::timing(source)[wire::PADDING].unwrap(),
+                ))
+            }
+            _ => None,
+        };
+        if let Some(g) = group {
             let mut pose = source.attrs.clone();
             g.write(&mut pose);
             let terminal = g.receipts().all(|(_, _, d)| d);
@@ -369,7 +412,7 @@ impl Motion {
             (f, r, v)
         }))
     }
-    pub(super) fn timing(source: &declaration::Block) -> [Option<wire::AxisTiming>; 7] {
+    pub(super) fn timing(source: &declaration::Block) -> wire::ChangeTiming {
         let offset = if matches!(
             source.attrs.motion_effect,
             MotionEffect::ChangeGroup(_, Some(_))
@@ -411,25 +454,7 @@ impl Motion {
         {
             return (run.clone(), value);
         }
-        let shown = old
-            .map(|(r, _)| r.shown.clone())
-            .unwrap_or_else(|| Arc::new(AtomicU64::new(f64::NAN.to_bits())));
-        let last = f64::from_bits(shown.load(Ordering::Acquire));
-        let to = goal.unwrap_or(0.);
-        let from = if last.is_finite() { last } else { to };
-        (
-            Arc::new(Run {
-                shown,
-                first: Default::default(),
-                done: Default::default(),
-                coincident: goal.is_none(),
-                from,
-                to,
-                duration,
-                curve,
-            }),
-            from,
-        )
+        Run::retarget(old.map(|(r, _)| r), goal, (duration, curve))
     }
     pub(in crate::tree) fn intrinsic_operand(&self, k: Key) -> Option<f32> {
         self.tracks.get(&k)?.intrinsic_operand.get()

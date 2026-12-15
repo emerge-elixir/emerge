@@ -259,6 +259,23 @@ defmodule Emerge.UI.Animation do
   Interruption starts from the current native presentation. A later plain attribute
   removes only its change policy.
 
+  A Column with `height(fill())` can change its pixel width, and a Row with
+  `width(fill())` can change its pixel height. For a collapsible sidebar,
+  put the width change on the outer Column and the padding change on the
+  inner scroll port:
+
+      column([Animation.change([width(px(w))], 180, :ease_in_out), height(fill())], [
+        column([
+          width(fill()), height(fill()), scrollbar_y(),
+          Animation.change([padding_xy(inset, 2)], 180, :ease_in_out)
+        ], items)
+      ])
+
+  Padding can change on an unbordered El, Row or Column, including a scroll
+  port. Keep it as the only animation on that element, without layout
+  transforms or interaction styles. Use the same padding form at both ends,
+  with each inset between 0 and 65,536. All sides share one timing policy.
+
   A child El can change its fill weight in a fixed-width Row or a viewport-root
   Row with `width(fill())`. The same applies to height in a Column. For example,
   changing `width(fill(1))` to `width(fill(3))` beside a `width(fill())` sibling

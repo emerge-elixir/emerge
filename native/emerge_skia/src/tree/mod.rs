@@ -370,6 +370,7 @@ enum MotionEffect {
     FillEnter,
     ChangeWidth,
     ChangeGroup(u8, Option<PaintDemand>),
+    ChangePadding,
     PaintSize(u8, PaintDemand), // regular row and independently changing axis
     ChangeHeight,
     ShareWidth,
