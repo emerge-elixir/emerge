@@ -44,6 +44,70 @@ defmodule EmergeSkia.StaticTransformsTest do
     end
   end
 
+  defp composed(attrs) do
+    row(axes(96, 64), [
+      chip([scale(2), rotate(90), Event.on_click(:card) | axes(24, 12)] ++ attrs, :red),
+      chip([Event.on_click(:peer) | axes(8, 8)], :blue)
+    ])
+  end
+
+  defp boxes({x, y, w, h}) do
+    BoxAssertions.frame({96, 64}, [{x, y, w, h, 0xFF0000FF}, {24, 0, 8, 8, 0x0000FFFF}])
+  end
+
+  test "paint can undo a layout turn or scale without undoing its slot, including on a patch" do
+    scene = fn angle, zoom ->
+      fn -> composed([Transform.rotate(angle), Transform.scale(zoom)]) end
+    end
+
+    first = scene.(-90, 0.5)
+    {pid, r} = Headless.mount({96, 64}, first, [:pointer_button])
+
+    frames = [
+      {first, {0, 18, 24, 12}, {4.0, 4.0}},
+      {scene.(-90, 1), {-12, 12, 48, 24}, {8.0, 5.0}},
+      {scene.(0, 1), {0, 0, 24, 48}, {11.0, 10.0}},
+      {scene.(90, 0.5), {0, 18, 24, 12}, {20.0, 8.0}},
+      {first, {0, 18, 24, 12}, {4.0, 4.0}}
+    ]
+
+    for {{build, box, local}, index} <- Enum.with_index(frames) do
+      if index > 0, do: send(pid, {:scene, build})
+      expected = boxes(box)
+      assert Headless.pixels_matching(&(&1 == expected))
+      assert {:ok, ^expected} = EmergeSkia.render_to_pixels(r)
+      assert pixels(build.(), 96, 64) == expected
+      BoxAssertions.click(r, {4.0, 22.0}, :card, local)
+      BoxAssertions.click(r, {26.0, 3.0}, :peer, {2.0, 3.0})
+    end
+  end
+
+  test "interaction transforms replace only the paint component and leave the peer in place" do
+    build = fn ->
+      composed([
+        Transform.rotate(-90),
+        Transform.scale(0.5),
+        Interactive.mouse_over([Transform.rotate(0)]),
+        Interactive.focused([Transform.rotate(90)]),
+        Interactive.mouse_down([Transform.scale(0.25)]),
+        Event.on_focus(:focused)
+      ])
+    end
+
+    {_, r} = Headless.mount({96, 64}, build)
+    horizontal = boxes({0, 18, 24, 12})
+    assert Headless.pixels() == horizontal
+    :ok = Headless.move(r, 10, 23)
+    assert Headless.pixels() == boxes({6, 12, 12, 24})
+    :ok = EmergeSkia.send_input(r, {:key, {:tab, :press, []}})
+    assert_receive {:application, :focused}
+    assert Headless.pixels() == horizontal
+    :ok = Headless.button(r, :press, 10, 23)
+    assert Headless.pixels() == boxes({6, 21, 12, 6})
+    :ok = Headless.button(r, :release, 10, 23)
+    assert Headless.pixels() == horizontal
+  end
+
   test "fractional asymmetric insets align the reserved box, and snap flags do not change metrics" do
     scene = fn attrs, card ->
       el(

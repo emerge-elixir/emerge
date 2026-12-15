@@ -241,13 +241,12 @@ defmodule Emerge.UITest do
     assert rotate(90) == {:layout_rotate, 90}
   end
 
-  test "layout-aware transforms cannot be combined with paint-only transforms" do
-    assert_raise ArgumentError, ~r/layout scale\/1 together with Transform.scale\/1/, fn ->
-      el([scale(1.25), Transform.scale(0.95)], text("bad"))
-    end
+  test "layout and paint transforms keep separate values in either order" do
+    attrs = [scale(1.25), Transform.scale(0.95), rotate(90), Transform.rotate(-4)]
 
-    assert_raise ArgumentError, ~r/layout rotate\/1 together with Transform.rotate\/1/, fn ->
-      el([rotate(90), Transform.rotate(-4)], text("bad"))
+    for order <- [attrs, Enum.reverse(attrs)] do
+      assert %{layout_scale: 1.25, scale: 0.95, layout_rotate: 90, rotate: -4} =
+               el(order, text("ok")).attrs
     end
   end
 

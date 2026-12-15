@@ -74,6 +74,102 @@ fn only_layout_turns_reserve_the_aabb_and_only_successful_submit_advances_hits()
     }
 }
 #[test]
+fn five_readers_keep_the_composed_turn_and_zoom_but_share_the_layout_slot() {
+    use interaction::styles::{Inbox, Selection};
+    let card = |angle, zoom, styled| {
+        let base = [px(1, 24.), px(2, 12.), color([255, 0, 0]), vec![40, 1]];
+        let layout = [number(78, 2.), number(79, -270.)];
+        let paint = [number(33, angle), number(34, zoom)];
+        let styles = [
+            state(46, &[number(33, 45.)]),
+            state(59, &[number(33, 90.), number(34, -0.5)]),
+            state(60, &[number(34, 0.)]),
+        ];
+        // Reverse the wire order for the cold static reference.
+        if styled {
+            block(&[&base[..], &paint, &styles, &layout].concat())
+        } else {
+            block(&[&base[..], &layout, &paint].concat())
+        }
+    };
+    let scene = |a| {
+        upload(&[
+            node(1, 1, axes(96., 64.), &[2, 3]),
+            node(2, 4, a, &[]),
+            node(3, 4, marker(), &[]),
+        ])
+    };
+    for headroom in [0, 80] {
+        let mut t = Tree::for_session(0);
+        let mut writer = Publisher::new(headroom);
+        let wire = scene(card(-90., 0.5, true));
+        writer.apply(&wire, 1.).unwrap().install(&mut t);
+        let k = t.elements.ids[&2];
+        let key = Attachment(k, t.elements.slots[k].attachment);
+        let inbox = Inbox::default();
+        let frames = [(-90., 0.5), (45., 0.5), (90., -0.5), (90., 0.), (90., 0.5)]
+            .into_iter()
+            .enumerate()
+            .map(|(i, (angle, zoom))| {
+                if i == 4 {
+                    writer
+                        .apply(&set(2, 4, card(angle, zoom, true)), 1.)
+                        .unwrap()
+                        .install(&mut t);
+                }
+                let mut selection = Selection::default();
+                if (1..=3).contains(&i) {
+                    selection.over.push(key);
+                }
+                selection.focus = (2..=3).contains(&i).then_some(key);
+                selection.down = (i == 3).then_some(key);
+                if i != 0 {
+                    assert!(inbox.post(&selection));
+                    inbox.collect(&mut t, true);
+                }
+                t.refresh(96., 64., 1.).unwrap();
+                assert_eq!(t.layers.frames[k], rect(0., 0., 24., 48.));
+                assert_eq!(t.layers.frames[t.elements.ids[&3]].x, 24.);
+                assert_eq!(
+                    t.elements.attrs[k].pose.degrees.rem_euclid(360.),
+                    90. + angle as f32
+                );
+                if (1..=3).contains(&i) {
+                    assert!(
+                        t.layers
+                            .trace
+                            .iter()
+                            .all(|(p, _, _)| matches!(p, PaintContext | Compose | Project))
+                    );
+                }
+                (t.seal().unwrap(), angle, zoom)
+            })
+            .collect::<Vec<_>>();
+        for (frame, angle, zoom) in frames {
+            let mut cold = Tree::with_headroom(headroom);
+            cold.upload(&scene(card(angle, zoom, false))).unwrap();
+            cold.refresh(96., 64., 1.).unwrap();
+            let reference = cold.seal().unwrap();
+            assert!(frame.rasterize().unwrap() == reference.rasterize().unwrap());
+            let pick = |s: &paint::Scene, x, y| {
+                s.hits
+                    .target_at(s.viewport, x, y)
+                    .map(|(_, id, x, y)| (id, x, y))
+            };
+            assert_eq!(pick(&frame, 12., 24.).is_some(), zoom != 0.);
+            for y in (1..48).step_by(2) {
+                for x in 0..32 {
+                    assert_eq!(
+                        pick(&frame, x as f32, y as f32),
+                        pick(&reference, x as f32, y as f32)
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn root_offers_swap_on_quarter_turns_and_descendants_keep_the_local_box_on_resize() {
     let mut t = Tree::default();
     let root = |d| block(&[vec![1, 0], vec![2, 0], number(79, d)]);

@@ -579,3 +579,11 @@ v0.5.1 accepted these attributes on unrelated elements but did not use them ther
 Require `svg/2` for `Svg.color/1` in `mouse_over`, `focused` and `mouse_down`, just as for a base tint. Check solid and gradient tints when accepting the tree, even if the state is inactive. v0.5.1 accepted the style on other elements but only applied a tint to a vector foreground declared with `svg/2`. Loading an SVG through `image/2` or `Background.image/2` does not opt into tinting. A parent cannot tint a child by setting its own style.
 
 [Interaction tint tests](../../test/emerge_skia/attribute_owners_test.exs) cover invalid uploads, detached renders, rejected edits and retries, plus live hover, focus and press priority on an SVG. This decision does not change animation tables.
+
+### D40. Compose layout and paint transforms
+
+Allow both kinds of rotation and both kinds of scale on the same element, in either declaration order. Apply layout scale and reserve the layout-rotated footprint first. Add the paint angle and apply the paint scale about the local box center. Ink and inverse hits use the same result. Even if the angles cancel or the paint scale is zero, the slot and the following sibling do not move. Hover, focus and press replace only the paint components they declare, in normal priority order. Do not accumulate successive overrides.
+
+v0.5.1 rejected these pairs in one base list. It accepted interaction overrides but `element_transform` preferred layout rotation over paint rotation, while scale applied at both stages. Use both stages consistently instead. Animation ownership checks remain separate: a tracked rotation or scale still cannot share its channel with the corresponding opposite transform.
+
+Keep the signed layout angle with the style definition because unsigned layout extents cannot reconstruct it. Compile the final pose for each reachable state with the same rule used for the base pose. [Installed pixels and local clicks](../../test/emerge_skia/static_transforms_test.exs) · [Reverse wire order, five readers and both headrooms](../../native/emerge_skia/src/tree/tests/transforms.rs).

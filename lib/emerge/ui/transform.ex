@@ -28,8 +28,27 @@ defmodule Emerge.UI.Transform do
   Transforms do not reserve extra layout space. The element keeps its normal
   layout slot, then the transform is applied when rendering.
 
-  This is useful for lifted cards, pressed states, emphasis, decorative tilt,
-  and motion styles that should not push siblings around.
+  You can use both kinds of transform on one element. For example:
+
+  ```elixir
+  el(
+    [
+      width(px(60)), height(px(20)), Background.color(:blue),
+      rotate(90), Transform.rotate(-90),
+      Interactive.mouse_down([Transform.scale(0.9)])
+    ],
+    none()
+  )
+  ```
+
+  Layout reserves 20×60. The two rotations cancel visually, so the box is
+  painted upright at 60×20 around the same center. Pressing it shrinks the
+  painted box without moving its siblings. Likewise, `Emerge.UI.scale/1`
+  scales layout first and `Transform.scale/1` then scales the painted result.
+
+  An interaction style replaces the corresponding paint value, not the
+  layout value. Animation tracks still cannot combine layout and paint
+  versions of the same transform on one element.
 
   ## Interaction
 

@@ -588,8 +588,10 @@ defmodule Emerge.UI do
   Descendants inherit the resolved font size unless they declare their own.
   Text with no size declaration uses 16 logical pixels at the text's scale.
 
-  Use `Transform.scale/1` to scale the subtree and its hit targets while
-  preserving sibling layout.
+  `Transform.scale/1` scales the painted subtree and its hit targets without
+  changing sibling layout. You can apply it after `scale/1` on the same
+  element. For example, `scale(2)` and `Transform.scale(0.5)` reserve double
+  the size and paint at the original size.
   """
   @spec scale(number()) :: layout_scale_attr()
   def scale(value) when is_number(value) and value > 0, do: {:layout_scale, value}
@@ -616,6 +618,8 @@ defmodule Emerge.UI do
 
   Use `Transform.rotate/1` to turn a phrase and its hit regions without
   changing the space it contributes to layout. Its ink can overlap a sibling.
+  On the same element, the two angles add: `rotate(90)` and
+  `Transform.rotate(-90)` paint upright in the quarter-turned slot.
   """
   @spec rotate(number()) :: layout_rotate_attr()
   def rotate(value) when is_number(value), do: {:layout_rotate, value}

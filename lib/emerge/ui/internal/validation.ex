@@ -697,34 +697,33 @@ defmodule Emerge.UI.Internal.Validation do
             "#{attrs_owner} does not allow :on_drag together with click/press, swipe or virtual-key handlers"
     end
 
-    has_layout_scale = attr_or_animation_key?(attrs, :layout_scale)
-    has_paint_scale = attr_or_animation_key?(attrs, :scale)
-    has_layout_rotate = attr_or_animation_key?(attrs, :layout_rotate)
-    has_paint_rotate = attr_or_animation_key?(attrs, :rotate)
-
-    if has_layout_scale and has_paint_scale do
-      raise ArgumentError,
-            "#{attrs_owner} does not allow layout scale/1 together with Transform.scale/1"
-    end
-
-    if has_layout_rotate and has_paint_rotate do
-      raise ArgumentError,
-            "#{attrs_owner} does not allow layout rotate/1 together with Transform.rotate/1"
+    if is_map_key(attrs, :animate) or is_map_key(attrs, :animate_enter) or
+         is_map_key(attrs, :animate_exit) or is_map_key(attrs, :animate_change) do
+      check_transform_tracks!(attrs, attrs_owner, :layout_scale, :scale)
+      check_transform_tracks!(attrs, attrs_owner, :layout_rotate, :rotate)
     end
 
     attrs
   end
 
-  defp attr_or_animation_key?(attrs, key) do
-    Map.has_key?(attrs, key) or animation_keyframes_have_key?(attrs, key)
+  defp check_transform_tracks!(attrs, owner, layout, paint) do
+    layout_track = animated_key?(attrs, layout)
+    paint_track = animated_key?(attrs, paint)
+
+    if (layout_track and (paint_track or Map.has_key?(attrs, paint))) or
+         (paint_track and Map.has_key?(attrs, layout)) do
+      raise ArgumentError,
+            "#{owner} does not allow layout #{paint}/1 together with Transform.#{paint}/1 when either is animated"
+    end
   end
 
-  defp animation_keyframes_have_key?(attrs, key) do
-    Enum.any?([:animate, :animate_enter, :animate_exit], fn animation_key ->
-      attrs
-      |> Map.get(animation_key, %{})
-      |> Map.get(:keyframes, [])
-      |> Enum.any?(&Map.has_key?(&1, key))
-    end)
+  defp animated_key?(attrs, key) do
+    Map.has_key?(Map.get(attrs, :animate_change, %{}), key) or
+      Enum.any?([:animate, :animate_enter, :animate_exit], fn animation_key ->
+        attrs
+        |> Map.get(animation_key, %{})
+        |> Map.get(:keyframes, [])
+        |> Enum.any?(&Map.has_key?(&1, key))
+      end)
   end
 end

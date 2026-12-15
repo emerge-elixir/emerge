@@ -587,7 +587,7 @@ fn decode_funded(
                 }
                 paint_angle |= tag == 33;
                 paint_scale |= tag == 34;
-                r.decorative(tag, raw, shape, &mut a, false, false)?;
+                r.decorative(tag, raw, shape, &mut a, None)?;
             }
             tag @ (46 | 59 | 60) => states.record(tag, raw, &mut r)?,
             // These legacy flags have no geometry or strike consumer on main.
@@ -726,7 +726,7 @@ fn decode_funded(
             }
             79 => {
                 layout_angle = true;
-                (a.pose.degrees, a.rotation) = Rotation::degrees(r.signed()?);
+                (states.layout_degrees, a.rotation) = Rotation::degrees(r.signed()?);
             }
             tag @ (16 | 18..=20) => r.font_attr(tag, &mut a, catalog)?,
             77 => a.clip_nearby = r.flag()?,
@@ -745,6 +745,26 @@ fn decode_funded(
     if !r.0.is_empty() {
         return Err("trailing attribute bytes".into());
     }
+    // A static layout turn reserves space independently of the paint turn.
+    // Compose only after reading both tags, in either wire order. A sampled
+    // transform still owns its channel exclusively across lifecycle tables.
+    if layout_angle {
+        a.pose.degrees = states.turn(a.pose.degrees);
+    }
+    let animated = |layout, paint| {
+        regular
+            .as_ref()
+            .is_some_and(|(_, r)| r.has(layout) || r.has(paint))
+            || entrance
+                .as_ref()
+                .is_some_and(|(_, _, r)| r.has(layout) || r.has(paint))
+    };
+    let animated_turn = animated(79, 33);
+    let animated_zoom = animated(78, 34)
+        || matches!(
+            declared_change,
+            Some((_, MotionEffect::ChangeGroup(mask, _))) if mask & Field::Zoom.bit() != 0
+        );
     if content_enter.is_some() || a.content_exit() {
         if !literal_content_height
             || a.sizing.width != Length::Fill
@@ -1696,7 +1716,9 @@ fn decode_funded(
         }
     }
     a.pose_declared = layout_angle || paint_angle || paint_scale;
-    if layout_angle && paint_angle || a.layout_scale.is_some() && paint_scale {
+    if animated_turn && layout_angle && paint_angle
+        || animated_zoom && a.layout_scale.is_some() && paint_scale
+    {
         return Err("conflicting layout and paint transforms".into());
     }
     if shape == Shape::Video {
@@ -1731,7 +1753,7 @@ fn decode_funded(
     a.largest_length_px = largest_px[0].max(largest_px[1]).max(pen_extent(&a));
     if states.any() {
         let source = a.clone();
-        for v in states.variants(&source, raw, shape, layout_angle, catalog) {
+        for v in states.variants(&source, raw, shape, catalog) {
             let (v, fonts) = v?;
             states.wide_metrics |= v.wide_label_metrics();
             states.fonts.merge(fonts);

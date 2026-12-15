@@ -133,7 +133,7 @@ fn superseded_or_detached_tickets_cannot_change_the_final_declaration() {
         vec![path(GRID), number(35, f64::NAN)],
         vec![path(GRID), number(33, f64::NAN)],
         vec![path(GRID), number(33, f64::INFINITY)],
-        vec![path(GRID), number(79, 45.), number(33, 0.)], // conflicting rotations
+        vec![path(GRID), number(79, f64::NAN), number(33, 0.)],
         vec![vec![53, 2, 0, 1, b'x']],
         vec![vec![53, 0, 0, 2, b'i', b'd']], // retired preloaded-ID source
     ] {

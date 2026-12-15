@@ -18,6 +18,7 @@ impl std::ops::Deref for Handle {
         const EMPTY: States = States {
             at: [0; 3],
             padding_at: 0,
+            layout_degrees: 0.,
             mask: 0,
             inks: [0; 4],
             lifecycle_ink: false,
@@ -69,7 +70,7 @@ impl Handle {
             let mut variants = Vec::with_capacity(info.spec.count());
             variants.extend(
                 info.spec
-                    .variants(a, raw, shape, false, catalog)
+                    .variants(a, raw, shape, catalog)
                     .map(|v| v.expect("validated interaction style").0),
             );
             info.variants
@@ -88,6 +89,9 @@ impl Handle {
 pub(in crate::tree) struct States {
     at: [u32; 3],
     pub(super) padding_at: u32,
+    // Rotation's unsigned layout coefficients cannot recover the signed turn
+    // when an interaction replaces just the paint angle.
+    pub(super) layout_degrees: f32,
     pub(in crate::tree) pose: bool,
     mask: u8,
     inks: [u8; 4],
@@ -186,12 +190,14 @@ impl States {
         }
         Ok(true)
     }
+    pub(super) fn turn(&self, paint: f32) -> f32 {
+        (self.layout_degrees + paint) % 360.
+    }
     pub(in crate::tree) fn variants(
         self,
         a: &Attrs,
         raw: &[u8],
         shape: Shape,
-        layout_angle: bool,
         catalog: &text::Catalog,
     ) -> impl Iterator<Item = Result<(Attrs, text::StyleFonts)>> {
         (1..8u8)
@@ -242,7 +248,7 @@ impl States {
                             }
                             30 => next.text_align = Some(r.alignment("text alignment")?),
                             13..=15 | 17 | 31..=35 | 47..=52 => {
-                                r.decorative(tag, raw, shape, &mut next, true, layout_angle)?
+                                r.decorative(tag, raw, shape, &mut next, Some(&self))?
                             }
                             _ => {
                                 return Err(format!(
@@ -272,8 +278,7 @@ impl Reader<'_> {
         raw: &[u8],
         shape: Shape,
         a: &mut Attrs,
-        nested: bool,
-        layout_angle: bool,
+        state: Option<&States>,
     ) -> Result<()> {
         match tag {
             13 => {
@@ -287,7 +292,7 @@ impl Reader<'_> {
             15 => (a.decor.border_color, a.decor.border_gradient) = self.ink(raw)?,
             49 | 50 => {
                 let slot = &mut a.font_spacing[(tag - 49) as usize];
-                if !nested && slot.is_some() {
+                if state.is_none() && slot.is_some() {
                     return Err("duplicate font spacing".into());
                 }
                 *slot = Some(self.signed()?);
@@ -300,15 +305,10 @@ impl Reader<'_> {
             }
             52 => (a.decor.shadows, a.decor.max_shadow) = self.shadows(raw)?,
             33 => {
-                if nested && layout_angle {
-                    return Err("conflicting layout and paint transforms".into());
-                }
-                a.pose.degrees = (self.signed()? % 360.) as f32;
+                let paint = (self.signed()? % 360.) as f32;
+                a.pose.degrees = state.map_or(paint, |s| s.turn(paint));
             }
             34 => {
-                if nested && a.layout_scale.is_some() {
-                    return Err("conflicting layout and paint transforms".into());
-                }
                 a.pose.zoom = self.signed()? as f32;
                 if !a.pose.zoom.is_finite() {
                     return Err(if shape == Shape::Image {

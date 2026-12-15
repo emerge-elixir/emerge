@@ -24,6 +24,15 @@ defmodule Emerge.AnimationChangeTest do
     end
   end
 
+  test "a transform change policy still excludes the opposite static transform" do
+    for {layout, paint} <- [{scale(2), Transform.scale(0.5)}, {rotate(90), Transform.rotate(-90)}],
+        [target, other] <- [[layout, paint], [paint, layout]] do
+      assert_raise ArgumentError, ~r/does not allow layout/, fn ->
+        el([Animation.change([target], 100, :linear), other], none())
+      end
+    end
+  end
+
   test "change keeps ordinary targets and independent field policies" do
     node =
       el(
