@@ -38,18 +38,30 @@ pub(super) fn glyph_paint<P: Payload>(
     if let Some(run) = run.filter(|_| caret || ctx.color & 255 != 0) {
         let m = run.metrics;
         let f = ctx.frame;
+        if node.attrs().multiline
+            && node.elements.slots[node.key].shape == Shape::Text
+            && node.elements.inline_host(node.key).is_none()
+        {
+            // The shared run describes a single baseline. Its ink cannot cull
+            // lower lines, which are aligned independently when packed.
+            if let Some(clip) = f.intersection(ctx.clip) {
+                own.text = Some(paint::GlyphPaint {
+                    pos: [f.x, f.y],
+                    color: ctx.color,
+                    rules: ctx.rules,
+                    gradient: ctx.gradient,
+                    revision: run.revision,
+                    clip: Some(clip),
+                });
+            }
+            return own;
+        }
         let [top, right, _, left] = node
             .attrs()
             .sizing
             .padding
             .map(|v| scale::pixels(v, ctx.scale));
-        // Keep the signed space, including when the run or the insets overflow.
-        let x = match ctx.text_align {
-            Alignment::Start => f.x + left,
-            Alignment::Center => f.x + left + (f.width - left - right - m.width) * 0.5,
-            Alignment::End => f.x + f.width - right - m.width,
-        };
-        let pos = [x + m.left, f.y + top + m.ascent];
+        let pos = [ctx.line_x(left, right, m), f.y + top + m.ascent];
         let ink = Rect {
             x: pos[0] + m.ink.x,
             y: pos[1] + m.ink.y,

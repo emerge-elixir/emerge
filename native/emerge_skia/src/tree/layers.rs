@@ -363,6 +363,22 @@ impl Measuring<'_> {
                 w,
                 h: h as f32 * lines.height,
             }
+        } else if self.e.slots[k].shape == Shape::Text
+            && self.e.attrs[k].multiline
+            && l.context[k].inline_host.is_none()
+        {
+            let run = l.runs[k];
+            let (width, lines) = l
+                .text
+                .label_lines(run)
+                .fold((0f32, 0usize), |(width, count), line| {
+                    (width.max(line.layout(|_| {}).width), count + 1)
+                });
+            Demand {
+                min_w: width,
+                w: width,
+                h: lines as f32 * run.metrics.height,
+            }
         } else {
             size
         }
@@ -1307,7 +1323,9 @@ impl Layers {
         };
         if changed(&mut self.context, k, next) {
             if site_changed {
-                if e.slots[k].stats.own.height_reader {
+                if e.slots[k].stats.own.height_reader
+                    || (shape == Shape::Text && e.attrs[k].multiline)
+                {
                     self.enqueue(Measure, k, e);
                 }
                 self.enqueue(Place, k, e);

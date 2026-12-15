@@ -35,10 +35,19 @@ impl Break {
         }
     }
 }
+// Keep the distinction between CR and ordinary whitespace for preformatted
+// labels without changing the paragraph or editor break classifications.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Control {
+    #[default]
+    None,
+    Anchor,
+    CarriageReturn,
+}
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Glyph {
     pub id: u16,
-    anchor: bool,
+    control: Control,
     pub line_break: Break,
     pub pos: Point,
 }
@@ -53,6 +62,21 @@ pub(super) struct Metrics {
     pub left: f32,
     pub ink: Rect,
     inline_overhang: f32,
+}
+pub(super) struct LabelLine<'a> {
+    strike: &'a Strike,
+    spacing: Spacing,
+    glyphs: &'a [Glyph],
+}
+impl LabelLine<'_> {
+    pub fn layout(self, emit: impl FnMut(Glyph)) -> Metrics {
+        let glyphs = self.glyphs.iter().copied();
+        if self.spacing.active() {
+            self.strike.layout::<true>(glyphs, emit, self.spacing).0
+        } else {
+            self.strike.layout::<false>(glyphs, emit, self.spacing).0
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Run {
@@ -312,6 +336,25 @@ impl Strike {
     fn shape<const SPACED: bool>(
         &self,
         text: &str,
+        emit: impl FnMut(Glyph),
+        spacing: Spacing,
+    ) -> (Metrics, f32) {
+        let cmap = self.source.cmap();
+        let glyphs = text.chars().map(|ch| Glyph {
+            id: self.glyph_id(&cmap, ch),
+            control: match ch {
+                '\u{200b}' => Control::Anchor,
+                '\r' => Control::CarriageReturn,
+                _ => Control::None,
+            },
+            line_break: Break::of(ch),
+            pos: Point::default(),
+        });
+        self.layout::<SPACED>(glyphs, emit, spacing)
+    }
+    fn layout<const SPACED: bool>(
+        &self,
+        glyphs: impl Iterator<Item = Glyph>,
         mut emit: impl FnMut(Glyph),
         spacing: Spacing,
     ) -> (Metrics, f32) {
@@ -320,11 +363,8 @@ impl Strike {
         let mut overhang = self.dense_overhang;
         let [ascent, descent] = self.vertical();
         let mut pen = Pen::default();
-        let cmap = self.source.cmap();
-        for (i, ch) in text.chars().enumerate() {
-            let id = self.glyph_id(&cmap, ch);
-            let br = Break::of(ch);
-            let (w, mut rect) = self.metric(id);
+        for (i, g) in glyphs.enumerate() {
+            let (w, mut rect) = self.metric(g.id);
             // Bound any fragment, including a word that starts a wrapped line.
             if self.sparse.is_some() || self.sample_ids.is_some() {
                 overhang = overhang
@@ -334,17 +374,15 @@ impl Strike {
                     .max(rect.bottom * self.scale - descent);
             }
             let pos = if SPACED {
-                pen.step((br, w * self.scale), spacing)
+                pen.step((g.line_break, w * self.scale), spacing)
             } else {
                 let x = pen.end;
                 pen.end += w * self.scale;
                 x
             };
             emit(Glyph {
-                id,
-                anchor: ch == '\u{200b}',
-                line_break: br,
                 pos: Point::new(pos, 0.),
+                ..g
             });
             rect.offset((if SPACED { pos / self.scale } else { width }, 0.));
             if i == 0 {
@@ -577,6 +615,35 @@ impl TextStore {
         let id = s.glyph_id(&s.source.cmap(), ' ');
         s.metric(id).0 * s.scale
     }
+    // A standalone label shares its mapped glyphs with other sites, but not
+    // its line layout. Restart both the pen and visual overhang at each break.
+    // Like white-space: pre, a final terminator ends the current line only.
+    pub fn label_lines(&self, run: Run) -> impl Iterator<Item = LabelLine<'_>> + Clone {
+        let mut rest = self.glyphs.get(&run.span);
+        let strike = self.strike(run);
+        let spacing = run.metrics.spacing;
+        std::iter::from_fn(move || {
+            if rest.is_empty() {
+                return None;
+            }
+            let end = rest
+                .iter()
+                .position(|g| g.line_break == Break::Hard || g.control == Control::CarriageReturn);
+            let Some(i) = end else {
+                return Some(std::mem::take(&mut rest));
+            };
+            let crlf = rest[i].control == Control::CarriageReturn
+                && rest.get(i + 1).is_some_and(|g| g.line_break == Break::Hard);
+            let line = &rest[..i];
+            rest = &rest[i + 1 + usize::from(crlf)..];
+            Some(line)
+        })
+        .map(move |glyphs| LabelLine {
+            strike,
+            spacing,
+            glyphs,
+        })
+    }
     pub fn lines(&self, run: Run) -> super::multiline::Source<'_> {
         let strike = self.strike(run);
         super::multiline::Source {
@@ -595,7 +662,7 @@ impl TextStore {
         let mut pen = 0.;
         for g in self.glyphs.get(&run.span)[range]
             .iter()
-            .filter(|g| !g.anchor)
+            .filter(|g| g.control != Control::Anchor)
         {
             let (w, mut rect) = s.metric(g.id);
             rect.offset((pen, 0.));
@@ -612,7 +679,7 @@ impl TextStore {
         let s = self.strike(run);
         self.glyphs.get(&run.span)[range]
             .iter()
-            .filter(|g| !g.anchor)
+            .filter(|g| g.control != Control::Anchor)
             .scan(0., move |x, g| {
                 let pos = Point::new(*x, 0.);
                 *x += s.metric(g.id).0 * s.scale;

@@ -88,14 +88,6 @@ impl Batch {
             Ok(())
         }
     }
-    fn check_text_site(&self, e: &Elements, id: u64) -> Result<()> {
-        let (shape, a) = self.declaration(e, id);
-        if shape == Shape::Multiline || !a.multiline || self.inline_text(e, id) {
-            Ok(())
-        } else {
-            Err("multiline text is not in the first slice".into())
-        }
-    }
     fn natural_body(a: &Attrs) -> bool {
         matches!(a.sizing.height, Length::Auto | Length::Content) && Self::plain_body(a)
     }
@@ -455,9 +447,6 @@ impl Batch {
             if self.declaration(e, s.id).1.animation.has_exit() {
                 self.check_exit_site(e, s.id)?;
             }
-            if s.shape == Shape::Text {
-                self.check_text_site(e, s.id)?;
-            }
             if s.shape == Shape::El
                 || self.declaration(e, s.id).1.reflow_driver().is_some()
                 || self.declaration(e, s.id).1.reflow_change().is_some()
@@ -478,8 +467,13 @@ impl Batch {
                 if self.declaration(e, s.id).1.possible_art() && self.inline_text(e, s.id) {
                     return Err("file backgrounds require a block box, not a paragraph span".into());
                 }
+                // Standalone Text can now contain hard breaks. Keep the
+                // existing restriction on a single-line editor in this slot.
                 for c in self.layout_children(e, s.id) {
-                    self.check_text_site(e, c)?;
+                    let (shape, a) = self.declaration(e, c);
+                    if shape == Shape::TextInput && a.multiline && !self.inline_text(e, c) {
+                        return Err("single-line text input cannot contain line breaks".into());
+                    }
                 }
             }
         }

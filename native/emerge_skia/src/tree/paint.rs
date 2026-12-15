@@ -104,6 +104,16 @@ impl Branch {
     }
 }
 impl PaintContext {
+    // Keep signed space even when the line or the insets overflow.
+    pub(super) fn line_x(&self, left: f32, right: f32, m: text::Metrics) -> f32 {
+        let f = self.frame;
+        let x = match self.text_align {
+            Alignment::Start => f.x + left,
+            Alignment::Center => f.x + left + (f.width - left - right - m.width) * 0.5,
+            Alignment::End => f.x + f.width - right - m.width,
+        };
+        x + m.left
+    }
     fn inner_guard(self, a: &Attrs, rounded: Option<Rounded>) -> Rounded {
         rounded.unwrap_or_else(|| Rounded {
             rect: a.decor.inner_rect(self.frame, self.scale),
@@ -563,6 +573,7 @@ pub(super) fn compose(l: &mut Layers, e: &Elements, k: Key, requested: Outputs) 
                     || (paint.fill.is_none() && a.background.is_some_and(|v| v & 255 != 0)));
             let image = a.has_art() || e.slots[k].shape == Shape::Video;
             *changed = editor
+                || a.multiline
                 || next.paint != paint
                 || paint.decorated
                 || image
@@ -2020,6 +2031,12 @@ impl Output {
             if e.slots[k].shape == Shape::Multiline {
                 let brush = self.index.brush(draw, e, ctx, ctx.frame);
                 editor_rows::paint(draw, e, k, layers, ctx, brush, glyphs.rules);
+                return;
+            }
+            if e.slots[k].shape == Shape::Text && e.attrs[k].multiline && e.inline_host(k).is_none()
+            {
+                let brush = self.index.brush(draw, e, ctx, ctx.frame);
+                editor_rows::label(draw, e, k, layers, ctx, brush);
                 return;
             }
             let points = draw.positions.len();

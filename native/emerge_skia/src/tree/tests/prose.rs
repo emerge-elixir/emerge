@@ -108,15 +108,29 @@ fn display_scale_changes_rebuild_installed_lines_and_preserve_listener_local_coo
     }
 }
 #[test]
-fn admission_checks_kept_multiline_sources_at_their_final_site_and_rejects_bad_ink_atomically() {
+fn kept_multiline_sources_move_to_block_layout_and_reject_bad_ink_atomically() {
     let mut r = Raster::default();
     r.tree.upload(&doc("A\nB", 64.)).unwrap();
     draw(&mut r);
     r.tree.patch(&set(1, 7, host(98., 1))).unwrap();
+    let inline = draw(&mut r).to_vec();
+    for edit in [
+        set(2, 4, block(&[vec![5, 0]])),
+        set(2, 4, wrapper(90)),
+        patch(1, 2, &[]),
+    ] {
+        r.tree.patch(&edit).unwrap();
+        draw(&mut r);
+        check_fresh(&r);
+        if r.tree.layers.paragraphs.words == 0 {
+            let run = r.tree.layers.runs[r.tree.elements.ids[&3]];
+            assert_eq!(bounds(&r, 3).height, 2. * run.metrics.height);
+        } else {
+            assert_eq!(r.pixels(), inline);
+        }
+    }
     let prior = r.tree.encode();
     for bad in [
-        patch(1, 2, &[]),
-        set(2, 4, block(&[vec![5, 0]])),
         set(2, 4, block(&[vec![12, 0, 3, 255, 255, 255, 255]])),
         set(2, 4, block(&[vec![52, 1, 255]])),
     ] {

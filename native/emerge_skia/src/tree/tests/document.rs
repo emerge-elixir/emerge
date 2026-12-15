@@ -84,19 +84,16 @@ fn failed_submission_retains_the_installed_document_even_if_another_float_edit_i
     assert_eq!(hit(&r), Some((2, 3., 31.)));
     r.tree.patch(&set(2, 4, margin(2, 30., 70.))).unwrap();
     let b = r.tree.encode();
-    // The kept span's CR/LF is legal only in paragraph flow, never as a block.
+    // Moving a kept span into block flow changes its line layout, not
+    // the installed document until the new drawing is submitted.
     r.tree.patch(&set(7, 5, text("A\nB"))).unwrap();
-    let accepted = r.tree.encode();
-    assert!(
-        r.tree
-            .patch(&patch(
-                1,
-                1,
-                &[edges(1, 8, &[2, 3, 5, 6, 8]), edges(5, 7, &[])]
-            ))
-            .is_err()
-    );
-    assert_eq!(r.tree.encode(), accepted);
+    r.tree
+        .patch(&patch(
+            1,
+            1,
+            &[edges(1, 8, &[2, 3, 5, 6, 8]), edges(5, 7, &[])],
+        ))
+        .unwrap();
     assert!(
         r.prepare(180., 170., 1.)
             .unwrap()

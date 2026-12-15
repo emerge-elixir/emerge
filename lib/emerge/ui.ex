@@ -410,9 +410,11 @@ defmodule Emerge.UI do
   @doc """
   Build a text leaf element.
 
-  It can live on its own as a content leaf, but it does not wrap by default.
+  Standalone text preserves spaces and explicit line breaks (LF, CR or CRLF).
+  Its natural width is the widest line. A narrow box does not wrap the text.
+  A final newline ends the last line without adding another empty line.
 
-  Use `paragraph/2` or `text_column/2` for wrapped text flows.
+  Use `paragraph/2` for text that wraps to the available width.
 
   ## Example
 

@@ -16,6 +16,14 @@ pub(super) enum Style {
         ascent: f32,
         size: f32,
     },
+    // One (x, width) per hard break. The final line needs no separator.
+    Label {
+        bits: u8,
+        baseline: f32,
+        height: f32,
+        size: f32,
+        last: Point,
+    },
 }
 impl Style {
     pub fn replay(
@@ -31,6 +39,32 @@ impl Style {
                 canvas.draw_rect(sk(r), &paint);
             }
         };
+        let rules = |bits: u8, size: f32, x, baseline: f32, width| {
+            let h = (size * 0.06).max(1.);
+            for (bit, off) in [(1, 0.08), (2, -0.3)] {
+                if bits & bit != 0 {
+                    fill(Rect {
+                        x,
+                        y: baseline + size * off - h / 2.,
+                        width,
+                        height: h,
+                    });
+                }
+            }
+        };
+        if let Self::Label {
+            bits,
+            baseline,
+            height,
+            size,
+            last,
+        } = self
+        {
+            for (i, p) in points.map(|i| draw.positions[i]).chain([last]).enumerate() {
+                rules(bits, size, p.x, baseline + i as f32 * height, p.y);
+            }
+            return;
+        }
         let (first, end) = (points.start, points.end);
         for i in points.step_by(multiline::BAND_POINTS) {
             let p = draw.positions[i];
@@ -63,19 +97,93 @@ impl Style {
                     });
                 }
                 Self::Rules { bits, ascent, size } => {
-                    let h = (size * 0.06).max(1.);
-                    for (bit, off) in [(1, 0.08), (2, -0.3)] {
-                        if bits & bit != 0 {
-                            fill(Rect {
-                                x: p.x,
-                                y: p.y + ascent + size * off - h / 2.,
-                                width: extent.x,
-                                height: h,
-                            });
-                        }
-                    }
+                    rules(bits, size, p.x, p.y + ascent, extent.x)
                 }
+                Self::Label { .. } => unreachable!(),
             }
+        }
+    }
+}
+
+// Preformatted Text never enters the editable/wrapping path. Keep one
+// glyph command and at most one rule command even in a sealed row window.
+pub(super) fn label(
+    draw: &mut Drawing,
+    e: &Elements,
+    k: Key,
+    l: &Layers,
+    ctx: PaintContext,
+    brush: Brush,
+) {
+    let run = l.runs[k];
+    let m = run.metrics;
+    let f = ctx.frame;
+    let Some(clip) = f.intersection(ctx.clip) else {
+        return;
+    };
+    let [top, right, _, left] = e.attrs[k]
+        .sizing
+        .padding
+        .map(|v| scale::pixels(v, ctx.scale));
+    let baseline = f.y + top + m.ascent;
+    let lines = l.text.label_lines(run);
+    // Reuse positions paid for by the omitted CR/LF glyphs. No line table
+    // or per-line command reservation, including for all-empty labels.
+    let bands = draw.positions.len();
+    if ctx.rules != 0 {
+        for _ in lines.clone().skip(1) {
+            draw.positions.push(Point::default());
+        }
+    }
+    let points = draw.positions.len();
+    let start = draw.ids.len();
+    let mut last = Point::default();
+    for (i, line) in lines.enumerate() {
+        let at = draw.positions.len();
+        let metrics = line.layout(|g| {
+            draw.ids.push(g.id);
+            draw.positions.push(g.pos);
+        });
+        let x = ctx.line_x(left, right, metrics);
+        let y = baseline + i as f32 * m.height;
+        for p in &mut draw.positions.edit()[at..] {
+            p.x += x;
+            p.y = y;
+        }
+        if ctx.rules != 0 {
+            let extent = Point::new(x, metrics.width);
+            if bands + i < points {
+                draw.positions[bands + i] = extent;
+            } else {
+                last = extent;
+            }
+        }
+    }
+    if start < draw.ids.len() {
+        draw.push(Command::Glyphs {
+            pos: [0., 0.],
+            clip: Some(clip),
+            snap_owner: false,
+            bounds: clip,
+            face: m.face,
+            size: m.size,
+            color: brush,
+            range: start..draw.ids.len(),
+            points,
+        });
+        if ctx.rules != 0 {
+            draw.push(Command::EditorBands {
+                points: bands..points,
+                style: Style::Label {
+                    bits: ctx.rules,
+                    baseline,
+                    height: m.height,
+                    size: m.size,
+                    last,
+                },
+                brush,
+                clip,
+            });
         }
     }
 }
