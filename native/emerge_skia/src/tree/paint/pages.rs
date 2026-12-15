@@ -58,16 +58,18 @@ mod tests {
     }
 }
 #[derive(Clone)]
-enum Slice<T> {
+enum Slice<T, S> {
     Empty,
     Leaf(Chunk<T>),
-    Fork(Ref<Fork<T>>),
+    Fork(Ref<Fork<T, S>>),
 }
-struct Fork<T> {
-    split: usize,
-    sides: [Slice<T>; 2],
+// Ordinary arrays split by ordinal. A search-only bank can use the same
+// slot for the first key on the right, without a second index allocation.
+struct Fork<T, S> {
+    split: S,
+    sides: [Slice<T, S>; 2],
 }
-impl<T> Slice<T> {
+impl<T, S> Slice<T, S> {
     fn rfind<R>(&self, f: &mut impl FnMut(&T) -> Option<R>) -> Option<R> {
         match self {
             Self::Empty => None,
@@ -75,6 +77,15 @@ impl<T> Slice<T> {
             Self::Fork(p) => p.sides[1].rfind(f).or_else(|| p.sides[0].rfind(f)),
         }
     }
+    fn edge(&self, right: bool) -> &T {
+        match self {
+            Self::Empty => unreachable!("empty child of page fork"),
+            Self::Leaf(v) => &v[if right { v.len() - 1 } else { 0 }],
+            Self::Fork(p) => p.sides[usize::from(right)].edge(right),
+        }
+    }
+}
+impl<T> Slice<T, usize> {
     fn chunk(&self, i: usize) -> &[T] {
         match self {
             Self::Empty => &[],
@@ -112,9 +123,9 @@ impl PagePlan {
             forks: count(if r == 0 { 0 } else { (items - 1) / n }),
         }
     }
-    fn charge<T>(self) -> u128 {
+    fn charge<T, S>(self) -> u128 {
         Arena::<T>::page_charge(self.leaves, self.width as u128, Budget(0))
-            + Stock::<Fork<T>>::charge(self.forks, Budget(0))
+            + Stock::<Fork<T, S>>::charge(self.forks, Budget(0))
     }
 }
 
@@ -154,24 +165,24 @@ impl GlyphWidth {
             )
         };
         let (small, big) = (plan(Self::Compact), plan(Self::Wide));
-        if big.forks < small.forks && big.charge::<T>() <= small.charge::<T>() {
+        if big.forks < small.forks && big.charge::<T, usize>() <= small.charge::<T, usize>() {
             Self::Wide
         } else {
             Self::Compact
         }
     }
     pub fn charge<T>(self, records: u128, items: u128, versions: u128, b: Budget) -> u128 {
-        PagePlan::new(self.items(), records, items, versions, b).charge::<T>()
+        PagePlan::new(self.items(), records, items, versions, b).charge::<T, usize>()
     }
 }
-pub(super) type Pages<T, const N: usize> = Bank<T, Fixed<N>>;
+pub(super) type Pages<T, const N: usize, S = usize> = Bank<T, Fixed<N>, S>;
 pub(super) type GlyphBank<T> = Bank<T, GlyphWidth>;
-pub(super) struct Bank<T, W> {
+pub(super) struct Bank<T, W, S = usize> {
     width: W,
     leaves: Arena<T>,
-    branches: Stock<Fork<T>>,
+    branches: Stock<Fork<T, S>>,
 }
-impl<T, W> Bank<T, W> {
+impl<T, W, S> Bank<T, W, S> {
     pub fn new(width: W) -> Self {
         Self {
             width,
@@ -180,17 +191,17 @@ impl<T, W> Bank<T, W> {
         }
     }
 }
-impl<T, W: Default> Default for Bank<T, W> {
+impl<T, W: Default, S> Default for Bank<T, W, S> {
     fn default() -> Self {
         Self::new(W::default())
     }
 }
-impl<T, const N: usize> Pages<T, N> {
+impl<T, const N: usize, S> Pages<T, N, S> {
     pub fn charge(records: u128, items: u128, versions: u128, b: Budget) -> u128 {
-        PagePlan::new(N, records, items, versions, b).charge::<T>()
+        PagePlan::new(N, records, items, versions, b).charge::<T, S>()
     }
 }
-impl<T: Clone + 'static, W: Width> Bank<T, W> {
+impl<T: Clone + 'static, W: Width, S> Bank<T, W, S> {
     pub fn width(&self) -> W {
         self.width
     }
@@ -231,7 +242,12 @@ impl<T: Clone + 'static, W: Width> Bank<T, W> {
         self.leaves.reserve(leaves, plan.width)?;
         self.branches.reserve(forks)
     }
-    fn build(&self, n: usize, fill: &mut impl FnMut(&mut arena::Writer<'_, T>, usize)) -> Slice<T> {
+    fn build(
+        &self,
+        n: usize,
+        fill: &mut impl FnMut(&mut arena::Writer<'_, T>, usize),
+        separator: &impl Fn(usize, &Slice<T, S>) -> S,
+    ) -> Slice<T, S> {
         if n == 0 {
             return Slice::Empty;
         }
@@ -244,43 +260,104 @@ impl<T: Clone + 'static, W: Width> Bank<T, W> {
             }));
         }
         let split = (n.div_ceil(width) / 2) * width;
+        let left = self.build(split, fill, separator);
+        let right = self.build(n - split, fill, separator);
         Slice::Fork(self.branches.put(Fork {
-            split,
-            sides: [self.build(split, fill), self.build(n - split, fill)],
+            split: separator(split, &right),
+            sides: [left, right],
         }))
+    }
+    // Stream selected members directly into their sealed pages.
+    fn save_iter_with(
+        &self,
+        len: usize,
+        mut values: impl Iterator<Item = T>,
+        separator: impl Fn(usize, &Slice<T, S>) -> S,
+    ) -> Frozen<T, S> {
+        let data = self.build(
+            len,
+            &mut |b, n| {
+                b.extend(values.by_ref().take(n));
+                debug_assert_eq!(b.len(), n);
+            },
+            &separator,
+        );
+        debug_assert!(values.next().is_none());
+        Frozen { len, data }
+    }
+    pub fn save_by(
+        &self,
+        len: usize,
+        values: impl Iterator<Item = T>,
+        key: impl Fn(&T) -> S,
+    ) -> Frozen<T, S> {
+        self.save_iter_with(len, values, |_, right| key(right.edge(false)))
+    }
+}
+impl<T: Clone + 'static, W: Width> Bank<T, W> {
+    #[cfg(test)]
+    fn save_iter(&self, len: usize, values: impl Iterator<Item = T>) -> Frozen<T> {
+        self.save_iter_with(len, values, |split, _| split)
     }
     pub fn save(&self, mut v: &[T]) -> Frozen<T> {
         Frozen {
             len: v.len(),
-            data: self.build(v.len(), &mut |b, n| {
-                b.extend(v[..n].iter().cloned());
-                v = &v[n..]
-            }),
+            data: self.build(
+                v.len(),
+                &mut |b, n| {
+                    b.extend(v[..n].iter().cloned());
+                    v = &v[n..]
+                },
+                &|split, _| split,
+            ),
         }
-    }
-    // Pack the selected members straight into their sealed pages, with no
-    // whole-document temporary Vec. The topology bounds all eligible rows.
-    pub fn save_iter(&self, len: usize, mut values: impl Iterator<Item = T>) -> Frozen<T> {
-        let data = self.build(len, &mut |b, n| {
-            b.extend(values.by_ref().take(n));
-            debug_assert_eq!(b.len(), n);
-        });
-        debug_assert!(values.next().is_none());
-        Frozen { len, data }
     }
     pub fn freeze(&self, b: &Buffer<T>) -> Buffer<T> {
         Buffer::Frozen(self.save(b.vec()))
     }
 }
 #[derive(Clone)]
-pub(super) struct Frozen<T> {
+pub(super) struct Frozen<T, S = usize> {
     len: usize,
-    data: Slice<T>,
+    data: Slice<T, S>,
 }
-impl<T> Frozen<T> {
+impl<T, S: Copy> Frozen<T, S> {
     pub fn rfind<R>(&self, mut f: impl FnMut(&T) -> Option<R>) -> Option<R> {
         self.data.rfind(&mut f)
     }
+    // Last start <= sample, then its predecessor (possibly on the previous
+    // page). The caller proves that no earlier interval can contain it.
+    #[inline]
+    pub fn seek_pair<R>(
+        &self,
+        key: impl Fn(&T) -> S,
+        mut before: impl FnMut(S) -> bool,
+        mut test: impl FnMut(&T) -> Option<R>,
+    ) -> Option<R> {
+        let mut node = &self.data;
+        let mut previous = None;
+        while let Slice::Fork(p) = node {
+            let right = before(p.split);
+            if right {
+                previous = Some(&p.sides[0]);
+            }
+            node = &p.sides[usize::from(right)];
+        }
+        let Slice::Leaf(rows) = node else { return None };
+        // Preserve the cheap front hit when the pointer is over the last row.
+        let end = if before(key(rows.last()?)) {
+            rows.len()
+        } else {
+            rows.partition_point(|v| before(key(v)))
+        };
+        let (last, earlier) = rows[..end].split_last()?;
+        test(last).or_else(|| {
+            let prior = earlier.last().or_else(|| previous.map(|p| p.edge(true)))?;
+            test(prior)
+        })
+    }
+}
+impl<T> Frozen<T> {
     pub fn len(&self) -> usize {
         self.len
     }

@@ -383,16 +383,9 @@ defmodule Emerge.Runtime.Viewport do
         route_element_event(state, id_bin, event_ref, :no_payload)
         {:noreply, state}
 
-      {id_bin, :key_down, route} when is_binary(id_bin) and is_binary(route) ->
-        route_element_event(state, id_bin, {:key_down, route}, :no_payload)
-        {:noreply, state}
-
-      {id_bin, :key_up, route} when is_binary(id_bin) and is_binary(route) ->
-        route_element_event(state, id_bin, {:key_up, route}, :no_payload)
-        {:noreply, state}
-
-      {id_bin, :key_press, route} when is_binary(id_bin) and is_binary(route) ->
-        route_element_event(state, id_bin, {:key_press, route}, :no_payload)
+      {id_bin, kind, route}
+      when is_binary(id_bin) and kind in [:key_down, :key_up, :key_press] and is_binary(route) ->
+        route_element_event(state, id_bin, {kind, route}, :no_payload)
         {:noreply, state}
 
       {id_bin, event_type, payload} when is_binary(id_bin) and is_atom(event_type) ->

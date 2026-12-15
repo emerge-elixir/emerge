@@ -4,11 +4,14 @@ use super::*;
 use std::time::{Duration, Instant};
 pub(super) mod anchors;
 pub(super) mod hit_storage;
+mod matcher;
 mod navigation;
 mod ranges;
 pub(super) mod recordings;
 mod scopes;
 pub(super) mod visibility;
+mod window_lookup;
+mod windows;
 
 fn fraction(tag: u8, v: f64) -> Bytes {
     [tag, 0].into_iter().chain(v.to_be_bytes()).collect()

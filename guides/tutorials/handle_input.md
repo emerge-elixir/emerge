@@ -32,8 +32,9 @@ the press position; up/click report the release position. `on_mouse_up` targets
 the element under that release, even if another element received the press.
 
 Enter/leave use the transition position, including transitions caused by layout
-or transforms under a stationary pointer. Layout revalidation does not synthesize
-move callbacks. Events do not bubble; attach each listener to the element whose
+or transforms under a stationary pointer. In that case, leave uses the departing
+frame's coordinates and enter uses the new frame's coordinates. No move callback
+is generated. Events do not bubble; attach each listener to the element whose
 coordinate space you need. `Event.on_scroll/1` also uses an x/y map, but its values
 are normalized scroll fractions in `[0, 1]`, not pointer positions.
 
@@ -51,10 +52,14 @@ observers below keep their existing surface coordinates and message shapes.
 ## Keyboard and touch scrolling
 
 On Wayland and binary headless, `Event.on_press/1` makes a control reachable by
-Tab and activatable by Enter. Focus and blur handlers also make a Tab stop;
-`on_click/1` alone does not. Tab and Shift+Tab follow declaration order and
-reveal offscreen controls through their enclosing scrollports. You do not need
-to listen for raw keys or rebuild the list to reveal a row.
+Tab and activatable by Enter. Focus and blur handlers and custom key bindings
+also make a Tab stop; `on_click/1` or a focus style alone does not. For example,
+`Event.on_key_press(:a, :select_all)` sends `:select_all` unchanged after a
+matching press and release while the control remains focused.
+
+Tab and Shift+Tab follow declaration order and reveal offscreen controls through
+their enclosing scrollports. You do not need to listen for raw keys or rebuild
+the list to reveal a row.
 
 Plain arrows scroll one configured line. Page Up/Down scroll by the port size;
 Home/End go to an endpoint. Mouse and touch pans stay with the port that accepted them. A fast pan
@@ -279,10 +284,12 @@ movement, and `:end` is release anywhere. Window leave or focus loss emits
 point on cancellation while clearing its drag flag.
 
 Coordinates use current source geometry after patches, not the press-time box.
-Clamp a derived selected value, not the received coordinates. Ordinary enter/leave
-still follow hit testing during capture. Removing the source/handler or remounting
-discards capture without a final callback; reset application state when removing
-the control. Keyboard activation does not start dragging.
+Clamp a derived selected value, not the received coordinates. Ordinary mouse
+callbacks still follow hit testing during capture. Releasing over another element
+can send it `on_mouse_up` while the drag source receives `:end`. Removing the
+source or handler, or remounting the source, discards capture without a final
+callback. Reset application state when removing the control. Keyboard activation
+does not start dragging.
 
 Use this on custom elements rather than native text inputs or sliders. Do not
 combine it on the same element with click/press, swipe or virtual-key handlers;

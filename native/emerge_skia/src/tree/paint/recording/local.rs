@@ -1,6 +1,8 @@
 //! Separate own ink from the order below it. Compiling a changed parent may
 //! change an edge without copying a sibling's commands, positions or hits.
 use super::*;
+#[cfg(test)]
+mod member_tests;
 #[derive(Clone, Copy, PartialEq)]
 struct SpanInput {
     paragraph: Attachment,
@@ -42,7 +44,79 @@ pub(super) struct Member {
     base: [f32; 2],
     site: PlainListener,
 }
+#[derive(Clone, Copy, Default)]
+pub(super) struct MemberOrder {
+    pub vertical: bool,
+    #[cfg(target_pointer_width = "64")]
+    pub keys: bool,
+}
+// Fit both search separators in the ordinal word on 64-bit hosts. On 32-bit
+// keep the existing capture scan rather than growing the funded fork.
+#[derive(Clone, Copy)]
+pub(super) struct MemberSplit {
+    pub top: f32,
+    #[cfg(target_pointer_width = "64")]
+    pub token: u32,
+}
+#[cfg(target_pointer_width = "64")]
+impl MemberSplit {
+    pub(super) fn token(key: Attachment) -> u32 {
+        use slotmap::Key as _;
+        // A search hint only. Collisions disable the order proof; Member::hit
+        // still checks the entire installed attachment including generation.
+        key.0.data().as_ffi() as u32
+    }
+}
+impl MemberPages {
+    pub(super) fn freeze_rows(
+        &self,
+        n: usize,
+        rows: impl Iterator<Item = Member>,
+        shift: f32,
+    ) -> (pages::Frozen<Member, MemberSplit>, MemberOrder) {
+        // A single page is cheap to scan. Check larger windows during the
+        // existing write, not by walking the document or the frozen tree.
+        let mut ordered = MemberOrder {
+            vertical: n > MEMBER_LEAF,
+            #[cfg(target_pointer_width = "64")]
+            keys: n > MEMBER_LEAF,
+        };
+        let mut previous = None;
+        let mut older = None;
+        #[cfg(target_pointer_width = "64")]
+        let mut last_key = None;
+        let rows = rows.inspect(|row| {
+            #[cfg(target_pointer_width = "64")]
+            if ordered.keys {
+                let token = MemberSplit::token(row.key);
+                ordered.keys = last_key.replace(token).is_none_or(|last| token > last);
+            }
+            if !ordered.vertical {
+                return;
+            }
+            let y = row.base[1] + shift;
+            let h = row.site.size[1];
+            // Use the very subtraction used in Member::hit. Even with distinct
+            // starts, rounding can make three intervals share an endpoint.
+            ordered.vertical = y.is_finite()
+                && h.is_finite()
+                && h > 0.
+                && previous.is_none_or(|(top, height)| y > top && y - top >= height)
+                && older.is_none_or(|(top, height)| y - top > height);
+            older = previous.replace((y, h));
+        });
+        let members = self.save_by(n, rows, Member::split);
+        (members, ordered)
+    }
+}
 impl Member {
+    pub(super) fn split(&self) -> MemberSplit {
+        MemberSplit {
+            top: self.base[1],
+            #[cfg(target_pointer_width = "64")]
+            token: MemberSplit::token(self.key),
+        }
+    }
     // Same local origin, open recording plane and attachment as a scalar Local,
     // without compiling (or caching) the row and its passive children.
     pub(super) fn from_row(e: &Elements, l: &Layers, k: Key) -> Option<Self> {
@@ -69,6 +143,7 @@ impl Member {
             },
         })
     }
+    #[inline]
     pub(super) fn hit(
         self,
         x: f32,

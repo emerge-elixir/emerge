@@ -548,6 +548,40 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
             el([width(fill()), height(px(10_064)), Background.color(:red)], none())
           )
 
+      def render(%{pose: :feedback}) do
+        row(
+          [],
+          for k <- [:a, :b] do
+            el(
+              [
+                width(px(32)),
+                height(px(64)),
+                Background.color(:gray),
+                Interactive.mouse_over([Background.color(:green)]),
+                Event.on_mouse_enter({:enter, k}),
+                Event.on_mouse_leave({:leave, k})
+              ],
+              none()
+            )
+          end
+        )
+      end
+
+      def render(%{pose: {:listeners, sink, completed_key}}) do
+        el(
+          [
+            width(fill()),
+            height(fill()),
+            Background.color(:red),
+            Event.on_mouse_move({sink, :motion}),
+            Event.on_key_down(:a, {sink, :down}),
+            Event.on_key_up(:a, {sink, :up}),
+            Event.on_key_press(completed_key, {sink, :completed})
+          ],
+          none()
+        )
+      end
+
       def render(%{pose: {:focus, msg, color}}),
         do:
           el(
@@ -1571,6 +1605,102 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
         click_point(r, {60.0, 45.0})
         assert_receive {:routed, {:new, %{y: pos}}} when pos > 0.0 and pos <= 1.0
         refute_received {:routed, {:new, %{x: 60.0}}}
+      end
+
+      test "A to B to A during a held layout coalesces pixels but not hover edges", %{v: v, r: r} do
+        send(v, {:pose, :feedback})
+        start = stage(:installed, 3)
+        gate(r, :layout, true)
+        move = fn x -> assert :ok = EmergeSkia.send_input(r, {:pointer_move, {x, 7}}) end
+        move.(3)
+        assert_receive {:emerge_stage, :layout, held, 3} when held > start, 1000
+        move.(35)
+        move.(3)
+
+        actual =
+          for _ <- 1..5 do
+            assert_receive {:routed, event}, 1000
+            event
+          end
+
+        local = %{x: 3.0, y: 7.0}
+
+        assert actual == [
+                 {:enter, :a, local},
+                 {:leave, :a, %{x: 35.0, y: 7.0}},
+                 {:enter, :b, local},
+                 {:leave, :b, %{x: -29.0, y: 7.0}},
+                 {:enter, :a, local}
+               ]
+
+        gate(r, :layout, false)
+        assert stage(:installed, 3) == held
+        output(r, :green)
+
+        assert {:ok, <<128, 128, 128, 255>>} =
+                 EmergeSkia.render_to_pixels(r, region: {35, 5, 1, 1})
+
+        next = held + 1
+        refute_receive {:emerge_stage, :layout, ^next, 3}, 80
+        refute_received {:routed, _}
+      end
+
+      test "callback-only handoff keeps a held selector but does not switch its sink before installation",
+           %{v: v, r: r} do
+        parent = self()
+        new = start_supervised!({Task, fn -> forward(parent) end})
+        send(v, {:pose, {:listeners, parent, :a}})
+        stage(:installed, 3)
+        key = fn name, edge -> assert :ok = EmergeSkia.send_input(r, {:key, {name, edge, []}}) end
+        move = fn -> assert :ok = EmergeSkia.send_input(r, {:pointer_move, {3.0, 7.0}}) end
+        key.(:tab, :press)
+        gate(r, :opportunity, true)
+        send(v, {:pose, {:listeners, new, :a}})
+        stage(:ready, 4)
+        move.()
+        assert_receive {:motion, %{x: 3.0, y: 7.0}}
+        key.(:a, :press)
+        assert_receive :down
+        gate(r, :claimed, true)
+        gate(r, :opportunity, false)
+        claim = stage(:claimed, 4)
+        gate(r, :opportunity, true)
+        gate(r, :reject, true)
+        gate(r, :claimed, false)
+        assert stage(:reject, 4) == claim
+        move.()
+        assert_receive {:motion, %{x: 3.0, y: 7.0}}
+        refute_received {:new_sink, _}
+        gate(r, :opportunity, false)
+        stage(:installed, 4)
+        key.(:a, :release)
+        assert_receive {:new_sink, first}
+        assert_receive {:new_sink, second}
+        assert {first, second} == {:up, :completed}
+        move.()
+        assert_receive {:new_sink, {:motion, %{x: 3.0, y: 7.0}}}
+        key.(:a, :press)
+        assert_receive {:new_sink, :down}
+        send(v, {:pose, {:listeners, new, :b}})
+        stage(:installed, 5)
+        key.(:a, :release)
+        assert_receive {:new_sink, :up}
+        key.(:b, :release)
+        # A later ordinary motion is a mailbox barrier for the new sink.
+        move.()
+        assert_receive {:new_sink, final}
+        assert final == {:motion, %{x: 3.0, y: 7.0}}
+        refute_received :completed
+        refute_received {:raw, {:pointer_move, _}}
+        refute_received {:raw, {:key, _}}
+      end
+
+      defp forward(parent) do
+        receive do
+          m ->
+            send(parent, {:new_sink, m})
+            forward(parent)
+        end
       end
 
       test "a held focus registry cannot change payload-free key routes until installation", %{

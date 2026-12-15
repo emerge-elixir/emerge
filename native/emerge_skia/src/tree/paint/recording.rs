@@ -168,8 +168,13 @@ fn visit<T: Clone, R>(
 }
 mod local;
 mod replay;
-use local::{Member, recorded};
-type MemberPages = Pages<Member, 32>;
+use local::{Member, MemberOrder, MemberSplit, recorded};
+const MEMBER_LEAF: usize = 32;
+#[cfg(test)]
+thread_local! {
+    pub(in crate::tree) static MEMBER_WRITES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+type MemberPages = Pages<Member, MEMBER_LEAF, MemberSplit>;
 pub(in crate::tree) fn member_credits(members: usize, readers: usize, b: Budget) -> u128 {
     MemberPages::charge(1, members as u128, readers as u128 + 4, b)
 }
@@ -187,7 +192,8 @@ pub(in crate::tree) struct Window {
     shell: [Local; 2],
     pub view: scroll::View,
     root: [Root<Local>; 2],
-    members: Option<pages::Frozen<Member>>,
+    members: Option<pages::Frozen<Member, MemberSplit>>,
+    ordered_members: MemberOrder,
     member_interval: Range<usize>,
     draw_interval: Range<usize>,
     n: usize,
@@ -201,6 +207,10 @@ pub(in crate::tree) struct Window {
     stationary: Option<([u64; 2], Rect)>,
 }
 impl Window {
+    #[cfg(test)]
+    pub(in crate::tree) fn seeks_rows(&self) -> bool {
+        self.members.is_some() && self.ordered_members.vertical
+    }
     pub(in crate::tree) fn hosts(&self, k: Key) -> bool {
         self.host == Some(k)
     }
@@ -288,7 +298,18 @@ impl Window {
             return None;
         }
         if let Some(rows) = &self.members {
-            return rows.rfind(|row| row.hit(x, y, clip, query, shift));
+            let test = |row: &Member| row.hit(x, y, clip, query, shift);
+            return match query {
+                HitQuery::Point(_) if self.ordered_members.vertical && outer[1] == 0. => {
+                    rows.seek_pair(Member::split, |s| s.top + shift[1] <= y, test)
+                }
+                #[cfg(target_pointer_width = "64")]
+                HitQuery::Capture(key) if self.ordered_members.keys => {
+                    let token = MemberSplit::token(key);
+                    rows.seek_pair(Member::split, |s| s.token <= token, test)
+                }
+                _ => rows.rfind(test),
+            };
         }
         if self.host == self.key {
             self.children(1).hit(x, y, clip, query, shift)
@@ -618,6 +639,9 @@ impl Cache {
             (ctx.offset[0] - stable.offset[0]) - dx,
             (ctx.offset[1] - stable.offset[1]) - dy,
         ];
+        // A rebind may reuse the same pages at a different translation. The
+        // previous proof was for rounded device starts at the old shift.
+        w.ordered_members.vertical &= old_aperture.1[1] == w.shift[1];
         let cover = !banded && overlap && selection::allows_coverage(e, l, port, w.shift);
         let stamp = (l.parts.at(host).sides(), sequence, cover);
         let interval = if packed {
@@ -861,7 +885,11 @@ impl Cache {
                     .filter_map(|i| Member::from_row(e, l, kids[i]))
             };
             let n = selected().count();
-            w.members = Some(self.members.save_iter(n, selected()));
+            let (members, ordered) = self.members.freeze_rows(n, selected(), w.shift[1]);
+            w.members = Some(members);
+            w.ordered_members = ordered;
+            #[cfg(test)]
+            MEMBER_WRITES.set(MEMBER_WRITES.get() + n);
             w.member_interval = interval;
             w.rows[2] = n;
         }

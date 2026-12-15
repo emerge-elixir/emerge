@@ -224,6 +224,67 @@ fn nested_windows_and_escape_bands_share_their_translation_boundaries() {
     }
     assert_eq!(old.rasterize().unwrap(), pixels);
 }
+
+// Transfer the only listener between nested ports without changing the ink
+// or arity. A held installation must still resolve its original attachment.
+#[test]
+fn hidden_window_listener_transfer_preserves_pinned_capture() {
+    let frame = || block(&[px(1, 100.), px(2, 45.), vec![7, 1]]);
+    let branch = |port: u64| {
+        let first = 100 * port;
+        let kids = (first..first + 31).collect::<Vec<_>>();
+        [
+            node(port, 3, frame(), &[port + 8]),
+            node(port + 8, 3, block(&[px(1, 90.)]), &kids),
+        ]
+        .into_iter()
+        .chain(
+            kids.into_iter()
+                .map(move |id| node(id, 4, row(id, id == 200, 80), &[])),
+        )
+    };
+    let bytes = upload(
+        &std::iter::once(node(1, 3, frame(), &[2, 3]))
+            .chain(branch(2))
+            .chain(branch(3))
+            .collect::<Vec<_>>(),
+    );
+    let mut w = Publisher::new(0);
+    let mut live = Tree::for_session(0);
+    w.apply(&bytes, 1.).unwrap().install(&mut live);
+    let mut detached = Tree::with_headroom(0);
+    detached.upload(&bytes).unwrap();
+    let pinned = install(&mut live);
+    drop(install(&mut detached));
+    let key = pinned
+        .hits
+        .listener_at(pinned.viewport, 7., 9.)
+        .unwrap()
+        .key;
+    assert_eq!(hit(&pinned, 7., 9.), Some((200, 7., 9.)));
+    for t in [&mut live, &mut detached] {
+        move_to(t, 1, 45., 1);
+        assert_eq!(hit(&install(t), 7., 9.), None);
+    }
+    for (id, enabled) in [(200, false), (300, true)] {
+        let edit = set(id, 4, row(id, enabled, 80));
+        w.apply(&edit, 1.).unwrap().install(&mut live);
+        detached.patch(&edit).unwrap();
+    }
+    for t in [&mut live, &mut detached] {
+        let current = install(t);
+        assert_eq!(hit(&current, 7., 9.), Some((300, 7., 9.)));
+        assert!(current.hits.captured(key, 83., -7.).is_none());
+        drop(current);
+        move_to(t, 1, 0., 2);
+        assert_eq!(hit(&install(t), 7., 9.), None);
+    }
+    assert_eq!(
+        pinned.hits.captured(key, 83., -7.).unwrap().local,
+        [83., -7.]
+    );
+}
+
 #[test]
 fn an_export_breaks_the_ordinary_order_only_at_its_ordinal() {
     let ids = (10..34).collect::<Vec<_>>();

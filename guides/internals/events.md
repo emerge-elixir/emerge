@@ -2,6 +2,12 @@
 
 The registry and event actor below describe the reference renderer. For retained binary headless and Wayland, see [frame installation](layout-refresh-render-flow.md#current-retained-path-binary-headless-and-wayland) and [Nearby clicks and blockers](nearby-semantics.md#paint-and-hits).
 
+## Retained element dispatch
+
+The [mouse dispatcher](../../native/emerge_skia/src/session/dispatch/mouse.rs) sends departures, ordinary move or left release, then arrivals. Common hover ancestors stay active. On installation, leave uses the old geometry but only a surviving listener in the newly installed route table can receive it. Enter uses the new geometry. Neither transition invents a move. Drag capture keeps its own source without redirecting the ordinary mouse callbacks.
+
+The [style inbox](../../native/emerge_skia/src/tree/interaction/styles.rs) carries the latest hover path, focus and pressed attachments, not a queue of toggles. A held layout can paint only the final selection without losing any of the ordered application messages. See [installed listeners](../../test/emerge_skia/installed_listeners_test.exs) and [held handoffs](../../test/emerge_skia/stage_isolation_test.exs).
+
 ## Retained single-line input
 
 On binary headless and retained Wayland, a pointer press or Tab can focus an `Input.text/2` field with no listener. A text commit replaces the selection or inserts at the caret. For example, `{:text_commit, {"b", []}}` at the end of `"a"` paints `ab` and delivers `{:edited, "ab"}` if the field declares `Event.on_change(:edited)`. A matching controller echo is not another edit.
@@ -16,7 +22,7 @@ Enter and Shift+Enter replace the selection with one LF unless an installed keyd
 
 ## Retained focused keys
 
-A key binding makes its element focusable. The installed frame supplies both the matcher table and the route epoch. `:exact` requires the same modifier set; `:all` permits extras. On a matching release, `:key_up` is delivered before a completed `:key_press`. A repeat is another down, not another completed press. Changing focus or removing the matched binding cancels completion. The native route string selects a registry entry; it is not an application payload.
+A key binding makes its element focusable. The installed frame supplies both the matcher table and the route epoch. `:exact` requires the same modifier set; `:all` permits extras. On a matching release, `:key_up` is delivered before a completed `:key_press`. A repeat is another down, not another completed press. Changing focus or removing the matched binding cancels completion. The native route string selects a registry entry; it is not an application payload. The [viewport](../../lib/emerge/runtime/viewport.ex) sends the stored message unchanged, even to another PID. A binary `:change` still passes through `wrap_payload/3` exactly once. [Epoch and wrapping tests](../../test/emerge/viewport_submit_routes_test.exs).
 
 A matching editor down intercepts its default command. A separate injected text commit is suppressed only if it corresponds to the intercepted key and modifiers. Plain Tab/Shift+Tab keep their traversal semantics. See [precedence, repeat and install-race tests](../../plans/input-parity.md#step-3-focused-keys-and-button-activation).
 

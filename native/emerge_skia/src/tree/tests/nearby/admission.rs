@@ -12,43 +12,38 @@ fn malformed_mounts_and_over_budget_bands_leave_both_accepted_trees_intact() {
     pinned.refresh(50., 50., 1.).unwrap();
     let pin = pinned.seal().unwrap();
     let n = MAX_DEPTH as u64 + 1;
-    let trunk = |id, refs: &[(u8, u64)], opacity| {
-        mounted(
-            node(
-                id,
-                4,
-                if opacity {
-                    block(&[number(35, 0.5)])
-                } else {
-                    block(&[])
-                },
-                &[],
-            ),
-            refs,
-        )
-    };
+    let trunk = |id, refs: &[(u8, u64)], attrs| mounted(node(id, 4, attrs, &[]), refs);
     let too_deep = patch(
         1,
         1,
         &(1..=n + 1)
-            .map(|id| trunk(id, &if id <= n { vec![(6, id + 1)] } else { vec![] }, false))
+            .map(|id| {
+                trunk(
+                    id,
+                    &if id <= n { vec![(6, id + 1)] } else { vec![] },
+                    block(&[]),
+                )
+            })
             .collect::<Vec<_>>(),
     );
     let leaves = (n..n + 4096).map(|id| (6, id)).collect::<Vec<_>>();
-    let too_many_groups = patch(
-        1,
-        1,
-        &(1..n)
-            .map(|id| {
-                if id < n - 1 {
-                    trunk(id, &[(6, id + 1)], true)
-                } else {
-                    trunk(id, &leaves, true)
-                }
-            })
-            .chain(leaves.iter().map(|&(_, id)| node(id, 4, block(&[]), &[])))
-            .collect::<Vec<_>>(),
-    );
+    let too_many_groups = |attrs: Bytes| {
+        patch(
+            1,
+            1,
+            &(1..n)
+                .map(|id| {
+                    if id < n - 1 {
+                        trunk(id, &[(6, id + 1)], attrs.clone())
+                    } else {
+                        trunk(id, &leaves, attrs.clone())
+                    }
+                })
+                .chain(leaves.iter().map(|&(_, id)| node(id, 4, block(&[]), &[])))
+                .collect::<Vec<_>>(),
+        )
+    };
+    let translucent = number(35, 0.5);
     let mut short = patch(1, 1, &[mounted(edges(1, 4, &[]), &[(6, 2)])]);
     short.pop();
     // A cycle in a panel's ordinary inputs is still a cycle. The mount
@@ -86,7 +81,11 @@ fn malformed_mounts_and_over_budget_bands_leave_both_accepted_trees_intact() {
         ),
         (too_deep, "tree depth exceeds"),
         (
-            too_many_groups,
+            too_many_groups(block(std::slice::from_ref(&translucent))),
+            "Nearby opacity groups exceed storage limit",
+        ),
+        (
+            too_many_groups(block(&[state(46, &[translucent])])),
             "Nearby opacity groups exceed storage limit",
         ),
     ] {
