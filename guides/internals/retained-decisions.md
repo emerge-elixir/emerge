@@ -539,3 +539,9 @@ Restore v0.5.1’s separate paints. `Background.image/2` covers the rounded bord
 Reject a file background on a non-floating inline paragraph owner, including in an inactive interaction style. v0.5.1 accepted but ignored file backgrounds on text continuations. Do not silently drop the file or invent a tile origin across fragments. Inline color backgrounds are unchanged.
 
 Identify opens, fitted readers and failures by occurrence **and** foreground/background role. Price both roles before admission, but coalesce visible decode targets by source. A background change never replaces foreground dimensions. Freeze both displayed sources on exit, not the live subscriptions. [Block styles and installed frames](../../test/emerge_skia/block_backgrounds_test.exs) · [Inline rejection](../../test/emerge_skia/image_backgrounds_test.exs) · [Fits and pinned frames](../../native/emerge_skia/src/tree/tests/images/backgrounds.rs) · [Exit replay](../../native/emerge_skia/src/tree/tests/motion/exit/backgrounds.rs).
+
+### D34. Reject scrollbars on inline paragraph spans
+
+An inline `el` can occupy several line fragments. Their enclosing rectangle is a placement reference, not a viewport. v0.5.1 accepted scrollbar declarations here, but its paragraph renderer painted fragments without scrollbar chrome. Reject `scrollbar_x()` and `scrollbar_y()` on that span rather than silently ignoring them or creating a scrollport across unrelated words. A bounded paragraph, surrounding block or floated `el` can own a scrollport.
+
+Check the final site on upload and patch, including when a kept `el` loses its float alignment. A refusal must leave the previous revision usable and its installed frame intact. [Cold admission](../../native/emerge_skia/src/tree/tests/scrolling.rs) · [Both axes, installed float and recovery](../../test/emerge_skia/paragraph_flow_test.exs).

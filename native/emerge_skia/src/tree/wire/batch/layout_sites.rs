@@ -467,7 +467,7 @@ impl Batch {
             if s.shape == Shape::El {
                 if a.scroll.port() && self.inline_text(e, s.id) {
                     return Err(
-                        "scrollbars require a block container, not a paragraph continuation".into(),
+                        "inline el scrollbars require a block container; scroll the paragraph or a surrounding block instead".into(),
                     );
                 }
                 // Standalone Text can now contain hard breaks. Keep the

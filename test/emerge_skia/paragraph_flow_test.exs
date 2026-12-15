@@ -53,6 +53,61 @@ defmodule EmergeSkia.ParagraphFlowTest do
     fresh(@size, start, initial)
   end
 
+  test "inline scrollbars reject without replacing the installed float or consuming its revision" do
+    {:ok, renderer} =
+      EmergeSkia.start(%Emerge.Config{
+        output: %Emerge.Config.Headless{target: self(), size: @size},
+        renderer: [api: :raster],
+        assets: [otp_app: :emerge]
+      })
+
+    on_exit(fn -> EmergeSkia.stop(renderer) end)
+
+    scene = fn attrs ->
+      phrase =
+        el(
+          [key(:phrase), width(px(44)), height(px(24)), Background.color(:blue) | attrs],
+          text("AAA BBB CCC")
+        )
+
+      paragraph([width(px(80)), height(px(44)), scrollbar_y()], [phrase])
+    end
+
+    still = fn tree ->
+      EmergeSkia.TreeRenderer.render_to_pixels(
+        tree,
+        [width: 160, height: 144, otp_app: :emerge],
+        3000
+      )
+    end
+
+    axes = [scrollbar_x(), scrollbar_y()]
+    float = scene.([align_left() | axes])
+    {state, _} = EmergeSkia.upload_tree(renderer, float)
+    before = still.(float)
+    assert Headless.pixels() == before
+
+    for bars <- [[scrollbar_x()], [scrollbar_y()], axes] do
+      inline = scene.(bars)
+
+      assert_raise RuntimeError, ~r/inline el scrollbars require a block/, fn ->
+        still.(inline)
+      end
+
+      assert_raise RuntimeError, ~r/inline el scrollbars require a block/, fn ->
+        EmergeSkia.patch_tree(renderer, state, inline)
+      end
+
+      assert {:ok, ^before} = EmergeSkia.render_to_pixels(renderer)
+    end
+
+    inline = scene.([])
+    EmergeSkia.patch_tree(renderer, state, inline)
+    expected = still.(inline)
+    refute expected == before
+    assert Headless.pixels() == expected
+  end
+
   test "a kept span moves between paragraphs; floats, scale and inherited font follow the final site" do
     panel = fn id, here, side, scaled, label ->
       f =
