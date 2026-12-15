@@ -514,7 +514,8 @@ defmodule Emerge.UI.Color do
 
   Bare atoms such as `:red` and `:cyan` keep their renderer colors. Names
   found only in the Tailwind palette, such as `:sky`, use shade 400.
-  `:transparent` is clear; unknown names are rejected. Use `color/1`,
+  `:transparent` is clear; unknown names are rejected. These rules also apply
+  to supported animated gradients, shadows and SVG tints. Use `color/1`,
   `color/2`, or `color/3` to request the Tailwind value unambiguously.
 
   ## Examples

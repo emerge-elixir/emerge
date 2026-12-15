@@ -23,7 +23,6 @@ defmodule EmergeSkia.FeatureProjection do
     :on_mouse_leave,
     :on_mouse_move
   ]
-  @gradient_names ~w(black white red blue green cyan magenta yellow orange purple pink gray grey navy teal)a
   @max_change_width 1 <<< 64
   @containers [:el, :row, :column, :wrapped_row, :wrapped_column, :paragraph, :text_column]
   @paint_boxes @containers ++ [:image, :video, :text_input, :multiline, :slider]
@@ -1983,7 +1982,9 @@ defmodule EmergeSkia.FeatureProjection do
 
   defp inline_gradient?(_), do: false
   defp inline_solid?({tag, _}) when tag in [:color_rgba, :color_rgb], do: true
-  defp inline_solid?(name), do: name in @gradient_names
+  # The native color reader resolves the same names as static paint. An
+  # invalid name is a declaration error, not a feature to skip.
+  defp inline_solid?(name), do: is_atom(name)
 
   defp uniform_colors?(rows, key) do
     [first | _] = rows

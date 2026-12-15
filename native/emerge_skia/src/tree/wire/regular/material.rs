@@ -161,9 +161,6 @@ impl Kind {
 
 fn stop(r: &mut Reader) -> Result<u8> {
     let tag = r.0.first().copied().ok_or("missing animation color")?;
-    if tag == 2 && Reader(&r.0[1..]).string()? == "transparent" {
-        return Err("unsupported named animation stop".into());
-    }
     r.color()?;
     Ok(tag)
 }

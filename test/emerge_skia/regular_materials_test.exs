@@ -11,6 +11,18 @@ defmodule EmergeSkia.RegularMaterialsTest do
     {:box_shadow, [a, b]}
   end
 
+  defp sample(:named_shadow, n) do
+    Border.shadow(
+      offset: {3, 3},
+      size: 2,
+      blur: 4,
+      color: if(n == 0, do: :transparent, else: :sky)
+    )
+  end
+
+  defp sample(:named_svg, 0), do: Svg.color(:transparent)
+  defp sample(:named_svg, _), do: Svg.color(gradient([:sky, :transparent]))
+
   defp sample(:shadow, n) do
     Border.shadow(offset: {n, 3}, size: 2, blur: 4, color: color_rgb(40, 100, 200))
   end
@@ -33,8 +45,11 @@ defmodule EmergeSkia.RegularMaterialsTest do
 
     child =
       case kind do
-        k when k in [:svg, :mixed_svg, :lifted_svg] -> svg(attrs, "test_assets/gradient_mask.svg")
-        k when k in [:gradient_shadows, :shadow] -> el([Background.color(:black) | attrs], none())
+        k when k in [:svg, :mixed_svg, :lifted_svg, :named_svg] ->
+          svg(attrs, "test_assets/gradient_mask.svg")
+
+        k when k in [:gradient_shadows, :shadow, :named_shadow] ->
+          el([Background.color(:black) | attrs], none())
       end
 
     el([width(px(80)), height(px(40)), Background.color(:white)], child)
@@ -49,6 +64,47 @@ defmodule EmergeSkia.RegularMaterialsTest do
       )
 
   for policy <- [:reject, :warn_and_skip] do
+    test "#{policy} keeps animated palette stops and rejects unknown names without losing the last frame" do
+      build = fn field -> el([width(px(80)), height(px(40)), field], none()) end
+      panel = fn name -> Background.color(gradient([name, :cyan])) end
+
+      run = fn name ->
+        build.(Animation.animate([[panel.(:transparent)], [panel.(name)]], 350, :linear))
+      end
+
+      first = pixels(build.(panel.(color_rgba(0, 0, 0, 0))))
+      last = pixels(build.(panel.(color(:sky, 400))))
+      assert pixels(run.(:sky)) == first
+
+      assert_raise RuntimeError, ~r/unsupported named color unknown/, fn ->
+        pixels(run.(:unknown))
+      end
+
+      {:ok, renderer} =
+        EmergeSkia.start(%Emerge.Config{
+          output: %Emerge.Config.Headless{target: self(), size: {80, 40}},
+          renderer: [api: :raster, unsupported_features: unquote(policy)],
+          assets: [otp_app: :emerge]
+        })
+
+      on_exit(fn -> EmergeSkia.stop(renderer) end)
+      {state, accepted} = EmergeSkia.upload_tree(renderer, run.(:sky))
+      assert accepted.attrs.animate
+      Headless.pixels_matching(&(&1 == first))
+      Headless.pixels_matching(&(&1 != first and &1 != last))
+      Headless.pixels_matching(&(&1 == last))
+
+      assert_raise RuntimeError, ~r/unsupported named color unknown/, fn ->
+        EmergeSkia.patch_tree(renderer, state, run.(:unknown))
+      end
+
+      assert {:ok, ^last} = EmergeSkia.render_to_pixels(renderer)
+      {_, next} = EmergeSkia.patch_tree(renderer, state, run.(:rose))
+      assert next.attrs.animate
+      final = pixels(build.(panel.(color(:rose, 400))))
+      Headless.pixels_matching(&(&1 == final))
+    end
+
     test "#{policy} follows a named, RGB and RGBA solid table through both segments" do
       first = [Background.color(:red), Transform.move_x(0)]
       mid = [Transform.move_x(4), Background.color(color_rgb(0, 0, 255))]
@@ -108,7 +164,15 @@ defmodule EmergeSkia.RegularMaterialsTest do
     end
   end
 
-  for kind <- [:gradient_shadows, :shadow, :svg, :mixed_svg, :lifted_svg],
+  for kind <- [
+        :gradient_shadows,
+        :shadow,
+        :named_shadow,
+        :svg,
+        :mixed_svg,
+        :lifted_svg,
+        :named_svg
+      ],
       policy <- [:reject, :warn_and_skip] do
     test "#{policy} installs intermediate #{kind} pixels, then the ordinary final material" do
       kind = unquote(kind)

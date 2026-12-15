@@ -201,6 +201,9 @@ and a finite `f64` BE angle in degrees. Gradients contain at least two solid
 colors, never nested gradients. All color slots use this encoding: backgrounds,
 fonts, borders, shadows and SVG tint. Background gradients therefore begin with
 background variant `0`, then color variant `3`. Stops are evenly spaced.
+Variant `2` uses the same lookup in ordinary paint and supported keyframes:
+`transparent` is clear black, established renderer names keep their values,
+other palette names use shade 400, and unknown names are invalid.
 
 Gradient values decode in Elixir as `{:color_gradient, colors, angle}`. Attribute
 blocks (including keyframe blocks) must be consumed completely. Bad counts,

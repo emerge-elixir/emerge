@@ -818,6 +818,14 @@ fn interaction_owns_only_selected_ink_and_reveals_the_current_regular_phase() {
 
 #[test]
 fn mixed_stop_encodings_keep_all_channels_angles_and_pinned_materials() {
+    for headroom in [0, 80] {
+        check_mixed_stops(headroom, "black", "white", vec![1, 128, 128, 128, 255]);
+        // Clear black to shade 400: interpolate straight RGBA before paint.
+        check_mixed_stops(headroom, "transparent", "sky", vec![1, 0, 94, 128, 128]);
+    }
+}
+
+fn check_mixed_stops(headroom: u16, from: &str, to: &str, middle: Bytes) {
     let at = Instant::now();
     let named = |s: &str| [vec![2, 0, s.len() as u8], s.as_bytes().to_vec()].concat();
     let bg = |stops: [Bytes; 3], angle: f64| {
@@ -828,17 +836,10 @@ fn mixed_stop_encodings_keep_all_channels_angles_and_pinned_materials() {
         ]
         .concat()
     };
-    let a = bg([named("black"), vec![1, 20, 40, 60, 0], named("red")], -90.);
-    let b = bg(
-        [named("white"), vec![1, 40, 80, 120, 200], named("blue")],
-        450.,
-    );
+    let a = bg([named(from), vec![1, 20, 40, 60, 0], named("red")], -90.);
+    let b = bg([named(to), vec![1, 40, 80, 120, 200], named("blue")], 450.);
     let mid = bg(
-        [
-            vec![1, 128, 128, 128, 255],
-            vec![1, 30, 60, 90, 100],
-            vec![1, 128, 0, 128, 255],
-        ],
+        [middle, vec![1, 30, 60, 90, 100], vec![1, 128, 0, 128, 255]],
         180.,
     );
     let doc = |f| {
@@ -849,8 +850,8 @@ fn mixed_stop_encodings_keep_all_channels_angles_and_pinned_materials() {
             &[],
         )])
     };
-    let mut t = Tree::for_session(0);
-    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(headroom);
+    let mut p = Publisher::new(headroom);
     p.apply(
         &doc(spec(&[a.clone(), b.clone(), a.clone()], 200., &[0])),
         1.,
