@@ -28,6 +28,8 @@ units of work. The [remaining Mix failures were fixed](remaining-test-failures.m
 [Responsive full-size demo tabs](framed-content-rows.md) also pass normal-limit delivery, including a same-session 20k Notes → 5k Departures → Notes round trip.
 **Tab-switch latency:** [Bulk reconciliation](checkpoints/performance/bulk-reconciliation.md) reduces warm producer time by 52% toward Departures and 39% toward Notes; the [full-switch profile](checkpoints/performance/full-tab-switch.md) separates it from native apply and layout.
 
+**Workspace demand:** [Price paragraph and editor contributions](retained-workspace-demand.md) without a new tree pass or reduced input limits.
+
 **Rendering cost (proposed):** [Cache rendered subtrees where draw changes stop](retained-render-cache.md). Measure unchanged work inside changed frames, then compare Skia pictures and CPU/GPU layers for whole subtrees, scrolling and shared row backgrounds.
 
 **Editable tables:** [Single-line editor storage](editor-allocation.md) supports the tested 200-row editable tables under the default limits, with installed input and pinned scene ownership preserved.

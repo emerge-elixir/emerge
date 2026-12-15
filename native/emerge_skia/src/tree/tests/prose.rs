@@ -4,6 +4,7 @@ mod boundaries;
 mod decoration;
 mod ink;
 mod inline_boxes;
+mod reservations;
 
 pub(super) fn host(width: f64, align: u8) -> Bytes {
     block(&[
