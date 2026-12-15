@@ -559,3 +559,11 @@ v0.5.1 skipped non-floating paragraph children without a direct text source. Giv
 Use the tallest occupied item for each line, including insets and layout rotation. Test the full line height against float exclusions before aligning its items. Store each inline block in its ordinary paragraph site, not as a fabricated word. This needs no extra fragment reservation. Its aligned border box anchors all six Nearby slots; the panels never affect the line. Paint the block in declaration order among the spans, after float paint. The restrictions in D33 and D34 apply to text continuations, not to blocks with their own box.
 
 [Installed and detached frames, floats and clicks](../../test/emerge_skia/inline_blocks_test.exs) · [Line height and stacked floats](../../native/emerge_skia/src/tree/tests/prose/boundaries.rs) · [Closed moves and pinned readers](../../native/emerge_skia/src/tree/tests/nearby/inline.rs).
+
+### D37. Scroll wrapped editor rows and reveal the caret
+
+Accept either or both scrollbars on `Input.multiline/2`. As in v0.5.1, the field has content dimensions separate from its frame. Use the actual visual row count and maximum wrapped advance against the padded inner box, not the unwrapped string width. X does not disable soft wrapping. The usual controller handles explicit positions, callbacks, wheel, touch and chrome. An axis without overflow has no bar and consumes no input.
+
+Use the same offset for ink, selection, installed pointer picks and IME geometry. Do not follow a stationary caret on each scroll frame. Focus, edits, new selections and geometry changes can bring it back with minimal movement. A fresh app position takes precedence; an automatic reveal supersedes stale input without manufacturing callbacks. Keep the existing private vertical reveal when Y is not enabled. [Installed and detached editors](../../test/emerge_skia/multiline_scroll_test.exs) · [Five readers, both headrooms and stale receipts](../../native/emerge_skia/src/tree/tests/scrolling/multiline.rs).
+
+Keep enabled scrollbars rejected on Image/SVG and `Input.text/2`. The release accepted the tags but gave these leaves no separate scroll range. A single-line editor already follows its caret. To pan an image, give it a larger box inside a smaller scrollable container. A rejected patch must not replace the displayed frame or advance the accepted revision.

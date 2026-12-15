@@ -6,7 +6,7 @@ pub(crate) use scrollbars::ScrollHit;
 mod editor_line;
 mod editor_rows;
 pub(super) mod values;
-pub(super) use editor_line::bank_credit as editor_bank_credit;
+pub(super) use editor_line::{bank_credit as editor_bank_credit, editor_viewport};
 mod navigation;
 use interaction::Actions;
 pub(crate) use navigation::{Navigation, Stop};
@@ -513,7 +513,9 @@ pub(super) fn compose(l: &mut Layers, e: &Elements, k: Key, requested: Outputs) 
     {
         let run = run.unwrap();
         if let Some(cache) = &field.wrap {
-            let offset = if !field.defer_reveal
+            let offset = if e.attrs[k].scroll.enabled[1] {
+                ctx.content_scroll[1]
+            } else if !field.defer_reveal
                 && e.editor_focus == Some(Attachment(k, e.slots[k].attachment))
             {
                 cache.borrow_mut().reveal(

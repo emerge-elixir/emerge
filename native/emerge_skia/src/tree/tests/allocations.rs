@@ -2384,6 +2384,21 @@ fn five_binding_readers_keep_their_own_key_routes_without_layout_allocations() {
 
 #[test]
 fn fitting_multiline_extremes_and_five_installed_line_tables_use_no_heap() {
+    multiline_extremes(block(&[px(1, 1.), px(2, 20.), text("")[2..].to_vec()]));
+}
+
+#[test]
+fn fitting_multiline_extremes_with_nested_scrollbars_use_no_heap() {
+    multiline_extremes(block(&[
+        px(1, 1.),
+        px(2, 20.),
+        vec![7, 1],
+        vec![8, 1],
+        text("")[2..].to_vec(),
+    ]));
+}
+
+fn multiline_extremes(attrs: Bytes) {
     heap_test(|c| {
         // Force local recordings (including the inherited rules), not just
         // the flat drawing. A one-pixel field can put every glyph on a row.
@@ -2394,12 +2409,7 @@ fn fitting_multiline_extremes_and_five_installed_line_tables_use_no_heap() {
                 block(&[px(1, 80.), px(2, 64.), vec![8, 1], vec![47, 1], vec![48, 1]]),
                 &[2],
             ),
-            node(
-                2,
-                12,
-                block(&[px(1, 1.), px(2, 20.), text("")[2..].to_vec()]),
-                &[],
-            ),
+            node(2, 12, attrs, &[]),
         ]);
         let mut t = Tree::for_session(0);
         Publisher::new(0).apply(&full, 1.).unwrap().install(&mut t);

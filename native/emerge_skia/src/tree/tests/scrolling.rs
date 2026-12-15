@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 pub(super) mod anchors;
 pub(super) mod hit_storage;
 mod matcher;
+mod multiline;
 mod navigation;
 mod ranges;
 pub(super) mod recordings;

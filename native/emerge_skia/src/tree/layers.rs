@@ -343,6 +343,9 @@ impl Measuring<'_> {
         };
         if changed {
             if self.e.slots[k].shape == Shape::Multiline {
+                if self.e.attrs[k].scroll.port() {
+                    l.enqueue(PaintContext, k, self.e);
+                }
                 l.enqueue(Reflow, k, self.e);
             }
             l.invalidate_composition(k, self.e.depth(k), Outputs::Draw);
@@ -2240,9 +2243,10 @@ impl Layers {
             }
         });
         let previous = self.scroll.view(k);
+        let editor = paint::editor_viewport(e, self, k, scale, self.context[k].text_align);
         let view = self
             .scroll
-            .settle(e, k, self.local_frames[k], &self.frames, scale);
+            .settle(e, k, self.local_frames[k], &self.frames, scale, editor);
         if !e.slots[k].stats.stops.is_empty()
             && (view.range != previous.range
                 || view.policy != previous.policy
@@ -2324,6 +2328,7 @@ impl Layers {
             self.outer_window_changed(e, k);
         }
         if self.scroll.recorded(k).is_some()
+            && shape != Shape::Multiline
             && old.is_some_and(|p| {
                 PaintContext {
                     content_scroll: next.content_scroll,

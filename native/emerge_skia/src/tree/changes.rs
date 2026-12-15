@@ -687,6 +687,9 @@ impl Layers {
                 || old.sizing.padding != next.sizing.padding
             {
                 self.scroll.resize(k);
+                if shape == Shape::Multiline && old.sizing.padding != next.sizing.padding {
+                    self.reveal_field(e, k);
+                }
             }
             self.enqueue(Pass::PaintContext, k, e);
         }

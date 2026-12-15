@@ -2,12 +2,42 @@
 //! mouse lookup. Hit coordinates are already inverse-transformed logical px.
 use super::*;
 
+pub(in crate::tree) fn editor_viewport(
+    e: &Elements,
+    l: &Layers,
+    k: Key,
+    scale: f32,
+    align: Alignment,
+) -> Option<multiline::Viewport> {
+    if e.slots[k].shape != Shape::Multiline || !e.attrs[k].scroll.port() || e.slots[k].private() {
+        return None;
+    }
+    let frame = l.local_frames[k];
+    let inner = padded(&e.attrs[k], frame, scale);
+    let field = e.editors.get(&k);
+    let run = l.runs[k];
+    let focused = e.editor_focus == Some(Attachment(k, e.slots[k].attachment));
+    // Enabling the first port can replace the workspace. Its scroll state,
+    // not the old paint cache, tells us which axes already had a controller.
+    let resized = l.scroll.enabled(k) != e.attrs[k].scroll.enabled
+        || field.and_then(|v| v.geometry.get()).is_none_or(|b| {
+            b.revision != run.revision || b.width != inner.width || b.align != align
+        })
+        || l.paint
+            .get(k)
+            .is_some_and(|p| p.frame.height != frame.height);
+    Some(
+        l.text
+            .lines(run)
+            .viewport(field, run.revision, inner, focused, resized, align),
+    )
+}
+
 pub(super) fn inner(e: &Elements, k: Key, ctx: PaintContext) -> Rect {
-    let [top, right, bottom, left] = e.attrs[k]
-        .sizing
-        .padding
-        .map(|p| scale::pixels(p, ctx.scale));
-    let f = ctx.frame;
+    padded(&e.attrs[k], ctx.frame, ctx.scale)
+}
+fn padded(a: &Attrs, f: Rect, scale: f32) -> Rect {
+    let [top, right, bottom, left] = a.sizing.padding.map(|p| scale::pixels(p, scale));
     Rect {
         x: f.x + left,
         y: f.y + top,
@@ -20,6 +50,7 @@ pub(super) struct Line<'a> {
     stream: Option<Stream<'a>>,
     end: f32,
     pub origin: f32,
+    scroll_x: bool,
     pub inner: Rect,
     pub caret_width: f32,
 }
@@ -81,7 +112,7 @@ impl<'a> Line<'a> {
             .unwrap_or(end);
         let focused = field.is_some_and(|v| v.focused);
         let origin = if e.slots[k].shape == Shape::Multiline {
-            0. // Multiline alignment is per visual row, never per unwrapped run.
+            -ctx.content_scroll[0] // Alignment is per visual row.
         } else if focused && m.spacing.may_reverse() && (caret < 0. || caret > end) {
             // A signed interior stop can lie outside both endpoints. Reveal
             // the actual caret rather than clamping it to the final advance.
@@ -111,6 +142,7 @@ impl<'a> Line<'a> {
             end,
             inner,
             origin: inner.x + origin,
+            scroll_x: e.attrs[k].scroll.enabled[0],
             caret_width,
         })
     }
@@ -127,6 +159,7 @@ impl<'a> Line<'a> {
             width: self.inner.width,
             scale: ctx.scale,
             align: ctx.text_align,
+            scroll_x: self.scroll_x,
         }
     }
     pub fn edge(&self, i: usize) -> f32 {
@@ -280,7 +313,7 @@ impl Lines {
             let y = xy[1] as f32 * b.scale - b.top;
             let i = ((y / entry.height).floor() as usize).min(entry.pens.stops.rows.len() - 1);
             let row = entry.pens.stops.rows[i];
-            x -= b.align.offset(b.width, row.width);
+            x -= row.offset(b.align, b.width, b.scroll_x);
             (
                 row.start as usize,
                 &entry.pens.stops.x[row.range()],
@@ -475,13 +508,16 @@ pub(super) fn candidate(
             stops.x[n]
         };
         (
-            line.inner.x + ctx.text_align.offset(line.inner.width, row.width) + pen,
+            line.origin + row.offset(ctx.text_align, line.inner.width, line.scroll_x) + pen,
             line.inner.y + (i as f32 * entry.height - field.reveal.get()),
             entry.height,
         )
     } else {
         (line.edge(n), line.inner.y, run.metrics.height)
     };
+    if line.scroll_x && (x < line.inner.x || x > line.inner.x + line.inner.width) {
+        return None;
+    }
     let mut r = Rect {
         x: x.clamp(
             line.inner.x,

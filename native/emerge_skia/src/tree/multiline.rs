@@ -13,6 +13,10 @@ pub(super) struct Row {
     pub width: f32,
 }
 impl Row {
+    pub fn offset(self, align: Alignment, width: f32, scroll_x: bool) -> f32 {
+        let x = align.offset(width, self.width);
+        if scroll_x { x.max(0.) } else { x }
+    }
     pub fn range(self) -> std::ops::Range<usize> {
         usize::from(self.start)..usize::from(self.end)
     }
@@ -227,6 +231,8 @@ impl Predicted {
 pub(super) struct Cache {
     pub basis: Option<(u64, f32)>,
     rows: Vec<Row>,
+    widest: f32,
+    pub reveal_pending: bool,
 }
 // Mutable layout rows plus private prediction rows/pens. No arrays on passive
 // mounts or single-line editors. Include slack for the three buffers.
@@ -236,7 +242,11 @@ impl Cache {
     fn rows(&mut self, src: Source<'_>, revision: u64, width: f32) -> &[Row] {
         if self.basis != Some((revision, width)) {
             self.rows.clear();
-            self.rows.extend(src.rows(width));
+            self.widest = 0.;
+            self.rows.extend(
+                src.rows(width)
+                    .inspect(|r| self.widest = self.widest.max(r.width)),
+            );
             self.basis = Some((revision, width));
         }
         &self.rows
@@ -250,18 +260,76 @@ impl Cache {
         old: f32,
     ) -> f32 {
         let rows = self.rows(src, revision, inner.width);
-        let y = row_index(rows, cursor) as f32 * src.height;
-        // Minimal movement. If even one line doesn't fit, expose its top.
-        old.clamp((y - (inner.height - src.height).max(0.)).max(0.), y)
+        let [min, max] = src.vertical_limits(row_index(rows, cursor), inner.height);
+        old.clamp(min, max)
             .min((rows.len() as f32 * src.height - inner.height).max(0.))
     }
     pub fn new() -> Result<Self, String> {
         let mut rows = Vec::new();
         pool::reserve(&mut rows, editor::LIMIT + 1)?;
-        Ok(Self { basis: None, rows })
+        Ok(Self {
+            basis: None,
+            rows,
+            widest: 0.,
+            reveal_pending: false,
+        })
     }
 }
+// Use actual wrapped rows, not the intrinsic unwrapped advance. A normal
+// word wraps; a single glyph wider than the field can still overflow on X.
+pub(super) struct Viewport {
+    pub range: [f32; 2],
+    pub reveal: Option<[[f32; 2]; 2]>,
+}
 impl Source<'_> {
+    fn vertical_limits(self, index: usize, height: f32) -> [f32; 2] {
+        // Minimal movement. If even one line doesn't fit, expose its top.
+        let y = index as f32 * self.height;
+        [(y - (height - self.height).max(0.)).max(0.), y]
+    }
+    pub fn viewport(
+        self,
+        field: Option<&editor::Mounted>,
+        revision: u64,
+        inner: Rect,
+        focused: bool,
+        resized: bool,
+        align: Alignment,
+    ) -> Viewport {
+        let mut caret = None;
+        let (width, count) = if let Some(field) = field
+            && let Some(cache) = &field.wrap
+        {
+            let mut cache = cache.borrow_mut();
+            let pending = std::mem::take(&mut cache.reveal_pending);
+            cache.rows(self, revision, inner.width);
+            if focused && !field.defer_reveal && (pending || resized) {
+                let cursor = field.selection.cursor;
+                let i = row_index(&cache.rows, cursor);
+                let row = cache.rows[i];
+                let x = if cache.widest > inner.width {
+                    row.offset(align, inner.width, true) + self.edge(row, cursor)
+                } else {
+                    0.
+                };
+                caret = Some([
+                    [(x - inner.width).max(0.), x.max(0.)],
+                    self.vertical_limits(i, inner.height),
+                ]);
+            }
+            (cache.widest, cache.rows.len())
+        } else {
+            self.rows(inner.width)
+                .fold((0f32, 0usize), |(w, n), r| (w.max(r.width), n + 1))
+        };
+        Viewport {
+            range: [
+                (width - inner.width).max(0.),
+                (count as f32 * self.height - inner.height).max(0.),
+            ],
+            reveal: caret,
+        }
+    }
     pub fn each(
         self,
         field: Option<&editor::Mounted>,
@@ -290,6 +358,7 @@ pub(super) struct Basis {
     pub width: f32,
     pub scale: f32,
     pub align: Alignment,
+    pub scroll_x: bool,
 }
 
 #[cfg(test)]

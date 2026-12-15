@@ -67,6 +67,18 @@ pub(super) struct Mounted {
     pub wrap: Option<std::cell::RefCell<multiline::Cache>>,
     pub revision: u64,
 }
+impl Layers {
+    // A scroll gesture must not reassert the old caret. Only a new edit,
+    // selection, focus or layout change asks to bring it back into view.
+    pub(super) fn reveal_field(&mut self, e: &Elements, k: Key) {
+        if e.attrs[k].scroll.port()
+            && let Some(cache) = e.editors.get(&k).and_then(|v| v.wrap.as_ref())
+        {
+            cache.borrow_mut().reveal_pending = true;
+            self.enqueue(Pass::PaintContext, k, e);
+        }
+    }
+}
 impl Mounted {
     pub fn vertical_offset(&self) -> f32 {
         if self.wrap.is_some() {
@@ -416,6 +428,9 @@ impl Inbox {
                     }
                 }
                 drop(p);
+                if edited || moved {
+                    t.layers.reveal_field(&t.elements, key.0);
+                }
                 if edited {
                     t.layers.text_changed(key.0, &t.elements);
                     changed = true;
@@ -436,6 +451,7 @@ impl Inbox {
             let old = std::mem::replace(&mut t.elements.editor_focus, next);
             for k in [old, next].into_iter().flatten().map(|k| k.0) {
                 if t.elements.editors.contains_key(&k) {
+                    t.layers.reveal_field(&t.elements, k);
                     t.layers
                         .invalidate_composition(k, t.elements.depth(k), paint::Outputs::Draw);
                     changed = true;

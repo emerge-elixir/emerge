@@ -207,11 +207,17 @@ pub(super) fn paint(
     };
     let selection = field.filter(|_| rules & CARET != 0).map(|v| v.selection);
     let bits = rules & 3;
-    let offset = field.map_or(0., |v| v.reveal);
+    let [scroll_x, scroll_y] = e.attrs[k].scroll.enabled;
+    let offset = if scroll_y {
+        ctx.content_scroll[1]
+    } else {
+        field.map_or(0., |v| v.reveal)
+    };
     let visit = |f: &mut dyn FnMut(multiline::Row, f32, f32)| {
         src.each(e.editors.get(&k), run.revision, inner.width, |i, r| {
             let y = inner.y + (i as f32 * src.height - offset);
-            let x = inner.x + ctx.text_align.offset(inner.width, r.width);
+            let x =
+                inner.x - ctx.content_scroll[0] + r.offset(ctx.text_align, inner.width, scroll_x);
             f(r, x, y)
         })
     };
@@ -230,13 +236,15 @@ pub(super) fn paint(
                 if (range.start..=range.end).contains(&s.cursor) {
                     // The following line wins at a soft boundary.
                     let w = (m.size * 0.08).max(1.).min(inner.width);
-                    caret = Some(Rect {
-                        x: (x + src.edge(r, s.cursor))
-                            .clamp(inner.x, (inner.x + inner.width - w).max(inner.x)),
-                        y,
-                        width: w,
-                        height: src.height,
-                    });
+                    let pen = x + src.edge(r, s.cursor);
+                    caret = (!scroll_x || (inner.x..=inner.x + inner.width).contains(&pen)).then(
+                        || Rect {
+                            x: pen.clamp(inner.x, (inner.x + inner.width - w).max(inner.x)),
+                            y,
+                            width: w,
+                            height: src.height,
+                        },
+                    );
                 }
                 let selected = s.range();
                 let a = range.start.max(selected.start);

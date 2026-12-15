@@ -1091,13 +1091,13 @@ fn decode_funded(
             return Err("on_drag conflicts with text editing".into());
         }
     }
-    if a.scroll.port()
-        && matches!(
-            shape,
-            Shape::Multiline | Shape::TextInput | Shape::Text | Shape::Empty | Shape::Image
-        )
-    {
-        return Err("scrollbars require a block container".into());
+    if a.scroll.port() {
+        match shape {
+            Shape::Image => return Err("image and SVG scrollbars require a block container; scroll a surrounding block instead".into()),
+            Shape::TextInput => return Err("single-line inputs reveal the caret automatically; use a multiline input for scrollbars".into()),
+            Shape::Text | Shape::Empty => return Err("scrollbars require a block container".into()),
+            _ => (),
+        }
     }
     if a.actions.has(interaction::Actions::VIRTUAL)
         && (a

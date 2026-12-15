@@ -235,6 +235,9 @@ impl Ports {
     pub fn view(&self, k: Key) -> View {
         self.states.get(&k).map_or(View::default(), |s| s.view)
     }
+    pub fn enabled(&self, k: Key) -> [bool; 2] {
+        self.states.get(&k).map_or([false; 2], |s| s.spec.enabled)
+    }
     pub fn settle(
         &mut self,
         e: &Elements,
@@ -242,6 +245,7 @@ impl Ports {
         local: Rect,
         frames: &SecondaryMap<Key, Rect>,
         scale: f32,
+        editor: Option<multiline::Viewport>,
     ) -> View {
         let spec = e.attrs[k].scroll;
         if !spec.tracked() {
@@ -261,7 +265,11 @@ impl Ports {
         let old_range = state.view.range;
         let extent = [local.width, local.height];
         let [t, r, b, l] = e.attrs[k].sizing.padding.map(|v| scale::pixels(v, scale));
-        if std::mem::take(&mut state.read_range) || state.spec.enabled != spec.enabled {
+        let resized = std::mem::take(&mut state.read_range);
+        if let Some(v) = &editor {
+            state.view.range =
+                std::array::from_fn(|i| if spec.enabled[i] { v.range[i] } else { 0. });
+        } else if resized || state.spec.enabled != spec.enabled {
             // Only the changed scrollport reads its direct children. A nested
             // viewport contributes its box rather than its own overflow.
             #[cfg(test)]
@@ -323,6 +331,14 @@ impl Ports {
                     _ => None,
                 }
             };
+            // Reveal is an internal jump, not input. Never pull the caret
+            // back into view on a wheel/drag frame or override a new proposal.
+            let jump = jump.or_else(|| {
+                let [min, max] = editor.as_ref()?.reveal?[i];
+                let offset = p.pos * range;
+                let next = offset.clamp(f64::from(min), f64::from(max)).min(range);
+                (range > 0. && next != offset).then(|| next / range)
+            });
             // An equivalent proposal (including a target already at this
             // edge) must not cancel a gesture on the installed epoch.
             if state.spec.enabled[i] != spec.enabled[i] || jump.is_some_and(|v| v != p.pos) {

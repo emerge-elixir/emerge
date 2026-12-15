@@ -32,6 +32,13 @@ defmodule Emerge.UI.Scroll do
   or a surrounding block instead. A floated `el` or an `el` wrapping a
   non-text child retains its own box and can scroll.
 
+  A bounded `Emerge.UI.Input.multiline/2` can scroll its wrapped rows.
+  `scrollbar_x/0` does not disable wrapping: it only scrolls a row that
+  still overflows, such as a single glyph wider than the field.
+  Single-line inputs reveal the caret automatically and cannot own scrollbars.
+  Images and SVGs cannot own scrollbars either. To pan an image, put the
+  larger image inside a smaller scrollable container.
+
   Style the container normally with helpers such as `Background.color/1`,
   `Border.rounded/1`, `padding/1`, and `spacing/1`.
 

@@ -168,6 +168,13 @@ defmodule Emerge.UI.Input do
   the selection. A fixed-height field reveals the caret within its own box;
   this does not change an enclosing scrollport's position.
 
+  Add `scrollbar_y()` to a bounded field to let users read other rows without
+  moving the caret. Scrolling stays where the user leaves it until a new edit,
+  caret movement or focus change needs to bring the caret back into view.
+  `scrollbar_x()` preserves soft wrapping and only scrolls actual horizontal
+  overflow. `Emerge.UI.Event.on_scroll/1` reports user scrolling, not automatic
+  caret movement.
+
   By default, both `Enter` and `Shift+Enter` insert a newline.
 
   A matching `Emerge.UI.Event.on_key_down/2` suppresses the default multiline
