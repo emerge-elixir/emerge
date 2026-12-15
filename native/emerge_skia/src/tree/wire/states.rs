@@ -222,6 +222,11 @@ impl States {
                             63 if shape == Shape::Image && next.svg_expected => {
                                 (next.svg_color, next.svg_gradient) = r.ink(raw)?
                             }
+                            63 => {
+                                return Err(
+                                    "Svg.color/1 requires svg/2 in interaction styles".into()
+                                );
+                            }
                             16 | 18..=20 => {
                                 r.font_attr(tag, &mut next, catalog)?;
                                 if tag == 16 {

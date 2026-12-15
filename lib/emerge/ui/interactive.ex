@@ -22,13 +22,14 @@ defmodule Emerge.UI.Interactive do
   - background
   - border and shadow
   - font styling
-  - SVG tint
+  - SVG tint on `Emerge.UI.svg/2` only
   - transforms
 
   In practice that means helpers such as `Background.color/1`,
   `Border.rounded/1`, `Border.glow/2`, `Font.color/1`, `Font.underline/0`,
-  `Svg.color/1`, and `Transform.move_y/1` are all valid inside interaction
-  state blocks.
+  and `Transform.move_y/1` are valid inside interaction state blocks.
+  Put `Svg.color/1` on the `svg/2` element itself, not on its parent.
+  Other elements reject it even when the state is inactive.
 
   ## Not Allowed
 

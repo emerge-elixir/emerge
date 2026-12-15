@@ -6,6 +6,10 @@ defmodule Emerge.UI.Svg do
   @doc """
   Apply a solid or gradient template tint to visible SVG pixels.
 
+  Use this only on `Emerge.UI.svg/2`, including in hover, focus and pressed
+  styles. Neither `Emerge.UI.image/2` nor a background can be tinted this way,
+  even when the file is an SVG.
+
   Original RGB is replaced; source alpha is multiplied by tint alpha. Gradients
   span the SVG element's content box, not the cached source raster or each tile.
   """

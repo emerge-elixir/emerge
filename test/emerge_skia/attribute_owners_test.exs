@@ -91,6 +91,51 @@ defmodule EmergeSkia.AttributeOwnersTest do
     reject(trees, ~r|image_fit/1 requires image/2, svg/2 or video/2|)
   end
 
+  test "inactive interaction tints require svg/2 regardless of the file type" do
+    trees =
+      for state <- [&Interactive.mouse_over/1, &Interactive.focused/1, &Interactive.mouse_down/1],
+          color <- [:blue, gradient([:blue, :green])],
+          attr = state.([Svg.color(color)]),
+          tree <-
+            containers(attr) ++
+              inputs([attr]) ++
+              [
+                video([attr], :preview),
+                image([attr], @png),
+                image([attr], @svg),
+                el([attr, Background.image(@svg)], none())
+              ],
+          do: tree
+
+    reject(trees, ~r|Svg\.color/1 requires svg/2 in interaction styles|)
+  end
+
+  test "SVG interaction tints follow hover, focus and press priority and restore the previous tint" do
+    art = fn attrs -> svg([width(px(96)), height(px(64)) | attrs], @svg) end
+    hover = Svg.color(:blue)
+    focus = Svg.color(gradient([:blue, :green]))
+    press = Svg.color(:green)
+
+    styles = [
+      Interactive.mouse_over([hover]),
+      Interactive.focused([focus]),
+      Interactive.mouse_down([press]),
+      Event.on_focus(:focused)
+    ]
+
+    {_, r} = Headless.mount({96, 64}, fn -> art.(styles) end)
+    installed(r, art.([]))
+    :ok = Headless.move(r, 10, 20)
+    installed(r, art.([hover]))
+    :ok = EmergeSkia.send_input(r, {:key, {:tab, :press, []}})
+    assert_receive :focused
+    installed(r, art.([focus]))
+    :ok = Headless.button(r, :press, 10, 20)
+    installed(r, art.([press]))
+    :ok = Headless.button(r, :release, 10, 20)
+    installed(r, art.([focus]))
+  end
+
   test "only editors and sliders own on_change, not their parent or a media element" do
     attr = Event.on_change(:unexpected)
 
