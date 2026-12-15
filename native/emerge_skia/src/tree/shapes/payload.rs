@@ -41,9 +41,8 @@ impl Payload for NoData {
     }
 }
 
-// Shape-discriminated wire data: text has a byte span; Video has offsets to
-// the length-prefixed target and an optional authored size hint. Do not put
-// video state on every mounted element.
+// Shape-discriminated wire data: text has a byte span, Video has offsets to
+// the length-prefixed target and optional size hint, Slider to its range bounds.
 #[derive(Clone, Copy, Debug, Default)]
 pub(in crate::tree) struct LeafRefs(pub [u32; 2]);
 impl LeafRefs {

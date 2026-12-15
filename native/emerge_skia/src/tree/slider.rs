@@ -48,13 +48,24 @@ impl super::Elements {
     }
 }
 impl Attrs {
+    // A reflow driver needs shape_at[0] for change timing and [3] for its
+    // allocation mask. Keep the range in the slider's unused leaf payload.
+    pub(super) fn slider_param_mut(&mut self, tag: u8) -> &mut u32 {
+        match tag {
+            80 | 81 => &mut self.leaf.0[usize::from(tag - 80)],
+            82 | 83 => &mut self.shape_at[usize::from(tag - 81)],
+            _ => unreachable!(),
+        }
+    }
     pub(super) fn slider_params(&self, raw: &[u8]) -> Result<(Range, f64), &'static str> {
-        if self.shape_at.contains(&0) {
+        let [min, max] = self.leaf.0;
+        let [_, value, step, _] = self.shape_at;
+        let offsets = [min, max, value, step];
+        if offsets.contains(&0) {
             return Err("missing slider range, value or step");
         }
-        let [min, max, value, step] = self
-            .shape_at
-            .map(|at| f64::from_be_bytes(raw[at as usize..][..8].try_into().unwrap()));
+        let [min, max, value, step] =
+            offsets.map(|at| f64::from_be_bytes(raw[at as usize..][..8].try_into().unwrap()));
         if min >= max || step < 0. {
             return Err("invalid slider range or step");
         }

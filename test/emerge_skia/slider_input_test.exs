@@ -22,6 +22,50 @@ defmodule EmergeSkia.SliderInputTest do
   defp thumb(pixels, w, x, y), do: pixel(pixels, w, x, y) == <<255, 255, 255, 255>>
   defp keypress(r, k, mods \\ []), do: EmergeSkia.send_input(r, {:key, {k, :press, mods}})
 
+  for policy <- [:reject, :warn_and_skip] do
+    test "#{policy} keeps the slider's authored range and step during two-axis reflow" do
+      rail = el([height(px(2)), Background.color(:blue)], none())
+      knob = el([width(px(4)), height(px(4)), Background.color(:white)], none())
+
+      config =
+        Slider.config(min: 10, max: 30, step: 4, track: rail, filled_track: rail, thumb: knob)
+
+      loop = Animation.animate([[width(px(84))], [width(fill())]], 2000, :linear, :loop)
+      change = Animation.change([height(px(24))], 800, :linear)
+
+      build = fn w, h ->
+        row([width(px(100)), height(px(24))], [
+          Input.slider([config, w, h, Event.on_change(:volume)], 18)
+        ])
+      end
+
+      opts = [width: 100, height: 24, otp_app: :emerge]
+
+      first =
+        EmergeSkia.TreeRenderer.render_to_pixels(
+          build.(width(px(84)), height(px(24))),
+          opts,
+          5000
+        )
+
+      # 40% of the 80px travel, not 60% as if the minimum were zero.
+      assert thumb(first, 100, 32, 12)
+      assert EmergeSkia.TreeRenderer.render_to_pixels(build.(loop, change), opts, 5000) == first
+
+      {_, r} =
+        Headless.mount({100, 24}, fn -> build.(loop, change) end, [],
+          unsupported_features: unquote(policy)
+        )
+
+      assert Headless.pixels() == first
+      :ok = keypress(r, :tab)
+      :ok = keypress(r, :arrow_right)
+      assert_receive {:application, {:volume, 22.0}}
+      :ok = keypress(r, :home)
+      assert_receive {:application, {:volume, 10.0}}
+    end
+  end
+
   test "stepped and continuous sliders capture independently without raw subscriptions or release clicks" do
     {_, r} =
       Headless.mount({240, 30}, fn ->

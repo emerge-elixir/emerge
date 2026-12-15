@@ -566,7 +566,7 @@ fn decode_funded(
                 a.actions.set(tag, true);
             }
             tag @ 80..=83 if shape == Shape::Slider => {
-                let slot = &mut a.shape_at[(tag - 80) as usize];
+                let slot = a.slider_param_mut(tag);
                 if *slot != 0 {
                     return Err("duplicate slider parameter".into());
                 }

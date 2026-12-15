@@ -70,6 +70,75 @@ fn show(t: &Tree, s: &paint::Scene, at: Instant) {
     t.motion_endpoints().observe(at);
 }
 #[test]
+fn slider_parameters_survive_the_reflow_mask_and_an_independent_change_clock() {
+    use crate::tree::slider::{Edit, Inbox};
+    let attrs = |height, step| {
+        block(&[
+            driver(),
+            number(82, 18.),
+            number(80, 10.),
+            px(2, height),
+            sidebar::policy("height", 1000., "linear"),
+            number(83, step),
+            number(81, 30.),
+        ])
+    };
+    let rail = |id, rgb| node(id, 4, block(&[px(2, 2.), color(rgb)]), &[]);
+    let wire = upload(&[
+        node(1, 1, block(&[px(1, 160.), px(2, 60.)]), &[2]),
+        node(2, 13, attrs(20., 4.), &[3, 4, 5]),
+        rail(3, [0; 3]),
+        rail(4, [0, 0, 200]),
+        node(5, 4, block(&[px(1, 10.), px(2, 10.), color([200; 3])]), &[]),
+    ]);
+    let at = Instant::now();
+    for headroom in [0, 80] {
+        let mut p = Publisher::new(headroom);
+        let mut t = Tree::for_session(headroom);
+        p.apply(&wire, 1.).unwrap().install_at(&mut t, at);
+        let k = t.elements.ids[&2];
+        let key = Attachment(k, t.elements.slots[k].attachment);
+        let pins = [0, 0, 250, 500, 1000]
+            .into_iter()
+            .enumerate()
+            .map(|(i, ms)| {
+                let now = at + Duration::from_millis(ms);
+                if i == 1 {
+                    assert!(p.apply(&set(2, 13, attrs(40., -1.)), 1.).is_err());
+                    p.apply(&set(2, 13, attrs(40., 4.)), 1.)
+                        .unwrap()
+                        .install_at(&mut t, now);
+                }
+                t.sample_motion(now);
+                t.refresh(160., 60., 1.).unwrap();
+                let s = t.seal().unwrap();
+                let travel = 70. + ms as f32 * 0.04;
+                assert_eq!(t.layers.frames[t.elements.ids[&5]].x, 0.4 * travel);
+                assert_eq!(t.layers.frames[k].height, 20. + ms as f32 * 0.02);
+                show(&t, &s, now);
+                (s, travel)
+            })
+            .collect::<Vec<_>>();
+        for (s, travel) in &pins {
+            assert_eq!(
+                s.navigation.as_ref().unwrap().slider(key).unwrap().1,
+                [5., f64::from(*travel)]
+            );
+        }
+        let (endpoint, _) = pins[0].0.navigation.as_ref().unwrap().slider(key).unwrap();
+        let inbox = Inbox::default();
+        assert!(
+            inbox
+                .edit(key, endpoint, Edit::Steps(1.), None, |_| unreachable!())
+                .unwrap()
+        );
+        assert!(inbox.collect(&mut t));
+        t.refresh(160., 60., 1.).unwrap();
+        assert_eq!(t.layers.frames[t.elements.ids[&5]].x, 66.);
+    }
+}
+
+#[test]
 fn a_width_loop_reflows_the_current_content_goal_without_restarting_either_clock() {
     for scale in [0.5, 1., 2.] {
         for kind in [2, 3] {
