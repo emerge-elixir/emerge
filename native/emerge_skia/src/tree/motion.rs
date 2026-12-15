@@ -194,7 +194,8 @@ struct Track {
     interrupted: Option<Interrupted>,
     allocation: Option<allocation::Allocation>,
     detour: Option<allocation::Detour>,
-    // A natural endpoint in device pixels, independent of the sampled pose.
+    // A natural endpoint independent of the sampled pose. Reflow-driven
+    // clocks and content entrances sample logical units; allocation fits use device pixels.
     // Layout invalidations can forget it without publishing an edit.
     intrinsic_operand: Cell<Option<f32>>,
     peer_clock: Option<Point>,
@@ -280,6 +281,12 @@ impl Track {
             )
         {
             change.prior = changes::Prior::BoxSize(self.pose.pixel_keys());
+            return;
+        }
+        if self.pose.motion_effect == MotionEffect::OpeningHeight
+            && let Length::Px(height) = self.pose.sizing.height
+        {
+            change.prior = changes::Prior::Length(1, height);
             return;
         }
         if let Some((axis, value)) = self.fitted() {
@@ -705,6 +712,19 @@ impl Motion {
             t.detour = None;
         }
     }
+    pub fn open_height(&mut self, k: Key, content: f32) {
+        let t = self.tracks.get_mut(&k).unwrap();
+        let Property::Enter(spec, captured, _) = &t.property else {
+            unreachable!()
+        };
+        t.intrinsic_operand.set(Some(content));
+        spec.open_height(
+            &captured.raw,
+            t.current.value().unwrap(),
+            f64::from(content),
+            &mut t.pose,
+        );
+    }
     pub fn bind_exit(
         &mut self,
         k: Key,
@@ -756,7 +776,7 @@ impl Motion {
             unreachable!()
         };
         from.apply(a);
-        spec.apply_from(&t.source.raw, s.value().unwrap(), a, Some(from));
+        spec.apply_exit(&t.source, s.value().unwrap(), a, from);
     }
     // A borrowed width/height must not keep the old declaration's other
     // fields (notably image offsets) visible between publication and layout.
@@ -1122,9 +1142,23 @@ impl Tree {
                 changed = true;
                 continue;
             }
+            let opening = t.pose.motion_effect == MotionEffect::OpeningHeight;
+            if opening {
+                // The old height came from a measured operand, not just a keyframe position.
+                t.remember(&mut e.slots[k].change);
+            }
             let dirty = match &t.property {
                 Property::Exit(spec, from) => {
-                    spec.apply_from(&t.source.raw, v.value().unwrap(), &mut t.pose, Some(*from))
+                    spec.apply_exit(&t.source, v.value().unwrap(), &mut t.pose, *from)
+                }
+                Property::Enter(spec, captured, _) if opening && !done => {
+                    spec.open_height(
+                        &captured.raw,
+                        v.value().unwrap(),
+                        f64::from(t.intrinsic_operand.get().unwrap_or_default()),
+                        &mut t.pose,
+                    );
+                    true
                 }
                 Property::Enter(spec, captured, _) if !done => {
                     spec.apply(&captured.raw, v.value().unwrap(), &mut t.pose)

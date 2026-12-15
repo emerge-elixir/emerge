@@ -643,9 +643,9 @@ impl Layers {
                 MotionEffect::ContentWidth | MotionEffect::RowKeyframes(true) => {
                     self.enqueue(Pass::Measure, k, e)
                 }
-                MotionEffect::ContentHeight | MotionEffect::ColumnKeyframes(true) => {
-                    self.enqueue(Pass::Reflow, k, e)
-                }
+                MotionEffect::ContentHeight
+                | MotionEffect::OpeningHeight
+                | MotionEffect::ColumnKeyframes(true) => self.enqueue(Pass::Reflow, k, e),
                 _ => (),
             }
         }

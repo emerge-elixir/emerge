@@ -1417,7 +1417,10 @@ defmodule EmergeSkia.FeatureProjection do
         {:animate_exit, val}, {kept, mask} ->
           spec = Emerge.Engine.AttrValidation.normalize_animation!(:animate_exit, val)
 
-          axes = exit_axes(spec, attrs)
+          axes =
+            if content_lifecycle?(kind, attrs, spec, :exit),
+              do: [:height],
+              else: exit_axes(spec, attrs)
 
           turning? =
             is_list(axes) and axes != [] and
@@ -1439,18 +1442,19 @@ defmodule EmergeSkia.FeatureProjection do
           attrs = kept
           spec = Emerge.Engine.AttrValidation.normalize_animation!(:animate_enter, val)
 
-          if (kind == :el or
-                (kind in @containers and
-                   is_nil(attrs[:animate_change]) and entrance?(spec) and
-                   successor?(attrs[:animate]))) and
-               enter_styles?(attrs, spec) and
-               enter_successor?(attrs) and
-               (is_nil(attrs[:animate_change]) or
-                  change_entrance?(%{element | attrs: attrs}, spec)) and
-               (entrance?(spec) or
-                  pixel_entrance?(spec, attrs) or
-                  layout_entrance?(element, spec) or
-                  (site == :fill_enter_row and fill_enter?(val))),
+          if content_lifecycle?(kind, attrs, spec, :enter) or
+               ((kind == :el or
+                   (kind in @containers and
+                      is_nil(attrs[:animate_change]) and entrance?(spec) and
+                      successor?(attrs[:animate]))) and
+                  enter_styles?(attrs, spec) and
+                  enter_successor?(attrs) and
+                  (is_nil(attrs[:animate_change]) or
+                     change_entrance?(%{element | attrs: attrs}, spec)) and
+                  (entrance?(spec) or
+                     pixel_entrance?(spec, attrs) or
+                     layout_entrance?(element, spec) or
+                     (site == :fill_enter_row and fill_enter?(val)))),
              do: {kept, mask},
              else: {Map.delete(kept, :animate_enter), mask ||| @bits.animate_enter}
 
@@ -1579,6 +1583,26 @@ defmodule EmergeSkia.FeatureProjection do
             not match?({:image, _, _}, first[:background]) and
             extended_regular?(:el, attrs, spec)))
   end
+
+  defp content_lifecycle?(:column, %{width: :fill, height: :content} = a, spec, direction) do
+    is_nil(a[:animate]) and is_nil(a[:animate_change]) and is_nil(a[:layout_rotate]) and
+      is_nil(a[:layout_scale]) and no_overrides?(a) and content_keys?(spec, direction) and
+      (direction == :enter or is_nil(a[:animate_enter]) or
+         content_keys?(
+           Emerge.Engine.AttrValidation.normalize_animation!(:animate_enter, a.animate_enter),
+           :enter
+         ))
+  end
+
+  defp content_lifecycle?(_, _, _, _), do: false
+
+  defp content_keys?(%{repeat: :once, keyframes: [first, last]}, direction)
+       when map_size(first) == 1 and map_size(last) == 1 do
+    {pixel, natural} = if direction == :enter, do: {first, last}, else: {last, first}
+    match?(%{height: {:px, n}} when n <= 65_536, pixel) and natural == %{height: :content}
+  end
+
+  defp content_keys?(_, _), do: false
 
   defp exit_axes(%{keyframes: [first | _] = rows} = spec, attrs) do
     axes = Enum.filter([:width, :height], &Map.has_key?(first, &1))

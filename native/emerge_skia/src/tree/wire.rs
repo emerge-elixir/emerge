@@ -471,7 +471,7 @@ fn decode_funded(
     let mut key_lists = key_bindings::Offsets::default();
     let mut r = Reader(raw);
     let mut a = Attrs::default();
-    let mut largest_px = [0.; 2];
+    let mut largest_px = [0f64; 2];
     let mut pixel_axes = [false; 2];
     let mut literal_fill = [false; 2];
     let mut literal_content_height = false;
@@ -481,6 +481,7 @@ fn decode_funded(
     let mut regular = None;
     let mut declared_change = None;
     let mut entrance = None;
+    let mut content_enter = None;
     let mut fill_enter_at = None;
     let (mut fade_enter, mut fade_return) = (None, None);
     let mut box_keys = None;
@@ -501,7 +502,7 @@ fn decode_funded(
                     || (shape == Shape::Text && i == 0))
                     .then_some(&mut a.declared_axes[i]);
                 let (len, largest, floor) = r.length(raw, axis)?;
-                largest_px[i] = largest;
+                largest_px[i] = largest_px[i].max(largest);
                 if i == 0 {
                     (a.sizing.width, a.line_floor) = (len, floor);
                 } else {
@@ -606,7 +607,16 @@ fn decode_funded(
                     return Err("expected one exit declaration".into());
                 }
                 let offset = (raw.len() - r.0.len()) as u32;
-                let axes = regular::validate_exit(r.block()?)?;
+                let data = r.block()?;
+                let axes = regular::validate_exit(data)?;
+                if live
+                    && axes.is_none()
+                    && shape == Shape::Column
+                    && let Some(px) = regular::content_height(data, true)
+                {
+                    a.secondary_policy_at = offset | Attrs::CONTENT_EXIT | (2 << 30);
+                    largest_px[1] = largest_px[1].max(px);
+                }
                 if !shape.layout_container() && axes.is_some_and(|axes| axes != 0) {
                     return Err("size-changing exit requires a layout container".into());
                 }
@@ -650,7 +660,8 @@ fn decode_funded(
                     }
                 }
             }
-            66 if still_font_enter.is_none()
+            66 if content_enter.is_none()
+                && still_font_enter.is_none()
                 && entrance.is_none()
                 && still_enter.is_none()
                 && fade_enter.is_none()
@@ -660,6 +671,11 @@ fn decode_funded(
                 let data = r.block()?;
                 let (spec, reach) = match regular::Spec::decode(raw, data) {
                     Ok(s) => s,
+                    Err(e) if shape == Shape::Column => {
+                        let px = regular::content_height(data, false).ok_or(e)?;
+                        content_enter = Some((offset, px));
+                        continue;
+                    }
                     Err(e) if shape == Shape::El => {
                         if let Some((i, scale)) = regular::Spec::mixed_fill(data, true) {
                             fade_enter = Some((i, offset, scale));
@@ -720,6 +736,31 @@ fn decode_funded(
     }
     if !r.0.is_empty() {
         return Err("trailing attribute bytes".into());
+    }
+    if content_enter.is_some() || a.content_exit() {
+        if !literal_content_height
+            || a.sizing.width != Length::Fill
+            || layout_angle
+            || a.layout_scale.is_some()
+            || states.any()
+            || a.animation.sampled()
+            || declared_change.is_some()
+            || entrance.is_some()
+            || a.exit_axes() != 0 && !a.content_exit()
+        {
+            return Err(
+                "a content height lifecycle requires a plain fill-width, content-height Column"
+                    .into(),
+            );
+        }
+        if let Some((at, px)) = content_enter {
+            largest_px[1] = largest_px[1].max(px);
+            if live {
+                a.motion_effect = MotionEffect::Enter;
+                a.enter_geometry = Subtree::ENTER_CONTENT;
+                a.animation.set_offset(at);
+            }
+        }
     }
     // A container exit takes the installed ordinary extent on its captured axes.
     for (i, pixel) in pixel_axes.into_iter().enumerate() {

@@ -229,6 +229,19 @@ impl Subtree {
             || self.mounts == 0 && self.children.pool & Dependencies::NONEMPTY == 0
     }
     pub fn with_layout(mut self, shape: Shape, a: &Attrs) -> Result<Self, String> {
+        if self.enter_geometry & Self::ENTER_CONTENT != 0
+            && (a.sizing.height != Length::Content
+                || a.sizing.width != Length::Fill
+                || a.rotation != Rotation::default()
+                || a.layout_scale.is_some()
+                || a.states.any()
+                || a.animation.sampled() && !a.content_enter())
+        {
+            return Err(
+                "a captured content entrance requires a plain fill-width, content-height Column"
+                    .into(),
+            );
+        }
         let fill_enter = self.fill_enter() || a.has_fill_enter();
         let fade = self.captured_mixed_fill().or(a.mixed_fill_axis());
         let scaled = (self.enter_geometry | a.enter_geometry) & Self::ENTER_SCALE != 0;

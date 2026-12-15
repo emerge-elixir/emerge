@@ -2,6 +2,7 @@
 //! detached tree has no presented removal from which to start a clock.
 use super::*;
 mod cohorts;
+mod disclosure;
 mod identity;
 mod list_row;
 mod moves;

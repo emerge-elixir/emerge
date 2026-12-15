@@ -1498,7 +1498,7 @@ impl Layers {
     pub(super) fn invalidate_linear_operand(&mut self, e: &Elements, k: Key) {
         let pass = match (e.slots[k].shape, e.attrs[k].motion_effect) {
             (Shape::Row, MotionEffect::ContentWidth) => Measure,
-            (Shape::Column, MotionEffect::ContentHeight) => Reflow,
+            (Shape::Column, MotionEffect::ContentHeight | MotionEffect::OpeningHeight) => Reflow,
             _ => return,
         };
         e.attrs.motion.set_intrinsic_operand(k, None);
@@ -1538,7 +1538,8 @@ impl Layers {
             return;
         }
         let natural = match (i, effect) {
-            (0, MotionEffect::ContentWidth) | (1, MotionEffect::ContentHeight) => false,
+            (0, MotionEffect::ContentWidth)
+            | (1, MotionEffect::ContentHeight | MotionEffect::OpeningHeight) => false,
             (0, MotionEffect::RowKeyframes(true)) | (1, MotionEffect::ColumnKeyframes(true)) => {
                 true
             }
@@ -1549,7 +1550,9 @@ impl Layers {
         }
         let scale = self.context[k].inputs.scale;
         let b = e.attrs[k].sizing;
-        let column = effect == MotionEffect::ContentHeight && e.slots[k].shape == Shape::Column;
+        let opening = effect == MotionEffect::OpeningHeight;
+        let column =
+            opening || effect == MotionEffect::ContentHeight && e.slots[k].shape == Shape::Column;
         let row = effect == MotionEffect::ContentWidth && e.slots[k].shape == Shape::Row;
         let content = if column || row {
             // Read the ordinary intrinsic demand, not the sampled box.
@@ -1562,7 +1565,8 @@ impl Layers {
                     return self.natural_measure(e, k, 0).w;
                 }
                 let mut cx = self.reflow_context(e, k, Basis::Offered, Length::Content);
-                Shape::Column.reflow(e, k, &mut cx).fit
+                let height = Shape::Column.reflow(e, k, &mut cx).fit;
+                if opening { height / scale } else { height }
             })
         } else {
             e.children(k).first().map_or(0., |&c| {
@@ -1581,6 +1585,8 @@ impl Layers {
                 content + top + bottom
             };
             e.measured_length_operand(k, i, target, self.viewport);
+        } else if opening {
+            e.attrs.motion.open_height(k, content);
         } else {
             e.attrs.bind_measured_size(k, content, scale);
             if column || row {
@@ -1590,8 +1596,10 @@ impl Layers {
         if e.attrs[k].sizing.axis(i) != b.axis(i) {
             self.constrained.discard(k);
         }
-        if effect == MotionEffect::ContentHeight
-            && let Length::Px(px) = e.attrs[k].sizing.height
+        if matches!(
+            effect,
+            MotionEffect::ContentHeight | MotionEffect::OpeningHeight
+        ) && let Length::Px(px) = e.attrs[k].sizing.height
             && self
                 .fit
                 .get(k)

@@ -370,6 +370,17 @@ defmodule Emerge.UI.Animation do
   successor, opacity returns to its plain value when the entrance ends,
   even while the cell keeps its share for a slower sibling.
 
+  To disclose a group of rows, mount a keyed `column/2` with `width(fill())`
+  and `height(content())`. Its entrance follows the current content height,
+  including spacing and nested groups. The reverse exit starts at the last
+  displayed height even if the group is removed before it finishes opening.
+
+      column([
+        key(:details), width(fill()), height(content()), scrollbar_y(),
+        Animation.animate_enter([[height(px(0))], [height(content())]], 180, :ease_out),
+        Animation.animate_exit([[height(content())], [height(px(0))]], 150, :ease_in)
+      ], rows)
+
   A fixed-pixel El can enter with layout `scale/1` or `rotate/1`. A later
   edit can replace that declaration with a regular `Transform.scale/1` or
   `Transform.rotate/1` animation, or vice versa. The release uses the new

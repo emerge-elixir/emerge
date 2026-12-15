@@ -354,6 +354,32 @@ fn check_duration(ms: f64, cycles: Option<u32>) -> Result<()> {
     }
     Ok(())
 }
+// Exactly one length per row. The content endpoint comes from ordinary
+// Column Reflow on entry and the installed local extent on removal.
+pub(super) fn content_height(data: &[u8], exit: bool) -> Option<f64> {
+    let mut r = Reader(data);
+    if r.count().ok()? != 2 {
+        return None;
+    }
+    let mut key = || {
+        let mut row = Reader(r.block().ok()?);
+        if row.count().ok()? != 1 || row.byte().ok()? != 2 {
+            return None;
+        }
+        let length = row.animation_length(true).ok()?;
+        row.0.is_empty().then_some(length)
+    };
+    let mut pair = [key()?, key()?];
+    if exit {
+        pair.reverse();
+    }
+    let [Length::Px(px), Length::Content] = pair else {
+        return None;
+    };
+    let (ms, _, cycles) = timing(&mut r, true).ok()?;
+    check_duration(ms, cycles).ok()?;
+    (px <= ENTER_OFFSET_LIMIT).then_some(px)
+}
 pub(super) fn validate_exit(data: &[u8]) -> Result<Option<u8>> {
     let mut r = Reader(data);
     let reach = rows(&mut r, Mode::Exit, data)?;
@@ -762,7 +788,10 @@ impl Spec {
         if self.fill_scalar {
             Self::bind_fill_axis(captured, a);
         }
-        if captured.attrs.has_fill_enter() {
+        if captured.attrs.content_enter() {
+            a.motion_effect = MotionEffect::OpeningHeight;
+            self.open_height(&captured.raw, pos, 0., a);
+        } else if captured.attrs.has_fill_enter() {
             // Bind the captured allocation table; fitting installs its pixel width.
             a.motion_effect = MotionEffect::RowKeyframes(false);
             a.sizing.width = Length::Fill;
@@ -1092,16 +1121,26 @@ impl Spec {
         }
     }
     pub fn apply(self, raw: &[u8], pos: f64, a: &mut Attrs) -> bool {
-        self.apply_from(raw, pos, a, None)
+        self.apply_selected(raw, pos, a, None, 0)
     }
-    pub fn apply_from(
+    pub fn open_height(self, raw: &[u8], pos: f64, content: f64, a: &mut Attrs) {
+        let (_, start) = self.fields(raw, 0).next().unwrap();
+        a.sizing.height = Length::Px(start + (content - start) * self.eased(pos));
+    }
+    pub fn apply_exit(
         self,
-        raw: &[u8],
+        source: &declaration::Block,
         pos: f64,
         a: &mut Attrs,
-        from: Option<motion::exit::Pose>,
+        from: motion::exit::Pose,
     ) -> bool {
-        self.apply_selected(raw, pos, a, from, 0)
+        if source.attrs.content_exit() {
+            let (_, end) = self.fields(&source.raw, 1).next().unwrap();
+            let start = from.length(1);
+            let height = Length::Px(start + (end - start) * self.eased(pos));
+            return std::mem::replace(&mut a.sizing.height, height) != height;
+        }
+        self.apply_selected(&source.raw, pos, a, Some(from), 0)
     }
     pub fn apply_selected(
         self,

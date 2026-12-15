@@ -368,6 +368,7 @@ enum MotionEffect {
     FontMetrics, // sampled strike demand, not a local layout scale
     Enter,
     FillEnter,
+    OpeningHeight, // effective pose only, until the content entrance releases
     ChangeWidth,
     ChangeGroup(u8, Option<PaintDemand>),
     ChangePadding,
@@ -661,6 +662,13 @@ impl Attrs {
     fn has_art(&self) -> bool {
         self.image_src.len != 0
     }
+    const CONTENT_EXIT: u32 = 1 << 29;
+    fn content_exit(&self) -> bool {
+        self.secondary_policy_at & Self::CONTENT_EXIT != 0
+    }
+    fn content_enter(&self) -> bool {
+        self.enter_geometry & Subtree::ENTER_CONTENT != 0
+    }
     fn exit_axes(&self) -> u8 {
         (self.secondary_policy_at >> 30) as u8
     }
@@ -687,7 +695,7 @@ impl Attrs {
     }
     fn exit_offset(&self) -> usize {
         if self.animation.has_exit() {
-            (self.secondary_policy_at & 0x3fff_ffff) as usize
+            (self.secondary_policy_at & (Self::CONTENT_EXIT - 1)) as usize
         } else {
             0
         }
@@ -738,6 +746,7 @@ impl Subtree {
     // instead needs proof of its linear site, even after its declaration is withdrawn.
     const INK_SHIFT: u32 = 10;
     const ENTER_SCALE: u32 = 1 << 16;
+    const ENTER_CONTENT: u32 = 1 << 18;
     const ENTER_TURN: u32 = 1 << 17;
     const ENTER_LAYOUT: u32 = Self::ENTER_SCALE | Self::ENTER_TURN;
     const MIXED_FILL: u32 = 1 << 14;

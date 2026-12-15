@@ -73,12 +73,16 @@ impl Pose {
         if a.exit_axes() == 0 && !a.bounded_pixel_axes(axes) {
             return Ok(Self { held: 0, ..self });
         }
-        if !a.bounded_pixel_axes(axes) {
+        // A measured list can exceed the literal key limit. Only the installed
+        // height is captured, never a new content query on the departing tree.
+        let limit = if a.content_exit() && axes == 2 {
+            f64::MAX
+        } else if a.bounded_pixel_axes(axes) {
+            wire::ENTER_OFFSET_LIMIT
+        } else {
             return Err("departing size requires bounded literal axes".into());
-        }
-        if (0..2).any(|i| {
-            axes & (1 << i) != 0 && !(0. ..=wire::ENTER_OFFSET_LIMIT).contains(&self.length(i))
-        }) {
+        };
+        if (0..2).any(|i| axes & (1 << i) != 0 && !(0. ..=limit).contains(&self.length(i))) {
             return Err("installed exit extent exceeds pixel range".into());
         }
         Ok(Self { held: axes, ..self })
