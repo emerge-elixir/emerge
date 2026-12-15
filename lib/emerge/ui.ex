@@ -108,7 +108,7 @@ defmodule Emerge.UI do
   - `rotate/1` for layout-aware element rotation
   - `focus_on_mount/0` to focus an element on first mount
   - `clip_nearby/0` to clip nearby escapes under the host
-  - `image_fit/1` for `image/2` and `video/2`
+  - `image_fit/1` for `image/2`, `svg/2` and `video/2`
 
   ```elixir
   Input.text([key(:search), focus_on_mount()], state.query)
@@ -641,7 +641,10 @@ defmodule Emerge.UI do
   def clip_nearby, do: {:clip_nearby, true}
 
   @doc """
-  Set image fit mode for `image/2` and `video/2`.
+  Set the foreground fit for `image/2`, `svg/2` or `video/2`.
+
+  Other elements reject this attribute. For a background, set the fit on
+  `Emerge.UI.Background.image/2` instead.
 
   - `:contain` keeps the full source visible inside the element bounds
   - `:cover` fills the bounds and crops if necessary

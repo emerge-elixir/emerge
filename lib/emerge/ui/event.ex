@@ -699,7 +699,8 @@ defmodule Emerge.UI.Event do
 
   Use `on_change/1` with `Emerge.UI.Input.text/2` or
   `Emerge.UI.Input.multiline/2` to receive a binary payload. Use it with
-  `Emerge.UI.Input.slider/2` to receive a numeric payload.
+  `Emerge.UI.Input.slider/2` to receive a numeric payload. Other elements
+  reject this handler. Attach it directly to the input, not its container.
 
   Text editing and slider dragging still work without this handler;
   `on_change/1` only controls whether a message is emitted when the value

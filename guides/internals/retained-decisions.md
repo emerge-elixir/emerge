@@ -567,3 +567,9 @@ Accept either or both scrollbars on `Input.multiline/2`. As in v0.5.1, the field
 Use the same offset for ink, selection, installed pointer picks and IME geometry. Do not follow a stationary caret on each scroll frame. Focus, edits, new selections and geometry changes can bring it back with minimal movement. A fresh app position takes precedence; an automatic reveal supersedes stale input without manufacturing callbacks. Keep the existing private vertical reveal when Y is not enabled. [Installed and detached editors](../../test/emerge_skia/multiline_scroll_test.exs) · [Five readers, both headrooms and stale receipts](../../native/emerge_skia/src/tree/tests/scrolling/multiline.rs).
 
 Keep enabled scrollbars rejected on Image/SVG and `Input.text/2`. The release accepted the tags but gave these leaves no separate scroll range. A single-line editor already follows its caret. To pan an image, give it a larger box inside a smaller scrollable container. A rejected patch must not replace the displayed frame or advance the accepted revision.
+
+### D38. Restrict foreground fit and change handlers to their owners
+
+`image_fit/1` belongs to `image/2`, `svg/2` and `video/2`. A container with a file background still uses the fit in `Background.image/2`. `Event.on_change/1` belongs to `Input.text/2`, `Input.multiline/2` and `Input.slider/2`. A parent does not receive a child's changes by declaring its own handler.
+
+v0.5.1 accepted these attributes on unrelated elements but did not use them there. Keep rejecting those declarations and name the supported owners instead of reporting a wire tag. [Detached renders, live uploads and patches](../../test/emerge_skia/attribute_owners_test.exs) cover both fit modes, all six supported owners and a valid retry against the unchanged revision.

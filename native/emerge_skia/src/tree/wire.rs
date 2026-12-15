@@ -567,7 +567,17 @@ fn decode_funded(
                 *slot = (raw.len() - r.0.len()) as u32;
                 r.signed()?;
             }
+            54 if matches!(shape, Shape::Image | Shape::Video) => {
+                a.image_fit = r.image_fit(false)?
+            }
+            54 => return Err("image_fit/1 requires image/2, svg/2 or video/2".into()),
             56 if shape.editor() || shape == Shape::Slider => a.actions.set(56, r.flag()?),
+            56 => {
+                return Err(
+                    "Event.on_change/1 requires Input.text/2, Input.multiline/2 or Input.slider/2"
+                        .into(),
+                );
+            }
             87 => a.scroll.emit = r.flag()?,
             30 => a.text_align = Some(r.alignment("text alignment")?),
             12 => r.background(&mut a, raw, shape)?,

@@ -36,7 +36,6 @@ impl Payload for Video {
                 }
                 a.leaf.0[0] = at;
             }
-            54 => a.image_fit = r.image_fit(false)?,
             55 => {
                 r.number()?;
                 r.number()?;
