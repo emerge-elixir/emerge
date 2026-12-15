@@ -1443,3 +1443,9 @@ Extend the independent offer to a height driver and to a content change on the e
 **Checks.** All 15 [actor probes](checkpoints/animation/feedback-sites.exs) moved. The public matrix passed six consecutive runs; 102 focused public checks passed. Both strict library Clippy profiles passed. Eight 5k workloads had zero warm heap calls and zero passive visits. All six 20k fitting edits had zero heap calls during apply, commit, install and refresh/seal (not preparation or reclamation). The 20k clickable rows delivered a frame under default limits; peak RSS was 559.33 MiB above renderer start.
 
 **Final verification.** Default Rust 1,072 passed / 8 ignored; CPU-only 1,041 / 7. Test Clippy retained 23 existing warnings. Full Mix passed 1,504 (15 doctests, 1,489 tests), 49 excluded, seed 17, max cases 3. The historical verifier checked 1,187 records and 626 references. Of the 504 Partial cases at `4e773a1`, 490 moved to Witness, eight to Changed and three to Retired. Of the last 75, 72 are resolved. Only the deferred drawing optimizations T0252, T0253 and T0256 remain Partial. Current totals: 1,004 Witness, 3 Partial, 0 Gap, 58 Changed, 122 Retired.
+
+## §209 — Rust 1.91 source build after §208
+
+Reproduce the reported `if let` match-guard error on the declared minimum compiler. Move the reflow probe into the error arm, preserving the regular, reflow, linear-pool and rejection order. Check with Rust 1.91 and run the native and Mix suites against the rebuilt NIF. Do not change the minimum Rust version, artifact selection or animation eligibility.
+
+**Result.** Rust 1.91.0 reproduced E0658 at `wire.rs:614` on the original source. The same let chain is stable inside the `Err` arm. After the change, `cargo +1.91.0 check --locked --offline` passed for both `--lib` and `--tests`. On stable 1.98.0 the release NIF rebuilt, 1,072 Rust tests passed (8 ignored), strict library Clippy passed and 223 focused Mix checks passed. No toolchain or feature changes.

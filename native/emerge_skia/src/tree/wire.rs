@@ -610,15 +610,15 @@ fn decode_funded(
                 let data = r.block()?;
                 match regular::Spec::decode(raw, data) {
                     Ok(s) => regular = Some(s),
-                    Err(_)
+                    Err(e) => {
                         if shape.reflow_card(0)
                             && let Some(keys) = regular::Spec::reflow_keys(data)
-                            && shape.reflow_card(keys.0) =>
-                    {
-                        reflow_keys = Some(keys)
-                    }
-                    Err(e) if matches!(shape, Shape::El | Shape::Row | Shape::Column) => {
-                        if let Some(keys) = regular::Spec::box_keys(data) {
+                            && shape.reflow_card(keys.0)
+                        {
+                            reflow_keys = Some(keys);
+                        } else if !matches!(shape, Shape::El | Shape::Row | Shape::Column) {
+                            return Err(e);
+                        } else if let Some(keys) = regular::Spec::box_keys(data) {
                             box_keys = Some(keys);
                         } else if shape == Shape::El
                             && let Some((i, _)) = regular::Spec::mixed_fill(data, false)
@@ -638,7 +638,6 @@ fn decode_funded(
                                 Some(regular::StillLengths::read(data, shape).map_err(|_| e)?);
                         }
                     }
-                    Err(e) => return Err(e),
                 }
             }
             66 if still_font_enter.is_none()
