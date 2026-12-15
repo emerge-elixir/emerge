@@ -171,11 +171,18 @@ defmodule Emerge.UI.Animation do
   width from pixels to fill without declaring a static width. The Slider still
   imposes the full travel and the current value’s fraction of that travel.
 
-  A WrappedRow or Column of fixed pixel cells, alone in a fixed-width Row,
-  can alternate pixel and fill width keys while changing height from pixels
-  to `content()`. The height curve keeps its installed start and duration.
-  As cells wrap, its destination is the natural height at the current width.
-  After the change finishes, height follows content without another transition.
+  A WrappedRow, Column, Paragraph or TextColumn of fixed pixel cells, alone
+  in a fixed-width Row, can alternate pixel and fill width keys while changing
+  height between pixels and `content()`. A Slider with fixed-height rails and
+  a fixed-size thumb can do the same. Put the change on the moving child,
+  or give the child `height(content())` and put the change on the Row.
+  Except for Column, you can also swap width and height in this pattern.
+
+  As cells wrap, the height target follows the natural height at the current
+  width without restarting either clock. After the change finishes, height
+  follows content immediately. An explicit retarget starts from the last
+  displayed size when the replacement frame is installed. A failed or
+  discarded frame spends none of the new duration.
 
   A two-key animation can take both pixel dimensions of an El to `fill()`
   together in a fixed Row or Column, alone or with a passive fill sibling.

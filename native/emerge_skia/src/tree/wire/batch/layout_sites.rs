@@ -151,7 +151,12 @@ impl Batch {
     fn check_content_site(&self, e: &Elements, id: u64) -> Result<()> {
         self.check_exit_site(e, id)?;
         let (shape, owner) = self.declaration(e, id);
-        if owner.reflow_change().is_some() && self.site_parent(e, id).is_none() {
+        if (owner.reflow_driver().is_some()
+            || shape != Shape::Row && owner.reflow_change().is_some())
+            && !self
+                .site_parent(e, id)
+                .is_some_and(|p| self.declaration(e, p).0 == Shape::Row)
+        {
             return Err("a reflow change requires an ordinary parent".into());
         }
         if owner.weighted_parent()
@@ -314,7 +319,10 @@ impl Batch {
         }
         let parent = self.site_parent(e, id).map(|p| self.declaration(e, p).0);
         if shape == Shape::Row {
-            return if matches!(parent, Some(Shape::Row | Shape::WrappedRow)) {
+            return if matches!(parent, Some(Shape::Row | Shape::WrappedRow))
+                || self.layout_children(e, id).next().is_some_and(|c| {
+                    self.declaration(e, c).1.motion_effect == MotionEffect::ReflowDriver(1)
+                }) {
                 Ok(())
             } else {
                 Err("content width Row requires an ordinary Row or WrappedRow parent".into())
@@ -341,7 +349,54 @@ impl Batch {
         }
         Ok(())
     }
+    // One ordinary edge, including an attrs-only edit under a resident Row.
+    // Withdrawal may replace the driver by plain fill during a pixel change.
+    fn check_reflow_lane(&self, e: &Elements, id: u64, stats: &Subtree) -> Result<()> {
+        let (_, host) = self.declaration(e, id);
+        let parent = matches!(host.motion_effect, MotionEffect::ReflowParent(_));
+        if !parent && !stats.children.reflow_driver {
+            return Ok(());
+        }
+        let invalid = "a reflow change needs an independent pixel Row";
+        let c = self.layout_children(e, id).next().ok_or(invalid)?;
+        let (kind, card) = self.declaration(e, c);
+        if stats.direct != 1 {
+            return Err(invalid.into());
+        }
+        let Some(axis) = card.reflow_driver() else {
+            let i = host.reflow_change().ok_or(invalid)?;
+            if kind.reflow_card(1 - i)
+                && matches!(host.sizing.axis(i), Length::Px(_))
+                && card.sizing.axis(i) == Length::Content
+                && card.sizing.axis(1 - i) == Length::Fill
+                && !card.animation.sampled()
+            {
+                return Ok(());
+            }
+            return Err(invalid.into());
+        };
+        let qualified = if card.reflow_change().is_some() {
+            !host.animation.sampled()
+                && !host.states.any()
+                && !host.scroll.port()
+                && host.rotation == Rotation::default()
+                && host.layout_scale.is_none()
+        } else {
+            host.reflow_change() == Some(1 - axis)
+                || axis == 1 && host.motion_effect == MotionEffect::ContentWidth
+        };
+        if !qualified || !matches!(host.sizing.axis(axis),Length::Px(v) if v<=CHANGE_WIDTH_LIMIT) {
+            return Err(invalid.into());
+        }
+        Ok(())
+    }
     pub(super) fn check_layout_sites(&self, e: &Elements, outside: Option<Key>) -> Result<()> {
+        if let Some(p) = outside.filter(|&p| e.slots[p].shape == Shape::Row) {
+            let id = e.slots[p].id;
+            if self.get(id).is_none() {
+                self.check_reflow_lane(e, id, &e.slots[p].stats)?;
+            }
+        }
         // Most edited rails are covered by the slider order below. An attrs-only
         // patch may instead target a rail directly, outside its parent's record.
         if let Some(p) = outside.filter(|&p| e.slots[p].shape == Shape::Slider) {
@@ -358,6 +413,9 @@ impl Batch {
         // An inline El owns its panel(s); its ordinary Text only supplies
         // fragments. Check that source even on a closed move into prose.
         for s in &self.entries {
+            if s.shape == Shape::Row {
+                self.check_reflow_lane(e, s.id, &s.stats)?;
+            }
             // Folded ancestors include pools outside a sparse child edit. A
             // viewport offer is not inherited on a move below another root.
             let kids = s.stats.children;
@@ -401,6 +459,7 @@ impl Batch {
                 self.check_text_site(e, s.id)?;
             }
             if s.shape == Shape::El
+                || self.declaration(e, s.id).1.reflow_driver().is_some()
                 || self.declaration(e, s.id).1.reflow_change().is_some()
                 || self.declaration(e, s.id).1.weighted_parent()
                 || s.shape == Shape::Row

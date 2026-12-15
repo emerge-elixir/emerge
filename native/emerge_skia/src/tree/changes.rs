@@ -638,6 +638,8 @@ impl Layers {
         }
         if old.motion_effect != next.motion_effect || !std::ptr::eq(old_raw, e.raw(k)) {
             match next.motion_effect {
+                _ if next.reflow_change() == Some(0) => self.enqueue(Pass::Measure, k, e),
+                _ if next.reflow_change() == Some(1) => self.enqueue(Pass::Reflow, k, e),
                 MotionEffect::ContentWidth | MotionEffect::RowKeyframes(true) => {
                     self.enqueue(Pass::Measure, k, e)
                 }

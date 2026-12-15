@@ -31,7 +31,7 @@ impl Track {
         }
         let effect = self.source.attrs.motion_effect;
         match effect {
-            MotionEffect::NaturalParent(a) => Some(a as usize),
+            MotionEffect::ReflowDriver(a) | MotionEffect::NaturalParent(a) => Some(a as usize),
             _ => effect.viewport_axis().or(effect.keyframe_axis()),
         }
     }
@@ -215,8 +215,8 @@ impl Elements {
                     k,
                 ));
             }
-            if let Some(i) = a.reflow_change() {
-                return Some((Request::Offer(k, 1 - i), k));
+            if let Some(i) = a.reflow_driver() {
+                return Some((Request::Offer(k, i), k));
             }
             if let Some(i) = a.shared_change_axis() {
                 return self.layout_parent(k).map(|p| (Request::Change(p, i), k));

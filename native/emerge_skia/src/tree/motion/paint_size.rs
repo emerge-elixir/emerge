@@ -77,9 +77,15 @@ impl Motion {
     pub(in crate::tree) fn reflow_operand(&mut self, k: Key, i: usize, n: f32) {
         let t = self.tracks.get_mut(&k).unwrap();
         t.intrinsic_operand.set(Some(n));
-        let (run, _, _) = t.paint_size().unwrap();
+        let (run, _) = t.axis_run(i).unwrap();
         let (size, done) = run.natural(self.sampled_at.unwrap_or(t.start), f64::from(n));
-        t.set_reflow_size(i, size.value().unwrap(), done);
+        if matches!(t.property, Property::ChangeSize(_)) {
+            t.current = size;
+            t.terminal = done;
+            fields::Field::ALL[i].write(size.value().unwrap(), &mut t.pose);
+        } else {
+            t.set_reflow_size(i, size.value().unwrap(), done);
+        }
     }
     // Invalidation can refer to an older publication. Use the already parsed
     // row table on ordinary ticks, never a new spec to interpret old bytes.

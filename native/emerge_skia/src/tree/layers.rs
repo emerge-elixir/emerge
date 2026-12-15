@@ -1504,19 +1504,36 @@ impl Layers {
         e.attrs.motion.set_intrinsic_operand(k, None);
         self.enqueue(pass, k, e);
     }
+    // Do not feed the sampled pixel size back into its own content goal.
+    fn natural_measure(&mut self, e: &Elements, k: Key, axis: usize) -> Demand {
+        let mut b = e.attrs[k].sizing;
+        if axis == 0 {
+            b.width = Length::Content;
+        } else {
+            b.height = Length::Content;
+        }
+        self.measure_box(
+            e,
+            k,
+            b,
+            self.child_heights(e, k, None),
+            self.context[k].inputs.scale,
+        )
+    }
     // Independent content operands become available in dependency order: a
     // child's preferred width before Measure, or its wrapped height before
     // Reflow. Refresh the installed curve, not the result of the layout pass.
     fn refresh_length_operand(&mut self, e: &mut Elements, k: Key, i: usize) {
         let effect = e.attrs[k].motion_effect;
-        if e.attrs[k].reflow_change() == Some(i)
-            && e.attrs.authored(k).sizing.axis(i) == Length::Content
+        if i == 0
+            && e.attrs.version.is_some()
+            && e.attrs[k].reflow_change() == Some(0)
+            && e.attrs.authored(k).sizing.width == Length::Content
         {
-            let mut cx = self.reflow_context(e, k, Basis::Offered, Length::Content);
-            let h = e.slots[k].shape.reflow(e, k, &mut cx).fit;
+            let w = self.natural_measure(e, k, 0).w;
             e.attrs
                 .motion
-                .reflow_operand(k, i, h / self.context[k].inputs.scale);
+                .reflow_operand(k, 0, w / self.context[k].inputs.scale);
             self.constrained.discard(k);
             return;
         }
@@ -1542,19 +1559,7 @@ impl Layers {
                     self.content_operand_edges += e.children(k).len();
                 }
                 if row {
-                    let heights = self.child_heights(e, k, None);
-                    return self
-                        .measure_box(
-                            e,
-                            k,
-                            BoxStyle {
-                                width: Length::Content,
-                                ..b
-                            },
-                            heights,
-                            scale,
-                        )
-                        .w;
+                    return self.natural_measure(e, k, 0).w;
                 }
                 let mut cx = self.reflow_context(e, k, Basis::Offered, Length::Content);
                 Shape::Column.reflow(e, k, &mut cx).fit
@@ -1921,7 +1926,25 @@ impl Layers {
         let n = &e.slots[k];
         let b = e.attrs[k].sizing;
         let width = self.width[k];
-        let known = self.use_fit(k, width);
+        // Resolve the natural operand with the current width. Reuse the sites
+        // that this ordinary pass produced; never lay out a paragraph twice.
+        let known = if e.attrs.version.is_some()
+            && e.attrs[k].reflow_change() == Some(1)
+            && e.attrs.authored(k).sizing.height == Length::Content
+        {
+            let scale = self.context[k].inputs.scale;
+            let measured = self.natural_measure(e, k, 1).h;
+            let mut cx = self.reflow_context(e, k, Basis::Offered, Length::Content);
+            cx.measured_height = measured;
+            let content = n.shape.reflow(e, k, &mut cx).fit;
+            let offer = cx.row_offer;
+            e.attrs.motion.reflow_operand(k, 1, content / scale);
+            self.constrained.discard(k);
+            let h = e.attrs[k].sizing.height.resolve(content, || scale);
+            Some(Fit::from_heights(e, k, width.outer, h.into(), offer))
+        } else {
+            self.use_fit(k, width)
+        };
         if self.in_document_flow(e, k)
             && n.parent
                 .is_none_or(|p| self.use_fit(p, self.width[p]).is_none())
@@ -1971,7 +1994,9 @@ impl Layers {
                         && (e.attrs[p].sizing.height.fits_content_height()
                             || matches!(
                                 e.attrs[p].motion_effect,
-                                MotionEffect::ContentHeight | MotionEffect::ColumnKeyframes(true)
+                                MotionEffect::ContentHeight
+                                    | MotionEffect::ReflowParent(1)
+                                    | MotionEffect::ColumnKeyframes(true)
                             ))
                     {
                         self.enqueue(Reflow, p, e);

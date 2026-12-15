@@ -430,6 +430,7 @@ impl Attrs {
             self.motion_effect,
             MotionEffect::ChangeWidth
                 | MotionEffect::PaintSize(..)
+                | MotionEffect::ReflowParent(_)
                 | MotionEffect::ChangeHeight
                 | MotionEffect::ShareWidth
                 | MotionEffect::ShareHeight
@@ -441,6 +442,14 @@ impl Attrs {
 pub(super) mod states;
 fn decode_attrs(raw: &[u8], shape: Shape) -> Result<(Attrs, key_bindings::Offsets)> {
     decode_funded(raw, shape, None, &Default::default(), false)
+}
+impl Shape {
+    fn reflow_card(self, axis: usize) -> bool {
+        matches!(
+            self,
+            Self::WrappedRow | Self::Paragraph | Self::TextColumn | Self::Slider
+        ) || self == Self::Column && axis == 0
+    }
 }
 fn decode_funded(
     raw: &[u8],
@@ -602,8 +611,9 @@ fn decode_funded(
                 match regular::Spec::decode(raw, data) {
                     Ok(s) => regular = Some(s),
                     Err(_)
-                        if matches!(shape, Shape::WrappedRow | Shape::Column)
-                            && let Some(keys @ (0, _, _)) = regular::Spec::reflow_keys(data) =>
+                        if shape.reflow_card(0)
+                            && let Some(keys) = regular::Spec::reflow_keys(data)
+                            && shape.reflow_card(keys.0) =>
                     {
                         reflow_keys = Some(keys)
                     }
@@ -709,8 +719,14 @@ fn decode_funded(
         }
     }
     if let Some((i, first, mask)) = reflow_keys {
-        let Some((at, MotionEffect::ChangeHeight)) = declared_change.take() else {
-            return Err("a reflow width table needs a height policy".into());
+        let policy = match declared_change.take() {
+            Some((at, effect))
+                if effect == [MotionEffect::ChangeHeight, MotionEffect::ChangeWidth][i] =>
+            {
+                Some(at)
+            }
+            None if a.sizing.axis(1 - i) == Length::Content => None,
+            _ => return Err("a reflow table needs an independent cross policy".into()),
         };
         if entrance.is_some()
             || still_enter.is_some()
@@ -722,18 +738,27 @@ fn decode_funded(
             || a.layout_scale.is_some()
             || a.sizing.padding != [0.; 4]
             || a.decor.border != [0.; 4]
-            || !matches!(a.sizing.height, Length::Content | Length::Px(_))
-            || largest_px[1] > CHANGE_WIDTH_LIMIT
+            || !matches!(a.sizing.axis(1 - i), Length::Content | Length::Px(_))
+            || largest_px[1 - i] > CHANGE_WIDTH_LIMIT
         {
-            return Err("a reflow height change needs a plain pixel or content target".into());
+            return Err("a reflow change needs a plain pixel or content target".into());
         }
-        a.sizing.width = Length::Px(first);
-        a.line_floor = None;
+        if i == 0 {
+            a.sizing.width = Length::Px(first);
+            a.line_floor = None;
+        } else {
+            a.sizing.height = Length::Px(first);
+            a.height_floor = None;
+        }
         largest_px[i] = ENTER_OFFSET_LIMIT;
         largest_px[1 - i] = CHANGE_WIDTH_LIMIT;
         if live {
-            a.motion_effect = MotionEffect::PaintSize((1 - i) as u8, PaintDemand::Reflow);
-            a.shape_at[0] = at as u32;
+            if let Some(at) = policy {
+                a.motion_effect = MotionEffect::PaintSize((1 - i) as u8, PaintDemand::Reflow);
+                a.shape_at[0] = at as u32;
+            } else {
+                a.motion_effect = MotionEffect::ReflowDriver(i as u8);
+            }
             a.shape_at[3] = mask;
         } else {
             a.animation = AnimationDecl::default();
@@ -1036,6 +1061,29 @@ fn decode_funded(
     }
     if a.actions.drag() && a.actions.has_competitor() {
         return Err("on_drag conflicts with activation or swipe".into());
+    }
+    if matches!(
+        a.motion_effect,
+        MotionEffect::ChangeHeight | MotionEffect::ChangeWidth
+    ) && !disjoint
+        && !a.animation.has_exit()
+        && !states.any()
+        && !layout_angle
+        && a.layout_scale.is_none()
+        && !a.scroll.port()
+        && a.sizing.padding == [0.; 4]
+        && a.decor.border == [0.; 4]
+    {
+        let i = usize::from(a.motion_effect == MotionEffect::ChangeHeight);
+        let parent = shape == Shape::Row
+            && pixel_axes[1 - i]
+            && (pixel_axes[i] || i == 1 && literal_content_height);
+        let withdrawn =
+            shape.reflow_card(1 - i) && a.sizing.axis(1 - i) == Length::Fill && pixel_axes[i];
+        if (parent || withdrawn) && largest_px[i] <= CHANGE_WIDTH_LIMIT {
+            a.motion_effect = MotionEffect::ReflowParent(i as u8);
+            largest_px[i] = CHANGE_WIDTH_LIMIT;
+        }
     }
     if a.motion_effect == MotionEffect::ChangeHeight && !pixel_axes[1] && !literal_fill[1] {
         a.motion_effect = MotionEffect::ContentHeight;

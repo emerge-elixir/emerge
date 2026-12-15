@@ -145,7 +145,8 @@ impl Sample {
             {
                 let axis = if matches!(
                     a.motion_effect,
-                    MotionEffect::ContentHeight
+                    MotionEffect::ReflowParent(1)
+                        | MotionEffect::ContentHeight
                         | MotionEffect::ShareHeight
                         | MotionEffect::ChangeHeight
                 ) {
@@ -273,7 +274,10 @@ impl Track {
         }
         if matches!(self.pose.motion_effect, MotionEffect::BoxKeys(_))
             || self.pose.cross_keys()
-            || self.pose.reflow_change().is_some()
+            || matches!(
+                self.pose.motion_effect,
+                MotionEffect::PaintSize(_, PaintDemand::Reflow)
+            )
         {
             change.prior = changes::Prior::BoxSize(self.pose.pixel_keys());
             return;
@@ -515,7 +519,14 @@ impl Track {
         match self.property {
             Property::ChangeGroup(..) => unreachable!("group sampled together"),
             Property::ChangeSize(ref w) => {
-                let (v, done) = w.sample(at);
+                let (v, done) = if let MotionEffect::ReflowParent(i) =
+                    self.source.attrs.motion_effect
+                    && self.source.attrs.sizing.axis(i as usize) == Length::Content
+                {
+                    w.natural(at, self.intrinsic_operand.get().map_or(w.from, f64::from))
+                } else {
+                    w.sample(at)
+                };
                 (v, done, 0)
             }
             Property::Exit(spec, _)

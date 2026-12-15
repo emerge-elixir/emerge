@@ -382,6 +382,8 @@ enum MotionEffect {
     FrozenReveal,
     // Literal main-axis regular track on the allocating Row or Column itself.
     MainPixels,
+    ReflowDriver(u8), // has an independent offer; its parent owns the change
+    ReflowParent(u8),
     BoxKeys(BoxGoal),  // both dimensions use one regular phase
     NaturalParent(u8), // root linear main axis, measured from its independent literal child
     ViewportWidth,
@@ -406,9 +408,18 @@ impl Attrs {
     fn starts_at_natural(&self) -> bool {
         matches!(self.motion_effect, MotionEffect::NaturalParent(_)) && self.shape_at[3] == 2
     }
+    fn reflow_driver(&self) -> Option<usize> {
+        match self.motion_effect {
+            MotionEffect::ReflowDriver(i) => Some(i as usize),
+            MotionEffect::PaintSize(i, PaintDemand::Reflow) => Some(1 - i as usize),
+            _ => None,
+        }
+    }
     fn reflow_change(&self) -> Option<usize> {
         match self.motion_effect {
-            MotionEffect::PaintSize(i, PaintDemand::Reflow) => Some(i as usize),
+            MotionEffect::ReflowParent(i) | MotionEffect::PaintSize(i, PaintDemand::Reflow) => {
+                Some(i as usize)
+            }
             _ => None,
         }
     }
@@ -432,7 +443,7 @@ impl Attrs {
             MotionEffect::PaintSize(i, _) if self.shared_paint_axis().is_some() => {
                 [MotionEffect::ShareWidth, MotionEffect::ShareHeight][i as usize]
             }
-            MotionEffect::PaintSize(i, _) => {
+            MotionEffect::ReflowParent(i) | MotionEffect::PaintSize(i, _) => {
                 [MotionEffect::ChangeWidth, MotionEffect::ChangeHeight][i as usize]
             }
             other => other,
@@ -500,6 +511,7 @@ impl MotionEffect {
                 Self::FillEnter
                     | Self::NaturalParent(_)
                     | Self::BoxKeys(_)
+                    | Self::ReflowDriver(_)
                     | Self::PaintSize(_, PaintDemand::Reflow)
             )
     }
@@ -519,6 +531,7 @@ impl MotionEffect {
     // Axis whose curve needs an offer or an independently measured endpoint.
     fn resolved_axis(self) -> Option<usize> {
         match self {
+            Self::ReflowDriver(i) => Some(i as usize),
             Self::ContentWidth
             | Self::ViewportWidth
             | Self::ShareWidth

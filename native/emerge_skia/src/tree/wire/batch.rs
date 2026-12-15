@@ -373,6 +373,11 @@ impl Batch {
                 if before.changes_size()
                     && !continues_paired_group(before, next, e.slots[k].stats.enter_fields())
                     && before.motion_effect != next.motion_effect
+                    && !matches!(
+                        (before.motion_effect, next.motion_effect),
+                        (MotionEffect::ReflowParent(0), MotionEffect::ContentWidth)
+                            | (MotionEffect::ContentWidth, MotionEffect::ReflowParent(0))
+                    )
                     && !(width_share(before.allocation_effect())
                         && width_share(next.allocation_effect()))
                     && !(height_share(before.allocation_effect())

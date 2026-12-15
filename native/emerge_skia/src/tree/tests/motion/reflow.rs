@@ -173,3 +173,299 @@ fn a_refused_reflow_and_a_dropped_drawing_cannot_advance_or_replace_the_height_r
     }
     assert!(first.rasterize().unwrap() == pinned);
 }
+
+#[derive(Clone, Copy, Debug)]
+struct History {
+    kind: u8,
+    axis: u8,
+    cross: bool,
+    curve: &'static str,
+    looping: bool,
+    scale: f32,
+}
+impl History {
+    fn lanes(self, target: Bytes, ms: f64, driver: Option<Bytes>) -> (Bytes, Bytes) {
+        let Self {
+            kind,
+            axis,
+            cross,
+            curve,
+            looping,
+            ..
+        } = self;
+        let policy = sidebar::policy(if axis == 1 { "height" } else { "width" }, ms, curve);
+        let keys = keyframes(
+            &[
+                block(&[px(axis, 80.)]),
+                block(&[vec![axis, 0]]),
+                block(&[px(axis, 40.)]),
+                block(&[vec![axis, 0]]),
+            ],
+            2000.,
+            curve,
+            if looping { &[1] } else { &[2, 0, 0, 0, 3] },
+        );
+        let mut row = vec![px(axis, 600.), vec![40, 1]];
+        let mut child = vec![driver.unwrap_or(keys), color([255, 0, 0])];
+        if cross {
+            row.push(target);
+            if ms > 0. {
+                row.push(policy);
+            }
+            child.push(vec![3 - axis, 1]);
+        } else {
+            row.push(px(3 - axis, 600.));
+            child.push(target);
+            if ms > 0. {
+                child.push(policy);
+            }
+        }
+        if kind == 13 {
+            child.extend([
+                number(80, 0.),
+                number(81, 100.),
+                number(82, 50.),
+                number(83, 1.),
+            ]);
+        }
+        (block(&row), block(&child))
+    }
+    fn doc(self, target: Bytes, ms: f64, driver: Option<Bytes>) -> Bytes {
+        let (row, child) = self.lanes(target, ms, driver);
+        let ids = (3..if self.kind == 13 { 6 } else { 11 }).collect::<Vec<_>>();
+        let cells = ids.iter().map(|&id| {
+            let mut fields = if self.kind == 13 && id < 5 {
+                vec![px(2, 10.)]
+            } else {
+                vec![px(self.axis, 40.), px(3 - self.axis, 20.)]
+            };
+            if self.kind == 7 {
+                fields.push(vec![5, 0]);
+            }
+            fields.push(color([0, 0, 255]));
+            node(id, 4, block(&fields), &[])
+        });
+        upload(
+            &[node(1, 1, row, &[2]), node(2, self.kind, child, &ids)]
+                .into_iter()
+                .chain(cells)
+                .collect::<Vec<_>>(),
+        )
+    }
+    fn edit(self, target: Bytes, ms: f64) -> Bytes {
+        let (row, child) = self.lanes(target, ms, None);
+        if self.cross {
+            set(1, 1, row)
+        } else {
+            set(2, self.kind, child)
+        }
+    }
+    fn check(self) {
+        let Self {
+            axis, curve, scale, ..
+        } = self;
+        let mut p = Publisher::new(0);
+        let mut t = Tree::for_session(0);
+        let start = Instant::now();
+        let at = |us| start + Duration::from_micros(us);
+        let publish = |p: &mut Publisher, t: &mut Tree, data: Bytes, us| {
+            p.apply(&data, scale)
+                .unwrap_or_else(|e| panic!("{self:?} {us}: {e}"))
+                .install_at(t, at(us))
+        };
+        publish(&mut p, &mut t, self.doc(px(3 - axis, 200.), 4500., None), 0);
+        let coord = |t: &Tree, id, dim| {
+            let f = t.layers.frames[t.elements.ids[&id]];
+            if dim == 1 {
+                f.width / scale
+            } else {
+                f.height / scale
+            }
+        };
+        let state = |t: &Tree| coord(t, if self.cross { 1 } else { 2 }, 3 - axis);
+        let draw = |t: &mut Tree, us| {
+            t.sample_motion(at(us));
+            t.refresh(600. * scale, 600. * scale, scale).unwrap();
+            let s = t.seal().unwrap();
+            let phase = (us % 2_000_000) as f64 / 2_000_000. * 3.;
+            let j = phase.floor() as usize;
+            let values = [80., 600., 40., 600.];
+            let width =
+                values[j] + (values[j + 1] - values[j]) * viewport::eased(curve, phase.fract());
+            let withdraw = scale == 0.5;
+            let width = if withdraw && us >= 3_100_000 || !self.looping && us >= 6_000_000 {
+                600.
+            } else {
+                width
+            };
+            let actual = coord(t, 2, axis);
+            assert!(
+                (f64::from(actual) - width).abs() < 0.001,
+                "{self:?} {us} width={actual} expected={width}"
+            );
+            s
+        };
+        let s = draw(&mut t, 0);
+        show(&t, &s, start);
+        drop(s);
+        publish(&mut p, &mut t, self.edit(vec![3 - axis, 1], 4500.), 0);
+        let first = draw(&mut t, 0);
+        show(&t, &first, start);
+        let receipt = first.size_frame.single_run();
+        for us in [
+            250_000, 500_000, 666_667, 900_000, 1_333_334, 1_500_000, 2_000_000, 2_100_000,
+        ] {
+            let s = draw(&mut t, us);
+            assert!(
+                receipt.ptr_eq(&s.size_frame.single_run()),
+                "{self:?} {us} changed run"
+            );
+            if curve == "linear" && !self.looping && scale == 0.5 {
+                let literal = |target| {
+                    let mut plain = Tree::default();
+                    let data = self.doc(target, 0., Some(px(axis, coord(&t, 2, axis).into())));
+                    plain.upload_scaled(&data, scale).unwrap();
+                    plain.refresh(600. * scale, 600. * scale, scale).unwrap();
+                    plain
+                };
+                let goal = state(&literal(vec![3 - axis, 1]));
+                let expected = 200. + (f64::from(goal) - 200.) * us as f64 / 4_500_000.;
+                assert!(
+                    (f64::from(state(&t)) - expected).abs() < 0.001,
+                    "{self:?} {us} {} vs {expected} goal={goal}",
+                    state(&t)
+                );
+                let mut reference = literal(px(3 - axis, state(&t).into()));
+                for (id, r) in reference.frames() {
+                    assert_eq!(
+                        t.layers.frames[t.elements.ids[&id]], r,
+                        "{self:?} {us} {id}"
+                    );
+                }
+                let plain = reference.seal().unwrap();
+                assert!(
+                    s.rasterize().unwrap() == plain.rasterize().unwrap(),
+                    "{self:?} {us}"
+                );
+                for i in 0..300 {
+                    let hit = |s: &paint::Scene| {
+                        s.hits
+                            .target_at(s.viewport, i as f32 + 0.5, i as f32 + 0.5)
+                            .map(|(_, id, u, v)| (id, u, v))
+                    };
+                    assert_eq!(hit(&s), hit(&plain));
+                }
+            }
+            show(&t, &s, at(us));
+        }
+        let old = draw(&mut t, 2_150_000);
+        show(&t, &old, at(2_150_000));
+        let from = state(&t);
+        assert_ne!(from, 200., "{self:?}");
+        publish(
+            &mut p,
+            &mut t,
+            self.edit(px(3 - axis, 240.), 800.),
+            2_250_000,
+        );
+        t.sample_motion(at(2_250_000));
+        assert!(t.layout(600., 600., f32::MAX).is_err());
+        let dropped = draw(&mut t, 2_250_000);
+        let next = dropped.size_frame.single_run();
+        assert!(!receipt.ptr_eq(&next));
+        assert_eq!(state(&t), from);
+        for us in [
+            2_400_000, 2_666_667, 2_950_000, 3_050_000, 3_100_000, 3_200_000,
+        ] {
+            if us == 3_100_000 && scale == 0.5 {
+                let (_, child) = self.lanes(px(3 - axis, 240.), 800., Some(vec![axis, 0]));
+                publish(&mut p, &mut t, set(2, self.kind, child), us);
+            }
+            let s = draw(&mut t, us);
+            let expected = f64::from(from)
+                + (240. - f64::from(from))
+                    * viewport::eased(curve, (us - 2_400_000) as f64 / 800_000.);
+            let value = state(&t);
+            assert!(
+                (f64::from(value) - expected).abs() < 0.001,
+                "{self:?} {us} {value} vs {expected}"
+            );
+            assert!(next.ptr_eq(&s.size_frame.single_run()));
+            show(&t, &s, at(us));
+            assert_eq!(next.upgrade().unwrap().finished(), us == 3_200_000);
+        }
+        assert_eq!(t.motion_active(), scale != 0.5);
+        if scale != 0.5 {
+            let end = draw(&mut t, 6_000_000);
+            show(&t, &end, at(6_000_000));
+            assert_eq!(t.motion_active(), self.looping);
+        }
+    }
+}
+#[test]
+fn a_four_key_repeat_interrupts_from_the_last_install_and_retries_with_no_time_spent() {
+    for kind in [2, 7, 8, 13] {
+        for axis in [1, 2] {
+            for cross in [false, true] {
+                for looping in [false, true] {
+                    for curve in ["linear", "ease_in", "ease_out", "ease_in_out"] {
+                        for scale in [0.5, 2.] {
+                            History {
+                                kind,
+                                axis,
+                                cross,
+                                curve,
+                                looping,
+                                scale,
+                            }
+                            .check();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_sparse_edit_cannot_strand_a_reflow_driver_or_change_its_offer_axis() {
+    for axis in [1, 2] {
+        let history = History {
+            kind: 2,
+            axis,
+            cross: true,
+            curve: "linear",
+            looping: true,
+            scale: 1.,
+        };
+        let target = || px(3 - axis, 200.);
+        let mut p = Publisher::new(0);
+        let mut t = Tree::for_session(0);
+        let start = Instant::now();
+        p.apply(&history.doc(target(), 4500., None), 1.)
+            .unwrap()
+            .install_at(&mut t, start);
+        t.sample_motion(start);
+        t.refresh(600., 600., 1.).unwrap();
+        let first = t.seal().unwrap();
+        show(&t, &first, start);
+        let pin = first.rasterize().unwrap();
+        let opposite = History {
+            axis: 3 - axis,
+            ..history
+        };
+        let (_, wrong_axis) = opposite.lanes(px(axis, 200.), 4500., None);
+        let stationary = block(&[px(axis, 600.), target()]);
+        for patch in [set(1, 1, stationary), set(2, 2, wrong_axis)] {
+            assert!(
+                matches!(p.apply(&patch,1.),Err(e) if e=="a reflow change needs an independent pixel Row")
+            );
+        }
+        let now = start + Duration::from_millis(500);
+        t.sample_motion(now);
+        t.refresh(600., 600., 1.).unwrap();
+        let f = t.layers.frames[t.elements.ids[&2]];
+        assert_eq!(if axis == 1 { f.width } else { f.height }, 470.);
+        assert!(first.rasterize().unwrap() == pin);
+    }
+}

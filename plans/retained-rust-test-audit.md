@@ -214,7 +214,7 @@ The inventory and totals below remain the baseline at `3cfc54b`. Track replaceme
 | T0511, T0517 (partial) | [Content under a width loop (§206)](partial-coverage.md): `motion/reflow.rs` verifies one installed height run through changing line counts, a stable Column target, reset and detached first poses. |
 | T0513 (partial) | [Failed reflow receipts (§207)](partial-coverage.md): `motion/reflow.rs` rejects a malformed dependency, refuses layout and drops a measured drawing before checking the original height receipt, installed hits and retry deadline. |
 
-These 575 cases move to **Witness**: 1004 witnessed, 4 partial, 0 gaps, 57 changed, 122 retired (including the separate dispositions below).
+These 575 cases move to **Witness**: 1004 witnessed, 3 partial, 0 gaps, 58 changed, 122 retired (including the separate dispositions below).
 
 **T0547 moves from Partial to Changed.** [The installed entrance handoff (§193)](partial-coverage.md) starts all fields of `animate` at the owner’s own installed release. [Fixed-clock checks](../native/emerge_skia/src/tree/tests/motion/enter.rs) distinguish a common start from both legacy split clocks and waiting for the slower sibling.
 
@@ -223,7 +223,7 @@ These 575 cases move to **Witness**: 1004 witnessed, 4 partial, 0 gaps, 57 chang
 
 **T0578 moves from Partial to Changed.** [The simultaneous-axis move (§201)](partial-coverage.md) refits both offers at elapsed phase rather than freezing both installed dimensions at the first opportunity after moving. Same final size and deadline.
 
-**T0519 remains Partial.** [Matched actor measurements (§200)](partial-coverage.md) distinguish working single-axis controls from previously refused content transitions under reflow. `main` delivered the public examples. Refusal does not witness the missing results or timing.
+**T0519 moves from Partial to Changed.** [The four-key regression (§208)](partial-coverage.md) restores both driver axes and both change owners. [Fixed-clock checks](../native/emerge_skia/src/tree/tests/motion/reflow.rs) distinguish a failed 2.25s attempt from the installed 2.4s retry. The 800ms change finishes at 3.2s, not 3.05s. The regular driver keeps its own phase; withdrawing it at 3.1s does not cancel the change.
 
 **Deferred drawing optimizations (still Partial):** T0252, T0253 and T0256 have [pixel, hit and replay measurements (§§63–64)](partial-coverage.md). The zero-layer performance requirements are parked for future multi-layer rendering work. Keep the overlapping-glyph correctness control regardless of strategy.
 

@@ -6,6 +6,92 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
   alias Emerge.TestSupport.Headless
   alias EmergeSkia.Native
 
+  test "four-key drivers keep the policy on the chosen occurrence through interruption and withdrawal" do
+    for policy <- [:reject, :warn_and_skip],
+        kind <- [:wrapped_row, :paragraph, :text_column, :slider],
+        vertical <- [false, true],
+        cross <- [false, true] do
+      tag = inspect({policy, kind, vertical, cross})
+      {:ok, r} = EmergeSkia.start(put_in(config(policy).output.frame_message, tag))
+      {driver, consumer} = if vertical, do: {&height/1, &width/1}, else: {&width/1, &height/1}
+      rail = el([height(px(2)), Background.color(:red)], none())
+      thumb = el([width(px(4)), height(px(4))], none())
+
+      cells =
+        for id <- 1..8 do
+          el(
+            [
+              key(id),
+              driver.(px(4)),
+              consumer.(px(2)),
+              Background.color(:blue) | if(kind == :paragraph, do: [align_left()], else: [])
+            ],
+            none()
+          )
+        end
+
+      scene = fn goal, moving ->
+        keys =
+          if moving,
+            do:
+              Animation.animate(
+                Enum.map([px(8), fill(), px(4), fill()], &[driver.(&1)]),
+                2000,
+                :linear,
+                :loop
+              ),
+            else: driver.(fill())
+
+        change = Animation.change([consumer.(goal)], 800, :linear)
+        attrs = [keys, if(cross, do: consumer.(content()), else: change)]
+
+        card =
+          case kind do
+            :slider ->
+              Input.slider(
+                [Slider.config(track: rail, filled_track: rail, thumb: thumb) | attrs],
+                0.5
+              )
+
+            :wrapped_row ->
+              wrapped_row(attrs, cells)
+
+            :paragraph ->
+              paragraph(attrs, cells)
+
+            :text_column ->
+              text_column(attrs, cells)
+          end
+
+        row([driver.(px(60)), if(cross, do: change, else: consumer.(px(60)))], [card])
+      end
+
+      try do
+        Enum.reduce(
+          [{px(20), true}, {content(), true}, {px(24), true}, {px(24), false}],
+          nil,
+          fn {target, moving}, state ->
+            tree = scene.(target, moving)
+
+            {next, projected} =
+              if state,
+                do: EmergeSkia.patch_tree(r, state, tree),
+                else: EmergeSkia.upload_tree(r, tree)
+
+            if moving, do: assert_receive({^tag, %VideoInterop.Frame{}}, 1500)
+            [child] = projected.children
+            assert Map.has_key?(child.attrs, :animate) == moving
+            assert Map.has_key?(child.attrs, :animate_change) == not cross
+            assert Map.has_key?(projected.attrs, :animate_change) == cross
+            next
+          end
+        )
+      after
+        EmergeSkia.stop(r)
+      end
+    end
+  end
+
   test "projected feedback keeps both regular declarations and the moving offer" do
     for policy <- [:reject, :warn_and_skip], numeric <- [false, true] do
       r = start(config(policy))

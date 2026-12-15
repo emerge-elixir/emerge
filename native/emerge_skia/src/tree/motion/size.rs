@@ -170,7 +170,10 @@ impl Run {
 fn axis(a: &Attrs) -> usize {
     usize::from(matches!(
         a.motion_effect,
-        MotionEffect::ChangeHeight | MotionEffect::ShareHeight | MotionEffect::ContentHeight
+        MotionEffect::ReflowParent(1)
+            | MotionEffect::ChangeHeight
+            | MotionEffect::ShareHeight
+            | MotionEffect::ContentHeight
     ))
 }
 impl Track {
@@ -329,6 +332,13 @@ impl Motion {
             return;
         }
         let i = axis(&source.attrs);
+        if matches!(source.attrs.motion_effect, MotionEffect::ReflowParent(_))
+            && source.attrs.sizing.axis(i) == Length::Content
+        {
+            let (r, v) = self.run_toward(k, i, None, Self::timing(source)[i].unwrap());
+            self.install_size(k, source, at, r, v);
+            return;
+        }
         let to = if source.attrs.motion_effect.resolved_axis().is_some() {
             let Some((r, _)) = self.tracks.get(&k).and_then(|t| t.axis_run(i)) else {
                 self.remove(k);

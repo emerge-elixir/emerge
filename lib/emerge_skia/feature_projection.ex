@@ -994,34 +994,54 @@ defmodule EmergeSkia.FeatureProjection do
   defp reflow_lane?(%{
          type: :row,
          attrs: host,
-         children: [
-           %{
-             type: kind,
-             attrs: %{animate: spec, animate_change: %{height: _} = policy} = a,
-             children: [_ | _] = kids,
-             nearby: []
-           }
-         ]
+         children: [%{type: kind, attrs: a, children: [_ | _] = kids, nearby: []}]
        })
-       when kind in [:wrapped_row, :column] and map_size(policy) == 1 do
+       when kind in [:wrapped_row, :column, :paragraph, :text_column, :slider] and
+              (is_map_key(host, :animate_change) or is_map_key(a, :animate_change)) do
+    parent = Map.has_key?(host, :animate_change)
+    {owner, other} = if parent, do: {host, a}, else: {a, host}
+    policy = owner.animate_change
+
+    with [axis] when axis in [:width, :height] <- Map.keys(policy),
+         driver = if(axis == :height, do: :width, else: :height),
+         true <- kind != :column or driver == :width do
+      is_nil(host[:animate]) and is_nil(other[:animate_change]) and
+        natural_geometry?(Map.delete(host, :animate_change)) and
+        natural_geometry?(Map.delete(a, :animate_change)) and
+        unpadded?(a) and pixel_operand?(host[driver]) and
+        (not parent or (unpadded?(host) and a[axis] == :content)) and
+        (pixel_operand?(owner[axis]) or owner[axis] == :content) and
+        reflow_keys?(a, driver, owner[axis]) and reflow_cells?(kind, kids)
+    else
+      _ -> false
+    end
+  end
+
+  defp reflow_lane?(_), do: false
+
+  defp reflow_keys?(%{animate: spec}, driver, _) do
     rows = Emerge.Engine.AttrValidation.normalize_animation!(spec).keyframes
 
-    offer_host?(%{attrs: host}) and natural_geometry?(host) and pixel_operand?(host[:width]) and
-      natural_geometry?(Map.delete(a, :animate_change)) and unpadded?(a) and
-      (a[:height] == :content or pixel_operand?(a[:height])) and length(rows) <= 32 and
+    length(rows) <= 32 and
       Enum.with_index(rows)
       |> Enum.all?(fn {row, i} ->
         map_size(row) == 1 and
           if rem(i, 2) == 0,
-            do: match?({:px, n} when n <= 65_536, row[:width]),
-            else: row[:width] == :fill
-      end) and
-      Enum.all?(kids, fn c ->
-        upward_role(c, :width) == :pixel and upward_role(c, :height) == :pixel
+            do: match?({:px, n} when n <= 65_536, row[driver]),
+            else: row[driver] == :fill
       end)
   end
 
-  defp reflow_lane?(_), do: false
+  defp reflow_keys?(a, driver, target), do: a[driver] == :fill and pixel_operand?(target)
+
+  defp reflow_cells?(:slider, [track, filled, thumb]),
+    do: Enum.all?([track, filled, thumb], &(upward_role(&1, :height) == :pixel))
+
+  defp reflow_cells?(_, kids),
+    do:
+      Enum.all?(kids, fn c ->
+        upward_role(c, :width) == :pixel and upward_role(c, :height) == :pixel
+      end)
 
   defp loop_pair?(%{type: k, attrs: a, children: [_, _, _] = kids, nearby: []})
        when k in [:row, :column] do
@@ -1364,7 +1384,7 @@ defmodule EmergeSkia.FeatureProjection do
               not Map.has_key?(attrs, :layout_rotate) and
               attrs[:scrollbar_x] != true and attrs[:scrollbar_y] != true
 
-          if qualified? or site == :reflow_driver,
+          if qualified? or site == :reflow_driver or reflow_lane?(element),
             do: {kept, mask},
             else: {Map.delete(kept, :animate_change), mask ||| @bits.animate_change}
 
