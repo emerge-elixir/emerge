@@ -3165,6 +3165,79 @@ fn editor_table_workspace() {
         let next = frame(&mut t);
         assert_eq!(pixels, shown.rasterize().unwrap());
         assert_eq!(pixels.len(), next.rasterize().unwrap().len());
+        if let Some((key, field)) = next.navigation.as_ref().and_then(|nav| {
+            let key = nav.tab(None, false)?.key;
+            Some((key, nav.editor(key)?.clone()))
+        }) {
+            let inbox = editor::Inbox::default();
+            let before = storage.workspace.bytes();
+            let mut timings = [0u128; 32];
+            for sample in &mut timings {
+                let start = std::time::Instant::now();
+                let current = counter.zero(
+                    "typing through collection, layout and seal with table readers pinned",
+                    || {
+                        assert!(
+                            inbox
+                                .append(key, &field, "x", start, false, |_| unreachable!())
+                                .unwrap()
+                        );
+                        assert!(inbox.collect(&mut t));
+                        frame(&mut t)
+                    },
+                );
+                *sample = start.elapsed().as_micros();
+                assert!(
+                    current
+                        .exit_frame
+                        .values
+                        .as_ref()
+                        .unwrap()
+                        .get(key.0)
+                        .unwrap()
+                        .ends_with('x')
+                );
+            }
+            assert_eq!(storage.workspace.bytes(), before);
+            assert_eq!(pixels, shown.rasterize().unwrap());
+            timings.sort_unstable();
+            eprintln!(
+                "32 fitting input/collect/layout/seal turns: p50={} p95={} us; no allocator calls",
+                timings[15], timings[30]
+            );
+        }
+        if std::env::var_os("EDITOR_FILL").is_some() {
+            // Every value at maximum, with no intervening display or echo.
+            let inbox = editor::Inbox::default();
+            let fill = "W".repeat(editor::LIMIT);
+            let start = std::time::Instant::now();
+            let all = counter.zero("simultaneous independent maximum predictions", || {
+                for (&k, v) in &t.elements.editors {
+                    let key = Attachment(k, t.elements.slots[k].attachment);
+                    let suffix = &fill[v.value.len()..];
+                    assert!(
+                        inbox
+                            .append(key, &v.input, suffix, start, false, |_| unreachable!())
+                            .unwrap()
+                    );
+                }
+                assert!(inbox.collect(&mut t));
+                frame(&mut t)
+            });
+            let image = all.exit_frame.values.as_ref().unwrap();
+            assert!(
+                t.elements
+                    .editors
+                    .keys()
+                    .all(|&k| image.get(k).unwrap().len() == editor::LIMIT)
+            );
+            assert_eq!(pixels, shown.rasterize().unwrap());
+            assert_eq!(pixels.len(), all.rasterize().unwrap().len());
+            eprintln!(
+                "{} maximum fields, no allocator calls through seal",
+                t.elements.editors.len()
+            );
+        }
         let status = std::fs::read_to_string("/proc/self/status").unwrap();
         eprintln!(
             "editor table: headroom={percent} mount={calls:?}/{traffic} patch={patch:?}/{patch_bytes} document={:?} workspace={:?} {}",

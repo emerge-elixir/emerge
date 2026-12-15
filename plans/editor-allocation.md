@@ -1,6 +1,6 @@
 # Editable tables under the default storage limits
 
-**Status: implementation in progress; see the checkpoints below.** Fix the single-line `Input.text/2` capacity problem isolated in [§211](partial-coverage.md#211--natural-height-disclosure-lifecycle). The disclosure animation repair stands on its own. No Aerie changes, new widget flags, wire changes, reduced field lengths or higher quotas.
+**Implemented and verified.** See the [implementation checkpoints](#implementation-checkpoint--preserve-independent-maximum-edits) for actual storage, checks and results. The original shared-burst proposal below was superseded: reserve independent UTF-8 capacity and bound expanded glyph storage instead. This fixes the single-line `Input.text/2` capacity problem isolated in [§211](partial-coverage.md#211--natural-height-disclosure-lifecycle). The disclosure animation repair stands on its own. No Aerie changes, new widget flags, wire changes, reduced field lengths or higher quotas.
 
 ## Release target
 
@@ -14,13 +14,13 @@ At `e42fe156` a 320×240 headless table built with the consuming project's table
 | 15 | 371,237,408 | 182,045,658 | 527.65 | refused |
 | 20 | 494,911,328 | 242,544,524 | 703.29 | refused |
 
-These are **credits**, not RSS. In `native/emerge_skia/src/tree/`:
+These are **credits**, not RSS. At the baseline in `native/emerge_skia/src/tree/`:
 
 - `wire/publisher.rs::Capacity::for_tree` adds `editors × 65,535` to glyphs **before** headroom. `Capacity::provision` charges 160 bytes per glyph in the general base estimate. That same count drives `wire/publisher/base.rs` text overlap, flat draw banks, and `paint/recording/admission.rs` retained glyph IDs and positions. Reducing the estimate alone leaves real reserves unchanged or underfunded.
 - `paint/editor_line.rs` creates a full `LIMIT + 1` stop array for **each field × (readers + 1)**. `motion/exit.rs::Bank::credit` separately covers frozen editor values. Either can become the next bottleneck.
 - `editor.rs` and `editor/receipts.rs` charge the **document** account for mutable values, scratch and exact callback history. Its single-transaction allowance is 256 MiB. Price it separately; optimizing history alone cannot fix the workspace refusal.
 
-## Proposed design: fund the form, not a maximum document in every cell
+## Original proposal (superseded): shared growth capacity
 
 Keep ordinary retained text layout, dense strike coverage for future input, the installed endpoint dispatcher and existing scene ownership. Start with single-line fields only. Keep multiline's current worst-case rows, stops, selection bands, prediction and glyph budget, including in mixed forms.
 
@@ -92,3 +92,10 @@ A quick reopen during the old exit first exceeded quota by funding maximum futur
 | 200 / 80 | 354,970,912 | 352,857,996 | 64,316 |
 
 200 / 80: 97,366 glyph capacity, 19,623,936 pens, 201,584,640 value images, 3,731,456 exit receipts; 267,811,296 total base + 87,159,616 recording. Peak document 96,349,920; sparse patch requested 206,037. All 144 public mounts delivered. Native default/CPU 1,083/1,052 passed; 40 focused rebuilt-NIF Mix checks, strict library lint and Rust 1.91 checks passed. Test lint retained the 23 pre-existing warnings.
+
+### 5. End-to-end qualification
+
+- `test/emerge_skia/editor_table_test.exs` exercises the default live raster viewport, 320×240, 200 separate inputs with keyed callbacks. Flat and scrolling forms preserve text across Tab, Shift+Tab, selection and Unicode clipboard paste. Nested scrolling disclosures edit rows 1, 100 and 200 by pointer, scroll back to the original prediction, close during editing and reopen while the previous exit is visible three times. A separate status stripe identifies installed removal before probing the ghost. Same-key remounts start fresh. The three tests passed six consecutive runs.
+- Native `editor_table_workspace` keeps the initial and sparse-patch readers pinned through 32 edits and verifies a flat workspace credit and no allocator calls in the input → collect → refresh → seal interval. Set `EDITOR_FILL=1` with an **editable** wire to fill all 200 to 65,535 bytes **before collection** (13,107,000 bytes), check each sealed value, rasterize it and replay the old reader. Nested / 80 and scrolling / 0 passed, again zero calls through seal. Peak process RSS for the two maximum tests was 108,008 and 101,004 KiB respectively, not grant sizes. The existing document, receipt, clipboard and IME constraints remain in force.
+- Sample timings, not thresholds: debug native 200 nested, 32 short fitting turns, 1,245/1,638 µs p50/p95 before rasterization. A local release probe on 200 24px scrolling fields at 120 Hz took 10.6 ms for the first upload through frame delivery with a warm VM, 8.39/8.76 ms p50/p95 over 32 short commits to frame, and 8.40/8.88 ms starting with 65,503 bytes in the first field. These include headless cadence and do not isolate replay cost. Long-line picking and replay are linear in the scalar count. A changed value image repacks current single-line bytes, not unused capacity. Fitting input has no cold allocation step; growth of the form itself still needs an admitted replacement workspace.
+- Final checks: 1,083 default and 1,052 CPU-only Rust tests passed (8/7 ignored), Rust 1.91 `check --tests`, both strict library Clippy profiles and formatting passed. Full Mix 1,513 passed (15 doctests, 1,498 tests), 49 excluded. The known target-PID teardown log did not fail a test. Stage isolation/input 74 passed (including the expected forced panic); private Wayland input 22 passed. The 20k clickable rows delivered a frame at 530.24 MiB peak RSS above startup. All six 20k fitting edits had zero heap calls in apply, commit, install and refresh/seal. Five retained-demo checks passed, including 20k Notes → 5k Departures → Notes with routed clicks and stationary headers.
