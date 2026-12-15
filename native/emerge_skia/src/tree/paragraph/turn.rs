@@ -34,7 +34,8 @@ impl Lines<'_> {
     pub(super) fn turned_span(&mut self, phrase: Phrase<'_>, text: &TextStore) {
         let e = self.elements;
         let first = self.words.len();
-        let Phrase { owner, source, .. } = phrase;
+        let owner = self.owners[phrase.owner_index as usize];
+        let source = phrase.source;
         let nested = owner != source && e.attrs[source].rotation.mixes_axes();
         let pad = if nested { [0.; 4] } else { phrase.pad };
         // Shape the phrase once, straight into this paragraph's admitted

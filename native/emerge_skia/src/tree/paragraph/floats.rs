@@ -22,12 +22,12 @@ impl Floats {
             side.clear();
         }
     }
-    pub fn bottom(&self) -> f32 {
+    pub fn bottom(&self) -> Option<f32> {
         self.0
             .iter()
             .filter_map(|s| s.last())
             .map(bottom)
-            .fold(0., f32::max)
+            .reduce(f32::max)
     }
 }
 /// Search with the intrinsic demand, then exclude the box at its final offer.

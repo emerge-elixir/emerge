@@ -344,8 +344,12 @@ defmodule EmergeSkia.FeatureProjection do
       is_nil(a[:animate_change]) and no_overrides?(a) and
       a[:scrollbar_x] != true and a[:scrollbar_y] != true and label_metrics?(a) and
       zero_edges?(a[:border_width]) and
-      Enum.all?([a[:padding], a[:spacing], a[:spacing_xy]], &bounded_edges?/1)
+      bounded_edges?(a[:padding]) and bounded_gap?(a[:spacing]) and bounded_gap?(a[:spacing_xy])
   end
+
+  defp bounded_gap?({x, y}), do: bounded_gap?(x) and bounded_gap?(y)
+  defp bounded_gap?(n) when is_number(n), do: abs(n) <= 65_536
+  defp bounded_gap?(n), do: is_nil(n)
 
   defp bounded_edges?(nil), do: true
   defp bounded_edges?(n) when is_number(n), do: n >= 0 and n <= 65_536

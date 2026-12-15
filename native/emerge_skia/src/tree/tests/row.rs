@@ -1,5 +1,39 @@
 use super::*;
 
+#[test]
+fn signed_gaps_floor_only_the_content_demand_and_scale_like_lengths() {
+    for (shape, axis) in [(1, 0), (3, 1)] {
+        let attrs = |gap| {
+            block(&[
+                vec![1, 1],
+                vec![2, 1],
+                number(4, gap),
+                [vec![3, 0], 5f64.to_be_bytes().to_vec()].concat(),
+            ])
+        };
+        let chip = block(&[px(1, 10.), px(2, 10.)]);
+        let mut r = Raster::default();
+        r.tree
+            .upload(&upload(&[
+                node(1, shape, attrs(-4.), &[2, 3]),
+                node(2, 4, chip.clone(), &[]),
+                node(3, 4, chip, &[]),
+            ]))
+            .unwrap();
+        for (gap, extent, step) in [(-4., 52., 12.), (-32., 20., -44.)] {
+            r.tree.patch(&set(1, shape, attrs(gap))).unwrap();
+            r.draw(180., 170., 2.).unwrap();
+            let parent = bounds(&r, 1);
+            let child = bounds(&r, 3);
+            assert_eq!([parent.width, parent.height][axis], extent);
+            assert_eq!([child.x, child.y][axis], 10. + step);
+        }
+        for invalid in [f64::NAN, f64::NEG_INFINITY, -f64::MAX] {
+            assert!(r.tree.patch(&set(1, shape, attrs(invalid))).is_err());
+        }
+    }
+}
+
 pub(super) fn row_attrs(width: Bytes, gap: f64, inset: f64) -> Bytes {
     block(&[
         width,

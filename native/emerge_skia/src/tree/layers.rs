@@ -484,7 +484,9 @@ impl ReflowCx<'_> {
         } else {
             // Width-dependent content may differ from its pre-wrap measurement.
             self.height
-                .resolve(demand + self.padding[0] + self.padding[2], || self.scale)
+                .resolve(demand.max(0.) + self.padding[0] + self.padding[2], || {
+                    self.scale
+                })
         }
     }
 }

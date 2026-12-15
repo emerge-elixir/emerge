@@ -78,12 +78,8 @@ pub(super) fn take<'a>(tag: u8, r: &mut Reader<'a>) -> Result<&'a [u8]> {
         13 | 14 => {
             r.quad()?;
         }
-        4 => {
-            r.number()?;
-        }
-        36 => {
-            r.number()?;
-            r.number()?;
+        4 | 36 => {
+            r.spacing(tag)?;
         }
         _ => return Err("unsupported compound material field".into()),
     }
@@ -164,8 +160,8 @@ pub(super) fn validate(r: &mut Reader, frames: usize, table: Materials) -> Resul
                     }
                     4 | 36 => {
                         form[1] = Some(tag);
-                        while !v.0.is_empty() {
-                            reach.max_spacing = reach.max_spacing.max(v.number()?);
+                        for gap in v.spacing(tag)? {
+                            reach.max_spacing = reach.max_spacing.max(gap.abs());
                         }
                     }
                     13 | 14 => {

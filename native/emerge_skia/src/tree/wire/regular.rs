@@ -278,8 +278,8 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
                 }
                 4 | 36 => {
                     format[1] = Some(tag);
-                    for _ in 0..if tag == 4 { 1 } else { 2 } {
-                        reach.max_spacing = reach.max_spacing.max(k.number()?);
+                    for gap in k.spacing(tag)? {
+                        reach.max_spacing = reach.max_spacing.max(gap.abs());
                     }
                     continue;
                 }

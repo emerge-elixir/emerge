@@ -22,6 +22,35 @@ fn phrase(fields: &[Bytes], parent: &[Bytes], ink: bool) -> Raster {
     draw(&mut r);
     r
 }
+#[test]
+fn coincident_continuations_keep_two_backgrounds_and_the_wider_hit() {
+    let mut r = phrase(&[vec![12, 0, 1, 255, 0, 0, 128], vec![40, 1]], &[], false);
+    let [a, _] = lines(&r);
+    r.tree
+        .patch(&set(
+            1,
+            7,
+            block(&[
+                px(1, 120.),
+                uniform(3, 20.),
+                number(16, 20.),
+                number(4, -f64::from(a.height)),
+                vec![30, 1],
+                vec![17, 1, 255, 255, 255, 0],
+            ]),
+        ))
+        .unwrap();
+    draw(&mut r);
+    let f = fragments(&r.tree);
+    assert_eq!(f[0].bounds.y, f[1].bounds.y);
+    let alpha = |x| r.pixels()[4 * (24 * 180 + x) + 3];
+    assert_eq!(alpha(60), 192);
+    let x = a.x.ceil() as usize + 1;
+    assert_eq!(alpha(x), 128);
+    assert_eq!(r.hit_at(x as f32, 24.).unwrap().0, 2);
+    check_fresh(&r);
+}
+
 fn lines(r: &Raster) -> [Rect; 2] {
     let f = r.tree.layers.paragraphs.fragments(r.tree.elements.ids[&1]);
     assert_eq!(f.len(), 2);

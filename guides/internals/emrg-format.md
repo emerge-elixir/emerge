@@ -286,7 +286,8 @@ policies...       # field: u16 BE UTF-8 byte length + bytes
 ```
 
 Curves are `linear`, `ease_in`, `ease_out`, or `ease_in_out`. Fields use their
-ordinary attribute names. Spacing and spacing_xy refer to the same native field.
+ordinary attribute names. `spacing` (tag 4, one finite signed f64) and
+`spacing_xy` (tag 36, two finite signed f64s) refer to the same native field.
 Targets remain in the surrounding attribute block; no source geometry, clocks,
 groups, or history are serialized. Duplicate/conflicting policies, missing targets,
 regular-animation ownership conflicts, and trailing payload data are rejected.

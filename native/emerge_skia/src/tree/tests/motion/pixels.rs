@@ -321,8 +321,9 @@ fn row_padding_and_gaps_reflow_like_plain_edits_including_border_insets() {
                 .collect(),
             [
                 vec![36],
-                (2. + u).to_be_bytes().to_vec(),
-                (3. + u).to_be_bytes().to_vec(),
+                // Cross zero in opposite directions, including overlap with fill.
+                (u - 4.).to_be_bytes().to_vec(),
+                (3. - u).to_be_bytes().to_vec(),
             ]
             .concat(),
         ]

@@ -587,3 +587,11 @@ Allow both kinds of rotation and both kinds of scale on the same element, in eit
 v0.5.1 rejected these pairs in one base list. It accepted interaction overrides but `element_transform` preferred layout rotation over paint rotation, while scale applied at both stages. Use both stages consistently instead. Animation ownership checks remain separate: a tracked rotation or scale still cannot share its channel with the corresponding opposite transform.
 
 Keep the signed layout angle with the style definition because unsigned layout extents cannot reconstruct it. Compile the final pose for each reachable state with the same rule used for the base pose. [Installed pixels and local clicks](../../test/emerge_skia/static_transforms_test.exs) · [Reverse wire order, five readers and both headrooms](../../native/emerge_skia/src/tree/tests/transforms.rs).
+
+### D41. Allow signed layout gaps
+
+Restore `spacing/1` and `spacing_xy/2` as signed lengths, following [elm-ui’s signed margins](https://github.com/mdgriffith/elm-ui/blob/1.1.8/src/Internal/Model.elm#L2743-L2807) and v0.5.1. A 20px child with a −30px gap advances by −10px. Do not clamp the step, sort by position, or reverse the paint order. Later siblings still paint on top and get the first matching click. Overlapping rows cannot use a lookup that requires disjoint rows.
+
+Use the signed gap for intrinsic sums, remaining fill space and wrapping. Floor content demand at zero before adding insets. Active `space_evenly/0` still replaces the main gap after choosing breaks. In prose, keep distinct continuations even at equal Y, and account for floats when a later block or line moves backwards. Keep existing scale and animation bounds by checking magnitude. This does not relax validation of dimensions or insets, or add animation sites.
+
+[Installed and detached layouts](../../test/emerge_skia/signed_spacing_test.exs) · [Overlapping scroll windows with five readers](../../native/emerge_skia/src/tree/tests/scrolling/window_lookup.rs).

@@ -17,7 +17,7 @@ impl LayoutBehaviour for TextColumn {
                 h: d.h + c.h,
                 min_w: d.min_w.max(c.min_w),
             });
-        size.h += cx.gap[1] * children.len().saturating_sub(1) as f32;
+        size.h = (size.h + cx.gap[1] * children.len().saturating_sub(1) as f32).max(0.);
         size
     }
     fn auto_fills(node: Mounted<'_, Children>) -> bool {

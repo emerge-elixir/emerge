@@ -227,7 +227,7 @@ impl Layers {
             widths.fold(0., f32::max)
         };
         let w = b.width.resolve(
-            content + (pixels(b.padding[1], s) + pixels(b.padding[3], s)),
+            content.max(0.) + (pixels(b.padding[1], s) + pixels(b.padding[3], s)),
             || s,
         );
         if matches!(m.shape, Shape::Row | Shape::Column) && b.height.weight().is_some() {
@@ -330,7 +330,7 @@ impl Layers {
                 .map(|&c| self.slot_basis(e, c))
                 .reduce(|a, b| a + gap + b)
                 .unwrap_or(0.);
-            let basis = style.height.resolve(sum + pad, || scale);
+            let basis = style.height.resolve(sum.max(0.) + pad, || scale);
             Some((edge.resolve_height(e, k, basis) - pad).max(0.))
         });
         let shares = inner

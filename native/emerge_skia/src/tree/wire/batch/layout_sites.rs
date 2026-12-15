@@ -114,7 +114,7 @@ impl Batch {
                 .padding
                 .into_iter()
                 .chain(a.sizing.spacing)
-                .all(|n| n <= scale::LABEL_METRIC_LIMIT)
+                .all(|n| n.abs() <= scale::LABEL_METRIC_LIMIT)
     }
     fn natural_height_child(&self, e: &Elements, c: u64) -> bool {
         let (shape, a) = self.declaration(e, c);
@@ -301,7 +301,7 @@ impl Batch {
                             .padding
                             .iter()
                             .chain(&owner.sizing.spacing)
-                            .all(|&n| n <= scale::LABEL_METRIC_LIMIT)
+                            .all(|&n| n.abs() <= scale::LABEL_METRIC_LIMIT)
                     {
                         Ok(())
                     } else {

@@ -173,8 +173,10 @@ defmodule Emerge.UI.Space do
   @doc """
   Set the gap between adjacent children.
 
-  `spacing/1` is the common single-value gap helper for rows, columns, wrapped
-  rows, and text columns.
+  A negative gap lets children overlap. In a row with `spacing(-5)`, a
+  `20px` child advances the next child by `15px`. With `spacing(-30)` the
+  next child starts `10px` before the first. Later siblings paint on top and
+  get the first chance to handle a click in the overlap.
 
   ## Example
 
@@ -194,12 +196,13 @@ defmodule Emerge.UI.Space do
   @doc """
   Set horizontal and vertical spacing separately.
 
-  Layouts consume these values differently:
+  Either value can be negative. Layouts consume them differently:
 
-  - `row/2` uses the horizontal value
-  - `column/2` and `text_column/2` use the vertical value
+  - `row/2` uses the horizontal value and `column/2` uses the vertical value
   - `wrapped_row/2` uses horizontal spacing within a line and vertical spacing
-    between wrapped lines
+    between lines; `wrapped_column/2` swaps those roles
+  - `text_column/2` and `paragraph/2` use horizontal spacing beside floats
+    and vertical spacing between blocks or lines, not between words
 
   ## Example
 

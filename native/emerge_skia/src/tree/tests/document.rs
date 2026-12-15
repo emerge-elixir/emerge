@@ -42,6 +42,27 @@ pub(super) fn story() -> Bytes {
 }
 
 #[test]
+fn a_negative_document_gap_reenters_a_kept_paragraphs_float_band() {
+    let doc = |gap| block(&[px(1, 98.), number(4, gap)]);
+    let mut r = Raster::default();
+    r.tree
+        .upload(&upload(&[
+            node(1, 8, doc(2.), &[2, 4]),
+            node(2, 7, paper(), &[3]),
+            node(3, 4, margin(0, 30., 40.), &[]),
+            node(4, 7, block(&[vec![1, 0], number(4, -5.)]), &[5]),
+            node(5, 5, text("A"), &[]),
+        ]))
+        .unwrap();
+    for (gap, x) in [(2., 0.), (-10., 25.), (0., 0.)] {
+        r.tree.patch(&set(1, 8, doc(gap))).unwrap();
+        draw(&mut r);
+        assert_eq!(bounds(&r, 5).x, x);
+        check_fresh(&r);
+    }
+}
+
+#[test]
 fn both_paragraphs_read_the_margin_but_neither_is_charged_its_height() {
     let mut r = Raster::default();
     r.tree.upload(&story()).unwrap();

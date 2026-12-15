@@ -13,7 +13,10 @@ pub(super) use floats::{Band, FloatSize};
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Fragment {
     pub source: Key,
-    pub owner: Key,
+    // The declaration ordinal and a line boundary fit in the old owner key.
+    // A negative line gap can put distinct continuations at exactly the same Y.
+    pub owner_index: u32,
+    pub line: u32,
     pub first: u16,
     pub end: u16,
     /// Origin of the glyph baseline; no left-overhang correction in prose.
@@ -24,15 +27,15 @@ pub(super) struct Fragment {
 impl Fragment {
     // A wrapped continuation uses only its own height on this line. For a
     // layout turn, align the occupied footprint rather than the unturned ink.
-    fn offset_y(item: &[Self], elements: &Elements, line_height: f32) -> f32 {
+    fn offset_y(item: &[Self], elements: &Elements, owner: Key, line_height: f32) -> f32 {
         let first = &item[0];
-        let align = elements.attrs[first.owner].align[1].unwrap_or_default();
+        let align = elements.attrs[owner].align[1].unwrap_or_default();
         if align == Alignment::Start {
             return 0.;
         }
-        let height = if turn::mixes_axes(elements, first.owner, first.source) {
+        let height = if turn::mixes_axes(elements, owner, first.source) {
             let ink = union(first.bounds, item.last().unwrap().bounds);
-            turn::slot(elements, first.owner, first.source, ink).height
+            turn::slot(elements, owner, first.source, ink).height
         } else {
             first.bounds.height
         };
@@ -149,9 +152,9 @@ impl Paragraphs {
             s.clear_height = None;
         }
     }
-    /// Returns the content height and whether line inputs were rebuilt. A local
-    /// float cannot outlive this paragraph's content height. Thus when both the
-    /// old and new incoming bands are clear, clean relative sites need no replay.
+    /// Returns the content height and whether line inputs were rebuilt. Only
+    /// reuse clear solutions that need not export floats to later siblings:
+    /// the document or a following paragraph can step back into their band.
     #[allow(clippy::too_many_arguments)]
     pub fn layout(
         &mut self,
@@ -172,7 +175,12 @@ impl Paragraphs {
         if document_origin.is_none() {
             self.floats.clear();
         }
-        let clear = document_origin.is_some() && self.floats.bottom() <= origin[1] + top;
+        // A later line may move back into an earlier float's exclusion.
+        let clear = document_origin.is_some()
+            && self
+                .floats
+                .bottom()
+                .is_none_or(|b| line_gap >= 0. && b <= origin[1] + top);
         if clear && let Some(h) = self.solutions.get(k).and_then(|s| s.clear_height) {
             return (h, false);
         }
@@ -217,7 +225,7 @@ impl Paragraphs {
             let phrase = Phrase {
                 s: e.text(source),
                 source,
-                owner,
+                owner_index: i as u32,
                 run: runs[source],
                 pad: insets(e, owner, source),
             };
@@ -232,8 +240,9 @@ impl Paragraphs {
         // Store unturned frames for the same pivots used in drawing and hits.
         // Alignment has already shifted each fragment into its final line.
         let mut first = 0;
-        for span in self.scratch.chunk_by(|a, b| a.owner == b.owner) {
-            let (owner, source) = (span[0].owner, span[0].source);
+        for span in self.scratch.chunk_by(|a, b| a.owner_index == b.owner_index) {
+            let owner = e.children(k)[span[0].owner_index as usize];
+            let source = span[0].source;
             let ink = span.iter().map(|f| f.bounds).reduce(union).unwrap();
             self.sites[source].frame = ink;
             if source != owner {
@@ -259,7 +268,7 @@ impl Paragraphs {
         {
             solution.solved_frame = Some((self.frame, inner));
         }
-        solution.clear_height = clear.then_some(height);
+        solution.clear_height = (clear && !has_floats).then_some(height);
         (height, true)
     }
 }
@@ -287,7 +296,7 @@ fn insets(e: &Elements, owner: Key, source: Key) -> [f32; 4] {
 struct Phrase<'a> {
     s: &'a str,
     source: Key,
-    owner: Key,
+    owner_index: u32,
     run: Run,
     pad: [f32; 4],
 }
@@ -307,6 +316,7 @@ struct Lines<'a> {
     h: f32,
     bottom: f32,
     line_gap: f32,
+    line: u32,
     align: Alignment,
     align_items_y: bool,
     start: usize,
@@ -333,6 +343,7 @@ impl<'a> Lines<'a> {
         let x = band.limits(floats, y, 1.).0;
         Self {
             start: words.len(),
+            line: 0,
             elements,
             words,
             sites,
@@ -366,8 +377,9 @@ impl<'a> Lines<'a> {
                 .offset((self.band_right - self.text_right).max(0.), 0.);
         let line = &mut self.words[self.start..end];
         if self.align_items_y {
-            for item in line.chunk_by_mut(|a, b| a.owner == b.owner) {
-                let dy = Fragment::offset_y(item, self.elements, self.h);
+            for item in line.chunk_by_mut(|a, b| a.owner_index == b.owner_index) {
+                let owner = self.owners[item[0].owner_index as usize];
+                let dy = Fragment::offset_y(item, self.elements, owner, self.h);
                 for word in item {
                     word.shift(dx, dy);
                 }
@@ -402,9 +414,10 @@ impl<'a> Lines<'a> {
     }
     fn newline(&mut self, y: f32, end: usize) {
         self.finish_line(end);
-        self.y = y;
+        self.line += 1;
+        self.y = coordinate(y);
         self.h = 0.;
-        self.x = self.band(y, 1.).0;
+        self.x = self.band(self.y, 1.).0;
     }
     fn advance_line(&mut self) {
         self.newline(self.y + self.h + self.line_gap, self.words.len());
@@ -481,12 +494,13 @@ impl<'a> Lines<'a> {
         Phrase {
             s,
             source,
-            owner,
+            owner_index,
             pad: [t, r, b, l],
             run,
         }: Phrase<'_>,
         text: &TextStore,
     ) {
+        let owner = self.owners[owner_index as usize];
         let mut chars = s.chars().enumerate().peekable();
         let mut words = std::iter::from_fn(|| {
             let (first, _) = chars.find(|(_, c)| !c.is_whitespace())?;
@@ -510,7 +524,7 @@ impl<'a> Lines<'a> {
         if leading {
             self.space(space, r, true, height);
         }
-        let leading_origin = (self.x - space, self.y);
+        let leading_origin = (self.x - space, self.line);
         let mut first = true;
         loop {
             let range = words.next().unwrap_or(0..0);
@@ -520,14 +534,15 @@ impl<'a> Lines<'a> {
                 opening(empty) + w + r
             });
             let opening = opening(self.words.len() == self.start && self.boxes.is_empty());
-            let x = if first && leading && self.y == leading_origin.1 {
+            let x = if first && leading && self.line == leading_origin.1 {
                 leading_origin.0
             } else {
                 self.x
             };
             self.x += opening;
             self.words.push(Fragment {
-                owner,
+                owner_index,
+                line: self.line,
                 source,
                 first: range.start as u16,
                 end: range.end as u16,
@@ -551,8 +566,8 @@ impl<'a> Lines<'a> {
         self.x += r;
         if has_words && s.ends_with(char::is_whitespace) {
             self.space(space, 0., true, 0.);
-            let f = self.words.last_mut().unwrap();
-            if owner != source && f.bounds.y == self.y {
+            if owner != source && self.words.len() > self.start {
+                let f = self.words.last_mut().unwrap();
                 f.bounds.width = self.x - f.bounds.x;
                 self.text_right = self.x;
             }

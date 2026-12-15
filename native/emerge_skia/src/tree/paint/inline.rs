@@ -60,7 +60,7 @@ impl Space {
     }
 }
 fn lines(span: &[paragraph::Fragment]) -> impl Iterator<Item = (&[paragraph::Fragment], Rect)> {
-    span.chunk_by(|a, b| a.bounds.y == b.bounds.y).map(|line| {
+    span.chunk_by(|a, b| a.line == b.line).map(|line| {
         (
             line,
             paragraph::union(line[0].bounds, line.last().unwrap().bounds),

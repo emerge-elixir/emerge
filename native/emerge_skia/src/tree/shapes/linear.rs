@@ -224,12 +224,15 @@ impl<const M: usize, const W: bool, const T: u8> LayoutBehaviour for Linear<M, W
                     },
                 )
             });
-        let [w, h] = Self::axes([if M == X { sum + gaps } else { sum }, max]);
+        // Gaps can reverse placement. Only the resulting content size has
+        // a floor, before the owner adds padding; never floor a pen step.
+        let main = if M == X { sum + gaps } else { sum };
+        let [w, h] = Self::axes([main.max(0.), max]);
         Demand {
             w,
             h,
             min_w: if M == X && !W {
-                minimum + gaps
+                (minimum + gaps).max(0.)
             } else {
                 minimum
             },
@@ -593,7 +596,7 @@ fn packed_widths<const N: usize>(
         })
         .reduce(|a, b| std::array::from_fn(|i| a[i] + gx + b[i]))
         .unwrap_or([0.; N])
-        .map(|v| style.width.resolve(v + (l + r), || scale))
+        .map(|v| style.width.resolve(v.max(0.) + (l + r), || scale))
 }
 pub(in crate::tree) fn column_width(
     e: &Elements,
@@ -641,7 +644,7 @@ pub(in crate::tree) fn column_height(
         .map(|&c| child(c).1.h)
         .reduce(|a, b| a + gap + b)
         .unwrap_or(0.);
-    let fit = style.height.resolve((demand + t) + b, || scale);
+    let fit = style.height.resolve((demand.max(0.) + t) + b, || scale);
     Some(if style.height.weight().is_some() {
         height_edge?.resolve(e, k, style.height, fit)
     } else {

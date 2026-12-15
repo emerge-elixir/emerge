@@ -139,6 +139,10 @@ impl<'a> Reader<'a> {
             Err("expected finite number".into())
         }
     }
+    fn spacing(&mut self, tag: u8) -> Result<[f64; 2]> {
+        let x = self.signed()?;
+        Ok([x, if tag == 36 { self.signed()? } else { x }])
+    }
     pub(super) fn flag(&mut self) -> Result<bool> {
         match self.byte()? {
             0 => Ok(false),
@@ -512,8 +516,7 @@ fn decode_funded(
                 states.padding_at = (raw.len() - r.0.len()) as u32;
                 a.sizing.padding = r.padding()?
             }
-            4 => a.sizing.spacing = [r.number()?; 2],
-            36 => a.sizing.spacing = [r.number()?, r.number()?],
+            tag @ (4 | 36) => a.sizing.spacing = r.spacing(tag)?,
             37 => {
                 a.space_evenly = match r.byte()? {
                     0 => false,
@@ -1258,7 +1261,7 @@ fn decode_funded(
                 .padding
                 .into_iter()
                 .chain(a.sizing.spacing)
-                .all(|n| n <= scale::LABEL_METRIC_LIMIT);
+                .all(|n| n.abs() <= scale::LABEL_METRIC_LIMIT);
         if shape == Shape::Row && content && !content_row {
             return Err(
                 "content width Row requires a bounded fixed height and plain layout".into(),

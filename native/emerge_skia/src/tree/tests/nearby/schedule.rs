@@ -360,7 +360,11 @@ fn document_height_and_multiline_span_supply_distinct_final_anchors() {
                 .paragraphs
                 .fragments(t.tree.elements.ids[&2])
                 .iter()
-                .map(|f| (t.tree.elements.slots[f.owner].id, f.bounds))
+                .map(|f| {
+                    let e = &t.tree.elements;
+                    let owner = e.children(e.ids[&2])[f.owner_index as usize];
+                    (e.slots[owner].id, f.bounds)
+                })
                 .collect::<Vec<_>>()
         };
         assert_eq!(fragments(&r), fragments(&twin));

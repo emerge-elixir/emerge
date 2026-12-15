@@ -117,7 +117,7 @@ impl Layers {
         } else {
             (
                 Fit::width_at(basis.fits(self), e, c, BLOCK_HEIGHT),
-                y.max(self.paragraphs.floats.bottom()),
+                self.paragraphs.floats.bottom().map_or(y, |b| y.max(b)),
             )
         };
         let x = left + e.alignment(c, 0).offset(inner, w);
@@ -156,7 +156,7 @@ impl ReflowCx<'_> {
         let mut y = top;
         for (i, &c) in e.children(k).iter().enumerate() {
             if i != 0 {
-                y = (y + self.gap[1]).min(f32::MAX);
+                y = coordinate(y + self.gap[1]);
             }
             let site = if let Some(side) = e.float_side(c) {
                 let size = float_size(e, c, l.measures[c].local, self.basis.fits(l));
@@ -168,7 +168,7 @@ impl ReflowCx<'_> {
             };
             l.paragraphs.set_site(c, site);
         }
-        let height = y.max(l.paragraphs.floats.bottom()) - top;
+        let height = l.paragraphs.floats.bottom().map_or(y, |b| y.max(b)) - top;
         self.box_height(height).max(self.measured_height).into()
     }
 }

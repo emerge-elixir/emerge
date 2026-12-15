@@ -632,7 +632,9 @@ impl FillShares {
         }
     }
     fn remaining(inner: f32, fixed: f32, gaps: f32) -> f32 {
-        (inner - fixed - gaps).max(0.)
+        // A negative gap returns room to fill children, possibly beyond
+        // the largest representable offer. Preserve normal f32 rounding.
+        coordinate((inner - fixed - gaps).max(0.))
     }
     pub(super) fn group<'a, C: Copy>(
         available: Option<f32>,

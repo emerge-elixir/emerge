@@ -87,6 +87,81 @@ fn large_selected_intervals_match_exhaustive_after_jumps_and_reorder() {
 }
 
 #[test]
+fn signed_gaps_keep_the_frontmost_hit_across_scroll_and_order_changes() {
+    let rows = (2..=161).collect::<Vec<_>>();
+    let attrs = |gap| block(&[px(1, 320.), px(2, 128.), vec![7, 1], number(4, gap)]);
+    let doc = |gap| {
+        upload(
+            &std::iter::once(node(1, 3, attrs(gap), &rows))
+                .chain(rows.iter().map(|&id| {
+                    node(
+                        id,
+                        1,
+                        block(&[px(1, 160.), px(2, 8.), vec![40, 1], color([id as u8, 0, 0])]),
+                        &[],
+                    )
+                }))
+                .collect::<Vec<_>>(),
+        )
+    };
+    let sample = |s: &Scene| {
+        (0..128)
+            .map(|y| {
+                s.hits
+                    .listener_at(s.viewport, 4., y as f32 + 0.25)
+                    .map(|v| (v.id, v.local))
+            })
+            .collect::<Vec<_>>()
+    };
+    for headroom in [0, 80] {
+        let mut live = Tree::for_session(headroom);
+        let mut publisher = Publisher::new(headroom);
+        let mut detached = Tree::with_headroom(headroom);
+        let pins = [(0., 0.), (-6., 0.5), (-8., 0.), (-9., 0.), (-5., 1.)]
+            .into_iter()
+            .enumerate()
+            .map(|(i, (gap, pos))| {
+                let bytes = doc(gap);
+                let edit = if i == 0 {
+                    bytes.clone()
+                } else {
+                    set(1, 3, attrs(gap))
+                };
+                publisher.apply(&edit, 1.).unwrap().install(&mut live);
+                if i == 0 {
+                    detached.upload(&edit).unwrap();
+                } else {
+                    detached.patch(&edit).unwrap();
+                }
+                let mut oracle = Tree::default();
+                oracle.layers.scroll.exhaustive = true;
+                oracle.upload(&bytes).unwrap();
+                for t in [&mut live, &mut detached, &mut oracle] {
+                    t.refresh(320., 128., 1.).unwrap();
+                    set_input(t, 1, [0., pos], i as u64 + 1, None);
+                }
+                let expected = frame(&mut oracle, 32);
+                let hits = sample(&expected);
+                let pixels = expected.rasterize().unwrap();
+                let actual = frame(&mut live, 32);
+                let copy = frame(&mut detached, 32);
+                for s in [&actual, &copy] {
+                    assert_eq!(sample(s), hits);
+                    assert!(s.rasterize().unwrap() == pixels);
+                }
+                let (id, local_y) = [(2, 0.25), (51, 1.25), (161, 0.25), (9, 7.25), (121, 0.25)][i];
+                assert_eq!(hits[0], Some((id, [4., local_y])));
+                (actual, hits, pixels)
+            })
+            .collect::<Vec<_>>();
+        for (s, hits, pixels) in pins {
+            assert_eq!(sample(&s), hits);
+            assert!(s.rasterize().unwrap() == pixels);
+        }
+    }
+}
+
+#[test]
 #[ignore = "release-only paired measurement, not a timing assertion"]
 fn profile_window_lookup() {
     use std::hint::black_box;

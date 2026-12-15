@@ -42,7 +42,7 @@ impl Operands {
             && b.padding
                 .into_iter()
                 .chain(b.spacing)
-                .all(|n| n <= scale::LABEL_METRIC_LIMIT);
+                .all(|n| n.abs() <= scale::LABEL_METRIC_LIMIT);
         let natural = |l| matches!(l, Length::Auto | Length::Content);
         let pixel = |l| matches!(l,Length::Px(v) if v <= wire::CHANGE_WIDTH_LIMIT);
         let text = shape == Shape::Text
