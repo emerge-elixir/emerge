@@ -85,6 +85,7 @@ pub(super) struct Reach {
     fields: u32,
     pub(super) backdrop: Option<(decoration::Bytes, ImageFit)>,
     file_destination: bool,
+    exit_gradient: bool,
     pub max_font: f64,
     pub max_border: f64,
     pub max_radius: f64,
@@ -163,7 +164,10 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
     let mut shadows = material::ShadowRows::default();
     for i in 0..frames {
         let row = r.block()?;
-        let material = if let Some(kind) = table {
+        let material = if exit {
+            // Exit ink is validated alongside its optional geometry and alpha.
+            None
+        } else if let Some(kind) = table {
             if Material::field(row) != Some(kind) {
                 return Err("inconsistent material keyframes".into());
             }
@@ -244,6 +248,13 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
             }
             fields |= bit;
             match tag {
+                12 if exit && k.0.starts_with(&[0, 3]) => {
+                    k.byte()?;
+                    let (_, span) = k.ink(raw)?;
+                    span.check_exit_stops(raw)?;
+                    reach.exit_gradient = true;
+                    continue;
+                }
                 12 if k.0.first() == Some(&2) => {
                     k.byte()?;
                     let src = k.artwork(raw, false)?;
@@ -394,6 +405,7 @@ pub(super) fn content_height(data: &[u8], exit: bool) -> Option<f64> {
 pub(super) struct Exit {
     pub axes: Option<u8>,
     pub background: bool,
+    pub gradient: bool,
     pub file: Option<(decoration::Bytes, ImageFit)>,
 }
 pub(super) fn validate_exit(raw: &[u8], data: &[u8]) -> Result<Exit> {
@@ -405,7 +417,11 @@ pub(super) fn validate_exit(raw: &[u8], data: &[u8]) -> Result<Exit> {
     let bounded = !reach.symbolic
         && reach.max_offset <= ENTER_OFFSET_LIMIT
         && reach.max_px.iter().all(|n| *n <= ENTER_OFFSET_LIMIT);
+    if reach.exit_gradient && reach.backdrop.is_some() {
+        return Err(Attrs::EXIT_BACKGROUND_ERROR.into());
+    }
     Ok(Exit {
+        gradient: reach.exit_gradient,
         axes: bounded.then_some(axes),
         background: reach.has(12),
         file: reach.backdrop.filter(|_| reach.file_destination),
@@ -772,9 +788,13 @@ impl Spec {
             && s.cycles == Some(1)
             && matches!(s.pool_lengths(raw,1,0.),[Length::Px(v),Length::Fill] if v<=ENTER_OFFSET_LIMIT)
     }
-    pub fn from_exit(a: &Attrs, raw: &[u8]) -> Self {
+    pub fn from_exit(a: &Attrs, raw: &[u8], gradient: bool) -> Self {
         let data = Reader(&raw[a.exit_offset()..]).block().unwrap();
-        Self::read(raw, data).expect("validated exit")
+        let mut spec = Self::read(raw, data).expect("validated exit");
+        // The installed source can turn even a solid table into a material
+        // table. Leave geometry and opacity on the same scalar clock.
+        spec.material = gradient.then(Materials::exit_background);
+        spec
     }
     pub fn final_operand(self, raw: &[u8], field: Field) -> f64 {
         self.fields(raw, usize::from(self.frames) - 1)
@@ -1053,7 +1073,7 @@ impl Spec {
                 })
             {
                 let mut r = Reader(rest);
-                compound::take(tag, &mut r).unwrap();
+                compound::sample(tag, &mut r);
                 data = r.0;
             }
             let (&tag, rest) = data.split_first()?;
@@ -1135,6 +1155,56 @@ impl Spec {
             to: self.payload(raw, i + 1, kind),
             u,
         }
+    }
+    pub fn exit_background_bytes(policy: &declaration::Block, installed: &[u8]) -> u32 {
+        // Bound each canonical ramp by the number of stops that fit its
+        // framed row. Only short tables may require walking row headers.
+        let source = if installed.is_empty() {
+            0
+        } else {
+            Reader(&installed[1..]).long().unwrap()
+        };
+        if !policy.attrs.gradient_exit() {
+            return (13 + 5 * source.max(2)) as u32;
+        }
+        let raw = &policy.raw;
+        let spec = Self::from_exit(&policy.attrs, raw, true);
+        let last = usize::from(spec.frames) - 1;
+        let max_row = if spec.stride == 0 {
+            let mut rows = Reader(&spec.bytes.get(raw)[2..]);
+            (0..=last)
+                .map(|_| rows.block().unwrap().len())
+                .max()
+                .unwrap()
+        } else {
+            (spec.stride - 4).max(spec.row(raw, last).len())
+        };
+        // Count, tag, background variant and gradient header/angle use 17
+        // bytes. Even a named stop has a tag and a two-byte string length.
+        let stops = ((max_row - 17) / 3).clamp(2, decoration::INLINE_STOPS);
+        (2 + 2 * 13 + 5 * (stops + stops.max(source))) as u32
+    }
+    pub fn visit_exit_background(
+        self,
+        policy: &[u8],
+        pos: f64,
+        installed: &Attrs,
+        raw: &[u8],
+        emit: impl FnMut(&[u8]),
+    ) {
+        let mut blend = self.blend(policy, pos, Material::Background);
+        let solid;
+        if self.segment_index(pos) == 0 {
+            let span = installed.decor.background_gradient;
+            blend.from = if span.len == 0 {
+                let [r, g, b, a] = installed.background.unwrap_or(0).to_be_bytes();
+                solid = [1, r, g, b, a];
+                &solid
+            } else {
+                span.get(raw)
+            };
+        }
+        blend.visit_exit(emit);
     }
     pub fn apply(self, raw: &[u8], pos: f64, a: &mut Attrs) -> bool {
         self.apply_selected(raw, pos, a, None, 0)

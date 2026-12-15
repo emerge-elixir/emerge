@@ -761,7 +761,7 @@ impl Motion {
         }
         self.withdraw(k, change);
         let (source, visual) = source;
-        let spec = Spec::from_exit(&source.attrs, &source.raw);
+        let spec = Spec::from_exit(&source.attrs, &source.raw, from.gradient_bytes().is_some());
         let mut pose = visual.clone();
         from.apply(&mut pose);
         self.insert(
@@ -1304,6 +1304,19 @@ impl Elements {
         span: decoration::Bytes,
         mut emit: impl FnMut(&[u8]),
     ) {
+        if span.is_exit_swatch() {
+            let t = &self.attrs.motion.tracks[&k];
+            let Property::Exit(spec, _) = t.property else {
+                unreachable!()
+            };
+            return spec.visit_exit_background(
+                &t.source.raw,
+                t.current.value().unwrap(),
+                self.attrs.selected(k).unwrap(),
+                self.raw(k),
+                emit,
+            );
+        }
         if let Some(t) = self.attrs.motion.tracks.get(&k)
             && let Some(spec) = t.property.spec()
             && let Some(table) = spec.material

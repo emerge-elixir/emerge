@@ -38,7 +38,8 @@ defmodule Emerge.UI.Animation do
   - `padding(8)` can animate to `padding(16)`, but not to `padding_each(8, 12, 8, 12)`
   - solid backgrounds can animate to other solid backgrounds
   - `Background.color(gradient([...]))` can animate to another gradient background
-    with the same number of stops (colors and angle are interpolated)
+    with the same number of stops (colors and angle are interpolated).
+    `animate_exit/4` also supports different stop counts by crossfading the gradients
   - `animate/4` can change font size, letter and word spacing, and solid font
     color together. Inherited text rewraps and editor carets follow the sampled
     metrics. A supported interaction color temporarily replaces only the ink
@@ -134,10 +135,15 @@ defmodule Emerge.UI.Animation do
   transparent. The first key still needs a background, but only the later
   keys supply destinations.
 
+  When exiting between gradients with matching stop counts, the colors and
+  angle change together. With different counts, the two gradients crossfade
+  instead. A solid color blends with every stop of a gradient, keeping its
+  angle. Use 2 to 256 stops per gradient.
+
   A file background can crossfade to a solid color or vice versa. Transparent
   pixels and gaps around a `:contain` image change gradually. The child and
-  border stay visible. Use the same file and fit throughout; gradient and
-  file-to-file transitions are not supported.
+  border stay visible. Use the same file and fit throughout. An exit cannot
+  mix a file and a gradient.
 
       Animation.animate_exit(
         [[Background.color(:blue)], [Background.uncropped("images/logo.svg")]],

@@ -1,0 +1,261 @@
+use super::*;
+
+fn gradient(colors: &[[u8; 4]], angle: f64) -> Bytes {
+    [
+        vec![12, 0],
+        materials::gradient(colors, angle)[1..].to_vec(),
+    ]
+    .concat()
+}
+fn panel(background: Bytes, policy: Bytes) -> Bytes {
+    block(&[px(1, 20.), px(2, 10.), vec![40, 1], background, policy])
+}
+fn draw(t: &mut Tree, at: Instant) -> paint::Scene {
+    t.sample_motion(at);
+    t.refresh(80., 10., 1.).unwrap();
+    t.seal().unwrap()
+}
+fn ordinary(background: Bytes) -> Bytes {
+    let mut t = Tree::default();
+    t.upload(&strip(panel(background, fade()))).unwrap();
+    draw(&mut t, Instant::now()).rasterize().unwrap()
+}
+fn check_blend(scene: &paint::Scene, a: &[u8], b: &[u8], weight: u16) {
+    for ((x, y), value) in a.iter().zip(b).zip(scene.rasterize().unwrap()) {
+        let expected = ((4 - weight) * u16::from(*x) + weight * u16::from(*y) + 2) / 4;
+        assert!(
+            expected.abs_diff(u16::from(value)) <= 1,
+            "{x} -> {y} at {weight}/4: {value}"
+        );
+    }
+}
+
+fn ramp_table(keys: &[Bytes], ms: f64) -> Bytes {
+    keyframes(
+        &keys
+            .iter()
+            .map(|k| block(std::slice::from_ref(k)))
+            .collect::<Vec<_>>(),
+        ms,
+        "linear",
+        &[0],
+    )
+}
+
+#[test]
+fn an_interrupted_regular_ramp_uses_the_installed_swatches_and_latest_destinations() {
+    let at = Instant::now();
+    let ms = |n| at + Duration::from_millis(n);
+    let a = gradient(&[[200, 0, 0, 255], [0, 200, 0, 255]], 0.);
+    let b = gradient(&[[0, 0, 200, 255], [0, 0, 0, 55]], 90.);
+    let c = gradient(&[[0, 0, 255, 255], [0, 255, 0, 155], [200, 0, 0, 200]], 0.);
+    let mid = gradient(&[[100, 0, 100, 255], [0, 100, 0, 155]], 45.);
+    let first = ordinary(mid);
+    let second = ordinary(c.clone());
+    let last = ordinary(b.clone());
+    for headroom in [0, 80] {
+        let mut p = Publisher::new(headroom);
+        let mut t = Tree::for_session(headroom);
+        let regular = ramp_table(&[a.clone(), b.clone()], 100.);
+        let old_policy = exit(ramp_table(&[a.clone(), b.clone()], 400.));
+        p.apply(&strip(panel(regular, old_policy)), 1.)
+            .unwrap()
+            .install_at(&mut t, at);
+        present_initial(&mut t, at, 80., 10., 1.);
+        let shown = draw(&mut t, ms(50));
+        assert_eq!(shown.rasterize().unwrap(), first);
+        assert_ne!(draw(&mut t, ms(75)).rasterize().unwrap(), first);
+        let policy = exit(ramp_table(&[a.clone(), c.clone(), b.clone()], 200.));
+        p.apply(&set_bar(bar(&[policy])), 1.)
+            .unwrap()
+            .install_at(&mut t, ms(80));
+        p.apply_with_frame(&patch(2, 0, &[]), 1., None, shown.exit_frame.clone())
+            .unwrap()
+            .install_at(&mut t, ms(90));
+        let ghost = draw(&mut t, ms(90));
+        t.motion_endpoints().observe(ms(100));
+        let half = draw(&mut t, ms(150));
+        let next = draw(&mut t, ms(200));
+        check_blend(&draw(&mut t, ms(250)), &second, &last, 2);
+        assert_eq!(draw(&mut t, ms(300)).rasterize().unwrap(), last);
+        assert_eq!(next.rasterize().unwrap(), second);
+        check_blend(&half, &first, &second, 2);
+        assert_eq!(ghost.rasterize().unwrap(), first);
+        assert_eq!(shown.rasterize().unwrap(), first);
+    }
+}
+
+#[test]
+fn a_nominal_file_key_does_not_replace_the_installed_gradient_or_open_artwork() {
+    use crate::tree::tests::images::{GRID, path};
+    let at = Instant::now();
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    let a = gradient(&[[200, 0, 0, 255], [0, 200, 0, 255]], 0.);
+    let nominal = [vec![12, 2], path(GRID)[1..].to_vec(), vec![0]].concat();
+    let policy = exit(keyframes(
+        &[
+            block(&[nominal, px(1, 50.), number(35, 0.)]),
+            block(&[number(35, 1.), px(1, 20.), color([0, 0, 200])]),
+        ],
+        100.,
+        "linear",
+        &[0],
+    ));
+    p.apply(&strip(panel(a, policy)), 1.)
+        .unwrap()
+        .install_at(&mut t, at);
+    let shown = draw(&mut t, at);
+    assert!(t.next_image().is_none());
+    p.apply_with_frame(&patch(2, 0, &[]), 1., None, shown.exit_frame.clone())
+        .unwrap()
+        .install_at(&mut t, at);
+    assert_eq!(
+        draw(&mut t, at).rasterize().unwrap(),
+        shown.rasterize().unwrap()
+    );
+    t.motion_endpoints().observe(at);
+    let half = draw(&mut t, at + Duration::from_millis(50));
+    assert_eq!(
+        half.rasterize().unwrap(),
+        ordinary(gradient(&[[100, 0, 100, 255], [0, 100, 100, 255]], 0.))
+    );
+}
+
+#[test]
+fn direct_row_lookup_keeps_the_longer_terminal_gradient_and_rejects_bad_rows() {
+    let at = Instant::now();
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    let mut d = Tree::default();
+    let a = gradient(&[[200, 0, 0, 255], [0, 200, 0, 255]], 0.);
+    let b = gradient(&[[255, 0, 0, 0], [0, 0, 200, 155], [0, 50, 200, 255]], 90.);
+    let doc = |at, last: Bytes| {
+        let mut rows = vec![a.clone(); 33];
+        rows[at] = last;
+        strip(bar(&[exit(ramp_table(&rows, 320.))]))
+    };
+    for (row, value, reason) in [
+        (1, b.clone(), "stride"),
+        (32, gradient(&[[0; 4]; 257], 0.), "exceeds 256 stops"),
+        (
+            32,
+            gradient(&[[0; 4]; 1], 0.),
+            "invalid gradient stop count",
+        ),
+    ] {
+        let bad = doc(row, value);
+        assert!(d.upload(&bad).unwrap_err().contains(reason));
+        assert!(p.apply(&bad, 1.).err().unwrap().contains(reason));
+    }
+    let valid = doc(32, b.clone());
+    d.upload(&valid).unwrap();
+    p.apply(&valid, 1.).unwrap().install_at(&mut t, at);
+    let shown = draw(&mut t, at);
+    p.apply_with_frame(&patch(2, 0, &[]), 1., None, shown.exit_frame.clone())
+        .unwrap()
+        .install_at(&mut t, at);
+    drop(draw(&mut t, at));
+    t.motion_endpoints().observe(at);
+    let half = draw(&mut t, at + Duration::from_millis(315));
+    check_blend(&half, &ordinary(a), &ordinary(b), 2);
+}
+
+#[test]
+fn removing_the_parent_freezes_its_already_crossfading_child() {
+    let at = Instant::now();
+    let ms = |m| at + Duration::from_millis(m);
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    let a = gradient(&[[230, 0, 0, 255]; 256], 0.);
+    let b = gradient(&[[0, 0, 255, 255]; 255], 90.);
+    let policy = exit(ramp_table(&[a.clone(), b], 100.));
+    let doc = upload(&[
+        node(1, 3, block(&[]), &[2]),
+        node(2, 3, bar(&[fade()]), &[3]),
+        node(3, 4, panel(a, policy), &[]),
+    ]);
+    p.apply(&doc, 1.).unwrap().install_at(&mut t, at);
+    let shown = draw(&mut t, at);
+    p.apply_with_frame(&patch(3, 0, &[]), 1., None, shown.exit_frame.clone())
+        .unwrap()
+        .install_at(&mut t, at);
+    drop(draw(&mut t, at));
+    t.motion_endpoints().observe(at);
+    let half = draw(&mut t, ms(50));
+    let ink = half.rasterize().unwrap();
+    assert!(ink[0] > 100 && ink[2] > 100);
+    drop(draw(&mut t, ms(80)));
+    p.apply_with_frame(&patch(2, 0, &[]), 1., None, half.exit_frame.clone())
+        .unwrap()
+        .install_at(&mut t, ms(90));
+    let parent = draw(&mut t, ms(90));
+    assert_eq!(parent.rasterize().unwrap(), ink);
+    t.motion_endpoints().observe(ms(90));
+    let fading = draw(&mut t, ms(180)).rasterize().unwrap();
+    assert!(fading[0].abs_diff(ink[0] / 2) <= 1 && fading[2].abs_diff(ink[2] / 2) <= 1);
+    assert_eq!(half.rasterize().unwrap(), ink);
+}
+
+#[test]
+fn interpolate_matching_stops_and_crossfade_unlike_rendered_ramps() {
+    let a = gradient(&[[200, 0, 0, 255], [0, 200, 0, 255]], 0.);
+    let b = gradient(&[[0, 0, 200, 255], [0, 0, 0, 55]], 90.);
+    let mid = gradient(&[[100, 0, 100, 255], [0, 100, 0, 155]], 45.);
+    let c = gradient(&[[240, 40, 0, 125], [0, 220, 0, 255], [0, 0, 255, 0]], 180.);
+    let solid = color([0, 0, 200]);
+    let lifted = gradient(&[[100, 0, 100, 255], [0, 100, 100, 255]], 0.);
+    for headroom in [0, 80] {
+        for (start, end, half) in [
+            (&a, &b, Some(&mid)),
+            (&a, &c, None),
+            (&c, &b, None),
+            (&solid, &a, Some(&lifted)),
+            (&a, &solid, Some(&lifted)),
+        ] {
+            let at = Instant::now();
+            let mut p = Publisher::new(headroom);
+            let mut t = Tree::for_session(headroom);
+            let policy = exit(keyframes(
+                &[
+                    block(&[number(31, 14.), color([255, 0, 255])]),
+                    block(&[end.clone(), number(31, 0.)]),
+                ],
+                100.,
+                "linear",
+                &[0],
+            ));
+            let doc = strip(panel(start.clone(), policy));
+            p.apply(&doc, 1.).unwrap().install_at(&mut t, at);
+            let shown = draw(&mut t, at);
+            let front = ordinary(start.clone());
+            let back = ordinary(end.clone());
+            assert_eq!(shown.rasterize().unwrap(), front);
+            p.apply_with_frame(&patch(2, 0, &[]), 1., None, shown.exit_frame.clone())
+                .unwrap()
+                .install_at(&mut t, at);
+            let ghost = draw(&mut t, at);
+            t.motion_endpoints().observe(at);
+            let sample = |t: &mut Tree, ms| draw(t, at + Duration::from_millis(ms));
+            let quarter = sample(&mut t, 25);
+            let middle = sample(&mut t, 50);
+            let last = sample(&mut t, 100);
+            assert_eq!(last.rasterize().unwrap(), back);
+            if let Some(half) = half {
+                assert_eq!(middle.rasterize().unwrap(), ordinary(half.clone()));
+            } else {
+                check_blend(&quarter, &front, &back, 1);
+                check_blend(&middle, &front, &back, 2);
+            }
+            assert_eq!(ghost.rasterize().unwrap(), front);
+            assert_eq!(
+                ghost.dither_policy().unwrap(),
+                shown.dither_policy().unwrap()
+            );
+            assert_eq!(last.dither_policy().unwrap().is_none(), end == &solid);
+            assert_eq!(shown.rasterize().unwrap(), front);
+            assert!(shown.hits.target_at(shown.viewport, 6., 2.).is_some());
+            assert!(middle.hits.target_at(middle.viewport, 6., 2.).is_none());
+        }
+    }
+}

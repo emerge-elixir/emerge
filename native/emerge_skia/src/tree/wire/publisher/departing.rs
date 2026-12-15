@@ -189,10 +189,6 @@ impl Capture<'_> {
     }
     fn branch(&mut self, k: Key, slider_role: Option<usize>) -> Result<Subtree> {
         let m = self.frame.member(k).unwrap();
-        if let Some(loan) = &m.loan {
-            self.loans
-                .push(loan.upgrade().expect("resident private branch"));
-        }
         let r = &m.record;
         let i = self.entries.len();
         self.entries.push((k, r.clone()));
@@ -244,17 +240,25 @@ impl Capture<'_> {
                 });
                 self.branch(c, role).map(|child| s.including(slot, child))
             })?;
+        let loan = m
+            .loan
+            .as_ref()
+            .map(|loan| loan.upgrade().expect("resident private branch"));
         let visual = self.frame.visual(k);
         let block = if let Some(v) = visual {
             v.freeze(
                 r,
                 m.mask,
                 self.frame.values.as_ref().and_then(|values| values.get(k)),
+                loan.as_ref().map(|branch| branch.policy.as_ref()),
                 self.quota,
             )?
         } else {
             r.block.clone()
         };
+        if let Some(loan) = loan {
+            self.loans.push(loan);
+        }
         let stats = stats.with_layout(r.shape, &block.attrs)?;
         if slider_role.is_some()
             || visual.is_some()
@@ -355,6 +359,12 @@ pub(super) fn project<'a>(
         }
         for (i, p) in ancestors[mark..].iter_mut().rev().enumerate() {
             p.0 = i;
+        }
+        if let Some(bytes) = b.from.gradient_bytes() {
+            // The installed root may have had only solid paint. Fund both
+            // rendered endpoints before accepting its private replacement.
+            t.materials += usize::from(!b.members[0].1.block.attrs.priced_material());
+            t.material_bytes += bytes as usize;
         }
         for (k, r) in &b.members {
             let a = &r.block.attrs;

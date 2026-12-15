@@ -244,6 +244,26 @@ pub(in crate::tree) struct Blend<'a> {
     pub(super) u: f64,
 }
 impl Blend<'_> {
+    pub(super) fn visit_exit(self, mut emit: impl FnMut(&[u8])) {
+        let Self { from, to, u, .. } = self;
+        let stops = |ink: &[u8]| Ink::read(&mut Reader(ink)).count;
+        let (a, b) = (stops(from), stops(to));
+        // Keep solid endpoints solid, including their grayscale dither policy.
+        let write = |x, y, t, out: &mut _| emit_ink(&mut Reader(x), &mut Reader(y), t, false, out);
+        if u == 0. || from == to {
+            write(from, from, 0., &mut emit);
+        } else if u == 1. {
+            write(to, to, 0., &mut emit);
+        } else if a == b || a == 0 || b == 0 {
+            write(from, to, u, &mut emit);
+        } else {
+            // Private swatch only. Canonicalizing named stops bounds the two
+            // self-delimiting operands regardless of their wire encodings.
+            emit(&[decoration::CROSSFADE, (u * 255.).round() as u8]);
+            write(from, from, 0., &mut emit);
+            write(to, to, 0., &mut emit);
+        }
+    }
     pub(in crate::tree) fn visit(self, mut emit: impl FnMut(&[u8])) {
         let Self { kind, from, to, u } = self;
         let gradient = kind != Kind::Shadows;

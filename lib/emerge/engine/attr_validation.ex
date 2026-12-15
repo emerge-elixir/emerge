@@ -301,6 +301,8 @@ defmodule Emerge.Engine.AttrValidation do
       normalized
       |> Enum.with_index(1)
       |> Enum.reduce(%{}, fn {attrs, index}, counts ->
+        attrs = if owner_name == "animate_exit", do: Map.delete(attrs, :background), else: attrs
+
         attrs
         |> Enum.flat_map(&gradient_stop_counts/1)
         |> Enum.reduce(counts, fn {slot, count}, counts ->
@@ -531,6 +533,16 @@ defmodule Emerge.Engine.AttrValidation do
             "animate_exit keyframe #{index} must use a solid color or an image with the same source and fit"
     end
   end
+
+  # An exit can crossfade rendered gradients when the stops cannot be paired.
+  defp validate_animation_compatibility!(
+         "animate_exit",
+         :background,
+         {:color_gradient, _, _},
+         {:color_gradient, _, _},
+         _index
+       ),
+       do: :ok
 
   defp validate_animation_compatibility!(owner_name, :background, first, other, index) do
     if !compatible_background?(first, other) do

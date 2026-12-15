@@ -126,7 +126,11 @@ impl Visual {
             resolved: Self::extent(k, e, frames),
             material: e.attrs.motion.tracks.get(&k).and_then(|t| {
                 Some((
-                    t.property.spec().filter(|s| s.material.is_some())?,
+                    match t.property {
+                        Property::Exit(spec, _) => Some(spec),
+                        _ => t.property.spec(),
+                    }
+                    .filter(|s| s.material.is_some())?,
                     t.current.value()?,
                 ))
             }),
@@ -139,6 +143,7 @@ impl Visual {
         r: &declaration::Record,
         mask: u8,
         single: Option<&str>,
+        child_policy: Option<&declaration::Block>,
         q: &mut storage::Allowance,
     ) -> Result<Arc<declaration::Block>, String> {
         let b = &r.block;
@@ -158,7 +163,21 @@ impl Visual {
         let grant = q.reserve(size_of::<declaration::Block>() + bound + 96)?;
         let mut raw = declaration::Raw::with_capacity(bound);
         raw.extend_from_slice(&b.raw);
-        if let Some((spec, pos)) = self.material {
+        if let Some((spec, pos)) = self.material
+            && a.decor.background_gradient.is_exit_swatch()
+        {
+            // A parent was removed while this child was already departing.
+            // Freeze its displayed swatch, not the original gradient or clock.
+            let policy = child_policy.expect("installed child exit");
+            let start = raw.len();
+            spec.visit_exit_background(&policy.raw, pos, b.styled(mask), &b.raw, |bytes| {
+                raw.extend_from_slice(bytes)
+            });
+            a.decor.background_gradient = decoration::Bytes {
+                start: start as u32,
+                len: (raw.len() - start) as u32,
+            };
+        } else if let Some((spec, pos)) = self.material {
             let (spec, pos) = b.raw.window(Some(spec), pos).unwrap();
             for kind in spec.material.unwrap().kinds() {
                 let dest = kind.span(&mut a);

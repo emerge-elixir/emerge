@@ -673,9 +673,14 @@ impl Attrs {
         usize::from(self.image_src.len != 0 || shape == Shape::Video)
             + usize::from(self.possible_backdrop())
     }
+    // A block is at most 64 MiB, so every field offset fits below bit 26.
+    const GRADIENT_EXIT: u32 = 1 << 26;
     const FILE_EXIT: u32 = 1 << 27;
     const BACKGROUND_EXIT: u32 = 1 << 28;
     const CONTENT_EXIT: u32 = 1 << 29;
+    fn gradient_exit(&self) -> bool {
+        self.secondary_policy_at & Self::GRADIENT_EXIT != 0
+    }
     fn file_exit(&self) -> bool {
         self.secondary_policy_at & Self::FILE_EXIT != 0
     }
@@ -714,7 +719,7 @@ impl Attrs {
     }
     fn exit_offset(&self) -> usize {
         if self.animation.has_exit() {
-            (self.secondary_policy_at & (Self::FILE_EXIT - 1)) as usize
+            (self.secondary_policy_at & (Self::GRADIENT_EXIT - 1)) as usize
         } else {
             0
         }

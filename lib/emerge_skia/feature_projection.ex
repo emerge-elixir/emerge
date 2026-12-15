@@ -1603,7 +1603,8 @@ defmodule EmergeSkia.FeatureProjection do
   defp content_keys?(_, _), do: false
 
   defp exit_axes(%{keyframes: [%{background: _} | _] = rows} = spec, attrs, kind) do
-    if kind in @paint_boxes and solid_rows?(rows, [:background], true) and exit_source?(attrs) do
+    if kind in @paint_boxes and paint_rows?(rows, [:background], :exit) and
+         exit_source?(attrs, rows) do
       exit_axes(%{spec | keyframes: Enum.map(rows, &Map.delete(&1, :background))}, attrs, kind)
     end
   end
@@ -1635,8 +1636,17 @@ defmodule EmergeSkia.FeatureProjection do
     not Map.has_key?(first, :width) and not Map.has_key?(first, :height)
   end
 
-  defp exit_source?(attrs) do
-    supported? = fn row -> not match?({:color_gradient, _, _}, row[:background]) end
+  defp exit_source?(attrs, rows) do
+    gradient? = Enum.any?(rows, &match?({:color_gradient, _, _}, &1.background))
+    file? = Enum.any?(tl(rows), &match?({:image, _, _}, &1.background))
+
+    supported? = fn row ->
+      case row[:background] do
+        {:color_gradient, _, _} = g -> not file? and inline_gradient?(g)
+        {:image, _, _} -> not gradient?
+        _ -> true
+      end
+    end
 
     supported?.(attrs) and
       Enum.all?(@states, fn key ->
@@ -1793,16 +1803,25 @@ defmodule EmergeSkia.FeatureProjection do
       supported?.(%{spec | keyframes: Enum.map(rows, &Map.drop(&1, keys))})
   end
 
-  defp solid_rows?(rows, keys, files? \\ false) do
+  defp solid_rows?(rows, keys), do: paint_rows?(rows, keys, :solid)
+
+  defp paint_rows?(rows, keys, mode) do
     widths =
       Enum.map(rows, fn row ->
         Enum.reduce_while(keys, 0, fn key, n ->
           case row[key] do
-            {:color_rgb, _} -> {:cont, n + 4}
-            {:color_rgba, _} -> {:cont, n + 5}
-            {:image, src, _} when files? -> {:cont, n + 4 + file_name_bytes(src)}
-            name when is_atom(name) -> {:cont, n + 3 + byte_size(Atom.to_string(name))}
-            _ -> {:halt, :unsupported}
+            {:image, src, _} when mode == :exit ->
+              {:cont, n + 4 + file_name_bytes(src)}
+
+            {:color_gradient, stops, _} = g when mode == :exit ->
+              if inline_gradient?(g),
+                do: {:cont, n + 13 + Enum.sum_by(stops, &solid_bytes/1)},
+                else: {:halt, :unsupported}
+
+            color ->
+              if inline_solid?(color),
+                do: {:cont, n + solid_bytes(color)},
+                else: {:halt, :unsupported}
           end
         end)
       end)
@@ -1810,6 +1829,10 @@ defmodule EmergeSkia.FeatureProjection do
     :unsupported not in widths and
       (length(rows) <= 32 or length(Enum.uniq(Enum.drop(widths, -1))) == 1)
   end
+
+  defp solid_bytes({:color_rgb, _}), do: 4
+  defp solid_bytes({:color_rgba, _}), do: 5
+  defp solid_bytes(name), do: 3 + byte_size(Atom.to_string(name))
 
   defp file_name_bytes(%Emerge.Assets.Ref{path: path}), do: byte_size(path)
   defp file_name_bytes({:path, path}), do: byte_size(path)

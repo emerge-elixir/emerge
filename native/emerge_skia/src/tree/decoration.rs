@@ -3,12 +3,33 @@
 use super::*;
 // Bound replay scratch for animated gradients. Static gradients can still spill.
 pub(super) const INLINE_STOPS: usize = 256;
+pub(super) const CROSSFADE: u8 = 4;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Bytes {
     pub start: u32,
     pub len: u32,
 }
 impl Bytes {
+    // Private sample, not a byte offset. The swatch writer resolves it from
+    // two pinned blocks, emitting at most two canonical ramps and a weight.
+    pub fn exit_swatch(len: u32) -> Self {
+        Self {
+            start: u32::MAX,
+            len,
+        }
+    }
+    pub fn is_exit_swatch(self) -> bool {
+        self.start == u32::MAX
+    }
+    pub fn check_exit_stops(self, raw: &[u8]) -> Result<(), String> {
+        // A regular color-to-gradient table can reference a solid first key.
+        if let [3, rest @ ..] = self.get(raw)
+            && wire::Reader(rest).long()? > INLINE_STOPS
+        {
+            return Err("exit background gradient exceeds 256 stops".into());
+        }
+        Ok(())
+    }
     pub fn of(raw: &[u8], part: &[u8]) -> Self {
         Self {
             start: wire::range(raw, part).start as u32,
@@ -39,6 +60,7 @@ impl Decor {
     }
     pub fn differs(self, raw: &[u8], other: Self, next: &[u8]) -> bool {
         self != other
+            || self.background_gradient.is_exit_swatch()
             || self.shadows.differs(raw, other.shadows, next)
             || self
                 .border_gradient

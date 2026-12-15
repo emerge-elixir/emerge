@@ -6,6 +6,9 @@ use super::*;
 pub(in crate::tree) struct Materials(u8);
 const COMPOUND: u8 = 128;
 impl Materials {
+    pub(super) fn exit_background() -> Self {
+        Self(COMPOUND | Self::from(Material::Background).0)
+    }
     pub fn compound(self) -> bool {
         self.0 & COMPOUND != 0
     }
@@ -60,7 +63,7 @@ impl Material {
     }
 }
 // Returns just one validated field, without interpreting a following tag as data.
-pub(super) fn take<'a>(tag: u8, r: &mut Reader<'a>) -> Result<&'a [u8]> {
+fn take<'a>(tag: u8, r: &mut Reader<'a>) -> Result<&'a [u8]> {
     let data = r.0;
     match tag {
         12 | 15 | 17 | 63 => {
@@ -188,10 +191,23 @@ pub(super) fn validate(r: &mut Reader, frames: usize, table: Materials) -> Resul
     reach.max_material = bytes.into_iter().sum();
     Ok(reach)
 }
+// Unlike regular compound tables, validated exits may include pixel
+// dimensions, translation and opacity. Their nominal first key can also be
+// a file replaced by the installed gradient before the first sample.
+pub(super) fn sample<'a>(tag: u8, r: &mut Reader<'a>) -> &'a [u8] {
+    match (tag, r.0) {
+        (1 | 2, _) => r.take(9).unwrap(),
+        (31 | 32 | ALPHA, _) => r.take(8).unwrap(),
+        (12, [2, _, hi, lo, ..]) => r
+            .take(5 + usize::from(u16::from_be_bytes([*hi, *lo])))
+            .unwrap(),
+        _ => take(tag, r).unwrap(),
+    }
+}
 pub(super) fn payload(mut r: Reader<'_>, k: Material) -> &[u8] {
     for _ in 0..r.count().unwrap() {
         let tag = r.byte().unwrap();
-        let field = take(tag, &mut r).unwrap();
+        let field = sample(tag, &mut r);
         if Material::for_tag(tag) == Some(k) {
             return k.payload(field);
         }

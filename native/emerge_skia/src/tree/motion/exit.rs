@@ -8,6 +8,12 @@ use receipts::{Receipts, Table};
 pub(in crate::tree) use visual::{Frozen, Look, Visual};
 
 #[derive(Clone, Copy, PartialEq)]
+enum Background {
+    Keep,
+    Solid(u32),
+    Gradient { bytes: u32 },
+}
+#[derive(Clone, Copy, PartialEq)]
 pub(in crate::tree) struct Pose {
     device: [f32; 2],
     scale: f32,
@@ -15,7 +21,8 @@ pub(in crate::tree) struct Pose {
     extent: [f32; 2],
     held: u8,
     reveal: bool,
-    ink: [Option<u32>; 2],
+    background: Background,
+    font: Option<u32>,
 }
 impl Pose {
     fn at(k: Key, e: &Elements, frames: &SecondaryMap<Key, Rect>) -> Self {
@@ -44,10 +51,11 @@ impl Pose {
             extent,
             held,
             reveal: a.reveals_size(),
-            ink: [
-                a.background.filter(|_| channels[0]),
-                a.color.filter(|_| channels[1]),
-            ],
+            background: a
+                .background
+                .filter(|_| channels[0])
+                .map_or(Background::Keep, Background::Solid),
+            font: a.color.filter(|_| channels[1]),
             device: a.offset.map(|x| scale::pixels(x, scale)),
             scale,
             opacity: a.opacity,
@@ -63,7 +71,16 @@ impl Pose {
         f64::from(self.extent[i]) / f64::from(self.scale)
     }
     pub fn background(self) -> Option<u32> {
-        self.ink[0]
+        match self.background {
+            Background::Solid(color) => Some(color),
+            _ => None,
+        }
+    }
+    pub fn gradient_bytes(self) -> Option<u32> {
+        match self.background {
+            Background::Gradient { bytes } => Some(bytes),
+            _ => None,
+        }
     }
     pub fn for_cut(
         mut self,
@@ -76,7 +93,7 @@ impl Pose {
             // A new policy can arrive before its base is displayed. The frozen
             // root includes the installed interaction mask and any sampled ink.
             let installed = root.block.styled(root.frozen_style);
-            installed.check_exit_background()?;
+            installed.check_exit_background(&root.block.raw, a.gradient_exit(), a.file_exit())?;
             if a.file_exit()
                 && (installed.backdrop_fit != a.backdrop_fit
                     || installed
@@ -85,9 +102,16 @@ impl Pose {
             {
                 return Err("exit image destination is not in the installed frame".into());
             }
-            // None now denotes an actual displayed file, not missing paint.
-            self.ink[0] = (installed.backdrop.len == 0 || installed.backdrop_mix == 255)
-                .then_some(installed.background.unwrap_or(0));
+            let span = installed.decor.background_gradient;
+            self.background = if a.gradient_exit() || span.len != 0 {
+                Background::Gradient {
+                    bytes: Spec::exit_background_bytes(b, span.get(&root.block.raw)),
+                }
+            } else if installed.backdrop.len != 0 && installed.backdrop_mix != 255 {
+                Background::Keep
+            } else {
+                Background::Solid(installed.background.unwrap_or(0))
+            };
         }
         let regular = if a.animation.follows() {
             Spec::from_attrs(a, &b.raw).cut_channels(&b.raw).0
@@ -128,11 +152,18 @@ impl Pose {
             a.sizing.height = Length::Px(self.length(1));
             a.height_floor = None;
         }
-        if let Some(bg) = self.ink[0] {
-            a.background = Some(bg);
-            a.decor.background_gradient = Default::default();
+        match self.background {
+            Background::Gradient { bytes } => {
+                a.background = None;
+                a.decor.background_gradient = decoration::Bytes::exit_swatch(bytes);
+            }
+            Background::Solid(bg) => {
+                a.background = Some(bg);
+                a.decor.background_gradient = Default::default();
+            }
+            Background::Keep => (),
         }
-        if let Some(fg) = self.ink[1] {
+        if let Some(fg) = self.font {
             a.color = Some(fg);
             a.font_gradient = Default::default();
         }

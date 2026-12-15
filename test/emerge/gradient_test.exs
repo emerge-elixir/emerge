@@ -134,7 +134,7 @@ defmodule Emerge.GradientTest do
     end
   end
 
-  test "all animation owners require matching gradient stop counts and variants" do
+  test "only background exits can change gradient stop counts" do
     first = Background.color(gradient([:red, :green, :blue]))
     last = Background.color(gradient([:black, :white, :red], 360))
 
@@ -145,9 +145,15 @@ defmodule Emerge.GradientTest do
 
       assert attrs |> AttrCodec.encode_attrs() |> AttrCodec.decode_attrs() == attrs
 
-      for bad <- [Background.color(gradient([:red, :blue]))] do
+      different = Background.color(gradient([:red, :blue]))
+      frames = [[first], [different]]
+
+      if animate == (&Animation.animate_exit/3) do
+        attrs = el([animate.(frames, 200, :linear)], none()).attrs
+        assert attrs.animate_exit.keyframes == Enum.map(frames, &Map.new/1)
+      else
         assert_raise ArgumentError, ~r/compatible variant/, fn ->
-          el([animate.([[first], [bad]], 200, :linear)], none())
+          el([animate.(frames, 200, :linear)], none())
         end
       end
     end
@@ -181,8 +187,13 @@ defmodule Emerge.GradientTest do
             [[color.(a)], [color.(bad)]],
             [[color.(:red)], [color.(a)], [color.(:blue)], [color.(bad)]]
           ] do
-        assert_raise ArgumentError, fn ->
-          svg([animate.(frames, 200, :linear)], "test_assets/gradient_mask.svg")
+        build = fn -> svg([animate.(frames, 200, :linear)], "test_assets/gradient_mask.svg") end
+
+        if color == (&Background.color/1) and animate == (&Animation.animate_exit/3) do
+          attrs = Emerge.Engine.Tree.Attrs.strip_runtime_attrs(build.().attrs)
+          assert attrs |> AttrCodec.encode_attrs() |> AttrCodec.decode_attrs() == attrs
+        else
+          assert_raise ArgumentError, build
         end
       end
     end

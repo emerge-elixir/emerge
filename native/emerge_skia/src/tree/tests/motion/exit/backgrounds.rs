@@ -102,11 +102,11 @@ fn a_color_exit_replaces_only_key_zero_with_the_installed_background() {
 }
 
 #[test]
-fn a_color_exit_never_treats_an_installed_gradient_as_absent() {
+fn a_color_exit_rejects_an_oversized_gradient_without_losing_the_installed_frame() {
     let at = Instant::now();
     let ramp = [
         vec![12, 0],
-        materials::gradient(&[[255, 0, 0, 255], [0, 0, 255, 255]], 0.)[1..].to_vec(),
+        materials::gradient(&[[255, 0, 0, 255]; 257], 0.)[1..].to_vec(),
     ]
     .concat();
     let doc = strip(card(ramp.clone(), false));
@@ -117,16 +117,14 @@ fn a_color_exit_never_treats_an_installed_gradient_as_absent() {
     p.apply(&doc, 1.).unwrap().install_at(&mut t, at);
     let shown = draw(&mut t, at);
     let front = shown.rasterize().unwrap();
-    let solid = block(&[color([20, 30, 40])]);
     for field in [
         ramp.clone(),
         state(46, std::slice::from_ref(&ramp)),
         state(59, std::slice::from_ref(&ramp)),
-        keyframes(&[solid, block(&[ramp])], 100., "linear", &[0]),
     ] {
         let bad = set_bar(block(&[px(1, 20.), px(2, 10.), recolor(), field]));
         let err = d.patch(&bad).unwrap_err();
-        assert!(err.contains("cannot start from a gradient"), "{err}");
+        assert!(err.contains("exceeds 256 stops"), "{err}");
         assert_eq!(p.apply(&bad, 1.).err().unwrap(), err);
         assert_eq!(d.encode(), doc);
     }
@@ -139,7 +137,7 @@ fn a_color_exit_never_treats_an_installed_gradient_as_absent() {
         .apply_with_frame(&remove, 1., None, shown.exit_frame.clone())
         .err()
         .unwrap();
-    assert!(err.contains("cannot start from a gradient"), "{err}");
+    assert!(err.contains("exceeds 256 stops"), "{err}");
     let red = draw(&mut t, at);
     p.apply_with_frame(&remove, 1., None, red.exit_frame.clone())
         .unwrap()

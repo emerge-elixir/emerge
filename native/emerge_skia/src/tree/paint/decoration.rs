@@ -154,10 +154,16 @@ impl Materials {
         canvas.clip_rect(sk(clip), ClipOp::Intersect, false);
         if phase != Phase::Border {
             if phase != Phase::Inset && (m.background.is_some() || d.background_gradient.len != 0) {
+                // A gradient exit may reach a solid endpoint or continue
+                // through a solid segment. Keep its ordinary dither policy.
+                let color = match d.background_gradient.get(raw) {
+                    bytes @ [0 | 1, ..] => Some(Reader(bytes).color().unwrap()),
+                    _ => m.background,
+                };
                 let p = pass.paint(
-                    ink(m.background, d.background_gradient, raw, r),
+                    ink(color, d.background_gradient, raw, r),
                     Ink::Fill {
-                        gradient: d.background_gradient.len != 0,
+                        gradient: color.is_none(),
                     },
                 );
                 if corners == [0.; 4] {
@@ -267,17 +273,45 @@ fn ink(value: Option<u32>, gradient: Bytes, raw: &[u8], r: Rect) -> Paint {
         return solid(c);
     }
     let mut s = Reader(gradient.get(raw));
+    if s.0[0] == crate::tree::decoration::CROSSFADE {
+        // Combine premultiplied samples before applying the common mask,
+        // opacity or grayscale pass. No extra scene commands or surfaces.
+        use skia_safe::BlendMode;
+        let share = s.0[1];
+        s.0 = &s.0[2..];
+        let mut weighted = |alpha| {
+            let paint = ramp(&mut s, r);
+            let shader = paint
+                .shader()
+                .unwrap_or_else(|| shaders::color(paint.color()));
+            shaders::blend(
+                BlendMode::DstIn,
+                shader,
+                shaders::color(Color::BLACK.with_a(alpha)),
+            )
+        };
+        let mut p = solid(0xffffffff);
+        p.set_shader(shaders::blend(
+            BlendMode::Plus,
+            weighted(255 - share),
+            weighted(share),
+        ));
+        return p;
+    }
+    ramp(&mut s, r)
+}
+fn ramp(s: &mut Reader, r: Rect) -> Paint {
     let _ = s.byte().expect("validated gradient");
     let n = s.long().unwrap();
     let colors: smallvec::SmallVec<[skia_safe::Color4f; crate::tree::decoration::INLINE_STOPS]> =
         (0..n).map(|_| rgba(s.color().unwrap()).into()).collect();
+    let theta = ((s.signed().unwrap() % 360.) as f32 as f64).to_radians();
     if colors.iter().all(|c| *c == colors[0]) {
         let mut p = Paint::default();
         p.set_anti_alias(true);
         p.set_color4f(colors[0], None);
         return p;
     }
-    let theta = ((s.signed().unwrap() % 360.) as f32 as f64).to_radians();
     let half = f64::from(r.width).hypot(f64::from(r.height)) * 0.5;
     let x = f64::from(r.x) + f64::from(r.width) * 0.5;
     let y = f64::from(r.y) + f64::from(r.height) * 0.5;

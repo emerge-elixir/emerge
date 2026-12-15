@@ -379,7 +379,7 @@ impl MotionEffect {
     }
 }
 impl Attrs {
-    const EXIT_BACKGROUND_ERROR: &str = "a background exit cannot start from a gradient";
+    const EXIT_BACKGROUND_ERROR: &str = "a background exit cannot mix files and gradients";
     fn check_exit_file(&self, raw: &[u8], file: decoration::Bytes, fit: ImageFit) -> Result<()> {
         if self.backdrop.len != 0
             && (self.backdrop_fit != fit || self.backdrop.differs(raw, file, raw))
@@ -397,11 +397,17 @@ impl Attrs {
         self.secondary_policy_at |= Self::FILE_EXIT;
         Ok(())
     }
-    pub(in crate::tree) fn check_exit_background(&self) -> Result<()> {
-        if self.decor.background_gradient.len != 0 {
+    pub(in crate::tree) fn check_exit_background(
+        &self,
+        raw: &[u8],
+        gradient: bool,
+        file: bool,
+    ) -> Result<()> {
+        let span = self.decor.background_gradient;
+        if file && span.len != 0 || gradient && self.backdrop.len != 0 && self.backdrop_mix != 255 {
             return Err(Self::EXIT_BACKGROUND_ERROR.into());
         }
-        Ok(())
+        span.check_exit_stops(raw)
     }
     pub(super) fn covers_change(&self, captured: u8, fields: u8) -> bool {
         if self.animation.has_exit() && fields & !(3 | Field::ALPHA) != 0 {
@@ -646,6 +652,7 @@ fn decode_funded(
                 let regular::Exit {
                     axes,
                     background,
+                    gradient,
                     file,
                 } = regular::validate_exit(raw, data)?;
                 exit_file = file;
@@ -668,6 +675,9 @@ fn decode_funded(
                 }
                 if background {
                     a.secondary_policy_at |= Attrs::BACKGROUND_EXIT;
+                }
+                if gradient {
+                    a.secondary_policy_at |= Attrs::GRADIENT_EXIT;
                 }
                 a.animation.declare_exit();
             }
@@ -787,10 +797,13 @@ fn decode_funded(
         a.check_exit_file(raw, file, fit)?;
     }
     if a.background_exit() {
-        a.check_exit_background()?;
-        if regular.as_ref().is_some_and(|(spec, _)| {
-            spec.material
-                .is_some_and(|m| m.has(regular::Material::Background))
+        a.check_exit_background(raw, a.gradient_exit(), exit_file.is_some())?;
+        if regular.as_ref().is_some_and(|(spec, reach)| {
+            a.gradient_exit() && reach.backdrop.is_some()
+                || exit_file.is_some()
+                    && spec
+                        .material
+                        .is_some_and(|m| m.has(regular::Material::Background))
         }) {
             return Err(Attrs::EXIT_BACKGROUND_ERROR.into());
         }
@@ -1792,7 +1805,7 @@ fn decode_funded(
         for v in states.variants(&source, raw, shape, catalog) {
             let (v, fonts) = v?;
             if a.background_exit() {
-                v.check_exit_background()?;
+                v.check_exit_background(raw, a.gradient_exit(), exit_file.is_some())?;
                 if !live && let Some((file, fit)) = exit_file {
                     v.check_exit_file(raw, file, fit)?;
                 }
