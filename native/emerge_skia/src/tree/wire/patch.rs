@@ -182,8 +182,7 @@ impl Tree {
                 }
                 d.texts -= usize::from(e.slots[k].shape.uses_glyphs());
                 d.prose_hosts -= usize::from(e.slots[k].shape.has_prose_sites());
-                d.images -= usize::from(e.attrs[k].possible_art())
-                    + usize::from(e.slots[k].shape == Shape::Video);
+                d.images -= e.attrs[k].image_sites(e.slots[k].shape);
                 d.clip_nearby -= usize::from(e.attrs[k].clip_nearby);
                 d.hover -= usize::from(e.attrs[k].actions.has(interaction::Actions::HOVER_PATH));
                 d.scrolls -= usize::from(e.attrs[k].scroll.tracked());
@@ -241,18 +240,13 @@ impl Tree {
                 },
                 |(a, r)| (a, r.len()),
             );
-            s.request_image = a.has_art()
-                && (s.inserted
-                    || existing.is_none_or(|k| {
-                        input.is_some_and(|(a, r)| {
-                            e.attrs[k].svg_expected != a.svg_expected
-                                || e.attrs[k].image_src.differs(
-                                    e.raw(k),
-                                    a.image_src,
-                                    &bytes[r.clone()],
-                                )
-                        })
-                    }));
+            if a.has_art() && (s.inserted || input.is_some()) {
+                let prev = existing
+                    .filter(|_| !s.inserted)
+                    .map(|k| (&e.attrs[k], e.raw(k)));
+                let raw = input.map_or(&[][..], |(_, r)| &bytes[r.clone()]);
+                s.artwork = images::Requests::between(prev, a, raw);
+            }
             d.live += 1;
             d.live_bytes += len;
             if s.shape == Shape::Multiline {
@@ -260,7 +254,7 @@ impl Tree {
             }
             d.texts += usize::from(s.shape.uses_glyphs());
             d.prose_hosts += usize::from(s.shape.has_prose_sites());
-            d.images += usize::from(a.possible_art()) + usize::from(s.shape == Shape::Video);
+            d.images += a.image_sites(s.shape);
             d.clip_nearby += usize::from(a.clip_nearby);
             d.hover += usize::from(a.actions.has(interaction::Actions::HOVER_PATH));
             d.scrolls += usize::from(a.scroll.tracked());
@@ -433,9 +427,7 @@ impl Tree {
         )?;
         self.output
             .reserve_bands(tree.escapes, d.groups, self.budget)?;
-        self.elements
-            .images
-            .reserve(self.elements.slots.capacity(), d.images, self.budget)?;
+        self.elements.images.reserve(d.images, self.budget)?;
         if d.prose_hosts > 0 {
             self.layers.paragraphs.reserve(
                 self.elements.slots.capacity(),
@@ -556,8 +548,8 @@ impl Tree {
                 k
             };
             if let Some(i) = s.attrs {
-                if !b.definitions[i].attrs.has_art() {
-                    e.withdraw_art(k);
+                if b.definitions[i].attrs.backdrop.len == 0 {
+                    e.withdraw_site(images::Site::Background(k));
                 }
                 e.replace_bytes(k);
             }
@@ -574,9 +566,7 @@ impl Tree {
                 continue;
             }
             let k = e.ids[&s.id];
-            if s.request_image {
-                e.images.request(k);
-            }
+            s.artwork.submit(&mut e.images, k);
             let parent = s.parent.map(|id| e.ids[&id]);
             let m = &mut e.slots[k];
             let moved = !s.inserted && (m.parent, m.slot) != (parent, s.slot);

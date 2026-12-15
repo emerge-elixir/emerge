@@ -48,6 +48,7 @@ pub(super) struct Change {
     pub wrap_operand: WrapFit,
     pub old_parent: Option<(Option<Key>, Option<Slot>)>,
     pub image: Option<crate::raster_assets::Source>,
+    pub backdrop_changed: bool,
     pub style_before: u8,
     pub image_draft: bool,
     pub layout_before: Option<rotation::Dependencies>,
@@ -396,7 +397,10 @@ impl Layers {
                     self.enqueue(Pass::Reflow, p, e);
                 }
             }
-            if !change.cold && e.attrs[k].has_art() {
+            if !change.cold && change.backdrop_changed {
+                self.invalidate_composition(k, depth, Outputs::Draw);
+            }
+            if !change.cold && e.attrs[k].image_src.len != 0 {
                 let source = e.images.source(k);
                 if e.slots[k].shape == Shape::Image
                     && (change.reattached
@@ -807,7 +811,8 @@ impl Layers {
                 .into_iter()
                 .any(|m| m.material())
             || old.clip_nearby != next.clip_nearby
-            || old.has_art() != next.has_art()
+            || (old.backdrop.len != 0) != (next.backdrop.len != 0)
+            || old.backdrop_fit != next.backdrop_fit
             || old.image_fit != next.image_fit
             || old.opacity != next.opacity
             || old.pose != next.pose

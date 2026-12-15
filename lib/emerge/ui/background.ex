@@ -35,6 +35,11 @@ defmodule Emerge.UI.Background do
   an image element and it does not derive size from the source image. Use
   `Emerge.UI.image/2` when the image itself is the content element.
 
+  A block can have both a file background and foreground media. The background
+  covers the whole frame, including padding. Its fit is independent of the
+  foreground's `image_fit/1`, and `Emerge.UI.Svg.color/1` tints only the
+  foreground SVG. File backgrounds on inline paragraph spans are rejected.
+
   Background image fit modes are:
 
   - `:cover` - fill the frame and crop if needed
@@ -43,7 +48,7 @@ defmodule Emerge.UI.Background do
   - `:repeat_x` - tile on the X axis only
   - `:repeat_y` - tile on the Y axis only
 
-  `Emerge.UI.image_fit/1` only applies to `Emerge.UI.image/2` and only accepts
+  `Emerge.UI.image_fit/1` applies to foreground images, SVGs and video and accepts
   `:contain` and `:cover`. Background images additionally support the repeat
   modes above.
 
@@ -51,8 +56,8 @@ defmodule Emerge.UI.Background do
   `Emerge.UI.Border.rounded/1` and `Emerge.UI.Border.rounded_each/4` also clip
   background painting.
 
-  For color helpers, see `Emerge.UI.Color`. `Background.image/2` accepts the
-  same source forms as `Emerge.UI.image/2`.
+  For color helpers, see `Emerge.UI.Color`. `Background.image/2` accepts file
+  sources, not encoded bytes.
 
   ## Examples
 

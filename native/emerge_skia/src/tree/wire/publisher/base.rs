@@ -109,7 +109,7 @@ impl BaseRoom {
                 .paragraphs
                 .reserve(keys, owners, words, Budget(0))?;
         }
-        e.images.reserve(keys, images, Budget(0))?;
+        e.images.reserve(images, Budget(0))?;
         t.output.fits.reserve(images, Budget(0))?;
         let mut batch = Batch::default();
         batch.reserve_display(owners)?;
@@ -185,7 +185,7 @@ impl BaseRoom {
             ),
             (
                 "image subscriptions",
-                images::Images::base_bytes::<FUNDED>(keys, images),
+                images::Images::base_bytes::<FUNDED>(images),
             ),
             ("display domains", Batch::display_bytes::<FUNDED>(owners)),
         ]
@@ -246,7 +246,6 @@ mod tests {
                 | "layout layers"
                 | "projection and scroll"
                 | "paragraphs"
-                | "image subscriptions"
                 | "flat auxiliary and fits" => assert!(b > a, "{store}"),
                 _ => assert_eq!(a, b, "{store}"),
             }

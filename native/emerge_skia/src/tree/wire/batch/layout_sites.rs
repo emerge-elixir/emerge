@@ -27,18 +27,17 @@ impl Batch {
             |s| s.parent.filter(|_| s.slot.is_none()),
         )
     }
+    fn inline_owner(&self, e: &Elements, id: u64) -> bool {
+        self.declaration(e, id).1.float_side().is_none()
+            && self
+                .site_parent(e, id)
+                .is_some_and(|p| self.declaration(e, p).0 == Shape::Paragraph)
+    }
     fn inline_text(&self, e: &Elements, id: u64) -> bool {
-        let inline = |id| {
-            let (_, a) = self.declaration(e, id);
-            a.float_side().is_none()
-                && self
-                    .site_parent(e, id)
-                    .is_some_and(|p| self.declaration(e, p).0 == Shape::Paragraph)
-        };
-        inline(id)
+        self.inline_owner(e, id)
             || self
                 .site_parent(e, id)
-                .is_some_and(|p| self.declaration(e, p).0 == Shape::El && inline(p))
+                .is_some_and(|p| self.declaration(e, p).0 == Shape::El && self.inline_owner(e, p))
     }
     // A closed El can move (or switch float side) without naming its Text.
     // No other unvisited descendant changes whether it supplies prose.
@@ -458,14 +457,18 @@ impl Batch {
             {
                 self.check_content_site(e, s.id)?;
             }
+            let a = self.declaration(e, s.id).1;
+            if a.possible_backdrop() && self.inline_owner(e, s.id) {
+                return Err(format!(
+                    "{:?} file backgrounds require a block box, not a paragraph span",
+                    s.shape
+                ));
+            }
             if s.shape == Shape::El {
-                if self.declaration(e, s.id).1.scroll.port() && self.inline_text(e, s.id) {
+                if a.scroll.port() && self.inline_text(e, s.id) {
                     return Err(
                         "scrollbars require a block container, not a paragraph continuation".into(),
                     );
-                }
-                if self.declaration(e, s.id).1.possible_art() && self.inline_text(e, s.id) {
-                    return Err("file backgrounds require a block box, not a paragraph span".into());
                 }
                 // Standalone Text can now contain hard breaks. Keep the
                 // existing restriction on a single-line editor in this slot.

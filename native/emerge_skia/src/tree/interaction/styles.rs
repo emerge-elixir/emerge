@@ -1,6 +1,6 @@
 //! Input posts a bounded selection, not patches or callbacks. Only the layout
 //! actor selects variants; the accepted document remains authored.
-use crate::tree::{Attachment, MAX_DEPTH, Tree};
+use crate::tree::{Attachment, MAX_DEPTH, Tree, images};
 use arrayvec::ArrayVec;
 use std::sync::Mutex;
 
@@ -73,13 +73,14 @@ impl Inbox {
                 c.before = Some(r.clone());
             }
             t.layers.exits.restyle(k);
-            let src = r.block.styled(mask).image_src;
+            let src = r.block.styled(mask).backdrop;
             e.attrs.motion.select_style(k, mask, c);
-            let rebind = r.block.attrs.states.art && src != r.block.styled(was).image_src;
+            let rebind = r.block.attrs.states.art && src != r.block.styled(was).backdrop;
             if rebind {
-                e.withdraw_art(k);
+                let site = images::Site::Background(k);
+                e.withdraw_site(site);
                 if src.len != 0 {
-                    e.images.request(k);
+                    e.images.request(site);
                 }
             }
             if mask != 0 {

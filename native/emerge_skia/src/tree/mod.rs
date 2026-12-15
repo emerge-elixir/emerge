@@ -614,6 +614,8 @@ struct Attrs {
     motion_scale_range: [f32; 2],
     color: Option<u32>,
     background: Option<u32>,
+    backdrop: decoration::Bytes,
+    backdrop_fit: ImageFit,
     image_src: decoration::Bytes,
     svg_expected: bool,
     svg_color: Option<u32>,
@@ -660,7 +662,14 @@ impl Attrs {
         self.has_art() || self.states.art
     }
     fn has_art(&self) -> bool {
-        self.image_src.len != 0
+        self.image_src.len != 0 || self.backdrop.len != 0
+    }
+    fn possible_backdrop(&self) -> bool {
+        self.backdrop.len != 0 || self.states.art
+    }
+    fn image_sites(&self, shape: Shape) -> usize {
+        usize::from(self.image_src.len != 0 || shape == Shape::Video)
+            + usize::from(self.possible_backdrop())
     }
     const CONTENT_EXIT: u32 = 1 << 29;
     fn content_exit(&self) -> bool {

@@ -141,15 +141,17 @@ impl Sample {
     }
     pub fn new(
         e: &Elements,
-        k: Key,
+        site: images::Site,
         ctx: PaintContext,
         (plane, antialias): (Option<Plane>, bool),
         relaxed_masks: u8,
         gradient: Option<u32>,
         fits: &mut fits::Fits,
     ) -> Option<Self> {
+        let k = site.owner();
         let a = &e.attrs[k];
-        let leaf = e.slots[k].shape == Shape::Image;
+        let leaf = matches!(site, images::Site::Foreground(_));
+        let fit = if leaf { a.image_fit } else { a.backdrop_fit };
         let [t, r, b, l] = if leaf {
             a.sizing.padding.map(|n| scale::pixels(n, ctx.scale))
         } else {
@@ -168,7 +170,7 @@ impl Sample {
             height: h,
         };
         let rect = sk(slot);
-        let source = e.images.source(k);
+        let source = e.images.source_at(site);
         if matches!(source, Source::Pending) {
             return None;
         }
@@ -206,7 +208,7 @@ impl Sample {
         let mut src = Rect::default();
         let mut target = None;
         if let Some((iw, ih)) = source.dimensions() {
-            let placement = a.image_fit.place(slot, iw, ih);
+            let placement = fit.place(slot, iw, ih);
             (src, dst) = (placement.src, placement.dst);
             if let Source::Sized(record) = source {
                 let full = placement.full;
@@ -230,27 +232,28 @@ impl Sample {
         if !visible.intersect(clip) || plane.is_some_and(|p| p.bounds(visible).is_empty()) {
             return None;
         }
-        let pixels = if let Some(slot) = target.and_then(|(r, size)| fits.sample(k, r, size, src)) {
-            Pixels::Fitted(slot)
-        } else if let Source::Picture(art) = source {
-            let fits = if a.image_fit.tiled() {
-                art.fits_tile(zoom) && art.fits(zoom, zoom)
+        let pixels =
+            if let Some(slot) = target.and_then(|(r, size)| fits.sample(site, r, size, src)) {
+                Pixels::Fitted(slot)
+            } else if let Source::Picture(art) = source {
+                let fits = if fit.tiled() {
+                    art.fits_tile(zoom) && art.fits(zoom, zoom)
+                } else {
+                    art.fits(
+                        dst.width() / src.width * zoom,
+                        dst.height() / src.height * zoom,
+                    )
+                };
+                Pixels::Direct(fits::Bound {
+                    source: if fits { source.clone() } else { Source::Failed },
+                    src,
+                })
             } else {
-                art.fits(
-                    dst.width() / src.width * zoom,
-                    dst.height() / src.height * zoom,
-                )
+                Pixels::Direct(fits::Bound {
+                    source: source.clone(),
+                    src,
+                })
             };
-            Pixels::Direct(fits::Bound {
-                source: if fits { source.clone() } else { Source::Failed },
-                src,
-            })
-        } else {
-            Pixels::Direct(fits::Bound {
-                source: source.clone(),
-                src,
-            })
-        };
         let bleed = if !relaxed || a.posed() {
             Bleed::None
         } else if fits.recording == Some(k)
@@ -265,9 +268,10 @@ impl Sample {
             antialias,
             host_clip: ctx.clip,
             bleed,
-            fit: a.image_fit,
+            fit,
             tint: a
                 .svg_color
+                .filter(|_| leaf)
                 .map(Brush::Solid)
                 .or_else(|| gradient.map(|i| Brush::Svg(i, slot))),
             dst,

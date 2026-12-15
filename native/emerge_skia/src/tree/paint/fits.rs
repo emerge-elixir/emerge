@@ -2,6 +2,7 @@
 //! any decode. Resolve the samples once, before raster replay or GPU sealing.
 use super::*;
 use crate::raster_assets::{BitmapRef, Record, Request, Source, covers};
+use images::Site;
 use skia_safe::ISize;
 use std::sync::OnceLock;
 mod readers;
@@ -28,7 +29,7 @@ pub(super) struct Bound {
 }
 pub(super) type Slot = pages::Ref<OnceLock<Bound>>;
 struct Draft {
-    owner: Key,
+    site: Site,
     record: Record,
     size: ISize,
     src: Rect,
@@ -49,7 +50,7 @@ pub(crate) struct Job {
 pub(in crate::tree) struct Fits {
     index: HashMap<usize, usize>,
     entries: Vec<Entry>,
-    users: Vec<(usize, Key)>,
+    users: Vec<(usize, Site)>,
     epoch: u64,
     cursor: usize,
     missing: usize,
@@ -78,7 +79,7 @@ impl Fits {
     }
     pub(in crate::tree) fn abandon(&mut self) -> impl Iterator<Item = Key> + '_ {
         self.submitted = 0;
-        self.drafts.drain(..).map(|d| d.owner)
+        self.drafts.drain(..).map(|d| d.site.owner())
     }
     pub(in crate::tree) fn has_drafts(&self) -> bool {
         !self.drafts.is_empty()
@@ -86,11 +87,11 @@ impl Fits {
     pub(super) fn new_drafts(&self) -> bool {
         self.submitted != self.drafts.len()
     }
-    pub(super) fn sample(&mut self, k: Key, r: &Record, size: ISize, src: Rect) -> Option<Slot> {
+    pub(super) fn sample(&mut self, k: Site, r: &Record, size: ISize, src: Rect) -> Option<Slot> {
         if self.recording.is_some() {
             let slot = self.slots.put(OnceLock::new());
             self.drafts.push(Draft {
-                owner: k,
+                site: k,
                 record: r.clone(),
                 size,
                 src,
@@ -116,17 +117,21 @@ impl Fits {
         }
         Ok(())
     }
-    pub(in crate::tree) fn users(&self, r: &Record) -> impl Iterator<Item = Key> + '_ {
+    pub(in crate::tree) fn users(&self, r: &Record) -> impl Iterator<Item = Site> + '_ {
         let id = r.id();
         self.users
             .iter()
             .filter_map(move |&(i, k)| (i == id).then_some(k))
     }
     pub(super) fn check_reader(&mut self, k: Key, e: &Elements) {
-        self.readers.check(k, e);
+        for site in Site::both(k) {
+            self.readers.check(site, e);
+        }
     }
     pub(super) fn forget_reader(&mut self, k: Key) {
-        self.readers.forget(k);
+        for site in Site::both(k) {
+            self.readers.forget(site);
+        }
     }
     pub(super) fn reopen_readers(&mut self, mut invalidate: impl FnMut(Key)) -> bool {
         if self.missing == 0 || !self.tracking {
@@ -157,7 +162,7 @@ impl Fits {
         self.missing = 0;
         self.epoch += 1;
     }
-    pub(super) fn add(&mut self, k: Key, r: &Record, size: ISize) {
+    pub(super) fn add(&mut self, k: Site, r: &Record, size: ISize) {
         #[cfg(test)]
         {
             self.additions += 1;
@@ -179,7 +184,7 @@ impl Fits {
     pub(super) fn finish_targets(&mut self) {
         for i in self.submitted..self.drafts.len() {
             let d = &self.drafts[i];
-            self.add(d.owner, &d.record.clone(), d.size);
+            self.add(d.site, &d.record.clone(), d.size);
         }
         self.submitted = self.drafts.len();
         self.cursor = 0;
@@ -276,5 +281,5 @@ impl Fits {
 pub(super) fn base_bytes<const FUNDED: bool>(n: u128) -> u128 {
     base_price::hash::<FUNDED, usize, usize>(2 * n)
         + base_price::array::<FUNDED, Entry>(n)
-        + base_price::array::<FUNDED, (usize, Key)>(n)
+        + base_price::array::<FUNDED, (usize, Site)>(n)
 }

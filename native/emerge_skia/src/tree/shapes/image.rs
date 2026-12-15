@@ -14,7 +14,7 @@ impl Payload for Image {
     }
     fn decode(tag: u8, r: &mut wire::Reader<'_>, raw: &[u8], a: &mut Attrs) -> Result<(), String> {
         match tag {
-            53 if !a.has_art() => a.image_src = r.artwork(raw, true)?,
+            53 if a.image_src.len == 0 => a.image_src = r.artwork(raw, true)?,
             63 => (a.svg_color, a.svg_gradient) = r.ink(raw)?,
             64 => a.svg_expected = r.flag()?,
             54 => a.image_fit = r.image_fit(false)?,

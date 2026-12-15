@@ -61,7 +61,7 @@ Both new formats use the [existing worker and fitted pipeline](../native/emerge_
 
 ## File backgrounds and tiling
 
-Tag 12 variant 2 on a block El, Row, Column, WrappedRow or WrappedColumn declares a **file** background. It paints the rounded border box over outer shadows, below inset shadows, children and border. It adds no intrinsic size or listener. It is not a second artwork source on an Image, an inline paragraph decoration, `binary/1` or `Svg.color/1`. Absolute files are authorized before warm reuse.
+Tag 12 variant 2 declares a **file** background on block owners. The initial five containers were extended to Paragraph, TextColumn, both editors, Slider, Image/SVG and Video in [D33](../guides/internals/retained-decisions.md#d33-keep-block-backgrounds-independent-of-foreground-media). It paints the rounded border box over outer shadows, below inset shadows, children and border. It adds no intrinsic size or listener. An Image can have a separate foreground source and fit. The background is not an inline paragraph decoration, `binary/1` or `Svg.color/1`. Absolute files are authorized before warm reuse.
 
 `:contain`/`:cover` use the box, not the padded child area. `:repeat`, `:repeat_x` and `:repeat_y` use one shader over a bitmap or the resident picture, anchored at the border-box origin at intrinsic device size. A non-repeated axis is transparent outside the first tile. No per-tile nodes, source opens or SVG recordings. A picture tile exceeding 16,777,216 texels draws the failed indicator; that doesn't prevent a small non-tiled draw of the same source.
 

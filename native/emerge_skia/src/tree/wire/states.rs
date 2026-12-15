@@ -214,9 +214,7 @@ impl States {
                         seen |= 1u64 << tag;
                         match tag {
                             12 => {
-                                if shape != Shape::Image {
-                                    next.image_src = Default::default();
-                                }
+                                next.backdrop = Default::default();
                                 next.background = None;
                                 next.decor.background_gradient = Default::default();
                                 r.background(&mut next, raw, shape)?;

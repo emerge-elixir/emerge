@@ -406,7 +406,8 @@ impl Track {
         if inks & 1 != 0 {
             self.pose.background = a.background;
             self.pose.decor.background_gradient = a.decor.background_gradient;
-            self.pose.image_src = a.image_src;
+            self.pose.backdrop = a.backdrop;
+            self.pose.backdrop_fit = a.backdrop_fit;
         }
         if inks & 2 != 0 {
             self.pose.color = a.color;

@@ -1185,8 +1185,8 @@ impl Spec {
                 })));
                 let (v, g) = if tag == 12 {
                     if !self.material.is_some_and(|t| t.compound()) {
-                        changed |= a.has_art();
-                        a.image_src = Default::default();
+                        changed |= a.backdrop.len != 0;
+                        a.backdrop = Default::default();
                     }
                     (&mut a.background, &mut a.decor.background_gradient)
                 } else if tag == 15 {

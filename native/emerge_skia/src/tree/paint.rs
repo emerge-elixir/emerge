@@ -1628,7 +1628,7 @@ impl Output {
                     self.stack.push((k, Visit::Opacity(start), scope));
                 }
                 let material = paint.decorated.then(|| self.index.get(draw, e, k));
-                let backdrop = a.has_art() && e.slots[k].shape != Shape::Image;
+                let backdrop = a.backdrop.len != 0;
                 // The two funded masks are the outer box (shared by the backdrop
                 // and borrowed bitmap edges) and the ordinary inner content clip.
                 let outer_mask = |clips: &mut Clips| {
@@ -1651,7 +1651,7 @@ impl Output {
                     }
                     if let Some(sample) = image::Sample::new(
                         e,
-                        k,
+                        images::Site::Background(k),
                         ctx,
                         (plane, layers.paint[k].transformed),
                         0,
@@ -2177,7 +2177,7 @@ impl Output {
             }
             if let Some(sample) = image::Sample::new(
                 e,
-                k,
+                images::Site::Foreground(k),
                 ctx,
                 (draw.planes.get(scope.plane), layers.paint[k].transformed),
                 bleed,

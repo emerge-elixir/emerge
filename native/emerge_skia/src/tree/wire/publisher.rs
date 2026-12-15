@@ -112,10 +112,7 @@ impl Totals {
             count(&mut self.glyphs, usize::from(a.glyph_count));
         }
         count(&mut self.texts, usize::from(shape.uses_glyphs()));
-        count(
-            &mut self.images,
-            usize::from(a.possible_art()) + usize::from(shape == Shape::Video),
-        );
+        count(&mut self.images, a.image_sites(shape));
         count(&mut self.hosts, usize::from(shape.has_prose_sites()));
         count(&mut self.clip_nearby, usize::from(a.clip_nearby));
         count(&mut self.scrolls, usize::from(a.scroll.tracked()));
@@ -557,16 +554,10 @@ impl Capacity {
         Ok(Box::new(t))
     }
 }
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ArtChange {
-    Keep,
-    Request,
-    Withdraw,
-}
 #[derive(Clone, Copy)]
 struct Change {
     key: Key,
-    art: ArtChange,
+    art: images::Requests,
     membership: bool,
 }
 // The root prefix of removed has a parallel ordinal in its old ordinary or
@@ -829,11 +820,9 @@ impl Publisher {
                     (&d.attrs, rows.raw(&d.range))
                 },
             );
-            s.request_image = a.has_art()
-                && old.is_none_or(|k| {
-                    e.attrs[k].svg_expected != a.svg_expected
-                        || e.attrs[k].image_src.differs(e.raw(k), a.image_src, raw)
-                });
+            if a.has_art() {
+                s.artwork = images::Requests::between(old.map(|k| (&e.attrs[k], e.raw(k))), a, raw);
+            }
             t.count(s.shape, a, raw, &s.stats, true);
             for n in a.declared_font_sizes() {
                 t.sizes.add(n)?;
@@ -1184,13 +1173,6 @@ impl Publisher {
                     })
                 },
             );
-            let art = if s.request_image {
-                ArtChange::Request
-            } else if !block.attrs.has_art() && old.is_some_and(|r| r.block.attrs.has_art()) {
-                ArtChange::Withdraw
-            } else {
-                ArtChange::Keep
-            };
             let r = Record {
                 _grant: backing.split(RECORD),
                 frozen_style: 0,
@@ -1215,7 +1197,7 @@ impl Publisher {
                 block,
                 children,
             };
-            save(k, r, art, s.membership);
+            save(k, r, s.artwork, s.membership);
         }
         for (id, inputs) in b.changed_inputs().filter(|(id, _)| b.get(*id).is_none()) {
             let k = e.ids[&id];
@@ -1235,7 +1217,7 @@ impl Publisher {
                 children: old.children.clone(),
                 inputs,
             };
-            save(k, r, ArtChange::Keep, false);
+            save(k, r, images::Requests::default(), false);
         }
         let root = b.root.map(|id| e.ids[&id]);
         #[cfg(feature = "bench-diagnostics")]
@@ -1535,7 +1517,7 @@ impl Publication {
             let e = &mut t.elements;
             for &k in e.attrs.active.keys() {
                 if e.attrs.authored(k).states.art {
-                    e.images.remove(k);
+                    e.images.remove_site(images::Site::Background(k));
                 }
             }
             workspace
@@ -1635,17 +1617,9 @@ impl Publication {
         // subscriptions before adding any new ones within the reserved count.
         if !rebuild && e.images.active != 0 {
             for c in self.changes.iter() {
-                if (c.art == ArtChange::Withdraw
-                    || !e.attrs.active.is_empty() && e.attrs.active.contains_key(&c.key))
-                    && !self
-                        .version
-                        .get(c.key)
-                        .unwrap()
-                        .block
-                        .styled(e.attrs.active.get(&c.key).copied().unwrap_or(0))
-                        .has_art()
-                {
-                    e.withdraw_art(c.key);
+                let site = images::Site::Background(c.key);
+                if e.images.bound(site) && !site.present(e.attrs.selected(c.key).unwrap()) {
+                    e.withdraw_site(site);
                 }
             }
         }
@@ -1720,26 +1694,40 @@ impl Publication {
             if active != 0 {
                 e.attrs.motion.select_colors(k, active);
             }
-            let request = if active != 0
-                && let Some(prev) = old.get(k)
-            {
-                let a = prev.block.styled(active);
-                let b = r.block.styled(active);
-                b.has_art()
-                    && (a.svg_expected != b.svg_expected
-                        || a.image_src
-                            .differs(&prev.block.raw, b.image_src, &r.block.raw))
-            } else {
-                c.art == ArtChange::Request
-            };
             if private {
-                if let Some(source) = r.frozen.as_ref().and_then(|f| f.look.image.as_ref())
-                    && let Some(old) = e.images.freeze(k, source)
-                {
-                    e.slots[k].change.image.get_or_insert(old);
+                if let Some(f) = &r.frozen {
+                    for (site, source) in images::Site::both(k)
+                        .into_iter()
+                        .zip([&f.look.backdrop, &f.look.image])
+                    {
+                        if let Some(source) = source
+                            && let Some(old) = e.images.freeze(site, source)
+                        {
+                            site.invalidate(e, old);
+                        }
+                    }
                 }
-            } else if request || rebuild && r.block.attrs.has_art() && !e.images.bound(k) {
-                e.images.request(k);
+            } else {
+                let a = r.block.styled(active);
+                let request = if active != 0
+                    && let Some(prev) = old.get(k)
+                {
+                    images::Requests::between(
+                        Some((prev.block.styled(active), &prev.block.raw)),
+                        a,
+                        &r.block.raw,
+                    )
+                } else {
+                    c.art
+                };
+                request.submit(&mut e.images, k);
+                if rebuild && a.has_art() {
+                    for site in images::Site::both(k) {
+                        if site.present(a) && !e.images.bound(site) {
+                            e.images.request(site);
+                        }
+                    }
+                }
             }
             e.touch(k);
         };
@@ -1747,7 +1735,7 @@ impl Publication {
             self.version.each(|key, _| {
                 bind(Change {
                     key,
-                    art: ArtChange::Keep,
+                    art: images::Requests::default(),
                     membership: false,
                 })
             });
@@ -1760,7 +1748,7 @@ impl Publication {
                 for &key in p.records.keys().filter(|k| self.version.get(**k).is_some()) {
                     bind(Change {
                         key,
-                        art: ArtChange::Keep,
+                        art: images::Requests::default(),
                         membership: true,
                     });
                 }

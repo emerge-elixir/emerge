@@ -1,5 +1,6 @@
 use super::*;
 use crate::raster_assets::{Loader, Request, Settings, Source};
+mod backgrounds;
 mod fit_boundaries;
 mod indicators;
 mod media_dimensions;

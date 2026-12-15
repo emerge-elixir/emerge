@@ -531,3 +531,11 @@ Follow [elm-ui’s `white-space: pre` rule](https://github.com/mdgriffith/elm-ui
 Measure the widest line and sum the line heights. Restart spacing and overhang on each line and apply [D13](#d13-align-single-line-ink-inside-its-settled-text-box) independently inside **one** settled box. Clip and hit-test that box, not separate natural-width labels. Remeasure when a retained source moves between paragraph and standalone layout, even if its text did not change.
 
 Keep one glyph command and at most one decoration command. Omitted separators pay for preceding lines’ decoration positions; the last extent travels with the command. No per-line reservation or new admission limit. [Native layout and retained readers](../../native/emerge_skia/src/tree/tests/text_align/preformatted.rs) · [Installed and detached frames](../../test/emerge_skia/preformatted_text_test.exs).
+
+### D33. Keep block backgrounds independent of foreground media
+
+Restore v0.5.1’s separate paints. `Background.image/2` covers the rounded border box behind inset shadows and content. It contributes no intrinsic size, child or listener. A foreground image, SVG or video uses the padded content box and its own fit. `Svg.color/1` affects only the foreground. This applies to every block owner, including Paragraph, TextColumn, both editors, Slider and floated blocks.
+
+Reject a file background on a non-floating inline paragraph owner, including in an inactive interaction style. v0.5.1 accepted but ignored file backgrounds on text continuations. Do not silently drop the file or invent a tile origin across fragments. Inline color backgrounds are unchanged.
+
+Identify opens, fitted readers and failures by occurrence **and** foreground/background role. Price both roles before admission, but coalesce visible decode targets by source. A background change never replaces foreground dimensions. Freeze both displayed sources on exit, not the live subscriptions. [Block styles and installed frames](../../test/emerge_skia/block_backgrounds_test.exs) · [Inline rejection](../../test/emerge_skia/image_backgrounds_test.exs) · [Fits and pinned frames](../../native/emerge_skia/src/tree/tests/images/backgrounds.rs) · [Exit replay](../../native/emerge_skia/src/tree/tests/motion/exit/backgrounds.rs).

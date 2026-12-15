@@ -61,6 +61,44 @@ fn a_hidden_open_tracks_replacement_and_refresh_until_the_entrance_releases() {
 }
 
 #[test]
+fn an_image_exit_freezes_both_paints_without_live_tickets() {
+    let at = Instant::now();
+    let mut l = loader();
+    let mut p = Publisher::new(0);
+    let mut t = Tree::for_session(0);
+    let attrs = block(&[
+        px(1, 20.),
+        px(2, 10.),
+        art(WIDE),
+        path(GRID),
+        vec![40, 1],
+        fade(),
+    ]);
+    let doc = upload(&[
+        node(1, 1, block(&[px(1, 80.), px(2, 10.)]), &[2]),
+        node(2, 9, attrs, &[]),
+    ]);
+    p.apply(&doc, 1.).unwrap().install_at(&mut t, at);
+    load(&mut t, &mut l);
+    load(&mut t, &mut l);
+    let shown = draw(&mut t, at);
+    let pixels = shown.rasterize().unwrap();
+    t.refresh_images();
+    let (stale, _) = t.next_image().unwrap();
+    let cut = at + Duration::from_millis(10);
+    p.apply_with_frame(&patch(2, 0, &[]), 1., None, shown.exit_frame.clone())
+        .unwrap()
+        .install_at(&mut t, cut);
+    assert!(!t.complete_image(&stale, Source::Failed));
+    t.refresh_images();
+    assert!(t.next_image().is_none());
+    let ghost = draw(&mut t, cut);
+    assert!(ghost.rasterize().unwrap() == pixels);
+    assert!(ghost.hits.target_at(ghost.viewport, 1., 1.).is_none());
+    assert!(shown.rasterize().unwrap() == pixels);
+}
+
+#[test]
 fn a_cut_preserves_only_the_installed_background_and_cancels_the_live_open() {
     const SVG: &str = "test_assets/single_axis_wide.svg";
     let start = Instant::now();
@@ -97,7 +135,12 @@ fn a_cut_preserves_only_the_installed_background_and_cancels_the_live_open() {
             }
             t.refresh_images();
             assert!(t.next_image().is_none());
-            assert_eq!(t.elements.images.bound(k), released);
+            assert_eq!(
+                t.elements
+                    .images
+                    .bound(crate::tree::images::Site::Background(k)),
+                released
+            );
             let ghost = draw(&mut t, ms(120));
             assert!(ghost.rasterize().unwrap() == pixels);
             assert!(ghost.hits.target_at(ghost.viewport, 1., 1.).is_none());

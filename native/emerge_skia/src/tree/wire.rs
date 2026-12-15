@@ -148,18 +148,16 @@ impl<'a> Reader<'a> {
     }
     fn background(&mut self, a: &mut Attrs, raw: &[u8], shape: Shape) -> Result<()> {
         match self.byte()? {
-            0 if !a.has_art() || shape == Shape::Image => {
+            0 if a.backdrop.len == 0 => {
                 (a.background, a.decor.background_gradient) = self.ink(raw)?
             }
-            2 if matches!(
-                shape,
-                Shape::El | Shape::Row | Shape::Column | Shape::WrappedRow | Shape::WrappedColumn
-            ) && !a.has_art()
+            2 if !matches!(shape, Shape::Text | Shape::Empty)
+                && a.backdrop.len == 0
                 && a.background.is_none()
                 && a.decor.background_gradient.len == 0 =>
             {
-                a.image_src = self.artwork(raw, false)?;
-                a.image_fit = self.image_fit(true)?;
+                a.backdrop = self.artwork(raw, false)?;
+                a.backdrop_fit = self.image_fit(true)?;
             }
             _ => return Err("unsupported background declaration or site".into()),
         }
@@ -1402,8 +1400,8 @@ fn decode_funded(
             {
                 return Err("image keyframes require an ordinary El paint policy".into());
             }
-            a.image_src = image;
-            a.image_fit = fit;
+            a.backdrop = image;
+            a.backdrop_fit = fit;
             a.background = None;
             a.decor.background_gradient = Default::default();
             // Identical file and fit alone have no sample-dependent output.
@@ -1487,8 +1485,8 @@ fn decode_funded(
             return Err("unsupported regular animation owner or interaction overrides".into());
         }
         if let Some(table) = spec.material {
-            if table.compound() && reach.has(12) && shape != Shape::Image {
-                a.image_src = Default::default();
+            if table.compound() && reach.has(12) {
+                a.backdrop = Default::default();
             }
             let base: usize = table
                 .kinds()
@@ -1522,9 +1520,7 @@ fn decode_funded(
                     }
                     regular::Material::Background => {
                         a.background = solid;
-                        if shape != Shape::Image {
-                            a.image_src = Default::default();
-                        }
+                        a.backdrop = Default::default();
                         a.decor.background_gradient = span;
                     }
                     regular::Material::Border => {
@@ -1729,7 +1725,7 @@ fn decode_funded(
             let (v, fonts) = v?;
             states.wide_metrics |= v.wide_label_metrics();
             states.fonts.merge(fonts);
-            states.art |= v.image_src != source.image_src;
+            states.art |= v.backdrop != source.backdrop;
             states.bytes = states.bytes.max(v.material_bytes() as u32);
             states.material |= v.material();
             states.group |= v.opacity.is_some();

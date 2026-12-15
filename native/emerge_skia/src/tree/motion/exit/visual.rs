@@ -15,6 +15,7 @@ pub(in crate::tree) struct Look {
     pub fraction: Option<f32>,
     pub slider_role: Option<usize>,
     pub image: Option<Source>,
+    pub backdrop: Option<Source>,
     pub port: Option<scroll::View>,
 }
 #[derive(Debug)]
@@ -58,7 +59,9 @@ impl Look {
             slider_role: None,
             fraction: e.sliders.get(&k).map(|v| v.fraction),
             // An exit replays only the displayed paint, not a file hidden by motion.
-            image: e.attrs[k].has_art().then(|| e.images.source(k).clone()),
+            image: (e.attrs[k].image_src.len != 0).then(|| e.images.source(k).clone()),
+            backdrop: (e.attrs[k].backdrop.len != 0)
+                .then(|| e.images.source_at(images::Site::Background(k)).clone()),
             port: e.attrs[k].scroll.tracked().then(|| s.view(k)),
         }
     }

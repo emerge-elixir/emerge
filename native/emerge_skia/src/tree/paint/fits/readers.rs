@@ -6,14 +6,14 @@ use super::*;
 
 struct Reader {
     source: usize,
-    prev: Option<Key>,
-    next: Option<Key>,
+    prev: Option<Site>,
+    next: Option<Site>,
     prepared: u64,
 }
 #[derive(Default)]
 pub(super) struct Readers {
-    heads: HashMap<usize, Key>,
-    sites: HashMap<Key, Reader>,
+    heads: HashMap<usize, Site>,
+    sites: HashMap<Site, Reader>,
 }
 impl Readers {
     pub fn reserve(&mut self, n: usize) -> Result<(), String> {
@@ -23,9 +23,9 @@ impl Readers {
     pub fn charge(n: u128) -> u128 {
         // Half occupancy for turnover, plus controls and rounding up to a
         // power-of-two bucket array at the 7/8 load factor (both directories).
-        4 * (2 * n) * (size_of::<(Key, Reader)>() + size_of::<(usize, Key)>() + 2) as u128
+        4 * (2 * n) * (size_of::<(Site, Reader)>() + size_of::<(usize, Site)>() + 2) as u128
     }
-    pub fn forget(&mut self, k: Key) {
+    pub fn forget(&mut self, k: Site) {
         let Some(old) = self.sites.remove(&k) else {
             return;
         };
@@ -40,20 +40,20 @@ impl Readers {
             self.heads.remove(&old.source);
         }
     }
-    pub fn check(&mut self, k: Key, e: &Elements) {
+    pub fn check(&mut self, k: Site, e: &Elements) {
         if self.sites.get(&k).is_some_and(|r| {
             !e.images.bound(k)
-                || !matches!(e.images.source(k), Source::Sized(s) if s.id()==r.source)
+                || !matches!(e.images.source_at(k), Source::Sized(s) if s.id()==r.source)
         }) {
             self.forget(k);
         }
     }
-    pub fn preparing(&mut self, k: Key, epoch: u64) {
+    pub fn preparing(&mut self, k: Site, epoch: u64) {
         if let Some(r) = self.sites.get_mut(&k) {
             r.prepared = epoch;
         }
     }
-    pub fn bound(&mut self, k: Key, source: usize, prepared: u64) {
+    pub fn bound(&mut self, k: Site, source: usize, prepared: u64) {
         if self.sites.get(&k).is_some_and(|r| r.source == source) {
             return;
         }
@@ -76,7 +76,7 @@ impl Readers {
         let mut changed = false;
         while let Some(&k) = self.heads.get(&source) {
             if self.sites[&k].prepared != epoch {
-                invalidate(k);
+                invalidate(k.owner());
                 changed = true;
             }
             self.forget(k);
@@ -103,8 +103,11 @@ mod tests {
             ]
         };
         let admitted = capacities(&fits);
-        let key =
-            |g: u64, i| slotmap::KeyData::from_ffi(((2 * g + 1) << 32) | (i as u64 + 1)).into();
+        let key = |g: u64, i| {
+            Site::Foreground(
+                slotmap::KeyData::from_ffi(((2 * g + 1) << 32) | (i as u64 + 1)).into(),
+            )
+        };
         for g in 1..=100u64 {
             for i in 0..n {
                 if g > 1 {

@@ -85,8 +85,9 @@ defmodule EmergeSkia.ImageBackgroundsTest do
     assert px(frame(tree, 60, 48), 60, 8, 3) == <<0, 0, 255, 255>>
   end
 
-  test "a file background is a block declaration, not a second Image source or a paragraph span" do
-    attrs = [width(px(20)), height(px(20)), Background.image("test_assets/single_axis_wide.svg")]
+  test "file backgrounds require a block box, including in dormant styles" do
+    file = Background.image("test_assets/single_axis_wide.svg")
+    attrs = [width(px(20)), height(px(20)), file]
 
     for host <- [
           el(attrs, none()),
@@ -104,11 +105,22 @@ defmodule EmergeSkia.ImageBackgroundsTest do
     r = Native.tree_new()
     assert {:ok, ^full} = Native.tree_upload_roundtrip(r, full)
 
-    for tree <- [image(attrs, "test_assets/media.gif"), paragraph([], [el(attrs, text("span"))])] do
+    for bg <- [
+          file,
+          Interactive.mouse_over([file]),
+          Interactive.focused([file]),
+          Interactive.mouse_down([file])
+        ],
+        span <- [el([bg], text("span")), image([bg], "test_assets/media.gif"), row([bg], [])] do
+      tree = paragraph([], [span])
       {bad, _} = DiffState.diff_and_encode_binary(base, tree)
-      assert {:error, _} = Native.tree_patch(r, bad)
+      assert {:error, reason} = Native.tree_patch(r, bad)
+      assert reason =~ "file backgrounds require a block box"
       assert {:ok, ^full} = Native.tree_patch_roundtrip(r, <<>>)
     end
+
+    floated = paragraph([], [el([align_left() | attrs], text(""))])
+    assert px(frame(floated, 20, 20), 20, 10, 10) == <<255, 0, 0, 255>>
   end
 
   test "a file paints at the same layer as a solid fill between outer and inset shadows" do
