@@ -445,9 +445,7 @@ impl Tree {
             .flatten();
         self.output.reserve_for(
             d.live,
-            drawing
-                .is_none()
-                .then_some((desired, d.multiline_glyphs * multiline::BAND_POINTS)),
+            drawing.is_none().then_some((desired, d.multiline_glyphs)),
             words,
             d.materials
                 + markers

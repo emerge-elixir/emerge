@@ -2383,6 +2383,55 @@ fn five_binding_readers_keep_their_own_key_routes_without_layout_allocations() {
 }
 
 #[test]
+fn eight_multiline_fields_can_each_decorate_every_scalar_without_heap_growth() {
+    heap_test(|counter| {
+        let ids = (2..=9).collect::<Vec<_>>();
+        let root = node(
+            1,
+            3,
+            block(&[px(1, 80.), px(2, 48.), vec![7, 1], vec![47, 1], vec![48, 1]]),
+            &ids,
+        );
+        let field = block(&[px(1, 1.), px(2, 6.), text("")[2..].to_vec()]);
+        let wire = upload(
+            &std::iter::once(root)
+                .chain(ids.iter().map(|&id| node(id, 12, field.clone(), &[])))
+                .collect::<Vec<_>>(),
+        );
+        let mut t = Tree::for_session(0);
+        Publisher::new(80).apply(&wire, 1.).unwrap().install(&mut t);
+        let inbox = editor::Inbox::default();
+        let now = std::time::Instant::now();
+        let letters = "W".repeat(editor::LIMIT);
+        let frame = |t: &mut Tree| {
+            t.refresh(80., 48., 1.).unwrap();
+            t.seal().unwrap()
+        };
+        let old = frame(&mut t);
+        let pixels = old.rasterize().unwrap();
+        let full = counter.zero(
+            "eight independent maximum predictions, wrap, decorate, and seal",
+            || {
+                for (&k, v) in &t.elements.editors {
+                    let key = Attachment(k, t.elements.slots[k].attachment);
+                    assert!(
+                        inbox
+                            .append(key, &v.input, &letters, now, false, |_| unreachable!())
+                            .unwrap()
+                    );
+                }
+                assert!(inbox.collect(&mut t));
+                frame(&mut t)
+            },
+        );
+        assert_eq!(t.elements.editors.len(), 8);
+        assert!(t.elements.editors.values().all(|v| v.value == letters));
+        assert!(old.rasterize().unwrap() == pixels);
+        drop(full);
+    });
+}
+
+#[test]
 fn fitting_multiline_extremes_and_five_installed_line_tables_use_no_heap() {
     multiline_extremes(block(&[px(1, 1.), px(2, 20.), text("")[2..].to_vec()]));
 }

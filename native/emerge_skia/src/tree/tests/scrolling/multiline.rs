@@ -14,6 +14,73 @@ fn field(w: f64, h: f64, y: f64, content: &str) -> Bytes {
 }
 
 #[test]
+fn shared_bands_keep_partial_selection_edges_across_an_empty_row_and_aligned_rules() {
+    // Select four leading/trailing spaces partially, plus the full middle row.
+    let value = "    \n\n      \n    ";
+    let attrs = block(&[
+        px(1, 96.),
+        px(2, 112.),
+        number(16, 16.),
+        vec![30, 2],
+        vec![47, 1],
+        vec![48, 1],
+        text(value)[2..].to_vec(),
+    ]);
+    let mut t = Tree::for_session(0);
+    Publisher::new(0)
+        .apply(&upload(&[node(1, 12, attrs, &[])]), 1.)
+        .unwrap()
+        .install(&mut t);
+    let k = t.elements.ids[&1];
+    let key = Attachment(k, t.elements.slots[k].attachment);
+    let input = t.elements.editors[&k].input.clone();
+    let inbox = editor::Inbox::default();
+    inbox.focus(Some(key));
+    let pins = [(1, 15), (15, 1), (6, 12), (0, 4), (13, 17)].map(|(anchor, cursor)| {
+        inbox.pick(key, &input, editor::Pick::Caret(anchor, false));
+        inbox.pick(key, &input, editor::Pick::Caret(cursor, true));
+        assert!(inbox.collect(&mut t));
+        t.refresh(96., 112., 1.).unwrap();
+        (
+            t.seal().unwrap(),
+            anchor.min(cursor)..anchor.max(cursor),
+            cursor,
+        )
+    });
+    let src = t.layers.text.lines(t.layers.runs[k]);
+    for (scene, selection, cursor) in pins {
+        let pixels = scene.rasterize().unwrap();
+        for (i, row) in src.rows(96.).enumerate() {
+            let y = (i as f32 * src.height + 2.) as usize;
+            let a = row.range().start.max(selection.start);
+            let b = row.range().end.min(selection.end);
+            let x = 96. - row.width;
+            let caret = (row.range().start..=row.range().end)
+                .contains(&cursor)
+                .then(|| (x + src.edge(row, cursor)).min(96. - 1.28));
+            for col in 0..96 {
+                let left = col as f32;
+                if caret.is_some_and(|c| c < left + 1. && c + 1.28 > left) {
+                    continue;
+                }
+                // A fractional space covers only part of its boundary pixel.
+                let coverage = if a < b {
+                    ((x + src.edge(row, b)).min(left + 1.) - (x + src.edge(row, a)).max(left))
+                        .max(0.)
+                } else {
+                    0.
+                };
+                let alpha = pixels[4 * (96 * y + col) + 3];
+                assert!(
+                    alpha.abs_diff((102. * coverage).round() as u8) <= 1,
+                    "line {i}, x={col}, alpha={alpha}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn five_viewports_keep_their_ink_picks_and_chrome_through_scroll_wrap_and_replacement() {
     let value = "alpha beta gamma delta\nlast\n";
     for headroom in [0, 80] {

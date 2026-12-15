@@ -401,7 +401,9 @@ impl Capacity {
         };
         let markers = sites.markers();
         let extra = extra + markers;
-        let band_points = multi * editor::LIMIT * multiline::BAND_POINTS;
+        // One point per nonempty decorated row, even with both a selection
+        // and a marked range. An empty row after a final LF takes no point.
+        let band_points = multi * editor::LIMIT;
         let draw = [
             2 * owners + 5 * words + extra,
             glyphs,
@@ -502,7 +504,7 @@ impl Capacity {
             .ok_or(storage::LIMIT)?;
         #[cfg(any(test, feature = "bench-diagnostics"))]
         if std::env::var_os("ROWS_BASE_PRICE").is_some() {
-            if single != 0 {
+            if editors != 0 {
                 eprintln!(
                     "editors: single={single} multi={multi} glyphs={glyphs} pens={} values={} exits={}",
                     paint::editor_bank_credit(single, multi, SESSION_READERS),

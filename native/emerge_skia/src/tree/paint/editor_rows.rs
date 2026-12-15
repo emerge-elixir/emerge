@@ -1,17 +1,36 @@
-//! One glyph command per field. Selection and font rules share a packed
-//! three-point record per nonempty decorated row, independent of wrap count.
+//! One glyph command per field. Selection, IME marks and rules share one
+//! (width, y) point per decorated row. Only the two ends of a range can be
+//! partial; the field's horizontal origin and alignment are constant.
 use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Origin {
+    left: f32,
+    width: f32,
+    align: Alignment,
+    scroll: bool,
+}
+impl Origin {
+    fn x(self, extent: f32) -> f32 {
+        self.left + multiline::row_offset(extent, self.align, self.width, self.scroll)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Style {
-    Selection,
-    // Only the first and last covered rows can be partially marked.
+    Selection {
+        origin: Origin,
+        edges: [f32; 2],
+        height: f32,
+    },
     Mark {
+        origin: Origin,
         edges: [f32; 2],
         ascent: f32,
         size: f32,
     },
     Rules {
+        origin: Origin,
         bits: u8,
         ascent: f32,
         size: f32,
@@ -66,39 +85,39 @@ impl Style {
             return;
         }
         let (first, end) = (points.start, points.end);
-        for i in points.step_by(multiline::BAND_POINTS) {
+        for i in points {
             let p = draw.positions[i];
-            let extent = draw.positions[i + 1];
-            let sel = draw.positions[i + 2];
+            let span = |origin: Origin, edges: [f32; 2], y, height| {
+                let a = if i == first { edges[0] } else { 0. };
+                let b = if i + 1 == end { edges[1] } else { p.x };
+                fill(Rect {
+                    x: origin.x(p.x) + a.min(b),
+                    y,
+                    width: (b - a).abs(),
+                    height,
+                });
+            };
             match self {
-                Self::Selection => fill(Rect {
-                    x: p.x + sel.x,
-                    y: p.y,
-                    width: sel.y - sel.x,
-                    height: extent.y,
-                }),
+                Self::Selection {
+                    origin,
+                    edges,
+                    height,
+                } => span(origin, edges, p.y, height),
                 Self::Mark {
+                    origin,
                     edges,
                     ascent,
                     size,
                 } => {
-                    let a = if i == first { edges[0] } else { 0. };
-                    let b = if i + multiline::BAND_POINTS == end {
-                        edges[1]
-                    } else {
-                        extent.x
-                    };
                     let h = (size * 0.06).max(1.);
-                    fill(Rect {
-                        x: p.x + a.min(b),
-                        y: p.y + ascent + size * 0.08 - h / 2.,
-                        width: (b - a).abs(),
-                        height: h,
-                    });
+                    span(origin, edges, p.y + ascent + size * 0.08 - h / 2., h);
                 }
-                Self::Rules { bits, ascent, size } => {
-                    rules(bits, size, p.x, p.y + ascent, extent.x)
-                }
+                Self::Rules {
+                    origin,
+                    bits,
+                    ascent,
+                    size,
+                } => rules(bits, size, origin.x(p.x), p.y + ascent, p.x),
                 Self::Label { .. } => unreachable!(),
             }
         }
@@ -213,70 +232,73 @@ pub(super) fn paint(
     } else {
         field.map_or(0., |v| v.reveal)
     };
+    let origin = Origin {
+        left: inner.x - ctx.content_scroll[0],
+        width: inner.width,
+        align: ctx.text_align,
+        scroll: scroll_x,
+    };
     let visit = |f: &mut dyn FnMut(multiline::Row, f32, f32)| {
         src.each(e.editors.get(&k), run.revision, inner.width, |i, r| {
             let y = inner.y + (i as f32 * src.height - offset);
-            let x =
-                inner.x - ctx.content_scroll[0] + r.offset(ctx.text_align, inner.width, scroll_x);
-            f(r, x, y)
+            f(r, origin.x(r.width), y)
         })
     };
     let mark = field
         .filter(|_| selection.is_some() && bits & 1 == 0)
         .and_then(|v| v.marked)
         .map(|m| m.range());
-    let mut marked: Option<(Range<usize>, [f32; 2])> = None;
+    let mut selected = None;
+    let mut marked = None;
     let mut caret = None;
     let start = draw.positions.len();
     if bits != 0 || selection.is_some() {
         visit(&mut |r, x, y| {
             let range = r.range();
-            let mut sel = Point::default();
-            if let Some(s) = selection {
-                if (range.start..=range.end).contains(&s.cursor) {
-                    // The following line wins at a soft boundary.
-                    let w = (m.size * 0.08).max(1.).min(inner.width);
-                    let pen = x + src.edge(r, s.cursor);
-                    caret = (!scroll_x || (inner.x..=inner.x + inner.width).contains(&pen)).then(
-                        || Rect {
-                            x: pen.clamp(inner.x, (inner.x + inner.width - w).max(inner.x)),
-                            y,
-                            width: w,
-                            height: src.height,
-                        },
-                    );
-                }
-                let selected = s.range();
-                let a = range.start.max(selected.start);
-                let b = range.end.min(selected.end);
-                if a < b {
-                    let (a, b) = (src.edge(r, a), src.edge(r, b));
-                    sel = Point::new(a.min(b), a.max(b));
-                }
+            if let Some(s) = selection
+                && (range.start..=range.end).contains(&s.cursor)
+            {
+                // The following line wins at a soft boundary.
+                let w = (m.size * 0.08).max(1.).min(inner.width);
+                let pen = x + src.edge(r, s.cursor);
+                caret =
+                    (!scroll_x || (inner.x..=inner.x + inner.width).contains(&pen)).then(|| Rect {
+                        x: pen.clamp(inner.x, (inner.x + inner.width - w).max(inner.x)),
+                        y,
+                        width: w,
+                        height: src.height,
+                    });
             }
-            let covered = mark
-                .as_ref()
-                .map(|m| range.start.max(m.start)..range.end.min(m.end))
-                .filter(|r| !r.is_empty());
-            if (bits != 0 && r.width > 0.) || sel.x < sel.y || covered.is_some() {
-                if let Some(span) = covered {
-                    let i = draw.positions.len();
-                    let (points, edges) =
-                        marked.get_or_insert_with(|| (i..i, [src.edge(r, span.start), 0.]));
-                    points.end = i + multiline::BAND_POINTS;
-                    edges[1] = src.edge(r, span.end);
+            let include = |span: Range<usize>, band: &mut Option<(Range<usize>, [f32; 2])>| {
+                let a = range.start.max(span.start);
+                let b = range.end.min(span.end);
+                if a >= b {
+                    return false;
                 }
-                draw.positions.push(Point::new(x, y));
-                draw.positions.push(Point::new(r.width, src.height));
-                draw.positions.push(sel);
+                let i = draw.positions.len();
+                let (points, edges) = band.get_or_insert_with(|| (i..i, [src.edge(r, a), 0.]));
+                points.end = i + 1;
+                edges[1] = src.edge(r, b);
+                true
+            };
+            let highlight = selection.is_some_and(|s| include(s.range(), &mut selected));
+            let underline = mark
+                .as_ref()
+                .is_some_and(|m| include(m.clone(), &mut marked));
+            if (bits != 0 && r.width > 0.) || highlight || underline {
+                draw.positions.push(Point::new(r.width, y));
             }
         });
     }
     let bands = start..draw.positions.len();
-    if !bands.is_empty() && selection.is_some_and(|s| s.anchor != s.cursor) {
+    if let Some((points, edges)) = selected {
         draw.push(Command::EditorBands {
-            points: bands.clone(),
-            style: Style::Selection,
+            points,
+            style: Style::Selection {
+                origin,
+                edges,
+                height: src.height,
+            },
             brush: Brush::Solid(0x4A90E266),
             clip,
         });
@@ -306,6 +328,7 @@ pub(super) fn paint(
         draw.push(Command::EditorBands {
             points: bands,
             style: Style::Rules {
+                origin,
                 bits,
                 ascent: m.ascent,
                 size: m.size,
@@ -318,6 +341,7 @@ pub(super) fn paint(
         draw.push(Command::EditorBands {
             points,
             style: Style::Mark {
+                origin,
                 edges,
                 ascent: m.ascent,
                 size: m.size,

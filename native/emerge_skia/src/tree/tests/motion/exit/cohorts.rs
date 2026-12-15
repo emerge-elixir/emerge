@@ -139,6 +139,73 @@ fn replacing_64_font_sizes_retains_the_exiting_text_until_presentation() {
 }
 
 #[test]
+fn multiline_forms_fit_cold_and_during_replacement_with_pinned_readers() {
+    let form = |first, n, exits: bool| {
+        let ids = (first..first + n).collect::<Vec<_>>();
+        let root = node(1, 3, block(&[px(1, 80.), px(2, 48.), vec![7, 1]]), &ids);
+        let fields = [vec![1, 0], px(2, 24.), vec![56, 1], text("a")[2..].to_vec()];
+        let attrs = block(
+            &fields
+                .into_iter()
+                .chain(exits.then(fade))
+                .collect::<Vec<_>>(),
+        );
+        upload(
+            &std::iter::once(root)
+                .chain(ids.iter().map(|&id| node(id, 12, attrs.clone(), &[])))
+                .collect::<Vec<_>>(),
+        )
+    };
+    let start = Instant::now();
+    let frame = |t: &mut Tree, ms| {
+        t.sample_motion(start + Duration::from_millis(ms));
+        t.refresh(80., 48., 1.).unwrap();
+        t.seal().unwrap()
+    };
+    for (n, exits) in [(6, false), (8, false), (4, true)] {
+        for headroom in [0, 80] {
+            let mut p = Publisher::new(headroom);
+            let mut t = Tree::for_session(headroom);
+            let full = form(2, n, exits);
+            p.apply_at(&full, 1., Some(48.))
+                .unwrap()
+                .install_at(&mut t, start);
+            let old = frame(&mut t, 0);
+            let pixels = old.rasterize().unwrap();
+            t.motion_endpoints().observe(start);
+            let next = form(20, n, exits);
+            p.apply_with_frame(&at(next.clone(), 1), 1., Some(48.), old.exit_frame.clone())
+                .unwrap()
+                .install_at(&mut t, start);
+            let both = frame(&mut t, 0);
+            t.motion_endpoints().observe(start);
+            let half = frame(&mut t, 90);
+            let terminal = frame(&mut t, 180);
+            t.motion_endpoints()
+                .observe(start + Duration::from_millis(180));
+            if exits {
+                cleanup(&mut p, &mut t, start + Duration::from_millis(180));
+            }
+            let after = frame(&mut t, 180);
+            let mut cold = Tree::with_headroom(headroom);
+            cold.upload(&next).unwrap();
+            assert!(after.rasterize().unwrap() == frame(&mut cold, 0).rasterize().unwrap());
+            assert!(old.rasterize().unwrap() == pixels);
+            for s in [&both, &half, &terminal, &after] {
+                assert_eq!(
+                    s.navigation.as_ref().unwrap().tab(None, false).unwrap().id,
+                    20
+                );
+            }
+            if exits {
+                assert!(half.rasterize().unwrap() != pixels);
+                assert!(both.rasterize().unwrap() == pixels);
+            }
+        }
+    }
+}
+
+#[test]
 fn one_receipt_anchors_every_enter_and_exit_but_recycled_names_retire_independently() {
     let start = Instant::now();
     let ms = |n| start + Duration::from_millis(n);

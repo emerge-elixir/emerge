@@ -34,6 +34,50 @@ defmodule EmergeSkia.MultilineGeometryTest do
   defp tab(r), do: assert(:ok == EmergeSkia.send_input(r, {:key, {:tab, :press, []}}))
   defp blur(r), do: assert(:ok == EmergeSkia.send_input(r, {:focus, false}))
 
+  defp fields(first, n, opts) do
+    fn ->
+      column(
+        [width(fill()), height(fill()), scrollbar_y()],
+        for i <- first..(first + n - 1) do
+          Input.multiline(
+            [key(i), width(fill()), height(px(24)), Event.on_change({:edited, i}) | opts],
+            "a"
+          )
+        end
+      )
+    end
+  end
+
+  test "eight multiline fields mount together and the last field accepts input" do
+    build = fields(1, 8, [])
+
+    expected =
+      EmergeSkia.TreeRenderer.render_to_pixels(
+        build.(),
+        [otp_app: :emerge, width: 80, height: 48],
+        5000
+      )
+
+    {_, r} = Headless.mount({80, 48}, build)
+    assert Headless.pixels() == expected
+    for _ <- 1..8, do: tab(r)
+    commit(r, "b")
+    assert_receive {:application, {:edited, 8, "ab"}}
+  end
+
+  test "a scrolling form can replace four fading multiline editors with four new keys" do
+    exit = Animation.animate_exit([[Transform.alpha(1)], [Transform.alpha(0)]], 240, :linear)
+    first = fields(1, 4, [Background.color(:red), exit])
+    next = fields(5, 4, [Background.color(:blue), exit])
+    {pid, r} = Headless.mount({80, 48}, first)
+    assert binary_part(Headless.pixels(), 160, 4) == <<255, 0, 0, 255>>
+    send(pid, {:scene, next})
+    Headless.pixels_matching(&(binary_part(&1, 160, 4) == <<0, 0, 255, 255>>))
+    tab(r)
+    commit(r, "c")
+    assert_receive {:application, {:edited, 5, "ac"}}
+  end
+
   test "empty, consecutive and trailing LF each own a line, and only automatic height grows" do
     one = cold(form("", 80)) |> marker()
     two = cold(form("\n", 80)) |> marker()

@@ -3,9 +3,11 @@
 //! same strike advances restarted at each line (not differences of large pens).
 use super::*;
 
-// One shared (origin, width/height, selection edges) triple per decorated
-// nonempty visual row. The same row can carry both rules and a highlight.
-pub(super) const BAND_POINTS: usize = 3;
+pub(super) fn row_offset(extent: f32, align: Alignment, width: f32, scroll_x: bool) -> f32 {
+    let x = align.offset(width, extent);
+    if scroll_x { x.max(0.) } else { x }
+}
+
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(super) struct Row {
     pub start: u16,
@@ -14,8 +16,7 @@ pub(super) struct Row {
 }
 impl Row {
     pub fn offset(self, align: Alignment, width: f32, scroll_x: bool) -> f32 {
-        let x = align.offset(width, self.width);
-        if scroll_x { x.max(0.) } else { x }
+        row_offset(self.width, align, width, scroll_x)
     }
     pub fn range(self) -> std::ops::Range<usize> {
         usize::from(self.start)..usize::from(self.end)
