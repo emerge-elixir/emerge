@@ -153,7 +153,7 @@ impl Materials {
         canvas.save();
         canvas.clip_rect(sk(clip), ClipOp::Intersect, false);
         if phase != Phase::Border {
-            if m.background.is_some() || d.background_gradient.len != 0 {
+            if phase != Phase::Inset && (m.background.is_some() || d.background_gradient.len != 0) {
                 let p = pass.paint(
                     ink(m.background, d.background_gradient, raw, r),
                     Ink::Fill {

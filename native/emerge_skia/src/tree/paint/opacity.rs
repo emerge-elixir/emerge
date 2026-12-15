@@ -133,7 +133,7 @@ impl Drawing {
                     clip,
                 } => self.materials.paint_bounds(*material, *rect, *phase, *clip),
                 Command::Image(sample) => {
-                    let mut r = sample.dst.with_outset((1., 1.));
+                    let mut r = sample.bounds().with_outset((1., 1.));
                     if r.intersect(sample.clip.with_outset((1., 1.))) {
                         r
                     } else {

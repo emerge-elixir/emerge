@@ -30,7 +30,7 @@ fn image(source: Source) -> Command {
         host_clip: viewport(),
         bleed: image::Bleed::None,
         alpha: 255,
-        tint: None,
+        effect: None,
     })
 }
 fn render(draw: &Drawing, bg: Color, isolated: Option<u8>) -> (Vec<u8>, Calls) {

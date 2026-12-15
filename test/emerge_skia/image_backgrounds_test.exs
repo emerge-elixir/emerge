@@ -85,6 +85,77 @@ defmodule EmergeSkia.ImageBackgroundsTest do
     assert px(frame(tree, 60, 48), 60, 8, 3) == <<0, 0, 255, 255>>
   end
 
+  defp panel(fields) do
+    el(
+      [
+        width(px(40)),
+        height(px(40)),
+        Border.width(2),
+        Border.color(:yellow),
+        Border.rounded(8)
+        | fields
+      ],
+      child(8, 6, :green, :child)
+    )
+  end
+
+  for policy <- [:reject, :warn_and_skip], source <- [:base, :hover] do
+    test "#{policy} blends the installed #{source} image into a color without fading the border or child" do
+      art = Background.uncropped("test_assets/single_axis_wide.svg")
+
+      fields =
+        case unquote(source) do
+          :base -> [art]
+          :hover -> [Background.color(:white), Interactive.mouse_over([art])]
+        end
+
+      exit =
+        Animation.animate_exit(
+          [[Background.color(:green)], [Background.color(:blue)]],
+          500,
+          :linear
+        )
+
+      scene = row([], [panel([exit | fields])])
+      first = frame(row([], [panel([art])]), 40, 40)
+      last = frame(row([], [panel([Background.color(:blue)])]), 40, 40)
+      assert frame(scene, 40, 40) == frame(row([], [panel(fields)]), 40, 40)
+
+      {pid, r} =
+        Headless.mount({40, 40}, fn -> scene end, [:pointer_button],
+          unsupported_features: unquote(policy)
+        )
+
+      if unquote(source) == :hover do
+        Headless.pixels()
+        Headless.move(r, 10, 15)
+      end
+
+      Headless.pixels_matching(&(&1 == first))
+      send(pid, {:scene, fn -> row([], []) end})
+      assert Headless.pixels() == first
+
+      mid =
+        Headless.pixels_matching(fn p ->
+          case px(p, 40, 10, 15) do
+            <<red, 0, blue, 255>> when blue in 60..195 -> red + blue == 255
+            _ -> false
+          end
+        end)
+
+      <<_, _, blue, _>> = px(mid, 40, 10, 15)
+      assert px(mid, 40, 10, 5) == <<0, 0, blue, blue>>
+      assert px(mid, 40, 0, 0) == <<0, 0, 0, 0>>
+      assert px(mid, 40, 1, 20) == <<255, 255, 0, 255>>
+      assert px(mid, 40, 20, 20) == <<0, 255, 0, 255>>
+      for phase <- [:press, :release], do: Headless.button(r, phase, 20, 20)
+      assert_receive {:raw, {:pointer_button, {:left, :release, [], _}}}
+      refute_received {:application, {:child, _}}
+      Headless.pixels_matching(&(&1 == last))
+      Headless.pixels_matching(&(&1 == :binary.copy(<<0>>, 40 * 40 * 4)))
+    end
+  end
+
   test "file backgrounds require a block box, including in dormant styles" do
     file = Background.image("test_assets/single_axis_wide.svg")
     attrs = [width(px(20)), height(px(20)), file]

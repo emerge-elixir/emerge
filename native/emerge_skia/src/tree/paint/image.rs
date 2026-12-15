@@ -96,6 +96,14 @@ pub(super) enum Bleed {
     Host,
     Entry,
 }
+// A backdrop never takes a foreground SVG tint. Keep the two effects in
+// the same command space, including the full box for a contained file.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Effect {
+    Tint(u32),
+    Gradient(u32, Rect),
+    Crossfade(u8, u32, Rect),
+}
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Sample {
     pub pixels: Pixels,
@@ -110,7 +118,7 @@ pub(super) struct Sample {
     pub host_clip: Rect,
     pub bleed: Bleed,
     pub alpha: u8,
-    pub tint: Option<Brush>,
+    pub effect: Option<Effect>,
 }
 impl Sample {
     pub fn video(e: &Elements, k: Key, ctx: PaintContext) -> Option<Self> {
@@ -136,7 +144,7 @@ impl Sample {
             host_clip: ctx.clip,
             bleed: Bleed::None,
             alpha: 255,
-            tint: None,
+            effect: None,
         })
     }
     pub fn new(
@@ -171,7 +179,8 @@ impl Sample {
         };
         let rect = sk(slot);
         let source = e.images.source_at(site);
-        if matches!(source, Source::Pending) {
+        let mix = !leaf && a.backdrop_mix != 0;
+        if !mix && matches!(source, Source::Pending) {
             return None;
         }
         let own_clip = leaf && a.image_host_clip;
@@ -228,7 +237,7 @@ impl Sample {
         } else if relaxed {
             dst.outset(pad);
         }
-        let mut visible = dst;
+        let mut visible = if mix { rect } else { dst };
         if !visible.intersect(clip) || plane.is_some_and(|p| p.bounds(visible).is_empty()) {
             return None;
         }
@@ -269,11 +278,18 @@ impl Sample {
             host_clip: ctx.clip,
             bleed,
             fit,
-            tint: a
-                .svg_color
-                .filter(|_| leaf)
-                .map(Brush::Solid)
-                .or_else(|| gradient.map(|i| Brush::Svg(i, slot))),
+            effect: if mix {
+                Some(Effect::Crossfade(
+                    a.backdrop_mix,
+                    a.background.unwrap_or(0),
+                    slot,
+                ))
+            } else {
+                a.svg_color
+                    .filter(|_| leaf)
+                    .map(Effect::Tint)
+                    .or_else(|| gradient.map(|i| Effect::Gradient(i, slot)))
+            },
             dst,
             clip,
             relaxed_masks: if picture { 0 } else { relaxed_masks },
@@ -288,8 +304,17 @@ impl Sample {
             Bleed::Host => view.body,
         }
     }
-    // Pending/failed indicators draw multiple primitives, unlike a bitmap.
+    pub(super) fn bounds(&self) -> SkRect {
+        match self.effect {
+            Some(Effect::Crossfade(_, _, slot)) => sk(slot),
+            _ => self.dst,
+        }
+    }
+    // A group opacity must cover both halves of a crossfade.
     pub(super) fn is_bitmap(&self) -> bool {
+        if matches!(self.effect, Some(Effect::Crossfade(..))) {
+            return false;
+        }
         match &self.pixels {
             Pixels::Fitted(_) | Pixels::Video(..) => true,
             Pixels::Direct(b) => matches!(b.source, Source::Ready(_) | Source::Sized(_)),
@@ -315,6 +340,29 @@ impl Sample {
             self.relaxed_masks,
             pose::allowance(canvas.local_to_device_as_3x3(), 0.5),
         );
+        if let Some(Effect::Crossfade(share, color, slot)) = self.effect {
+            // Add weighted premultiplied samples on transparent black. Two
+            // source-over fades would dim the image twice and expose the parent.
+            let rect = sk(slot);
+            canvas.save_layer_alpha(rect, 255);
+            canvas.save();
+            self.draw_source(canvas, materials, replay);
+            canvas.restore();
+            // Fade the composited source once, including overlapping SVG paths.
+            canvas.draw_color(Color::BLACK.with_a(share), skia_safe::BlendMode::DstOut);
+            let mut paint = replay.pass.fill(materials, Brush::Solid(color));
+            let alpha = (u16::from(share) * u16::from(paint.alpha()) + 127) / 255;
+            paint
+                .set_alpha(alpha as u8)
+                .set_blend_mode(skia_safe::BlendMode::Plus);
+            canvas.draw_rect(rect, &paint);
+            canvas.restore();
+        } else {
+            self.draw_source(canvas, materials, replay);
+        }
+        canvas.restore();
+    }
+    fn draw_source(&self, canvas: &Canvas, materials: &Materials, replay: recording::Replay<'_>) {
         let pass = replay.pass;
         let b = match &self.pixels {
             Pixels::Video(name, key, private) => {
@@ -345,7 +393,6 @@ impl Sample {
                         paint,
                     );
                 }
-                canvas.restore();
                 return;
             }
             Pixels::Direct(b) => b,
@@ -353,7 +400,6 @@ impl Sample {
         };
         let (source, src) = (&b.source, b.src);
         if self.fit.tiled() && self.draw_tiles(canvas, source, src, pass) {
-            canvas.restore();
             return;
         }
         match source {
@@ -375,9 +421,11 @@ impl Sample {
                 canvas.clip_rect(self.dst, None, false);
                 // Tint replaces the RGB of the *composited* source, not each
                 // component path. The gradient's coordinates are the content box.
-                let tint = self
-                    .tint
-                    .or_else(|| (pass != Pass::Color).then_some(Brush::Solid(0xffffffff)));
+                let tint = match self.effect {
+                    Some(Effect::Tint(c)) => Some(Brush::Solid(c)),
+                    Some(Effect::Gradient(i, r)) => Some(Brush::Svg(i, r)),
+                    _ => (pass != Pass::Color).then_some(Brush::Solid(0xffffffff)),
+                };
                 if tint.is_some() {
                     canvas.save_layer_alpha(self.dst, 255);
                 }
@@ -395,7 +443,7 @@ impl Sample {
                 }
             }
             Source::Sized(_) => unreachable!("fitted samples must be bound before sealing"),
-            Source::Pending => unreachable!("silent opens are not recorded"),
+            Source::Pending => (), // A silent open contributes clear pixels during a fade.
             Source::Loading | Source::Failed if pass != Pass::Color => {
                 let mut paint = Paint::default();
                 paint.set_anti_alias(true);
@@ -415,7 +463,6 @@ impl Sample {
             }
             Source::Failed => failed(canvas, self.dst),
         }
-        canvas.restore();
     }
     // One shader operation even for a one-pixel tile in a large box. A
     // picture shader references the existing recording, never the SVG bytes.

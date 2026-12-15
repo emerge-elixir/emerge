@@ -1187,6 +1187,21 @@ impl Spec {
             if masked & ink != 0 {
                 continue;
             }
+            if tag == 12 && from.is_some() && a.backdrop.len != 0 {
+                // The installed file is an endpoint, not a transparent color.
+                // Keep its frozen binding intact for replay of earlier samples.
+                let mix = if i == 0 {
+                    (u * 255.).round() as u8
+                } else {
+                    255
+                };
+                changed |= std::mem::replace(&mut a.backdrop_mix, mix) != mix;
+                if i == 0 {
+                    let color = (mix != 0).then_some(y as u32);
+                    changed |= std::mem::replace(&mut a.background, color) != color;
+                    continue;
+                }
+            }
             if matches!(tag, 12 | 15 | 17) {
                 let a0 = (x as u32).to_be_bytes();
                 let b = (y as u32).to_be_bytes();
@@ -1194,7 +1209,7 @@ impl Spec {
                     (f64::from(a0[i]) + (f64::from(b[i]) - f64::from(a0[i])) * u).round() as u8
                 })));
                 let (v, g) = if tag == 12 {
-                    if !self.material.is_some_and(|t| t.compound()) {
+                    if from.is_none() && !self.material.is_some_and(|t| t.compound()) {
                         changed |= a.backdrop.len != 0;
                         a.backdrop = Default::default();
                     }

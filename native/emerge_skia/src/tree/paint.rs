@@ -1633,7 +1633,7 @@ impl Output {
                     self.stack.push((k, Visit::Opacity(start), scope));
                 }
                 let material = paint.decorated.then(|| self.index.get(draw, e, k));
-                let backdrop = a.backdrop.len != 0;
+                let backdrop = a.backdrop.len != 0 && a.backdrop_mix != 255;
                 // The two funded masks are the outer box (shared by the backdrop
                 // and borrowed bitmap edges) and the ordinary inner content clip.
                 let outer_mask = |clips: &mut Clips| {
@@ -1669,7 +1669,7 @@ impl Output {
                     }
                 }
                 if let Some(material) = material {
-                    if e.attrs[k].background.is_some_and(|v| v & 255 != 0)
+                    if !backdrop && a.background.is_some_and(|v| v & 255 != 0)
                         || decor.background_gradient.len != 0
                         || decor.shadows.len != 0
                     {
@@ -1685,7 +1685,7 @@ impl Output {
                     {
                         self.stack.push((k, Visit::Border, scope));
                     }
-                } else if let Some((r, c)) = paint.fill {
+                } else if !backdrop && let Some((r, c)) = paint.fill {
                     draw.push(Command::Fill(r, Brush::Solid(c)))
                 }
             } else if let Some(site) = projected.map_or(p.pointer.site, |p| p.ctx.hit(e, k)) {

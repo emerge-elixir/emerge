@@ -1603,7 +1603,7 @@ defmodule EmergeSkia.FeatureProjection do
   defp content_keys?(_, _), do: false
 
   defp exit_axes(%{keyframes: [%{background: _} | _] = rows} = spec, attrs, kind) do
-    if kind in @paint_boxes and solid_rows?(rows, [:background]) and solid_exit_source?(attrs) do
+    if kind in @paint_boxes and solid_rows?(rows, [:background]) and exit_source?(attrs) do
       exit_axes(%{spec | keyframes: Enum.map(rows, &Map.delete(&1, :background))}, attrs, kind)
     end
   end
@@ -1626,18 +1626,18 @@ defmodule EmergeSkia.FeatureProjection do
     end
   end
 
-  defp solid_exit_source?(attrs) do
-    solid? = fn row -> not Map.has_key?(row, :background) or inline_solid?(row.background) end
+  defp exit_source?(attrs) do
+    supported? = fn row -> not match?({:color_gradient, _, _}, row[:background]) end
 
-    solid?.(attrs) and
+    supported?.(attrs) and
       Enum.all?(@states, fn key ->
         not Map.has_key?(attrs, key) or
-          solid?.(Emerge.Engine.AttrValidation.normalize_state_style!(key, attrs[key]))
+          supported?.(Emerge.Engine.AttrValidation.normalize_state_style!(key, attrs[key]))
       end) and
       (is_nil(attrs[:animate]) or
          Enum.all?(
            Emerge.Engine.AttrValidation.normalize_animation!(attrs.animate).keyframes,
-           solid?
+           supported?
          ))
   end
 

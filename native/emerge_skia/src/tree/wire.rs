@@ -379,9 +379,9 @@ impl MotionEffect {
     }
 }
 impl Attrs {
-    const EXIT_BACKGROUND_ERROR: &str = "a background exit requires a solid or absent background";
+    const EXIT_BACKGROUND_ERROR: &str = "a solid background exit cannot start from a gradient";
     pub(in crate::tree) fn check_exit_background(&self) -> Result<()> {
-        if self.backdrop.len != 0 || self.decor.background_gradient.len != 0 {
+        if self.decor.background_gradient.len != 0 {
             return Err(Self::EXIT_BACKGROUND_ERROR.into());
         }
         Ok(())
@@ -762,11 +762,9 @@ fn decode_funded(
     }
     if a.background_exit() {
         a.check_exit_background()?;
-        if regular.as_ref().is_some_and(|(spec, reach)| {
-            reach.backdrop.is_some()
-                || spec
-                    .material
-                    .is_some_and(|m| m.has(regular::Material::Background))
+        if regular.as_ref().is_some_and(|(spec, _)| {
+            spec.material
+                .is_some_and(|m| m.has(regular::Material::Background))
         }) {
             return Err(Attrs::EXIT_BACKGROUND_ERROR.into());
         }

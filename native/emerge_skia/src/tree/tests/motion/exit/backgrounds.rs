@@ -102,7 +102,7 @@ fn a_color_exit_replaces_only_key_zero_with_the_installed_background() {
 }
 
 #[test]
-fn a_color_exit_never_treats_installed_artwork_as_absent() {
+fn a_color_exit_never_treats_an_installed_gradient_as_absent() {
     let at = Instant::now();
     let ramp = [
         vec![12, 0],
@@ -120,14 +120,13 @@ fn a_color_exit_never_treats_installed_artwork_as_absent() {
     let solid = block(&[color([20, 30, 40])]);
     for field in [
         ramp.clone(),
-        art(WIDE),
         state(46, std::slice::from_ref(&ramp)),
-        state(59, &[art(WIDE)]),
+        state(59, std::slice::from_ref(&ramp)),
         keyframes(&[solid, block(&[ramp])], 100., "linear", &[0]),
     ] {
         let bad = set_bar(block(&[px(1, 20.), px(2, 10.), recolor(), field]));
         let err = d.patch(&bad).unwrap_err();
-        assert!(err.contains("solid or absent"), "{err}");
+        assert!(err.contains("cannot start from a gradient"), "{err}");
         assert_eq!(p.apply(&bad, 1.).err().unwrap(), err);
         assert_eq!(d.encode(), doc);
     }
@@ -140,7 +139,7 @@ fn a_color_exit_never_treats_installed_artwork_as_absent() {
         .apply_with_frame(&remove, 1., None, shown.exit_frame.clone())
         .err()
         .unwrap();
-    assert!(err.contains("solid or absent"), "{err}");
+    assert!(err.contains("cannot start from a gradient"), "{err}");
     let red = draw(&mut t, at);
     p.apply_with_frame(&remove, 1., None, red.exit_frame.clone())
         .unwrap()
@@ -151,6 +150,78 @@ fn a_color_exit_never_treats_installed_artwork_as_absent() {
     let mid = draw(&mut t, at + Duration::from_millis(50));
     assert_eq!(&mid.rasterize().unwrap()[8..12], &[128, 0, 100, 255]);
     assert_eq!(shown.rasterize().unwrap(), front);
+}
+
+#[test]
+fn a_frozen_file_blends_premultiplied_pixels_including_holes_and_uncovered_margins() {
+    let mut l = loader();
+    let start = Instant::now();
+    let ms = |n| start + Duration::from_millis(n);
+    for headroom in [0, 80] {
+        for (name, fit) in [
+            (GRID, 0),
+            (WIDE, 1),
+            (GRID, 2),
+            ("test_assets/single_axis_wide.svg", 0),
+            ("sample_assets/tile_quad.svg", 3),
+        ] {
+            let mut file = art(name);
+            *file.last_mut().unwrap() = fit;
+            let destination = vec![12, 0, 1, 200, 100, 40, 128];
+            let policy = exit(keyframes(
+                &[
+                    block(&[color([0, 255, 0])]),
+                    block(std::slice::from_ref(&destination)),
+                ],
+                100.,
+                "linear",
+                &[0],
+            ));
+            let field = |bg, extra| strip(block(&[px(1, 20.), px(2, 10.), vec![40, 1], bg, extra]));
+            let wire = field(file, policy);
+            let mut d = Tree::default();
+            d.upload(&wire).unwrap();
+            load(&mut d, &mut l);
+            let first = draw(&mut d, start).rasterize().unwrap();
+            let mut d = Tree::default();
+            d.upload(&field(destination, fade())).unwrap();
+            let last = draw(&mut d, start).rasterize().unwrap();
+            let mut t = Tree::for_session(headroom);
+            let mut p = Publisher::new(headroom);
+            p.apply(&wire, 1.).unwrap().install_at(&mut t, start);
+            load(&mut t, &mut l);
+            let shown = draw(&mut t, start);
+            let id = shown.hits.target_at(shown.viewport, 6., 2.).unwrap().0;
+            t.refresh_images();
+            let stale = t.next_image().unwrap().0;
+            p.apply_with_frame(&patch(2, 0, &[]), 1., None, shown.exit_frame.clone())
+                .unwrap()
+                .install_at(&mut t, ms(10));
+            assert!(!t.complete_image(&stale, Source::Failed));
+            let ghost = draw(&mut t, ms(10));
+            t.motion_endpoints().observe(ms(20));
+            let half = draw(&mut t, ms(70));
+            let later = draw(&mut t, ms(95));
+            let terminal = draw(&mut t, ms(120));
+            assert_eq!(shown.rasterize().unwrap(), first);
+            assert_eq!(ghost.rasterize().unwrap(), first);
+            assert_eq!(terminal.rasterize().unwrap(), last);
+            for (scene, weight) in [(&half, 0.5), (&later, 0.75)] {
+                assert!(!scene.hits.has_target(id));
+                let pixels = scene.rasterize().unwrap();
+                for (i, (&a, &b)) in first.iter().zip(&last).enumerate() {
+                    let expected = f64::from(a) * (1. - weight) + f64::from(b) * weight;
+                    let actual = pixels[i];
+                    assert!(
+                        (f64::from(actual) - expected).abs() <= 1.5,
+                        "{name} fit {fit} byte {i}: {actual} vs {expected}"
+                    );
+                }
+            }
+            assert!(shown.hits.has_target(id));
+            assert!(!t.needs_images());
+        }
+    }
 }
 
 #[test]

@@ -131,8 +131,10 @@ defmodule Emerge.UI.Animation do
   A solid `Background.color/1` exit starts from the last displayed color,
   including a hover color or an interrupted animation. If the box had no
   background, it starts transparent. The first key still needs a color, but
-  only the later keys supply destinations. File and gradient backgrounds
-  cannot be used as the source of a solid color exit.
+  only the later keys supply destinations. A displayed file background
+  crossfades into the first destination color. Transparent pixels and gaps
+  around a `:contain` image fill gradually. The child and border stay visible.
+  A gradient cannot be the source of a solid color exit.
 
       el(
         [

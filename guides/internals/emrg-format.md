@@ -243,8 +243,9 @@ and the historical rollout. No extension or family bits are exchanged.
   Nearby edges, without input. Only installation of the terminal exit frame
   permits reclamation. Painted boxes can include solid background (`12`)
   keys. Validate every key but replace the first color with the installed
-  solid color, or clear black if absent. File and gradient sources are not
-  clear. Above 32 rows, nonterminal color rows require a common stride.
+  solid color, or clear black if absent. An installed file crossfades into
+  the first destination using complementary premultiplied weights. Gradient
+  sources remain unsupported. Above 32 rows, nonterminal color rows require a common stride.
   Size exits require a non-root layout container and
   independently bounded literal pixel operands. A detached tree validates but
   never plays an exit; it can still display regular key zero.

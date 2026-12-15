@@ -817,6 +817,7 @@ impl Layers {
             || old.clip_nearby != next.clip_nearby
             || (old.backdrop.len != 0) != (next.backdrop.len != 0)
             || old.backdrop_fit != next.backdrop_fit
+            || old.backdrop_mix != next.backdrop_mix
             || old.image_fit != next.image_fit
             || old.opacity != next.opacity
             || old.pose != next.pose

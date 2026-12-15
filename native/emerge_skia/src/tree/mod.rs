@@ -616,6 +616,8 @@ struct Attrs {
     background: Option<u32>,
     backdrop: decoration::Bytes,
     backdrop_fit: ImageFit,
+    // Color's share of a file/solid crossfade. Zero leaves the file alone.
+    backdrop_mix: u8,
     image_src: decoration::Bytes,
     svg_expected: bool,
     svg_color: Option<u32>,
