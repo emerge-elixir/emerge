@@ -59,6 +59,7 @@ struct Order {
 pub(crate) struct Navigation {
     order: Arc<Order>,
     pub(super) lines: Option<Arc<editor_line::Lines>>,
+    values: Option<Arc<values::Values>>,
     // Same ordinals as order.ports; no lookup or pose copying to refresh these.
     views: Arc<Views>,
 }
@@ -97,7 +98,9 @@ impl Navigation {
         word: bool,
         extend: bool,
     ) -> Option<editor::Pick> {
-        self.lines.as_ref()?.pick(key, xy, word, extend)
+        self.lines
+            .as_ref()?
+            .pick(key, xy, word, extend, self.values.as_deref())
     }
     pub fn navigate(
         &self,
@@ -379,8 +382,9 @@ impl Bank {
             self.views.publish();
         }
     }
-    pub fn snapshot(&self) -> Navigation {
+    pub fn snapshot(&self, values: Option<Arc<values::Values>>) -> Navigation {
         Navigation {
+            values,
             order: self.order.current().clone(),
             lines: self.lines.as_ref().map(|b| b.current().clone()),
             views: self.views.current().clone(),

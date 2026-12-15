@@ -1,15 +1,17 @@
 //! The display edits the endpoint of the *installed* field. A real declaration
 //! replacement gets a new endpoint, so late input can never rewrite it. The
 //! layout owner copies the latest text into its own buffer, and readers replay
-//! ordinary immutable glyphs. No strings or timers on passive nodes.
+//! immutable text and pen data. No strings or timers on passive nodes.
 use super::*;
 use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
+// Maximum expanded run. Larger single-line values remain fully editable
+// and use their immutable UTF-8 image instead of per-scalar reader arrays.
+pub(super) const INLINE: usize = 256;
 // The value must still be echoable through the existing u16 UTF-8 wire field.
-// Fund both glyph generations and the output banks for worst-case ASCII.
 pub(super) const LIMIT: usize = u16::MAX as usize;
 mod commands;
 mod composition;

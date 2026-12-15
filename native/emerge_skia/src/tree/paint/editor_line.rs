@@ -154,7 +154,11 @@ impl Cache {
                         buf.stops.row(row, src.stops(row));
                     },
                 );
+            } else if e.editor_value(k).len() > editor::INLINE {
+                buf.strike = Some(l.text.strike(run).pens.clone());
+                buf.stops.x.push(line.end);
             } else {
+                buf.strike = None;
                 buf.stops
                     .x
                     .extend(line.glyphs.iter().map(|g| g.pos.x).chain([line.end]));
@@ -205,12 +209,26 @@ impl Lines {
         xy: [f64; 2],
         word: bool,
         extend: bool,
+        values: Option<&values::Values>,
     ) -> Option<editor::Pick> {
         let entry = self.0.get(&key)?;
         let b = entry.basis;
         let mut x = xy[0] as f32 * b.scale - b.left;
         let (base, edges, end) = if entry.pens.stops.rows.is_empty() {
             let (end, edges) = entry.pens.stops.x.split_last()?;
+            if let Some(strike) = &entry.pens.strike {
+                let spacing = entry.pens.stops.spacing;
+                let origins = strike
+                    .positions(values?.get(key.0)?, spacing)
+                    .map(|(_, x)| x);
+                let i = streamed_pick(origins, *end, spacing, x, word);
+                let n = entry.marked.map_or(i, |m| m.committed(i));
+                return Some(if word {
+                    editor::Pick::Word(n)
+                } else {
+                    editor::Pick::Caret(n, extend)
+                });
+            }
             (0, edges, *end)
         } else {
             let y = xy[1] as f32 * b.scale - b.top;
@@ -258,6 +276,34 @@ impl Lines {
         })
     }
 }
+// A long single-line field stores its UTF-8 once in the installed value
+// image. Walk exactly the same origins as paint, including negative gaps,
+// combining marks, coincident stops and the asymmetric midpoint ties.
+fn streamed_pick(
+    mut edges: impl Iterator<Item = f32>,
+    end: f32,
+    spacing: text::Spacing,
+    x: f32,
+    word: bool,
+) -> usize {
+    let Some(mut left) = edges.next() else {
+        return 0;
+    };
+    let mut n = 0;
+    for (i, right) in edges.chain([end]).enumerate() {
+        n = i + 1;
+        if spacing.active() {
+            if x <= left + (right - left) * 0.5 {
+                return i - usize::from(word && i > 0 && x < left);
+            }
+        } else if x < right {
+            return i + usize::from(!word && x - left >= right - x);
+        }
+        left = right;
+    }
+    n - usize::from(word)
+}
+
 impl buffers::Packed<1> for Lines {
     fn capacities(&self) -> [usize; 1] {
         [self.0.capacity()]
@@ -346,9 +392,10 @@ pub(in crate::tree) fn bank_credit(single: usize, multi: usize, readers: usize) 
                 + array::<true, f32>(text::Face::max_bundled_glyphs() as u128)
                 + 256)
         + n * (array::<true, Arc<Pens>>(copies)
-            + copies
-                * (array::<true, f32>((editor::LIMIT + 1) as u128)
-                    + allocation::<true>((size_of::<Pens>() + 2 * size_of::<usize>()) as u128)))
+            + copies * allocation::<true>((size_of::<Pens>() + 2 * size_of::<usize>()) as u128))
+        + copies
+            * (single as u128 * array::<true, f32>((editor::INLINE + 1) as u128)
+                + multi as u128 * array::<true, f32>((editor::LIMIT + 1) as u128))
         + copies * (hash::<true, Attachment, Entry>(n) + allocation::<true>(256))
         + allocation::<true>(copies * 128)
 }

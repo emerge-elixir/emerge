@@ -134,7 +134,10 @@ pub(super) struct Stops {
 impl Stops {
     pub fn new(multi: bool) -> Result<Self, String> {
         let mut s = Self::default();
-        pool::reserve(&mut s.x, editor::LIMIT + 1)?;
+        pool::reserve(
+            &mut s.x,
+            if multi { editor::LIMIT } else { editor::INLINE } + 1,
+        )?;
         if multi {
             pool::reserve(&mut s.rows, editor::LIMIT + 1)?;
         }

@@ -112,6 +112,24 @@ impl Advances {
             .filter(|&id| (id as usize) < self.widths.len())
             .unwrap_or(0) as u16
     }
+    // Single-line editors have complete, dense strikes. Match the shape
+    // loop's left-to-right f32 operations even across replay batch boundaries.
+    pub(super) fn positions<'a>(
+        &'a self,
+        text: &'a str,
+        spacing: Spacing,
+    ) -> impl Iterator<Item = (u16, f32)> + 'a {
+        let cmap = self.source.cmap();
+        let mut pen = Pen::default();
+        text.chars().map(move |ch| {
+            let id = self.glyph(&cmap, ch);
+            let x = pen.step(
+                (Break::of(ch), self.widths[id as usize] * self.scale),
+                spacing,
+            );
+            (id, x)
+        })
+    }
     pub(super) fn advances<'a>(
         &'a self,
         text: &'a str,

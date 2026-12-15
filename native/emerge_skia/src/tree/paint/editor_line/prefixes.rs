@@ -81,7 +81,7 @@ fn check(chars: &[char], width: f32, gaps: [f32; 2]) {
         assert!(cursor <= row.end as usize);
         let x = measure(&chars[row.start as usize..cursor]);
         assert_eq!(src.edge(row, cursor), x);
-        let pick = table.pick(key, [2. + f64::from(x), 3.5 + i as f64], false, false);
+        let pick = table.pick(key, [2. + f64::from(x), 3.5 + i as f64], false, false, None);
         assert!(matches!(pick,Some(editor::Pick::Caret(c,false)) if c==cursor));
     }
 }
@@ -105,6 +105,61 @@ fn every_edited_scalar_prefix_wraps_and_picks_from_its_own_line_start() {
                 (5., [0.25, 0.5]),
             ] {
                 check(&chars[..n], width, gaps);
+            }
+        }
+    }
+}
+
+#[test]
+fn streamed_picks_match_installed_stops_at_every_boundary_and_midpoint() {
+    for (spacing, edges) in [
+        ([0., 0.], [0., 1., 1., 3., 5., 5.]),
+        ([1., 0.], [0., 3., 3., 4., 5., 5.]),
+        ([-4., 1.], [0., -2., 1., 1., 3., -4.]),
+    ] {
+        let key = Attachment(Key::default(), 0);
+        let table = Lines(HashMap::from([(
+            key,
+            Entry {
+                marked: None,
+                value_revision: 0,
+                pens: Arc::new(Pens {
+                    strike: None,
+                    stops: multiline::Stops {
+                        spacing: text::Spacing(spacing),
+                        x: edges.to_vec(),
+                        ..Default::default()
+                    },
+                }),
+                basis: multiline::Basis {
+                    revision: 0,
+                    left: 0.,
+                    top: 0.,
+                    width: 100.,
+                    scale: 1.,
+                    align: Alignment::Start,
+                },
+                height: 1.,
+            },
+        )]));
+        let (&end, xs) = edges.split_last().unwrap();
+        for word in [false, true] {
+            for i in -28..36 {
+                let x = f64::from(i) / 4.;
+                let expected = match table.pick(key, [x, 0.], word, false, None).unwrap() {
+                    editor::Pick::Caret(i, _) | editor::Pick::Word(i) => i,
+                };
+                assert_eq!(
+                    streamed_pick(
+                        xs.iter().copied(),
+                        end,
+                        text::Spacing(spacing),
+                        x as f32,
+                        word
+                    ),
+                    expected,
+                    "{spacing:?} {x} word={word}"
+                );
             }
         }
     }

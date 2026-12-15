@@ -3252,3 +3252,70 @@ fn independent_maximum_editor_predictions_survive_a_staged_reorder_and_replaceme
         ));
     });
 }
+
+#[test]
+fn five_short_long_and_marked_editor_readers_keep_their_own_reveal_and_picks() {
+    heap_test(|counter| {
+        let mut t = Tree::for_session(0);
+        let initial = "i".repeat(editor::INLINE - 1);
+        let doc = upload(&[node(
+            1,
+            10,
+            block(&[px(1, 120.), px(2, 32.), text(&initial)[2..].to_vec()]),
+            &[],
+        )]);
+        Publisher::new(0).apply(&doc, 1.).unwrap().install(&mut t);
+        let k = t.root.unwrap();
+        let key = Attachment(k, t.elements.slots[k].attachment);
+        let field = t.elements.editors[&k].input.clone();
+        let inbox = editor::Inbox::default();
+        inbox.focus(Some(key));
+        let now = std::time::Instant::now();
+        let mark = editor::ImeBatch {
+            preedit: Some("かんじ".into()),
+            cursor: Some((3, 3)),
+            ..Default::default()
+        };
+        let frame = |t: &mut Tree| {
+            assert!(inbox.collect(t));
+            t.refresh(120., 32., 1.).unwrap();
+            t.seal().unwrap()
+        };
+        let first = frame(&mut t);
+        let pins = counter.zero("inline boundary, long values, IME and cancellation", || {
+            let [second, third] = ["W", "猫"].map(|s| {
+                assert!(inbox.append(key, &field, s, now, true, |_| {}).unwrap());
+                frame(&mut t)
+            });
+            assert!(
+                inbox
+                    .ime(
+                        key,
+                        &mark,
+                        editor::Note {
+                            field: &field,
+                            emit: true,
+                            now,
+                            send: |_: &str| unreachable!()
+                        }
+                    )
+                    .unwrap()
+            );
+            let marked = frame(&mut t);
+            assert!(inbox.cancel_preedit(key, &field));
+            [first, second, third, marked, frame(&mut t)]
+        });
+        counter.zero("pinned caret and word lookup",||{
+            for (s,n) in pins.iter().zip([255,256,257,257,257]) {
+                let nav=s.navigation.as_ref().unwrap();
+                assert!(matches!(nav.pick(key,[120.,6.],false,true),Some(editor::Pick::Caret(i,true)) if i==n));
+                assert!(matches!(nav.pick(key,[120.,6.],true,false),Some(editor::Pick::Word(i)) if i==n-1||i==n));
+            }
+        });
+        let images = pins.each_ref().map(|s| s.rasterize().unwrap());
+        assert_eq!(images[2], images[4]);
+        assert_ne!(images[2], images[3]);
+        assert_ne!(images[0], images[1]);
+        assert_ne!(images[1], images[2]);
+    });
+}

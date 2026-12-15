@@ -2594,6 +2594,11 @@ impl Tree {
             return None;
         }
         o.fits.bind(&mut o.draw.build);
+        let values = if let Some(bank) = &mut self.layers.values {
+            Some(bank.snapshot(&self.elements)?)
+        } else {
+            None
+        };
         let navigation = if let Some(root) = self
             .root
             .filter(|&k| self.elements.slots[k].stats.indexed())
@@ -2605,12 +2610,7 @@ impl Tree {
                 return None;
             }
             bank.prepare(&self.elements, &mut self.layers, root);
-            Some(bank.snapshot())
-        } else {
-            None
-        };
-        let values = if let Some(bank) = &mut self.layers.values {
-            Some(bank.snapshot(&self.elements)?)
+            Some(bank.snapshot(values.clone()))
         } else {
             None
         };
