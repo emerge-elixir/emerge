@@ -99,7 +99,7 @@ defmodule EmergeSkia.RootAlignmentTest do
       else: box
   end
 
-  for kind <- [:el, :row] do
+  for {kind, positions} <- [el: {20, 16, 60, 84}, row: {4, 4, 36, 66}] do
     test "a pressed keyed #{kind} moves to the origin on promotion and regains its alignment on demotion" do
       kind = unquote(kind)
       size = {160, 128}
@@ -115,7 +115,7 @@ defmodule EmergeSkia.RootAlignmentTest do
       {p, r} = Headless.mount(size, fn -> panel(kind, true) end, [:pointer_button])
       # The 1.5× wrapper aligns the panel at (30,60). Only an El passes
       # its own center/bottom to its child. Neither root uses viewport alignment.
-      {cx, cy, nx, ny} = if kind == :el, do: {20, 16, 60, 84}, else: {4, 4, 36, 66}
+      {cx, cy, nx, ny} = unquote(Macro.escape(positions))
 
       nested =
         frame(size, [{0, 0, 150, 120, @blue}, {30, 60, 90, 60, @white}, {nx, ny, 30, 30, @red}])

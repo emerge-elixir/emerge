@@ -64,8 +64,8 @@ defmodule Emerge.UI.Scroll.Options do
   defp validated({{p, :width}, :auto} = pair) when p in @parts, do: pair
 
   defp validated({{p, k}, v} = pair)
-       when p in @parts and is_number(v) and v <= 3.4028234e38 and
-              (v == 0 or v >= 1.401298464324817e-45) and
+       when p in @parts and is_number(v) and v <= 3.402_823_4e38 and
+              (v == 0 or v >= 1.401_298_464_324_817e-45) and
               ((k == :width and v > 0) or (k == :gap and v >= 0)),
        do: pair
 

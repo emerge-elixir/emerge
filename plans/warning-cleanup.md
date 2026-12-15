@@ -10,3 +10,14 @@
 - Cargo 1.100.1 also reported unused `arboard`: the linked Wayland clipboard uses the seat data device, not the uncompiled legacy manager. Removed only that dependency and pruned its lockfile closure. Restored the missing 780-byte painter test font from the SHA-256-verified upstream crate named in its README; the vendored painter source remains byte-identical.
 - Strict locked all-target Clippy passed for the renderer defaults and input crate on 1.91.0, 1.98.0 and 1.100.1. On 1.98.0 it also passed for the painter, CPU-only, Wayland raster, standalone OpenGL and combined `wayland-all,drm-all,bench-diagnostics,stage-probes,presentation-probes,hover-trace,vulkan-probe`. These are Linux builds, not a Metal check.
 - `cargo fmt --all -- --check`, default/CPU `cargo test` (1,084/1,053 passed, 8/7 ignored), forced Mix compilation and 26 focused Mix tests with warnings as errors, and 22 private Wayland protocol tests passed.
+
+## Elixir compiler and Credo pass
+
+- Kept exact positive-zero matches and pinned binary lengths explicit. Generated tests now carry their expected data or call a shared runtime check instead of compiling impossible branches. Tests for unsupported compositions and entrance handoffs no longer author the same dimension twice. No projection, warning or rejection policy changed.
+- Fixed the 19 strict Credo readability findings and the hardware diagnostic output warning, preserving the device report. `mix format --check-formatted`, forced compilation with warnings as errors and strict Credo (317 files) passed.
+- `mix test --no-compile --warnings-as-errors --max-cases 3 --seed 17` passed (1,513 passed, 49 excluded); changed test files 162 passed, 3 excluded. Matched stage-probe run passed 74, 37 excluded, including the forced panic. No compiler warnings. A headless test logged the previously observed dead target during teardown. The remaining 42 warning-level log messages were explicit `:warn_and_skip` behavior in two test modules, not compiler warnings.
+- Additional native checks passed: painter 2 tests, input 17 tests, standalone Vulkan and Wayland Vulkan strict all-target Clippy on 1.98.0 and combined Linux plus diagnostics on 1.100.1.
+
+## Follow-up: verify intentional warnings
+
+Assert the expected feature diagnostics at the relevant upload, projection and patch sites, including the independently rejected size exit. Keep warnings observable to applications and fail tests if the expected warning goes missing. Recheck full output and the remaining native profiles.

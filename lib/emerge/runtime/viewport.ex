@@ -63,8 +63,8 @@ defmodule Emerge.Runtime.Viewport do
   alias Emerge.Runtime.Viewport.ReloadGroup
   alias Emerge.Runtime.Viewport.Renderer
   alias Emerge.Runtime.Viewport.Renderer.Skia
-  alias EmergeSkia.Transport.Native, as: NativeTransport
   alias Emerge.Runtime.Viewport.State
+  alias EmergeSkia.Transport.Native, as: NativeTransport
 
   @genserver_start_options [:name, :timeout, :debug, :spawn_opt, :hibernate_after]
   @runtime_key :__emerge__

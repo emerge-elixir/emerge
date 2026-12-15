@@ -36,7 +36,7 @@ defmodule EmergeSkia.ScrollingTest do
 
     scroll = fn dy ->
       :ok = wheel(r, 0, dy, 10, 10)
-      assert_receive {:raw, {:pointer_scroll, {{0.0, ^dy}, ^point}}}
+      assert_receive {:raw, {:pointer_scroll, {{+0.0, ^dy}, ^point}}}
     end
 
     for {outward, visible, next, y} <- [
@@ -51,7 +51,7 @@ defmodule EmergeSkia.ScrollingTest do
       refute_received {:application, _}
       refute_received {:emerge_skia_frame, _}
       scroll.(-6 * outward)
-      assert_receive {:application, {:board, %{x: 0.0, y: ^y}}}
+      assert_receive {:application, {:board, %{x: +0.0, y: ^y}}}
       after_move = Headless.pixels()
       assert after_move == first == (next == :first)
       refute after_move == before
@@ -160,7 +160,7 @@ defmodule EmergeSkia.ScrollingTest do
     :ok = Headless.move(r, 25, 97)
     assert pixel(Headless.pixels(), 100, 25, 94) == green
     send(pid, {:scene, scene.([])})
-    assert Headless.pixels() == :binary.copy(red, 10000)
+    assert Headless.pixels() == :binary.copy(red, 10_000)
 
     for {x, y} = point <- [{97.0, 25.0}, {25.0, 97.0}] do
       :ok = Headless.move(r, x, y)

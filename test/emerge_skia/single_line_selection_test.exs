@@ -229,7 +229,7 @@ defmodule EmergeSkia.SingleLineSelectionTest do
     keypress(r, :arrow_right, [:shift])
 
     assert {:error, "single-line value exceeds 65535 UTF-8 bytes"} =
-             EmergeSkia.send_input(r, {:text_commit, {:binary.copy("X", 65535), []}})
+             EmergeSkia.send_input(r, {:text_commit, {:binary.copy("X", 65_535), []}})
 
     commit(r, "é")
     assert_receive {:application, {:query, "éB"}}

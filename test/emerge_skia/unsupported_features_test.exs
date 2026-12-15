@@ -528,9 +528,12 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
           {[&width/1], [width(px(20)), Transform.alpha(1.0)]},
           {[&width/1, &height/1], [width(px(20)), height(px(20)), Transform.alpha(1.0)]}
         ] do
+      # Animation.change already declares the target dimension.
+      fixed = Keyword.drop(Enum.map(axes, & &1.(px(12))), Keyword.keys(targets))
+
       card =
         el(
-          Enum.map(axes, & &1.(px(12))) ++
+          fixed ++
             [
               Animation.animate_enter(
                 Enum.map([6, 12], fn n -> Enum.map(axes, & &1.(px(n))) end),

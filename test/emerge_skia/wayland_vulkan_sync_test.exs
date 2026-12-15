@@ -113,8 +113,8 @@ defmodule EmergeSkia.WaylandVulkanSyncTest do
     assert caps.prime_video == (caps.prime_video_formats != [])
     assert Enum.sort(caps.direct_gpu_video_formats) == Enum.sort(caps.prime_video_formats)
 
-    IO.inspect({device, caps.direct_gpu_video_formats},
-      label: "Wayland Vulkan hardware and inputs"
+    IO.puts(
+      "Wayland Vulkan hardware and inputs: #{inspect({device, caps.direct_gpu_video_formats})}"
     )
 
     renderer

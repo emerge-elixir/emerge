@@ -72,7 +72,7 @@ defmodule Emerge.Engine.StableIdentityTest do
     raw = Emerge.Engine.AttrCodec.encode_attrs(%{padding: 3})
     len = byte_size(raw)
 
-    assert <<"EMRG", 11, 1::64, 1::64, 1::32, 1::32, 3, ^len::32, ^raw::binary-size(len), 1::64,
+    assert <<"EMRG", 11, 1::64, 1::64, 1::32, 1::32, 3, ^len::32, ^raw::binary-size(^len), 1::64,
              3, 1, 0::32>> = bytes
   end
 

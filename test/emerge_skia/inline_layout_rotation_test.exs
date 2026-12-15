@@ -180,7 +180,7 @@ defmodule EmergeSkia.InlineLayoutRotationTest do
     end
 
     top = build.(align_top())
-    %{phrase: {_, _, edge, tall}, peer: {0.0, 0.0, _, both_lines}} = boxes(top)
+    %{phrase: {_, _, edge, tall}, peer: {+0.0, +0.0, _, both_lines}} = boxes(top)
     short = both_lines - tall
     assert_in_delta tall, 102.05, 0.01
     assert_in_delta short, 21.12, 0.01

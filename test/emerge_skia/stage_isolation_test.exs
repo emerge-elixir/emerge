@@ -1176,91 +1176,92 @@ if System.get_env("EMERGE_TEST_STAGES") in ~w(headless raster opengl vulkan) do
           v: v,
           r: r
         } do
-          kind = unquote(kind)
-
-          {region, axis, point, offset} =
-            if kind == :title_row,
-              do: {{0, 2, 64, 1}, :x, fn x -> {x + 2.0, 2.0} end, fn x -> 4 * (128 + x) end},
-              else:
-                {{62, 0, 1, 64}, :y, fn y -> {2.0, y + 2.0} end, fn y -> 4 * (64 * y + 62) end}
-
-          marker = fn pixels ->
-            Enum.find(0..63, fn i -> binary_part(pixels, offset.(i), 4) == <<0, 0, 255, 255>> end)
-          end
-
-          installed = fn ->
-            {:ok, p} = EmergeSkia.render_to_pixels(r, region: {0, 0, 64, 64})
-            marker.(p)
-          end
-
-          {old, discarded, new} =
-            case kind do
-              :title_row ->
-                {"S", "Something long", "Labels"}
-
-              :image_column ->
-                {"test_assets/single_axis_wide.png", "test_assets/alpha_inverse.png",
-                 "test_assets/alpha_grid.png"}
-
-              :flowing_column ->
-                {"one", String.duplicate("text wraps into another line", 4),
-                 "text wraps into another line"}
-            end
-
-          stripe = fn pixels ->
-            for i <- 0..63, into: <<>>, do: binary_part(pixels, offset.(i), 4)
-          end
-
-          ordinary = fn value ->
-            plain = View.render(%{pose: {kind, value, :latest}})
-
-            EmergeSkia.TreeRenderer.render_to_pixels(
-              plain,
-              [otp_app: :emerge, width: 64, height: 64],
-              5000
-            )
-          end
-
-          terminal = ordinary.(new)
-          goal = marker.(terminal)
-          expected = stripe.(terminal)
-
-          send(v, {:pose, {kind, old, :old}})
-          stage(:installed, 3)
-          await_pixel(r, 3, region, stripe.(ordinary.(old)))
-          source = installed.()
-          assert is_integer(goal) and goal > source
-          gate(r, :opportunity, true)
-
-          revision =
-            if kind != :image_column do
-              send(v, {:pose, {kind, discarded, :discarded}})
-              stage(:ready, 4)
-              5
-            else
-              # Opening the image and delivering its pixels can produce multiple
-              # ready scenes for this single revision while installation is held.
-              4
-            end
-
-          send(v, {:pose, {kind, new, :latest}})
-          stage(:ready, revision)
-          click_point(r, point.(source))
-          assert_receive {:routed, {:old, %{^axis => old_local}}}
-          Process.sleep(400)
-          gate(r, :commands, true)
-          gate(r, :opportunity, false)
-          stage(:installed, revision)
-          assert installed.() == source
-          click_point(r, point.(source))
-          assert_receive {:routed, {:latest, %{^axis => ^old_local}}}
-          gate(r, :commands, false)
-          await_pixel(r, revision, region, expected)
-          click_point(r, point.(goal))
-          assert_receive {:routed, {:latest, %{^axis => local}}}
-          assert_in_delta local, 2.0, 1.0
-          refute_received {:routed, {:discarded, _}}
+          check_uninstalled_edit(v, r, unquote(kind))
         end
+      end
+
+      defp check_uninstalled_edit(v, r, kind) do
+        {region, axis, point, offset} =
+          if kind == :title_row,
+            do: {{0, 2, 64, 1}, :x, fn x -> {x + 2.0, 2.0} end, fn x -> 4 * (128 + x) end},
+            else: {{62, 0, 1, 64}, :y, fn y -> {2.0, y + 2.0} end, fn y -> 4 * (64 * y + 62) end}
+
+        marker = fn pixels ->
+          Enum.find(0..63, fn i -> binary_part(pixels, offset.(i), 4) == <<0, 0, 255, 255>> end)
+        end
+
+        installed = fn ->
+          {:ok, p} = EmergeSkia.render_to_pixels(r, region: {0, 0, 64, 64})
+          marker.(p)
+        end
+
+        {old, discarded, new} =
+          case kind do
+            :title_row ->
+              {"S", "Something long", "Labels"}
+
+            :image_column ->
+              {"test_assets/single_axis_wide.png", "test_assets/alpha_inverse.png",
+               "test_assets/alpha_grid.png"}
+
+            :flowing_column ->
+              {"one", String.duplicate("text wraps into another line", 4),
+               "text wraps into another line"}
+          end
+
+        stripe = fn pixels ->
+          for i <- 0..63, into: <<>>, do: binary_part(pixels, offset.(i), 4)
+        end
+
+        ordinary = fn value ->
+          plain = View.render(%{pose: {kind, value, :latest}})
+
+          EmergeSkia.TreeRenderer.render_to_pixels(
+            plain,
+            [otp_app: :emerge, width: 64, height: 64],
+            5000
+          )
+        end
+
+        terminal = ordinary.(new)
+        goal = marker.(terminal)
+        expected = stripe.(terminal)
+
+        send(v, {:pose, {kind, old, :old}})
+        stage(:installed, 3)
+        await_pixel(r, 3, region, stripe.(ordinary.(old)))
+        source = installed.()
+        assert is_integer(goal) and goal > source
+        gate(r, :opportunity, true)
+
+        revision =
+          if kind != :image_column do
+            send(v, {:pose, {kind, discarded, :discarded}})
+            stage(:ready, 4)
+            5
+          else
+            # Opening the image and delivering its pixels can produce multiple
+            # ready scenes for this single revision while installation is held.
+            4
+          end
+
+        send(v, {:pose, {kind, new, :latest}})
+        stage(:ready, revision)
+        click_point(r, point.(source))
+        assert_receive {:routed, {:old, %{^axis => old_local}}}
+        Process.sleep(400)
+        gate(r, :commands, true)
+        gate(r, :opportunity, false)
+        stage(:installed, revision)
+        assert installed.() == source
+        click_point(r, point.(source))
+        assert_receive {:routed, {:latest, %{^axis => ^old_local}}}
+        gate(r, :commands, false)
+        await_pixel(r, revision, region, expected)
+        click_point(r, point.(goal))
+        assert_receive {:routed, {:latest, %{^axis => local}}}
+        assert_in_delta local, 2.0, 1.0
+        refute_received {:routed, {:discarded, _}}
       end
 
       test "an unseen width-change target cannot become a replacement's source or click origin",

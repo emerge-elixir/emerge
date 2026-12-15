@@ -78,41 +78,43 @@ defmodule EmergeSkia.InactiveEvenSpacingTest do
 
   for kind <- [:text, :none] do
     test "a flag on the #{kind} declaration leaves its pixels and local click alone" do
-      kind = unquote(kind)
+      check_leaf(unquote(kind))
+    end
+  end
 
-      scene = fn flag ->
-        # These leaf helpers don't take attributes. Exercise the public Element declaration.
-        attrs =
-          Map.new([
-            width(px(24)),
-            height(px(20)),
-            Background.color(:blue),
-            Font.color(:white),
-            Event.on_click(:leaf) | flag
-          ])
+  defp check_leaf(kind) do
+    scene = fn flag ->
+      # These leaf helpers don't take attributes. Exercise the public Element declaration.
+      attrs =
+        Map.new([
+          width(px(24)),
+          height(px(20)),
+          Background.color(:blue),
+          Font.color(:white),
+          Event.on_click(:leaf) | flag
+        ])
 
-        leaf = %Element{
-          type: kind,
-          attrs: if(kind == :text, do: Map.put(attrs, :content, "Hi"), else: attrs)
-        }
+      leaf = %Element{
+        type: kind,
+        attrs: if(kind == :text, do: Map.put(attrs, :content, "Hi"), else: attrs)
+      }
 
-        el([padding(4)], leaf)
-      end
+      el([padding(4)], leaf)
+    end
 
-      {p, r} = Headless.mount(@size, fn -> scene.([]) end, [:pointer_button])
-      initial = Headless.pixels()
+    {p, r} = Headless.mount(@size, fn -> scene.([]) end, [:pointer_button])
+    initial = Headless.pixels()
 
-      if kind == :none,
-        do: assert(initial == frame(@size, [{4, 4, 24, 20, 0x0000FFFF}])),
-        else: assert(:binary.match(initial, <<255, 255, 255, 255>>) != :nomatch)
+    if kind == :none,
+      do: assert(initial == frame(@size, [{4, 4, 24, 20, 0x0000FFFF}])),
+      else: assert(:binary.match(initial, <<255, 255, 255, 255>>) != :nomatch)
 
-      for flag <- [[space_evenly()], [space_evenly: false], []] do
-        build = fn -> scene.(flag) end
-        send(p, {:scene, build})
-        assert Headless.pixels() == initial
-        click(r, {9.0, 10.0}, :leaf, {5.0, 6.0})
-        fresh(@size, build, initial)
-      end
+    for flag <- [[space_evenly()], [space_evenly: false], []] do
+      build = fn -> scene.(flag) end
+      send(p, {:scene, build})
+      assert Headless.pixels() == initial
+      click(r, {9.0, 10.0}, :leaf, {5.0, 6.0})
+      fresh(@size, build, initial)
     end
   end
 end

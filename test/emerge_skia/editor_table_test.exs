@@ -121,12 +121,12 @@ defmodule EmergeSkia.EditorTableTest do
     click(r, 10)
     commit(r, "B")
     assert_receive {:application, {:edit, 100, "42B"}}
-    scroll(r, -10000)
+    scroll(r, -10_000)
     visible(200, 230)
     click(r, 230)
     commit(r, "C")
     assert_receive {:application, {:edit, 200, "42C"}}
-    scroll(r, 10000)
+    scroll(r, 10_000)
     visible(1)
     click(r, 10)
     commit(r, "D")

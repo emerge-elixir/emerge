@@ -68,16 +68,17 @@ defmodule EmergeSkia.WeightedFillTest do
     click(r, {5.0, 22.75}, :ink, %{x: 2.5, y: 11.375})
   end
 
-  for axis <- [:column, :row] do
+  for {axis, size, point, local_a} <- [
+        {:column, {12, 90}, {5.0, 35.0}, %{x: 5.0, y: 35.0}},
+        {:row, {90, 12}, {35.0, 5.0}, %{x: 35.0, y: 5.0}}
+      ] do
     test "#{axis}: a weight-only edit changes the submitted split and its click target together" do
       axis = unquote(axis)
 
-      {size, point, local_a, local_b} =
-        if axis == :column do
-          {{12, 90}, {5.0, 35.0}, %{x: 5.0, y: 35.0}, %{x: 5.0, y: 5.0}}
-        else
-          {{90, 12}, {35.0, 5.0}, %{x: 35.0, y: 5.0}, %{x: 5.0, y: 5.0}}
-        end
+      size = unquote(size)
+      point = unquote(point)
+      local_a = unquote(Macro.escape(local_a))
+      local_b = %{x: 5.0, y: 5.0}
 
       Headless.mount(size, fn -> view(axis, fill(2)) end)
       cold = Headless.pixels()

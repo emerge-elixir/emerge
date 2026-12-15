@@ -348,7 +348,7 @@ defmodule EmergeSkia.FeatureProjection do
   end
 
   defp bounded_edges?(nil), do: true
-  defp bounded_edges?(n) when is_number(n), do: n >= 0 and n <= 65536
+  defp bounded_edges?(n) when is_number(n), do: n >= 0 and n <= 65_536
   defp bounded_edges?(t) when is_tuple(t), do: Enum.all?(Tuple.to_list(t), &bounded_edges?/1)
   defp bounded_edges?(_), do: false
 
@@ -704,7 +704,7 @@ defmodule EmergeSkia.FeatureProjection do
         nil ->
           case a[axis] do
             :fill -> :fill
-            {:px, v} when v <= 65536 -> :pixel
+            {:px, v} when v <= 65_536 -> :pixel
             _ -> nil
           end
 
@@ -1185,8 +1185,8 @@ defmodule EmergeSkia.FeatureProjection do
       match?({:px, n} when n <= 65_536, first[axis]) and last[axis] == :fill and
       is_nil(attrs[:scale]) and
       Enum.all?([first, last], fn row ->
-        map_size(row) == 2 and is_number(row[:layout_scale]) and row.layout_scale >= 1 / 65536 and
-          row.layout_scale <= 65536
+        map_size(row) == 2 and is_number(row[:layout_scale]) and row.layout_scale >= 1 / 65_536 and
+          row.layout_scale <= 65_536
       end)
   end
 
@@ -1291,7 +1291,7 @@ defmodule EmergeSkia.FeatureProjection do
   defp narrow_metrics?(attrs) do
     Enum.all?([:font_size, :font_letter_spacing, :font_word_spacing], fn k ->
       case attrs do
-        %{^k => n} -> is_number(n) and n >= 0 and n <= 65536
+        %{^k => n} -> is_number(n) and n >= 0 and n <= 65_536
         %{} -> true
       end
     end)
@@ -1804,7 +1804,7 @@ defmodule EmergeSkia.FeatureProjection do
         [:background, :border_color, :font_color],
         &match?({:color_gradient, _, _}, first[&1])
       ) and
-      Enum.all?(rows, &(&1.layout_scale >= 1 / 65536 and &1.layout_scale <= 65536)) and
+      Enum.all?(rows, &(&1.layout_scale >= 1 / 65_536 and &1.layout_scale <= 65_536)) and
       extended_regular?(
         :el,
         attrs,
@@ -1828,7 +1828,7 @@ defmodule EmergeSkia.FeatureProjection do
          (match?({:px, _}, a[:width]) and match?({:px, _}, a[:height]) and is_nil(a[:rotate]))) and
       (not Map.has_key?(first, :layout_scale) or
          (is_nil(a[:scale]) and
-            Enum.all?(rows, &(&1.layout_scale >= 1 / 65536 and &1.layout_scale <= 65536))))
+            Enum.all?(rows, &(&1.layout_scale >= 1 / 65_536 and &1.layout_scale <= 65_536))))
   end
 
   # Eligible tracks may compose disjoint interaction paint.

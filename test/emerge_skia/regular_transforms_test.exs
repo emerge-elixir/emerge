@@ -1,7 +1,7 @@
 defmodule EmergeSkia.RegularTransformsTest do
   use ExUnit.Case, async: true
   use Emerge.UI
-  alias Emerge.TestSupport.{Headless, BoxAssertions}
+  alias Emerge.TestSupport.{BoxAssertions, Headless}
   alias EmergeSkia.TreeRenderer
 
   defp scene(attrs) do

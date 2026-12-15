@@ -211,7 +211,7 @@ defmodule EmergeSkia.DirectVideoFrameTest do
     assert :ok = EmergeSkia.submit_video_frame(renderer, :preview, frame)
   end
 
-  alias Emerge.TestSupport.{Headless, BoxAssertions}
+  alias Emerge.TestSupport.{BoxAssertions, Headless}
 
   test "an installed feed changes fit, not its box, route or follower" do
     size = {10, 4}

@@ -265,9 +265,11 @@ defmodule EmergeSkia.IndependentPaintTest do
           Enum.map(axes, fn axis -> size.(axis, if(axis == :height, do: h, else: w)) end)
         end
 
-        card = fn a ->
+        card = fn attrs ->
+          attrs = if :width in axes, do: attrs, else: [width(px(52)) | attrs]
+
           column([width(px(80)), height(px(48))], [
-            el([width(px(52)), Background.color(:red), Event.on_click(:fade_box) | a], none())
+            el([Background.color(:red), Event.on_click(:fade_box) | attrs], none())
           ])
         end
 

@@ -1,7 +1,7 @@
 defmodule EmergeSkia.PixelWidthChangeTest do
   use ExUnit.Case, async: true
   use Emerge.UI
-  alias Emerge.TestSupport.{Headless, BoxAssertions}
+  alias Emerge.TestSupport.{BoxAssertions, Headless}
 
   defp scene(w) do
     row([width(fill()), height(fill())], [
