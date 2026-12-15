@@ -620,3 +620,15 @@ Resolve each row before comparing attribute sets. When winners differ in form, e
 A regular typography table can combine `Font.size/1`, letter spacing, word spacing and solid `Font.color/1` on layout containers, text and editors. This restores the release’s size-and-color combination, including inherited text. Editors can also animate solid text color alone. The table keeps one clock and the same strike budget as a size-only table. An eligible hover, focus or pressed color masks only the ink. Releasing it reveals the current phase, not a restarted transition.
 
 Detached rendering uses the first regular row. This does not extend font-size entrances, exits, change policies or gradient tables. [Five retained readers, interaction priority, a text edit and caret positions](../../native/emerge_skia/src/tree/tests/motion/sampled_layout.rs) · [Detached, mounted and patched frames under both feature policies](../../test/emerge_skia/sampled_styles_test.exs).
+
+### D46. Seek only within certified installed hit windows
+
+Keep hit storage bounded to the selected window, not the document. Above 32 packed members, reuse page separators to seek by vertical start only when the installed coordinates prove ordered, non-overlapping rows. Check the last candidate and its predecessor at a shared edge. On 64-bit targets a separate ordering proof permits seeking captured attachments. Always check the full attachment and generation. Short windows, overlap, uncertain rounding or invalidated ordering retain the reverse scan for the affected lookup. No new index or admission allowance.
+
+Lookup must not change [installed routing](#d5-publish-input-with-the-successful-submission). A stationary pointer leaving a scrolled row uses the departing geometry. Drag capture does not suppress ordinary move or up events to the current target. [Callback traces](../../test/emerge_skia/installed_listeners_test.exs) · [Paired timings, pinned readers and storage bounds](../../plans/checkpoints/performance/windowed-hit-matching.md). The measured 15.63 MiB replacement floor does not establish a peak below 20 MiB.
+
+### D47. Keep selected artwork subscribed beneath sampled paint
+
+An animated solid background can hide a selected file without cancelling its open or losing the first frame. Resolve opens, refreshes and replacements against the interaction-selected declaration, not the temporary sample. When an entrance releases, show the current file, not a stale completion. On removal withdraw live subscriptions; an [exit](#d29-exit-is-a-visual-ownership-boundary-not-a-list-of-supported-widgets) retains only artwork visible in the installed frame. Hidden files cannot appear during replay.
+
+This fixes a retained tree-actor crash, not a new animation feature or a relaxation of file-keyframe rules. [Regular and entrance frames](../../test/emerge_skia/animated_background_test.exs) · [Replacement, cancellation and exit replay](../../native/emerge_skia/src/tree/tests/motion/exit/backgrounds.rs).
