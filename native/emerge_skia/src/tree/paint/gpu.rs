@@ -11,7 +11,7 @@ use skrifa::{
     instance::Size,
     outline::{DrawSettings, OutlinePen},
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 struct Pen(Builder);
 impl OutlinePen for Pen {
@@ -32,6 +32,7 @@ impl OutlinePen for Pen {
         self.0.close();
     }
 }
+#[derive(Clone)]
 enum Outline {
     Mesh(Vertices),
     Synthetic(skia_safe::Path),
@@ -78,11 +79,39 @@ fn mesh(face: text::Face, size: f32, id: u16) -> Result<Option<Outline>, String>
         .copy_from_slice(&buf.indices);
     Ok(Some(Outline::Mesh(builder.detach())))
 }
+type MeshKey = (text::Face, u32, u16);
+// Per painter, not per strike. The count also bounds empty glyphs and metadata.
+const MAX_OUTLINES: usize = 2048;
+const OUTLINE_BYTES: usize = 2 * 1024 * 1024;
+
 #[derive(Default)]
 pub(crate) struct GeometryPainter {
-    meshes: HashMap<(text::Face, u32, u16), Option<Outline>>,
+    meshes: HashMap<MeshKey, Option<Outline>>,
+    fifo: VecDeque<(MeshKey, usize)>,
+    bytes: usize,
 }
 impl GeometryPainter {
+    // Evict only what a miss needs. Clearing the entire table at capacity
+    // repeatedly re-tessellates even common glyphs within a single frame.
+    fn remember(&mut self, key: MeshKey, outline: &Option<Outline>, budget: usize) {
+        let bytes = match outline {
+            Some(Outline::Mesh(v)) => v.approximate_size(),
+            Some(Outline::Synthetic(path)) => path.approximate_bytes_used(),
+            None => 0,
+        };
+        if bytes > budget {
+            return;
+        }
+        while self.fifo.len() >= MAX_OUTLINES || self.bytes > budget - bytes {
+            let (old, charge) = self.fifo.pop_front().expect("resident outline");
+            self.meshes.remove(&old);
+            self.bytes -= charge;
+        }
+        self.fifo.push_back((key, bytes));
+        self.bytes += bytes;
+        self.meshes.insert(key, outline.clone());
+    }
+
     pub(crate) fn record(&mut self, canvas: &Canvas, scene: &Scene) -> Result<(), String> {
         replay_inner(
             canvas,
@@ -99,13 +128,6 @@ impl GeometryPainter {
                 let sampled = strike.and_then(|s| s.sampled_custom_font());
                 for (&id, p) in run.ids.iter().zip(run.positions) {
                     let key = (run.face, run.size.to_bits(), id);
-                    if custom.is_none() && sampled.is_none() && !self.meshes.contains_key(&key) {
-                        let m = mesh(run.face, run.size, id)?;
-                        if self.meshes.len() >= 256 {
-                            self.meshes.clear();
-                        }
-                        self.meshes.insert(key, m);
-                    }
                     let prepared;
                     let outline = if let Some(font) = &sampled {
                         prepared = font.get_path(id).map(Outline::Synthetic);
@@ -117,8 +139,12 @@ impl GeometryPainter {
                             .clone()
                             .map(Outline::Synthetic);
                         &prepared
+                    } else if let Some(cached) = self.meshes.get(&key) {
+                        cached
                     } else {
-                        &self.meshes[&key]
+                        prepared = mesh(run.face, run.size, id)?;
+                        self.remember(key, &prepared, OUTLINE_BYTES);
+                        &prepared
                     };
                     if let Some(m) = outline {
                         canvas.save();
@@ -151,6 +177,39 @@ impl GeometryPainter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn outline_budget_evicts_only_as_needed_and_skips_oversize_meshes() {
+        let face = text::Face::from(Family::Sans);
+        let id = FontRef::new(face.bytes())
+            .unwrap()
+            .charmap()
+            .map('A')
+            .unwrap()
+            .to_u32() as u16;
+        let a = mesh(face, 16., id).unwrap();
+        let Some(Outline::Mesh(v)) = &a else {
+            panic!("expected a mesh")
+        };
+        let bytes = v.approximate_size();
+        let key = |n: u32| (face, n, id);
+        let mut painter = GeometryPainter::default();
+        for n in 0..3 {
+            painter.remember(key(n), &a, bytes * 2);
+        }
+        assert_eq!(painter.bytes, bytes * 2);
+        assert!(!painter.meshes.contains_key(&key(0)));
+        assert!(painter.meshes.contains_key(&key(1)));
+        painter.remember(key(3), &a, bytes - 1);
+        assert_eq!(painter.meshes.len(), 2);
+        assert!(!painter.meshes.contains_key(&key(3)));
+        for n in 4..4 + MAX_OUTLINES as u32 {
+            painter.remember(key(n), &None, OUTLINE_BYTES);
+        }
+        assert_eq!(painter.bytes, 0);
+        assert_eq!(painter.meshes.len(), MAX_OUTLINES);
+        assert_eq!(painter.fifo.len(), MAX_OUTLINES);
+    }
+
     #[test]
     fn spaces_and_card_labels_need_only_outline_geometry() {
         for f in [Family::Sans, Family::Mono].map(text::Face::from) {
