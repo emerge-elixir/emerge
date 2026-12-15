@@ -185,6 +185,40 @@ impl FillShares {
         let basis = (e.topology, inner.to_bits(), scale.to_bits());
         let kids = e.children(k);
         let stats = &e.slots[k].stats;
+        if stats.loop_pair(axis) {
+            let [a, b, c] = *kids else { unreachable!() };
+            let looping = |k| e.attrs.authored(k).feedback_loop(axis);
+            let (finite, loops) = if !looping(a) {
+                (a, [b, c])
+            } else if !looping(b) {
+                (b, [a, c])
+            } else {
+                (c, [a, b])
+            };
+            let gap = scale::pixels(e.attrs[k].main_spacing(axis).charge(), scale);
+            let keys = loops.map(|k| e.attrs.motion.pool_lengths(k)[1]);
+            e.attrs.motion.forecast_pair(
+                finite,
+                loops,
+                basis,
+                |debit| {
+                    let all = [keys[0], keys[1], Length::Fill];
+                    let operands = if debit.is_some() { &all[..2] } else { &all[..] };
+                    let room = Self::remaining(inner, debit.unwrap_or(0.), 2. * gap);
+                    let shares = Self::group(Some(room), 0., operands, |length| Slot {
+                        length,
+                        content: 0.,
+                        minimum: 0.,
+                        scale,
+                        raw: &[],
+                    })
+                    .unwrap();
+                    keys.map(|l| shares.share(l.weight().unwrap()))
+                },
+                |values| Self::remaining(inner, values[0] + values[1], 2. * gap),
+            );
+            return;
+        }
         if stats.children.feedback(axis) && (kids.len() == 2 || stats.finite_pool(axis)) {
             // Take one snapshot of bounded direct charges; do not attach a
             // receipt to a passive sibling or read an already fitted pose.

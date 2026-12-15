@@ -5,6 +5,55 @@ defmodule EmergeSkia.LiveFeedbackGroupTest do
   alias EmergeSkia.TreeRenderer
 
   for policy <- [:reject, :warn_and_skip], axis <- [:width, :height] do
+    test "#{policy} releases a finite #{axis} between two continuing weighted loops" do
+      {lane, dim, cross, size, stride} =
+        if unquote(axis) == :width,
+          do: {&row/2, &width/1, height(px(10)), {600, 10}, 4},
+          else: {&column/2, &height/1, width(px(10)), {10, 600}, 40}
+
+      cell = fn ink, start, goal, ms, repeat ->
+        el(
+          [
+            Background.color(ink),
+            dim.(fill()),
+            cross,
+            Animation.animate([[dim.(px(start))], [dim.(goal)]], ms, :linear, repeat)
+          ],
+          none()
+        )
+      end
+
+      Headless.mount(
+        size,
+        fn ->
+          lane.([dim.(px(600)), cross], [
+            cell.(:red, 40, fill(), 600, :once),
+            cell.(:blue, 200, fill(), 1200, :loop),
+            cell.(:green, 80, fill(2), 600, :loop)
+          ])
+        end,
+        [], unsupported_features: unquote(policy))
+
+      pixel = fn bytes, i -> binary_part(bytes, i * stride, 4) end
+      red = <<255, 0, 0, 255>>
+      blue = <<0, 0, 255, 255>>
+      green = fn bytes, i -> match?(<<0, g, 0, 255>> when g > 0, pixel.(bytes, i)) end
+
+      Headless.pixels_matching(
+        &(pixel.(&1, 39) == red and pixel.(&1, 40) == blue and green.(&1, 319))
+      )
+
+      Headless.pixels_matching(
+        &(pixel.(&1, 85) == red and pixel.(&1, 150) == blue and green.(&1, 410))
+      )
+
+      Headless.pixels_matching(
+        &(pixel.(&1, 280) == red and pixel.(&1, 400) == blue and green.(&1, 598))
+      )
+
+      Headless.pixels_matching(&(pixel.(&1, 240) == blue and green.(&1, 598)))
+    end
+
     test "#{policy} resolves two finite #{axis} owners against one continuing loop" do
       {outer, linear, dim, cross, w, h, stride} =
         if unquote(axis) == :width,

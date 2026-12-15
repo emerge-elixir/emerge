@@ -174,6 +174,12 @@ defmodule Emerge.UI.Animation do
   Moving the El preserves elapsed time and resolves both dimensions against
   the new parent, not the last displayed parent.
 
+  A fixed Row or Column can also contain one finite pixel-to-fill cell and
+  two looping pixel-to-fill cells. The loops can have different periods and
+  fill weights. They split their targets after paying the finite cell once.
+  When it finishes, that cell takes the space left by the two current loop
+  samples. Neither loop restarts at the other’s boundary.
+
   In a wrapped Row with an independent pixel or fill width, once-only width
   tracks on empty cells can go from pixels to plain or weighted fill. They divide
   the destination line after paying gaps, passive widths, minima and caps. A sole

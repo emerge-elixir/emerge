@@ -103,7 +103,8 @@ defmodule EmergeSkia.FeatureProjection do
         weighted_lane?(e) ->
           :weighted_lane
 
-        (site == :weighted_lane and e.type in [:row, :column]) or paired_box?(e, host) ->
+        (site == :weighted_lane and e.type in [:row, :column]) or loop_pair?(e) or
+            paired_box?(e, host) ->
           if e.type == :row, do: :keyframe_row, else: :keyframe_column
 
         fill_entrance_pair?(e) ->
@@ -705,7 +706,8 @@ defmodule EmergeSkia.FeatureProjection do
 
         %{repeat: rep, keyframes: [%{^axis => {:px, v}} = first, %{^axis => goal} = last]}
         when (goal == :fill or
-                (weighted? and rep != :loop and is_tuple(goal) and elem(goal, 0) == :fill)) and
+                (((weighted? == true and rep != :loop) or (weighted? == :loops and rep == :loop)) and
+                   is_tuple(goal) and elem(goal, 0) == :fill)) and
                rep in [:loop, :once, 1] and map_size(first) == 1 and map_size(last) == 1 and
                v <= @max_change_width ->
           if is_nil(a[axis]) or fill_length?(a[axis]) or match?({:px, _}, a[axis]),
@@ -934,6 +936,18 @@ defmodule EmergeSkia.FeatureProjection do
   end
 
   defp pool_keys(_, _, _), do: nil
+
+  defp loop_pair?(%{type: k, attrs: a, children: [_, _, _] = kids, nearby: []})
+       when k in [:row, :column] do
+    axis = if k == :row, do: :width, else: :height
+
+    natural_geometry?(a) and is_nil(a[:animate]) and pixel_operand?(a[axis]) and
+      a[:space_evenly] != true and
+      Enum.all?(kids, &(not is_nil(&1.attrs[axis]))) and
+      Enum.sort(Enum.map(kids, &upward_role(&1, axis, :loops))) == [:finite, :loop, :loop]
+  end
+
+  defp loop_pair?(_), do: false
 
   defp weighted_lane?(%{type: k, attrs: a, children: [one, two], nearby: []})
        when k in [:row, :column] do

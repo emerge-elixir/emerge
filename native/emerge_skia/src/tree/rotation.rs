@@ -9,6 +9,7 @@ use operands::Operands;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Dependencies {
     weighted: bool,
+    weighted_loop: bool,
     boxes: u8,
     pub height_reader: bool,
     row_widths: u8,
@@ -127,6 +128,7 @@ impl Dependencies {
     pub fn union(self, child: Self) -> Self {
         Self {
             weighted: self.weighted || child.weighted,
+            weighted_loop: self.weighted_loop || child.weighted_loop,
             boxes: self.boxes.saturating_add(child.boxes),
             height_reader: self.height_reader || child.height_reader,
             row_widths: self.row_widths
@@ -177,6 +179,13 @@ impl Subtree {
     }
     pub fn single_forecast_line(&self, a: &Attrs) -> bool {
         self.direct <= 33 && a.sizing.spacing[0] == 0. && self.children.roles(0) == 9
+    }
+    pub fn loop_pair(&self, axis: usize) -> bool {
+        self.direct == 3
+            && self.mounts == 0
+            && self.children.roles(axis) == 9
+            && self.children.cell & (16 | Dependencies::MULTIPLE_LOOPS)
+                == Dependencies::MULTIPLE_LOOPS
     }
     pub fn finite_pool(&self, axis: usize) -> bool {
         (3..=33).contains(&self.direct)
@@ -349,6 +358,17 @@ impl Subtree {
                 "content height Column requires children fitted at an independent width".into(),
             );
         }
+        if kids.weighted_loop
+            && (kids.multiple(0)
+                || kids.multiple(1)
+                || matches!(a.motion_effect, MotionEffect::NaturalParent(_)))
+            && !(matches!(shape, Shape::Row | Shape::Column)
+                && self.loop_pair(usize::from(shape == Shape::Column)))
+        {
+            return Err(
+                "a shared weighted loop requires a second looping peer and one finite owner".into(),
+            );
+        }
         let upward = matches!(a.motion_effect,MotionEffect::NaturalParent(i) if a.shape_at[3]==1 && (kids.upward(i as usize) || self.loop_children(i as usize) || self.unary_natural(i as usize) && kids.roles(i as usize)==1));
         if let MotionEffect::NaturalParent(axis) = a.motion_effect
             && (self.mounts != 0
@@ -444,7 +464,8 @@ impl Subtree {
         }
         let plain_pair = self.direct == 2 && stationary;
         let multi_forward = stationary
-            && self.finite_pool(usize::from(shape == Shape::Column))
+            && (self.finite_pool(usize::from(shape == Shape::Column))
+                || self.loop_pair(usize::from(shape == Shape::Column)))
             && matches!(shape, Shape::Row | Shape::Column)
             && !a.space_evenly;
         let fixed_pair =
@@ -702,7 +723,7 @@ impl Subtree {
         let solo = |axis| {
             u8::from(
                 a.motion_effect.keyframe_axis() == Some(axis)
-                    && matches!(a.shape_at[2], 0 | LOOP_FORWARD),
+                    && matches!(a.shape_at[2], 0 | LOOP_FORWARD | WEIGHTED_LOOP),
             ) * Dependencies::SOLO
         };
         let plain_geometry =
@@ -743,7 +764,7 @@ impl Subtree {
         let role = |i: usize| match [b.width, b.height][i] {
             _ if a.weighted_parent() && a.motion_effect.viewport_axis() == Some(i) => 8,
             _ if empty_slot && matches!(a.motion_effect, MotionEffect::BoxKeys(_)) => 8,
-            Length::Fill if empty_slot && a.loop_axis() == Some(i) => 1,
+            Length::Fill if empty_slot && a.feedback_loop(i) => 1,
             Length::Fill if empty_slot && plain => 2,
             Length::Px(v) if empty_slot && plain && v <= wire::ENTER_OFFSET_LIMIT => 4,
             Length::Fill
@@ -764,6 +785,8 @@ impl Subtree {
                 && matches!(a.shape_at[2], LOOP_FORWARD | PIXEL_TO_WEIGHT);
         self.own = Dependencies {
             weighted: a.weighted_parent(),
+            weighted_loop: a.motion_effect.keyframe_axis().is_some()
+                && a.shape_at[2] == WEIGHTED_LOOP,
             boxes: u8::from(matches!(a.motion_effect, MotionEffect::BoxKeys(_))),
             row_widths: (u8::from(fill_enter) * Dependencies::REGULAR)
                 | (u8::from(fill_enter && b.width != Length::Fill) * Dependencies::SOLO)
@@ -816,7 +839,7 @@ impl Subtree {
                 ) * Dependencies::LOOP_LEAF)
                 | if leaf && a.motion_effect.keyframe_axis().is_some() {
                     match a.shape_at[2] {
-                        LOOP_FORWARD => Dependencies::LOOP_LEAF,
+                        LOOP_FORWARD | WEIGHTED_LOOP => Dependencies::LOOP_LEAF,
                         PIXEL_TO_FILL => Dependencies::FORWARD_LEAF,
                         _ => 0,
                     }

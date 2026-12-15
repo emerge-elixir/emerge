@@ -594,3 +594,106 @@ fn cancelling_the_last_moving_finite_peer_does_not_cut_short_a_forecast_hold() {
         }
     }
 }
+
+#[test]
+fn two_loops_share_one_release_without_replaying_skipped_boundaries() {
+    for axis in [1, 2] {
+        for weight in [1., 2.] {
+            for order in [[2, 3, 4], [4, 2, 3], [3, 4, 2]] {
+                for deadline in [1000, 2_001_100] {
+                    let lane = if axis == 1 { 1 } else { 3 };
+                    let wh = if axis == 1 { [600., 12.] } else { [12., 600.] };
+                    let doc = |sizes: Option<[f32; 3]>| {
+                        let cell = |i: usize, n, ms, ink| {
+                            let end = if i == 2 && weight > 1. {
+                                [vec![axis, 3], 2f64.to_be_bytes().to_vec()].concat()
+                            } else {
+                                vec![axis, 0]
+                            };
+                            let attrs = if let Some(sz) = sizes {
+                                vec![px(axis, f64::from(sz[i]))]
+                            } else {
+                                vec![
+                                    vec![axis, 0],
+                                    keyframes(
+                                        &[block(&[px(axis, n)]), block(&[end])],
+                                        ms,
+                                        "linear",
+                                        &[u8::from(i > 0)],
+                                    ),
+                                ]
+                            };
+                            node(
+                                2 + i as u64,
+                                4,
+                                block(
+                                    &[attrs, vec![px(3 - axis, 12.), color(ink), vec![40, 1]]]
+                                        .concat(),
+                                ),
+                                &[],
+                            )
+                        };
+                        upload(&[
+                            node(1, lane, block(&[px(axis, 600.), px(3 - axis, 12.)]), &order),
+                            cell(0, 40., 1000., [255, 0, 0]),
+                            cell(1, 200., 2000., [0, 0, 255]),
+                            cell(2, 80., 1000., [0, 255, 0]),
+                        ])
+                    };
+                    let start = Instant::now();
+                    let mut t = Tree::for_session(0);
+                    let mut p = Publisher::new(0);
+                    p.apply(&doc(None), 1.).unwrap().install_at(&mut t, start);
+                    let unit = 560f32 / (1. + weight);
+                    let b = 200. + (unit - 200.) * 0.25;
+                    let c = 80. + (unit * weight - 80.) * 0.5;
+                    let goal = 600. - (b + c);
+                    let red = 40. + (goal - 40.) * 0.5;
+                    let next = (600. - goal) / (1. + weight);
+                    let (b2, c2) = if deadline == 1000 {
+                        (200. + (unit - 200.) * 0.5, 80.)
+                    } else {
+                        (
+                            200. + (next - 200.) * 0.55,
+                            80. + (next * weight - 80.) * 0.1,
+                        )
+                    };
+                    let mut old = None;
+                    for (ms, expected) in [
+                        (0, [40., 200., 80.]),
+                        (500, [red, b, c]),
+                        (deadline, [600. - (b2 + c2), b2, c2]),
+                    ] {
+                        let at = start + Duration::from_millis(ms);
+                        shapes::FillShares::take_endpoint_groups();
+                        let s = disjoint::ordinary_pose(&mut t, at, doc(Some(expected)), wh);
+                        assert_eq!(shapes::FillShares::take_endpoint_groups(), 1);
+                        if ms == 500 {
+                            old = Some((s.rasterize().unwrap(), s));
+                        }
+                        t.motion_endpoints().observe(at);
+                        assert!(t.motion_active());
+                        for id in 2..=4 {
+                            assert_eq!(
+                                t.elements.attrs.motion.ticking(t.elements.ids[&id]),
+                                id != 2 || ms != deadline
+                            );
+                        }
+                    }
+                    let (bytes, s) = old.unwrap();
+                    assert!(s.rasterize().unwrap() == bytes);
+                    let at = start + Duration::from_millis(deadline + 100);
+                    t.sample_motion(at);
+                    t.refresh(wh[0], wh[1], 1.).unwrap();
+                    let total = (2..=4)
+                        .map(|id| {
+                            let r = t.layers.frames[t.elements.ids[&id]];
+                            if axis == 1 { r.width } else { r.height }
+                        })
+                        .sum::<f32>();
+                    assert!((total - 600.).abs() < 0.001);
+                }
+            }
+        }
+    }
+}

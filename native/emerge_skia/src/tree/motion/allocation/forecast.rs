@@ -129,3 +129,74 @@ impl Forecast<'_> {
         }
     }
 }
+
+impl Motion {
+    // Both loops see one snapshot of the finite owner. A reset on one loop
+    // doesn't restart the other or require walking the skipped periods.
+    pub(in crate::tree) fn forecast_pair(
+        &mut self,
+        finite: Key,
+        loops: [Key; 2],
+        basis: Basis,
+        goals: impl FnOnce(Option<f32>) -> [f32; 2],
+        residual: impl FnOnce([f32; 2]) -> f32,
+    ) {
+        let t = &self.tracks[&finite];
+        let now = self.sampled_at.unwrap_or(t.start);
+        let scale = f32::from_bits(basis.2);
+        let native = t.end.as_ref().is_some_and(|p| p.get().is_some());
+        let prior = t.allocation.map_or_else(
+            || t.first_pixel(scale),
+            |a| {
+                a.presentation(
+                    t,
+                    t.property.spec().unwrap(),
+                    t.current.value().unwrap(),
+                    scale,
+                    now,
+                )
+            },
+        );
+        let start = t.first_pixel(scale);
+        let cycles = loops.map(|k| self.loop_cycle(k).unwrap());
+        let stamps = cycles.map(|cycle| Peers::LoopForecast {
+            cycle,
+            native,
+            region: None,
+        });
+        let valid = |i: usize| {
+            self.tracks[&loops[i]]
+                .allocation
+                .is_some_and(|a| a.basis == basis && a.peers == stamps[i])
+        };
+        let renew = !(valid(0) && valid(1));
+        let targets = renew.then(|| goals((!native).then_some(prior)));
+        #[cfg(test)]
+        shapes::FillShares::count_endpoint_group();
+        let values = [0, 1].map(|i| {
+            let t = self.tracks.get_mut(&loops[i]).unwrap();
+            let phase = t.current.value().unwrap();
+            let s = t.property.spec().unwrap();
+            let old = t
+                .allocation
+                .filter(|_| Some(cycles[i]) == t.forecast_cycle());
+            let (ends, anchor) = match (old, targets) {
+                (Some(a), Some(goals)) if a.at_scale(scale)[1] != goals[i] => {
+                    ([a.presentation(t, s, phase, scale, now), goals[i]], phase)
+                }
+                (Some(a), _) => (a.at_scale(scale), a.anchor),
+                (None, Some(goals)) => ([t.first_pixel(scale), goals[i]], 0.),
+                _ => unreachable!(),
+            };
+            t.cache_interval(basis, ends, anchor, 0., stamps[i]);
+            s.pool_sample_since(phase, ends, anchor)
+        });
+        self.tracks.get_mut(&finite).unwrap().cache_interval(
+            basis,
+            [start, residual(values)],
+            0.,
+            0.,
+            Peers::JointOnce,
+        );
+    }
+}

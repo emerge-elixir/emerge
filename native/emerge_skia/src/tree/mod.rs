@@ -395,6 +395,7 @@ const LOOP_FORWARD: u32 = 5;
 const FILL_TO_PIXEL: u32 = 6;
 const PIXEL_TO_WEIGHT: u32 = 7;
 const WEIGHTED_PARENT: u32 = 8;
+const WEIGHTED_LOOP: u32 = 9;
 impl Attrs {
     fn weighted_parent(&self) -> bool {
         self.motion_effect.viewport_axis().is_some() && self.shape_at[2] == WEIGHTED_PARENT
@@ -424,6 +425,10 @@ impl Attrs {
             }
             other => other,
         }
+    }
+    fn feedback_loop(&self, i: usize) -> bool {
+        self.motion_effect.keyframe_axis() == Some(i)
+            && matches!(self.shape_at[2], LOOP_FORWARD | WEIGHTED_LOOP)
     }
     fn loop_axis(&self) -> Option<usize> {
         self.motion_effect
