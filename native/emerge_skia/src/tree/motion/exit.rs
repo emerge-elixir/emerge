@@ -139,6 +139,7 @@ pub(crate) struct Frame {
     poses: Table<Pose>,
     members: Table<Member>,
     visuals: Table<Visual>,
+    pub(in crate::tree) values: Option<Arc<paint::values::Values>>,
     // Also pins the scene workspace when admission takes just the installed
     // receipts and the display drops the scene on another thread.
     _workspace: Option<Arc<std::sync::Mutex<storage::Grant>>>,
@@ -267,6 +268,7 @@ impl Bank {
         }
 
         Some(Frame {
+            values: None,
             visuals: self.visuals.frame(|k| Visual::at(k, e, ports, local))?,
             poses: self.poses.frame(|k| Pose::at(k, e, frames))?,
             members: self.members.frame(|k| {

@@ -3174,3 +3174,81 @@ fn editor_table_workspace() {
         );
     });
 }
+
+#[test]
+fn independent_maximum_editor_predictions_survive_a_staged_reorder_and_replacement() {
+    heap_test(|counter| {
+        let mut writer = Publisher::new(0);
+        let mut t = Tree::for_session(0);
+        let field = |s| block(&[px(1, 120.), px(2, 24.), text(s)[2..].to_vec()]);
+        writer
+            .apply(
+                &upload(&[
+                    node(1, 3, block(&[vec![1, 0]]), &[2, 3]),
+                    node(2, 10, field(""), &[]),
+                    node(3, 10, field(""), &[]),
+                ]),
+                1.,
+            )
+            .unwrap()
+            .install(&mut t);
+        let [a, b] = [2, 3].map(|id| {
+            let k = t.elements.ids[&id];
+            Attachment(k, t.elements.slots[k].attachment)
+        });
+        let inbox = editor::Inbox::default();
+        let frame = |t: &mut Tree| {
+            t.refresh(120., 48., 1.).unwrap();
+            t.seal().unwrap()
+        };
+        let old = frame(&mut t);
+        let patch = patch(1, 1, &[edges(1, 3, &[3, 2])]);
+        let next = writer.apply(&patch, 1.).unwrap();
+        let ascii = "a".repeat(editor::LIMIT);
+        let unicode = "猫".repeat(editor::LIMIT / 3);
+        let now = std::time::Instant::now();
+        let [left, right] = [a, b].map(|key| t.elements.editors[&key.0].input.clone());
+        counter.zero("both maximum commits before either is collected", || {
+            for (key, f, value) in [(a, &left, &ascii), (b, &right, &unicode)] {
+                inbox.focus(Some(key));
+                assert!(
+                    inbox
+                        .append(key, f, value, now, true, |s| assert_eq!(s, value))
+                        .unwrap()
+                );
+                assert_eq!(
+                    inbox.append(key, f, "x", now, true, |_| unreachable!()),
+                    Err("single-line value exceeds 65535 UTF-8 bytes")
+                );
+            }
+        });
+        next.install(&mut t);
+        let full = counter.zero("collect and seal two independent maximum edits", || {
+            assert!(inbox.collect(&mut t));
+            frame(&mut t)
+        });
+        let check = |s: &paint::Scene, x: &str, y: &str| {
+            let values = s.exit_frame.values.as_ref().unwrap();
+            assert_eq!(values.get(a.0), Some(x));
+            assert_eq!(values.get(b.0), Some(y));
+        };
+        check(&old, "", "");
+        check(&full, &ascii, &unicode);
+        let fresh = writer.apply(&set(2, 10, field("replacement")), 1.).unwrap();
+        assert!(inbox.pick(a, &left, editor::Pick::Caret(0, true)));
+        assert!(
+            inbox
+                .append(a, &left, "a", now, false, |_| unreachable!())
+                .unwrap()
+        );
+        fresh.install(&mut t);
+        assert!(!inbox.collect(&mut t));
+        let replaced = frame(&mut t);
+        check(&replaced, "replacement", &unicode);
+        check(&full, &ascii, &unicode);
+        assert!(!std::sync::Arc::ptr_eq(
+            &left,
+            &t.elements.editors[&a.0].input
+        ));
+    });
+}

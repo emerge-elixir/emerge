@@ -246,7 +246,12 @@ impl Capture<'_> {
             })?;
         let visual = self.frame.visual(k);
         let block = if let Some(v) = visual {
-            v.freeze(r, m.mask, self.quota)?
+            v.freeze(
+                r,
+                m.mask,
+                self.frame.values.as_ref().and_then(|values| values.get(k)),
+                self.quota,
+            )?
         } else {
             r.block.clone()
         };

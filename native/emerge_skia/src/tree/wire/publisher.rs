@@ -466,13 +466,14 @@ impl Capacity {
             .checked_add(
                 usize::try_from(
                     paint::editor_bank_credit(single, multi, SESSION_READERS)
+                        + paint::values::Bank::credit(single)
                         + base_price::array::<true, skia_safe::Point>(band_points as u128)
                             * (SESSION_READERS + 1) as u128
                         + interaction::styles::credit(styled)
                         + text::Strikes::sample_credit(sampled_texts, SESSION_READERS, catalog)
                         + motion::Motion::credit(animations, distribution)
                         + motion::size::Bank::credit(changes, field_sets)
-                        + motion::exit::Bank::credit(exits, exit_members, dynamic, editors)
+                        + motion::exit::Bank::credit(exits, exit_members, dynamic, multi)
                         + paint::hover_credit(hover, SESSION_READERS)
                         + paint::slider_credit(sliders, SESSION_READERS)
                         + paint::bound_stop_credit(bound, SESSION_READERS),
@@ -484,9 +485,10 @@ impl Capacity {
         if std::env::var_os("ROWS_BASE_PRICE").is_some() {
             if single != 0 {
                 eprintln!(
-                    "editors: single={single} multi={multi} glyphs={glyphs} pens={} exits={}",
+                    "editors: single={single} multi={multi} glyphs={glyphs} pens={} values={} exits={}",
                     paint::editor_bank_credit(single, multi, SESSION_READERS),
-                    motion::exit::Bank::credit(exits, exit_members, dynamic, editors)
+                    paint::values::Bank::credit(single),
+                    motion::exit::Bank::credit(exits, exit_members, dynamic, multi)
                 );
             }
             let stores = base_room.price::<false>();
@@ -511,6 +513,7 @@ impl Capacity {
             .editors
             .try_reserve(editors)
             .map_err(pool::capacity_error)?;
+        t.layers.values = paint::values::Bank::new(single)?;
         t.output.reserve_editor_stops(single, multi)?;
         t.elements
             .sliders

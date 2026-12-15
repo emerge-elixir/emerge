@@ -2,14 +2,15 @@ use super::*;
 
 pub(super) struct TextInput;
 pub(super) struct Value;
+impl Elements {
+    pub(in crate::tree) fn editor_value(&self,k:Key)->&str {self.editors.get(&k).map_or_else(||self.text(k),|v| v.value.as_str())}
+}
 impl Payload for Value {
     type Data<'a> = &'a str;
     const MAX_CHILDREN: usize = 0;
     const USES_GLYPHS: bool = true;
     fn get(e: &Elements, k: Key) -> &str {
-        e.editors
-            .get(&k)
-            .map_or_else(|| e.text(k), |v| v.value.as_str())
+        e.editor_value(k)
     }
     fn decode(tag: u8, r: &mut wire::Reader<'_>, raw: &[u8], a: &mut Attrs) -> Result<(), String> {
         Utf8::decode(tag, r, raw, a)

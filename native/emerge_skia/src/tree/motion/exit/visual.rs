@@ -113,7 +113,11 @@ impl Visual {
     ) -> Self {
         Self {
             look: Look::at(k, e, s),
-            value: e.editors.get(&k).map(|v| Arc::from(v.value.as_str())),
+            value: e
+                .editors
+                .get(&k)
+                .filter(|v| v.wrap.is_some())
+                .map(|v| Arc::from(v.value.as_str())),
             pose: e.attrs.motion.get(k).cloned(),
             resolved: Self::extent(k, e, frames),
             material: e.attrs.motion.tracks.get(&k).and_then(|t| {
@@ -130,14 +134,16 @@ impl Visual {
         &self,
         r: &declaration::Record,
         mask: u8,
+        single: Option<&str>,
         q: &mut storage::Allowance,
     ) -> Result<Arc<declaration::Block>, String> {
         let b = &r.block;
-        if self.pose.is_none() && self.value.is_none() && self.resolved.is_none() {
+        let value = single.or(self.value.as_deref()).map(str::as_bytes);
+        if self.pose.is_none() && value.is_none() && self.resolved.is_none() {
             return Ok(b.clone());
         }
         let mut a = self.pose.clone().unwrap_or_else(|| b.styled(mask).clone());
-        let value = self.value.as_deref().map(str::as_bytes);
+
         let bound = b.raw.len()
             + value.map_or(0, <[u8]>::len)
             + if self.material.is_some() {

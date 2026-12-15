@@ -5,6 +5,7 @@ use bands::{Bands, Branch, Groups};
 pub(crate) use scrollbars::ScrollHit;
 mod editor_line;
 mod editor_rows;
+pub(super) mod values;
 pub(super) use editor_line::bank_credit as editor_bank_credit;
 mod navigation;
 use interaction::Actions;
@@ -2562,7 +2563,8 @@ impl Tree {
         let indexed_root = self
             .root
             .filter(|&k| self.elements.slots[k].stats.indexed());
-        if !o.local.maps.available()
+        if self.layers.values.as_ref().is_some_and(|v| !v.available())
+            || !o.local.maps.available()
             || (stamp(0) != o.installed[0] && !o.draw.available())
             || (stamp(1) != o.installed[1] && !o.hits.available())
             || (indexed_root.is_some()
@@ -2607,13 +2609,19 @@ impl Tree {
         } else {
             None
         };
-        let exit_frame = self.layers.exits.frame(
+        let values = if let Some(bank) = &mut self.layers.values {
+            Some(bank.snapshot(&self.elements)?)
+        } else {
+            None
+        };
+        let mut exit_frame = self.layers.exits.frame(
             &self.elements,
             &self.layers.frames,
             &self.layers.local_frames,
             &self.layers.scroll,
             self.workspace.clone(),
         )?;
+        exit_frame.values = values;
         let size_frame = self.elements.attrs.motion.size_frame(&exit_frame)?;
         o.install();
         let scene = Scene {

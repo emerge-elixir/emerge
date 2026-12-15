@@ -254,6 +254,7 @@ pub(super) struct Layers {
     // Glyph changes and intrinsic size changes have different readers.
     pub(super) runs: SecondaryMap<Key, Run>,
     pub(super) text: TextStore,
+    pub(super) values: Option<Box<paint::values::Bank>>,
     pub(super) paragraphs: paragraph::Paragraphs,
     pub(super) bounds: capacity::PayloadBounds,
     pub(super) owners: usize,
@@ -313,12 +314,18 @@ impl Measuring<'_> {
         let font_size = ctx.font_size();
         let spacing = l.context[k].spacing;
         run.sampled = ctx.upper_scale != 0. && self.e.attrs.version.is_some();
-        let changed = (run.invalid
+        let needs_measure = run.invalid
             || run.revision == 0
             || run.metrics.face != ctx.face
             || run.metrics.size != font_size
-            || run.metrics.spacing != spacing)
-            && l.text.measure(text, len, ctx.face, font_size, spacing, run);
+            || run.metrics.spacing != spacing;
+        if needs_measure
+            && self.e.slots[k].shape == Shape::TextInput
+            && let Some(v) = &mut l.values
+        {
+            v.changed(k);
+        }
+        let changed = needs_measure && l.text.measure(text, len, ctx.face, font_size, spacing, run);
         let size = Demand {
             min_w: run.metrics.width,
             w: run.metrics.width,
@@ -731,6 +738,9 @@ impl Layers {
             self.text.release(run);
         }
         self.text.samples.remove(k);
+        if let Some(v) = &mut self.values {
+            v.evict(k);
+        }
         self.context.remove(k);
         self.measures.remove(k);
         self.local_frames.remove(k);
