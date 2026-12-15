@@ -270,7 +270,7 @@ impl Track {
         {
             return;
         }
-        if matches!(self.pose.motion_effect, MotionEffect::BoxKeys(_)) {
+        if matches!(self.pose.motion_effect, MotionEffect::BoxKeys(_)) || self.pose.cross_keys() {
             change.prior = changes::Prior::BoxSize(self.pose.pixel_keys());
             return;
         }

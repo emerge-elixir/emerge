@@ -458,7 +458,7 @@ fn decode_funded(
     let mut literal_fill = [false; 2];
     let mut literal_content_height = false;
     let mut paint_offsets = [0; 5];
-    let mut still_rail = false;
+    let mut still_pool = None;
     let (mut still_regular, mut still_enter) = (None, None);
     let mut regular = None;
     let mut declared_change = None;
@@ -614,15 +614,9 @@ fn decode_funded(
                             a.shape_at[3] = mask;
                             a.shape_at[2] = joint;
                         } else {
-                            still_rail = shape == Shape::El
-                                && matches!(
-                                    regular::Spec::validate_pool(data, shape),
-                                    Ok((
-                                        MotionEffect::RowKeyframes(false),
-                                        _,
-                                        PIXEL_TO_FILL | LOOP_FORWARD
-                                    ))
-                                );
+                            if shape == Shape::El {
+                                still_pool = regular::Spec::validate_pool(data, shape).ok();
+                            }
                             still_regular =
                                 Some(regular::StillLengths::read(data, shape).map_err(|_| e)?);
                         }
@@ -708,7 +702,9 @@ fn decode_funded(
         }
     }
     if let Some(([w, h], goal)) = box_keys {
-        if shape == Shape::El && goal == BoxGoal::Content
+        let mixed = matches!(goal, BoxGoal::Cross(_));
+        if mixed && shape != Shape::El
+            || shape == Shape::El && goal == BoxGoal::Content
             || entrance.is_some()
             || fade_enter.is_some()
             || fill_enter_at.is_some()
@@ -718,7 +714,7 @@ fn decode_funded(
             || a.animation.has_exit()
             || states.any()
             || a.scroll.port()
-            || layout_angle
+            || layout_angle && !mixed
             || a.layout_scale.is_some()
             || a.sizing.padding != [0.; 4]
             || a.decor.border != [0.; 4]
@@ -733,7 +729,17 @@ fn decode_funded(
         largest_px[0] = largest_px[0].max(w);
         largest_px[1] = largest_px[1].max(h);
         if live {
-            a.motion_effect = MotionEffect::BoxKeys(goal);
+            if let BoxGoal::Cross(i) = goal {
+                a.motion_effect = [
+                    MotionEffect::RowKeyframes(false),
+                    MotionEffect::ColumnKeyframes(false),
+                ][i];
+                a.shape_at[2] = CROSS_LOOP;
+                largest_px[1 - i] = largest_px[1 - i].max(ENTER_OFFSET_LIMIT);
+                pixel_axes[i] = true;
+            } else {
+                a.motion_effect = MotionEffect::BoxKeys(goal);
+            }
         } else {
             a.animation = AnimationDecl::default();
         }
@@ -901,8 +907,8 @@ fn decode_funded(
         if entrance.is_some()
             || a.exit_axes() != 0
             || states.any()
-            || layout_angle
-            || a.layout_scale.is_some()
+            || (layout_angle || a.layout_scale.is_some())
+                && !(a.cross_keys() || a.shape_at[2] == PIXEL_TO_FILL && pixel_axes[1 - axis])
             || a.scroll.port()
             || !(pixel_axes[axis]
                 || literal_fill[axis]
@@ -912,12 +918,13 @@ fn decode_funded(
             return Err("regular fill keys require a plain main-axis participant".into());
         }
         largest_px[axis] = largest_px[axis].max(CHANGE_WIDTH_LIMIT);
-        if axis == 0 {
-            a.sizing.width = Length::Fill;
-            a.line_floor = None;
-        } else {
-            a.sizing.height = Length::Fill;
-            a.height_floor = None;
+        // Numeric cross tables already carry both first-row pixel keys.
+        if !a.cross_keys() {
+            if axis == 0 {
+                (a.sizing.width, a.line_floor) = (Length::Fill, None);
+            } else {
+                (a.sizing.height, a.height_floor) = (Length::Fill, None);
+            }
         }
     }
     if let MotionEffect::NaturalParent(i) = a.motion_effect {
@@ -1492,14 +1499,22 @@ fn decode_funded(
     }
     for (still, draw) in [(still_enter, false), (still_regular, true)] {
         if let Some(still) = still {
-            if layout_angle
+            if layout_angle && !(draw && matches!(still_pool, Some((_, _, PIXEL_TO_FILL))))
                 || states.any()
                 || matches!(shape, Shape::Row | Shape::Column)
                     && (a.scroll.port() || a.layout_scale.is_some())
             {
                 return Err("unsupported one-shot symbolic length composition".into());
             }
-            let imposed = still_rail && draw && a.sizing.width == Length::Auto;
+            let imposed = matches!(
+                still_pool,
+                Some((
+                    MotionEffect::RowKeyframes(false),
+                    _,
+                    PIXEL_TO_FILL | LOOP_FORWARD
+                ))
+            ) && draw
+                && a.sizing.width == Length::Auto;
             still.prepare(&mut a, &mut largest_px, draw);
             if imposed {
                 a.declared_axes[0] = DeclaredAxis::SampledAuto;

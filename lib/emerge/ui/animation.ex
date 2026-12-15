@@ -178,6 +178,12 @@ defmodule Emerge.UI.Animation do
   Moving the El preserves elapsed time and resolves both dimensions against
   the new parent, not the last displayed parent.
 
+  In a two-cell lane, a finite pixel-to-fill cell can run beside a looping
+  pixel-to-fill cell while the lane animates its pixel extent. A rotated or
+  scaled finite cell needs a fixed pixel cross size. A rotated loop can
+  animate that cross size in pixels in the same two rows. Sibling charges
+  use the projected box; input stays local to the installed drawing.
+
   A fixed Row or Column can also contain one finite pixel-to-fill cell and
   two looping pixel-to-fill cells. The loops can have different periods and
   fill weights. They split their targets after paying the finite cell once.

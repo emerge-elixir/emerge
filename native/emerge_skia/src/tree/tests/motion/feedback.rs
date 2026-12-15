@@ -751,3 +751,140 @@ fn moving_both_forecast_owners_reprices_the_pair_without_restarting_either_clock
         }
     }
 }
+
+#[test]
+fn a_moving_lane_and_a_turned_numeric_driver_preserve_the_finite_source_and_phase() {
+    for axis in [1, 2] {
+        for mode in 0..3 {
+            for reverse in [false, true] {
+                let scaled = mode == 1;
+                let numeric = mode == 2;
+                let host = if axis == 1 { 1 } else { 3 };
+                let wh = if axis == 1 {
+                    [800., 200.]
+                } else {
+                    [200., 800.]
+                };
+                let doc = |pose: Option<[f32; 4]>| {
+                    let fields = |tag, n| px(tag, f64::from(n));
+                    let mut a = vec![px(3 - axis, 20.), color([255, 0, 0]), vec![40, 1]];
+                    let mut b = vec![color([0, 0, 255]), vec![40, 1]];
+                    if scaled {
+                        a.extend([number(78, 1.25), number(79, 15.)]);
+                    }
+                    if numeric {
+                        b.push(number(79, 15.));
+                    }
+                    let mut top = vec![px(3 - axis, 200.)];
+                    if let Some([room, red, blue, cross]) = pose {
+                        top.push(fields(axis, room));
+                        a.push(px(axis, f64::from(red) / if scaled { 1.25 } else { 1. }));
+                        b.extend([fields(axis, blue), fields(3 - axis, cross)]);
+                    } else {
+                        top.push(px(axis, 600.));
+                        if !numeric {
+                            top.push(keyframes(
+                                &[block(&[px(axis, 600.)]), block(&[px(axis, 800.)])],
+                                2000.,
+                                "linear",
+                                &[1],
+                            ));
+                        }
+                        let fill = vec![axis, 0];
+                        a.extend([
+                            fill.clone(),
+                            keyframes(
+                                &[block(&[px(axis, 40.)]), block(std::slice::from_ref(&fill))],
+                                1000.,
+                                "linear",
+                                &[0],
+                            ),
+                        ]);
+                        let mut first = vec![px(axis, 200.)];
+                        let mut last = vec![fill.clone()];
+                        if numeric {
+                            first.push(px(3 - axis, 20.));
+                            last.push(px(3 - axis, 60.));
+                            if reverse {
+                                first.reverse();
+                            } else {
+                                last.reverse();
+                            }
+                        }
+                        b.extend([
+                            fill,
+                            px(3 - axis, 20.),
+                            keyframes(&[block(&first), block(&last)], 2000., "linear", &[1]),
+                        ]);
+                    }
+                    upload(&[
+                        node(
+                            1,
+                            host,
+                            block(&top),
+                            if reverse { &[3, 2] } else { &[2, 3] },
+                        ),
+                        node(2, 4, block(&a), &[]),
+                        node(3, 4, block(&b), &[]),
+                    ])
+                };
+                let start = Instant::now();
+                let mut t = Tree::for_session(0);
+                let mut p = Publisher::new(0);
+                p.apply(&doc(None), 1.).unwrap().install_at(&mut t, start);
+                let (sin, cos) = 15f32.to_radians().sin_cos();
+                let source = if scaled { 50f32 } else { 40. };
+                let tween = |a: f32, b: f32, u: f64| {
+                    (f64::from(a) + (f64::from(b) - f64::from(a)) * u) as f32
+                };
+                let mut red_goal = 400.;
+                let mut blue_from = 200.;
+                let mut blue_goal = 600.
+                    - if scaled {
+                        source * cos + 25. * sin
+                    } else {
+                        source
+                    };
+                let mut anchor = 0.;
+                for ms in [0, 250, 500, 750, 1000, 1250] {
+                    let at = start + Duration::from_millis(ms);
+                    let u = ms as f64 / 2000.;
+                    let room = if numeric { 600. } else { tween(600., 800., u) };
+                    let cross = if numeric { tween(20., 60., u) } else { 20. };
+                    let blue = tween(blue_from, blue_goal, (u - anchor) / (1. - anchor));
+                    if !numeric && ms != 0 {
+                        let prior = tween(source, red_goal, (2. * u).min(1.));
+                        let goal = room
+                            - if scaled {
+                                prior * cos + 25. * sin
+                            } else {
+                                prior
+                            };
+                        if goal != blue_goal {
+                            blue_goal = goal;
+                            blue_from = blue;
+                            anchor = u;
+                        }
+                    }
+                    red_goal = room
+                        - if numeric {
+                            blue * cos + cross * sin
+                        } else {
+                            blue
+                        };
+                    let red = tween(source, red_goal, (2. * u).min(1.));
+                    let plain = doc(Some([room, red, blue, cross]));
+                    disjoint::ordinary_pose(&mut t, at, plain, wh);
+                    if ms != 1000 {
+                        t.motion_endpoints().observe(at);
+                    }
+                    assert!(t.motion_active());
+                    assert_eq!(
+                        t.elements.attrs.motion.ticking(t.elements.ids[&2]),
+                        ms <= 1000
+                    );
+                }
+            }
+        }
+    }
+}

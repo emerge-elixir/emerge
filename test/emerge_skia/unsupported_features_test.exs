@@ -6,6 +6,62 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
   alias Emerge.TestSupport.Headless
   alias EmergeSkia.Native
 
+  test "projected feedback keeps both regular declarations and the moving offer" do
+    for policy <- [:reject, :warn_and_skip], numeric <- [false, true] do
+      r = start(config(policy))
+      host = Animation.animate([[width(px(60))], [width(px(80))]], 400, :linear, :loop)
+      red = Animation.animate([[width(px(4))], [width(fill())]], 200, :linear)
+
+      blue =
+        if numeric,
+          do:
+            Animation.animate(
+              [[width(px(20)), height(px(2))], [width(fill()), height(px(6))]],
+              400,
+              :linear,
+              :loop
+            ),
+          else: Animation.animate([[width(px(20))], [width(fill())]], 400, :linear, :loop)
+
+      tree =
+        row([width(px(60)), height(px(24)) | if(numeric, do: [], else: [host])], [
+          el(
+            [
+              width(fill()),
+              height(px(4)),
+              red,
+              Background.color(:red) | if(numeric, do: [], else: [rotate(15), scale(1.25)])
+            ],
+            none()
+          ),
+          el(
+            [
+              blue,
+              width(fill()),
+              height(px(6)),
+              Background.color(:blue) | if(numeric, do: [rotate(15)], else: [])
+            ],
+            none()
+          )
+        ])
+
+      {_, projected} = EmergeSkia.upload_tree(r, tree)
+      assert projected.attrs[:animate] == tree.attrs[:animate]
+
+      assert Enum.map(projected.children, & &1.attrs.animate) ==
+               Enum.map(tree.children, & &1.attrs.animate)
+
+      pixels =
+        EmergeSkia.TreeRenderer.render_to_pixels(
+          tree,
+          [width: 60, height: 24, otp_app: :emerge],
+          5000
+        )
+
+      assert byte_size(pixels) == 60 * 24 * 4
+    end
+  end
+
   defp config(policy, fonts \\ []) do
     %Config{
       output: %Config.Headless{target: self(), size: {60, 24}},

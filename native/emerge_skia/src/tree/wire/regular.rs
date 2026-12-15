@@ -445,13 +445,30 @@ impl Spec {
             return None;
         }
         let goal = match dimensions()? {
+            [Length::Fill, Length::Px(v)] if v <= ENTER_OFFSET_LIMIT => BoxGoal::Cross(0),
+            [Length::Px(v), Length::Fill] if v <= ENTER_OFFSET_LIMIT => BoxGoal::Cross(1),
             [Length::Fill, Length::Fill] => BoxGoal::Fill,
             [Length::Content, Length::Content] => BoxGoal::Content,
             _ => return None,
         };
         let (ms, _, cycles) = timing(&mut r, false).ok()?;
         check_duration(ms, cycles).ok()?;
-        (goal == BoxGoal::Fill || cycles == Some(1)).then_some(([w, h], goal))
+        let allowed = match goal {
+            BoxGoal::Cross(_) => cycles.is_none(),
+            BoxGoal::Content => cycles == Some(1),
+            BoxGoal::Fill => true,
+        };
+        allowed.then_some(([w, h], goal))
+    }
+    pub fn cross_end(self, raw: &[u8]) -> f64 {
+        let mut row = Reader(&self.row(raw, 1)[2..]);
+        for _ in 0..2 {
+            row.byte().unwrap();
+            if let Length::Px(value) = row.animation_length(true).unwrap() {
+                return value;
+            }
+        }
+        unreachable!("validated numeric cross key")
     }
     // In a mixed two-row handoff, the allocation solver reads the
     // length while ordinary sampling reads opacity or layout scale. Field order is
@@ -781,7 +798,7 @@ impl Spec {
             a.motion_effect.material(),
         )
         .expect("validated regular spec");
-        if matches!(a.motion_effect, MotionEffect::BoxKeys(_)) {
+        if matches!(a.motion_effect, MotionEffect::BoxKeys(_)) || a.cross_keys() {
             spec.fill_scalar = false;
         }
         spec

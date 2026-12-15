@@ -10,6 +10,7 @@ use operands::Operands;
 pub(super) struct Dependencies {
     weighted: bool,
     weighted_loop: bool,
+    pub projected_pair: bool,
     boxes: u8,
     pub height_reader: bool,
     row_widths: u8,
@@ -128,6 +129,7 @@ impl Dependencies {
     pub fn union(self, child: Self) -> Self {
         Self {
             weighted: self.weighted || child.weighted,
+            projected_pair: self.projected_pair || child.projected_pair,
             weighted_loop: self.weighted_loop || child.weighted_loop,
             boxes: self.boxes.saturating_add(child.boxes),
             height_reader: self.height_reader || child.height_reader,
@@ -462,7 +464,23 @@ impl Subtree {
                 return Err("paired dimensions require one moving cell and at most one passive fill in an independent Row or Column".into());
             }
         }
+        let i = usize::from(shape == Shape::Column);
+        let projected_pair = (kids.projected_pair || a.motion_effect == MotionEffect::MainPixels)
+            && self.direct == 2
+            && self.mounts == 0
+            && kids.roles(i) == 9
+            && kids.feedback(i)
+            && matches!(shape, Shape::Row | Shape::Column)
+            && (stationary || a.motion_effect == MotionEffect::MainPixels)
+            && !a.space_evenly
+            && matches!(pair_length,Length::Px(v) if v<=wire::CHANGE_WIDTH_LIMIT);
+        if kids.projected_pair && !projected_pair {
+            return Err(
+                "projected feedback requires a finite and looping pair in a pixel lane".into(),
+            );
+        }
         let plain_pair = self.direct == 2 && stationary;
+
         let multi_forward = stationary
             && (self.finite_pool(usize::from(shape == Shape::Column))
                 || self.loop_pair(usize::from(shape == Shape::Column)))
@@ -479,7 +497,8 @@ impl Subtree {
             && self.mixed_wrap()
             && kids.row_widths & Dependencies::INVALID_WRAP_PEER == 0
             && kids.cell & Dependencies::MULTIPLE_LOOPS == 0;
-        let forecast_pair = (wrap_forecast
+        let forecast_pair = (projected_pair
+            || wrap_forecast
             || matches!(shape, Shape::Row | Shape::Column) && (plain_pair || multi_forward))
             && (matches!(pair_length,Length::Px(v) if v<=wire::CHANGE_WIDTH_LIMIT)
                 || pair_length == Length::Fill);
@@ -549,7 +568,7 @@ impl Subtree {
                 return Err("finite literal peer requires a stationary pixel pool and one pixel-to-fill sibling".into());
             }
         }
-        let height_pool = kids.regular_height() && shape != Shape::Row;
+        let height_pool = !projected_pair && kids.regular_height() && shape != Shape::Row;
         if height_pool
             && (kids.changes_height()
                 || kids.competing(1) && !upward && !(forecast_pair && kids.feedback(1)))
@@ -570,7 +589,9 @@ impl Subtree {
         }
         // Cross-width loops in a Column do not share a split or a deadline.
         // Each candidate is checked at its incoming site in batch + domains.
-        let width_pool = kids.regular_width() && !matches!(shape, Shape::Column | Shape::Slider);
+        let width_pool = !projected_pair
+            && kids.regular_width()
+            && !matches!(shape, Shape::Column | Shape::Slider);
         if width_pool
             && (kids.changes_fill()
                 || kids.competing(0)
@@ -762,7 +783,13 @@ impl Subtree {
         // Four independent bits: loop, plain fill, plain pixel, finite forward.
         // An ineligible edge poisons every projection instead of resembling
         // a finite owner once unioned with a looping sibling.
+        let projected =
+            a.cross_keys() || a.motion_effect.keyframe_axis().is_some() && !plain_geometry;
         let role = |i: usize| match [b.width, b.height][i] {
+            _ if projected && leaf && no_inset && a.motion_effect.keyframe_axis() == Some(i) => {
+                if a.cross_keys() { 1 } else { 8 }
+            }
+
             _ if a.weighted_parent() && a.motion_effect.viewport_axis() == Some(i) => 8,
             _ if empty_slot && matches!(a.motion_effect, MotionEffect::BoxKeys(_)) => 8,
             Length::Fill if empty_slot && a.feedback_loop(i) => 1,
@@ -785,6 +812,7 @@ impl Subtree {
                 && a.motion_effect.keyframe_axis() == Some(0)
                 && matches!(a.shape_at[2], LOOP_FORWARD | PIXEL_TO_WEIGHT);
         self.own = Dependencies {
+            projected_pair: projected,
             weighted: a.weighted_parent(),
             weighted_loop: a.motion_effect.keyframe_axis().is_some()
                 && a.shape_at[2] == WEIGHTED_LOOP,
@@ -840,7 +868,7 @@ impl Subtree {
                 ) * Dependencies::LOOP_LEAF)
                 | if leaf && a.motion_effect.keyframe_axis().is_some() {
                     match a.shape_at[2] {
-                        LOOP_FORWARD | WEIGHTED_LOOP => Dependencies::LOOP_LEAF,
+                        LOOP_FORWARD | WEIGHTED_LOOP | CROSS_LOOP => Dependencies::LOOP_LEAF,
                         PIXEL_TO_FILL => Dependencies::FORWARD_LEAF,
                         _ => 0,
                     }

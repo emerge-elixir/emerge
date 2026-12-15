@@ -351,6 +351,7 @@ enum BoxGoal {
     #[default]
     Fill,
     Content,
+    Cross(usize),
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum MotionEffect {
@@ -396,6 +397,7 @@ const FILL_TO_PIXEL: u32 = 6;
 const PIXEL_TO_WEIGHT: u32 = 7;
 const WEIGHTED_PARENT: u32 = 8;
 const WEIGHTED_LOOP: u32 = 9;
+const CROSS_LOOP: u32 = 10;
 impl Attrs {
     fn weighted_parent(&self) -> bool {
         self.motion_effect.viewport_axis().is_some() && self.shape_at[2] == WEIGHTED_PARENT
@@ -425,6 +427,9 @@ impl Attrs {
             }
             other => other,
         }
+    }
+    fn cross_keys(&self) -> bool {
+        self.motion_effect.keyframe_axis().is_some() && self.shape_at[2] == CROSS_LOOP
     }
     fn feedback_loop(&self, i: usize) -> bool {
         self.motion_effect.keyframe_axis() == Some(i)

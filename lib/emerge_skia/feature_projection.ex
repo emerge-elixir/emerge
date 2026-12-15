@@ -104,7 +104,7 @@ defmodule EmergeSkia.FeatureProjection do
           :weighted_lane
 
         (site == :weighted_lane and e.type in [:row, :column]) or loop_pair?(e) or
-            paired_box?(e, host) ->
+          projected_pair?(e, {host, incoming}) or paired_box?(e, host) ->
           if e.type == :row, do: :keyframe_row, else: :keyframe_column
 
         fill_entrance_pair?(e) ->
@@ -936,6 +936,56 @@ defmodule EmergeSkia.FeatureProjection do
   end
 
   defp pool_keys(_, _, _), do: nil
+
+  defp projected_pair?(%{type: k, attrs: a, children: [one, two], nearby: []} = e, context)
+       when k in [:row, :column] do
+    {axis, cross} = if k == :row, do: {:width, :height}, else: {:height, :width}
+    moving = not is_nil(a[:animate]) and moving_main?(e, context)
+
+    role = fn %{attrs: attrs} = c ->
+      plain = Map.drop(attrs, [:layout_rotate, :layout_scale])
+
+      if allocation_leaf?(c) and natural_geometry?(plain) and unpadded?(plain) and
+           not is_nil(attrs[axis]) do
+        case attrs[:animate] && Emerge.Engine.AttrValidation.normalize_animation!(attrs.animate) do
+          %{
+            keyframes: [
+              %{^axis => {:px, n}, ^cross => {:px, m}} = first,
+              %{^axis => :fill, ^cross => {:px, p}}
+            ],
+            repeat: :loop
+          }
+          when map_size(first) == 2 and n <= 65_536 and m <= 65_536 and p <= 65_536 ->
+            if is_nil(attrs[:layout_scale]), do: :numeric
+
+          _ ->
+            case upward_role(%{c | attrs: plain}, axis) do
+              :finite -> if attrs == plain or match?({:px, _}, attrs[cross]), do: :finite
+              :loop when attrs == plain -> :loop
+              _ -> nil
+            end
+        end
+      end
+    end
+
+    natural_geometry?(a) and a[:space_evenly] != true and pixel_operand?(a[axis]) and
+      (moving or is_nil(a[:animate])) and
+      case Enum.sort([role.(one), role.(two)]) do
+        [:finite, :numeric] ->
+          true
+
+        [:finite, :loop] ->
+          moving or
+            Enum.any?([one, two], fn c ->
+              not is_nil(c.attrs[:layout_rotate]) or not is_nil(c.attrs[:layout_scale])
+            end)
+
+        _ ->
+          false
+      end
+  end
+
+  defp projected_pair?(_, _), do: false
 
   defp loop_pair?(%{type: k, attrs: a, children: [_, _, _] = kids, nearby: []})
        when k in [:row, :column] do

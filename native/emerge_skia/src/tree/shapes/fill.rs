@@ -185,6 +185,41 @@ impl FillShares {
         let basis = (e.topology, inner.to_bits(), scale.to_bits());
         let kids = e.children(k);
         let stats = &e.slots[k].stats;
+        if stats.children.feedback(axis)
+            && kids.len() == 2
+            && (stats.children.projected_pair
+                || e.attrs[k].motion_effect == MotionEffect::MainPixels)
+        {
+            let [a, b] = *kids else { unreachable!() };
+            let (finite, peer) = if e.attrs.authored(a).shape_at[2] == PIXEL_TO_FILL {
+                (a, b)
+            } else {
+                (b, a)
+            };
+            let project = |c| {
+                let a = &e.attrs[c];
+                let turn = a.rotation;
+                let cross = a.sizing.axis(1 - axis).resolve(0., || e.layout_scale(c));
+                move |length| turn.extent(length, cross).0
+            };
+            let charge = project(finite);
+            let visible = project(peer);
+            let local = e.layout_scale(finite);
+            let gap = scale::pixels(e.attrs[k].main_spacing(axis).charge(), scale);
+            e.attrs.motion.forecast_pair(
+                (finite, local),
+                [peer],
+                basis,
+                |debit| {
+                    [debit.map_or_else(
+                        || Self::remaining(inner, 0., gap) / 2.,
+                        |v| Self::remaining(inner, charge(v), gap),
+                    )]
+                },
+                |[v]| Self::remaining(inner, visible(v), gap),
+            );
+            return;
+        }
         if stats.loop_pair(axis) {
             let [a, b, c] = *kids else { unreachable!() };
             let looping = |k| e.attrs.authored(k).feedback_loop(axis);
@@ -198,7 +233,7 @@ impl FillShares {
             let gap = scale::pixels(e.attrs[k].main_spacing(axis).charge(), scale);
             let keys = loops.map(|k| e.attrs.motion.pool_lengths(k)[1]);
             e.attrs.motion.forecast_pair(
-                finite,
+                (finite, scale),
                 loops,
                 basis,
                 |debit| {

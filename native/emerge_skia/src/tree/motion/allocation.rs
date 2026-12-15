@@ -319,6 +319,12 @@ impl Track {
     }
     fn first_pixel(&self, scale: f32) -> f32 {
         let attrs = &self.source.attrs;
+        if attrs.cross_keys() {
+            return scale::pixels(
+                attrs.pixel_keys()[attrs.motion_effect.keyframe_axis().unwrap()],
+                scale,
+            );
+        }
         let mask = if attrs.motion_effect.literal_axis().is_some() {
             3
         } else {

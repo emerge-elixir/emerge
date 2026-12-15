@@ -364,6 +364,30 @@ impl Elements {
         }
         // A cycle boundary on any owner invalidates the interval. Freeze
         // the whole group's current charges before changing any of them.
+        if self.slots[p].stats.children.projected_pair {
+            for &(_, k) in members {
+                let t = &self.attrs.motion.tracks[&k];
+                if !t.pose.cross_keys() {
+                    continue;
+                }
+                let spec = t.property.spec().unwrap();
+                let s = self.layout_scale(k);
+                let from = t.source.attrs.pixel_keys()[1 - i];
+                let to = spec.cross_end(&t.source.raw);
+                let n = spec.pool_sample_since(
+                    t.current.value().unwrap(),
+                    [from, to].map(|v| scale::pixels(v, s)),
+                    0.,
+                );
+                self.attrs
+                    .motion
+                    .tracks
+                    .get_mut(&k)
+                    .unwrap()
+                    .remember(&mut self.slots[k].change);
+                self.install_length(k, 1 - i, n);
+            }
+        }
         let owner = members
             .iter()
             .map(|&(_, c)| c)

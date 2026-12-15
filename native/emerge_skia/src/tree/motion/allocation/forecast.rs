@@ -131,33 +131,33 @@ impl Forecast<'_> {
 }
 
 impl Motion {
-    // Both loops see one snapshot of the finite owner. A reset on one loop
+    // All loops see one snapshot of the finite owner. A reset on one loop
     // doesn't restart the other or require walking the skipped periods.
-    pub(in crate::tree) fn forecast_pair(
+    pub(in crate::tree) fn forecast_pair<const N: usize>(
         &mut self,
-        finite: Key,
-        loops: [Key; 2],
+        (finite, local): (Key, f32),
+        loops: [Key; N],
         basis: Basis,
-        goals: impl FnOnce(Option<f32>) -> [f32; 2],
-        residual: impl FnOnce([f32; 2]) -> f32,
+        goals: impl FnOnce(Option<f32>) -> [f32; N],
+        residual: impl FnOnce([f32; N]) -> f32,
     ) {
         let t = &self.tracks[&finite];
         let now = self.sampled_at.unwrap_or(t.start);
         let scale = f32::from_bits(basis.2);
         let native = t.end.as_ref().is_some_and(|p| p.get().is_some());
         let prior = t.allocation.map_or_else(
-            || t.first_pixel(scale),
+            || t.first_pixel(local),
             |a| {
                 a.presentation(
                     t,
                     t.property.spec().unwrap(),
                     t.current.value().unwrap(),
-                    scale,
+                    local,
                     now,
                 )
             },
         );
-        let start = t.first_pixel(scale);
+        let start = t.first_pixel(local);
         let cycles = loops.map(|k| self.loop_cycle(k).unwrap());
         let stamps = cycles.map(|cycle| Peers::LoopForecast {
             cycle,
@@ -169,11 +169,11 @@ impl Motion {
                 .allocation
                 .is_some_and(|a| a.basis == basis && a.peers == stamps[i])
         };
-        let renew = !(valid(0) && valid(1));
+        let renew = !(0..N).all(valid);
         let targets = renew.then(|| goals((!native).then_some(prior)));
         #[cfg(test)]
         shapes::FillShares::count_endpoint_group();
-        let values = [0, 1].map(|i| {
+        let values = std::array::from_fn(|i| {
             let t = self.tracks.get_mut(&loops[i]).unwrap();
             let phase = t.current.value().unwrap();
             let s = t.property.spec().unwrap();
@@ -192,7 +192,7 @@ impl Motion {
             s.pool_sample_since(phase, ends, anchor)
         });
         self.tracks.get_mut(&finite).unwrap().cache_interval(
-            basis,
+            (basis.0, basis.1, local.to_bits()),
             [start, residual(values)],
             0.,
             0.,
