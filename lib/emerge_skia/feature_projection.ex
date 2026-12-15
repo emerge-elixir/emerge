@@ -1494,7 +1494,7 @@ defmodule EmergeSkia.FeatureProjection do
     if mask == 0 do
       {attrs, 0}
     else
-      Validation.validate_attr_conflicts!(attrs, owner(kind))
+      Validation.validate_attr_conflicts!(attrs, owner(element))
       {Map.put(kept, :__attrs_hash, Attrs.attrs_hash(kept)), mask}
     end
   end
@@ -2057,8 +2057,9 @@ defmodule EmergeSkia.FeatureProjection do
       Enum.all?(rows, fn row -> Enum.all?(axes, &match?({:px, _}, row[&1])) end)
   end
 
-  defp owner(:slider), do: "Input.slider/2"
-  defp owner(:text_input), do: "Input.text/2"
-  defp owner(:multiline), do: "Input.multiline/2"
-  defp owner(k), do: Atom.to_string(k)
+  defp owner(%{type: :image, attrs: %{svg_expected: true}}), do: "svg/2"
+  defp owner(%{type: :slider}), do: "Input.slider/2"
+  defp owner(%{type: :text_input}), do: "Input.text/2"
+  defp owner(%{type: :multiline}), do: "Input.multiline/2"
+  defp owner(%{type: kind}), do: Atom.to_string(kind)
 end

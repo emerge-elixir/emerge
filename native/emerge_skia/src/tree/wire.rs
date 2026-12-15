@@ -1451,7 +1451,10 @@ fn decode_funded(
             None if shape.layout_container() && spec.supports_enter(&reach) => true,
             None if transform => true,
             Some(table) if table.has(regular::Material::Svg) => {
-                shape == Shape::Image && a.svg_expected
+                if shape != Shape::Image || !a.svg_expected {
+                    return Err("Svg.color/1 requires svg/2 in animations".into());
+                }
+                true
             }
             Some(table) if table.compound() => shape.layout_container() || shape == Shape::Image,
             None if reach.typography() => shape.layout_container() || shape.uses_glyphs(),

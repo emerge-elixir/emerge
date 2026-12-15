@@ -579,7 +579,7 @@ v0.5.1 accepted these attributes on unrelated elements but did not use them ther
 
 Require `svg/2` for `Svg.color/1` in `mouse_over`, `focused` and `mouse_down`, just as for a base tint. Check solid and gradient tints when accepting the tree, even if the state is inactive. v0.5.1 accepted the style on other elements but only applied a tint to a vector foreground declared with `svg/2`. Loading an SVG through `image/2` or `Background.image/2` does not opt into tinting. A parent cannot tint a child by setting its own style.
 
-[Interaction tint tests](../../test/emerge_skia/attribute_owners_test.exs) cover invalid uploads, detached renders, rejected edits and retries, plus live hover, focus and press priority on an SVG. This decision does not change animation tables.
+[Interaction tint tests](../../test/emerge_skia/attribute_owners_test.exs) cover invalid uploads, detached renders, rejected edits and retries, plus live hover, focus and press priority on an SVG. [D48](#d48-require-an-svg-foreground-for-animated-tints) extends this rule to animation tables.
 
 ### D40. Compose layout and paint transforms
 
@@ -632,3 +632,9 @@ Lookup must not change [installed routing](#d5-publish-input-with-the-successful
 An animated solid background can hide a selected file without cancelling its open or losing the first frame. Resolve opens, refreshes and replacements against the interaction-selected declaration, not the temporary sample. When an entrance releases, show the current file, not a stale completion. On removal withdraw live subscriptions; an [exit](#d29-exit-is-a-visual-ownership-boundary-not-a-list-of-supported-widgets) retains only artwork visible in the installed frame. Hidden files cannot appear during replay.
 
 This fixes a retained tree-actor crash, not a new animation feature or a relaxation of file-keyframe rules. [Regular and entrance frames](../../test/emerge_skia/animated_background_test.exs) · [Replacement, cancellation and exit replay](../../native/emerge_skia/src/tree/tests/motion/exit/backgrounds.rs).
+
+### D48. Require an SVG foreground for animated tints
+
+Apply [D39](#d39-apply-interaction-tints-only-to-svg-elements) to `animate`, `animate_enter`, `animate_exit` and `change`. In v0.5.1 a non-SVG owner could interpolate a tint but never painted it. Reject solid and gradient `Svg.color/1` on such owners at construction, before `:warn_and_skip` can discard the policy. Put the animation directly on `svg/2`. An `image/2` reading the same file, a file background and a parent containing an SVG do not qualify.
+
+The native reader also checks the SVG flag for simple and compound tint tables. A valid owner does not make an otherwise unsupported animation playable. [Builder, projection, detached output and live rejection with retry](../../test/emerge_skia/attribute_owners_test.exs) · [Installed SVG animations](../../test/emerge_skia/regular_materials_test.exs).

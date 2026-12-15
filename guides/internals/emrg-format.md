@@ -112,7 +112,7 @@ Tags `31`/`32` translate, `33` rotates in degrees and `34` scales uniformly. The
 
 ### Retained image sources
 
-Kind `9` serves both `image/2` and `svg/2`. Tag `54` selects contain (`0`) or cover (`1`); `64` indicates SVG is required; `63` is its optional solid/gradient template color. A source in tag `53` consists of one variant byte followed by:
+Kind `9` serves both `image/2` and `svg/2`. Tag `54` selects contain (`0`) or cover (`1`); `64` indicates SVG is required; `63` is its optional solid/gradient template color. A tint, including in an interaction style or animation table, requires kind `9` with tag `64` set to true. A vector source alone does not qualify. A source in tag `53` consists of one variant byte followed by:
 
 | Variant | Payload | Meaning |
 | --- | --- | --- |

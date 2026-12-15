@@ -140,7 +140,7 @@ defmodule Emerge.UI.Animation do
   - border: `Border.rounded/1`, `Border.rounded_each/4`, `Border.width/1`,
     `Border.width_each/4`, `Border.color/1`, `Border.shadow/1`, `Border.glow/2`
   - font and svg color: `Font.size/1`, `Font.color/1`, `Font.letter_spacing/1`,
-    `Font.word_spacing/1`, `Svg.color/1`
+    `Font.word_spacing/1`, `Svg.color/1` (only on `svg/2`, not `image/2` or a background)
   - layout-aware transforms: `Emerge.UI.scale/1`, `Emerge.UI.rotate/1`
   - paint-only transforms: `Transform.move_x/1`, `Transform.move_y/1`,
     `Transform.rotate/1`, `Transform.scale/1`, `Transform.alpha/1`

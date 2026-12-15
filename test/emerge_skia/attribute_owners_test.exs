@@ -54,15 +54,20 @@ defmodule EmergeSkia.AttributeOwnersTest do
     expected
   end
 
-  defp reject(trees, reason) do
+  defp start_renderer(policy) do
     {:ok, renderer} =
       EmergeSkia.start(%Emerge.Config{
         output: %Emerge.Config.Headless{target: self(), size: {96, 64}},
-        renderer: [api: :raster],
+        renderer: [api: :raster, unsupported_features: policy],
         assets: [otp_app: :emerge]
       })
 
     on_exit(fn -> EmergeSkia.stop(renderer) end)
+    renderer
+  end
+
+  defp reject(trees, reason) do
+    renderer = start_renderer(:reject)
 
     for tree <- trees do
       assert_raise RuntimeError, reason, fn -> still(tree) end
@@ -108,6 +113,52 @@ defmodule EmergeSkia.AttributeOwnersTest do
           do: tree
 
     reject(trees, ~r|Svg\.color/1 requires svg/2 in interaction styles|)
+  end
+
+  test "only svg/2 can own a solid or gradient tint in any animation helper" do
+    for color <- [:blue, gradient([:blue, :green])] do
+      tint = Svg.color(color)
+      rows = [[tint], %{svg_color: :red}]
+
+      for attr <- [
+            Animation.animate(rows, 200, :linear),
+            Animation.animate_enter(rows, 200, :linear),
+            Animation.animate_exit(rows, 200, :linear),
+            Animation.change([tint], 200, :linear)
+          ] do
+        assert svg([attr], @svg).attrs.svg_expected
+
+        for build <- [
+              fn -> image([attr], @svg) end,
+              fn -> image([attr], @png) end,
+              fn -> el([attr, Background.image(@svg)], none()) end,
+              fn -> row([attr], [svg([], @svg)]) end,
+              fn -> Input.text([attr], "A") end
+            ] do
+          assert_raise ArgumentError, ~r|Svg\.color/1 requires svg/2 in animations|, build
+        end
+      end
+    end
+  end
+
+  test "bypassing the builder cannot turn an invalid tint into a skipped or installed policy" do
+    trees =
+      for fields <- [[Svg.color(:blue)], [Border.width(1), Svg.color(gradient([:blue, :green]))]],
+          {:animate, raw} = attr = Animation.animate([fields, fields], 200, :linear),
+          spec <- [raw, svg([attr], @svg).attrs.animate],
+          base <- [image([], @svg), el([Background.image(@svg)], none())] do
+        attrs = Map.put(base.attrs, :animate, spec)
+        Emerge.UI.Internal.Builder.build_element(attrs, base.type, base.children)
+      end
+
+    reason = ~r|Svg\.color/1 requires svg/2 in animations|
+    reject(trees, reason)
+
+    renderer = start_renderer(:warn_and_skip)
+
+    for tree <- trees do
+      assert_raise ArgumentError, reason, fn -> EmergeSkia.upload_tree(renderer, tree) end
+    end
   end
 
   test "SVG interaction tints follow hover, focus and press priority and restore the previous tint" do

@@ -694,6 +694,10 @@ defmodule Emerge.UI.Internal.Validation do
 
     if is_map_key(attrs, :animate) or is_map_key(attrs, :animate_enter) or
          is_map_key(attrs, :animate_exit) or is_map_key(attrs, :animate_change) do
+      if attrs_owner != "svg/2" and animated_key?(attrs, :svg_color) do
+        raise ArgumentError, "Svg.color/1 requires svg/2 in animations, got: #{attrs_owner}"
+      end
+
       check_transform_tracks!(attrs, attrs_owner, :layout_scale, :scale)
       check_transform_tracks!(attrs, attrs_owner, :layout_rotate, :rotate)
     end
@@ -715,10 +719,17 @@ defmodule Emerge.UI.Internal.Validation do
   defp animated_key?(attrs, key) do
     Map.has_key?(Map.get(attrs, :animate_change, %{}), key) or
       Enum.any?([:animate, :animate_enter, :animate_exit], fn animation_key ->
-        attrs
-        |> Map.get(animation_key, %{})
-        |> Map.get(:keyframes, [])
-        |> Enum.any?(&Map.has_key?(&1, key))
+        # All rows own the same fields. Projection can receive an unbuilt list.
+        case Map.get(attrs, animation_key) do
+          %{keyframes: [first | _]} when is_list(first) ->
+            Enum.any?(first, &match?({^key, value} when not is_nil(value), &1))
+
+          %{keyframes: [%{^key => value} | _]} ->
+            not is_nil(value)
+
+          _ ->
+            false
+        end
       end)
   end
 end
