@@ -49,7 +49,8 @@ startup placeholders; the demo's media pipelines are not running.
 **Admission is separate.** With the default 80% spare headroom, Interaction
 failed admission even in `SHOWCASE_MODE=mount` without the moving marker.
 Both columns use 0% spare headroom, the same default 512 MiB workspace
-limit and one fresh renderer per tab. No admission policy change.
+limit and one fresh renderer per tab. No admission policy change. See the
+[workspace breakdown and first-frame experiment][workspace].
 
 A second OpenGL run with 40% headroom (480 intervals per tab) admitted all
 11 tabs and averaged at least 316 FPS on each. There were 117 late frames:
@@ -94,5 +95,6 @@ run. Do not infer a raster or skip improvement.
 
 [bench]: ../../../bench/README.md#4k-showcase-frame-throughput-linux
 [frames]: ../../../bench/showcase_frames.exs
+[workspace]: interaction-workspace.md
 [vk]: ../../../native/emerge_skia/src/session/prime_output/device.rs
 [criterion]: ../../../native/emerge_skia/benches/renderer.rs
