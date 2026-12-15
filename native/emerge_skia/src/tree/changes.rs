@@ -15,6 +15,7 @@ pub(super) enum Prior {
     PaintSize(f64, f64),
     Length(u8, f64),
     FadedLength(u8, f64, Option<u8>),
+    BoxSize([f64; 2]),
     ScaledLength(u8, f64, Option<scale::Factor>),
     Authored,
 }
@@ -464,6 +465,7 @@ impl Layers {
                     | Prior::PaintSize(..)
                     | Prior::Length(..)
                     | Prior::FadedLength(..)
+                    | Prior::BoxSize(..)
                     | Prior::ScaledLength(..)
                     | Prior::Authored
             ) {
@@ -487,6 +489,10 @@ impl Layers {
                 }
                 match &change.prior {
                     Prior::Authored => (),
+                    Prior::BoxSize([w, h]) => {
+                        old.sizing.width = Length::Px(*w);
+                        old.sizing.height = Length::Px(*h);
+                    }
                     Prior::Fields(values) => values.apply(&mut old),
                     Prior::ScaledLength(i, n, scale) => {
                         motion::fields::Field::ALL[*i as usize].write(*n, &mut old);

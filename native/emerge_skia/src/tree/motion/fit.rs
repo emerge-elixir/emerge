@@ -5,6 +5,8 @@ use changes::WrapFit;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Request {
+    ParentBox(Key),
+    CellBox(Key),
     Natural(Key, usize),
     Offer(Key, usize),
     Pool(Key, usize),
@@ -42,6 +44,63 @@ impl Track {
     }
 }
 impl Elements {
+    fn fit_box(&mut self, k: Key, viewport: [f32; 2]) {
+        let t = &self.attrs.motion.tracks[&k];
+        let MotionEffect::BoxKeys(goal) = t.source.attrs.motion_effect else {
+            unreachable!()
+        };
+        let scale = self.layout_scale(k);
+        let start = t.source.attrs.pixel_keys().map(|n| scale::pixels(n, scale));
+        let to = if self.slots[k].shape == Shape::El {
+            let p = self.layout_parent(k).expect("validated linear parent");
+            let main = usize::from(self.slots[p].shape == Shape::Column);
+            let mut room = std::array::from_fn(|i| {
+                self.curve_inner(p, i, viewport)
+                    .expect("paired parent offer")
+            });
+            room[main] = shapes::FillShares::endpoint_split(
+                self,
+                p,
+                room[main],
+                main,
+                self.layout_scale(p),
+                |_| Length::Fill,
+            )
+            .unwrap()
+            .share(1.);
+            room
+        } else if goal == BoxGoal::Fill {
+            viewport
+        } else {
+            // Passive fill has no natural extent. The moving child contributes
+            // its first keys, not a forecast or its last sampled box.
+            let child = self
+                .children(k)
+                .iter()
+                .copied()
+                .find(|&c| {
+                    matches!(
+                        self.attrs.authored(c).motion_effect,
+                        MotionEffect::BoxKeys(_)
+                    )
+                })
+                .unwrap();
+            self.attrs
+                .authored(child)
+                .pixel_keys()
+                .map(|n| scale::pixels(n, self.layout_scale(child)))
+        };
+        let spec = t.property.spec().unwrap();
+        let phase = t.current.value().unwrap();
+        let old = t.pose.pixel_keys();
+        for i in 0..2 {
+            let value = spec.pool_sample_since(phase, [start[i], to[i]], 0.);
+            if f64::from(value) / f64::from(scale) != old[i] && self.slots[k].change.prior.empty() {
+                self.slots[k].change.prior = changes::Prior::BoxSize(old);
+            }
+            self.install_length(k, i, value);
+        }
+    }
     // Admission propagates independent offers only through fixed dimensions
     // and unary/cross fill. Never substitute a viewport for an unknown offer.
     fn curve_offer(&self, k: Key, axis: usize, viewport: [f32; 2]) -> Option<f32> {
@@ -146,6 +205,16 @@ impl Elements {
                 return None;
             }
             let a = &t.source.attrs;
+            if matches!(a.motion_effect, MotionEffect::BoxKeys(_)) {
+                return Some((
+                    if self.slots[k].shape == Shape::El {
+                        Request::CellBox(k)
+                    } else {
+                        Request::ParentBox(k)
+                    },
+                    k,
+                ));
+            }
             if let Some(i) = a.shared_change_axis() {
                 return self.layout_parent(k).map(|p| (Request::Change(p, i), k));
             }
@@ -436,6 +505,7 @@ impl Elements {
         }
         for members in jobs.chunk_by(|a, b| a.0 == b.0) {
             match members[0].0 {
+                Request::ParentBox(k) | Request::CellBox(k) => self.fit_box(k, viewport),
                 Request::Natural(k, i) => {
                     self.fit_natural_curve(k, i);
                 }
@@ -477,6 +547,12 @@ impl Elements {
 }
 
 impl Attrs {
+    pub(super) fn pixel_keys(&self) -> [f64; 2] {
+        let (Length::Px(w), Length::Px(h)) = (self.sizing.width, self.sizing.height) else {
+            unreachable!("paired pixel keys")
+        };
+        [w, h]
+    }
     fn shared_change_axis(&self) -> Option<usize> {
         match self.allocation_effect() {
             MotionEffect::ShareWidth => Some(0),

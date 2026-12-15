@@ -151,6 +151,14 @@ impl Batch {
     fn check_content_site(&self, e: &Elements, id: u64) -> Result<()> {
         self.check_exit_site(e, id)?;
         let (shape, owner) = self.declaration(e, id);
+        if shape == Shape::El
+            && matches!(owner.motion_effect, MotionEffect::BoxKeys(_))
+            && !self
+                .site_parent(e, id)
+                .is_some_and(|p| matches!(self.declaration(e, p).0, Shape::Row | Shape::Column))
+        {
+            return Err("paired fill keys require an ordinary linear parent".into());
+        }
         let returned = self
             .get(id)
             .and_then(|s| s.stats.captured_mixed_fill())

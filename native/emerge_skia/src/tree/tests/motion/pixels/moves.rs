@@ -276,7 +276,9 @@ fn a_two_axis_move_keeps_one_phase_across_linear_wrap_float_and_front_roles() {
                     let symbolic = keys(&[vec![1, 0], vec![2, 0]]);
                     assert_eq!(
                         p.apply(&set(2, 4, block(&[symbolic])), 1.).err().as_deref(),
-                        Some("unsupported animation keyframe field: expected pixel length")
+                        Some(
+                            "paired dimensions require one moving cell and at most one passive fill in an independent Row or Column"
+                        )
                     );
                     let edit = patch(
                         1,

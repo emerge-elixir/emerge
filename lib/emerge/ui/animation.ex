@@ -162,6 +162,13 @@ defmodule Emerge.UI.Animation do
   its allocation until their group can release together. Loops are not finite
   waiters. Text, images, scroll clipping and hit regions follow the real layout.
 
+  A two-key animation can take both pixel dimensions of an El to `fill()`
+  together in a fixed Row or Column, alone or with a passive fill sibling.
+  The linear parent can itself animate from pixels to viewport fill, or
+  once to content. Use an unpadded, untransformed pair without a gap.
+  Moving the El preserves elapsed time and resolves both dimensions against
+  the new parent, not the last displayed parent.
+
   In a wrapped Row with an independent pixel or fill width, once-only width
   tracks on empty cells can go from pixels to plain or weighted fill. They divide
   the destination line after paying gaps, passive widths, minima and caps. A sole

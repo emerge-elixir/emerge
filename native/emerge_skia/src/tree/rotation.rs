@@ -8,6 +8,7 @@ use operands::Operands;
 /// local width first; that width need not depend on its parent's split.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Dependencies {
+    boxes: u8,
     pub height_reader: bool,
     row_widths: u8,
     pub reflows_height: bool,
@@ -124,6 +125,7 @@ impl Dependencies {
 
     pub fn union(self, child: Self) -> Self {
         Self {
+            boxes: self.boxes.saturating_add(child.boxes),
             height_reader: self.height_reader || child.height_reader,
             row_widths: self.row_widths
                 | child.row_widths
@@ -394,6 +396,33 @@ impl Subtree {
             && !a.scroll.port()
             && a.rotation == Rotation::default()
             && a.layout_scale.is_none();
+        let paired = matches!(a.motion_effect, MotionEffect::BoxKeys(_));
+        if paired
+            && shape == Shape::El
+            && (self.mounted_enter || self.mounts != 0 || kids.pool & Dependencies::NONEMPTY != 0)
+        {
+            return Err("paired dimension keys require a leaf El".into());
+        }
+        if kids.boxes != 0 || paired && shape != Shape::El {
+            let axis = usize::from(shape == Shape::Column);
+            if !matches!(shape, Shape::Row | Shape::Column)
+                || !(paired
+                    || stationary
+                        && [b.width, b.height]
+                            .iter()
+                            .all(|l| matches!(l,Length::Px(v) if *v<=wire::CHANGE_WIDTH_LIMIT)))
+                || kids.boxes != 1
+                || !matches!(
+                    (self.direct, kids.roles(axis), kids.roles(1 - axis)),
+                    (1, 8, 8) | (2, 10, 10)
+                )
+                || self.mounts != 0
+                || a.space_evenly
+                || a.main_spacing(axis).charge() != 0.
+            {
+                return Err("paired dimensions require one moving cell and at most one passive fill in an independent Row or Column".into());
+            }
+        }
         let plain_pair = self.direct == 2 && stationary;
         let multi_forward = stationary
             && self.finite_pool(usize::from(shape == Shape::Column))
@@ -693,6 +722,7 @@ impl Subtree {
         // An ineligible edge poisons every projection instead of resembling
         // a finite owner once unioned with a looping sibling.
         let role = |i: usize| match [b.width, b.height][i] {
+            _ if empty_slot && matches!(a.motion_effect, MotionEffect::BoxKeys(_)) => 8,
             Length::Fill if empty_slot && a.loop_axis() == Some(i) => 1,
             Length::Fill if empty_slot && plain => 2,
             Length::Px(v) if empty_slot && plain && v <= wire::ENTER_OFFSET_LIMIT => 4,
@@ -713,6 +743,7 @@ impl Subtree {
                 && a.motion_effect.keyframe_axis() == Some(0)
                 && matches!(a.shape_at[2], LOOP_FORWARD | PIXEL_TO_WEIGHT);
         self.own = Dependencies {
+            boxes: u8::from(matches!(a.motion_effect, MotionEffect::BoxKeys(_))),
             row_widths: (u8::from(fill_enter) * Dependencies::REGULAR)
                 | (u8::from(fill_enter && b.width != Length::Fill) * Dependencies::SOLO)
                 | (u8::from(!wrap_peer) * Dependencies::INVALID_WRAP_PEER)

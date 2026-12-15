@@ -99,6 +99,9 @@ defmodule EmergeSkia.FeatureProjection do
 
     child_site =
       cond do
+        paired_box?(e, host) ->
+          if e.type == :row, do: :keyframe_row, else: :keyframe_column
+
         fill_entrance_pair?(e) ->
           :fill_entrance_pair
 
@@ -928,6 +931,52 @@ defmodule EmergeSkia.FeatureProjection do
 
   defp pool_keys(_, _, _), do: nil
 
+  defp paired_box?(%{type: k, attrs: a, children: kids, nearby: []}, host)
+       when k in [:row, :column] and length(kids) in 1..2 do
+    role = fn %{attrs: attrs} = c ->
+      if viewport_cell?(c) and natural_geometry?(attrs) and unpadded?(attrs) and
+           attrs[:align_x] in [nil, :left] and attrs[:align_y] in [nil, :top] do
+        cond do
+          box_goal(attrs) == :fill ->
+            :moving
+
+          is_nil(attrs[:animate]) and attrs[:width] == :fill and attrs[:height] == :fill ->
+            :passive
+
+          true ->
+            :invalid
+        end
+      end
+    end
+
+    natural_geometry?(a) and a[:space_evenly] != true and zero_insets?(a[:spacing]) and
+      ((is_nil(a[:animate]) and pixel_operand?(a[:width]) and pixel_operand?(a[:height])) or
+         (host == :root and unpadded?(a) and box_goal(a) in [:fill, :content])) and
+      Enum.map(kids, role) in [[:moving], [:moving, :passive], [:passive, :moving]]
+  end
+
+  defp paired_box?(_, _), do: false
+
+  defp box_goal(%{animate: anim}) do
+    case Emerge.Engine.AttrValidation.normalize_animation!(anim) do
+      %{
+        keyframes: [
+          %{width: {:px, w}, height: {:px, h}} = first,
+          %{width: goal, height: goal} = last
+        ],
+        repeat: r
+      }
+      when map_size(first) == 2 and map_size(last) == 2 and w <= 65_536 and h <= 65_536 and
+             (goal == :fill or (goal == :content and r in [:once, 1])) ->
+        goal
+
+      _ ->
+        nil
+    end
+  end
+
+  defp box_goal(_), do: nil
+
   defp fill_entrance_pair?(%{type: kind, attrs: a, children: [x, y]} = lane)
        when kind in [:row, :column] do
     axis = if kind == :row, do: :width, else: :height
@@ -1235,7 +1284,7 @@ defmodule EmergeSkia.FeatureProjection do
 
           # The parent checked the whole pool, including each regular owner.
           if rail_width?(host, element, spec) and
-               (cross_loop?(element, spec, host, incoming) or
+               (paired_box?(element, host) or cross_loop?(element, spec, host, incoming) or
                   site in [:keyframe_row, :keyframe_column] or
                   natural_parent?(element, spec, {host, incoming}) or
                   moving_main?(element, {host, incoming}) or

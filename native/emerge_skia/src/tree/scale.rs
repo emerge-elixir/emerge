@@ -156,6 +156,11 @@ impl Inputs {
         }
         let mut next = self.font(a, scale);
         let viewport = a.motion_effect.viewport_axis();
+        if matches!(a.motion_effect, MotionEffect::BoxKeys(_))
+            && (shape == Shape::El) == (self.height_site == HeightSite::Root)
+        {
+            return Err("a paired linear parent must own the viewport".into());
+        }
         let cross = |axis| {
             self.offers & (16u8 << axis) != 0
                 && (axis == 0 || a.align[1].is_none_or(|v| v == super::Alignment::Start))

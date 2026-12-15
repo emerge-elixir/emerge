@@ -74,6 +74,38 @@ defmodule EmergeSkia.LiveLengthChangeTest do
   defp viewport_lane(:column), do: {{10, 80}, &column/2, &height/1, width(fill()), 40}
 
   for policy <- [:reject, :warn_and_skip], axis <- [:row, :column] do
+    test "#{policy} resolves both fill axes together in a #{axis}" do
+      lane = if unquote(axis) == :row, do: &row/2, else: &column/2
+
+      scene = fn ->
+        box = fn px0, ms ->
+          Animation.animate(
+            [[width(px(px0)), height(px(px0))], [height(fill()), width(fill())]],
+            ms,
+            :linear
+          )
+        end
+
+        lane.([box.(40, 500)], [
+          el([Background.color(:red), box.(8, 500)], none()),
+          el([Background.color(:blue), width(fill()), height(fill())], none())
+        ])
+      end
+
+      Headless.mount({80, 80}, scene, [], unsupported_features: unquote(policy))
+
+      pixel = fn bytes, x, y ->
+        {i, j} = if unquote(axis) == :row, do: {x, y}, else: {y, x}
+        binary_part(bytes, 4 * (j * 80 + i), 4)
+      end
+
+      red = <<255, 0, 0, 255>>
+      blue = <<0, 0, 255, 255>>
+      Headless.pixels_matching(&(pixel.(&1, 7, 7) == red and pixel.(&1, 8, 7) == blue))
+      Headless.pixels_matching(&(pixel.(&1, 14, 20) == red and pixel.(&1, 30, 20) == blue))
+      Headless.pixels_matching(&(pixel.(&1, 39, 79) == red and pixel.(&1, 40, 79) == blue))
+    end
+
     test "#{policy} starts a shared #{axis} size and alpha change at entrance release" do
       {size, lane, length, cross, stride} = viewport_lane(unquote(axis))
 

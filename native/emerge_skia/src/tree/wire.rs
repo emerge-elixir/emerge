@@ -464,6 +464,7 @@ fn decode_funded(
     let mut entrance = None;
     let mut fill_enter_at = None;
     let (mut fade_enter, mut fade_return) = (None, None);
+    let mut box_keys = None;
     let mut still_fill = false;
     let mut still_font_enter = None;
     let (mut layout_angle, mut paint_angle, mut paint_scale) = (false, false, false);
@@ -599,7 +600,9 @@ fn decode_funded(
                 match regular::Spec::decode(raw, data) {
                     Ok(s) => regular = Some(s),
                     Err(e) if matches!(shape, Shape::El | Shape::Row | Shape::Column) => {
-                        if shape == Shape::El
+                        if let Some(keys) = regular::Spec::box_keys(data) {
+                            box_keys = Some(keys);
+                        } else if shape == Shape::El
                             && let Some((i, _)) = regular::Spec::mixed_fill(data, false)
                         {
                             fade_return = Some(i);
@@ -692,6 +695,37 @@ fn decode_funded(
     for (i, pixel) in pixel_axes.into_iter().enumerate() {
         if a.exit_axes() & (1 << i) != 0 && pixel {
             a.declared_axes[i] = DeclaredAxis::Pixel;
+        }
+    }
+    if let Some(([w, h], goal)) = box_keys {
+        if shape == Shape::El && goal == BoxGoal::Content
+            || entrance.is_some()
+            || fade_enter.is_some()
+            || fill_enter_at.is_some()
+            || still_enter.is_some()
+            || still_font_enter.is_some()
+            || declared_change.is_some()
+            || a.animation.has_exit()
+            || states.any()
+            || a.scroll.port()
+            || layout_angle
+            || a.layout_scale.is_some()
+            || a.sizing.padding != [0.; 4]
+            || a.decor.border != [0.; 4]
+        {
+            return Err("paired dimension keys require an independent untransformed box".into());
+        }
+        a.sizing.width = Length::Px(w);
+        a.sizing.height = Length::Px(h);
+        a.declared_axes = [DeclaredAxis::Pixel; 2];
+        a.line_floor = None;
+        a.height_floor = None;
+        largest_px[0] = largest_px[0].max(w);
+        largest_px[1] = largest_px[1].max(h);
+        if live {
+            a.motion_effect = MotionEffect::BoxKeys(goal);
+        } else {
+            a.animation = AnimationDecl::default();
         }
     }
     if fade_enter.is_some() || fade_return.is_some() {

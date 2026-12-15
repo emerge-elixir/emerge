@@ -160,7 +160,12 @@ impl Sample {
             Self::Value(pos) if cached.is_some_and(|s| s.fill_scalar) => {
                 cached.unwrap().apply(&raw.raw, pos, a)
             }
-            Self::Value(_) if a.motion_effect.resolved_axis().is_some() => false,
+            Self::Value(_)
+                if a.motion_effect.resolved_axis().is_some()
+                    || matches!(a.motion_effect, MotionEffect::BoxKeys(_)) =>
+            {
+                false
+            }
             Self::Value(pos) => {
                 let (spec, pos) = raw
                     .raw
@@ -252,7 +257,8 @@ impl Track {
     }
     fn needs_length_fit(&self) -> bool {
         !matches!(self.property, Property::ChangeSize(_) | Property::Exit(..))
-            && self.source.attrs.motion_effect.resolved_axis().is_some()
+            && (self.source.attrs.motion_effect.resolved_axis().is_some()
+                || matches!(self.source.attrs.motion_effect, MotionEffect::BoxKeys(_)))
     }
     fn remember(&mut self, change: &mut changes::Change) {
         if change.cold
@@ -262,6 +268,10 @@ impl Track {
                 .as_ref()
                 .is_some_and(|r| !Arc::ptr_eq(&r.block, &self.source))
         {
+            return;
+        }
+        if matches!(self.pose.motion_effect, MotionEffect::BoxKeys(_)) {
+            change.prior = changes::Prior::BoxSize(self.pose.pixel_keys());
             return;
         }
         if let Some((axis, value)) = self.fitted() {

@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 pub(super) mod accordion;
 pub(super) mod adjacent;
 mod borders;
+mod box_keys;
 mod disjoint;
 mod enter;
 mod exit;

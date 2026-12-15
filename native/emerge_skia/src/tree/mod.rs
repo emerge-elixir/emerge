@@ -347,6 +347,12 @@ enum PaintDemand {
     FontMaterial,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum BoxGoal {
+    #[default]
+    Fill,
+    Content,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum MotionEffect {
     #[default]
     None,
@@ -374,6 +380,7 @@ enum MotionEffect {
     FrozenReveal,
     // Literal main-axis regular track on the allocating Row or Column itself.
     MainPixels,
+    BoxKeys(BoxGoal),  // both dimensions use one regular phase
     NaturalParent(u8), // root linear main axis, measured from its independent literal child
     ViewportWidth,
     ViewportHeight,
@@ -464,7 +471,10 @@ impl MotionEffect {
     fn length_table(self) -> bool {
         self.keyframe_axis().is_some()
             || self.viewport_axis().is_some()
-            || matches!(self, Self::FillEnter | Self::NaturalParent(_))
+            || matches!(
+                self,
+                Self::FillEnter | Self::NaturalParent(_) | Self::BoxKeys(_)
+            )
     }
     fn moving_main(self) -> bool {
         self == Self::MainPixels || self.viewport_axis().is_some()

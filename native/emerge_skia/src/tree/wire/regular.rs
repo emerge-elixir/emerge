@@ -420,6 +420,39 @@ impl StillLengths {
     }
 }
 impl Spec {
+    // A joint pair has independent row order but exactly one key per axis.
+    pub(super) fn box_keys(data: &[u8]) -> Option<([f64; 2], BoxGoal)> {
+        let mut r = Reader(data);
+        if r.count().ok()? != 2 {
+            return None;
+        }
+        let mut dimensions = || {
+            let mut row = Reader(r.block().ok()?);
+            if row.count().ok()? != 2 {
+                return None;
+            }
+            let mut values = [None; 2];
+            for _ in 0..2 {
+                let i = row.byte().ok()?.checked_sub(1)? as usize;
+                *values.get_mut(i)? = Some(row.animation_length(true).ok()?);
+            }
+            row.0.is_empty().then_some([values[0]?, values[1]?])
+        };
+        let [Length::Px(w), Length::Px(h)] = dimensions()? else {
+            return None;
+        };
+        if w.max(h) > ENTER_OFFSET_LIMIT {
+            return None;
+        }
+        let goal = match dimensions()? {
+            [Length::Fill, Length::Fill] => BoxGoal::Fill,
+            [Length::Content, Length::Content] => BoxGoal::Content,
+            _ => return None,
+        };
+        let (ms, _, cycles) = timing(&mut r, false).ok()?;
+        check_duration(ms, cycles).ok()?;
+        (goal == BoxGoal::Fill || cycles == Some(1)).then_some(([w, h], goal))
+    }
     // In a mixed two-row handoff, the allocation solver reads the
     // length while ordinary sampling reads opacity or layout scale. Field order is
     // immaterial; both belong to the same table and installed clock.
@@ -733,14 +766,18 @@ impl Spec {
     }
     pub fn from_attrs(a: &Attrs, raw: &[u8]) -> Self {
         let data = Reader(&raw[a.animation.offset()..]).block().unwrap();
-        Self::read_rows(
+        let mut spec = Self::read_rows(
             raw,
             data,
             (a.motion_effect.length_table() || a.mixed_fill_axis().is_some())
                 .then_some(a.shape_at[3]),
             a.motion_effect.material(),
         )
-        .expect("validated regular spec")
+        .expect("validated regular spec");
+        if matches!(a.motion_effect, MotionEffect::BoxKeys(_)) {
+            spec.fill_scalar = false;
+        }
+        spec
     }
     fn read(raw: &[u8], data: &[u8]) -> Result<Self> {
         Self::read_rows(raw, data, None, true)
