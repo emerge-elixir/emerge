@@ -265,11 +265,16 @@ the default budget.
 rendering. At default credit, all 12 advance and sweep cases had lower
 median and p95 than `b25489e3` and `cbe484e6`. GL ledger reverse did not
 improve. More frequent snapshot renewal and overlapping fresh export
-allocation with layout were inconclusive and reverted. Use `c0628b53` as
-the next baseline with the same input path in both arms. Keep the faster
-previous control where applicable. Reprice GPU drawing by comparing cache
-selection to batched replay without snapshots before expanding admission.
-Test real pressure, cold denials and live document churn before rollout.
+allocation with layout were inconclusive and reverted.
+
+[GPU edge pricing][edges] compares `04620f5e` with `c0628b53` twice and
+adds a same-build batched control without snapshots. Earlier renewal and
+faster glyph lookup help 3 px advance, especially on ledger. Tiled Cards
+advance p95 is uncertain. **No general 11 px sweep win:** ledger sweep
+stores nearly doubled. Keep `c0628b53` where faster alongside the new
+`04620f5e` baseline. Reduce fast-pan copies and investigate tail outliers
+before expanding admission. Test real pressure, cold denials and live
+document churn before rollout.
 
 - [ ] Hook [Window and selected segments][window] after existing projection.
       Compare direct replay, whole local rows, then fixed content-space strips
@@ -498,6 +503,7 @@ public policy knobs.
 [glyph-batch]: checkpoints/performance/port-glyph-batch.md
 [renewal]: checkpoints/performance/port-renewal.md
 [input]: checkpoints/performance/port-input.md
+[edges]: checkpoints/performance/port-edges.md
 [layers]: ../native/emerge_skia/src/tree/layers.rs
 [paint]: ../native/emerge_skia/src/tree/paint.rs
 [scroll]: retained-scroll-composition.md#measured-work-cards--view-source

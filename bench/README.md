@@ -159,8 +159,11 @@ receipt. For a [slice comparison][delta], run the previous and candidate
 release NIFs with `bench-diagnostics` and `EMERGE_BENCH_PORT=1` on **both**.
 Use separate VMs, the same harness, `CARDS_WIRE` upload and output layout.
 Alternate order within matched rounds. Omit `EMERGE_BENCH_PORT` only for
-the separate direct control. GPU port replay also batches eligible warm
-text runs. The [glyph batch comparison][glyph-batch] rotates three release
+the separate unbatched direct control. To isolate GPU snapshot costs,
+use `EMERGE_BENCH_PORT=batch` on PRIME for [batched replay][edges] with
+no selection, residency or snapshots. Unlike a zero-byte budget, this
+still batches eligible warm glyphs. Check zero candidates and charges.
+The [glyph batch comparison][glyph-batch] rotates three release
 builds to measure it against both earlier automatic implementations.
 For [denied renewals][renewal], set `EMERGE_BENCH_PORT_BYTES=917504`
 in both VMs for Cards or ledger. Repeat with that variable unset to
@@ -175,6 +178,7 @@ isolates 512 disjoint jumps instead of four 128-event traces. For PRIME,
 compare selection and direct replay within one session. See the
 [residency checkpoint][residency] for controls and accounting boundaries.
 
+[edges]: ../plans/checkpoints/performance/port-edges.md
 [input]: ../plans/checkpoints/performance/port-input.md
 [renewal]: ../plans/checkpoints/performance/port-renewal.md
 [glyph-batch]: ../plans/checkpoints/performance/port-glyph-batch.md
