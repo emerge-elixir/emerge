@@ -50,7 +50,13 @@ defmodule ScrollFrames do
       assets: [otp_app: :emerge]
     }
 
-    for trace <- [:reverse, :advance, :sweep, :jumps] do
+    # Isolate the no-reuse control from the earlier sessions. Its four
+    # consecutive blocks separate a cold tail from sustained selector cost.
+    jumps_only = System.get_env("SCROLL_JUMPS") == "1"
+    traces = if jumps_only, do: [:jumps], else: [:reverse, :advance, :sweep, :jumps]
+    count = if jumps_only, do: 512, else: 128
+
+    for trace <- traces do
       {:ok, r} = EmergeSkia.start(config)
 
       try do
@@ -60,7 +66,7 @@ defmodule ScrollFrames do
         check(frames, reference, frame(), trace, 0)
 
         {ns, _} =
-          Enum.map_reduce(1..128, 0, fn i, previous ->
+          Enum.map_reduce(1..count, 0, fn i, previous ->
             offset = offset(trace, i)
             event = {:pointer_scroll, {{0, previous - offset}, {200, 200}}}
             start = System.monotonic_time(:nanosecond)
@@ -72,20 +78,26 @@ defmodule ScrollFrames do
           end)
 
         unless reference do
-          sorted = Enum.sort(ns)
-          late = Enum.count(ns, &(&1 * 240 > 1_000_000_000))
+          report(trace, ns)
 
-          IO.puts(
-            Enum.join(
-              [trace, div(Enum.sum(ns), 128), Enum.at(sorted, 63), Enum.at(sorted, 121), late],
-              ","
-            )
-          )
+          if jumps_only do
+            for {block, i} <- Enum.with_index(Enum.chunk_every(ns, 128), 1),
+                do: report("block#{i}", block)
+          end
         end
       after
         :ok = EmergeSkia.stop(r)
       end
     end
+  end
+
+  defp report(trace, ns) do
+    n = length(ns)
+    sorted = Enum.sort(ns)
+    late = Enum.count(ns, &(&1 * 240 > 1_000_000_000))
+    p50 = Enum.at(sorted, div(n, 2) - 1)
+    p95 = Enum.at(sorted, div(n * 95 - 1, 100))
+    IO.puts(Enum.join([trace, div(Enum.sum(ns), n), p50, p95, late], ","))
   end
 
   defp offset(:reverse, i), do: 30 + rem(i - 1, 2)
