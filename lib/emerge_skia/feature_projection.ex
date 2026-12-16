@@ -26,6 +26,8 @@ defmodule EmergeSkia.FeatureProjection do
   @max_change_width 1 <<< 64
   @containers [:el, :row, :column, :wrapped_row, :wrapped_column, :paragraph, :text_column]
   @paint_boxes @containers ++ [:image, :video, :text_input, :multiline, :slider]
+  @typography_owners @containers ++ [:text, :text_input, :multiline]
+  @metrics [:font_size, :font_letter_spacing, :font_word_spacing]
   @solid_paint [
     :background,
     :font_color,
@@ -1303,7 +1305,7 @@ defmodule EmergeSkia.FeatureProjection do
   end
 
   defp narrow_metrics?(attrs) do
-    Enum.all?([:font_size, :font_letter_spacing, :font_word_spacing], fn k ->
+    Enum.all?(@metrics, fn k ->
       case attrs do
         %{^k => n} -> is_number(n) and n >= 0 and n <= 65_536
         %{} -> true
@@ -1604,7 +1606,8 @@ defmodule EmergeSkia.FeatureProjection do
 
   @inks [:background, :border_color, :font_color, :svg_color]
   defp exit_axes(%{keyframes: [first | _] = rows} = spec, attrs, kind) do
-    # Normalized gaps, sides and corners have fixed sizes. Only ink can vary.
+    # Metrics and normalized geometry have fixed sizes. Only ink can vary.
+    metrics = Enum.filter(@metrics, &Map.has_key?(first, &1))
     inks = Enum.filter([:box_shadow | @inks], &Map.has_key?(first, &1))
 
     fields =
@@ -1613,9 +1616,11 @@ defmodule EmergeSkia.FeatureProjection do
         &Map.has_key?(first, &1)
       ) ++ inks
 
-    if (fields == [] or kind in @paint_boxes or fields == [:font_color]) and
+    if (metrics == [] or kind in @typography_owners) and
+         (fields == [] or kind in @paint_boxes or fields == [:font_color]) and
          (:svg_color not in inks or (kind == :image and attrs[:svg_expected] == true)) and
          (inks == [] or (paint_rows?(rows, inks, :exit) and exit_source?(attrs, inks))) do
+      fields = metrics ++ fields
       keys = if fields == [], do: rows, else: Enum.map(rows, &Map.drop(&1, fields))
       exit_lengths(%{spec | keyframes: keys}, attrs)
     end
@@ -1969,7 +1974,7 @@ defmodule EmergeSkia.FeatureProjection do
         false
 
       not scaled? and fields -- [:font_size, :font_color | gaps] == [] and
-        kind in (@containers ++ [:text, :text_input, :multiline]) and
+        kind in @typography_owners and
           (:font_color not in fields or solid_rows?(spec.keyframes, [:font_color])) ->
         true
 

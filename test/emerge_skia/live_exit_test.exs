@@ -218,6 +218,58 @@ defmodule EmergeSkia.LiveExitTest do
       end)
     end
 
+    test "#{policy} exits from inherited typography and preserves a child's overrides" do
+      scene = fn fields ->
+        row(
+          [
+            width(fill()),
+            height(fill()),
+            Font.size(10),
+            Font.letter_spacing(-1),
+            Font.word_spacing(2),
+            Font.color(:red)
+          ],
+          [
+            row([key(:group) | fields], [
+              text("Hi a"),
+              el(
+                [Font.size(9), Font.letter_spacing(0), Font.word_spacing(0), Font.color(:blue)],
+                text("fix")
+              )
+            ])
+          ]
+        )
+      end
+
+      target = [Font.size(14), Font.letter_spacing(1), Font.word_spacing(-1), Font.color(:green)]
+
+      keys = [
+        [Font.size(30), Font.letter_spacing(4), Font.word_spacing(4), Font.color(:white)],
+        target,
+        target
+      ]
+
+      tree = scene.([Animation.animate_exit(keys, 600, :linear)])
+      start = detached(scene.([]))
+      last = detached(scene.(target))
+      assert detached(tree) == start
+      assert start != last
+
+      {pid, _} =
+        Headless.mount({80, 16}, fn -> tree end, [], unsupported_features: unquote(policy))
+
+      Headless.pixels_matching(&(&1 == start))
+
+      send(
+        pid,
+        {:scene,
+         fn -> row([width(fill()), height(fill()), Font.size(20), Font.color(:black)], []) end}
+      )
+
+      assert Headless.pixels() == start
+      Headless.pixels_matching(&(&1 == last))
+    end
+
     test "#{policy} a rejected final key preserves the signed spacing exit and its peer" do
       scene = fn name ->
         first = [spacing(3), Background.color(:red)]
@@ -510,6 +562,25 @@ defmodule EmergeSkia.LiveExitTest do
       end)
 
       Headless.pixels_matching(&(&1 == :binary.copy(<<0>>, 80 * 16 * 4)))
+    end
+
+    test "#{policy} checks the last typography key before replacing the installed policy" do
+      frame = fn color ->
+        [Font.size(13), Font.letter_spacing(-1), Font.word_spacing(2), Font.color(color)]
+      end
+
+      strip = fn fields ->
+        strip_with([el([key(:card), height(fill()) | fields], text("Hi a"))])
+      end
+
+      scene = fn name ->
+        keys = List.duplicate(frame.(:green), 32) ++ [frame.(name)]
+        strip.([Font.size(9), Animation.animate_exit(keys, 600, :linear)])
+      end
+
+      exit_after_rejected_patch(unquote(policy), scene, :green)
+      target = detached(strip.(frame.(:green)))
+      Headless.pixels_matching(&(&1 == target))
     end
 
     test "#{policy} validates later font stops and retains the accepted revision for retry" do

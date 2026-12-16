@@ -1270,6 +1270,29 @@ impl Layers {
         };
         Some((outer - (pixels(b.padding[0], s) + pixels(b.padding[2], s))).max(0.))
     }
+    pub(super) fn exit_frame(
+        &mut self,
+        e: &Elements,
+        workspace: Option<std::sync::Arc<std::sync::Mutex<storage::Grant>>>,
+    ) -> Option<motion::exit::Frame> {
+        self.exits.frame(
+            e,
+            |k| {
+                let ctx = self.context[k];
+                motion::exit::Installed::at(
+                    k,
+                    e,
+                    &self.frames,
+                    &self.paint,
+                    ctx.inputs.size,
+                    ctx.spacing.0,
+                )
+            },
+            &self.local_frames,
+            &self.scroll,
+            workspace,
+        )
+    }
     fn effective_inputs(&self, e: &Elements, k: Key) -> Inputs {
         let inputs = e.layout_inputs(k);
         if self.text.strikes.styled() || inputs.upper_scale != 0. {
@@ -1340,6 +1363,9 @@ impl Layers {
             text_align,
         };
         if changed(&mut self.context, k, next) {
+            if inputs_changed && e.attrs[k].animation.has_exit() {
+                self.exits.changed(k);
+            }
             if site_changed {
                 if e.slots[k].stats.own.height_reader
                     || (shape == Shape::Text && e.attrs[k].multiline)

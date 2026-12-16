@@ -2678,14 +2678,9 @@ impl Tree {
         } else {
             None
         };
-        let mut exit_frame = self.layers.exits.frame(
-            &self.elements,
-            &self.layers.frames,
-            &self.layers.local_frames,
-            &self.layers.paint,
-            &self.layers.scroll,
-            self.workspace.clone(),
-        )?;
+        let mut exit_frame = self
+            .layers
+            .exit_frame(&self.elements, self.workspace.clone())?;
         exit_frame.values = values;
         let size_frame = self.elements.attrs.motion.size_frame(&exit_frame)?;
         o.install();

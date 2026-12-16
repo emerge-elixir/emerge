@@ -401,7 +401,10 @@ enum MotionEffect {
     ContentWidth,
     ContentHeight,
     // Private visual sample only; not a change policy or a clock.
-    FrozenReveal,
+    Frozen {
+        reveal: bool,
+        font_size: bool,
+    },
     // Literal main-axis regular track on the allocating Row or Column itself.
     MainPixels,
     ReflowDriver(u8), // has an independent offer; its parent owns the change
@@ -492,6 +495,16 @@ impl Attrs {
 }
 const RESET_POOL_LIMIT: usize = 8;
 impl MotionEffect {
+    fn samples_font_size(self) -> bool {
+        matches!(
+            self,
+            Self::FontMetrics
+                | Self::Frozen {
+                    font_size: true,
+                    ..
+                }
+        )
+    }
     fn paired_paint(self) -> bool {
         matches!(self, Self::PaintSize(..) | Self::ChangeGroup(_, Some(_)))
     }
@@ -628,7 +641,7 @@ struct Attrs {
     weight: Option<text::Weight>,
     italic: Option<bool>,
     text_align: Option<Alignment>,
-    font_size: Option<f64>,
+    font_size: scale::FontSize,
     font_spacing: [Option<f64>; 2],
     layout_scale: Option<scale::Factor>,
     motion_scale_range: [f32; 2],
@@ -718,7 +731,10 @@ impl Attrs {
         (self.secondary_policy_at >> 30) as u8
     }
     fn reveals_size(&self) -> bool {
-        self.motion_effect == MotionEffect::FrozenReveal || self.changes_size()
+        matches!(
+            self.motion_effect,
+            MotionEffect::Frozen { reveal: true, .. }
+        ) || self.changes_size()
     }
     fn change_pixel_axes(&self) -> u8 {
         match self.motion_effect {

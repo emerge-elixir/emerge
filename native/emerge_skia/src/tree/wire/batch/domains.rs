@@ -239,6 +239,18 @@ impl Batch {
                 nested,
                 s.map_or_else(|| &e.slots[old.unwrap()].stats, |s| &s.stats),
             )?;
+            // Keep resource keys based on the frozen declaration, not the
+            // current tick. The private pose additionally bounds destinations
+            // from a newer policy that may never have been displayed.
+            if let Site::Private(k, _) = site
+                && !scale::pixels(
+                    e.attrs[k].largest_length_px,
+                    next.scale.max(next.upper_scale),
+                )
+                .is_finite()
+            {
+                return Err("exit geometry exceeds device range".into());
+            }
             if e.attrs.version.is_some()
                 && a.animation.has_exit()
                 && !scale::pixels(ENTER_OFFSET_LIMIT, next.scale).is_finite()

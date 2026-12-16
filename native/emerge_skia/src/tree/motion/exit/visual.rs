@@ -220,19 +220,19 @@ impl Visual {
         mask: u8,
         single: Option<&str>,
         child_policy: Option<&declaration::Block>,
-        inherited: Option<&Inherited>,
+        inherited: Sources<'_>,
         q: &mut storage::Allowance,
     ) -> Result<Arc<declaration::Block>, String> {
         let b = &r.block;
         let value = single.or(self.value.as_deref()).map(str::as_bytes);
-        if self.pose.is_none() && value.is_none() && self.resolved.is_none() && inherited.is_none()
+        if self.pose.is_none() && value.is_none() && self.resolved.is_none() && !inherited.needed()
         {
             return Ok(b.clone());
         }
         let mut a = self.pose.clone().unwrap_or_else(|| b.styled(mask).clone());
 
         let bound = b.raw.len()
-            + inherited.map_or(Ok(0), Inherited::bytes)?
+            + inherited.ink.map_or(Ok(0), Inherited::bytes)?
             + value.map_or(0, <[u8]>::len)
             + usize::from(a.decor.sampled_padding()) * 33
             + if self.sample.is_some_and(|(s, _)| s.material.is_some()) {
@@ -279,8 +279,19 @@ impl Visual {
                 }
             }
         }
-        if let Some(font) = inherited {
+        if let Some(font) = inherited.ink {
             font.freeze(&mut a, &mut raw);
+        }
+        if let Some((shown, _)) = inherited.metrics {
+            // Local operands are already exact. Inherited values are device
+            // pixels; convert once at the installed root, not the new parent.
+            if a.font_size == scale::FontSize::Inherit {
+                a.font_size = shown.size.freeze(shown.pose.scale);
+            }
+            for (gap, v) in a.font_spacing.iter_mut().zip(shown.spacing) {
+                let gap = gap.get_or_insert_with(|| f64::from(v) / f64::from(shown.pose.scale));
+                a.largest_length_px = a.largest_length_px.max(scale::pen_extent(*gap));
+            }
         }
         if let Some(v) = value {
             a.leaf = decoration::Bytes {
@@ -306,10 +317,9 @@ impl Visual {
         if b.attrs.animation.has_exit() {
             a.animation.declare_exit();
         }
-        a.motion_effect = if a.reveals_size() {
-            MotionEffect::FrozenReveal
-        } else {
-            MotionEffect::None
+        a.motion_effect = MotionEffect::Frozen {
+            reveal: a.reveals_size(),
+            font_size: inherited.metrics.is_some_and(|(_, size)| size),
         };
         Ok(Arc::new(declaration::Block {
             attrs: a,

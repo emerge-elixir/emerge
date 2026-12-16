@@ -246,7 +246,7 @@ impl States {
                             16 | 18..=20 => {
                                 r.font_attr(tag, &mut next, catalog)?;
                                 if tag == 16 {
-                                    fonts.sizes[i] = next.font_size.unwrap().to_bits() + 1;
+                                    fonts.sizes[i] = next.font_size.local().unwrap().to_bits() + 1;
                                 } else {
                                     fonts.faces |= match tag {
                                         18 => next.family.unwrap().bit(),

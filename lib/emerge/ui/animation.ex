@@ -184,6 +184,13 @@ defmodule Emerge.UI.Animation do
   example, changing a single outer shadow to an inner shadow fades the
   outer one out while the inner one appears.
 
+  On layout containers, text and text inputs, `Font.size/1`,
+  `Font.letter_spacing/1` and `Font.word_spacing/1` can exit separately,
+  together or alongside `Font.color/1`. Each starts from its displayed
+  value, even when inherited. With no declaration, size starts at 16 and
+  spacing at zero. Both spacings can be negative. Text rewraps as the
+  metrics change. Descendants keep any values they set themselves.
+
   `Font.color/1` exits start from the displayed text color or gradient, even
   when inherited. With no color anywhere in the parent chain, text starts
   black. Descendants with their own font color keep it. Font, background and

@@ -10,6 +10,11 @@ pub(super) const LABEL_METRIC_LIMIT: f64 = 65536.;
 pub(super) fn pixels(authored: f64, factor: f32) -> f32 {
     (authored * f64::from(factor)) as f32
 }
+// Two independently inherited gaps per step, including unacknowledged
+// edits up to the u16 limit, with headroom for f32 summation rounding.
+pub(super) fn pen_extent(gap: f64) -> f64 {
+    gap.abs() * (4. * u16::MAX as f64)
+}
 // A definite-height host isolates the Column's vertical reflow from any
 // width calculation above the host. Carry this through ordinary admission so
 // changing an ancestor of a closed accordion revalidates the site too.
@@ -21,6 +26,68 @@ enum HeightSite {
     Column,
     Other,
 }
+// An undeclared size defaults to 16 at each glyph site, not at the
+// ancestor that starts an exit. Only that first segment needs both terms.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) enum FontSize {
+    #[default]
+    Inherit,
+    Px(f64),
+    FromDefault {
+        px: f64,
+        remaining: f32,
+    },
+}
+impl FontSize {
+    pub fn local(self) -> Option<f64> {
+        match self {
+            Self::Inherit => None,
+            Self::Px(px) | Self::FromDefault { px, .. } => Some(px),
+        }
+    }
+    fn resolve(self, parent: ResolvedSize, scale: f32) -> ResolvedSize {
+        match self {
+            Self::Inherit => parent,
+            Self::Px(px) => ResolvedSize {
+                device: pixels(px, scale),
+                fallback: 0.,
+            },
+            Self::FromDefault { px, remaining } => ResolvedSize {
+                device: pixels(px, scale),
+                fallback: remaining,
+            },
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct ResolvedSize {
+    device: f32,
+    fallback: f32,
+}
+impl ResolvedSize {
+    fn at(self, scale: f32) -> f32 {
+        self.device + self.fallback * scale
+    }
+    pub fn freeze(self, scale: f32) -> FontSize {
+        let px = f64::from(self.device) / f64::from(scale);
+        if self.fallback == 0. {
+            FontSize::Px(px)
+        } else {
+            FontSize::FromDefault {
+                px,
+                remaining: self.fallback,
+            }
+        }
+    }
+}
+impl Default for ResolvedSize {
+    fn default() -> Self {
+        Self {
+            device: 0.,
+            fallback: 16.,
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Inputs {
     pub face: Face,
@@ -29,7 +96,7 @@ pub(super) struct Inputs {
     // including across sparse edits and display rebases, never used for layout.
     pub upper_scale: f32,
     // Descendants inherit a declaration's device size, not a resolved fallback.
-    declared_size: Option<f32>,
+    pub size: ResolvedSize,
     wide_label_path: bool,
     height_site: HeightSite,
     // Low bits: independent cross/unary offers passed to direct children.
@@ -43,6 +110,7 @@ impl Attrs {
             || self.states.wide_metrics
             || self
                 .font_size
+                .local()
                 .into_iter()
                 .chain(self.font_spacing.into_iter().flatten())
                 .any(|n| !(0. ..=LABEL_METRIC_LIMIT).contains(&n))
@@ -99,20 +167,19 @@ impl Inputs {
     }
     pub(super) fn same_layout_inputs(self, other: Self) -> bool {
         Self {
-            declared_size: other.declared_size,
+            size: other.size,
             face: other.face,
             ..self
         } == other
     }
     pub fn font_size(self) -> f32 {
-        self.declared_size
-            .unwrap_or_else(|| pixels(16., self.scale))
+        self.size.at(self.scale)
     }
     pub(super) fn with_inherited_font(self, parent: Self, a: &Attrs) -> Self {
         let font = parent.font(a, self.scale);
         Self {
             face: font.face,
-            declared_size: font.declared_size,
+            size: font.size,
             ..self
         }
     }
@@ -129,7 +196,7 @@ impl Inputs {
             wide_label_path: self.wide_label_path
                 || a.wide_label_metrics()
                 || !(1. / 65536. ..=65536.).contains(&scale),
-            declared_size: a.font_size.map(|s| pixels(s, scale)).or(self.declared_size),
+            size: a.font_size.resolve(self.size, scale),
             scale,
         }
     }
@@ -259,7 +326,9 @@ impl Inputs {
         if a.motion_effect == MotionEffect::ContentWidth && next.wide_label_path {
             return Err("content label metric or scale exceeds source envelope".into());
         }
-        if (a.font_size.is_some() || shape.uses_glyphs()) && !next.font_size().is_finite() {
+        if (matches!(a.font_size, FontSize::Px(_)) || shape.uses_glyphs())
+            && !next.font_size().is_finite()
+        {
             return Err("font size exceeds device range".into());
         }
         let parent_max = self.upper_scale.max(self.scale);
@@ -277,7 +346,7 @@ impl Inputs {
             }
             next.upper_scale = hi.max(scale);
             next.upper_scale
-        } else if self.upper_scale > 0. || a.motion_effect == MotionEffect::FontMetrics {
+        } else if self.upper_scale > 0. || a.motion_effect.samples_font_size() {
             next.upper_scale = factor(parent_max, local, nested);
             next.upper_scale
         } else {
@@ -286,9 +355,7 @@ impl Inputs {
         if !upper.is_finite()
             || a.declared_font_sizes()
                 .any(|v| !pixels(v, upper).is_finite())
-            || (shape.uses_glyphs()
-                && next.declared_size.is_none()
-                && !pixels(16., upper).is_finite())
+            || (shape.uses_glyphs() && !next.size.at(upper).is_finite())
         {
             return Err("animated layout scale exceeds device range".into());
         }

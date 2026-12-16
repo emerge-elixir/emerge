@@ -6,13 +6,14 @@ use wire::regular::Material;
 mod receipts;
 mod visual;
 use receipts::{Receipts, Table};
-pub(in crate::tree) use visual::{Frozen, Inherited, Look, Visual};
+use visual::Inherited;
+pub(in crate::tree) use visual::{Frozen, Look, Visual};
 
 impl declaration::DepartingBranch {
     pub(in crate::tree) fn geometry_bound(&self) -> f64 {
         let policy = &self.policy.attrs;
         let geometry = policy.exit_geometry;
-        let length = if geometry.radius() || geometry.spacing() {
+        let length = if geometry.radius() || geometry.spacing() || geometry.typography() {
             policy.largest_length_px
         } else {
             0.
@@ -194,10 +195,9 @@ impl Pose {
     }
     pub fn apply(self, a: &mut Attrs) {
         if self.held != 0 {
-            a.motion_effect = if self.reveal {
-                MotionEffect::FrozenReveal
-            } else {
-                MotionEffect::None
+            a.motion_effect = MotionEffect::Frozen {
+                reveal: self.reveal,
+                font_size: a.motion_effect.samples_font_size(),
             };
         }
         if self.held & 1 != 0 {
@@ -267,9 +267,40 @@ impl PartialEq for Member {
 }
 // Keep inherited sources in the funded installed reader, not on motion tracks.
 #[derive(Clone, PartialEq)]
-struct Installed {
+pub(in crate::tree) struct Installed {
     pose: Pose,
     inherited: Option<Inherited>,
+    size: scale::ResolvedSize,
+    spacing: [f32; 2],
+}
+impl Installed {
+    pub fn at(
+        k: Key,
+        e: &Elements,
+        frames: &SecondaryMap<Key, Rect>,
+        paint: &SecondaryMap<Key, paint::PaintContext>,
+        size: scale::ResolvedSize,
+        spacing: [f32; 2],
+    ) -> Self {
+        Self {
+            pose: Pose::at(k, e, frames),
+            inherited: Inherited::at(k, e, paint),
+            size,
+            spacing,
+        }
+    }
+}
+// Only the departing root loses its original inheritance path. Descendants
+// continue to inherit from it, including any independently overridden fields.
+#[derive(Default)]
+pub(in crate::tree) struct Sources<'a> {
+    ink: Option<&'a Inherited>,
+    metrics: Option<(&'a Installed, bool)>,
+}
+impl Sources<'_> {
+    pub fn needed(&self) -> bool {
+        self.ink.is_some() || self.metrics.is_some()
+    }
 }
 #[derive(Default, Clone)]
 pub(crate) struct Frame {
@@ -288,8 +319,18 @@ impl Frame {
     pub(in crate::tree) fn get(&self, k: Key) -> Option<Pose> {
         self.poses.get(k).map(|p| p.pose)
     }
-    pub(in crate::tree) fn inherited(&self, k: Key) -> Option<&Inherited> {
-        self.poses.get(k)?.inherited.as_ref()
+    pub(in crate::tree) fn sources(&self, k: Key, policy: &Attrs) -> Sources<'_> {
+        let installed = self.poses.get(k).expect("installed exit root");
+        let geometry = policy.exit_geometry;
+        Sources {
+            ink: installed
+                .inherited
+                .as_ref()
+                .filter(|_| policy.exit_inks.has(Material::Font)),
+            metrics: geometry
+                .typography()
+                .then_some((installed, geometry.font_size())),
+        }
     }
     pub(in crate::tree) fn visual(&self, k: Key) -> Option<&Visual> {
         self.visuals.get(k)
@@ -371,9 +412,8 @@ impl Bank {
     pub fn frame(
         &mut self,
         e: &Elements,
-        frames: &SecondaryMap<Key, Rect>,
+        installed: impl Fn(Key) -> Installed,
         local: &SecondaryMap<Key, Rect>,
-        paint: &SecondaryMap<Key, paint::PaintContext>,
         ports: &scroll::Ports,
         workspace: Option<Arc<std::sync::Mutex<storage::Grant>>>,
     ) -> Option<Frame> {
@@ -411,10 +451,7 @@ impl Bank {
         Some(Frame {
             values: None,
             visuals: self.visuals.frame(|k| Visual::at(k, e, ports, local))?,
-            poses: self.poses.frame(|k| Installed {
-                pose: Pose::at(k, e, frames),
-                inherited: Inherited::at(k, e, paint),
-            })?,
+            poses: self.poses.frame(installed)?,
             members: self.members.frame(|k| {
                 let v = e.attrs.version.as_ref().unwrap();
                 let r = v.get(k).unwrap();

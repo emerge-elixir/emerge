@@ -251,10 +251,15 @@ and the historical rollout. No extension or family bits are exchanged.
   them. Validate every key but start each channel from its installed paint.
   Missing border and background colors start transparent. Font color starts
   from the installed local or inherited ink, defaulting to opaque black.
-  Explicit descendant font colors still override it. Border color does not
-  supply width or alter the installed border geometry. A separate corner
-  radius field (`13`) on painted boxes interpolates the four installed
-  radii (zero if absent) to each destination. Allow both existing variants:
+  Explicit descendant font colors still override it. On layout containers,
+  text and text editors, include size (`16`, nonnegative f64), letter spacing
+  (`49`) and word spacing (`50`, both finite signed f64s) separately or
+  together. Start from the installed local or inherited metrics. Default
+  size is 16 at the text site, not the departing ancestor; spacing defaults
+  to zero. Preserve per-field descendant overrides while remeasuring text.
+  Border color does not supply width or alter the installed geometry.
+  A separate corner radius field (`13`) on painted boxes interpolates the
+  four installed radii (zero if absent) to each destination. Allow both existing variants:
   one radius applies to all four corners, or supply TL, TR, BR, BL. Elixir
   expands uniform values in mixed exit tables so the field has constant
   width. Border width (`14`) and padding (`3`) follow the same rule in
@@ -286,9 +291,9 @@ and the historical rollout. No extension or family bits are exchanged.
   Pair equal counts and interpolate angles, or repeat a solid across its peer’s
   stops. Unequal counts crossfade the two rendered gradients instead. The
   paired swatch exists only in private paint storage, never on the wire.
-  Above 32 rows, nonterminal rows with gaps, padding, radii, edge widths or any
-  of these inks require a common stride.
-  Size exits require a non-root layout container and
+  Above 32 rows, nonterminal rows with text metrics, gaps, padding, radii,
+  edge widths or any of these inks require a common stride.
+  Width and height exits require a non-root layout container and
   independently bounded literal pixel operands. A detached tree validates but
   never plays an exit; it can still display regular key zero.
 - **Change (`84`).** A supported paint table can coexist with disjoint literal

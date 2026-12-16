@@ -116,6 +116,9 @@ impl Reach {
                     .fold(0, |mask, &tag| mask | (1 << index(tag).unwrap()))
                 == 0
     }
+    pub fn metric_bound(&self) -> f64 {
+        self.max_font.max(scale::pen_extent(self.max_gap))
+    }
     pub fn typography(&self) -> bool {
         self.only(&[16, 17, 49, 50])
     }
@@ -195,7 +198,7 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
         let first = *stride.get_or_insert(row.len());
         if (mode == Mode::Run
             || exit
-                && [3, 4, 13, 14]
+                && [3, 4, 13, 14, 16, 49, 50]
                     .into_iter()
                     .chain(EXIT_INKS)
                     .any(|tag| reach.has(tag)))
@@ -258,7 +261,7 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
             if exit
                 && !matches!(
                     tag,
-                    1..=4 | 13 | 14 | 31 | 32 | PAINT_TURN | ZOOM | ALPHA | 36
+                    1..=4 | 13 | 14 | 16 | 31 | 32 | PAINT_TURN | ZOOM | ALPHA | 36 | 49 | 50
                 )
                 && !EXIT_INKS.contains(&tag)
             {
@@ -460,6 +463,8 @@ impl ExitGeometry {
     const BORDER: u8 = 8;
     const TURN: u8 = 16;
     const ZOOM: u8 = 32;
+    const FONT_SIZE: u8 = 64;
+    const FONT_SPACING: u8 = 128;
 
     fn of(reach: &Reach) -> Self {
         let flag = |tag, bit| if reach.has(tag) { bit } else { 0 };
@@ -469,7 +474,10 @@ impl ExitGeometry {
                 | flag(13, Self::RADIUS)
                 | flag(14, Self::BORDER)
                 | flag(PAINT_TURN, Self::TURN)
-                | flag(ZOOM, Self::ZOOM),
+                | flag(ZOOM, Self::ZOOM)
+                | flag(16, Self::FONT_SIZE)
+                | flag(49, Self::FONT_SPACING)
+                | flag(50, Self::FONT_SPACING),
         )
     }
     pub fn any(self) -> bool {
@@ -495,6 +503,12 @@ impl ExitGeometry {
     }
     pub fn pose(self) -> bool {
         self.turn() || self.zoom()
+    }
+    pub fn font_size(self) -> bool {
+        self.0 & Self::FONT_SIZE != 0
+    }
+    pub fn typography(self) -> bool {
+        self.0 & (Self::FONT_SIZE | Self::FONT_SPACING) != 0
     }
 }
 
@@ -524,7 +538,10 @@ pub(super) fn validate_exit(raw: &[u8], data: &[u8]) -> Result<Exit> {
     Ok(Exit {
         gradient: reach.exit_gradient,
         geometry: ExitGeometry::of(&reach),
-        length: reach.max_radius.max(reach.max_spacing),
+        length: reach
+            .max_radius
+            .max(reach.max_spacing)
+            .max(reach.metric_bound()),
         max_inset: reach.max_inset,
         // A joint maximum is a sum, not a single readable operand.
         inset_at: if reach.has(3) && reach.has(14) {
@@ -1432,6 +1449,10 @@ impl Spec {
                         frozen.authored_padding(&root.expect("installed padding source").block.raw)
                     })[usize::from(tag - PAD)],
                     12 => p.background().map_or(FILE, f64::from),
+                    16 => frozen.font_size.local().expect("installed size"),
+                    49 | 50 => {
+                        frozen.font_spacing[usize::from(tag - 49)].expect("installed spacing")
+                    }
                     31 | 32 => p.offset()[(tag - 31) as usize],
                     PAINT_TURN => frozen.pose.angle(),
                     ZOOM => f64::from(frozen.pose.zoom),
@@ -1527,8 +1548,20 @@ impl Spec {
                     a.sizing.spacing[i] = value;
                 }
                 16 => {
-                    changed |= a.font_size != Some(value);
-                    a.font_size = Some(value);
+                    let size = if i == 0
+                        && u < 1.
+                        && let Some(scale::FontSize::FromDefault { remaining, .. }) =
+                            frozen.map(|a| a.font_size)
+                    {
+                        scale::FontSize::FromDefault {
+                            px: value,
+                            remaining: (f64::from(remaining) * (1. - u)) as f32,
+                        }
+                    } else {
+                        scale::FontSize::Px(value)
+                    };
+                    changed |= a.font_size != size;
+                    a.font_size = size;
                 }
                 31 | 32 => a.offset[(tag - 31) as usize] = value,
                 49 | 50 => {

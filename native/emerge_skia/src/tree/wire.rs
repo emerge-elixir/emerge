@@ -169,7 +169,7 @@ impl<'a> Reader<'a> {
     }
     fn font_attr(&mut self, tag: u8, a: &mut Attrs, catalog: &text::Catalog) -> Result<()> {
         match tag {
-            16 => a.font_size = Some(self.number()?),
+            16 => a.font_size = scale::FontSize::Px(self.number()?),
             18 if self.byte()? <= 1 => a.family = Some(catalog.family(self.string()?)?),
             19 => {
                 a.weight = Some(match self.string()? {
@@ -666,6 +666,11 @@ fn decode_funded(
                 } = regular::validate_exit(raw, data)?;
                 exit_shadow_extent = shadow_extent;
                 a.exit_geometry = geometry;
+                if geometry.typography() && !(shape.layout_container() || shape.uses_glyphs()) {
+                    return Err(
+                        "a typography exit requires a layout container, text or text editor".into(),
+                    );
+                }
                 exit_file = file;
                 a.exit_inks = inks;
                 if !shape.paints_box() {
@@ -779,8 +784,7 @@ fn decode_funded(
                 if !live && reach.has(16) && !reach.has(17) && shape == Shape::El {
                     // Validate all metrics and timing without creating a transient clock
                     // or applying its first strike to the ordinary one-shot layout.
-                    still_font_enter =
-                        Some(reach.max_font.max(reach.max_gap * (4. * u16::MAX as f64)));
+                    still_font_enter = Some(reach.metric_bound());
                     continue;
                 }
                 if !(shape.paints_box() && spec.supports_enter(&reach)
@@ -1647,9 +1651,7 @@ fn decode_funded(
         if reach.wide_gap || reach.max_font > scale::LABEL_METRIC_LIMIT {
             a.animation.0 |= AnimationDecl::WIDE_GAP;
         }
-        largest_px[0] = largest_px[0]
-            .max(reach.max_font)
-            .max(reach.max_gap * (4. * u16::MAX as f64));
+        largest_px[0] = largest_px[0].max(reach.metric_bound());
         let size_track = reach.has(1) || reach.has(2);
         a.image_host_clip |= sampled_padding;
         largest_px[0] = largest_px[0]
@@ -1800,15 +1802,12 @@ fn decode_funded(
             return Err("template color requires an SVG leaf".into());
         }
     }
-    // Each gap can include both independently inherited spacings. Prove a
-    // finite spacing contribution even for a full u16 run (including
-    // unacknowledged edits); leave headroom for f32 summation rounding.
     let pen_extent = |attrs: &Attrs| {
         attrs
             .font_spacing
             .into_iter()
             .flatten()
-            .map(|n| n.abs() * (4. * u16::MAX as f64))
+            .map(scale::pen_extent)
             .fold(0., f64::max)
     };
     if let Some((file, fit)) = exit_file {

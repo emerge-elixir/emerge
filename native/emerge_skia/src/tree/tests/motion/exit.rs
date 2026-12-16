@@ -17,6 +17,7 @@ mod shares;
 mod spacing;
 mod tints;
 mod transforms;
+mod typography;
 mod widths;
 
 fn exit(mut spec: Bytes) -> Bytes {

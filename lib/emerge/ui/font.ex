@@ -130,7 +130,9 @@ defmodule Emerge.UI.Font do
   @doc """
   Set font size.
 
-  The value is in logical pixels and inherits to descendants.
+  The value is in logical pixels and inherits to descendants. Without a
+  declared size, text defaults to 16 at its own layout scale. An exit
+  animation starts from the displayed size, not the first keyframe's size.
 
   ## Example
 

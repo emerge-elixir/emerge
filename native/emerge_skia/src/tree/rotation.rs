@@ -342,8 +342,7 @@ impl Subtree {
         }
         self.text_readers.owner(
             shape.uses_glyphs(),
-            a.animation.0 & AnimationDecl::SCALE != 0
-                || a.motion_effect == MotionEffect::FontMetrics,
+            a.animation.0 & AnimationDecl::SCALE != 0 || a.motion_effect.samples_font_size(),
         );
         self.hit.owner(shape, a, self.mounted_enter);
         self.draw.owner(shape, a, self.mounted_enter);

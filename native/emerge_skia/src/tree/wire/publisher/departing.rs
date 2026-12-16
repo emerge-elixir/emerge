@@ -123,9 +123,7 @@ impl Departure {
                     .parent
                     .filter(|&p| e.slots[p].shape == Shape::Slider && e.slots[root].slot.is_none())
                     .map(|_| usize::from(sequence));
-                let inherited = frame
-                    .inherited(root)
-                    .filter(|_| r.block.attrs.exit_inks.has(regular::Material::Font));
+                let inherited = frame.sources(root, &r.block.attrs);
                 capture.branch(root, role, inherited)?;
                 let from = from.for_cut(&r.block, r.stats.enter_axes(), &capture.entries[0].1)?;
                 let loans = capture.loans.into_boxed_slice();
@@ -194,7 +192,7 @@ impl Capture<'_> {
         &mut self,
         k: Key,
         slider_role: Option<usize>,
-        inherited: Option<&motion::exit::Inherited>,
+        inherited: motion::exit::Sources<'_>,
     ) -> Result<Subtree> {
         let m = self.frame.member(k).unwrap();
         let r = &m.record;
@@ -246,7 +244,7 @@ impl Capture<'_> {
                                 .count()
                         })
                 });
-                self.branch(c, role, None)
+                self.branch(c, role, Default::default())
                     .map(|child| s.including(slot, child))
             })?;
         let loan = m
@@ -255,7 +253,7 @@ impl Capture<'_> {
             .map(|loan| loan.upgrade().expect("resident private branch"));
         let plain;
         let visual = match self.frame.visual(k) {
-            None if inherited.is_some() => {
+            None if inherited.needed() => {
                 plain = motion::exit::Visual::default();
                 Some(&plain)
             }

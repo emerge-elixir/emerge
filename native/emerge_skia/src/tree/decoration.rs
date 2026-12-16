@@ -193,7 +193,10 @@ impl Attrs {
         self.pose_declared || self.states.pose
     }
     pub fn declared_font_sizes(&self) -> impl Iterator<Item = f64> {
-        self.font_size.into_iter().chain(self.states.fonts.sizes())
+        self.font_size
+            .local()
+            .into_iter()
+            .chain(self.states.fonts.sizes())
     }
     pub fn has_rules(&self) -> bool {
         self.underline == Some(true) || self.strike == Some(true)
