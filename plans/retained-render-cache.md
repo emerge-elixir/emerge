@@ -38,8 +38,9 @@ Improving the existing glyph table removed a direct replay bottleneck;
 this is not evidence for subtree caching.
 
 [Forced layer checkpoint][forced]: the matched live counter and 4K marker
-show large savings, but one cheap rectangle loses and a Vulkan substitution
-failed byte comparison. These are forced experiments, not rollout evidence.
+show large savings, but a cheap rectangle loses. The [Vulkan fix][vk-fix]
+restores exact PRIME output for the counter. These are forced experiments,
+not rollout evidence.
 
 - [x] Replay deterministic sequences of sealed scenes on a fresh or cleared
       target, and separately drive the same updates through a live viewport
@@ -413,6 +414,7 @@ public policy knobs.
 [bench]: ../bench/README.md
 [showcase]: checkpoints/performance/showcase-4k.md
 [forced]: checkpoints/performance/forced-layer.md
+[vk-fix]: checkpoints/performance/vulkan-prime-composition.md
 [trace]: ../native/emerge_skia/src/tree/tests/layer_probe.rs
 [layers]: ../native/emerge_skia/src/tree/layers.rs
 [paint]: ../native/emerge_skia/src/tree/paint.rs

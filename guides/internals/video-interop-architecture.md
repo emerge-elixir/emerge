@@ -134,7 +134,11 @@ The cap is `config.renderer.target_fps`, not a nested headless option.
 
 Binary output is owned storage with no lease. A GPU presenter reads it back
 from the retained drawing on its drawing context. PRIME exports a fresh linear
-ABGR8888 allocation with each credit, not a readback. Vulkan exports a sync file;
+ABGR8888 allocation with each credit, not a readback. Vulkan composes on one
+private RGBA GPU target, copies the full result with `Src` into that fresh
+allocation, then exports a sync file. The target's payload is charged once
+against the media quota, separately from each leased DMA-BUF. Rendering
+multiple draws directly into a linear Vulkan image lost pixels on RADV.
 OpenGL exports a native fence or completes the draw before publishing `:implicit`.
 Each credit owns its DMA-BUF and optional fence until the last holder retires.
 An exhausted producer coalesces pending edits rather than overwriting leased ink.

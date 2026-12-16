@@ -7,8 +7,9 @@ are median paired differences in warm mean delivery time, not projections
 from hit counts. Every one of the 31 pairs improved in each case.
 
 Do **not** enable this as a policy. A cheap rectangle lost, GL had more late
-4K intervals, and Vulkan failed a separate pixel test. The next comparison
-must include selection and invalidation on mixed edits, not just ideal hits.
+4K intervals, and Vulkan failed a separate pixel test. The [Vulkan fix][vk]
+postdates these timings. The next comparison must include selection and
+invalidation on mixed edits, not just ideal hits.
 See the [plan][plan] and [per-run samples][samples].
 
 ## Live delivery
@@ -85,7 +86,7 @@ build one same-context image. The payload is 33,177,600 bytes at 4K or
 4,608,000 at 1200×960, capped at 32 MiB. This is not measured VRAM or a cap
 on pending work, driver allocations or transient surfaces.
 
-Separate verification runs read the actual export target, clear it, replay
+The original verification runs read the actual export target, clear it, replay
 the entire direct drawing on that target and compare every RGBA byte. No
 readback is enabled while timing. At `5c81d671`:
 
@@ -97,8 +98,9 @@ readback is enabled while timing. At `5c81d671`:
 - **Rejected:** on Vulkan the counter differed at two pixels on substitution
   40. At (62, 495) transparent replaced `[241, 245, 249, 255]`. Direct replay
   repeated identically. The failure was intermittent. No Vulkan timings for
-  this path are accepted. `585b951b` restricts the disjoint-prefix experiment
-  to explicitly requested OpenGL. The cause is not established.
+  this path are accepted here. `585b951b` temporarily restricted this case
+  to OpenGL. [The fix and post-handoff regression test][vk] supersede that
+  restriction and the original Vulkan verification procedure.
 - Criterion checks changed pixels, inverse patch pixels, actual hits and
   equality with direct raster through six alternating replays. Unchanged
   and callback-only frames still use the skip predicate, not a layer hit.
@@ -135,6 +137,7 @@ opportunities without storing, use `EMERGE_BENCH_TRACE_ONLY=1` instead.
 The CSV contains one row per run and case; blank fields were not collected.
 
 [plan]: ../../retained-render-cache.md
+[vk]: vulkan-prime-composition.md
 [samples]: forced-layer.csv
 [showcase]: showcase-4k.md
 [fixtures]: ../../../bench/renderer.exs
