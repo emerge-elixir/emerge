@@ -1626,19 +1626,10 @@ defmodule EmergeSkia.FeatureProjection do
   defp pixel_box?(attrs), do: match?(%{width: {:px, _}, height: {:px, _}}, attrs)
 
   defp turn_box?(%{attrs: attrs} = element, first) do
-    case {attrs[:width], attrs[:height]} do
-      {{:px, _}, {:px, _}} ->
-        true
-
-      {{:px, _}, h} when h in [nil, :content] ->
-        not Map.has_key?(first, :height)
-
-      {w, {:px, _}} when w in [nil, :content] ->
-        not Map.has_key?(first, :width) and (w == :content or not auto_fill_column?(element))
-
-      _ ->
-        false
-    end
+    Enum.all?([:width, :height], fn axis ->
+      match?({:px, _}, attrs[axis]) or
+        (attrs[axis] in [nil, :content] and not Map.has_key?(first, axis))
+    end) and not (is_nil(attrs[:width]) and auto_fill_column?(element))
   end
 
   defp auto_fill_column?(%{type: type, children: children}) when type in [:column, :text_column],

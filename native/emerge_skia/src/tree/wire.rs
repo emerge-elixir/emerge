@@ -839,7 +839,7 @@ fn decode_funded(
     if a.exit_geometry.layout_turn() || size_under_turn {
         if !basis.supports_turn(a.exit_axes()) {
             return Err(
-                "layout rotation exit requires at least one pixel axis; only the other axis may be unanimated content"
+                "layout rotation exit requires pixels or content; each size key needs a pixel axis"
                     .into(),
             );
         }

@@ -224,6 +224,36 @@ defmodule EmergeSkia.LiveExitTest do
       end)
     end
 
+    test "#{policy} a badge measures both content dimensions as its padding and angle change" do
+      scene = fn fields ->
+        strip_with([
+          el(
+            [key(:badge), width(content()), height(content()), Background.color(:green) | fields],
+            el([width(px(10)), height(px(4)), Background.color(:red)], none())
+          )
+        ])
+      end
+
+      target = [rotate(90), padding(2)]
+      exit = Animation.animate_exit([[rotate(45), padding(1)], target, target], 600, :linear)
+      tree = scene.([exit])
+      first = detached(scene.([]))
+      last = detached(scene.(target))
+      assert detached(tree) == first
+      assert ink(first, 9) == <<255, 0, 0, 255>>
+      assert ink(last, 7) == <<0, 255, 0, 255>>
+      assert ink(last, 8) == <<0, 0, 255, 255>>
+
+      {pid, _} =
+        Headless.mount({80, 16}, fn -> tree end, [], unsupported_features: unquote(policy))
+
+      assert Headless.pixels() == first
+      send(pid, {:scene, fn -> strip_with([]) end})
+      assert Headless.pixels() == first
+      Headless.pixels_matching(&(&1 == last))
+      Headless.pixels_matching(&(ink(&1, 0) == <<0, 0, 255, 255>>))
+    end
+
     test "#{policy} a turning wrapped column repacks its content width at each height" do
       scene = fn h, fields ->
         cells =

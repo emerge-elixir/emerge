@@ -327,10 +327,10 @@ impl Visual {
         a.animation = Default::default();
         if let Some(axes) = inherited.turn_axes(&a) {
             if !a.transforms.supports_turn(axes) {
-                return Err("layout rotation exit requires matching installed pixel axes".into());
+                return Err("layout rotation exit requires installed pixel axes for size keys and pixels or content otherwise".into());
             }
             // Only authored lengths need scaling. Ordinary layout measures
-            // the content side in device units at the other side's sample.
+            // each content axis in device units at the current sample.
             let bound = |i: usize| {
                 let animated = axes & (1 << i) != 0;
                 match a.sizing.axis(i) {
@@ -345,12 +345,9 @@ impl Visual {
             };
             let extent = match (bound(0)?, bound(1)?) {
                 (Some(w), Some(h)) => w.hypot(h),
-                (Some(px), None) | (None, Some(px)) => {
+                (w, h) => {
                     a.transforms.0 |= Transforms::REFLOW_TURN;
-                    px
-                }
-                (None, None) => {
-                    return Err("layout rotation exit requires an installed pixel axis".into());
+                    w.or(h).unwrap_or(0.)
                 }
             };
             a.largest_length_px = a.largest_length_px.max(extent);

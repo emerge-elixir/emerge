@@ -1,5 +1,6 @@
 use super::*;
 mod content;
+mod natural;
 
 fn turn(end: f64) -> Bytes {
     exit(scalar_spec(79, &[-71., end], 100., "linear", &[0]))

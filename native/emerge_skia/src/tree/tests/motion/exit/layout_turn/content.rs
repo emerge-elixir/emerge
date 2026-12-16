@@ -104,6 +104,34 @@ fn a_turn_measures_each_wrapped_height_before_dividing_the_row() {
 }
 
 #[test]
+fn a_natural_paragraph_changes_both_axes_before_sharing_width_with_fill_peers() {
+    let at = Instant::now();
+    let key = |u: f64| [number(16, 6. + 4. * u), number(79, 180. * u)];
+    let policy = exit(keyframes(
+        &[block(&key(1.)), block(&key(1.))],
+        100.,
+        "linear",
+        &[0],
+    ));
+    let mut t = Tree::for_session(0);
+    let mut p = Publisher::new(0);
+    let start = row(block(&[number(16, 6.), policy]));
+    p.apply(&start, 1.).unwrap().install_at(&mut t, at);
+    let shown = draw(&mut t, at);
+    p.apply_with_frame(&patch(2, 0, &[]), 1., None, shown.exit_frame.clone())
+        .unwrap()
+        .install_at(&mut t, at);
+    same(&draw(&mut t, at), &shown.rasterize().unwrap());
+    t.motion_endpoints().observe(at);
+    for ms in [25, 50, 75, 100] {
+        let expected = ordinary(block(&key(ms as f64 / 100.)));
+        let s = draw(&mut t, at + Duration::from_millis(ms));
+        same(&s, &expected.rasterize().unwrap());
+        assert_eq!(edge(&s), edge(&expected));
+    }
+}
+
+#[test]
 fn a_full_turn_remeasures_content_after_a_display_rebase_and_across_upright_samples() {
     let at = Instant::now();
     let mut t = Tree::for_session(0);
@@ -476,7 +504,7 @@ fn an_implicit_column_fill_is_not_a_content_width_on_the_policy_or_installed_bra
 }
 
 #[test]
-fn a_natural_width_requires_a_pixel_height_and_cannot_supply_width_keys() {
+fn a_natural_width_cannot_supply_width_keys_or_combine_with_fill() {
     let at = Instant::now();
     let mut t = Tree::for_session(0);
     let mut p = Publisher::new(0);
@@ -486,8 +514,9 @@ fn a_natural_width_requires_a_pixel_height_and_cannot_supply_width_keys() {
     p.apply(&start, 1.).unwrap().install_at(&mut t, at);
     let shown = draw(&mut t, at);
     for attrs in [
-        block(&[turn(90.)]),
-        block(&[vec![1, 1], vec![2, 1], turn(90.)]),
+        block(&[shrink()]),
+        block(&[vec![1, 1], vec![2, 1], shrink()]),
+        block(&[vec![1, 4, 1, 1], vec![2, 1], turn(90.)]),
         block(&[vec![1, 1], vec![2, 0], turn(90.)]),
         block(&[vec![1, 0], px(2, 30.), turn(90.)]),
         block(&[vec![1, 4, 1, 1], px(2, 30.), turn(90.)]),

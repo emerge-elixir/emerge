@@ -139,10 +139,14 @@ defmodule Emerge.UI.Animation do
   `Transform.scale/1` on the same element.
 
   `Emerge.UI.rotate/1` exits from the displayed layout angle, or 0° if
-  absent. A turn from 360° to 720° makes one full revolution. Declare at
-  least one dimension in pixels. On a container, you can animate pixel
-  dimensions (0–65,536 px) and `Emerge.UI.scale/1` in the same exit
-  keyframes, but not `Transform.rotate/1`.
+  absent. A turn from 360° to 720° makes one full revolution. On a container,
+  you can animate pixel dimensions (0–65,536 px) and `Emerge.UI.scale/1`
+  in the same exit keyframes, but not `Transform.rotate/1`.
+
+  Both dimensions can follow the contents. Leave width and height out of
+  the keyframes. Changes to padding, spacing, font metrics and layout scale
+  resize the box before it turns. For example, a 30×10 badge with `padding(4)`
+  measures 38×18 and occupies 18×38 at 90°.
 
   To let the height follow the contents, omit the height or use
   `height(content())` and leave height out of the keyframes. A paragraph
@@ -150,7 +154,7 @@ defmodule Emerge.UI.Animation do
   it takes across a row is the height of those lines, including any insets.
   To animate height explicitly, declare it in pixels.
 
-  With a pixel height, you can instead leave width out of the keyframes
+  With a pixel height, you can leave width out of the keyframes
   and use `width(content())`. For example, a wrapped column that gets
   shorter may need more columns, making it wider before rotation. You can
   omit the width unless that would request fill, as it does on a column
