@@ -94,6 +94,8 @@ impl Sink {
         let wake = Wake::Channel(tx);
         let holders = Arc::new(AtomicUsize::new(0));
         let mut painter = crate::tree::GeometryPainter::default();
+        #[cfg(feature = "bench-diagnostics")]
+        let mut layer = crate::tree::LayerCache::prime();
         let mut env = OwnedEnv::new();
         let result = tree_actor::run(owner, &wake, None, || {
             ready
@@ -126,6 +128,10 @@ impl Sink {
                         |t| &mut t.draw,
                         || {
                             device.draw(self.opts.max_in_flight == 1, |canvas| {
+                                #[cfg(feature = "bench-diagnostics")]
+                                if let Some(cache) = &mut layer {
+                                    return painter.record_probe(canvas, &b.scene, cache);
+                                }
                                 painter.record(canvas, &b.scene)
                             })
                         },
@@ -180,6 +186,10 @@ impl Sink {
             }
             Ok(())
         });
+        #[cfg(feature = "bench-diagnostics")]
+        if let Some(cache) = layer.take() {
+            cache.report();
+        }
         if device.quarantined() {
             owner
                 .lifecycle

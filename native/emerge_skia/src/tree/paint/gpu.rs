@@ -113,12 +113,31 @@ impl GeometryPainter {
     }
 
     pub(crate) fn record(&mut self, canvas: &Canvas, scene: &Scene) -> Result<(), String> {
-        replay_inner(
+        self.record_range(canvas, scene, 0..scene.drawing.commands.len())
+    }
+
+    #[cfg(feature = "bench-diagnostics")]
+    pub(crate) fn record_probe(
+        &mut self,
+        canvas: &Canvas,
+        scene: &Scene,
+        cache: &mut layer_probe::LayerCache,
+    ) -> Result<(), String> {
+        cache.paint(canvas, scene, true, |c, r| self.record_range(c, scene, r))
+    }
+    fn record_range(
+        &mut self,
+        canvas: &Canvas,
+        scene: &Scene,
+        range: Range<usize>,
+    ) -> Result<(), String> {
+        replay_range(
             canvas,
             &scene.drawing,
             recording::Replay::root(scene.hits.tables())
                 .values(scene.exit_frame.values.as_deref())
                 .video(scene.video.as_deref()),
+            range,
             &mut |canvas, run, paint| {
                 let strike = scene
                     .fonts

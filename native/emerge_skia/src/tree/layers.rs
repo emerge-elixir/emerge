@@ -1130,7 +1130,11 @@ impl Layers {
                 }
                 PaintContext => self.paint_context(e, k),
                 Compose => {
-                    if let Some(outputs) = paint::compose(self, e, k, requested)
+                    let result = paint::compose(self, e, k, requested);
+                    #[cfg(feature = "bench-diagnostics")]
+                    out.probe
+                        .compose(Attachment(k, e.slots[k].attachment), requested, result);
+                    if let Some(outputs) = result
                         && let Some(p) = e.slots[k].parent
                     {
                         #[cfg(test)]

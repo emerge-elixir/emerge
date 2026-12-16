@@ -23,6 +23,8 @@ pub(crate) fn image_fixture(name: &str) -> Vec<u8> {
     images::story(name, 1.)
 }
 mod inactive_even;
+#[cfg(feature = "bench-diagnostics")]
+mod layer_probe;
 mod layout_rules;
 mod linear_even;
 mod motion;

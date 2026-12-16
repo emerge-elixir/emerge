@@ -41,6 +41,17 @@ fn renderer(c: &mut Criterion) {
             });
             continue;
         }
+        let mut cached = emerge_skia::tree::renderer_bench::cached_replay();
+        for frame in frames.iter().cycle().take(6) {
+            assert!(cached(frame) == frame.pixels(), "layer pixels: {case}");
+        }
+        group.bench_function(format!("layer_pair/{case}"), |bench| {
+            bench.iter(|| {
+                for frame in &frames {
+                    black_box(cached(frame));
+                }
+            })
+        });
         group.bench_function(format!("raster_pair/{case}"), |bench| {
             bench.iter(|| {
                 for frame in &frames {

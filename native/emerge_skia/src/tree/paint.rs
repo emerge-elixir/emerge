@@ -37,6 +37,8 @@ mod grayscale;
 use grayscale::{Ink, Pass};
 mod image;
 mod inline;
+#[cfg(feature = "bench-diagnostics")]
+pub(super) mod layer_probe;
 mod opacity;
 #[cfg(test)]
 pub(in crate::tree) use opacity::take_layers;
@@ -961,6 +963,8 @@ pub(super) struct Output {
     installed: [Option<(Key, u64, u64)>; 2],
     pending: [Option<(Key, u64, u64)>; 2],
     dirty: [bool; 2],
+    #[cfg(feature = "bench-diagnostics")]
+    pub(super) probe: layer_probe::Probe,
     #[cfg(test)]
     pub(super) mounted_visits: [usize; 2],
     #[cfg(test)]
@@ -1264,6 +1268,8 @@ impl Output {
             self.local.maps.begin(side);
             if side == 0 {
                 self.index.begin(false);
+                #[cfg(feature = "bench-diagnostics")]
+                self.probe.begin(e, root);
                 self.draw.build.clear()
             } else {
                 self.hits.build.clear()
@@ -1404,6 +1410,10 @@ impl Output {
             )
         }));
         loop {
+            #[cfg(feature = "bench-diagnostics")]
+            if side == 0 && !self.packing_local {
+                self.probe.close(self.stack.len(), &self.draw.build);
+            }
             let (k, visit, scope) = if let Some(local) = self.stack.pop() {
                 local
             } else if let Some((k, branch, new_band)) = self.bands.next() {
@@ -1571,7 +1581,13 @@ impl Output {
                     self.draw.build.end_group(start);
                     continue;
                 }
-                Visit::Node { host, branch } => (host, branch),
+                Visit::Node { host, branch } => {
+                    #[cfg(feature = "bench-diagnostics")]
+                    if side == 0 && !self.packing_local {
+                        self.probe.open(k, self.stack.len(), &self.draw.build);
+                    }
+                    (host, branch)
+                }
             };
             if self.reference(e, layers, k, side, scope, branch) {
                 continue;
@@ -2443,6 +2459,8 @@ fn local_point(x: f32, y: f32, origin: [f32; 2], scale: f32) -> [f64; 2] {
 /// No occurrence table, pool span, writable pixel target or mutable device state escapes.
 #[derive(Clone, Default)]
 pub(crate) struct Scene {
+    #[cfg(feature = "bench-diagnostics")]
+    pub(super) layer: Option<layer_probe::Layer>,
     pub(crate) has_video: bool,
     pub(crate) video: Option<Arc<crate::video_frames::Pose>>,
     pub(crate) size_frame: motion::size::Frame,
@@ -2696,8 +2714,17 @@ impl Tree {
         )?;
         exit_frame.values = values;
         let size_frame = self.elements.attrs.motion.size_frame(&exit_frame)?;
+        #[cfg(feature = "bench-diagnostics")]
+        let layer = o.probe.commit(
+            &o.draw,
+            o.dirty[0],
+            o.local.maps.current.picture,
+            self.layers.prepared_scale,
+        );
         o.install();
         let scene = Scene {
+            #[cfg(feature = "bench-diagnostics")]
+            layer,
             has_video: self
                 .root
                 .is_some_and(|k| self.elements.slots[k].stats.draw.has_video()),
@@ -2870,6 +2897,19 @@ fn rasterize(
     video: Option<&crate::video_frames::Pose>,
     values: Option<&values::Values>,
 ) -> Result<Vec<u8>, String> {
+    raster_target(viewport, |canvas| {
+        raster_replay(
+            canvas,
+            draw,
+            recording::Replay::root(tables).values(values).video(video),
+            fonts,
+        )
+    })
+}
+fn raster_target(
+    viewport: Rect,
+    render: impl FnOnce(&skia_safe::Canvas) -> Result<(), String>,
+) -> Result<Vec<u8>, String> {
     let w = viewport.width.ceil() as usize;
     let h = viewport.height.ceil() as usize;
     let len = w
@@ -2891,12 +2931,7 @@ fn rasterize(
         let props = SurfaceProps::new(SurfacePropsFlags::default(), PixelGeometry::RGBH);
         let mut surface = surfaces::wrap_pixels(&info, &mut pixels, w * 4, Some(&props))
             .ok_or("invalid raster surface")?;
-        raster_replay(
-            surface.canvas(),
-            draw,
-            recording::Replay::root(tables).values(values).video(video),
-            fonts,
-        )?;
+        render(surface.canvas())?;
     }
     Ok(pixels)
 }
@@ -2906,7 +2941,16 @@ fn raster_replay(
     replay: recording::Replay<'_>,
     fonts: Option<&text::SceneFonts>,
 ) -> Result<(), String> {
-    replay_inner(canvas, draw, replay, &mut |canvas, run, paint| {
+    raster_range(canvas, draw, replay, fonts, 0..draw.commands.len())
+}
+fn raster_range(
+    canvas: &skia_safe::Canvas,
+    draw: &Drawing,
+    replay: recording::Replay<'_>,
+    fonts: Option<&text::SceneFonts>,
+    range: Range<usize>,
+) -> Result<(), String> {
+    replay_range(canvas, draw, replay, range, &mut |canvas, run, paint| {
         canvas.draw_glyphs_at(
             run.ids,
             run.positions,
@@ -2934,14 +2978,24 @@ fn replay_inner(
     replay: recording::Replay<'_>,
     glyphs: &mut impl FnMut(&skia_safe::Canvas, GlyphPaintRun, &Paint) -> Result<(), String>,
 ) -> Result<(), String> {
+    replay_range(canvas, draw, replay, 0..draw.commands.len(), glyphs)
+}
+
+fn replay_range(
+    canvas: &skia_safe::Canvas,
+    draw: &Drawing,
+    replay: recording::Replay<'_>,
+    commands: Range<usize>,
+    glyphs: &mut impl FnMut(&skia_safe::Canvas, GlyphPaintRun, &Paint) -> Result<(), String>,
+) -> Result<(), String> {
     let _scope = skia_safe::AutoCanvasRestore::guard(canvas, false);
-    let mut i = 0;
+    let mut i = commands.start;
     // Group ends are nested. The outermost translucent end covers all inner
     // commands; child recording calls inherit the effective pass.
     let inherited = replay.pass;
     let mut replay = replay;
     let mut faded_until = 0;
-    while i < draw.commands.len() {
+    while i < commands.end {
         let pass = replay.pass;
         let (scope, cmd) = &draw.commands[i];
         i += 1;

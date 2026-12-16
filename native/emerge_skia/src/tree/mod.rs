@@ -13,6 +13,12 @@ mod layers;
 mod multiline;
 mod nearby;
 mod paint;
+#[cfg(all(
+    feature = "bench-diagnostics",
+    target_os = "linux",
+    any(feature = "opengl", feature = "vulkan")
+))]
+pub(crate) use paint::layer_probe::LayerCache;
 #[cfg(feature = "bench-diagnostics")]
 pub mod renderer_bench;
 pub(crate) mod slider;

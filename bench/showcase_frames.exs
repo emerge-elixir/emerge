@@ -14,6 +14,13 @@ defmodule ShowcaseFrames do
     select(AppSelector.App, :screens, :set_screen, :showcase)
     {:ok, state, config} = EmergeDemo.mount([])
     %{pages: pages} = Solve.Lookup.solve(Showcase.App, :pages)
+
+    pages =
+      case System.get_env("SHOWCASE_PAGE") do
+        nil -> pages
+        name -> [Enum.find(pages, &(to_string(&1.id) == name)) || raise("unknown page #{name}")]
+      end
+
     frames = String.to_integer(System.get_env("FRAMES", "240"))
     true = frames > 0
 
