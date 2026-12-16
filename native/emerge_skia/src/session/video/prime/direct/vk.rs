@@ -36,10 +36,14 @@ impl Reader {
                 *slot = Some(recipe);
                 Ok(pixels)
             };
-        let mut packed = None;
-        if packed::probe(node, |p| qualify(p, &mut packed, ctx)).is_err() {
-            packed = None;
-        }
+        let packed = [true, false].map(|tiled| {
+            if dev.is_device_lost() {
+                return None;
+            }
+            let mut slot = None;
+            packed::probe(node, tiled, |p| qualify(p, &mut slot, ctx)).ok()?;
+            slot
+        });
         let mut nv12 = None;
         if dev.is_device_lost()
             || !dev.ycbcr_enabled
@@ -53,13 +57,10 @@ impl Reader {
                 .quarantine("unproven direct video qualification");
             return None;
         }
-        if packed.is_none() && nv12.is_none() {
-            return None;
-        }
         Reader::attach(
             owner,
             Backend::Vk(dev, Default::default()),
-            [(AB24, packed), (NV12, nv12)]
+            [(AB24, packed[0]), (AB24, packed[1]), (NV12, nv12)]
                 .into_iter()
                 .filter_map(|(f, r)| Some((f, Recipe::Vk(r?))))
                 .collect(),
@@ -68,16 +69,14 @@ impl Reader {
     }
 }
 #[cfg(test)]
-#[test]
-#[ignore = "requires explicit VA and Vulkan render node; no modeset"]
-fn render_node_direct_video_pixels() {
+fn consumer() -> Arc<VulkanDevice> {
     use crate::vk_window::{
-        device::ExactDeviceRequirements, ganesh::GaneshContext, instance::VulkanInstance,
+        device::ExactDeviceRequirements, instance::VulkanInstance,
         selection_node::open_selection_node,
     };
     let (_, _, node) =
         open_selection_node(Some(&std::env::var("EMERGE_DRM_TEST_RENDER_NODE").unwrap())).unwrap();
-    let dev = VulkanDevice::new_for_drm_node(
+    VulkanDevice::new_for_drm_node(
         VulkanInstance::new(&[]).unwrap(),
         ExactDeviceRequirements {
             required_extensions: &[
@@ -91,9 +90,98 @@ fn render_node_direct_video_pixels() {
             selection_node: node,
         },
     )
+    .unwrap()
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires explicit VA and Vulkan render node; no modeset"]
+fn render_node_direct_video_pixels() {
+    let dev = consumer();
+    let node = dev.identity().render_node.unwrap();
+    let mut ganesh = crate::vk_window::ganesh::GaneshContext::new(&dev).unwrap();
+    let ctx = ganesh.direct_context_mut().unwrap();
+    packed::probe(node, false, |p| {
+        probe(&dev, ctx, p).map(|(_, pixels)| pixels)
+    })
     .unwrap();
+    va::qualify_node(node, |p| probe(&dev, ctx, p).map(|(_, pixels)| pixels)).unwrap();
+}
+
+#[cfg(all(test, feature = "bench-diagnostics"))]
+#[test]
+#[ignore = "requires explicit render node with a single-plane tiled AB24 modifier"]
+fn tiled_prime_counter_after_handoff() {
+    use crate::{
+        session::prime_output::{device::Device, export::Export},
+        tree::{
+            GeometryPainter,
+            renderer_bench::{CachedReplay, Frame},
+            storage::Storage,
+        },
+        vk_window::ganesh::GaneshContext,
+    };
+    let dev = consumer();
+    let node = dev.identity().render_node.unwrap();
     let mut ganesh = GaneshContext::new(&dev).unwrap();
     let ctx = ganesh.direct_context_mut().unwrap();
-    packed::probe(node.node, |p| probe(&dev, ctx, p).map(|(_, pixels)| pixels)).unwrap();
-    va::qualify_node(node.node, |p| probe(&dev, ctx, p).map(|(_, pixels)| pixels)).unwrap();
+    let modifier = packed::probe(node, true, |p| {
+        probe(&dev, ctx, p).map(|(_, pixels)| pixels)
+    })
+    .unwrap();
+    assert_ne!(modifier, 0);
+    eprintln!("qualified tiled AB24 modifier {modifier:#018x}");
+    let path = std::env::var("EMERGE_DRM_TEST_RENDER_NODE").unwrap();
+    let size = (1200, 960);
+    let quota = Storage::with_limits(0, 0, 0).media;
+    let (mut native, _) = Device::probe(Some(&path), size, false, Some(&quota), |m| {
+        [0, modifier].contains(&m)
+    })
+    .unwrap()
+    .unwrap();
+    assert_eq!(quota.bytes(), (0, 0));
+    let (mut linear, _) = Device::probe(Some(&path), size, false, None, |m| m == 0)
+        .unwrap()
+        .unwrap();
+    let mut read = |export: &Export, expected| {
+        let rect = video_interop::Rect {
+            x: 0,
+            y: 0,
+            width: size.0,
+            height: size.1,
+        };
+        let p = packed::acquire(export, size, rect).unwrap();
+        assert_eq!(p.modifier, expected);
+        probe(&dev, ctx, p).unwrap().1
+    };
+    let load = |name: &str| std::fs::read(format!("../../bench/renderer/{name}")).unwrap();
+    let frames = Frame::sequence([&load("panel.emrg"), &load("counter.patch")]);
+    let mut painter = GeometryPainter::default();
+    let reference = frames
+        .each_ref()
+        .map(|f| read(&linear.draw(false, |c| painter.record(c, &f.0)).unwrap(), 0));
+    assert!(reference[0] != reference[1]);
+    let pinned = frames
+        .each_ref()
+        .map(|f| native.draw(false, |c| painter.record(c, &f.0)).unwrap());
+    let mut cache = CachedReplay::default();
+    cache.0.disjoint_prefix = true;
+    for i in 0..512 {
+        let index = i % 2;
+        let export = native
+            .draw(false, |c| {
+                painter.record_probe(c, &frames[index].0, &mut cache.0)
+            })
+            .unwrap();
+        assert!(
+            read(&export, modifier) == reference[index],
+            "different tiled pixels at frame {i}"
+        );
+    }
+    assert_eq!(cache.hits(), 510);
+    drop(cache);
+    drop(native);
+    for (export, expected) in pinned.iter().zip(reference) {
+        assert!(read(export, modifier) == expected);
+    }
 }

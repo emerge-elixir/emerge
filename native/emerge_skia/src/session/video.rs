@@ -59,6 +59,23 @@ pub(super) struct Inbox {
     pub installed: AtomicBool,
 }
 impl Inbox {
+    pub fn abgr8888_modifiers(&self, formats: &[String]) -> Vec<u64> {
+        #[cfg(all(
+            target_os = "linux",
+            any(
+                all(feature = "wayland", feature = "vulkan"),
+                all(feature = "opengl", any(feature = "wayland", feature = "drm"))
+            )
+        ))]
+        if let Some(port) = self.direct.get() {
+            return port.abgr8888_modifiers();
+        }
+        if formats.iter().any(|f| f == "ABGR8888") {
+            vec![0]
+        } else {
+            vec![]
+        }
+    }
     pub fn direct_formats(&self) -> Vec<String> {
         #[cfg(all(
             target_os = "linux",

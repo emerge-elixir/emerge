@@ -9,7 +9,7 @@ pub(in crate::session) use staged::Port;
 pub(in crate::session) use staged::Worker;
 #[cfg(any(feature = "opengl", all(feature = "wayland", feature = "vulkan")))]
 pub(in crate::session) mod direct;
-#[cfg(all(feature = "wayland", feature = "vulkan"))]
+#[cfg(all(feature = "vulkan", any(feature = "wayland", feature = "opengl")))]
 mod packed;
 #[cfg(any(feature = "opengl", feature = "drm"))]
 mod probe;

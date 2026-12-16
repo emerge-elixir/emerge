@@ -31,6 +31,7 @@ defmodule ShowcaseFrames do
       end
 
     node = System.fetch_env!("EMERGE_DRM_TEST_RENDER_NODE")
+    modifier = String.to_integer(System.get_env("PRIME_MODIFIER", "0"), 16)
 
     headroom =
       String.to_integer(
@@ -58,7 +59,7 @@ defmodule ShowcaseFrames do
         output = %Config.Headless{
           target: self(),
           size: @size,
-          frames: %Config.PrimeFrames{device: node, max_in_flight: 1}
+          frames: %Config.PrimeFrames{device: node, modifiers: [modifier], max_in_flight: 1}
         }
 
         {:ok, renderer} =

@@ -19,11 +19,13 @@ defmodule RendererFrames do
     pairs = String.to_integer(System.get_env("PAIRS", "64"))
     true = pairs > 0
 
+    modifier = String.to_integer(System.get_env("PRIME_MODIFIER", "0"), 16)
+
     config = %Config{
       output: %Config.Headless{
         target: self(),
         size: @size,
-        frames: %Config.PrimeFrames{device: device, max_in_flight: 1}
+        frames: %Config.PrimeFrames{device: device, modifiers: [modifier], max_in_flight: 1}
       },
       renderer: %Config.Renderer{api: api, target_fps: 100_000},
       diagnostics: %Config.Diagnostics{stats: true},

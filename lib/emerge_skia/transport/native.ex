@@ -166,6 +166,7 @@ defmodule EmergeSkia.Transport.Native do
         binary_video: info.capabilities.binary_video,
         prime_video: info.capabilities.prime_video,
         prime_video_formats: info.capabilities.prime_video_formats,
+        prime_abgr8888_modifiers: info.capabilities.prime_abgr8888_modifiers,
         direct_gpu_video_formats: info.capabilities.direct_gpu_video_formats
       },
       vulkan_device: normalize_vulkan_device(info.vulkan_device)

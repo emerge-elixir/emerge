@@ -211,6 +211,7 @@ defmodule EmergeSkia.Macos.Host do
          raster_present: [],
          prime_video: false,
          prime_video_formats: [],
+         prime_abgr8888_modifiers: [],
          direct_gpu_video_formats: []
        }
      }}

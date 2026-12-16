@@ -17,6 +17,7 @@ impl Export {
         size: u64,
         offset: u64,
         pitch: u32,
+        modifier: u64,
         fence: Option<OwnedFd>,
         single: bool,
     ) -> Self {
@@ -28,7 +29,7 @@ impl Export {
                 objects: vec![Object {
                     fd: memory.as_raw_fd(),
                     size,
-                    modifier: Modifier::Explicit(0),
+                    modifier: Modifier::Explicit(modifier),
                 }],
                 layers: vec![Layer {
                     fourcc: AB24,

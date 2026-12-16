@@ -433,7 +433,10 @@ defmodule EmergeSkia do
   Input requires one object and implicit sync or a matching sync-file.
   On Wayland and DRM OpenGL, and on Wayland Vulkan, check
   `direct_gpu_video_formats` for inputs sampled directly in the UI draw.
-  Qualified packed frames use a linear DMA-BUF. NV12 requires even coded
+  `prime_abgr8888_modifiers` lists the explicit single-plane ABGR8888 DRM
+  modifiers qualified for input on this device. Pass a nonempty list to a
+  same-GPU `Emerge.Config.PrimeFrames` producer. `0` is linear; an empty list
+  means no qualified ABGR8888 input. NV12 requires even coded
   dimensions, explicit BT.709 colorimetry and a device-qualified modifier.
   Chroma reconstruction and color conversion run on the GPU. An unsupported
   layout is refused rather than silently copied on the CPU. DRM Vulkan uses

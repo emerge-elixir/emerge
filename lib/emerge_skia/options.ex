@@ -515,11 +515,16 @@ defmodule EmergeSkia.Options do
 
     ensure_only_keys!(
       opts,
-      [:drm_node, :max_in_flight, :on_backpressure],
+      [:drm_node, :modifiers, :max_in_flight, :on_backpressure],
       ":headless.prime"
     )
 
     %{
+      modifiers:
+        Emerge.Config.PrimeFrames.modifiers!(
+          Keyword.get(opts, :modifiers, [0]),
+          ":headless.prime.modifiers"
+        ),
       force_implicit_sync:
         System.get_env("EMERGE_SKIA_HEADLESS_PRIME_FORCE_IMPLICIT_SYNC") != nil,
       drm_node:

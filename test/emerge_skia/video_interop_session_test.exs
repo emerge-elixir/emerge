@@ -5,22 +5,32 @@ defmodule EmergeSkia.DirectVideoFrameTest do
   alias VideoInterop.DMABuf
   alias VideoInterop.DMABuf.{Descriptor, FourCC, Layer, Object, Plane}
 
+  test "PRIME publishes the exact tiled modifier with its sync file" do
+    modifier = 0x0200_0000_28A0_1F04
+
+    descriptor = %Descriptor{
+      objects: [%Object{fd: 0, size: 4096, modifier: modifier}],
+      layers: []
+    }
+
+    assert %{acquire_sync: :sync_file, modifier: ^modifier} =
+             EmergeSkia.HeadlessPrimeSession.prime_stream_contract(
+               descriptor,
+               %VideoInterop.SyncFile{acquire_fence_fd: 1}
+             )
+  end
+
   test "OpenGL PRIME publishes the concrete synchronization and modifier contract" do
     descriptor = %Descriptor{objects: [%Object{fd: 0, size: 4096, modifier: 0}], layers: []}
 
     assert %{acquire_sync: :sync_file, modifier: 0} =
              EmergeSkia.HeadlessPrimeSession.prime_stream_contract(
-               %{kind: "opengl"},
                descriptor,
                %VideoInterop.SyncFile{acquire_fence_fd: 1}
              )
 
     assert %{acquire_sync: :implicit, modifier: 0} =
-             EmergeSkia.HeadlessPrimeSession.prime_stream_contract(
-               %{kind: "opengl"},
-               descriptor,
-               :implicit
-             )
+             EmergeSkia.HeadlessPrimeSession.prime_stream_contract(descriptor, :implicit)
   end
 
   test "OpenGL PRIME retains per-buffer modifier negotiation for mixed descriptors" do
@@ -30,11 +40,7 @@ defmodule EmergeSkia.DirectVideoFrameTest do
     }
 
     assert %{modifier: :per_buffer} =
-             EmergeSkia.HeadlessPrimeSession.prime_stream_contract(
-               %{kind: "opengl"},
-               descriptor,
-               :implicit
-             )
+             EmergeSkia.HeadlessPrimeSession.prime_stream_contract(descriptor, :implicit)
   end
 
   test "binary headless output and video submission use VideoInterop.Frame" do

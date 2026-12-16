@@ -20,6 +20,11 @@ scripts/performance-lock.sh exclusive env MIX_ENV=test \
   elixir -pa _build/test/lib/emerge/ebin bench/showcase_frames.exs
 ```
 
+Both `showcase_frames.exs` and `renderer_frames.exs` default to explicit
+linear output. To require a particular qualified single-plane ABGR8888
+modifier, set `PRIME_MODIFIER` to its hexadecimal digits without `0x`.
+The benchmark offers only that modifier, so it cannot time a silent fallback.
+
 Each tab gets a fresh headless PRIME session with one frame credit. The
 moving marker forces changed output without re-rendering the UI on the BEAM.
 After 48 warmup frames, measure `FRAMES` delivery intervals (default 240).

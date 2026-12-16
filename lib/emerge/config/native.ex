@@ -107,6 +107,7 @@ defmodule Emerge.Config.Native do
             mode: :prime,
             prime: [
               drm_node: frames.device,
+              modifiers: frames.modifiers,
               max_in_flight: frames.max_in_flight,
               on_backpressure: frames.on_backpressure
             ]

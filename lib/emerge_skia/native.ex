@@ -244,6 +244,7 @@ defmodule EmergeSkia.Native do
               required(:force_implicit_sync) => boolean(),
               required(:drm_node) => String.t() | nil,
               required(:max_in_flight) => pos_integer(),
+              required(:modifiers) => nonempty_list(non_neg_integer()),
               required(:on_backpressure) => String.t()
             }
           }
@@ -887,6 +888,7 @@ defmodule EmergeSkia.Native do
             required(:raster_present) => [atom() | String.t()],
             required(:prime_video) => boolean(),
             required(:prime_video_formats) => [String.t()],
+            required(:prime_abgr8888_modifiers) => [non_neg_integer()],
             required(:direct_gpu_video_formats) => [String.t()]
           },
           required(:vulkan_device) => vulkan_device_info() | nil

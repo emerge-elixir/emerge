@@ -111,10 +111,12 @@ defmodule EmergeSkia.WaylandVulkanSyncTest do
 
     # Wayland has no staged fallback. Qualification can yield an empty set.
     assert caps.prime_video == (caps.prime_video_formats != [])
+    assert "ABGR8888" in caps.prime_video_formats == (caps.prime_abgr8888_modifiers != [])
+    assert Enum.all?(caps.prime_abgr8888_modifiers, &(&1 in 0..0xFFFF_FFFF_FFFF_FFFF))
     assert Enum.sort(caps.direct_gpu_video_formats) == Enum.sort(caps.prime_video_formats)
 
     IO.puts(
-      "Wayland Vulkan hardware and inputs: #{inspect({device, caps.direct_gpu_video_formats})}"
+      "Wayland Vulkan hardware and inputs: #{inspect({device, caps.direct_gpu_video_formats, caps.prime_abgr8888_modifiers})}"
     )
 
     renderer

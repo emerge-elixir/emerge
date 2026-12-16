@@ -15,6 +15,7 @@ use super::{
 use crate::{
     session::{
         Owner, Wake,
+        prime_output::export::AB24,
         video::{Refusal, borrowed::Holder},
     },
     tree::storage::{BUSY, Grant},
@@ -141,7 +142,6 @@ fn probe_pixels(
     }
     Ok(bytes)
 }
-const AB24: u32 = u32::from_le_bytes(*b"AB24");
 // A retained last picture cannot keep a producer's only credit forever.
 // Continuously replaced samples normally retire without a retention copy.
 const MAX_HOLD: Duration = Duration::from_millis(80);
@@ -165,6 +165,18 @@ pub(in crate::session) struct Port {
     wake: Option<Wake>,
 }
 impl Port {
+    pub fn abgr8888_modifiers(&self) -> Vec<u64> {
+        self.recipes
+            .iter()
+            .filter(|(format, _)| *format == AB24)
+            .map(|(_, r)| match r {
+                #[cfg(all(feature = "wayland", feature = "vulkan"))]
+                Recipe::Vk(r) => r.modifier,
+                #[cfg(feature = "opengl")]
+                Recipe::Gl(r) => r.modifier,
+            })
+            .collect()
+    }
     pub fn names(&self) -> Vec<String> {
         FORMATS
             .iter()

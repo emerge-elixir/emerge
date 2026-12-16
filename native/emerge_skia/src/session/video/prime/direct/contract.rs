@@ -15,7 +15,7 @@ pub(super) const USAGE: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(
 pub(super) struct Recipe {
     pub format: vk::Format,
     pub features: vk::FormatFeatureFlags,
-    modifier: u64,
+    pub(super) modifier: u64,
     extent: vk::Extent3D,
     fourcc: u32,
 }
@@ -29,30 +29,7 @@ impl Recipe {
         } else {
             vk::Format::R8G8B8A8_UNORM
         };
-        let mut list = vk::DrmFormatModifierPropertiesListEXT::default();
-        unsafe {
-            i.get_physical_device_format_properties2(
-                pd,
-                format,
-                &mut vk::FormatProperties2::default().push_next(&mut list),
-            )
-        };
-        if list.drm_format_modifier_count > 4096 {
-            return Err("invalid Vulkan modifier count".into());
-        }
-        let mut mods = vec![
-            vk::DrmFormatModifierPropertiesEXT::default();
-            list.drm_format_modifier_count as usize
-        ];
-        list.p_drm_format_modifier_properties = mods.as_mut_ptr();
-        unsafe {
-            i.get_physical_device_format_properties2(
-                pd,
-                format,
-                &mut vk::FormatProperties2::default().push_next(&mut list),
-            )
-        };
-        let features = mods
+        let features = crate::vk_window::external_image::modifier_properties(dev, format)?
             .iter()
             .find(|m| {
                 m.drm_format_modifier == p.modifier

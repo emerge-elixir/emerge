@@ -12,23 +12,37 @@ defmodule PrimeOutput do
 
     node = System.fetch_env!("EMERGE_DRM_TEST_RENDER_NODE")
 
-    for api <- [:auto, :opengl, :vulkan] do
+    # Pass a qualified modifier from this node's consumer (hex, no 0x).
+    tiled = if hex = System.get_env("PRIME_MODIFIER"), do: String.to_integer(hex, 16)
+    unsupported = 0xFFFF_FFFF_FFFF_FFFF
+
+    offers =
+      [[0], [unsupported, 0], [unsupported]] ++ if(tiled, do: [[0, tiled], [tiled]], else: [])
+
+    for api <- [:auto, :opengl, :vulkan], modifiers <- offers do
       expected = if api == :auto, do: List.first(hardware), else: if(api in hardware, do: api)
+
+      selected =
+        cond do
+          expected == :vulkan and tiled != nil and tiled in modifiers -> tiled
+          0 in modifiers -> 0
+          true -> nil
+        end
 
       config = %Config{
         output: %Config.Headless{
           target: self(),
           size: {63, 31},
-          frames: %Config.PrimeFrames{device: node, max_in_flight: 2}
+          frames: %Config.PrimeFrames{device: node, modifiers: modifiers, max_in_flight: 2}
         },
         assets: [otp_app: :emerge],
         renderer: [api: api],
         diagnostics: [stats: true]
       }
 
-      if is_nil(expected) do
+      if is_nil(expected) or is_nil(selected) do
         {:error, {:error, reason}} = EmergeSkia.start(config)
-        IO.inspect({api, :refused, reason})
+        IO.inspect({api, modifiers, :refused, reason})
       else
         {:ok, r} = EmergeSkia.start(config)
 
@@ -47,12 +61,12 @@ defmodule PrimeOutput do
 
             with_frame(fn second ->
               true = first.lease.token != second.lease.token
-              true = allocation(first) != allocation(second)
+              true = allocation(first, selected) != allocation(second, selected)
               :ok = VideoInterop.validate(first)
             end)
           end)
 
-          IO.inspect({api, expected, :ok})
+          IO.inspect({api, expected, modifiers, selected, :ok})
         after
           :ok = EmergeSkia.stop(r)
         end
@@ -81,8 +95,14 @@ defmodule PrimeOutput do
     end
   end
 
-  defp allocation(frame) do
-    %{objects: [%{fd: fd, size: bytes, modifier: 0}], layers: [%{fourcc: fourcc, planes: [p]}]} =
+  defp allocation(frame, selected) do
+    ^selected = frame.format.storage.modifier
+    :sync_file = frame.format.acquire_sync
+
+    %{
+      objects: [%{fd: fd, size: bytes, modifier: ^selected}],
+      layers: [%{fourcc: fourcc, planes: [p]}]
+    } =
       frame.storage
 
     true = fourcc == :binary.decode_unsigned("AB24", :little)

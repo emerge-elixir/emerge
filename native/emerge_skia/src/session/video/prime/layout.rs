@@ -1,8 +1,9 @@
+use crate::session::prime_output::export::AB24;
 use std::os::fd::{AsRawFd, OwnedFd};
 use video_interop::*;
 pub(super) const NV12: u32 = u32::from_le_bytes(*b"NV12");
 pub(super) const FORMATS: [(u32, &str); 5] = [
-    (u32::from_le_bytes(*b"AB24"), "ABGR8888"),
+    (AB24, "ABGR8888"),
     (u32::from_le_bytes(*b"AR24"), "ARGB8888"),
     (u32::from_le_bytes(*b"XB24"), "XBGR8888"),
     (u32::from_le_bytes(*b"XR24"), "XRGB8888"),
@@ -49,7 +50,7 @@ impl Input {
     pub fn new(f: OwnedFrame, format: Option<Format>) -> Result<Self, String> {
         Self::validate(f, format, false)
     }
-    pub fn validate(f: OwnedFrame, format: Option<Format>, decoder: bool) -> Result<Self, String> {
+    pub fn validate(f: OwnedFrame, format: Option<Format>, direct: bool) -> Result<Self, String> {
         let fmt = format.ok_or("active import requires a video stream format")?;
         fmt.validate().map_err(|e| e.to_string())?;
         let StorageFormat::DmaBuf(sf) = fmt.storage else {
@@ -76,7 +77,9 @@ impl Input {
         };
         if !FORMATS.iter().any(|x| x.0 == fourcc)
             || sf.fourcc != fourcc
-            || ((!decoder || fourcc != NV12) && modifier != 0)
+            // Nonlinear layouts require a matching qualified GPU recipe.
+            // Staged imports must never address tiled memory as CPU rows.
+            || (modifier != 0 && !(direct && matches!(fourcc, NV12 | AB24)))
             || !(sf.modifier == ModifierPolicy::PerBuffer
                 || sf.modifier == ModifierPolicy::Explicit(modifier))
         {
@@ -107,7 +110,7 @@ impl Input {
                 || c.matrix != Matrix::Bt709
                 || !matches!(c.range, ColorRange::Limited | ColorRange::Full)
                 || !(c.chroma_location == ChromaLocation::Center
-                    || decoder && c.chroma_location == ChromaLocation::Left)
+                    || direct && c.chroma_location == ChromaLocation::Left)
             {
                 return Err(
                     "NV12 requires even coded dimensions and supported explicit BT.709 colorimetry"

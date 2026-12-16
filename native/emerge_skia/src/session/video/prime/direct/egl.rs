@@ -15,7 +15,7 @@ use std::path::Path;
 use video_interop::AlphaMode;
 #[derive(Copy, Clone)]
 pub(super) struct Recipe {
-    modifier: u64,
+    pub(super) modifier: u64,
     max: i32,
 }
 impl Recipe {
@@ -214,6 +214,19 @@ impl Device {
         };
         let linear = probe::probe(node, &mut sample);
         let tiled = va::qualify_path(node, &mut sample);
+        // Only advertise a tiled AB24 recipe after sampling a real local
+        // Vulkan export through this exact EGL display and Ganesh context.
+        #[cfg(feature = "vulkan")]
+        let packed = std::fs::metadata(node).ok().and_then(|meta| {
+            use std::os::unix::fs::MetadataExt;
+            let node = crate::vk_window::capabilities::DrmNodeId {
+                major: libc::major(meta.rdev()),
+                minor: libc::minor(meta.rdev()),
+            };
+            super::super::packed::probe(node, true, &mut sample).ok()
+        });
+        #[cfg(not(feature = "vulkan"))]
+        let packed: Option<u64> = None;
         if failed {
             return Err("unproven EGL probe completion".into());
         }
@@ -221,6 +234,7 @@ impl Device {
             .into_iter()
             .map(|f| (f, super::Recipe::Gl(recipe(0))))
             .chain(tiled.ok().map(|m| (NV12, super::Recipe::Gl(recipe(m)))))
+            .chain(packed.map(|m| (super::AB24, super::Recipe::Gl(recipe(m)))))
             .collect())
     }
 }

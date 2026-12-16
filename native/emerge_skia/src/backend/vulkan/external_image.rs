@@ -33,20 +33,15 @@ pub struct ExportedDmaBufImage {
 }
 
 impl ExportedDmaBufImage {
-    pub fn new_linear_rgba(
+    pub(crate) fn new_rgba(
         device: Arc<VulkanDevice>,
-        dimensions: (u32, u32),
+        layout: ExportLayout,
     ) -> Result<Self, String> {
-        if dimensions.0 == 0 || dimensions.1 == 0 {
-            return Err("Vulkan PRIME dimensions must be non-zero".to_string());
-        }
-        if !supports_linear_rgba_export(&device)? {
-            return Err(
-                "Vulkan device cannot export one-plane linear R8G8B8A8 PRIME render targets".into(),
-            );
-        }
-
-        let modifiers = [DRM_FORMAT_MOD_LINEAR];
+        let ExportLayout {
+            dimensions,
+            modifier,
+        } = layout;
+        let modifiers = [modifier];
         let mut modifier_info =
             vk::ImageDrmFormatModifierListCreateInfoEXT::default().drm_format_modifiers(&modifiers);
         let mut external_info = vk::ExternalMemoryImageCreateInfo::default()
@@ -72,7 +67,7 @@ impl ExportedDmaBufImage {
         // SAFETY: all create-info storage remains valid for the call. The returned image is
         // destroyed by this owner on every success and error path.
         let image = unsafe { device.raw().create_image(&create_info, None) }
-            .map_err(|result| format!("failed to create linear Vulkan PRIME image: {result:?}"))?;
+            .map_err(|result| format!("failed to create Vulkan PRIME image: {result:?}"))?;
         let mut memory = vk::DeviceMemory::null();
 
         let result = (|| {
@@ -87,7 +82,8 @@ impl ExportedDmaBufImage {
                     .get_image_memory_requirements2(&image_requirements, &mut requirements2)
             };
             let requirements = requirements2.memory_requirements;
-            let memory_type_index = select_memory_type(&device, requirements.memory_type_bits)?;
+            let memory_type_index =
+                select_memory_type(&device, requirements.memory_type_bits, layout.linear())?;
 
             let mut export_info = vk::ExportMemoryAllocateInfo::default()
                 .handle_types(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT);
@@ -122,11 +118,8 @@ impl ExportedDmaBufImage {
                     .get_image_drm_format_modifier_properties(image, &mut modifier_properties)
             }
             .map_err(|result| format!("failed to query Vulkan PRIME image modifier: {result:?}"))?;
-            if modifier_properties.drm_format_modifier != DRM_FORMAT_MOD_LINEAR {
-                return Err(format!(
-                    "Vulkan PRIME image selected non-linear modifier {:#018x}",
-                    modifier_properties.drm_format_modifier
-                ));
+            if modifier_properties.drm_format_modifier != modifier {
+                return Err("Vulkan PRIME image changed negotiated modifier".into());
             }
 
             // DRM-modifier images permit vkGetImageSubresourceLayout for one memory plane.
@@ -222,7 +215,38 @@ impl Drop for ExportedDmaBufImage {
     }
 }
 
-pub(crate) fn supports_linear_rgba_export(device: &Arc<VulkanDevice>) -> Result<bool, String> {
+/// One layout per producer, not a new negotiation per frame.
+#[derive(Clone, Copy)]
+pub(crate) struct ExportLayout {
+    dimensions: (u32, u32),
+    pub modifier: u64,
+}
+impl ExportLayout {
+    pub fn linear(self) -> bool {
+        self.modifier == DRM_FORMAT_MOD_LINEAR
+    }
+}
+
+pub(crate) fn negotiate(
+    device: &VulkanDevice,
+    dimensions: (u32, u32),
+    accepts: impl Fn(u64) -> bool,
+) -> Result<Option<ExportLayout>, String> {
+    if dimensions.0 == 0 || dimensions.1 == 0 {
+        return Err("Vulkan PRIME dimensions must be non-zero".into());
+    }
+    let layouts = modifier_properties(device, PRIME_RGBA_FORMAT)?;
+    let selected = select(&layouts, accepts, |m| exportable(device, dimensions, m))?;
+    Ok(selected.map(|modifier| ExportLayout {
+        dimensions,
+        modifier,
+    }))
+}
+
+pub(crate) fn modifier_properties(
+    device: &VulkanDevice,
+    format: vk::Format,
+) -> Result<Vec<vk::DrmFormatModifierPropertiesEXT>, String> {
     let mut count = vk::DrmFormatModifierPropertiesListEXT::default();
     let mut properties = vk::FormatProperties2::default().push_next(&mut count);
     // SAFETY: output storage and pNext chain remain valid for the call.
@@ -232,14 +256,16 @@ pub(crate) fn supports_linear_rgba_export(device: &Arc<VulkanDevice>) -> Result<
             .raw()
             .get_physical_device_format_properties2(
                 device.physical_device(),
-                PRIME_RGBA_FORMAT,
+                format,
                 &mut properties,
             )
     };
+    if count.drm_format_modifier_count > 4096 {
+        return Err("invalid Vulkan modifier count".into());
+    }
     let mut modifiers = vec![
         vk::DrmFormatModifierPropertiesEXT::default();
-        usize::try_from(count.drm_format_modifier_count)
-            .map_err(|_| "Vulkan modifier count exceeds usize".to_string())?
+        count.drm_format_modifier_count as usize
     ];
     let mut list = vk::DrmFormatModifierPropertiesListEXT::default()
         .drm_format_modifier_properties(&mut modifiers);
@@ -251,27 +277,54 @@ pub(crate) fn supports_linear_rgba_export(device: &Arc<VulkanDevice>) -> Result<
             .raw()
             .get_physical_device_format_properties2(
                 device.physical_device(),
-                PRIME_RGBA_FORMAT,
+                format,
                 &mut properties,
             )
     };
-    let required_features = vk::FormatFeatureFlags::COLOR_ATTACHMENT
+    let written = list.drm_format_modifier_count as usize;
+    modifiers.truncate(written);
+    Ok(modifiers)
+}
+
+fn required_features() -> vk::FormatFeatureFlags {
+    vk::FormatFeatureFlags::COLOR_ATTACHMENT
+        | vk::FormatFeatureFlags::COLOR_ATTACHMENT_BLEND
         | vk::FormatFeatureFlags::TRANSFER_SRC
         | vk::FormatFeatureFlags::TRANSFER_DST
-        | vk::FormatFeatureFlags::SAMPLED_IMAGE;
-    let modifier = modifiers.iter().find(|modifier| {
-        modifier.drm_format_modifier == DRM_FORMAT_MOD_LINEAR
-            && modifier.drm_format_modifier_plane_count == 1
-            && modifier
-                .drm_format_modifier_tiling_features
-                .contains(required_features)
-    });
-    if modifier.is_none() {
-        return Ok(false);
-    }
+        | vk::FormatFeatureFlags::SAMPLED_IMAGE
+}
 
+fn select(
+    layouts: &[vk::DrmFormatModifierPropertiesEXT],
+    accepts: impl Fn(u64) -> bool,
+    exportable: impl Fn(u64) -> Result<bool, String>,
+) -> Result<Option<u64>, String> {
+    // Never discard an auxiliary compression plane. Prefer a shared native
+    // layout in driver order before considering explicitly accepted linear.
+    for linear in [false, true] {
+        for p in layouts {
+            let m = p.drm_format_modifier;
+            if (m == DRM_FORMAT_MOD_LINEAR) == linear
+                && p.drm_format_modifier_plane_count == 1
+                && p.drm_format_modifier_tiling_features
+                    .contains(required_features())
+                && accepts(m)
+                && exportable(m)?
+            {
+                return Ok(Some(m));
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn exportable(
+    device: &VulkanDevice,
+    dimensions: (u32, u32),
+    modifier: u64,
+) -> Result<bool, String> {
     let mut modifier_info = vk::PhysicalDeviceImageDrmFormatModifierInfoEXT::default()
-        .drm_format_modifier(DRM_FORMAT_MOD_LINEAR)
+        .drm_format_modifier(modifier)
         .sharing_mode(vk::SharingMode::EXCLUSIVE);
     let mut external_info = vk::PhysicalDeviceExternalImageFormatInfo::default()
         .handle_type(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT);
@@ -299,7 +352,14 @@ pub(crate) fn supports_linear_rgba_export(device: &Arc<VulkanDevice>) -> Result<
     } {
         Ok(()) => (),
         Err(vk::Result::ERROR_FORMAT_NOT_SUPPORTED) => return Ok(false),
-        Err(e) => return Err(format!("linear DMA-BUF query failed: {e:?}")),
+        Err(e) => return Err(format!("DMA-BUF query failed: {e:?}")),
+    }
+    let props = image_properties.image_format_properties;
+    if dimensions.0 > props.max_extent.width
+        || dimensions.1 > props.max_extent.height
+        || !props.sample_counts.contains(vk::SampleCountFlags::TYPE_1)
+    {
+        return Ok(false);
     }
     let external = external_properties.external_memory_properties;
     Ok(external
@@ -322,7 +382,7 @@ fn validate_exported_allocation_size(
     Ok(())
 }
 
-fn select_memory_type(device: &Arc<VulkanDevice>, bits: u32) -> Result<u32, String> {
+fn select_memory_type(device: &Arc<VulkanDevice>, bits: u32, linear: bool) -> Result<u32, String> {
     let properties = unsafe {
         device
             .instance()
@@ -336,7 +396,7 @@ fn select_memory_type(device: &Arc<VulkanDevice>, bits: u32) -> Result<u32, Stri
         .filter(|(index, _)| bits & (1_u32 << index) != 0)
         .min_by_key(|(_, m)| {
             (
-                !m.property_flags.contains(host),
+                linear && !m.property_flags.contains(host),
                 !m.property_flags
                     .contains(vk::MemoryPropertyFlags::DEVICE_LOCAL),
             )
@@ -347,7 +407,38 @@ fn select_memory_type(device: &Arc<VulkanDevice>, bits: u32) -> Result<u32, Stri
 
 #[cfg(test)]
 mod tests {
-    use super::validate_exported_allocation_size;
+    use super::*;
+
+    #[test]
+    fn prefer_shared_single_plane_native_layout_and_never_infer_linear() {
+        let layout = |m, planes, features| vk::DrmFormatModifierPropertiesEXT {
+            drm_format_modifier: m,
+            drm_format_modifier_plane_count: planes,
+            drm_format_modifier_tiling_features: features,
+        };
+        let features = required_features();
+        let native = 0x8200_0000_28a0_1f04;
+        let layouts = [
+            layout(0, 1, features),
+            layout(1, 2, features),
+            layout(
+                2,
+                1,
+                features & !vk::FormatFeatureFlags::COLOR_ATTACHMENT_BLEND,
+            ),
+            layout(3, 1, features),
+            layout(native, 1, features),
+        ];
+        let choose =
+            |accepted: &[u64]| select(&layouts, |m| accepted.contains(&m), |m| Ok(m != 3)).unwrap();
+        assert_eq!(choose(&[0, 1, 2, 3, native]), Some(native));
+        assert_eq!(choose(&[native]), Some(native));
+        assert_eq!(choose(&[0]), Some(0));
+        assert_eq!(choose(&[1, 2, 3, 4, 0]), Some(0));
+        assert_eq!(choose(&[1, 2, 3, 4]), None);
+        assert_eq!(choose(&[]), None);
+        assert!(select(&layouts, |_| true, |_| Err("device lost".into())).is_err());
+    }
 
     #[test]
     fn exported_fd_allocation_may_include_alignment_tail() {

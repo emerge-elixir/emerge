@@ -20,7 +20,7 @@ submitted frame supplies only the source aspect ratio used by `image_fit`.
 
 An emitted *live draw in the installed scene* opens a target, not a declaration, a ready buffer or a count of unobscured pixels. Installing its last removal drops the current sample. A media redraw snapshots the installed drawing and current inputs without editing or remeasuring the tree. Capture uses the installed pixels; render-only departures do not subscribe.
 
-Wayland Vulkan holds a qualified external VkImage and samples the visible crop in the ordinary UI draw. `direct_gpu_video_formats` lists only contracts that passed a pixel probe on the drawing device: explicit-modifier decoder NV12 (GPU chroma reconstruction and BT.709 transfer), and linear ABGR8888. Neither requires host-visible memory. Producer synchronization precedes use, and proven GPU completion precedes lease return. A last or departing sample that is still needed after the bounded hold detaches into a separately funded GPU texture to return the producer credit. This retention copy is counted, not labeled zero-copy. Startup qualification and explicitly requested captures read output pixels; ordinary video ingestion does not.
+Wayland Vulkan holds a qualified external VkImage and samples the visible crop in the ordinary UI draw. `direct_gpu_video_formats` lists only contracts that passed a pixel probe on the drawing device: explicit-modifier decoder NV12 (GPU chroma reconstruction and BT.709 transfer), and single-plane ABGR8888. Neither requires host-visible memory. Producer synchronization precedes use, and proven GPU completion precedes lease return. A last or departing sample that is still needed after the bounded hold detaches into a separately funded GPU texture to return the producer credit. This retention copy is counted, not labeled zero-copy. Startup qualification and explicitly requested captures read output pixels; ordinary video ingestion does not.
 
 Wayland and DRM OpenGL bind EGLImage textures directly on the Ganesh draw context. Packed frames use one texture; NV12 uses R8 and GR88 views with a single shader for sampling, chroma reconstruction and transfer. DRM Vulkan keeps its separate staged path. See [OpenGL qualification](../../plans/direct-gl-video.md) and [retained video status](../../plans/video-element.md).
 
@@ -133,12 +133,30 @@ binary output; `%Emerge.Config.PrimeFrames{}` selects leased DMA-BUF output.
 The cap is `config.renderer.target_fps`, not a nested headless option.
 
 Binary output is owned storage with no lease. A GPU presenter reads it back
-from the retained drawing on its drawing context. PRIME exports a fresh linear
-ABGR8888 allocation with each credit, not a readback. Vulkan composes on one
-private RGBA GPU target, copies the full result with `Src` into that fresh
-allocation, then exports a sync file. The target's payload is charged once
-against the media quota, separately from each leased DMA-BUF. Rendering
-multiple draws directly into a linear Vulkan image lost pixels on RADV.
+from the retained drawing on its drawing context. PRIME exports a fresh
+premultiplied ABGR8888 allocation with each credit, not a readback.
+
+Pass the receiving renderer's nonempty `prime_abgr8888_modifiers` capability
+as `PrimeFrames.modifiers` on the same GPU. Direct Vulkan and, in dual-API
+builds, EGL readers qualify a native single-plane Vulkan allocation by
+sampling an asymmetric crop on their own context. Linear qualification is
+independent. Staged readers never advertise tiled input. External sinks must
+supply their own accepted layouts for that device and extent. The default
+`[0]` is explicit linear, not `:implicit` or permission to guess a layout.
+
+Vulkan prefers a shared nonzero modifier in driver order. It checks topology,
+usage, extent and DMA-BUF export support at startup. No intersection means
+startup failure. Every allocation must match the selected modifier and size;
+the descriptor carries its actual pitch, offset and modifier. The stream
+format repeats that modifier. Interpret pitch and offset with the modifier,
+not as a CPU mapping recipe.
+
+Vulkan draws straight into tiled exports. Only linear Vulkan producers reserve
+one private RGBA composition target and copy the full result with `Src`:
+multiple draws directly into a linear image lost pixels on RADV. Both paths
+release ownership to EXTERNAL and export a sync file. The media account funds
+the actual DMA-BUF size for each credit and any private target separately.
+OpenGL output requires `0` in the offer.
 OpenGL exports a native fence or completes the draw before publishing `:implicit`.
 Each credit owns its DMA-BUF and optional fence until the last holder retires.
 An exhausted producer coalesces pending edits rather than overwriting leased ink.

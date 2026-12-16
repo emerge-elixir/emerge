@@ -931,6 +931,7 @@ struct Capabilities {
     raster_present: Vec<String>,
     prime_video: bool,
     prime_video_formats: Vec<String>,
+    prime_abgr8888_modifiers: Vec<u64>,
     direct_gpu_video_formats: Vec<String>,
 }
 #[derive(rustler::NifMap)]
@@ -966,6 +967,7 @@ fn renderer_info(r: ResourceArc<Session>) -> Result<RendererInfo, String> {
             screenshot: !r.owner.prime,
             raster_present: raster_present(r.owner.backend, gpu),
             prime_video: !prime_video_formats.is_empty(),
+            prime_abgr8888_modifiers: r.owner.videos.abgr8888_modifiers(&prime_video_formats),
             prime_video_formats,
             direct_gpu_video_formats: r.owner.videos.direct_formats(),
         },

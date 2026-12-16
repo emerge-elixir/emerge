@@ -93,6 +93,7 @@ defmodule Emerge.Config.Normalize do
 
   defp value!(v, {:range, lo, hi}, _) when is_number(v) and v >= lo and v <= hi, do: v / 1.0
   defp value!(v, {:integer_range, lo, hi}, _) when is_integer(v) and v >= lo and v <= hi, do: v
+  defp value!(v, :prime_modifiers, p), do: Config.PrimeFrames.modifiers!(v, p)
   defp value!(v, :boolean, _) when is_boolean(v), do: v
   defp value!(v, :string, _) when is_binary(v), do: v
   defp value!(v, :non_empty_string, _) when is_binary(v) and byte_size(v) > 0, do: v

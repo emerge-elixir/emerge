@@ -21,7 +21,7 @@ fn vulkan_prime_counter_matches_direct_after_export() {
     let bytes = 1200 * 960 * 4;
     // A single media reader can use at most half the account.
     let quota = crate::tree::storage::Storage::with_limits(0, 0, 2 * bytes).media;
-    let (mut device, _) = Device::probe(Some(&node), size, false, Some(&quota))
+    let (mut device, _) = Device::probe(Some(&node), size, false, Some(&quota), |m| m == 0)
         .unwrap()
         .unwrap();
     assert_eq!(quota.bytes(), (bytes, bytes));
@@ -34,6 +34,7 @@ fn vulkan_prime_counter_matches_direct_after_export() {
             height: size.1,
         };
         let acquired = packed::acquire(export, size, rect).unwrap();
+        assert_eq!(acquired.modifier, 0);
         vulkan::read(&dev, acquired).unwrap()
     };
     let load = |name: &str| std::fs::read(format!("../../bench/renderer/{name}")).unwrap();
@@ -203,6 +204,37 @@ fn description() -> (video_interop::OwnedFrame, video_interop::Format) {
         },
     )
 }
+#[test]
+fn tiled_ab24_requires_matching_stream_and_direct_reader() {
+    use video_interop::*;
+    let validate = |direct, policy| {
+        let (mut f, mut fmt) = description();
+        let OwnedStorage::DmaBuf(d) = &mut f.storage else {
+            unreachable!()
+        };
+        let fourcc = u32::from_le_bytes(*b"AB24");
+        d.objects[0].modifier = Modifier::Explicit(42);
+        d.layers[0].fourcc = fourcc;
+        d.layers[0].planes.truncate(1);
+        d.layers[0].planes[0].pitch = 8;
+        f.coded_width = 2;
+        f.visible_rect.width = 1;
+        fmt.width = 2;
+        fmt.alpha_mode = AlphaMode::Premultiplied;
+        fmt.colorimetry = Colorimetry::default();
+        fmt.storage = StorageFormat::DmaBuf(DmaBufFormat {
+            fourcc,
+            modifier: policy,
+        });
+        Input::validate(f, Some(fmt), direct)
+    };
+    assert!(validate(false, ModifierPolicy::Explicit(42)).is_err());
+    assert!(validate(false, ModifierPolicy::PerBuffer).is_err());
+    assert!(validate(true, ModifierPolicy::Explicit(0)).is_err());
+    assert!(validate(true, ModifierPolicy::Explicit(42)).is_ok());
+    assert!(validate(true, ModifierPolicy::PerBuffer).is_ok());
+}
+
 #[test]
 fn linear_contract_checks_the_entire_object_and_stream_even_for_a_crop() {
     use video_interop::*;

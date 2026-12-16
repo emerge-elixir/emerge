@@ -415,6 +415,7 @@ defmodule EmergeSkia.OptionsTest do
                mode: "prime",
                prime: %{
                  drm_node: "/dev/dri/renderD128",
+                 modifiers: [0],
                  max_in_flight: 3,
                  on_backpressure: "drop_new"
                }
@@ -441,6 +442,29 @@ defmodule EmergeSkia.OptionsTest do
         rendering_api: :opengl,
         headless: [mode: :prime]
       )
+    end
+
+    build = fn modifiers ->
+      Options.build_start_native_opts!(
+        backend: :headless,
+        headless: [target: self(), mode: :prime, prime: [modifiers: modifiers]]
+      )
+    end
+
+    tiled = 0x8200_0000_28A0_1F04
+    assert build.([tiled, 0, tiled]).headless.prime.modifiers == [tiled, 0]
+    assert build.([tiled]).headless.prime.modifiers == [tiled]
+
+    for invalid <- [
+          [],
+          nil,
+          [:implicit],
+          [-1],
+          [1.0],
+          [0x1_0000_0000_0000_0000],
+          Enum.to_list(0..64)
+        ] do
+      assert_raise ArgumentError, ~r/prime.modifiers/, fn -> build.(invalid) end
     end
 
     assert_raise ArgumentError, ~r/:headless.prime has unsupported option/, fn ->

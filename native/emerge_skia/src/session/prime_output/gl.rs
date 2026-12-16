@@ -186,6 +186,7 @@ impl Producer {
             t.bytes as u64,
             t.offset,
             t.pitch,
+            0,
             fence,
             single,
         ))

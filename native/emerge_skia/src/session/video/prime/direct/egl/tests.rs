@@ -1,4 +1,22 @@
 use super::*;
+
+#[cfg(feature = "vulkan")]
+#[test]
+#[ignore = "requires explicit render node with Vulkan tiled export and EGL texture import"]
+fn tiled_prime_egl_import() {
+    let node = std::env::var("EMERGE_DRM_TEST_RENDER_NODE").unwrap();
+    let stats = crate::session::stats::Collector::new(false, false, None);
+    let mut gl = crate::session::egl::Gl::open(&node, &stats)
+        .unwrap()
+        .unwrap();
+    let dev = Device::new(gl.display()).unwrap();
+    let formats = dev.qualify(Path::new(&node), &mut gl.ctx).unwrap();
+    for tiled in [false, true] {
+        assert!(formats.iter().any(|(fmt, r)| *fmt == super::super::AB24
+            && matches!(r,super::super::Recipe::Gl(r) if (r.modifier!=0)==tiled)));
+    }
+}
+
 #[cfg(feature = "drm")]
 impl Reader {
     pub fn check_gl(

@@ -225,7 +225,6 @@ defmodule EmergeSkia.HeadlessPrimeSession do
 
     case lease_owner_result do
       {:ok, lease_owner} ->
-        rendering_api = native_opts.rendering_api
         native_opts = put_native_relay(native_opts, self())
 
         case safe_native_start(native_opts) do
@@ -244,7 +243,6 @@ defmodule EmergeSkia.HeadlessPrimeSession do
                destination_monitor: destination_monitor,
                producer: producer,
                frame_message: frame_message,
-               rendering_api: rendering_api,
                producer_monitor: producer_monitor,
                mode: :open,
                stop_waiters: [],
@@ -265,14 +263,11 @@ defmodule EmergeSkia.HeadlessPrimeSession do
   end
 
   @doc false
-  @spec prime_stream_contract(map(), DMABuf.Descriptor.t(), Frame.acquire_sync()) :: %{
+  @spec prime_stream_contract(DMABuf.Descriptor.t(), Frame.acquire_sync()) :: %{
           acquire_sync: Format.acquire_sync(),
           modifier: DMABuf.Modifier.t() | :per_buffer
         }
-  def prime_stream_contract(%{kind: "vulkan"}, _descriptor, _acquire_sync),
-    do: %{acquire_sync: :sync_file, modifier: 0}
-
-  def prime_stream_contract(_rendering_api, %DMABuf.Descriptor{} = descriptor, acquire_sync) do
+  def prime_stream_contract(%DMABuf.Descriptor{} = descriptor, acquire_sync) do
     %{
       acquire_sync: stream_acquire_sync(acquire_sync),
       modifier: stream_modifier(descriptor.objects)
@@ -349,7 +344,7 @@ defmodule EmergeSkia.HeadlessPrimeSession do
     width = frame_value!(frame, "width")
     height = frame_value!(frame, "height")
     metadata = %{sequence: frame_value!(frame, "sequence"), width: width, height: height}
-    stream_contract = prime_stream_contract(state.rendering_api, descriptor, acquire_sync)
+    stream_contract = prime_stream_contract(descriptor, acquire_sync)
 
     case LeaseOwner.issue(state.lease_owner, backend_token, metadata: metadata) do
       {:ok, lease} ->

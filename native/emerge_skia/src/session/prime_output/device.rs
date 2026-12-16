@@ -1,6 +1,6 @@
-//! Compose on a private GPU surface, then overwrite a fresh linear image,
-//! release to EXTERNAL and export its sync file. Reuse only the private
-//! surface. No producer reuse can race a late holder of an exported image.
+//! Draw straight into negotiated tiled images. Linear exports need a private
+//! composition surface. Both paths release fresh images to EXTERNAL with a
+//! sync file; the producer never reuses a leased allocation.
 use super::export::Export;
 use crate::session::stats::gpu::VkTimer;
 use crate::vk_window::selection_node::open_selection_node;
@@ -10,7 +10,9 @@ use crate::{
     vk_window::{
         device::{ExactDeviceRequirements, VulkanDevice},
         export::ExportableSyncFdSemaphore,
-        external_image::{EXPORTED_PRIME_IMAGE_USAGE, ExportedDmaBufImage},
+        external_image::{
+            EXPORTED_PRIME_IMAGE_USAGE, ExportLayout, ExportedDmaBufImage, negotiate,
+        },
         ganesh::{
             GaneshContext, TargetImageState, VulkanTargetFormat, VulkanTargetSurface,
             text_surface_props,
@@ -26,8 +28,7 @@ use skia_safe::{
 use std::{os::fd::BorrowedFd, sync::Arc};
 struct Context {
     // Drop the surface before shutting down its Ganesh context.
-    composition: Surface,
-    _composition_grant: Option<Grant>,
+    composition: Option<(Surface, Option<Grant>)>,
     #[cfg(feature = "bench-diagnostics")]
     verify: bool,
     ctx: GaneshContext,
@@ -39,20 +40,15 @@ pub(in crate::session) struct Device {
     first: Option<ExportedDmaBufImage>,
     pub bytes: usize,
     pub dev: Arc<VulkanDevice>,
-    size: (u32, u32),
+    layout: ExportLayout,
 }
 impl Device {
-    #[cfg(feature = "wayland")]
-    pub fn new(path: Option<&str>, size: (u32, u32)) -> Result<(Self, DeviceReport), String> {
-        // Standalone import qualification has no session or media quota.
-        Self::probe(path, size, false, None)?
-            .ok_or_else(|| "no compatible Vulkan PRIME producer".into())
-    }
     pub fn probe(
         path: Option<&str>,
         size: (u32, u32),
         optional: bool,
         quota: Option<&Quota>,
+        accepts: impl Fn(u64) -> bool,
     ) -> Result<Option<(Self, DeviceReport)>, String> {
         let (_fd, path, node) = open_selection_node(path)?;
         let Some(instance) = VulkanInstance::probe(&[], optional)? else {
@@ -76,10 +72,14 @@ impl Device {
         else {
             return Ok(None);
         };
-        if optional
-            && (!crate::vk_window::external_image::supports_linear_rgba_export(&dev)?
-                || crate::vk_window::export::validate_sync_fd_export(&dev).is_err())
-        {
+        let Some(layout) = negotiate(&dev, size, accepts)? else {
+            return if optional {
+                Ok(None)
+            } else {
+                Err("no compatible Vulkan PRIME AB24 modifier".into())
+            };
+        };
+        if optional && crate::vk_window::export::validate_sync_fd_export(&dev).is_err() {
             return Ok(None);
         }
         let d = dev.report();
@@ -95,40 +95,44 @@ impl Device {
                 minor: node.node.minor,
             }),
         };
-        let first = ExportedDmaBufImage::new_linear_rgba(dev.clone(), size)?;
+        let first = ExportedDmaBufImage::new_rgba(dev.clone(), layout)?;
         let bytes = first
             .fd_allocation_size()
             .try_into()
             .map_err(|_| "PRIME allocation exceeds usize")?;
         let mut ctx = GaneshContext::new(&dev)?;
-        let info = ImageInfo::new(
-            (size.0 as i32, size.1 as i32),
-            ColorType::RGBA8888,
-            AlphaType::Premul,
-            None,
-        );
-        // One surface per producer, independent of exported reader credits.
-        let grant = quota
-            .map(|q| q.reserve_reader(info.compute_min_byte_size()))
-            .transpose()?;
-        let composition = gpu::surfaces::render_target(
-            ctx.direct_context_mut()?,
-            gpu::Budgeted::Yes,
-            &info,
-            None,
-            gpu::SurfaceOrigin::TopLeft,
-            Some(&text_surface_props()),
-            false,
-            false,
-        )
-        .ok_or("cannot allocate Vulkan PRIME composition surface")?;
+        let composition = if layout.linear() {
+            let info = ImageInfo::new(
+                (size.0 as i32, size.1 as i32),
+                ColorType::RGBA8888,
+                AlphaType::Premul,
+                None,
+            );
+            // One surface per producer, independent of exported reader credits.
+            let grant = quota
+                .map(|q| q.reserve_reader(info.compute_min_byte_size()))
+                .transpose()?;
+            let composition = gpu::surfaces::render_target(
+                ctx.direct_context_mut()?,
+                gpu::Budgeted::Yes,
+                &info,
+                None,
+                gpu::SurfaceOrigin::TopLeft,
+                Some(&text_surface_props()),
+                false,
+                false,
+            )
+            .ok_or("cannot allocate Vulkan PRIME composition surface")?;
+            Some((composition, grant))
+        } else {
+            None
+        };
         let signal = ExportableSyncFdSemaphore::new(dev.clone())?;
         Ok(Some((
             Self {
                 timer: VkTimer::disabled(),
                 gpu: Some(Box::new(Context {
                     composition,
-                    _composition_grant: grant,
                     ctx,
                     signal,
                     #[cfg(feature = "bench-diagnostics")]
@@ -137,7 +141,7 @@ impl Device {
                 first: Some(first),
                 bytes,
                 dev,
-                size,
+                layout,
             },
             report,
         )))
@@ -152,7 +156,7 @@ impl Device {
     ) -> Result<Export, String> {
         let image = match self.first.take() {
             Some(i) => i,
-            None => ExportedDmaBufImage::new_linear_rgba(self.dev.clone(), self.size)?,
+            None => ExportedDmaBufImage::new_rgba(self.dev.clone(), self.layout)?,
         };
         if image.fd_allocation_size() != self.bytes as u64 {
             return Err("PRIME allocation changed size".into());
@@ -176,24 +180,28 @@ impl Device {
             // pixel pairs on RADV, even on direct replay. Do all blending
             // on Ganesh's render target. Src must replace even transparent
             // pixels; the exported allocation has undefined prior contents.
-            let composition = &mut gpu.composition;
             {
-                let canvas = composition.canvas();
+                let canvas = match &mut gpu.composition {
+                    Some((surface, _)) => surface.canvas(),
+                    None => s.canvas(),
+                };
                 let _scope = skia_safe::AutoCanvasRestore::guard(canvas, true);
                 canvas.clear(Color::TRANSPARENT);
                 paint(canvas)?;
             }
-            let mut copy = Paint::default();
-            copy.set_blend_mode(BlendMode::Src);
-            composition.draw(
-                s.canvas(),
-                (0., 0.),
-                SamplingOptions::default(),
-                Some(&copy),
-            );
-            #[cfg(feature = "bench-diagnostics")]
-            if gpu.verify {
-                verify_copy(composition, s)?;
+            if let Some((composition, _)) = &mut gpu.composition {
+                let mut copy = Paint::default();
+                copy.set_blend_mode(BlendMode::Src);
+                composition.draw(
+                    s.canvas(),
+                    (0., 0.),
+                    SamplingOptions::default(),
+                    Some(&copy),
+                );
+                #[cfg(feature = "bench-diagnostics")]
+                if gpu.verify {
+                    verify_copy(composition, s)?;
+                }
             }
             let state = gpu::vk::mutable_texture_states::new_vulkan(
                 gpu::vk::ImageLayout::GENERAL,
@@ -226,6 +234,7 @@ impl Device {
                 image.fd_allocation_size(),
                 p.offset,
                 p.pitch,
+                self.layout.modifier,
                 Some(fence),
                 single,
             ))

@@ -10,9 +10,26 @@ mod gl;
 use super::*;
 use rustler::Encoder;
 use std::sync::atomic::AtomicUsize;
+
+#[derive(Clone)]
+struct Modifiers(Vec<u64>);
+impl<'a> rustler::Decoder<'a> for Modifiers {
+    fn decode(term: rustler::Term<'a>) -> rustler::NifResult<Self> {
+        if !(1..=64).contains(&term.list_length()?) {
+            return Err(rustler::Error::BadArg);
+        }
+        term.decode().map(Self)
+    }
+}
+impl Encoder for Modifiers {
+    fn encode<'a>(&self, env: rustler::Env<'a>) -> rustler::Term<'a> {
+        self.0.encode(env)
+    }
+}
 #[derive(rustler::NifMap, Clone)]
 pub(super) struct Options {
     drm_node: Option<String>,
+    modifiers: Modifiers,
     #[cfg(feature = "opengl")]
     force_implicit_sync: bool,
     max_in_flight: usize,
@@ -219,6 +236,7 @@ impl Producer {
                 size,
                 api == "auto",
                 Some(owner.admission.media_quota()),
+                |m| opts.modifiers.0.contains(&m),
             )?
         {
             d.timer = stats::gpu::VkTimer::primary(&owner.stats, &d.dev);
@@ -226,6 +244,9 @@ impl Producer {
         }
         #[cfg(feature = "opengl")]
         if matches!(api, "auto" | "opengl") {
+            if !opts.modifiers.0.contains(&0) {
+                return Err("no compatible OpenGL PRIME AB24 modifier".into());
+            }
             let gl = gl::Producer::new(owner, &path, size, opts.force_implicit_sync)?;
             return Ok((Self::Gl(Box::new(gl)), Selected::Gl));
         }
