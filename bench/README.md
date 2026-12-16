@@ -156,8 +156,13 @@ automatic overlap. See the [CPU checkpoint][auto-port] for raster byte
 checks and synthetic churn controls. For `API=opengl` or `API=vulkan`,
 use the [GPU checkpoint][gpu-port] for modifier selection, DMA-BUF checks
 and the independent `bench/scroll_ledger.exs` fixture. `SCROLL_JUMPS=1`
-isolates 512 disjoint jumps instead of four 128-event traces.
+isolates 512 disjoint jumps instead of four 128-event traces. For PRIME,
+`EMERGE_BENCH_PORT_BYTES` can lower the per-owner snapshot limit. Use
+`EMERGE_BENCH_PORT=abba` or `baab` only on the isolated GPU jump trace to
+compare selection and direct replay within one session. See the
+[residency checkpoint][residency] for controls and accounting boundaries.
 
+[residency]: ../plans/checkpoints/performance/port-residency.md
 [gpu-port]: ../plans/checkpoints/performance/port-gpu.md
 [auto-port]: ../plans/checkpoints/performance/automatic-port.md
 [forced]: ../plans/checkpoints/performance/forced-layer.md

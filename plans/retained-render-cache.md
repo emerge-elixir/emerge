@@ -233,8 +233,15 @@ chrome, without borrowing an export between frames. All 18 reuse cases
 on Cards and a new invoice ledger cleared 20% at both percentiles on
 GL, tiled Vulkan and linear Vulkan PRIME. Both devices passed 6,192
 post-handoff frame comparisons in total. Tiled Cards jumps still showed
-an unresolved p95 cost without any stores. Keep selection diagnostic only;
-isolate that tail and qualify GPU pricing and residency before rollout.
+an unresolved p95 cost without any stores.
+
+[GPU residency checkpoint][residency]: charge both generations through
+completion, cap shared reservations and use Vulkan heap pressure as a veto.
+All 18 GPU reuse rows again cleared 20% including this administration.
+Tiled Cards jump p95 lost 2.1% versus optimized direct and 4.9%, then 0.1%,
+when interleaved within a session. Two GL sweeps denied a renewal. Keep
+selection diagnostic only. Test preservation of useful anchors on denial,
+real pressure, GPU pricing and live document churn before rollout.
 
 - [ ] Hook [Window and selected segments][window] after existing projection.
       Compare direct replay, whole local rows, then fixed content-space strips
@@ -453,6 +460,7 @@ public policy knobs.
 [visible]: checkpoints/performance/visible-scroll.md
 [auto-port]: checkpoints/performance/automatic-port.md
 [gpu-port]: checkpoints/performance/port-gpu.md
+[residency]: checkpoints/performance/port-residency.md
 [layers]: ../native/emerge_skia/src/tree/layers.rs
 [paint]: ../native/emerge_skia/src/tree/paint.rs
 [scroll]: retained-scroll-composition.md#measured-work-cards--view-source
