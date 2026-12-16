@@ -17,7 +17,8 @@ defmodule RendererFrames do
 
     device = System.fetch_env!("EMERGE_DRM_TEST_RENDER_NODE")
     pairs = String.to_integer(System.get_env("PAIRS", "64"))
-    true = pairs > 0
+    warm = String.to_integer(System.get_env("WARM_PAIRS", "12"))
+    true = pairs > 0 and warm >= 0
 
     modifier = String.to_integer(System.get_env("PRIME_MODIFIER", "0"), 16)
 
@@ -32,7 +33,9 @@ defmodule RendererFrames do
       assets: [otp_app: :emerge]
     }
 
-    IO.puts("case,first_ms,second_ms,mean_ms,p50_ms,p95_ms,draw_avg_ms,gpu_avg_ms,gpu_samples")
+    IO.puts(
+      "case,first_ms,second_ms,mean_ms,p50_ms,p95_ms,draw_avg_ms,gpu_avg_ms,gpu_samples,late,cycle_mean_ms,cycle_p50_ms,cycle_p95_ms,cycle_late"
+    )
 
     for name <- @cases do
       full = load(if name == "rectangle", do: "solid.emrg", else: "panel.emrg")
@@ -42,24 +45,25 @@ defmodule RendererFrames do
       try do
         {:ok, %{rendering_api: %{selected: ^api}}} = EmergeSkia.renderer_info(renderer)
         submit(renderer, full)
-        [first, second | _] = times(renderer, cycle, 12)
+        {initial, _} = times(renderer, cycle, warm)
         {:ok, _} = EmergeSkia.stats(renderer, :reset)
-        samples = times(renderer, cycle, pairs)
+        {samples, intervals} = times(renderer, cycle, pairs)
         {:ok, stats} = EmergeSkia.stats(renderer, :peek)
-        sorted = Enum.sort(samples)
-        n = length(samples)
+        [first, second | _] = if warm == 0, do: samples, else: initial
         gpu = stats.gpu.render_elapsed
+        [mean, median, tail, late] = summary(samples)
 
         row = [
           name,
           first,
           second,
-          Enum.sum(samples) / n,
-          Enum.at(sorted, pairs - 1),
-          Enum.at(sorted, ceil(0.95 * n) - 1),
+          mean,
+          median,
+          tail,
           stats.timings.render_draw.avg_ms,
           if(gpu.count > 0, do: gpu.avg_ms, else: "NA"),
-          gpu.count
+          gpu.count,
+          late | summary(intervals)
         ]
 
         IO.puts(
@@ -77,10 +81,29 @@ defmodule RendererFrames do
   defp load(name), do: File.read!(Path.join([__DIR__, "renderer", name]))
 
   defp times(renderer, cycle, pairs) do
-    for _ <- 1..pairs, patch <- cycle do
-      start = System.monotonic_time(:nanosecond)
-      (submit(renderer, patch) - start) / 1.0e6
-    end
+    patches = for _ <- 1..pairs//1, patch <- cycle, do: patch
+
+    {samples, _} =
+      Enum.map_reduce(patches, System.monotonic_time(:nanosecond), fn patch, last ->
+        start = System.monotonic_time(:nanosecond)
+        receipt = submit(renderer, patch)
+        released = System.monotonic_time(:nanosecond)
+        {{(receipt - start) / 1.0e6, (released - last) / 1.0e6}, released}
+      end)
+
+    Enum.unzip(samples)
+  end
+
+  defp summary(samples) do
+    n = length(samples)
+    sorted = Enum.sort(samples)
+
+    [
+      Enum.sum(samples) / n,
+      Enum.at(sorted, div(n, 2) - 1),
+      Enum.at(sorted, ceil(0.95 * n) - 1),
+      Enum.count(samples, &(&1 > 1000 / 240))
+    ]
   end
 
   defp submit(renderer, wire) do

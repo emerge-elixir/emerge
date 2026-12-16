@@ -1,5 +1,7 @@
 use super::*;
 use paint::layer_probe::{Counts, LayerCache};
+#[cfg(all(target_os = "linux", any(feature = "vulkan", feature = "opengl")))]
+mod panel;
 pub(super) mod port;
 mod visible;
 

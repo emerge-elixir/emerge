@@ -2,6 +2,7 @@
 //! ordinary child of a plain root, not every slot in the document. The flat
 //! command comparison is a conservative experimental oracle, not the policy
 //! or the incremental versioning scheme for production.
+pub(in crate::tree) mod flat;
 pub(in crate::tree) mod visible;
 use super::*;
 use skia_safe::{Canvas, Color, Image};
@@ -85,6 +86,7 @@ pub(in crate::tree) struct Layer {
 #[derive(Default)]
 pub(in crate::tree) struct Probe {
     pub ordinal: Option<usize>,
+    pub(super) flat: flat::Selector,
     pub(super) draw_turn: u64,
     picture: u64,
     ticket: u32,
@@ -128,7 +130,8 @@ impl Probe {
             w.changed |= result.is_some_and(|o| o.includes(0));
         }
     }
-    pub(super) fn begin(&mut self, e: &Elements, root: Option<Key>) {
+    pub(super) fn begin(&mut self, e: &Elements, root: Option<Key>, stationary: bool) {
+        self.flat.begin(e, root.filter(|_| stationary));
         static ORDINAL: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
         let ordinal = self.ordinal.or_else(|| {
             *ORDINAL.get_or_init(|| std::env::var("EMERGE_BENCH_LAYER").ok()?.parse().ok())
@@ -147,12 +150,14 @@ impl Probe {
             Some(Attachment(k, e.slots[k].attachment))
         });
     }
-    pub(super) fn open(&mut self, k: Key, depth: usize, d: &Drawing) {
+    pub(super) fn open(&mut self, k: Key, depth: usize, d: &Drawing, e: &Elements, l: &Layers) {
+        self.flat.open(k, depth, d, e, l);
         if self.target.is_some_and(|a| a.0 == k) {
             self.open = Some((depth, Cursor::at(d)));
         }
     }
     pub(super) fn close(&mut self, depth: usize, d: &Drawing) {
+        self.flat.close(depth, d);
         if let Some((at, start)) = self.open
             && at == depth
         {
@@ -183,6 +188,9 @@ impl Probe {
         if dirty || self.picture != picture {
             self.draw_turn = self.draw_turn.saturating_add(1);
             self.picture = picture;
+        }
+        if dirty {
+            self.flat.publish(&draw.build, scale);
         }
         let old = self.installed;
         self.installed = if dirty {

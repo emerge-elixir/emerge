@@ -153,6 +153,14 @@ impl GeometryPainter {
         can_replace: bool,
         capture: Option<&recording::port::Store<'_>>,
     ) -> Result<(), String> {
+        // Leave recording-backed scenes on their existing batched path.
+        if let (Some(panel), Some(capture)) = (scene.flat, capture)
+            && scene.hits.tables().session.is_none()
+        {
+            return cache.panel(canvas, scene, panel, capture, |range| {
+                self.record_range(canvas, scene, scene.replay(), range, false)
+            });
+        }
         if !cache.begin(scene) {
             return self.record(canvas, scene);
         }

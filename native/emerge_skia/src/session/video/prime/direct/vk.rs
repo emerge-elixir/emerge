@@ -197,6 +197,18 @@ fn tiled_prime_counter_after_handoff() {
 #[test]
 #[ignore = "requires CARDS_WIRE and an explicit Vulkan render node with tiled AB24"]
 fn prime_port_after_handoff() {
+    after_handoff(false);
+}
+
+#[cfg(all(test, feature = "bench-diagnostics"))]
+#[test]
+#[ignore = "requires an explicit Vulkan render node with tiled AB24"]
+fn prime_panel_after_handoff() {
+    after_handoff(true);
+}
+
+#[cfg(all(test, feature = "bench-diagnostics"))]
+fn after_handoff(panel: bool) {
     use crate::{
         session::prime_output::{export::Export, scroll_test},
         vk_window::ganesh::GaneshContext,
@@ -211,8 +223,12 @@ fn prime_port_after_handoff() {
     .unwrap();
     assert_ne!(modifier, 0);
     let path = std::env::var("EMERGE_DRM_TEST_RENDER_NODE").unwrap();
-    let size = scroll_test::SIZE;
-    scroll_test::verify(&path, modifier, |export: &Export, expected| {
+    let size = if panel {
+        (1200, 960)
+    } else {
+        scroll_test::SIZE
+    };
+    let read = |export: &Export, expected| {
         let rect = video_interop::Rect {
             x: 0,
             y: 0,
@@ -222,5 +238,10 @@ fn prime_port_after_handoff() {
         let p = packed::acquire(export, size, rect).unwrap();
         assert_eq!(p.modifier, expected);
         probe(&dev, ctx, p).unwrap().1
-    });
+    };
+    if panel {
+        scroll_test::panels(&path, modifier, read);
+    } else {
+        scroll_test::verify(&path, modifier, read);
+    }
 }

@@ -1,5 +1,5 @@
-//! Opt-in scroll experiment. One owner, one ordinary vertical window, one
-//! captured image. A PRIME owner is tied to one Ganesh context and layout.
+//! One captured image per owner: an ordinary vertical window or, on PRIME,
+//! a stationary flat panel. A PRIME owner is tied to one context and layout.
 //! No callbacks into the writer and no references to recordings between draws.
 use super::*;
 use arrayvec::ArrayVec;
@@ -121,6 +121,33 @@ enum Pixels {
     Raster(Image, skia_safe::Surface),
     Private(skia_safe::Surface),
 }
+impl Pixels {
+    fn blit(&mut self, canvas: &Canvas, source: IRect) {
+        let at = (source.left as f32, source.top as f32);
+        let mut paint = Paint::default();
+        paint.set_blend_mode(BlendMode::Src);
+        match self {
+            Self::Snapshot(image) | Self::Raster(image, _) => {
+                canvas.draw_image(image, at, Some(&paint));
+            }
+            Self::Private(surface) => surface.draw(
+                canvas,
+                at,
+                skia_safe::SamplingOptions::default(),
+                Some(&paint),
+            ),
+        }
+    }
+}
+#[cfg(all(target_os = "linux", any(feature = "vulkan", feature = "opengl")))]
+struct Flat {
+    panel: layer_probe::flat::Panel,
+    info: ImageInfo,
+    props: SurfaceProps,
+    viewport: Rect,
+    turn: u64,
+    pixels: Option<Pixels>,
+}
 // Only a denied renewal can leave the verified image in place. A failed
 // transfer releases the old image, never its completion proof.
 #[cfg_attr(
@@ -157,6 +184,8 @@ pub(crate) struct Cache {
     turn: Option<u64>,
     viewport: Option<Rect>,
     state: RefCell<State>,
+    #[cfg(all(target_os = "linux", any(feature = "vulkan", feature = "opengl")))]
+    flat: Option<Flat>,
 }
 impl Cache {
     pub(crate) fn report(&self) {
@@ -166,11 +195,16 @@ impl Cache {
         self.state.borrow().stats
     }
     #[cfg(all(target_os = "linux", any(feature = "vulkan", feature = "opengl")))]
-    pub(crate) fn resident(&self) -> bool {
+    pub(crate) fn scroll_resident(&self) -> bool {
         self.state.borrow().stored.is_some()
     }
     #[cfg(all(target_os = "linux", any(feature = "vulkan", feature = "opengl")))]
+    pub(crate) fn resident(&self) -> bool {
+        self.scroll_resident() || self.flat.as_ref().is_some_and(|f| f.pixels.is_some())
+    }
+    #[cfg(all(target_os = "linux", any(feature = "vulkan", feature = "opengl")))]
     pub(crate) fn trim(&mut self) {
+        self.flat = None;
         let state = self.state.get_mut();
         state.stored = None;
         state.previous = None;
@@ -203,6 +237,10 @@ impl Cache {
         pixels.addr()
     }
     pub(in crate::tree::paint) fn begin(&mut self, scene: &Scene) -> bool {
+        #[cfg(all(target_os = "linux", any(feature = "vulkan", feature = "opengl")))]
+        {
+            self.flat = None;
+        }
         let Some(token) = scene.hits.tables().session.as_ref() else {
             return false;
         };
@@ -228,17 +266,97 @@ impl Cache {
         if state.age > STALE {
             state.stored = None;
         }
-        if scene.has_video
+        Self::supported(scene)
+    }
+    fn supported(scene: &Scene) -> bool {
+        !(scene.has_video
             || scene.video.is_some()
             || scene
                 .fonts
                 .as_ref()
                 .is_some_and(|f| f.base.catalog.custom())
-            || scene.exit_frame.values.as_ref().is_some_and(|v| v.streamed)
+            || scene.exit_frame.values.as_ref().is_some_and(|v| v.streamed))
+    }
+    // A flat panel and a scroll window are mutually exclusive. Both use the
+    // same owner's single reservation, completion and pressure policy.
+    #[cfg(all(target_os = "linux", any(feature = "vulkan", feature = "opengl")))]
+    pub(in crate::tree::paint) fn panel(
+        &mut self,
+        canvas: &Canvas,
+        scene: &Scene,
+        panel: layer_probe::flat::Panel,
+        capture: &Store<'_>,
+        mut draw: impl FnMut(Range<usize>) -> Result<(), String>,
+    ) -> Result<(), String> {
+        use skia_safe::Contains;
+        let state = self.state.get_mut();
+        state.previous = None;
+        state.stored = None;
+        let end = scene.drawing.commands.len();
+        let info = canvas.image_info();
+        let props = canvas.base_props();
+        let target = info.bounds();
+        let Some(rect) = IRect::intersect(&target, &panel.bounds) else {
+            self.flat = None;
+            return draw(0..end);
+        };
+        let pixels = rect.width() as usize * rect.height() as usize;
+        // Never promote partial ink, including a clipped first exposure.
+        // Only the two-pixel guard can fall outside this fixed viewport.
+        if !Self::supported(scene)
+            || rect == target
+            || !target.contains(panel.bounds.with_inset((2, 2)))
+            || pixels > (4 << 20) / 4
+            || !canvas.is_clip_rect()
+            || canvas.device_clip_bounds() != Some(target)
+            || !canvas.local_to_device_as_3x3().is_identity()
+            || 3 * panel.glyphs * 125 <= 3 * 4000 + 4 * (pixels * 14 / 100)
         {
-            return false;
+            self.flat = None;
+            return draw(0..end);
         }
-        true
+        state.stats.candidates += 1;
+        let Some(entry) = self.flat.as_mut().filter(|f| {
+            f.panel == panel && f.info == info && f.props == props && f.viewport == scene.viewport
+        }) else {
+            self.flat = Some(Flat {
+                panel,
+                info,
+                props,
+                turn: scene.draw_turn,
+                viewport: scene.viewport,
+                pixels: None,
+            });
+            return draw(0..end);
+        };
+        if scene.draw_turn <= entry.turn {
+            return draw(0..end);
+        }
+        entry.turn = scene.draw_turn;
+        // Capture the real, cleared target after drawing the entire range,
+        // before any suffix. Preserve subpixel phase and rounding. The prefix
+        // is proven disjoint, so Src replaces exactly the same backdrop.
+        if let Some(image) = &mut entry.pixels {
+            draw(0..panel.start)?;
+            image.blit(canvas, rect);
+            state.stats.hits += 1;
+            state.stats.reused += pixels as u64;
+        } else {
+            draw(0..panel.end)?;
+            entry.pixels = match capture(rect, false, None) {
+                Capture::Private(s) => Some(Pixels::Private(s)),
+                Capture::Replace(i) => Some(Pixels::Snapshot(i)),
+                Capture::Keep | Capture::Discard => None,
+            };
+            if entry.pixels.is_some() {
+                state.stats.stores += 1;
+                state.stats.peak = state.stats.peak.max(pixels * 4);
+            }
+        }
+        if panel.end < end {
+            draw(panel.end..end)?;
+        }
+        Ok(())
     }
     pub(crate) fn raster(&mut self, scene: &Scene) -> Result<Vec<u8>, String> {
         if !self.begin(scene) {
@@ -404,24 +522,11 @@ impl Run<'_> {
         {
             let _guard = AutoCanvasRestore::guard(canvas, true);
             canvas.translate((0., w.shift[1]));
-            let mut paint = Paint::default();
-            paint.set_blend_mode(BlendMode::Src);
             let source = entry.sample.content;
             {
                 let _clip = AutoCanvasRestore::guard(canvas, true);
                 canvas.clip_rect(Bounds::from(band), None, false);
-                let at = (source.left as f32, source.top as f32);
-                match &mut entry.pixels {
-                    Pixels::Snapshot(image) | Pixels::Raster(image, _) => {
-                        canvas.draw_image(image, at, Some(&paint));
-                    }
-                    Pixels::Private(surface) => surface.draw(
-                        canvas,
-                        at,
-                        skia_safe::SamplingOptions::default(),
-                        Some(&paint),
-                    ),
-                }
+                entry.pixels.blit(canvas, source);
             }
             for edge in [
                 IRect {

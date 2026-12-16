@@ -1279,7 +1279,7 @@ impl Output {
             if side == 0 {
                 self.index.begin(false);
                 #[cfg(feature = "bench-diagnostics")]
-                self.probe.begin(e, root);
+                self.probe.begin(e, root, self.scrolls == 0);
                 self.draw.build.clear()
             } else {
                 self.hits.build.clear()
@@ -1594,7 +1594,8 @@ impl Output {
                 Visit::Node { host, branch } => {
                     #[cfg(feature = "bench-diagnostics")]
                     if side == 0 && !self.packing_local {
-                        self.probe.open(k, self.stack.len(), &self.draw.build);
+                        self.probe
+                            .open(k, self.stack.len(), &self.draw.build, e, layers);
                     }
                     (host, branch)
                 }
@@ -2471,6 +2472,12 @@ fn local_point(x: f32, y: f32, origin: [f32; 2], scale: f32) -> [f64; 2] {
 pub(crate) struct Scene {
     #[cfg(feature = "bench-diagnostics")]
     pub(super) layer: Option<layer_probe::Layer>,
+    #[cfg(all(
+        feature = "bench-diagnostics",
+        target_os = "linux",
+        any(feature = "vulkan", feature = "opengl")
+    ))]
+    pub(super) flat: Option<layer_probe::flat::Panel>,
     #[cfg(feature = "bench-diagnostics")]
     pub(super) draw_turn: u64,
     pub(crate) has_video: bool,
@@ -2746,6 +2753,12 @@ impl Tree {
         let scene = Scene {
             #[cfg(feature = "bench-diagnostics")]
             layer,
+            #[cfg(all(
+                feature = "bench-diagnostics",
+                target_os = "linux",
+                any(feature = "vulkan", feature = "opengl")
+            ))]
+            flat: o.probe.flat.installed,
             #[cfg(feature = "bench-diagnostics")]
             draw_turn: o.probe.draw_turn,
             has_video: self

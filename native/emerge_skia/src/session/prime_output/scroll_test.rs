@@ -6,32 +6,113 @@ use crate::tree::{GeometryPainter, Scene, port_edits, port_frames};
 
 pub(in crate::session) const SIZE: (u32, u32) = (584, 506);
 
-pub(in crate::session) fn verify(
-    path: &str,
+fn producers<'a>(
+    path: &'a str,
     tiled: u64,
-    mut read: impl FnMut(&Export, u64) -> Vec<u8>,
-) {
-    for (api, layout) in [
+    size: (u32, u32),
+) -> impl Iterator<Item = (&'static str, u64, Producer)> + 'a {
+    [
         ("vulkan", tiled),
         ("vulkan", 0),
         #[cfg(feature = "opengl")]
         ("opengl", 0),
-    ] {
-        let mut producer = match api {
+    ]
+    .into_iter()
+    .map(move |(api, layout)| {
+        let producer = match api {
             #[cfg(feature = "opengl")]
             "opengl" => {
                 let stats = crate::session::stats::Collector::new(false, false, None);
                 Producer::Gl(Box::new(
-                    super::gl::Producer::new(&stats, path, SIZE, false).unwrap(),
+                    super::gl::Producer::new(&stats, path, size, false).unwrap(),
                 ))
             }
             _ => Producer::Vk(Box::new(
-                Device::probe(Some(path), SIZE, false, None, |m| m == layout)
+                Device::probe(Some(path), size, false, None, |m| m == layout)
                     .unwrap()
                     .unwrap()
                     .0,
             )),
         };
+        (api, layout, producer)
+    })
+}
+
+pub(in crate::session) fn panels(
+    path: &str,
+    tiled: u64,
+    mut read: impl FnMut(&Export, u64) -> Vec<u8>,
+) {
+    let size = (1200, 960);
+    let load = |name: &str| std::fs::read(format!("../../bench/renderer/{name}")).unwrap();
+    for (api, layout, mut producer) in producers(path, tiled, size) {
+        let mut painter = GeometryPainter::default();
+        let mut direct = GeometryPainter::default();
+        let mut pinned = None;
+        for (case, limit) in [
+            ("counter", usize::MAX),
+            ("counter", 4_128_767),
+            ("label", usize::MAX),
+            ("fade", usize::MAX),
+            ("translate", usize::MAX),
+            ("changing", usize::MAX),
+            ("rectangle", usize::MAX),
+        ] {
+            let mut tree = crate::tree::Tree::for_session(0);
+            let mut port = Port::new(&producer, size, limit);
+            let full = load(if case == "rectangle" {
+                "solid.emrg"
+            } else {
+                "panel.emrg"
+            });
+            let pair = [
+                load(&format!("{case}.patch")),
+                load(&format!("{case}.undo")),
+            ];
+            let warm = case == "counter" && limit == usize::MAX;
+            let n = if warm { 64 } else { 8 };
+            for (i, update) in std::iter::once(&full)
+                .chain(pair.iter().cycle().take(n))
+                .enumerate()
+            {
+                tree.patch(update).unwrap();
+                tree.refresh(1200., 960., 1.).unwrap();
+                let scene = tree.seal().unwrap();
+                let reference = producer
+                    .draw(false, |s| direct.record(s.canvas(), &scene))
+                    .unwrap();
+                let output = port
+                    .draw(&mut producer, false, &mut painter, &scene)
+                    .unwrap();
+                let expected = read(&reference, layout);
+                assert_eq!(expected.len(), 1200 * 960 * 4);
+                assert!(
+                    read(&output, layout) == expected,
+                    "{api} {layout:#x} {case} {i}"
+                );
+                if warm && i == 2 {
+                    pinned = Some((output, expected));
+                }
+            }
+            let stats = port.cache.stats();
+            eprintln!("{api} {layout:#x} {case} {limit} {stats:?}");
+            assert_eq!(
+                (stats.stores, stats.hits),
+                if warm { (1, 63) } else { (0, 0) }
+            );
+        }
+        drop(producer);
+        let (output, expected) = pinned.unwrap();
+        assert!(read(&output, layout) == expected);
+    }
+}
+
+pub(in crate::session) fn verify(
+    path: &str,
+    tiled: u64,
+    mut read: impl FnMut(&Export, u64) -> Vec<u8>,
+) {
+    for (api, layout, mut producer) in producers(path, tiled, SIZE) {
         let mut painter = GeometryPainter::default();
         let mut direct = GeometryPainter::default();
         let mut pinned = None;

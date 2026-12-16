@@ -289,7 +289,7 @@ impl Port {
     // its next frame can turn a cold denial into eight bypassed draws.
     #[cfg(feature = "opengl")]
     pub fn can_prepare(&self) -> bool {
-        self.account.fits_replacement() && self.cache.resident()
+        self.account.fits_replacement() && self.cache.scroll_resident()
     }
     pub fn report(&self) {
         eprintln!("PRIME port {:?}", self.cache.stats());
