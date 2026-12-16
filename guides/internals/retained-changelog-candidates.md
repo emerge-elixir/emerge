@@ -89,6 +89,7 @@ branch stays in [API parity](../../plans/api-parity.md).
 - [D84](retained-decisions.md#d84-keep-bitmap-tile-periods-independent-of-decode-size): Fixed double scaling of tiled backgrounds when a reduced bitmap was decoded for a smaller paint transform. [Repeat, repeat-x and repeat-y](../../test/emerge_skia/image_backgrounds_test.exs).
 - [D85](retained-decisions.md#d85-index-long-regular-material-tables-regardless-of-color-encoding): Restored regular gradients, SVG tint and shadow stacks beyond 32 keys with named, RGB and RGBA colors. [Forty-key material comparisons](../../test/emerge_skia/regular_materials_test.exs).
 - [D86](retained-decisions.md#d86-index-long-regular-solid-paint-rows): Restored long regular solid-color animations with different encoded color sizes. Reordering fields within a later variable-size key no longer resets the clock. [Solid colors and local hits](../../native/emerge_skia/src/tree/tests/motion/materials.rs).
+- [D87](retained-decisions.md#d87-validate-every-regular-shadow-slot-with-one-rule): Restored regular shadow stacks beyond eight slots with named or gradient colors and compatible fields such as border width. [Nine-shadow comparisons](../../test/emerge_skia/regular_materials_test.exs).
 
 ## Verified fix candidates
 

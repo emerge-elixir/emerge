@@ -240,7 +240,9 @@ and the historical rollout. No extension or family bits are exchanged.
   compiled row index; the index is not on the wire. A standalone gradient,
   shadow stack, SVG tint or long scalar paint table can use the same variable-row
   index as a compound table. Regular color payloads need not have the same
-  byte length even beyond 32 rows. Detached output uses key zero.
+  byte length even beyond 32 rows. Shadow stacks (`52`) retain the same
+  one-byte count across regular rows. Check gradient counts per shadow slot,
+  including in compound tables. Detached output uses key zero.
   A file background repeated with identical source and fit across regular rows
   binds once to the box. Tags `15` and `17` (solid) and `31`–`35` may share
   those rows. This does not make the file a foreground or an entrance key.

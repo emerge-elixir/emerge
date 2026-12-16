@@ -10,52 +10,56 @@ pub(in crate::tree) enum Kind {
     Border,
     Font,
 }
-// Stack-only schema used at admission; no shadow cursor or stop list per mount.
-#[derive(Default)]
+// One admission-only count per possible slot in a u8-length shadow stack.
+// A u16 covers every accepted ramp, including exactly 256 stops.
 pub(super) struct ShadowRows {
-    stops: [usize; 8],
+    stops: [u16; u8::MAX as usize],
+    wide: bool,
 }
 impl ShadowRows {
-    pub(super) fn accepts(&self, data: &[u8]) -> bool {
-        data.first()
-            .is_some_and(|&n| usize::from(n) <= self.stops.len())
+    pub(super) fn new() -> Self {
+        const {
+            assert!(decoration::INLINE_STOPS <= u16::MAX as usize);
+        }
+        Self {
+            stops: [0; u8::MAX as usize],
+            wide: false,
+        }
     }
     pub(super) fn check(&mut self, data: &[u8]) -> Result<(usize, usize, f64)> {
         let mut r = Reader(data);
         let n = usize::from(r.byte()?);
         let mut extent = 0f64;
-        let slots = self
-            .stops
-            .get_mut(..n)
-            .ok_or("too many mixed shadow slots")?;
+        let slots = &mut self.stops[..n];
         for count in slots.iter_mut() {
             for v in [r.signed()?, r.signed()?, r.number()?, r.signed()?] {
                 extent = extent.max(v.abs());
             }
-            if r.0.first() == Some(&3) {
-                r.byte()?;
-                let colors = r.long()?;
-                if !(2..=decoration::INLINE_STOPS).contains(&colors)
-                    || (*count != 0 && *count != colors)
-                {
+            let (colors, format) = ink(&mut r)?;
+            self.wide |= format != 0;
+            if colors != 0 {
+                if *count != 0 && usize::from(*count) != colors {
                     return Err("inconsistent shadow gradient stops".into());
                 }
-                *count = colors;
-                for _ in 0..colors {
-                    stop(&mut r)?;
-                }
-                r.signed()?;
-            } else {
-                stop(&mut r)?;
+                *count = colors as u16;
             }
             r.flag()?;
         }
         if !r.0.is_empty() {
             return Err("trailing shadow bytes".into());
         }
+        // emit_ink retains RGB when both endpoints use it. Do not charge
+        // previously admitted all-RGB stacks for an extra channel per slot.
+        let width = 4 + usize::from(self.wide);
         let size = 1 + slots
             .iter()
-            .map(|n| 33 + if *n == 0 { 5 } else { 13 + 5 * n })
+            .map(|&n| {
+                33 + if n == 0 {
+                    width
+                } else {
+                    13 + width * usize::from(n)
+                }
+            })
             .sum::<usize>();
         Ok((n, size.max(data.len()), extent))
     }
@@ -98,63 +102,34 @@ impl Kind {
     pub(super) fn payload(self, field: &[u8]) -> &[u8] {
         &field[usize::from(self == Self::Background)..]
     }
-    // Uniform RGB or RGBA across the table makes both the field and the row
-    // stride exact. No offset table or stop list per occurrence.
-    pub(super) fn check(self, data: &[u8], mixed: bool) -> Result<(usize, u8, f64)> {
+    pub(super) fn check_ink(self, data: &[u8]) -> Result<(usize, u8)> {
         let mut r = Reader(self.payload(data));
-        if mixed && r.0.first() != Some(&3) {
-            let tag = stop(&mut r)?;
-            if !r.0.is_empty() {
-                return Err("trailing animated material bytes".into());
-            }
-            return Ok((0, tag, 0.));
-        }
-        let n = match self {
-            Self::Shadows => usize::from(r.byte()?),
-            _ => {
-                if r.byte()? != 3 {
-                    return Err("animated SVG tint requires a gradient".into());
-                }
-                let n = r.long()?;
-                if n > decoration::INLINE_STOPS {
-                    return Err("animated SVG gradient exceeds 256 stops".into());
-                }
-                if n < 2 {
-                    return Err("invalid gradient stop count".into());
-                }
-                n
-            }
-        };
-        let mut format = None;
-        let mut max = 0f64;
-        for _ in 0..n {
-            if self == Self::Shadows {
-                for v in [r.signed()?, r.signed()?, r.number()?, r.signed()?] {
-                    max = max.max(v.abs());
-                }
-            }
-            if mixed {
-                let tag = stop(&mut r)?;
-                format = Some(format.unwrap_or(0).max(tag));
-                continue;
-            }
-            let tag = r.byte()?;
-            if tag > 1 || format.replace(tag).is_some_and(|s| s != tag) {
-                return Err("animated material requires uniform RGB or RGBA colors".into());
-            }
-            r.take(3 + usize::from(tag))?;
-            if self == Self::Shadows {
-                r.flag()?;
-            }
-        }
-        if self != Self::Shadows {
-            r.signed()?;
-        }
+        let info = ink(&mut r)?;
         if !r.0.is_empty() {
             return Err("trailing animated material bytes".into());
         }
-        Ok((n, format.unwrap_or(0), max))
+        Ok(info)
     }
+}
+
+fn ink(r: &mut Reader) -> Result<(usize, u8)> {
+    if r.0.first() != Some(&3) {
+        return Ok((0, stop(r)?));
+    }
+    r.byte()?;
+    let n = r.long()?;
+    if n > decoration::INLINE_STOPS {
+        return Err("animated gradient exceeds 256 stops".into());
+    }
+    if n < 2 {
+        return Err("invalid gradient stop count".into());
+    }
+    let mut format = 0;
+    for _ in 0..n {
+        format = format.max(stop(r)?);
+    }
+    r.signed()?;
+    Ok((n, format))
 }
 
 fn stop(r: &mut Reader) -> Result<u8> {

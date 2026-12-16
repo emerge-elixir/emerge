@@ -1013,10 +1013,127 @@ fn each_shadow_lifts_its_own_stops_and_keeps_its_inset_until_the_endpoint() {
         assert!(s.rasterize().unwrap() == want);
     }
     let bad = shadows(8., &g(&[[0; 4]; 2]), &solid, 0);
-    assert!(
-        p.apply(&doc(spec(&[first, last, bad], 100., &[0])), 1.)
-            .is_err()
+    let invalid = spec(&[first, last, bad], 100., &[0]);
+    assert_eq!(
+        p.apply(&set(1, 4, block(&[invalid])), 1.).err().as_deref(),
+        Some("inconsistent shadow gradient stops")
     );
+}
+
+#[test]
+fn the_last_mixed_shadow_slot_is_sampled_and_validated_like_the_first() {
+    use super::super::boundaries::shadow;
+    let at = Instant::now();
+    let black = vec![2, 0, 5, b'b', b'l', b'a', b'c', b'k'];
+    let ramp = |v| gradient(&[[v, 0, 0, 255], [0, 0, v, 255]], 90.)[1..].to_vec();
+    for (count, paired) in [(9, false), (9, true), (255, false), (255, true)] {
+        let fields = |ink: &[u8], w: f64| {
+            let stack = [52, count]
+                .into_iter()
+                .chain((1..count).flat_map(|_| shadow([0.; 4], &[1, 0, 0, 0, 0], false)))
+                .chain(shadow([6., 2., 0., 1.], ink, false))
+                .collect::<Vec<_>>();
+            let border = [vec![14, 0], w.to_be_bytes().to_vec()].concat();
+            if paired {
+                vec![stack, border]
+            } else {
+                vec![stack]
+            }
+        };
+        let first = fields(&black, 0.);
+        let mid = fields(&ramp(64), 1.);
+        let last = fields(&ramp(128), 2.);
+        let attrs = |keys: &[Bytes]| {
+            block(
+                &[
+                    vec![px(1, 24.), px(2, 16.), color([0, 255, 0]), vec![40, 1]],
+                    keys.to_vec(),
+                ]
+                .concat(),
+            )
+        };
+        let doc = |keys: &[Bytes]| upload(&[node(1, 4, attrs(keys), &[])]);
+        let run = |end: &[Bytes]| {
+            keyframes(
+                &[block(&first), block(&last), block(end)],
+                200.,
+                "linear",
+                &[0],
+            )
+        };
+        let tree = doc(&[run(&first)]);
+        for headroom in [0, 80] {
+            let mut p = Publisher::new(headroom);
+            let mut t = Tree::for_session(headroom);
+            p.apply(&tree, 1.).unwrap().install_at(&mut t, at);
+            present_initial(&mut t, at, 36., 24., 1.);
+            let mut d = Tree::with_headroom(headroom);
+            d.upload(&tree).unwrap();
+            let start = frame(&mut d, at, 36., 24.).rasterize().unwrap();
+            let pins = [
+                (0, &first),
+                (50, &mid),
+                (100, &last),
+                (150, &mid),
+                (200, &first),
+            ]
+            .map(|(ms, f)| {
+                let scene = frame(&mut t, at + Duration::from_millis(ms), 36., 24.);
+                let mut plain = Tree::default();
+                plain.upload(&doc(f)).unwrap();
+                (scene, frame(&mut plain, at, 36., 24.).rasterize().unwrap())
+            });
+            assert!(start == pins[0].1 && start != pins[1].1 && pins[1].1 != pins[2].1);
+            let bad = run(&fields(&gradient(&[[0; 4]; 3], 90.)[1..], 0.));
+            let failed = p
+                .apply(&set(1, 4, attrs(std::slice::from_ref(&bad))), 1.)
+                .err();
+            assert_eq!(
+                failed.as_deref(),
+                Some("inconsistent shadow gradient stops")
+            );
+            assert!(Tree::default().upload(&doc(&[bad])).is_err());
+            for (scene, want) in pins {
+                assert!(scene.rasterize().unwrap() == want);
+                assert!(scene.hits.target_at(scene.viewport, 26., 8.).is_none());
+            }
+        }
+    }
+}
+
+#[test]
+fn regular_shadow_credit_preserves_rgb_and_covers_lifted_slots_across_rows() {
+    use super::super::boundaries::shadow;
+    let stops = gradient(&[[32, 40, 60, 255]; 256], 90.);
+    let row = |parity: Option<usize>| {
+        [52, 255]
+            .into_iter()
+            .chain((0..255).flat_map(|i| {
+                let ink = if parity == Some(i % 2) {
+                    &stops[1..]
+                } else {
+                    &[0, 0, 0, 0]
+                };
+                shadow([0.; 4], ink, false)
+            }))
+            .collect::<Vec<_>>()
+    };
+    let credit = |a, b| {
+        let mut t = Tree::for_session(0);
+        let wire = upload(&[node(
+            1,
+            4,
+            block(&[spec(&[row(a), row(b)], 100., &[0])]),
+            &[],
+        )]);
+        Publisher::new(0).apply(&wire, 1.).unwrap().install(&mut t);
+        t.elements
+            .attrs
+            .authored(t.elements.ids[&1])
+            .material_bytes()
+    };
+    assert_eq!(credit(None, None), 1 + 255 * (33 + 4));
+    assert_eq!(credit(Some(0), Some(1)), 1 + 255 * (33 + 13 + 5 * 256));
 }
 
 #[test]

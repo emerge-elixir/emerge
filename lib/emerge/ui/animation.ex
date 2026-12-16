@@ -52,8 +52,8 @@ defmodule Emerge.UI.Animation do
   - a regular animation can move, turn, scale or fade a box with a file
     background. Keep the same source and fit across keyframes. Only exits
     can mix that file with solid colors and gradients
-  - keep the same number of shadows and glows in each keyframe except
-    with `animate_exit/4`, which fades unmatched shadows in or out
+  - keep the same number of shadows and glows (up to 255 per stack) in each
+    keyframe except with `animate_exit/4`, which fades unmatched shadows in or out
 
   ## Animate
 

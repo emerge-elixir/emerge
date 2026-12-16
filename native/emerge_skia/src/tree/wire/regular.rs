@@ -190,7 +190,7 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
         None
     };
     let (mut stops, mut widest) = (0, 0);
-    let mut shadows = material::ShadowRows::default();
+    let mut shadows = material::ShadowRows::new();
     for i in 0..frames {
         let row = r.block()?;
         let material = if exit {
@@ -221,15 +221,13 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
             if mode != Mode::Run {
                 return Err("unsupported exit keyframe field".into());
             }
-            let ink = kind != Material::Shadows;
-            let (n, format, extent) = if !ink && shadows.accepts(&row[3..]) {
+            let slots = if kind == Material::Shadows {
                 let (n, size, extent) = shadows.check(&row[3..])?;
                 reach.max_material = reach.max_material.max(size);
-                (n, 2, extent)
+                reach.shadow_extent = reach.shadow_extent.max(extent);
+                n
             } else {
-                kind.check(&row[3..], ink)?
-            };
-            if ink {
+                let (n, format) = kind.check_ink(&row[3..])?;
                 if n > 0 && stops > 0 && stops != n {
                     return Err("inconsistent material keyframes".into());
                 }
@@ -239,12 +237,12 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
                     .max_material
                     .max(kind.payload(&row[3..]).len())
                     .max(13 + stops.max(2) * widest);
-            }
-            let signature = if ink { (kind, 0, 2) } else { (kind, n, format) };
+                0
+            };
+            let signature = (kind, slots);
             if reach.fields != 0 || schema.replace(signature).is_some_and(|s| s != signature) {
                 return Err("inconsistent material keyframes".into());
             }
-            reach.shadow_extent = reach.shadow_extent.max(extent);
             continue;
         }
         if schema.is_some() {

@@ -139,7 +139,7 @@ pub(super) fn detect(mut r: Reader, frames: usize) -> Option<Materials> {
 }
 pub(super) fn validate(r: &mut Reader, frames: usize, table: Materials) -> Result<Reach> {
     let mut reach = Reach::default();
-    let mut shadows = material::ShadowRows::default();
+    let mut shadows = material::ShadowRows::new();
     let mut counts = [None; 5];
     let mut bytes = [0; 5];
     let mut box_form = None;
@@ -169,7 +169,7 @@ pub(super) fn validate(r: &mut Reader, frames: usize, table: Materials) -> Resul
                     reach.shadow_extent = extent.max(reach.shadow_extent);
                     size
                 } else {
-                    let (n, _, _) = k.check(data, true)?;
+                    let (n, _) = k.check_ink(data)?;
                     if n != 0 && counts[i].replace(n).is_some_and(|p| p != n) {
                         return Err("inconsistent gradient stop count".into());
                     }

@@ -1965,8 +1965,7 @@ defmodule EmergeSkia.FeatureProjection do
             inline_solid?(v) or inline_gradient?(v)
 
           {:box_shadow, slots} ->
-            length(slots) <= 8 and
-              Enum.all?(slots, &(inline_solid?(&1.color) or inline_gradient?(&1.color)))
+            shadow_inks?(slots)
 
           _ ->
             false
@@ -2009,13 +2008,8 @@ defmodule EmergeSkia.FeatureProjection do
           (:font_color not in fields or solid_rows?(spec.keyframes, [:font_color])) ->
         true
 
-      not scaled? and kind == :el and fields == [:box_shadow] and length(first.box_shadow) <= 8 ->
-        no_overrides?(attrs) and
-          Enum.all?(spec.keyframes, fn row ->
-            Enum.all?(row.box_shadow, fn shadow ->
-              inline_solid?(shadow.color) or inline_gradient?(shadow.color)
-            end)
-          end)
+      not scaled? and kind == :el and fields == [:box_shadow] ->
+        no_overrides?(attrs) and Enum.all?(spec.keyframes, &shadow_inks?(&1.box_shadow))
 
       not scaled? and fields in [[:background], [:font_color], [:border_color], [:svg_color]] and
           gradient_table?(spec.keyframes, hd(fields)) ->
@@ -2051,18 +2045,10 @@ defmodule EmergeSkia.FeatureProjection do
       Enum.all?(rows, fn row -> match?([{:px, v}] when v <= 65_536, Map.values(row)) end)
   end
 
-  defp regular?(kind, attrs, %{keyframes: [first | _] = rows} = spec) do
-    case {kind, Map.keys(first)} do
-      {:el, [:box_shadow]} ->
-        no_overrides?(attrs) and uniform_shadows?(rows)
+  defp regular?(:el, attrs, spec),
+    do: no_overrides?(attrs) and pixel_policy?(attrs, spec, :pixels)
 
-      {:el, _} ->
-        no_overrides?(attrs) and pixel_policy?(attrs, spec, :pixels)
-
-      _ ->
-        false
-    end
-  end
+  defp regular?(_, _, _), do: false
 
   # Normalization already requires identical key sets across keyframes.
   defp pixel_policy?(attrs, %{keyframes: [first | _] = rows}, scope) do
@@ -2100,15 +2086,8 @@ defmodule EmergeSkia.FeatureProjection do
   # invalid name is a declaration error, not a feature to skip.
   defp inline_solid?(name), do: is_atom(name)
 
-  # Uniform solid shadow stacks do not need the eight-slot mixed schema.
-  defp uniform_shadows?([%{box_shadow: [%{color: {format, _}} | _]} | _] = rows)
-       when format in [:color_rgba, :color_rgb] do
-    Enum.all?(rows, fn row ->
-      Enum.all?(row.box_shadow, &match?({^format, _}, &1.color))
-    end)
-  end
-
-  defp uniform_shadows?(_), do: false
+  defp shadow_inks?(slots),
+    do: Enum.all?(slots, &(inline_solid?(&1.color) or inline_gradient?(&1.color)))
 
   defp size_styles?(attrs, allow_alpha \\ false, allow_border \\ false) do
     Enum.all?(@states, fn key ->

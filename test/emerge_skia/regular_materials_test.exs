@@ -97,6 +97,41 @@ defmodule EmergeSkia.RegularMaterialsTest do
     end
   end
 
+  defp stack_frame(kind, n) do
+    rgb = color_rgb(40 + n * 100, 100, 200)
+    named = if n == 0, do: :red, else: :blue
+
+    ink =
+      case kind do
+        :uniform -> rgb
+        :named -> named
+        :mixed -> if n == 0, do: named, else: gradient([named, rgb])
+      end
+
+    {:box_shadow, layer} = Border.shadow(offset: {3, 3}, size: 2, blur: 0, color: ink)
+    stack = {:box_shadow, List.duplicate(layer, 9)}
+    if kind == :named, do: [stack], else: [stack, Border.width(1 + n)]
+  end
+
+  for policy <- [:reject, :warn_and_skip], kind <- [:named, :uniform, :mixed] do
+    test "#{policy} keeps nine #{kind} shadows through the final regular key" do
+      kind = unquote(kind)
+      start = stack_frame(kind, 0)
+      finish = stack_frame(kind, 1)
+      first = pixels(moving_box(:shadow, start))
+      last = pixels(moving_box(:shadow, finish))
+      assert first != last
+      run = Animation.animate([start, finish], 400, :linear)
+      scene = fn -> moving_box(:shadow, [run]) end
+      assert pixels(scene.()) == first
+      {pid, _} = Headless.mount({80, 40}, scene, [], unsupported_features: unquote(policy))
+      assert Headless.accepted_state(pid, 1).vdom.attrs.animate
+      Headless.pixels_matching(&(&1 == first))
+      Headless.pixels_matching(&(&1 != first and &1 != last))
+      Headless.pixels_matching(&(&1 == last))
+    end
+  end
+
   defp single_ink(:background, c), do: Background.color(c)
   defp single_ink(:border, c), do: Border.color(c)
   defp single_ink(:font, c), do: Font.color(c)
