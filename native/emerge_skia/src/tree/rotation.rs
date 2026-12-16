@@ -675,11 +675,6 @@ impl Subtree {
         let auto_fill = matches!(shape, Shape::Column | Shape::TextColumn)
             && b.width == Length::Auto
             && kids.row_widths & Dependencies::FILL != 0;
-        // Unlike explicit content width, omission can request a parent
-        // offer. Check both the declaration and any installed exit source.
-        if auto_fill && a.needs_turn_basis() {
-            return Err("layout rotation exit cannot use automatic fill; declare width(content()) or pixel width".into());
-        }
         let reads_width =
             b.width.weight().is_some() || (shape.wrap_width() && !b.width.definite()) || auto_fill;
         if shape == Shape::Column

@@ -504,7 +504,7 @@ fn decode_funded(
     let mut largest_px = [0f64; 2];
     let mut pixel_axes = [false; 2];
     let mut literal_fill = [false; 2];
-    let mut literal_content = [false; 2];
+    let mut literal_content_height = false;
     let mut paint_offsets = [0; 5];
     let mut still_pool = None;
     let (mut still_regular, mut still_enter) = (None, None);
@@ -531,7 +531,9 @@ fn decode_funded(
                 let i = usize::from(tag - 1);
                 pixel_axes[i] = r.0.first() == Some(&2);
                 literal_fill[i] = matches!(r.0.first(), Some(0 | 3));
-                literal_content[i] = r.0.first() == Some(&1);
+                if i == 1 {
+                    literal_content_height = r.0.first() == Some(&1);
+                }
                 let axis = (matches!(shape, Shape::Image | Shape::El)
                     || (shape == Shape::Text && i == 0))
                     .then_some(&mut a.declared_axes[i]);
@@ -829,20 +831,12 @@ fn decode_funded(
     }
     a.exit_inks.check_sources(&a, raw)?;
     // Retain the authored axes, before regular row zero can replace them.
-    let literal_content_height = literal_content[1];
-    let basis = Transforms::basis(
-        pixel_axes,
-        std::array::from_fn(|i| literal_content[i] || a.sizing.axis(i) == Length::Auto),
-        literal_fill,
-    );
+    let basis = Transforms::basis(pixel_axes);
     let size_under_turn =
         a.exit_axes() != 0 && (layout_angle || regular.as_ref().is_some_and(|(_, r)| r.has(79)));
     if a.exit_geometry.layout_turn() || size_under_turn {
         if !basis.supports_turn(a.exit_axes()) {
-            return Err(
-                "layout rotation exit requires pixels, content or one cross fill; each size key needs a pixel axis"
-                    .into(),
-            );
+            return Err("each layout rotation exit size key needs a literal pixel axis".into());
         }
         if (0..2).any(|i| a.exit_axes() & (1 << i) != 0 && largest_px[i] > ENTER_OFFSET_LIMIT) {
             return Err("layout rotation exit requires bounded pixel axes".into());

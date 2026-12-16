@@ -141,29 +141,15 @@ fn an_upright_start_tracks_inherited_cross_offers_through_sparse_edits_and_rebas
         p.apply(&start, 1.).unwrap().install_at(&mut t, at);
         let shown = draw(&mut t, at);
         let unbounded = set(1, 4, host(main, vec![3 - main, 1]));
-        assert!(
-            p.apply(&unbounded, 1.)
-                .err()
-                .unwrap()
-                .contains("independent cross")
-        );
-        assert!(
-            d.patch(&unbounded)
-                .unwrap_err()
-                .contains("independent cross")
-        );
-        assert_eq!(d.encode(), start);
+        d.patch(&unbounded).unwrap();
+        assert_eq!(d.encode(), scene(vec![3 - main, 1], turn(360.)));
         p.apply_with_frame(&patch(3, 0, &[]), 1., None, shown.exit_frame.clone())
             .unwrap()
             .install_at(&mut t, at);
         same(&draw(&mut t, at), &shown.rasterize().unwrap());
         t.motion_endpoints().observe(at);
-        assert!(
-            p.apply(&unbounded, 1.)
-                .err()
-                .unwrap()
-                .contains("independent cross")
-        );
+        p.apply(&unbounded, 1.).unwrap().install_at(&mut t, at);
+        same(&draw(&mut t, at), &draw(&mut d, at).rasterize().unwrap());
         // Even an equal parent patch republishes the branch. Its frozen
         // visual and exit policy differ; do not lose the same-tick turn.
         for (ms, cross, scale) in [
@@ -207,7 +193,7 @@ fn an_upright_start_tracks_inherited_cross_offers_through_sparse_edits_and_rebas
 }
 
 #[test]
-fn an_installed_main_fill_or_indefinite_parent_cannot_be_promoted_by_a_newer_policy() {
+fn the_installed_fill_axis_uses_the_current_parent_not_the_newer_child_policy() {
     let at = Instant::now();
     let remove = patch(2, 0, &[]);
     for main in [1, 2] {
@@ -232,16 +218,28 @@ fn an_installed_main_fill_or_indefinite_parent_cannot_be_promoted_by_a_newer_pol
             p.apply(&set(2, 4, panel(main, 14., &[turn(90.)])), 1.)
                 .unwrap()
                 .install_at(&mut t, at);
-            let error = p
-                .apply_with_frame(&remove, 1., None, shown.exit_frame.clone())
-                .err()
-                .unwrap();
-            assert!(error.contains("installed independent cross"), "{error}");
-            let accepted = draw(&mut t, at);
-            p.apply_with_frame(&remove, 1., None, accepted.exit_frame.clone())
+            p.apply_with_frame(&remove, 1., None, shown.exit_frame.clone())
                 .unwrap()
                 .install_at(&mut t, at);
-            same(&draw(&mut t, at), &accepted.rasterize().unwrap());
+            let reference = |angle| {
+                ordinary(&lane(
+                    main,
+                    host(main, px(3 - main, 30.)),
+                    panel(
+                        if divided { 3 - main } else { main },
+                        14.,
+                        &[number(79, angle)],
+                    ),
+                ))
+            };
+            same(&draw(&mut t, at), &reference(0.).rasterize().unwrap());
+            t.motion_endpoints().observe(at);
+            for (ms, angle) in [(50, 45.), (100, 90.)] {
+                same(
+                    &draw(&mut t, at + Duration::from_millis(ms)),
+                    &reference(angle).rasterize().unwrap(),
+                );
+            }
         }
     }
 }
@@ -270,7 +268,7 @@ fn an_equal_parent_patch_cannot_hide_a_concurrent_fixed_box_exit_sample() {
 }
 
 #[test]
-fn a_weighted_cross_fill_keeps_its_installed_weight_and_cannot_be_keyed_or_divided() {
+fn a_weighted_cross_fill_keeps_its_installed_weight_and_cannot_be_keyed() {
     let at = Instant::now();
     let mut t = Tree::for_session(80);
     let mut p = Publisher::new(80);
@@ -289,8 +287,8 @@ fn a_weighted_cross_fill_keeps_its_installed_weight_and_cannot_be_keyed_or_divid
         (attrs(f64::INFINITY, turn(90.)), "weight"),
         (attrs(2., keyed), "bounded pixel"),
         (
-            filled_panel(2, 10., weight(1, 2.), &[turn(90.)]),
-            "independent cross",
+            filled_panel(2, 10., weight(1, 2.), &[super::content::shrink()]),
+            "pixel axis",
         ),
     ] {
         let bad = set(2, 4, a);

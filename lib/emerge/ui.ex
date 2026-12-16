@@ -629,16 +629,12 @@ defmodule Emerge.UI do
   only one of these two attributes when either is animated.
 
   A layout rotation exit starts at the displayed layout angle, or 0° if
-  absent. Either or both dimensions can follow the contents: use `content()`
-  or omit the dimension if that doesn't request fill. A container can also
-  change its pixel dimensions in the same exit. Text rewraps at the current
-  width and wrapped columns repack at the current height before rotation.
-  Siblings follow the rotated bounds.
-
-  A child can use `height(fill())` in a row with a definite height or
-  `width(fill())` in a column with a definite width. The other dimension
-  can follow content or use pixels. Leave fill and content out of the
-  exit keys.
+  absent. Width and height follow ordinary layout unless you put them in
+  the exit keyframes. This includes shared fill, automatic sizing and
+  `min/2` or `max/2` bounds. Text rewraps at the current width and wrapped
+  columns repack at the current height before rotation. A container can
+  also change its pixel dimensions in the same exit. Only put dimensions
+  declared in pixels in the exit keyframes.
   """
   @spec rotate(number()) :: layout_rotate_attr()
   def rotate(value) when is_number(value), do: {:layout_rotate, value}

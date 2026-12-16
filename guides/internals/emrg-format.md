@@ -263,22 +263,15 @@ and the historical rollout. No extension or family bits are exchanged.
   scale for ordinary layout. Size and gaps inherited from above retain their
   original basis unless animated. Check the entire frozen branch and fund
   sampled text readers at removal, not when declaring the exit.
-  Layout rotation (`79`, finite signed f64 degrees) exits allow literal
-  pixels, content or omission on each axis, excluding automatic fill on
-  a Column or TextColumn with a direct child requesting fill width. Each
-  keyed dimension must be literal pixels on both the policy and the
-  installed element. With no dimension keys, both axes can follow content.
-  A direct Row child may use unkeyed fill height; a direct Column child
-  may use unkeyed fill width. The opposite axis can use literal pixels or
-  follow content at the current offer. In the latter case neither axis
-  can be keyed, even if a newer policy specifies pixel dimensions. Require
-  an independent cross-axis offer on the installed and current paths. A
-  pixel dimension or the viewport supplies it through matching unary or
-  cross-axis fills, never a main-axis split or a Nearby edge. Use the
-  current inner offer in device units without applying child scale again.
-  Plain and weighted fill (length tags `0` and `3`) both take this offer.
-  Keep the installed positive finite weight unchanged. Only ordinary
-  main-axis distribution uses the weight; it is not an exit key.
+  Layout rotation (`79`, finite signed f64 degrees) exits keep the installed
+  sizing rule on each unkeyed axis. Use ordinary layout for omission,
+  automatic fill, pixels, content, fill (plain or weighted) and min/max
+  expressions. Evaluate formulas against the installed declaration bytes
+  and current layout inputs. The parent allocates shares; only main-axis
+  distribution uses the weight. Check ordinary dependencies for intermediate
+  turns before publishing a removal or parent edit. Reject cycles, not
+  particular length spellings. Each keyed dimension must be literal pixels
+  on both the policy and the installed element.
   Reject competing paint rotation (`33`). Start at the installed layout
   angle or zero, preserving whole turns. On containers, `1` and/or `2`
   may animate in the same rows. For a rotating size exit, check each

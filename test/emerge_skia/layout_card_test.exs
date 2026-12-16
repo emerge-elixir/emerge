@@ -303,7 +303,7 @@ defmodule EmergeSkia.LayoutCardTest do
     end
   end
 
-  test "a turning column child needs a definite cross offer even after a parent edit" do
+  test "a turning column child keeps its policy across changes to its parent's sizing rule" do
     exit = Animation.animate_exit([[rotate(0)], [rotate(90)]], 200, :linear)
 
     scene = fn size ->
@@ -317,9 +317,7 @@ defmodule EmergeSkia.LayoutCardTest do
 
     options = [otp_app: :emerge, width: 80, height: 48]
 
-    assert_raise RuntimeError, ~r/independent cross offer/, fn ->
-      TreeRenderer.render_to_pixels(scene.(content()), options, 5000)
-    end
+    assert is_binary(TreeRenderer.render_to_pixels(scene.(content()), options, 5000))
 
     for policy <- [:reject, :warn_and_skip] do
       {:ok, r} =
@@ -339,24 +337,11 @@ defmodule EmergeSkia.LayoutCardTest do
 
         assert Map.has_key?(box.attrs, :animate_exit)
 
-        state =
-          if policy == :reject do
-            assert_raise RuntimeError, ~r/independent cross offer/, fn ->
-              EmergeSkia.patch_tree(r, state, scene.(content()))
-            end
+        {state, %{children: [%{children: [box]}]}} =
+          EmergeSkia.patch_tree(r, state, scene.(content()))
 
-            state
-          else
-            {{next, %{children: [%{children: [box]}]}}, log} =
-              ExUnit.CaptureLog.with_log(fn ->
-                EmergeSkia.patch_tree(r, state, scene.(content()))
-              end)
-
-            assert log =~ "skipping unsupported Animation.animate_exit/4"
-            refute Map.has_key?(box.attrs, :animate_exit)
-            assert box.attrs.on_click == {self(), :box}
-            next
-          end
+        assert Map.has_key?(box.attrs, :animate_exit)
+        assert box.attrs.on_click == {self(), :box}
 
         {_, %{children: [%{children: [box]}]}} =
           EmergeSkia.patch_tree(r, state, scene.({:min, px(30), px(40)}))
@@ -368,7 +353,7 @@ defmodule EmergeSkia.LayoutCardTest do
     end
   end
 
-  test "an omitted column width that requests fill needs explicit content width to turn on exit" do
+  test "a turning column can switch from explicit content to automatic fill" do
     exit = Animation.animate_exit([[rotate(0)], [rotate(90)]], 200, :linear)
 
     scene = fn fields ->
@@ -390,17 +375,9 @@ defmodule EmergeSkia.LayoutCardTest do
         {state, %{children: [col]}} = EmergeSkia.upload_tree(r, scene.([width(content())]))
         assert Map.has_key?(col.attrs, :animate_exit)
 
-        if policy == :reject do
-          assert_raise RuntimeError, ~r/automatic fill/, fn ->
-            EmergeSkia.patch_tree(r, state, scene.([]))
-          end
-        else
-          {{_, %{children: [col]}}, log} =
-            ExUnit.CaptureLog.with_log(fn -> EmergeSkia.patch_tree(r, state, scene.([])) end)
-
-          assert log =~ "skipping unsupported Animation.animate_exit/4"
-          refute Map.has_key?(col.attrs, :animate_exit)
-        end
+        {_, %{children: [col]}} = EmergeSkia.patch_tree(r, state, scene.([]))
+        assert Map.has_key?(col.attrs, :animate_exit)
+        refute Map.has_key?(col.attrs, :width)
       after
         EmergeSkia.stop(r)
       end

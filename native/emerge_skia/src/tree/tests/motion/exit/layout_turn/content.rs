@@ -41,7 +41,7 @@ fn ordinary(attrs: Bytes) -> paint::Scene {
     draw(&mut t, Instant::now())
 }
 
-fn shrink() -> Bytes {
+pub(super) fn shrink() -> Bytes {
     let key = |w, angle| block(&[number(79, angle), px(1, w)]);
     exit(keyframes(
         &[key(8., -45.), key(22., 90.)],
@@ -509,7 +509,7 @@ fn a_height_only_exit_preserves_the_installed_turn_and_repacks_its_child_at_the_
 }
 
 #[test]
-fn an_implicit_column_fill_is_not_a_content_width_on_the_policy_or_installed_branch() {
+fn an_implicit_column_fill_stays_automatic_despite_a_newer_content_width() {
     let at = Instant::now();
     let host = |policy| block(&[px(2, 20.), policy]);
     let explicit = || block(&[vec![1, 1], px(2, 20.), turn(90.)]);
@@ -529,25 +529,25 @@ fn an_implicit_column_fill_is_not_a_content_width_on_the_policy_or_installed_bra
         d.upload(&start).unwrap();
         p.apply(&start, 1.).unwrap().install_at(&mut t, at);
         let shown = draw(&mut t, at);
-        let bad = set(2, kind, host(turn(90.)));
-        assert!(p.apply(&bad, 1.).err().unwrap().contains("automatic fill"));
-        assert!(d.patch(&bad).unwrap_err().contains("automatic fill"));
-        assert_eq!(d.encode(), start);
-        let retry = set(2, kind, explicit());
-        d.patch(&retry).unwrap();
-        p.apply(&retry, 1.).unwrap().install_at(&mut t, at);
-        let remove = patch(2, 0, &[]);
-        assert!(
-            p.apply_with_frame(&remove, 1., None, shown.exit_frame.clone())
-                .err()
-                .unwrap()
-                .contains("automatic fill")
-        );
-        let accepted = draw(&mut t, at);
-        p.apply_with_frame(&remove, 1., None, accepted.exit_frame.clone())
+        let auto = set(2, kind, host(turn(90.)));
+        d.patch(&auto).unwrap();
+        p.apply(&auto, 1.).unwrap().install_at(&mut t, at);
+        same(&draw(&mut t, at), &draw(&mut d, at).rasterize().unwrap());
+        p.apply(&set(2, kind, explicit()), 1.)
             .unwrap()
             .install_at(&mut t, at);
-        same(&draw(&mut t, at), &accepted.rasterize().unwrap());
+        p.apply_with_frame(&patch(2, 0, &[]), 1., None, shown.exit_frame.clone())
+            .unwrap()
+            .install_at(&mut t, at);
+        same(&draw(&mut t, at), &shown.rasterize().unwrap());
+        t.motion_endpoints().observe(at);
+        for (ms, angle) in [(50, 45.), (100, 90.)] {
+            d.patch(&set(2, kind, host(number(79, angle)))).unwrap();
+            same(
+                &draw(&mut t, at + Duration::from_millis(ms)),
+                &draw(&mut d, at).rasterize().unwrap(),
+            );
+        }
     }
 }
 
@@ -608,7 +608,7 @@ fn an_unshown_fixed_box_cannot_replace_the_installed_cross_offer_and_packing_rul
 }
 
 #[test]
-fn a_natural_width_cannot_supply_width_keys_or_hide_a_bounded_expression() {
+fn width_keys_still_require_literal_pixels_even_for_a_constant_expression() {
     let at = Instant::now();
     let mut t = Tree::for_session(0);
     let mut p = Publisher::new(0);
@@ -620,12 +620,14 @@ fn a_natural_width_cannot_supply_width_keys_or_hide_a_bounded_expression() {
     for attrs in [
         block(&[shrink()]),
         block(&[vec![1, 1], vec![2, 1], shrink()]),
-        block(&[vec![1, 4, 1, 1], vec![2, 1], turn(90.)]),
+        block(&[vec![1, 4, 1, 1], vec![2, 1], shrink()]),
         block(&[vec![1, 1], vec![2, 0], shrink()]),
-        block(&[vec![1, 4, 1, 1], vec![2, 0], turn(90.)]),
-        block(&[vec![1, 1], vec![2, 4, 0, 0], turn(90.)]),
-        block(&[vec![1, 0], vec![2, 0], turn(90.)]),
-        block(&[vec![1, 4, 1, 1], px(2, 30.), turn(90.)]),
+        block(&[vec![1, 4, 0, 0], px(2, 30.), shrink()]),
+        block(&[
+            [vec![1, 4], number(2, 20.), number(2, 30.)].concat(),
+            px(2, 30.),
+            shrink(),
+        ]),
         block(&[px(2, 30.), shrink()]),
         block(&[vec![1, 1], px(2, 30.), shrink()]),
     ] {

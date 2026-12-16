@@ -360,15 +360,6 @@ impl Default for Pose {
 #[derive(Clone, Copy, Debug, Default)]
 struct Transforms {
     flags: u8,
-    basis: TurnBasis,
-}
-#[derive(Clone, Copy, Debug, Default)]
-enum TurnBasis {
-    #[default]
-    Invalid,
-    Local,
-    FillWidth,
-    FillHeight,
 }
 impl Transforms {
     const LAYOUT_TURN: u8 = 1;
@@ -378,29 +369,12 @@ impl Transforms {
     const REFLOW_TURN: u8 = 16;
     // Bits 6–7 mirror exit_axes. Only literal pixels may supply a size key.
     const PIXELS: u8 = 3 << 6;
-    fn basis(pixel: [bool; 2], natural: [bool; 2], fill: [bool; 2]) -> Self {
-        let local = |i: usize| pixel[i] || natural[i];
-        let basis = match (local(0), local(1)) {
-            (true, true) => TurnBasis::Local,
-            (false, true) if fill[0] => TurnBasis::FillWidth,
-            (true, false) if fill[1] => TurnBasis::FillHeight,
-            _ => TurnBasis::Invalid,
-        };
+    fn basis(pixel: [bool; 2]) -> Self {
         let pixels = u8::from(pixel[0]) | (u8::from(pixel[1]) << 1);
-        Self {
-            flags: pixels << 6,
-            basis,
-        }
-    }
-    fn turn_fill(self) -> Option<usize> {
-        match self.basis {
-            TurnBasis::FillWidth => Some(0),
-            TurnBasis::FillHeight => Some(1),
-            _ => None,
-        }
+        Self { flags: pixels << 6 }
     }
     fn supports_turn(self, axes: u8) -> bool {
-        !matches!(self.basis, TurnBasis::Invalid) && axes & !(self.flags >> 6) == 0
+        axes & !(self.flags >> 6) == 0
     }
     fn with_owners(mut self, layout: bool, turn: bool, zoom: bool) -> Self {
         self.flags |= (u8::from(layout) * Self::LAYOUT_TURN)
@@ -813,11 +787,6 @@ impl Attrs {
     }
     fn exit_axes(&self) -> u8 {
         (self.secondary_policy_at >> 30) as u8
-    }
-    fn needs_turn_basis(&self) -> bool {
-        self.transforms.has(Transforms::REFLOW_TURN)
-            || self.exit_geometry.layout_turn()
-            || self.exit_axes() != 0 && self.transforms.has(Transforms::LAYOUT_TURN)
     }
     fn reveals_size(&self) -> bool {
         matches!(

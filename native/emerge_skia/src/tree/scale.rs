@@ -103,10 +103,6 @@ pub(super) struct Inputs {
     // Bits 2–3: distributing pool. Bits 4–5: independent *linear cross*
     // offer (not an El unary offer). Clear all six at a Nearby edge.
     offers: u8,
-    // Unlike a regular allocation clock, a turning exit only reads a
-    // definite cross offer. Preserve the installed site's proof at a cut.
-    turn_offers: u8,
-    pub cross_turn_site: bool,
 }
 impl Attrs {
     pub(super) fn wide_label_metrics(&self) -> bool {
@@ -196,12 +192,10 @@ impl super::Elements {
     }
 }
 impl Inputs {
-    const LINEAR: u8 = 4;
     pub fn display(scale: f32) -> Self {
         Self {
             scale,
             offers: 3,
-            turn_offers: 3,
             ..Self::default()
         }
     }
@@ -233,8 +227,6 @@ impl Inputs {
             upper_scale: self.upper_scale,
             height_site: self.height_site,
             offers: self.offers,
-            turn_offers: self.turn_offers,
-            cross_turn_site: self.cross_turn_site,
             wide_label_path: self.wide_label_path
                 || a.wide_label_metrics()
                 || !(1. / 65536. ..=65536.).contains(&scale),
@@ -247,7 +239,6 @@ impl Inputs {
     pub fn ordinary(mut self, yes: bool) -> Self {
         if !yes {
             self.offers = 0;
-            self.turn_offers = 0;
             self.height_site = HeightSite::Other;
         }
         self
@@ -267,26 +258,6 @@ impl Inputs {
             return Err("layout scale exceeds device range".into());
         }
         let mut next = self.font(a, scale);
-        let fill = a.transforms.turn_fill();
-        next.cross_turn_site = fill.is_some_and(|i| {
-            self.turn_offers & Self::LINEAR != 0 && self.turn_offers & (1 << i) != 0
-        });
-        if fill.is_some() && !next.cross_turn_site && a.needs_turn_basis() {
-            return Err("layout rotation exit with fill requires an independent cross offer from a Row or Column".into());
-        }
-        // A fixed axis starts a new offer. Only a unary or cross fill can
-        // pass an incoming one through; never infer it from a divided pool.
-        let offered = |i: usize| match a.sizing.axis(i) {
-            Length::Px(_) => 1 << i,
-            Length::Fill | Length::Weighted(_) => self.turn_offers & (1 << i),
-            _ => 0,
-        };
-        next.turn_offers = match shape {
-            Shape::Row => Self::LINEAR | offered(1),
-            Shape::Column => Self::LINEAR | offered(0),
-            Shape::El => offered(0) | offered(1),
-            _ => 0,
-        };
         let viewport = a.motion_effect.viewport_axis();
         if matches!(a.motion_effect, MotionEffect::BoxKeys(_))
             && (shape == Shape::El) == (self.height_site == HeightSite::Root)

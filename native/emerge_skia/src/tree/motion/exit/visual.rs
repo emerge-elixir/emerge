@@ -327,10 +327,12 @@ impl Visual {
         a.animation = Default::default();
         if let Some(axes) = inherited.turn_axes(&a) {
             if !a.transforms.supports_turn(axes) {
-                return Err("layout rotation exit requires installed pixel axes for size keys and a compatible local box".into());
+                return Err(
+                    "layout rotation exit requires installed pixel axes for size keys".into(),
+                );
             }
-            // Only authored lengths need scaling. Content and a parent's
-            // independent cross offer are already in device units.
+            // Only size keys replace local operands. Leave unkeyed lengths
+            // to ordinary layout, including fill shares and content bounds.
             let bound = |i: usize| {
                 let animated = axes & (1 << i) != 0;
                 match a.sizing.axis(i) {
@@ -339,12 +341,7 @@ impl Visual {
                         Ok(Some(wire::ENTER_OFFSET_LIMIT))
                     }
                     Length::Px(_) => Err("installed exit extent exceeds pixel range"),
-                    Length::Auto | Length::Content if !animated => Ok(None),
-                    Length::Fill | Length::Weighted(_)
-                        if a.transforms.turn_fill() == Some(i) && !animated =>
-                    {
-                        Ok(None)
-                    }
+                    _ if !animated => Ok(None),
                     _ => Err("unsupported installed layout rotation axis"),
                 }
             };

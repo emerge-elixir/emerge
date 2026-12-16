@@ -224,6 +224,42 @@ defmodule EmergeSkia.LiveExitTest do
       end)
     end
 
+    test "#{policy} a turning row fill keeps its local share and content cap" do
+      panel = fn fields ->
+        strip_with([
+          el(
+            [
+              key(:card),
+              width({:min, content(), fill(2)}),
+              height(px(8)),
+              Background.color(:green) | fields
+            ],
+            el([width(px(30)), height(px(6)), Background.color(:red)], none())
+          )
+        ])
+      end
+
+      target = [rotate(90), padding(2)]
+      exit = Animation.animate_exit([[rotate(10), padding(1)], target, target], 600, :linear)
+      tree = panel.([exit])
+      first = detached(panel.([]))
+      last = detached(panel.(target))
+      assert detached(tree) == first
+      assert ink(first, 30) == <<0, 0, 255, 255>>
+      # The turned box occupies 8 px across, but its local share is 30 + 4.
+      assert ink(last, 33) == <<0, 0, 0, 0>>
+      assert ink(last, 34) == <<0, 0, 255, 255>>
+
+      {pid, _} =
+        Headless.mount({80, 16}, fn -> tree end, [], unsupported_features: unquote(policy))
+
+      assert Headless.pixels() == first
+      send(pid, {:scene, fn -> strip_with([]) end})
+      assert Headless.pixels() == first
+      Headless.pixels_matching(&(&1 == last))
+      Headless.pixels_matching(&(ink(&1, 0) == <<0, 0, 255, 255>>))
+    end
+
     test "#{policy} a turning paragraph fills its column and measures its own height" do
       scene = fn cards ->
         column(

@@ -156,16 +156,22 @@ defmodule Emerge.UI.Animation do
 
   With a pixel height, you can leave width out of the keyframes
   and use `width(content())`. For example, a wrapped column that gets
-  shorter may need more columns, making it wider before rotation. You can
-  omit the width unless that would request fill, as it does on a column
-  or text column with a direct child requesting fill width.
+  shorter may need more columns, making it wider before rotation. Omitting
+  the width keeps the usual automatic sizing. For example, a column with
+  a direct child requesting fill width can take the available width.
+
+  Dimensions left out of the keyframes keep their displayed sizing rules,
+  including `fill()`, `fill(n)` and `min/2` or `max/2` bounds. The parent
+  shares space as usual at each sample. In a fixed-width row, a child with
+  `width(min(content(), fill(2)))` that receives 34 px of width and has a
+  height of 8 px still uses its 34 px share at 90°, even though the turned
+  box is only 8 px wide. In a column the next child starts below the turned
+  box. Avoid circular sizing: if the parent's width depends on the very
+  share that the rotation would change, give the parent a fixed width.
 
   A row can supply `height(fill())` and a column can supply `width(fill())`.
-  The other dimension can be in pixels or follow content.
-  The parent must know that dimension independently, for example from a
-  pixel height on the row or a viewport width passed through `width(fill())`.
-  Keep the fill out of the keyframes. The child follows the parent's current
-  inner size, even if it changes during the exit. A 20 px wide child filling
+  The child follows the parent's current inner size, even if it changes
+  during the exit. A 20 px wide child filling
   a 40 px high row occupies 40×20 at 90°. Scaling the child to 2× then gives
   40×40 because the filled height already comes from the parent.
   `height(fill(2))` still receives 40 px, not 80 px. As in ordinary

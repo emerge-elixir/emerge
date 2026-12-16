@@ -450,11 +450,8 @@ fn layout_turns_validate_every_key_both_owners_and_installed_fixed_axes_before_c
         exit(keyframes(&rows, 320., "linear", &[0]))
     };
     for (fields, reason) in [
-        (
-            block(&[vec![1, 0], px(2, 10.), turn(90.)]),
-            "independent cross",
-        ),
-        (block(&[vec![1, 0], vec![2, 0], turn(90.)]), "pixel axis"),
+        (block(&[vec![1, 0], px(2, 10.), long(36.)]), "pixel axis"),
+        (block(&[vec![1, 0], vec![2, 0], long(36.)]), "pixel axis"),
         (bar(&[mixed]), "bounded pixel"),
         (bar(&[long(65537.)]), "bounded pixel"),
         (sized(65537., 10., &[long(36.)]), "bounded pixel"),
