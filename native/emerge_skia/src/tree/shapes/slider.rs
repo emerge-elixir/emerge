@@ -29,7 +29,7 @@ impl LayoutBehaviour for Slider {
     fn reads_placed_width(_: impl FnOnce() -> Alignment) -> bool {
         true
     }
-    fn reads_flow(_: Length, input: FlowInput) -> bool {
+    fn reads_flow(_: Mounted<'_, Children>, input: FlowInput) -> bool {
         !matches!(input, FlowInput::HorizontalGaps { .. })
     }
     fn measure(children: &[Key], cx: &mut Measuring<'_>) -> Demand {

@@ -43,6 +43,73 @@ defmodule EmergeSkia.SliderGeometryTest do
   end
 
   for policy <- [:reject, :warn_and_skip] do
+    test "#{policy} imposes both slot widths while the rail moves, grows and responds to hover" do
+      scene = fn animated ->
+        width_loop = Animation.animate([[width(px(5))], [width(px(155))]], 400, :linear)
+
+        run =
+          Animation.animate(
+            [
+              [width(px(12)), height(px(4)), Transform.move_x(0)],
+              [width(px(140)), height(px(12)), Transform.move_x(8)]
+            ],
+            400,
+            :linear
+          )
+
+        cell = fn color ->
+          el([width(fill()), height(fill()), Background.color(color)], none())
+        end
+
+        track = row([height(px(6)), if(animated, do: width_loop)], [cell.(:blue), cell.(:red)])
+
+        filled =
+          el(
+            [
+              height(px(4)),
+              Background.color(:white),
+              if(animated, do: run),
+              Interactive.mouse_over([Background.color(:cyan)]),
+              Event.on_click(:filled)
+            ],
+            none()
+          )
+
+        thumb = el([width(px(20)), height(px(20))], none())
+
+        Input.slider(
+          [
+            width(px(120)),
+            height(px(32)),
+            Slider.config(track: track, filled_track: filled, thumb: thumb)
+          ],
+          0.25
+        )
+      end
+
+      opts = [width: 120, height: 32, otp_app: :emerge]
+      first = EmergeSkia.TreeRenderer.render_to_pixels(scene.(false), opts, 5000)
+      assert sample(first, 120, 59, 16) == <<0, 0, 255, 255>>
+      assert sample(first, 120, 60, 16) == <<255, 0, 0, 255>>
+      assert EmergeSkia.TreeRenderer.render_to_pixels(scene.(true), opts, 5000) == first
+
+      {pid, r} =
+        Headless.mount({120, 32}, fn -> scene.(true) end, [],
+          unsupported_features: unquote(policy)
+        )
+
+      assert Headless.pixels() == first
+      [track, filled, _] = Headless.accepted_state(pid, 1).vdom.children
+      assert track.attrs.animate
+      assert filled.attrs.animate
+      last = Headless.pixels_matching(&(sample(&1, 120, 42, 10) == <<255, 255, 255, 255>>))
+      assert sample(last, 120, 43, 16) == <<0, 0, 255, 255>>
+      :ok = Headless.move(r, 42, 16)
+      Headless.pixels_matching(&(sample(&1, 120, 42, 16) == <<0, 255, 255, 255>>))
+      for phase <- [:press, :release], do: Headless.button(r, phase, 42.0, 16.0)
+      assert_receive {:application, {:filled, %{x: 24.0, y: 6.0}}}
+    end
+
     test "#{policy} keeps the two symbolic rails at the moving slider’s imposed extents" do
       scene = fn ->
         rail = fn ink, start, ms, repeat ->

@@ -226,7 +226,8 @@ defmodule Emerge.UI.Input do
   Configure the range and visual slots with `Slider.config/1`. Track, filled
   track, and thumb slots are regular Emerge elements. The slider owns track
   widths, so the root `:track` and `:filled_track` elements must not set
-  `width(...)`.
+  `width(...)`. Even when a track animates its preferred width, its children
+  lay out within the travel assigned by the slider.
 
   ## Example
 

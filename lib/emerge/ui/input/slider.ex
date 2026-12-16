@@ -27,7 +27,11 @@ defmodule Emerge.UI.Input.Slider do
   - `:track`, `:filled_track`, and `:thumb` accept regular Emerge elements.
 
   The slider owns track widths, so the `:track` and `:filled_track` root
-  elements must not set `width(...)`.
+  elements must not set `width(...)`. A supported `Animation.animate/4` width
+  sample can contribute to the slider's content size, but the slider still
+  gives the track the full thumb travel and the filled track its current
+  fraction. A Row divides that space among its children as usual. Height and
+  paint animations on a track still apply.
   """
   @spec config(keyword()) :: t()
   def config(opts \\ [])

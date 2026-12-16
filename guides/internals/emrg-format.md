@@ -102,6 +102,11 @@ float offsets, glyph ranges or continuation hit boxes cross the wire.
 
 Kind `13` requires exactly three ordinary child IDs in track, filled-track and thumb order, independent of Nearby mounts. Tags `80`–`83` each carry one finite big-endian `f64`: minimum, maximum, value and step. All four must appear exactly once; maximum must exceed minimum and step must be nonnegative (zero is continuous). Rail roots cannot declare a width. Clamp and snap relative to minimum for layout; keep the original bytes for roundtrip. Optional tag `56` carries a boolean `on_change` presence byte, as on text editors. Slider changes deliver a number; neither native predictions nor acknowledgements add a new wire field.
 
+A regular width key inside tag `65` is not a top-level rail width. Retain the
+omission when decoding bounded pixel tables, including the detached first key.
+The sample contributes to intrinsic demand. Slider layout imposes full travel
+and the filled fraction as definite rail widths for child layout.
+
 ### Retained video leaf
 
 Kind `11` has no ordinary children. Tag `62` is its required nonempty, `u16be` length-prefixed UTF-8 target name. Tag `54` selects contain (`0`, default) or cover (`1`). Optional tag `55` supplies an authored content-size hint (two nonnegative finite `f64be` values). A submitted frame only supplies pixels and their aspect ratio; it does not change this hint or the wire revision. Detached export has no feed. Live binary input is a session capability (`binary_video`), not an EMRG version or animation flag.

@@ -246,9 +246,9 @@ impl<const M: usize, const W: bool, const T: u8> LayoutBehaviour for Linear<M, W
                 .iter()
                 .any(|&c| node.elements.attrs[c].sizing.width.weight().is_some())
     }
-    fn reads_flow(width: Length, input: FlowInput) -> bool {
+    fn reads_flow(node: Mounted<'_, Children>, input: FlowInput) -> bool {
         if M == X {
-            let splits = W || width.definite();
+            let splits = W || node.elements.definite_axis(node.key, node.attrs(), X);
             match input {
                 FlowInput::HorizontalGaps { authored, charge } => {
                     (W && authored) || (splits && charge)
@@ -259,6 +259,7 @@ impl<const M: usize, const W: bool, const T: u8> LayoutBehaviour for Linear<M, W
                 FlowInput::ChildFill | FlowInput::ChildSplit | FlowInput::Order => splits,
             }
         } else {
+            let width = node.attrs().sizing.width;
             (!W && width == Length::Auto && input == FlowInput::ChildFill)
                 || (W && !width.definite() && matches!(input, FlowInput::ChildWidth(_)))
         }
@@ -271,9 +272,10 @@ impl<const M: usize, const W: bool, const T: u8> LayoutBehaviour for Linear<M, W
             return;
         }
         let attrs = node.attrs();
-        let available = (W || attrs.sizing.width.definite()).then_some(cx.inner);
+        let definite = node.elements.definite_axis(node.key, attrs, M);
+        let available = (W || definite).then_some(cx.inner);
         let break_gap = scale::pixels(attrs.sizing.spacing[M], cx.scale);
-        let charge = scale::pixels(attrs.main_spacing(M).charge(), cx.scale);
+        let charge = scale::pixels(attrs.spacing_for(M, definite).charge(), cx.scale);
         let mut groups = Groups(node.data());
         let mut after_first = false;
         while let Some(line) = groups.measured(W, cx.inner, break_gap, |c| cx.line_measure(c)) {
@@ -353,7 +355,8 @@ impl<const M: usize, const W: bool, const T: u8> LayoutBehaviour for Linear<M, W
     }
     fn place_children(node: Mounted<'_, Children>, cx: &mut PlaceCx<'_>) {
         let style = node.attrs().sizing;
-        let spacing = node.attrs().main_spacing(M);
+        let definite = node.elements.definite_axis(node.key, node.attrs(), M);
+        let spacing = node.attrs().spacing_for(M, definite);
         let children = node.data();
         let e = node.elements;
         let area = cx.padded_area(style);
@@ -432,7 +435,7 @@ impl<const M: usize, const W: bool, const T: u8> LayoutBehaviour for Linear<M, W
                 let [advance, cross] = if e.attrs[c].rotation.projects_box() {
                     let occupied = cx.occupied_at(c, edge);
                     let w = if M == X
-                        && (W || style.width.definite())
+                        && (W || definite)
                         && e.attrs[c].sizing.width.weight().is_some()
                     {
                         cx.local_child(c).w // A splitting Row advances by the assigned width.

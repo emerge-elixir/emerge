@@ -17,7 +17,7 @@ impl LayoutBehaviour for Paragraph {
                 min_w: m.min_w.max(c.min_w),
             })
     }
-    fn reads_flow(_: Length, input: FlowInput) -> bool {
+    fn reads_flow(_: Mounted<'_, Self::Payload>, input: FlowInput) -> bool {
         matches!(
             input,
             FlowInput::ChildWidth(_)

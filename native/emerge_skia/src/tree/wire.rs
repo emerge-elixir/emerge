@@ -791,7 +791,7 @@ fn decode_funded(
                 }
                 if !(shape.paints_box() && spec.supports_enter(&reach)
                     || shape == Shape::El
-                        && (spec.entrance_axes(&reach).is_some()
+                        && (spec.bounded_pixel_axes(&reach).is_some()
                             || reach.only(&[78])
                             || reach.only(&[79])))
                 {
@@ -1417,7 +1417,7 @@ fn decode_funded(
     // change the allocation kind seen by the writer during the entrance.
     let pixel_successor = regular
         .as_ref()
-        .and_then(|(s, r)| s.entrance_axes(r))
+        .and_then(|(s, r)| s.bounded_pixel_axes(r))
         .is_some_and(|axes| {
             !layout_angle
                 && !a.scroll.port()
@@ -1429,7 +1429,7 @@ fn decode_funded(
         && still_enter.is_none()
         && still_font_enter.is_none();
     if let Some((at, spec, reach)) = entrance {
-        if let Some(axes) = spec.entrance_axes(&reach)
+        if let Some(axes) = spec.bounded_pixel_axes(&reach)
             && (layout_angle
                 || a.animation.has_exit() && !a.bounded_pixel_axes(axes)
                 || a.scroll.port()
@@ -1708,19 +1708,16 @@ fn decode_funded(
             .into_iter()
             .map(f64::abs)
             .fold(largest_px[0].max(reach.largest_offset()), f64::max);
-        // Distinguish frame zero from an authored width when this El becomes
-        // a slider rail. Its measured width is still ordinary intrinsic demand;
-        // only Flow has the real track travel to impose on its visible box.
-        if shape == Shape::El
-            && standalone_regular
+        // The regular owner and style checks above still apply. A sampled
+        // width contributes to intrinsic demand, but it isn't an authored
+        // rail width: Slider Flow imposes the actual travel on both slots.
+        if standalone_regular
             && a.sizing.width == Length::Auto
             && reach.has(1)
-            && reach.only(&[1, 35])
-            && reach.max_px[0] <= ENTER_OFFSET_LIMIT
+            && spec.bounded_pixel_axes(&reach).is_some()
             && !layout_angle
             && a.layout_scale.is_none()
             && !a.scroll.port()
-            && !states.any()
             && a.exit_axes() == 0
         {
             a.declared_axes[0] = DeclaredAxis::SampledAuto;

@@ -51,6 +51,21 @@ impl<'a, P: Payload> Mounted<'a, P> {
     }
 }
 
+impl Elements {
+    // Imposed travel is a definite width for distribution and placement, not
+    // an authored pixel length. Measure still reads the rail's own demand.
+    fn definite_axis(&self, k: Key, a: &Attrs, axis: usize) -> bool {
+        a.sizing.axis(axis).definite()
+            || axis == 0
+                && self.layout_parent(k).is_some_and(|p| {
+                    self.slots[p].shape == Shape::Slider && self.slider_role(p, k) < 2
+                })
+    }
+    pub(super) fn spacing_at(&self, k: Key, a: &Attrs, axis: usize) -> MainSpacing {
+        a.spacing_for(axis, a.space_evenly && self.definite_axis(k, a, axis))
+    }
+}
+
 /// Inputs to child width offers that can change even if our outer size is equal.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum FlowInput {
@@ -74,7 +89,7 @@ trait LayoutBehaviour: ShapeMeta {
     fn auto_fills(_node: Mounted<'_, Self::Payload>) -> bool {
         false
     }
-    fn reads_flow(_width: Length, _input: FlowInput) -> bool {
+    fn reads_flow(_node: Mounted<'_, Self::Payload>, _input: FlowInput) -> bool {
         false
     }
     fn offer_widths(node: Mounted<'_, Self::Payload>, cx: &mut FlowCx<'_>) {
@@ -285,8 +300,8 @@ impl Shape {
             length => length.weight().is_some(),
         }
     }
-    pub fn reads_flow(self, width: Length, input: FlowInput) -> bool {
-        with_shape!(self, |S| S::reads_flow(width, input))
+    pub fn reads_flow(self, e: &Elements, k: Key, input: FlowInput) -> bool {
+        with_shape!(self, |S| S::reads_flow(Mounted::new(e, k), input))
     }
     pub fn offer_widths(self, e: &Elements, k: Key, cx: &mut FlowCx<'_>) {
         with_shape!(self, |S| S::offer_widths(Mounted::new(e, k), cx))

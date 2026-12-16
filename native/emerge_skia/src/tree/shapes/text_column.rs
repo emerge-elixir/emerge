@@ -23,7 +23,7 @@ impl LayoutBehaviour for TextColumn {
     fn auto_fills(node: Mounted<'_, Children>) -> bool {
         column::Column::auto_fills(node)
     }
-    fn reads_flow(_: Length, input: FlowInput) -> bool {
+    fn reads_flow(_: Mounted<'_, Self::Payload>, input: FlowInput) -> bool {
         matches!(
             input,
             FlowInput::ChildWidth(_)

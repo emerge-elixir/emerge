@@ -767,7 +767,7 @@ impl Layers {
         }
         let gaps = shape
             .main_axis()
-            .map(|i| (old.main_spacing(i), next.main_spacing(i)));
+            .map(|i| (e.spacing_at(k, old, i), e.spacing_at(k, next, i)));
         let charge_changed = gaps.is_some_and(|(a, b)| a.charge() != b.charge());
         if gaps.is_some_and(|(a, b)| a != b) {
             invalidate(Pass::Place);
@@ -779,7 +779,7 @@ impl Layers {
         if a.width != b.width
             || a.padding[1] != b.padding[1]
             || a.padding[3] != b.padding[3]
-            || shape.reads_flow(b.width, width_gaps)
+            || shape.reads_flow(e, k, width_gaps)
         {
             invalidate(Pass::Flow)
         }
@@ -908,7 +908,7 @@ impl Layers {
         if align_changed
             && let Some(p) = e.layout_parent(k)
             && !e.slots[p].shape.main_axis().is_some_and(|i| {
-                e.attrs[p].main_spacing(i) == MainSpacing::Even
+                e.spacing_at(p, &e.attrs[p], i) == MainSpacing::Even
                     && old.align[1 - i] == next.align[1 - i]
             })
         {
@@ -1133,8 +1133,7 @@ impl Layers {
             }
         }
         if let Some(p) = parent
-            && width
-                .is_some_and(|input| e.slots[p].shape.reads_flow(e.attrs[p].sizing.width, input))
+            && width.is_some_and(|input| e.slots[p].shape.reads_flow(e, p, input))
         {
             self.enqueue(Pass::Flow, p, e);
             if width == Some(FlowInput::ChildFill) {

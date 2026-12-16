@@ -1507,16 +1507,10 @@ defmodule EmergeSkia.FeatureProjection do
 
   defp symbolic_rail?(_, _, _), do: false
 
-  defp rail_width?(
-         :slider_rail,
-         %{type: k, attrs: a},
-         %{keyframes: [%{width: _} = row | _] = rows}
-       ) do
-    k == :el and Map.keys(row) -- [:width, :alpha] == [] and
-      Enum.all?(rows, &match?({:px, v} when v <= 65_536, &1.width)) and
-      is_nil(a[:animate_enter]) and is_nil(a[:animate_exit]) and no_overrides?(a) and
+  defp rail_width?(:slider_rail, %{attrs: a}, %{keyframes: [%{width: _} | _]} = spec) do
+    is_nil(a[:width]) and is_nil(a[:animate_enter]) and is_nil(a[:animate_change]) and
       is_nil(a[:layout_rotate]) and is_nil(a[:layout_scale]) and a[:scrollbar_x] != true and
-      a[:scrollbar_y] != true
+      a[:scrollbar_y] != true and paint_exit?(a[:animate_exit]) and bounded_pixel_keys?(spec)
   end
 
   defp rail_width?(_, _, _), do: true
@@ -1781,7 +1775,7 @@ defmodule EmergeSkia.FeatureProjection do
     entrance?(Emerge.Engine.AttrValidation.normalize_animation!(val))
   end
 
-  defp pixel_entrance?(%{keyframes: [first | _] = rows} = spec, attrs) do
+  defp pixel_entrance?(%{keyframes: [first | _]} = spec, attrs) do
     axes = Enum.filter([:width, :height], &Map.has_key?(first, &1))
 
     axes != [] and
@@ -1789,7 +1783,14 @@ defmodule EmergeSkia.FeatureProjection do
          Enum.all?(axes, &match?({:px, v} when v <= 65_536, attrs[&1]))) and
       is_nil(attrs[:layout_rotate]) and attrs[:scrollbar_x] != true and
       attrs[:scrollbar_y] != true and Enum.all?(axes, &match?({:px, _}, attrs[&1])) and
-      Enum.all?(rows, fn row -> Enum.all?(axes, &match?({:px, v} when v <= 65_536, row[&1])) end) and
+      bounded_pixel_keys?(spec, axes)
+  end
+
+  defp bounded_pixel_keys?(%{keyframes: [first | _]} = spec),
+    do: bounded_pixel_keys?(spec, Enum.filter([:width, :height], &Map.has_key?(first, &1)))
+
+  defp bounded_pixel_keys?(%{keyframes: rows} = spec, axes) do
+    Enum.all?(rows, fn row -> Enum.all?(axes, &match?({:px, v} when v <= 65_536, row[&1])) end) and
       entrance?(%{spec | keyframes: Enum.map(rows, &Map.drop(&1, axes))})
   end
 

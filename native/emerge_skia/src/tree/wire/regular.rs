@@ -894,7 +894,7 @@ impl Spec {
             && !reach.wide_zoom
             && reach.max_offset <= ENTER_OFFSET_LIMIT
     }
-    pub(super) fn entrance_axes(self, r: &Reach) -> Option<u8> {
+    pub(super) fn bounded_pixel_axes(self, r: &Reach) -> Option<u8> {
         let axes = u8::from(r.has(1)) | u8::from(r.has(2)) << 1;
         (axes != 0
             && self.material.is_none()

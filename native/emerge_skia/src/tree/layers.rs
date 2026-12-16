@@ -685,10 +685,7 @@ impl Layers {
         let old_order = old.children();
         let node = &e.slots[k];
         let per_line = node.shape == Shape::WrappedRow;
-        let reads_offers = !per_line
-            && node
-                .shape
-                .reads_flow(e.attrs[k].sizing.width, FlowInput::Order);
+        let reads_offers = !per_line && node.shape.reads_flow(e, k, FlowInput::Order);
         let next = e.children(k);
         let different_len = old_order.len() != next.len();
         let (mut moved, mut measure, mut flow) = (different_len, different_len, different_len);
@@ -1862,10 +1859,7 @@ impl Layers {
                         // Parent Measure is already enqueued above.
                         e.attrs.motion.set_intrinsic_operand(p, None);
                     }
-                    if parent.reads_flow(
-                        e.attrs[p].sizing.width,
-                        FlowInput::ChildWidth(e.attrs[k].sizing.width),
-                    ) {
+                    if parent.reads_flow(e, p, FlowInput::ChildWidth(e.attrs[k].sizing.width)) {
                         self.enqueue(Flow, p, e);
                     }
                 }

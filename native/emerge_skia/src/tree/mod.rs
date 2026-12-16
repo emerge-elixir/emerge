@@ -833,8 +833,10 @@ impl Attrs {
         self.decor.radius != [0.; 4] || self.decor.border != [0.; 4]
     }
     fn main_spacing(&self, axis: usize) -> MainSpacing {
-        let length = [self.sizing.width, self.sizing.height][axis];
-        if self.space_evenly && length.definite() {
+        self.spacing_for(axis, self.sizing.axis(axis).definite())
+    }
+    fn spacing_for(&self, axis: usize, definite: bool) -> MainSpacing {
+        if self.space_evenly && definite {
             MainSpacing::Even
         } else {
             MainSpacing::Fixed(self.sizing.spacing[axis])
