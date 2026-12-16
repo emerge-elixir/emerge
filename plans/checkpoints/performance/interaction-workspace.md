@@ -1,4 +1,32 @@
-# Why Showcase Interaction exceeds the workspace limit
+# Showcase Interaction workspace admission
+
+## Implemented result
+
+The [separate reservation plan][plan] reduced the same upload from
+**534.44 to 443.65 MiB** at default 80% headroom. It now has 68.35 MiB
+spare under the original 512 MiB limit. These are admission credits, not
+process memory or GPU residency.
+
+| Revision   | Change                              | MiB at 80% |
+| ---------- | ----------------------------------- | ---------: |
+| `6a1a2cdb` | Original, refused                   |     534.44 |
+| `58365a48` | Paragraph hits and drawing          |     490.27 |
+| `dc8edb94` | Also share multiline row geometry   |     443.65 |
+
+The final base costs 194.30 MiB and recordings 249.35 MiB. At 0% the
+same upload now costs 244.20 MiB. All 3,112 words still have layout room;
+these spans need no listener or wrapper decoration slots. The editor
+limit, navigation tables and simultaneous maximum edits are unchanged.
+
+Run the [reader probe][probe] with the captured `ROWS_WIRE` below and
+`workspace_4k_readers --ignored --nocapture`. The new 0% and 80% scenes
+matched on all pixels and all 129,600 grid queries (4,909 hits), including
+local coordinates. Both packed 1,100 commands, 6,216 IDs and 24 hit items.
+Three headless raster Layout → Interaction → Layout click cycles also
+passed with the [tab probe][tabs] at 800 × 600. See the [4K rerun][frames]
+for changed-frame delivery, not click latency or physical presentation.
+
+## Original investigation
 
 **Investigation at `6a1a2cdb`, not a renderer change.** The unmodified
 Interaction tab needs 534.44 MiB of workspace credits at 80% headroom.
@@ -112,6 +140,9 @@ seal and `profile_recording_banks`. A 1 GiB **test-only** allowance let
 refused controls finish for inspection. The first-frame comparison used
 the default limit for both trees. No demo or production source changes.
 
+[plan]: ../../retained-workspace-demand.md
+[probe]: ../../../native/emerge_skia/src/tree/tests/prose/reservations.rs
+[tabs]: ../../../bench/showcase_tabs.exs
 [frames]: showcase-4k.md
 [writer]: ../../../native/emerge_skia/src/tree/wire/publisher.rs
 [words]: ../../../native/emerge_skia/src/tree/wire/batch/layout_sites.rs

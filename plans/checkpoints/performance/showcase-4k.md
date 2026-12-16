@@ -3,7 +3,31 @@
 **Goal:** deliver changed 3840 × 2160 frames within 4.167 ms (240 FPS) on
 this machine. This is a throughput test. It does not measure scanout.
 
-## What changed
+## Default headroom after reservation changes
+
+The [workspace changes][workspace] now admit all 11 unmodified tabs at
+80% spare headroom and the original 512 MiB limit. Repeated the moving
+marker test below with `FRAMES=960`, omitting `HEADROOM`. Renderer code
+at `dc8edb94`, same demo, machine and dual-API setup for Vulkan. Each
+API beat 240 FPS on average and at p95 on every tab. Of 10,560 intervals
+per API, 2 were late on OpenGL and 10 on Vulkan. None were late on
+Interaction. This is one run per API, not a deadline guarantee.
+
+| Tab               | GL FPS | GL p95 ms | VK FPS | VK p95 ms |
+| ----------------- | -----: | --------: | -----: | --------: |
+| Layout            |  426.4 |     2.549 |  335.0 |     3.300 |
+| Text              |  522.3 |     2.010 |  415.3 |     2.597 |
+| Assets            |  461.0 |     2.267 |  326.8 |     3.311 |
+| Borders           |  476.2 |     2.201 |  337.2 |     3.205 |
+| Nearby            |  460.0 |     2.267 |  350.3 |     3.067 |
+| Scroll            |  692.7 |     1.506 |  453.9 |     2.428 |
+| Keys              |  575.3 |     1.799 |  381.7 |     2.847 |
+| Interaction       |  423.7 |     2.446 |  330.2 |     3.098 |
+| Mouse coordinates |  568.5 |     1.857 |  418.3 |     2.671 |
+| Animation         |  672.7 |     1.579 |  488.5 |     2.108 |
+| Video Interop     |  581.7 |     1.806 |  413.8 |     2.694 |
+
+## Original outline replay change
 
 In a diagnostic build of `7c2f72af`, one warm Borders frame visited 5,139
 glyphs. The 256-entry table cleared all entries when full. It rebuilt 763
