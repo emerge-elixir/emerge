@@ -123,10 +123,12 @@ impl Sink {
         #[cfg(feature = "bench-diagnostics")]
         let mut layer = crate::tree::LayerCache::prime();
         #[cfg(feature = "bench-diagnostics")]
-        let mut port = std::env::var_os("EMERGE_BENCH_PORT").map(|_| {
+        let mut port = std::env::var_os("EMERGE_BENCH_PORT").map(|arm| {
             let limit = std::env::var("EMERGE_BENCH_PORT_BYTES")
                 .map_or(usize::MAX, |v| v.parse().unwrap_or(0));
-            residency::Port::new(&device, self.size, limit)
+            let mut port = residency::Port::new(&device, self.size, limit);
+            port.interleave(arm.to_str());
+            port
         });
         let mut env = OwnedEnv::new();
         let result = tree_actor::run(owner, &wake, None, || {

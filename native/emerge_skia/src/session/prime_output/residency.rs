@@ -182,6 +182,7 @@ pub(super) struct Port {
     // Release the image before relinquishing its credits or the context.
     pub cache: PortCache,
     account: Account,
+    paired: Option<(bool, usize)>,
     #[cfg(feature = "vulkan")]
     pressure: Option<pressure::Monitor>,
 }
@@ -204,6 +205,15 @@ impl Port {
         let _ = device;
         port
     }
+    // A selector-only control for disjoint jumps. Exclude mount, then
+    // alternate blocks of 16 frames in ABBA or BAAB order on one context.
+    pub fn interleave(&mut self, arm: Option<&str>) {
+        self.paired = match arm {
+            Some("abba") => Some((true, 0)),
+            Some("baab") => Some((false, 0)),
+            _ => None,
+        };
+    }
     pub fn report(&self) {
         eprintln!("PRIME port {:?}", self.cache.stats());
         eprintln!("PRIME credits {:?}", self.account.stats);
@@ -219,6 +229,13 @@ impl Port {
         painter: &mut GeometryPainter,
         scene: &Scene,
     ) -> Result<Export, String> {
+        if let Some((first, index)) = &mut self.paired {
+            let i = *index;
+            *index = index.wrapping_add(1);
+            if i == 0 || matches!((i - 1) / 16 % 4, 0 | 3) != *first {
+                return device.draw(single, |s| painter.record(s.canvas(), scene));
+            }
+        }
         let a = &mut self.account;
         a.collect();
         #[cfg(feature = "vulkan")]

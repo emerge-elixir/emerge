@@ -53,6 +53,11 @@ defmodule ScrollFrames do
     # Isolate the no-reuse control from the earlier sessions. Its four
     # consecutive blocks separate a cold tail from sustained selector cost.
     jumps_only = System.get_env("SCROLL_JUMPS") == "1"
+    pattern = System.get_env("EMERGE_BENCH_PORT")
+
+    if pattern in ["abba", "baab"] and (not jumps_only or api == :raster),
+      do: raise("interleaving requires GPU PRIME and SCROLL_JUMPS=1")
+
     traces = if jumps_only, do: [:jumps], else: [:reverse, :advance, :sweep, :jumps]
     count = if jumps_only, do: 512, else: 128
 
@@ -83,6 +88,19 @@ defmodule ScrollFrames do
           if jumps_only do
             for {block, i} <- Enum.with_index(Enum.chunk_every(ns, 128), 1),
                 do: report("block#{i}", block)
+
+            if pattern in ["abba", "baab"] do
+              # One mount (direct) then exactly one delivered frame per event.
+              # Check 256 candidates and zero stores in the native report.
+              arms =
+                ns
+                |> Enum.chunk_every(16)
+                |> Enum.zip(Stream.cycle(String.codepoints(pattern)))
+                |> Enum.group_by(&elem(&1, 1), &elem(&1, 0))
+
+              report(:automatic, List.flatten(arms["a"]))
+              report(:direct, List.flatten(arms["b"]))
+            end
           end
         end
       after
