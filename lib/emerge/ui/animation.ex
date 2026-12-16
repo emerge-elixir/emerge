@@ -168,6 +168,8 @@ defmodule Emerge.UI.Animation do
   inner size, even if it changes during the exit. A 20 px wide child filling
   a 40 px high row occupies 40×20 at 90°. Scaling the child to 2× then gives
   40×40 because the filled height already comes from the parent.
+  `height(fill(2))` still receives 40 px, not 80 px. As in ordinary
+  layout, weights divide space only along the parent's main axis.
 
   To turn a paragraph with `width(fill())` and `height(content())` in a
   column, leave both dimensions out of the keyframes. The paragraph rewraps

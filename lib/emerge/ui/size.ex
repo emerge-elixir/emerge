@@ -32,6 +32,11 @@ defmodule Emerge.UI.Size do
   space". If a sibling uses `fill(1)`, the `fill(2)` element gets twice as much
   of the leftover room.
 
+  Weights divide width in a row and height in a column. On the other
+  axis, `fill(n)` takes the same space as `fill()`, including during a
+  layout rotation exit. For example, `height(fill(2))` in a row with
+  40 px of inner height receives 40 px.
+
   ## Min and Max
 
   `min/2` and `max/2` combine two lengths mathematically:

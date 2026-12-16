@@ -833,7 +833,7 @@ fn decode_funded(
     let basis = Transforms::basis(
         pixel_axes,
         std::array::from_fn(|i| literal_content[i] || a.sizing.axis(i) == Length::Auto),
-        a.sizing,
+        literal_fill,
     );
     let size_under_turn =
         a.exit_axes() != 0 && (layout_angle || regular.as_ref().is_some_and(|(_, r)| r.has(79)));

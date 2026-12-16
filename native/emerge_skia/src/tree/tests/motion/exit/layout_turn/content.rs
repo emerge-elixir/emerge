@@ -327,15 +327,12 @@ fn filled_height_repacks_a_natural_width_before_rotation_and_the_row_split() {
     let at = Instant::now();
     let key = |u: f64| [number(79, 180. * u), number(4, 4. * u), number(78, 1. + u)];
     for headroom in [0, 80] {
-        for explicit in [false, true] {
-            let panel = |fields: &[Bytes]| {
-                let size = if explicit {
-                    vec![vec![1, 1], vec![2, 0]]
-                } else {
-                    vec![vec![2, 0]]
-                };
-                block(&[size.as_slice(), fields].concat())
-            };
+        for size in [
+            vec![vec![2, 0]],
+            vec![vec![1, 1], vec![2, 0]],
+            vec![vec![1, 1], crate::tree::tests::weighted::weight(2, 0.5)],
+        ] {
+            let panel = |fields: &[Bytes]| block(&[size.as_slice(), fields].concat());
             let policy = exit(keyframes(
                 &[block(&key(0.75)), block(&key(1.))],
                 100.,

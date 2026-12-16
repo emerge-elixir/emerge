@@ -1,17 +1,16 @@
 use super::*;
+use crate::tree::tests::weighted::weight;
 
 fn host(main: u8, cross: Bytes) -> Bytes {
     block(&[px(main, if main == 1 { 80. } else { 48. }), cross])
 }
 fn panel(main: u8, size: f64, fields: &[Bytes]) -> Bytes {
+    filled_panel(main, size, vec![3 - main, 0], fields)
+}
+fn filled_panel(main: u8, size: f64, fill: Bytes, fields: &[Bytes]) -> Bytes {
     block(
         &[
-            &[
-                px(main, size),
-                vec![3 - main, 0],
-                color([255, 0, 0]),
-                vec![40, 1],
-            ][..],
+            &[px(main, size), fill, color([255, 0, 0]), vec![40, 1]][..],
             fields,
         ]
         .concat(),
@@ -115,8 +114,8 @@ fn an_upright_start_tracks_inherited_cross_offers_through_sparse_edits_and_rebas
     let at = Instant::now();
     let lane_attrs = || {
         block(&[
-            vec![1, 0],
-            vec![2, 0],
+            weight(1, 2.),
+            weight(2, 0.5),
             [vec![3, 0], 2f64.to_be_bytes().to_vec()].concat(),
         ])
     };
@@ -271,6 +270,53 @@ fn an_equal_parent_patch_cannot_hide_a_concurrent_fixed_box_exit_sample() {
 }
 
 #[test]
+fn a_weighted_cross_fill_keeps_its_installed_weight_and_cannot_be_keyed_or_divided() {
+    let at = Instant::now();
+    let mut t = Tree::for_session(80);
+    let mut p = Publisher::new(80);
+    let mut d = Tree::default();
+    let scene = |a| lane(1, host(1, px(2, 40.)), a);
+    let attrs = |w, extra| filled_panel(1, 20., weight(2, w), &[extra]);
+    let start = scene(attrs(0.5, fade()));
+    d.upload(&start).unwrap();
+    p.apply(&start, 1.).unwrap().install_at(&mut t, at);
+    let shown = draw(&mut t, at);
+    let card = t.elements.live(2).unwrap();
+    let key = |n| block(&[number(79, 90.), weight(2, n)]);
+    let keyed = exit(keyframes(&[key(1.), key(2.)], 100., "linear", &[0]));
+    for (a, reason) in [
+        (attrs(0., turn(90.)), "weight"),
+        (attrs(f64::INFINITY, turn(90.)), "weight"),
+        (attrs(2., keyed), "bounded pixel"),
+        (
+            filled_panel(2, 10., weight(1, 2.), &[turn(90.)]),
+            "independent cross",
+        ),
+    ] {
+        let bad = set(2, 4, a);
+        assert!(p.apply(&bad, 1.).err().unwrap().contains(reason));
+        assert!(d.patch(&bad).unwrap_err().contains(reason));
+        assert_eq!(d.encode(), start);
+    }
+    let changed = set(2, 4, attrs(100., turn(90.)));
+    d.patch(&changed).unwrap();
+    p.apply(&changed, 1.).unwrap().install_at(&mut t, at);
+    p.apply_with_frame(&patch(2, 0, &[]), 1., None, shown.exit_frame.clone())
+        .unwrap()
+        .install_at(&mut t, at);
+    same(&draw(&mut t, at), &shown.rasterize().unwrap());
+    t.motion_endpoints().observe(at);
+    let half = draw(&mut t, at + Duration::from_millis(50));
+    assert_eq!(t.elements.attrs[card].sizing.height, Length::Weighted(0.5));
+    same(
+        &half,
+        &ordinary(&scene(panel(1, 20., &[number(79, 45.)])))
+            .rasterize()
+            .unwrap(),
+    );
+}
+
+#[test]
 fn a_size_only_exit_preserves_the_installed_cross_fill_and_quarter_turn() {
     let at = Instant::now();
     let scene = |w, extra| {
@@ -306,7 +352,12 @@ fn a_size_only_exit_preserves_the_installed_cross_fill_and_quarter_turn() {
 fn a_cross_fill_uses_the_parent_offer_once_before_rotation_and_splitting_main_space() {
     let at = Instant::now();
     for headroom in [0, 80] {
-        for (main, cross) in [(1, 40.), (2, 24.)] {
+        for (main, cross, weight_value) in [
+            (1, 40., None),
+            (2, 24., None),
+            (1, 40., Some(2.)),
+            (2, 24., Some(0.5)),
+        ] {
             let scene = |a| lane(main, host(main, px(3 - main, cross)), a);
             let key = |u: f64| {
                 [
@@ -321,19 +372,32 @@ fn a_cross_fill_uses_the_parent_offer_once_before_rotation_and_splitting_main_sp
                 "linear",
                 &[0],
             ));
-            let start = scene(panel(main, 20., &[policy]));
-            let initial = ordinary(&start);
+            let fill = weight_value.map_or_else(|| vec![3 - main, 0], |w| weight(3 - main, w));
+            let start = scene(filled_panel(main, 20., fill, &[policy]));
+            let initial = ordinary(&scene(panel(main, 20., &[])));
+            let mut detached = Tree::default();
+            detached.upload(&start).unwrap();
+            assert_eq!(detached.encode(), start);
+            same(&draw(&mut detached, at), &initial.rasterize().unwrap());
             let mut t = Tree::for_session(headroom);
             let mut p = Publisher::new(headroom);
             p.apply(&start, 1.).unwrap().install_at(&mut t, at);
             let shown = draw(&mut t, at);
+            let card = t.elements.live(2).unwrap();
             same(&shown, &initial.rasterize().unwrap());
             p.apply_with_frame(&patch(2, 0, &[]), 1., None, shown.exit_frame.clone())
                 .unwrap()
                 .install_at(&mut t, at);
             same(&draw(&mut t, at), &shown.rasterize().unwrap());
             t.motion_endpoints().observe(at);
-            let frames = [25, 50, 75, 100].map(|ms| draw(&mut t, at + Duration::from_millis(ms)));
+            let frames = [25, 50, 75, 100].map(|ms| {
+                let sample = draw(&mut t, at + Duration::from_millis(ms));
+                assert_eq!(
+                    t.elements.attrs[card].sizing.axis(usize::from(2 - main)),
+                    weight_value.map_or(Length::Fill, Length::Weighted)
+                );
+                sample
+            });
             for (i, s) in frames.iter().enumerate() {
                 let u = (i + 1) as f64 / 4.;
                 let size = 20. - 8. * u;

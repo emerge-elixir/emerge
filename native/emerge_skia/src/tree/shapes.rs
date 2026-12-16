@@ -208,8 +208,11 @@ impl Shape {
         self == Self::WrappedColumn && !width.definite()
     }
     pub fn projects_height(self, a: &Attrs) -> bool {
-        (self == Self::Image && a.sizing.width_from_height())
-            || (a.rotation.mixes_axes() && a.sizing.height.weight().is_some())
+        self.projects_height_when(&a.sizing, a.rotation.mixes_axes())
+    }
+    pub fn projects_height_when(self, sizing: &BoxStyle, mixes_axes: bool) -> bool {
+        (self == Self::Image && sizing.width_from_height())
+            || (mixes_axes && sizing.height.weight().is_some())
     }
     pub fn has_intrinsic_height(self, a: &Attrs) -> bool {
         let style = a.sizing;

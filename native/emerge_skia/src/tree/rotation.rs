@@ -658,9 +658,8 @@ impl Subtree {
             };
         // A private branch is admitted once. An upright first frame can
         // need a wrapped or parent-offered height to split a Row later.
-        let reflow_turn = a.transforms.has(Transforms::REFLOW_TURN);
-        let mixes = a.rotation.mixes_axes() || reflow_turn;
-        let projects_height = shape.projects_height(a) || reflow_turn && b.height == Length::Fill;
+        let mixes = a.rotation.mixes_axes() || a.transforms.has(Transforms::REFLOW_TURN);
+        let projects_height = shape.projects_height_when(&b, mixes);
         let late_turn = mixes && local_reflows && !b.height.independent_fill();
         let pack = shape.measures_packed_width(b.width) && b.height.limits_column_height();
         // Multiple cards can change columns. One card can change packed width

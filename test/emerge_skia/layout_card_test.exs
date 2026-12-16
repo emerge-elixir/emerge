@@ -309,8 +309,8 @@ defmodule EmergeSkia.LayoutCardTest do
     scene = fn size ->
       el(
         [width(size)],
-        column([width(fill()), height(px(48))], [
-          el([width(fill()), height(px(16)), exit, Event.on_click(:box)], none())
+        column([width(fill(3)), height(px(48))], [
+          el([width(fill(0.5)), height(px(16)), exit, Event.on_click(:box)], none())
         ])
       )
     end
@@ -331,6 +331,12 @@ defmodule EmergeSkia.LayoutCardTest do
 
       try do
         {state, %{children: [%{children: [box]}]}} = EmergeSkia.upload_tree(r, scene.(px(32)))
+        assert Map.has_key?(box.attrs, :animate_exit)
+        assert box.attrs.width == {:fill, 0.5}
+
+        {state, %{children: [%{children: [box]}]}} =
+          EmergeSkia.patch_tree(r, state, scene.(fill(2)))
+
         assert Map.has_key?(box.attrs, :animate_exit)
 
         state =

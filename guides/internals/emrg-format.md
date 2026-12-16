@@ -276,6 +276,9 @@ and the historical rollout. No extension or family bits are exchanged.
   pixel dimension or the viewport supplies it through matching unary or
   cross-axis fills, never a main-axis split or a Nearby edge. Use the
   current inner offer in device units without applying child scale again.
+  Plain and weighted fill (length tags `0` and `3`) both take this offer.
+  Keep the installed positive finite weight unchanged. Only ordinary
+  main-axis distribution uses the weight; it is not an exit key.
   Reject competing paint rotation (`33`). Start at the installed layout
   angle or zero, preserving whole turns. On containers, `1` and/or `2`
   may animate in the same rows. For a rotating size exit, check each

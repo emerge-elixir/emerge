@@ -378,12 +378,12 @@ impl Transforms {
     const REFLOW_TURN: u8 = 16;
     // Bits 6–7 mirror exit_axes. Only literal pixels may supply a size key.
     const PIXELS: u8 = 3 << 6;
-    fn basis(pixel: [bool; 2], natural: [bool; 2], sizing: BoxStyle) -> Self {
+    fn basis(pixel: [bool; 2], natural: [bool; 2], fill: [bool; 2]) -> Self {
         let local = |i: usize| pixel[i] || natural[i];
         let basis = match (local(0), local(1)) {
             (true, true) => TurnBasis::Local,
-            (false, true) if sizing.width == Length::Fill => TurnBasis::FillWidth,
-            (true, false) if sizing.height == Length::Fill => TurnBasis::FillHeight,
+            (false, true) if fill[0] => TurnBasis::FillWidth,
+            (true, false) if fill[1] => TurnBasis::FillHeight,
             _ => TurnBasis::Invalid,
         };
         let pixels = u8::from(pixel[0]) | (u8::from(pixel[1]) << 1);

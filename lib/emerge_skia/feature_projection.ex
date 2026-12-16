@@ -843,6 +843,7 @@ defmodule EmergeSkia.FeatureProjection do
         {:px, _} -> mask ||| turn
         :fill when plain? -> mask ||| (incoming &&& (turn ||| bit))
         :fill -> mask ||| (incoming &&& turn)
+        {:fill, _} -> mask ||| (incoming &&& turn)
         length -> if fixed_pixels?(length), do: mask ||| turn, else: mask
       end
     end)
@@ -1655,7 +1656,7 @@ defmodule EmergeSkia.FeatureProjection do
       match?({:px, _}, attrs[axis]) or
         (not Map.has_key?(first, axis) and
            (attrs[axis] in [nil, :content] or
-              (attrs[axis] == :fill and cross_offer?(axis, site))))
+              (fill_length?(attrs[axis]) and cross_offer?(axis, site))))
     end) and not (is_nil(attrs[:width]) and auto_fill_column?(element))
   end
 

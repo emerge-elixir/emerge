@@ -233,10 +233,10 @@ defmodule EmergeSkia.LiveExitTest do
         )
       end
 
-      panel = fn fields ->
+      panel = fn size, fields ->
         scene.([
           paragraph(
-            [key(:card), width(fill()), height(content()), Background.color(:red) | fields],
+            [key(:card), width(size), height(content()), Background.color(:red) | fields],
             [text("Hi Hi Hi Hi")]
           )
         ])
@@ -259,9 +259,9 @@ defmodule EmergeSkia.LiveExitTest do
           :linear
         )
 
-      tree = panel.([Font.size(8), exit])
-      first = render.(panel.([Font.size(8)]))
-      last = render.(panel.(target))
+      tree = panel.(fill(0.5), [Font.size(8), exit])
+      first = render.(panel.(fill(), [Font.size(8)]))
+      last = render.(panel.(fill(), target))
       assert render.(tree) == first
       assert ink(first, 39 * 40) == <<0, 0, 255, 255>>
       refute ink(last, 39 * 40) == <<0, 0, 255, 255>>
@@ -278,9 +278,9 @@ defmodule EmergeSkia.LiveExitTest do
     end
 
     test "#{policy} a turning row child fills the row height without scaling it twice" do
-      scene = fn w, fields ->
+      scene = fn w, h, fields ->
         strip_with([
-          el([key(:card), width(px(w)), height(fill()), Background.color(:red) | fields], none())
+          el([key(:card), width(px(w)), height(h), Background.color(:red) | fields], none())
         ])
       end
 
@@ -293,9 +293,9 @@ defmodule EmergeSkia.LiveExitTest do
           :linear
         )
 
-      tree = scene.(10, [exit])
-      first = detached(scene.(10, []))
-      last = detached(scene.(6, [rotate(90), scale(2)]))
+      tree = scene.(10, fill(2), [exit])
+      first = detached(scene.(10, fill(), []))
+      last = detached(scene.(6, fill(), [rotate(90), scale(2)]))
       assert detached(tree) == first
       assert ink(first, 10) == <<0, 0, 255, 255>>
       assert ink(last, 15) == <<255, 0, 0, 255>>

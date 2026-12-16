@@ -278,7 +278,7 @@ impl Inputs {
         // pass an incoming one through; never infer it from a divided pool.
         let offered = |i: usize| match a.sizing.axis(i) {
             Length::Px(_) => 1 << i,
-            Length::Fill => self.turn_offers & (1 << i),
+            Length::Fill | Length::Weighted(_) => self.turn_offers & (1 << i),
             _ => 0,
         };
         next.turn_offers = match shape {

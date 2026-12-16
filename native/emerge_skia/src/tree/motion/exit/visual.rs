@@ -340,7 +340,11 @@ impl Visual {
                     }
                     Length::Px(_) => Err("installed exit extent exceeds pixel range"),
                     Length::Auto | Length::Content if !animated => Ok(None),
-                    Length::Fill if a.transforms.turn_fill() == Some(i) && !animated => Ok(None),
+                    Length::Fill | Length::Weighted(_)
+                        if a.transforms.turn_fill() == Some(i) && !animated =>
+                    {
+                        Ok(None)
+                    }
                     _ => Err("unsupported installed layout rotation axis"),
                 }
             };
