@@ -61,8 +61,9 @@ fn compare(cache: &mut PortCache, s: &Scene) {
         );
     }
 }
-// Use a strict subset of the PRIME test target. Each six-frame block
-// starts with a visible change, then offers five ordinary one-pixel pans.
+// Use a strict subset of the PRIME test target. First move far enough to
+// request renewal, reverse, then edit inside the original snapshot. Each
+// later six-frame block starts with a visible change and pans one pixel.
 pub(crate) fn port_edits() -> impl Iterator<Item = Scene> {
     let mut t = listing(Some(BG), true);
     let mut ids = (10..330).step_by(2).collect::<Vec<_>>();
@@ -101,7 +102,13 @@ pub(crate) fn port_edits() -> impl Iterator<Item = Scene> {
             t.patch(&edit).unwrap();
         }
         if i != 0 {
-            move_to(&mut t, 1, (i % 2 + 1) as f64, i);
+            let offset = match i {
+                2 => 21.,
+                3 | 5 => 61.,
+                4 => 101.,
+                _ => (i % 2 + 1) as f64,
+            };
+            move_to(&mut t, 1, offset, i);
         }
         t.layout(584., 506., if i < 42 { 1. } else { 1.25 })
             .unwrap();

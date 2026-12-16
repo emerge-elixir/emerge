@@ -92,6 +92,12 @@ pub(in crate::session) fn verify(
                     port.pause();
                 }
                 check(&mut producer, &mut port, &limit, i, scene);
+                if limit == 327_680 && i == 5 {
+                    // A reversal can reuse the original anchor during the
+                    // delay, but the edit on the very next frame cannot.
+                    port.assert_deferred();
+                    assert_eq!(port.cache.stats().hits, hits + 1);
+                }
                 if i % 6 == 0 || i == 4 && limit == usize::MAX {
                     assert_eq!(hits, port.cache.stats().hits, "frame {i}");
                 }

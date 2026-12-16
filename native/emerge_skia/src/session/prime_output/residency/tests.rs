@@ -6,6 +6,12 @@ impl Port {
     pub(in crate::session::prime_output) fn pause(&mut self) {
         self.account.backoff = 2;
     }
+    pub(in crate::session::prime_output) fn assert_deferred(&self) {
+        assert_eq!(self.account.stats.denied, 1);
+        assert!(self.account.defer_store > 0);
+        assert_eq!(self.cache.stats().stores, 1);
+        assert!(self.cache.resident());
+    }
     pub(in crate::session::prime_output) fn check_single(&self, limit: usize) {
         let stats = self.cache.stats();
         let charges = &self.account.stats;
