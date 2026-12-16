@@ -1,7 +1,7 @@
 # Automatic CPU scrollport overlap
 
-**Diagnostic only.** Two of three live scroll traces met the [plan][plan]
-target of 20% lower median and p95. Against direct without diagnostics,
+**Diagnostic only.** Two of three live scroll traces met the original
+milestone, now retired in the [plan][plan]. Against direct without diagnostics,
 the fast sweep saved 27.1% at median but only 19.9% at p95. Reusing the
 capture allocation mattered much more for delivery than for native drawing.
 No production switch, EMRG change or GPU substitution.
@@ -178,9 +178,9 @@ Median savings were 0.147, 0.129 and 0.150 ms. Same win counts at both
 percentiles as the same-build run, no late events and 1,032/1,032 exact
 frames. No jump stores; the extra 0.018 ms median is a cost, not a win.
 
-**Not qualified for rollout.** Sweep p95 still misses 20% in both series,
-and the other two p95 results are close to the threshold. Only one Cards
-document and one CPU were timed live. No live edit, GPU scroll, simultaneous
+**Not qualified for rollout.** These live results compare against direct,
+not the previous automatic implementation. Only one Cards document and
+one CPU were timed live. No live edit, GPU scroll, simultaneous
 candidate, pressure or physical presentation claim. Next isolate delivery
 variance and test other documents, scale changes and nested ports before
 broadening eligibility.

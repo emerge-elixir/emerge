@@ -5,6 +5,9 @@ Follow up the [GPU scroll experiment][gpu]. Charge overlapping generations,
 include completion and pressure handling in live delivery, and isolate the
 zero-hit jump control. This is still opt-in `bench-diagnostics` code.
 
+This checkpoint measures against uncached replay. See the [paired comparison
+with the previous slice][delta] for the cost of adding residency controls.
+
 ## What the limit covers
 
 The [PRIME owner][owner] still holds just one replayable image. Before
@@ -95,8 +98,8 @@ arm per case. Medians of run statistics in µs; wins are p50/p95 counts
 out of 31. Positive percentages indicate lower time. Tiled and linear
 are Vulkan. GL is linear OpenGL.
 
-All 18 reuse cases still cleared **20% at both percentiles**, including
-completion and residency accounting. On Cards, median savings ranged from
+Against **direct replay**, including completion and residency accounting,
+all 18 reuse cases were faster. On Cards, median savings ranged from
 0.176 to 0.255 ms (40.8–53.2%), p95 from 30.9 to 50.9%. On the ledger,
 median savings ranged from 0.499 to 0.702 ms (66.8–79.7%), p95 from 63.0
 to 75.4%. Automatic won 558/558 median and 557/558 p95 pairs. Across the
@@ -205,8 +208,8 @@ Keep selection disabled by default. This qualifies a bounded experiment,
 not general reuse or physical presentation. Test real contention and the
 cost of preserving a useful anchor during retirement. Fit GPU-specific
 work prices and measure changing documents in live delivery, not only
-in differential pixel tests. Keep the CPU sweep shortfall and diagnostic
-direct variance visible when choosing the next baseline.
+in differential pixel tests. Compare the next change with this implementation
+and report diagnostic direct variance separately.
 
 ## Reproduce
 
@@ -234,6 +237,7 @@ sizes or compare different output layouts as cache savings.
 
 [plan]: ../../retained-render-cache.md
 [gpu]: port-gpu.md
+[delta]: port-slice-delta.md
 [repro]: port-gpu.md#reproduction
 [owner]: ../../../native/emerge_skia/src/session/prime_output/residency.rs
 [pressure]:

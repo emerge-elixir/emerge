@@ -150,9 +150,11 @@ local replay opportunities on PRIME without storing pixels. See the
 [visible scroll checkpoint][visible] for scope, counters and CPU controls.
 
 `bench/scroll_frames.exs` measures wheel input through headless frame
-receipt. Use the same `CARDS_WIRE` upload in separate VMs. Omit
-`EMERGE_BENCH_PORT` for direct. Set it to `1` with `bench-diagnostics` for
-automatic overlap. See the [CPU checkpoint][auto-port] for raster byte
+receipt. For a [slice comparison][delta], run the previous and candidate
+release NIFs with `bench-diagnostics` and `EMERGE_BENCH_PORT=1` on **both**.
+Use separate VMs, the same harness, `CARDS_WIRE` upload and output layout.
+Alternate order within matched rounds. Omit `EMERGE_BENCH_PORT` only for
+the separate direct control. See the [CPU checkpoint][auto-port] for raster byte
 checks and synthetic churn controls. For `API=opengl` or `API=vulkan`,
 use the [GPU checkpoint][gpu-port] for modifier selection, DMA-BUF checks
 and the independent `bench/scroll_ledger.exs` fixture. `SCROLL_JUMPS=1`
@@ -162,6 +164,7 @@ isolates 512 disjoint jumps instead of four 128-event traces. For PRIME,
 compare selection and direct replay within one session. See the
 [residency checkpoint][residency] for controls and accounting boundaries.
 
+[delta]: ../plans/checkpoints/performance/port-slice-delta.md
 [residency]: ../plans/checkpoints/performance/port-residency.md
 [gpu-port]: ../plans/checkpoints/performance/port-gpu.md
 [auto-port]: ../plans/checkpoints/performance/automatic-port.md

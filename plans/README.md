@@ -34,11 +34,11 @@ without a new tree pass or reduced input limits.
 [demand]: retained-workspace-demand.md
 
 **Rendering cost (in progress):** [Cache rendered subtrees][cache-plan] to
-reduce changed-frame time against optimized direct rendering. See the
-[forced layer measurements][forced-layer] and rejected cases.
+reduce changed-frame delivery time with each successive slice. See the
+[paired GPU slice comparison][slice-delta].
 
 [cache-plan]: retained-render-cache.md
-[forced-layer]: checkpoints/performance/forced-layer.md
+[slice-delta]: checkpoints/performance/port-slice-delta.md
 
 **Editable tables:** [Single-line editor storage](editor-allocation.md) supports the tested 200-row editable tables under the default limits, with installed input and pinned scene ownership preserved.
 

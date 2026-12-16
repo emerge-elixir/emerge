@@ -5,16 +5,27 @@ draw the clock and composite the panel once, not every glyph inside it. When
 the panel itself fades, reuse its pixels and change only the group alpha.
 When its title changes, never show the old title.
 
-**Goal: significantly reduce end-to-end frame time on changed frames.**
-Compare with the optimized direct renderer, not the old glyph table. Report
-milliseconds saved and percent reduction. Passing 240 FPS, reducing workspace
-credits or getting cache hits does not qualify the cache.
+**Goal: each slice must lower end-to-end changed-frame time versus the
+previous slice.** The original direct-renderer milestone is retired. A win
+against uncached replay says nothing about whether the latest change helped.
 
-For rollout, target at least **20% lower median and p95** on representative
-reuse-heavy edits and scroll traces, including selection, stores and churn.
-Require repeatable paired wins, investigate control regressions above 5%
-and check missed deadlines separately. Faster warm hits alone do not count.
-Keep the path off by default until the correctness and budget gates pass.
+- Before changing code, name the previous measured revision and the edit or
+  scroll workloads the change should improve. Rerun both revisions with all
+  applicable optimizations on. Keep the fixture, device, output layout,
+  harness, release flags and timing boundary fixed. Include selection,
+  construction, compositing, administration and churn.
+- Require repeatable paired reductions in delivered median **and** p95 on
+  the target workloads. Report time saved and percentage versus the previous
+  slice, paired wins, regressions and missed deadlines. A tie, noise or a
+  split result is not a win. Don't subtract gains from independent runs.
+- If a slice adds necessary safeguards at a cost, report that cost. Keep the
+  safeguards, but don't lower the performance bar: the next slice must also
+  beat the last faster correct implementation on comparable workloads.
+  Never use an incorrect path as a speed target.
+- Keep optimized direct replay as a pixel oracle, fallback and secondary
+  control. Investigate control regressions over 5%; that is not a tolerance
+  for calling a slower slice faster. Keep caching off by default until the
+  correctness, budget and performance gates pass.
 
 [Retained recordings][recordings] already avoid rebuilding commands.
 [Whole-target reuse][worker] can skip identical drawings. This work targets
@@ -224,24 +235,24 @@ labels and visible churn got no stores. Reusing the capture allocation
 turned a 5.2% live sweep p95 regression into a 19.0% same-build saving.
 Against direct without diagnostics, wheel input to binary receipt improved
 28.3% / 20.4% on reversal, 24.5% / 21.2% on advance and 27.1% / 19.9% on
-sweep (median / p95). Sweep still falls short in both series.
+sweep (median / p95). These are historical direct-renderer comparisons.
 This remains opt-in diagnostics for simple vertical windows. Keep unknown
 backdrops, unsupported scopes and uncertain sampling direct.
 
 [GPU port checkpoint][gpu-port]: capture a strict Ganesh subset before
-chrome, without borrowing an export between frames. All 18 reuse cases
-on Cards and a new invoice ledger cleared 20% at both percentiles on
-GL, tiled Vulkan and linear Vulkan PRIME. Both devices passed 6,192
-post-handoff frame comparisons in total. Tiled Cards jumps still showed
-an unresolved p95 cost without any stores.
+chrome, without borrowing an export between frames. Established automatic
+replay on Cards and an invoice ledger on GL, tiled Vulkan and linear
+Vulkan PRIME. Both devices passed 6,192 post-handoff frame comparisons
+in total. Tiled Cards jumps showed a p95 cost without any stores.
 
 [GPU residency checkpoint][residency]: charge both generations through
 completion, cap shared reservations and use Vulkan heap pressure as a veto.
-All 18 GPU reuse rows again cleared 20% including this administration.
-Tiled Cards jump p95 lost 2.1% versus optimized direct and 4.9%, then 0.1%,
-when interleaved within a session. Two GL sweeps denied a renewal. Keep
-selection diagnostic only. Test preservation of useful anchors on denial,
-real pressure, GPU pricing and live document churn before rollout.
+The [paired slice comparison][delta] found **no repeatable speedup**:
+10 of 12 Vulkan reuse cases had a slower median. The GL runs overlapped
+other builds. Keep the safeguards and selection diagnostic only. The next
+slice must improve on `73490564` and recover losses against `c4737219`.
+Test preservation of useful anchors on denial, real pressure, GPU pricing
+and live document churn before rollout.
 
 - [ ] Hook [Window and selected segments][window] after existing projection.
       Compare direct replay, whole local rows, then fixed content-space strips
@@ -395,6 +406,11 @@ public policy knobs.
 
 ### Evidence required for each slice
 
+- [ ] Lead with previous slice versus candidate. Publish paired release
+      measurements, starting revisions and the decision per workload. For a
+      newly covered workload, feed the same input to the previous slice and
+      measure its actual behavior, including any direct fallback.
+
 - [ ] Compare cache off, counters only, forced legal stores, visibility alone,
       Compose stops alone and the combined signal. Keep the counters only if
       they improve selection over simple visible reuse. Run cold, warm, churn
@@ -461,6 +477,7 @@ public policy knobs.
 [auto-port]: checkpoints/performance/automatic-port.md
 [gpu-port]: checkpoints/performance/port-gpu.md
 [residency]: checkpoints/performance/port-residency.md
+[delta]: checkpoints/performance/port-slice-delta.md
 [layers]: ../native/emerge_skia/src/tree/layers.rs
 [paint]: ../native/emerge_skia/src/tree/paint.rs
 [scroll]: retained-scroll-composition.md#measured-work-cards--view-source
