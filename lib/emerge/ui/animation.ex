@@ -450,6 +450,16 @@ defmodule Emerge.UI.Animation do
   resize updates the destination without restarting the transition. After it
   finishes, the split follows the window immediately.
 
+  That El can change its pixel size on the other axis at the same time.
+  For example, in a Row:
+
+      Animation.change([width(fill()), height(px(60))], 300, :ease_out)
+
+  Use separate calls for different timings. A new width allocation does not
+  restart the height change. In a Column, pair a fill height with a pixel width.
+  Keep these two changes separate from regular, entrance and exit animations
+  on the same El.
+
   On an El, eligible regular paint keyframes can run alongside changes to other
   fields: pixel width and height, paint translation, rotation, scale, or opacity.
   Retargeting one field starts from its last installed value without restarting
@@ -469,8 +479,6 @@ defmodule Emerge.UI.Animation do
   Content width and height also transition when text, children or intrinsic font/image
   measurements change, even if the declared length stays `content()`. Animation's own
   layout samples do not restart the transition.
-
-      Animation.change([width(fill()), height(px(60))], 300, :ease_out)
 
   For a fill-width Column of paragraphs, declare the height policy on the Column
   at mount. Its target includes the wrapped paragraphs, padding and spacing;

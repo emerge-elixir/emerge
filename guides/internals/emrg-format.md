@@ -346,6 +346,13 @@ Nearby edges do not charge the natural extent. A replacement image request keeps
 the bound picture; a changed fitted extent invalidates the target, but changing
 only the pixels does not restart the clock.
 
+For a two-dimension change (`84`) on an El, one target may be a plain or
+weighted fill if the other is a literal pixel length. Validate the main-axis
+share in its ordinary Row (width) or Column (height) change pool. Use the same
+joint split as for a single fill change; the other field has its own timing
+and installed receipt. Detached output lays out the authored targets directly.
+This combination does not admit a separate regular, entrance or exit table.
+
 When a Row owns a cross-axis change (`84`) and its sole child alternates
 pixels and fill (`65`), detached decoding keeps the child's axis for parent
 validation. Lay out the first pixel key normally without starting either clock.

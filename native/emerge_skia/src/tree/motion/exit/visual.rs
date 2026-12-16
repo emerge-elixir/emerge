@@ -164,13 +164,11 @@ impl Visual {
     // can differ from its effective attribute. A ghost has no live offer.
     fn extent(k: Key, e: &Elements, frames: &SecondaryMap<Key, Rect>) -> Option<(usize, f64)> {
         let a = &e.attrs[k];
-        let axis = a.shared_paint_axis().or_else(|| {
-            if a.has_fill_enter() {
-                Some(0)
-            } else {
-                a.motion_effect.resolved_axis()
-            }
-        })?;
+        let axis = if a.has_fill_enter() {
+            0
+        } else {
+            a.allocation_effect().resolved_axis()?
+        };
         let f = frames.get(k)?;
         Some((
             axis,

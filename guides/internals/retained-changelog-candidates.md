@@ -83,6 +83,7 @@ branch stays in [API parity](../../plans/api-parity.md).
 - [D72](retained-decisions.md#d72-remeasure-content-height-before-projecting-an-exit): A Row with fill siblings on both sides uses the departing paragraph’s current wrapped height when sharing space, even if the exit started upright. [Ordinary-layout comparisons](../../native/emerge_skia/src/tree/tests/motion/exit/layout_turn/content.rs).
 - [D79](retained-decisions.md#d79-keep-the-reflow-axis-when-exporting-the-first-key): Detached RGBA and PNG exports now match the first live frame when a Row changes to content size and its child loops between pixels and fill on the other axis. Exporting the child without the parent change still works. [Export comparisons](../../test/emerge_skia/live_feedback_group_test.exs).
 - [D80](retained-decisions.md#d80-use-the-imposed-slider-width-for-rail-layout): Restored regular pixel-width animation on custom Slider rails alongside height, movement or interaction colors. A Row rail's children divide the actual travel with or without animation. Explicit rail widths remain invalid. [Installed slots and clicks](../../test/emerge_skia/slider_geometry_test.exs).
+- [D81](retained-decisions.md#d81-change-a-fill-share-and-a-pixel-dimension-together): Restored the documented fill-width and pixel-height change on a Row child and the corresponding Column case. Resizing the window updates the share without restarting the other dimension. [Live and detached boxes](../../test/emerge_skia/live_length_change_test.exs).
 
 ## Verified fix candidates
 

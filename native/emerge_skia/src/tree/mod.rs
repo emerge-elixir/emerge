@@ -513,12 +513,25 @@ impl Attrs {
         ))
         .then_some(i)
     }
-    // Layout qualifies the dimension, not the independent paint clock.
-    fn allocation_effect(&self) -> MotionEffect {
-        match self.motion_effect {
-            MotionEffect::PaintSize(i, _) if self.shared_paint_axis().is_some() => {
-                [MotionEffect::ShareWidth, MotionEffect::ShareHeight][i as usize]
+    // A fitted pose has pixels on both axes. Read ownership from the
+    // declaration so that a resize still refits the same share.
+    fn group_share_axis(&self) -> Option<usize> {
+        match (self.motion_effect, self.declared_axes) {
+            (MotionEffect::ChangeGroup(3, None), [DeclaredAxis::Fill, DeclaredAxis::Pixel]) => {
+                Some(0)
             }
+            (MotionEffect::ChangeGroup(3, None), [DeclaredAxis::Pixel, DeclaredAxis::Fill]) => {
+                Some(1)
+            }
+            _ => None,
+        }
+    }
+    // Layout qualifies the dimension, not the other independent clocks.
+    fn allocation_effect(&self) -> MotionEffect {
+        if let Some(i) = self.shared_paint_axis().or_else(|| self.group_share_axis()) {
+            return [MotionEffect::ShareWidth, MotionEffect::ShareHeight][i];
+        }
+        match self.motion_effect {
             MotionEffect::ReflowParent(i) | MotionEffect::PaintSize(i, _) => {
                 [MotionEffect::ChangeWidth, MotionEffect::ChangeHeight][i as usize]
             }
@@ -798,7 +811,9 @@ impl Attrs {
         match self.motion_effect {
             MotionEffect::ChangeWidth => 1,
             MotionEffect::ChangeHeight => 2,
-            MotionEffect::ChangeGroup(mask, _) => mask & 3,
+            MotionEffect::ChangeGroup(mask, _) => {
+                self.group_share_axis().map_or(mask & 3, |i| 1 << (1 - i))
+            }
             _ => 0,
         }
     }

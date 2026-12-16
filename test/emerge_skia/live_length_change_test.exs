@@ -74,6 +74,68 @@ defmodule EmergeSkia.LiveLengthChangeTest do
   defp viewport_lane(:column), do: {{10, 80}, &column/2, &height/1, width(fill()), 40}
 
   for policy <- [:reject, :warn_and_skip], axis <- [:row, :column] do
+    test "#{policy} keeps both change clocks for a #{axis} share and a pixel cross size" do
+      {lane, main, cross} =
+        if unquote(axis) == :row,
+          do: {&row/2, &width/1, &height/1},
+          else: {&column/2, &height/1, &width/1}
+
+      scene = fn goal, change ->
+        lengths =
+          if goal, do: [main.(fill()), cross.(px(60))], else: [main.(px(12)), cross.(px(12))]
+
+        attrs = if change, do: [Animation.change(lengths, 500, :ease_out)], else: lengths
+
+        lane.([width(px(120)), height(px(120))], [
+          el(
+            [
+              key(:box),
+              Background.color(:red),
+              Interactive.mouse_over([Background.color(:green)]),
+              Interactive.focused([Background.color(:cyan)]),
+              Interactive.mouse_down([Background.color(:white)]),
+              Event.on_focus(:focus),
+              Event.on_click(:box) | attrs
+            ],
+            none()
+          ),
+          el([key(:peer), width(fill()), height(fill()), Background.color(:blue)], none())
+        ])
+      end
+
+      opts = [width: 120, height: 120, otp_app: :emerge]
+
+      for render <- [
+            &EmergeSkia.TreeRenderer.render_to_pixels/3,
+            &EmergeSkia.TreeRenderer.render_to_png/3
+          ] do
+        assert render.(scene.(true, true), opts, 5000) == render.(scene.(true, false), opts, 5000)
+      end
+
+      {pid, r} =
+        Headless.mount({120, 120}, fn -> scene.(false, true) end, [],
+          unsupported_features: unquote(policy)
+        )
+
+      pixel = fn data, n -> binary_part(data, 4 * (120 * n + n), 4) end
+      red = <<255, 0, 0, 255>>
+      Headless.pixels_matching(&(pixel.(&1, 11) == red and pixel.(&1, 12) != red))
+      send(pid, {:scene, fn -> scene.(true, true) end})
+      [box, _] = Headless.accepted_state(pid, 2).vdom.children
+      assert %{width: _, height: _} = box.attrs.animate_change
+      Headless.pixels_matching(&(pixel.(&1, 24) == red and pixel.(&1, 48) != red))
+      Headless.pixels_matching(&(pixel.(&1, 59) == red))
+      :ok = Headless.move(r, 54, 54)
+      Headless.pixels_matching(&(pixel.(&1, 54) == <<0, 255, 0, 255>>))
+      :ok = EmergeSkia.send_input(r, {:key, {:tab, :press, []}})
+      assert_receive {:application, :focus}
+      Headless.pixels_matching(&(pixel.(&1, 54) == <<0, 255, 255, 255>>))
+      :ok = Headless.button(r, :press, 54, 54)
+      Headless.pixels_matching(&(pixel.(&1, 54) == <<255, 255, 255, 255>>))
+      :ok = Headless.button(r, :release, 54, 54)
+      assert_receive {:application, {:box, %{x: 54.0, y: 54.0}}}
+    end
+
     test "#{policy} pays the outer #{axis} its weighted parent’s sampled size" do
       {size, lane, len, cross, stride} = viewport_lane(unquote(axis))
 

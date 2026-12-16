@@ -492,6 +492,9 @@ defmodule EmergeSkia.FeatureProjection do
               (literal? or independent_bound?(c[axis])) ->
             {:cont, mode}
 
+          mode in [:passive, change] and allocation_box?(c, axis) ->
+            {:cont, change}
+
           literal? and mode in [:passive, change] and
             match?(%{^axis => _} = p when map_size(p) == 1, c[:animate_change]) and
               (is_nil(c[:animate]) or
@@ -1241,6 +1244,20 @@ defmodule EmergeSkia.FeatureProjection do
 
   defp fill_length?(width), do: width == :fill or match?({:fill, _}, width)
 
+  defp allocation_box?(%{animate_change: %{width: _, height: _} = fields} = a, axis)
+       when map_size(fields) == 2 do
+    cross = if axis == :width, do: :height, else: :width
+
+    (fill_length?(a[axis]) or pixel_operand?(a[axis])) and pixel_operand?(a[cross]) and
+      Enum.all?(
+        [:animate, :animate_enter, :animate_exit, :layout_scale, :layout_rotate],
+        &is_nil(a[&1])
+      ) and
+      a[:scrollbar_x] != true and a[:scrollbar_y] != true and size_styles?(a, true, true)
+  end
+
+  defp allocation_box?(_, _), do: false
+
   defp label?(%{attrs: owner, children: [%{type: :text, attrs: text}]}, site)
        when site in [:row, :root] do
     owner[:width] == :content and unpadded?(owner) and unpadded?(text) and label_metrics?(text) and
@@ -1365,10 +1382,9 @@ defmodule EmergeSkia.FeatureProjection do
           supported_axis? =
             case fields do
               %{width: _, height: _} when map_size(fields) == 2 ->
-                Enum.all?(
-                  [:width, :height],
-                  &match?({:px, n} when n <= @max_change_width, attrs[&1])
-                ) and styles
+                (pixel_operand?(attrs[:width]) and pixel_operand?(attrs[:height]) and styles) or
+                  (site == :allocation_row and allocation_box?(attrs, :width)) or
+                  (site == :height_pool and allocation_box?(attrs, :height))
 
               %{width: _} when map_size(fields) == 1 ->
                 (match?({:px, x} when x <= @max_change_width, attrs[:width]) and

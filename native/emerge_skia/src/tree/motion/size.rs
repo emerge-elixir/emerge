@@ -304,6 +304,7 @@ impl Motion {
                 *size = value;
                 *terminal = done;
             }
+            Property::ChangeGroup(None, g) => g.set_share(axis, run, value, done),
             _ => unreachable!("admitted share policy"),
         }
         if t.slot.is_none() {
@@ -402,14 +403,23 @@ impl Motion {
         mask: u8,
     ) -> Box<fields::Group> {
         let times = Self::timing(source);
-        fields::Group::new(fields::Field::of(mask).map(|f| {
-            let (r, v) = self.run(
-                k,
-                f as usize,
-                f.target(&source.attrs, &source.raw),
-                times[f as usize].unwrap(),
-            );
-            (f, r, v)
+        let share = source.attrs.group_share_axis();
+        fields::Group::new(fields::Field::of(mask).filter_map(|f| {
+            let i = f as usize;
+            // Preserve the installed source until the ordinary endpoint split
+            // supplies the new goal. A fresh fill has no run before that split.
+            let (r, v) = if share == Some(i) {
+                let (old, value) = self.tracks.get(&k)?.axis_run(i)?;
+                (old.clone(), value)
+            } else {
+                self.run(
+                    k,
+                    i,
+                    f.target(&source.attrs, &source.raw),
+                    times[i].unwrap(),
+                )
+            };
+            Some((f, r, v))
         }))
     }
     pub(super) fn timing(source: &declaration::Block) -> wire::ChangeTiming {
@@ -473,18 +483,26 @@ impl Motion {
         style: u8,
     ) {
         let to = f64::from(target) / f64::from(scale);
-        if let Some(i) = source.attrs.shared_paint_axis() {
+        if let Some(i) = source
+            .attrs
+            .shared_paint_axis()
+            .or_else(|| source.attrs.group_share_axis())
+        {
             let t = &self.tracks[&k];
-            if let Some((r, _, _)) = t.paint_size()
+            if let Some((r, _)) = t.axis_run(i)
                 && r.to == to
             {
                 return;
             }
             let (run, value) = self.run(k, i, to, Self::timing(source)[i].unwrap());
             let t = self.tracks.get_mut(&k).unwrap();
-            let spec = t.property.spec().expect("validated regular paint");
             fields::Field::ALL[i].write(value, &mut t.pose);
-            t.property = Property::PaintSize(spec, run, value, value == to);
+            if let Property::ChangeGroup(None, g) = &mut t.property {
+                g.set_share(i, run, value, value == to);
+            } else {
+                let spec = t.property.spec().expect("validated regular paint");
+                t.property = Property::PaintSize(spec, run, value, value == to);
+            }
             if t.slot.is_none() {
                 t.slot = Some(self.active.len());
                 self.active.push(k);

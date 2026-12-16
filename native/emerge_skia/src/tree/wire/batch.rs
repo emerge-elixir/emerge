@@ -8,6 +8,29 @@ use domains::Domains;
 use removals::Cuts;
 use std::hash::{BuildHasher, RandomState};
 
+// Dropping one box policy keeps the other axis's installed run. Adding it
+// back requires the same literal source proof as a new pixel policy.
+fn continues_size(before: &Attrs, next: &Attrs) -> bool {
+    use MotionEffect::{
+        ChangeGroup, ChangeHeight, ChangeWidth, ContentWidth, ReflowParent, ShareHeight, ShareWidth,
+    };
+    match (before.motion_effect, next.motion_effect) {
+        (ChangeGroup(3, None), ChangeWidth | ChangeHeight | ShareWidth | ShareHeight) => true,
+        (ChangeWidth | ShareWidth | ChangeHeight | ShareHeight, ChangeGroup(3, None)) => {
+            let added = usize::from(matches!(before.motion_effect, ChangeWidth | ShareWidth));
+            before.declared_axes[added] == DeclaredAxis::Pixel
+                && before.sizing.axis(added) == next.sizing.axis(added)
+        }
+        (ReflowParent(0), ContentWidth) | (ContentWidth, ReflowParent(0)) => true,
+        (ChangeGroup(..), _) | (_, ChangeGroup(..)) => false,
+        _ => matches!(
+            (before.allocation_effect(), next.allocation_effect()),
+            (ChangeWidth | ShareWidth, ChangeWidth | ShareWidth)
+                | (ChangeHeight | ShareHeight, ChangeHeight | ShareHeight)
+        ),
+    }
+}
+
 // A change of regular table or withdrawal of individual fields does not
 // replace the runs of the retained fields. This is only a literal-axis proof:
 // never transfer a group's scalar receipts across an allocation policy.
@@ -366,29 +389,20 @@ impl Batch {
                 {
                     return Err("content height policy must be present from mount".into());
                 }
-                let width_share =
-                    |v| matches!(v, MotionEffect::ChangeWidth | MotionEffect::ShareWidth);
-                let height_share =
-                    |v| matches!(v, MotionEffect::ChangeHeight | MotionEffect::ShareHeight);
                 if before.changes_size()
-                    && !continues_paired_group(before, next, e.slots[k].stats.enter_fields())
                     && before.motion_effect != next.motion_effect
-                    && !matches!(
-                        (before.motion_effect, next.motion_effect),
-                        (MotionEffect::ReflowParent(0), MotionEffect::ContentWidth)
-                            | (MotionEffect::ContentWidth, MotionEffect::ReflowParent(0))
-                    )
-                    && !(width_share(before.allocation_effect())
-                        && width_share(next.allocation_effect()))
-                    && !(height_share(before.allocation_effect())
-                        && height_share(next.allocation_effect()))
+                    && !continues_size(before, next)
+                    && !continues_paired_group(before, next, e.slots[k].stats.enter_fields())
                 {
                     return Err("switching size-change axes or target kinds is unsupported".into());
                 }
                 let axes = if let MotionEffect::ChangeGroup(m, _) = next.motion_effect {
                     m & 3
                 } else {
-                    1 << usize::from(height_share(next.allocation_effect()))
+                    1 << usize::from(matches!(
+                        next.allocation_effect(),
+                        MotionEffect::ChangeHeight | MotionEffect::ShareHeight
+                    ))
                 };
                 if !before.changes_size()
                     && !e.slots[k]

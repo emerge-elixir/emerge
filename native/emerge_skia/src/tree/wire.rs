@@ -418,6 +418,7 @@ impl Attrs {
     pub(super) fn deferred_fields(&self) -> Option<u8> {
         // FOLLOW on a pair proves bounded paint and literal changed axes.
         match self.motion_effect {
+            MotionEffect::ChangeGroup(..) if self.group_share_axis().is_some() => None,
             MotionEffect::PaintSize(i, _) if self.animation.follows() => Some(1 << i),
             MotionEffect::ChangeGroup(m, Some(_)) if self.animation.follows() => Some(m),
             MotionEffect::ChangeWidth if self.allows_deferred_width() => Some(1),
@@ -1315,7 +1316,17 @@ fn decode_funded(
             match f {
                 Field::Width | Field::Height => {
                     let i = f as usize;
-                    if !pixel_axes[i] || largest_px[i] > CHANGE_WIDTH_LIMIT {
+                    let shared = literal_fill[i]
+                        && pixel_axes[1 - i]
+                        && mask == 3
+                        && !disjoint
+                        && entrance.is_none()
+                        && still_enter.is_none()
+                        && still_font_enter.is_none()
+                        && still_regular.is_none()
+                        && !a.animation.has_exit()
+                        && a.layout_scale.is_none();
+                    if !(pixel_axes[i] || shared) || largest_px[i] > CHANGE_WIDTH_LIMIT {
                         return Err("unsupported change policy: group size requires a literal pixel dimension".into());
                     }
                     largest_px[i] = CHANGE_WIDTH_LIMIT;

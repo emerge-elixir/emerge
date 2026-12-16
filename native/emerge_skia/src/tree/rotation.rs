@@ -770,10 +770,15 @@ impl Subtree {
                 || a.layout_scale.is_some()
                 || a.animation.sampled() && !allow && !paint_only && literal & (2 << axis) == 0
         };
+        // A literal box contributes a fixed endpoint to either split, just
+        // like a single pixel change. It still competes with regular pools.
+        let pixel_box =
+            a.motion_effect == MotionEffect::ChangeGroup(3, None) && a.change_pixel_axes() == 3;
         let width_peer = dynamic_peer(
             0,
             b.width,
             fade == Some(0)
+                || pixel_box
                 || matches!(
                     a.allocation_effect(),
                     MotionEffect::ChangeWidth
@@ -786,6 +791,7 @@ impl Subtree {
             1,
             b.height,
             fade == Some(1)
+                || pixel_box
                 || matches!(
                     a.allocation_effect(),
                     MotionEffect::ChangeHeight
@@ -878,8 +884,9 @@ impl Subtree {
                 | (u8::from(
                     fade == Some(0) || matches!(a.motion_effect, MotionEffect::RowKeyframes(_)),
                 ) * Dependencies::REGULAR)
-                | (u8::from(!fill_enter && a.allocation_effect() == MotionEffect::ChangeWidth)
-                    * Dependencies::CHANGE_PX)
+                | (u8::from(
+                    pixel_box || !fill_enter && a.allocation_effect() == MotionEffect::ChangeWidth,
+                ) * Dependencies::CHANGE_PX)
                 | (u8::from(width_peer) * Dependencies::DYNAMIC_PEER)
                 | (u8::from(b.width.weight().is_some()) * Dependencies::FILL),
             column: solo(1)
@@ -890,7 +897,7 @@ impl Subtree {
                 | (u8::from(
                     fade == Some(1) || matches!(a.motion_effect, MotionEffect::ColumnKeyframes(_)),
                 ) * Dependencies::REGULAR)
-                | (u8::from(a.allocation_effect() == MotionEffect::ChangeHeight)
+                | (u8::from(pixel_box || a.allocation_effect() == MotionEffect::ChangeHeight)
                     * Dependencies::CHANGE_PX)
                 | (u8::from(a.allocation_effect() == MotionEffect::ShareHeight)
                     * Dependencies::CHANGE_HEIGHT)

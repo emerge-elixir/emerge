@@ -187,6 +187,22 @@ impl Group {
             .find(|m| m.field == Component::Scalar(field))
             .map(|m| (&m.run, m.value))
     }
+    // The allocator supplies this member's first target after the other
+    // fields are bound. Reoffers replace only its own run and receipt.
+    pub(super) fn set_share(&mut self, i: usize, run: Arc<size::Run>, value: f64, done: bool) {
+        let field = Component::Scalar(Field::ALL[i]);
+        let next = Member {
+            field,
+            run,
+            value,
+            done,
+        };
+        if let Some(old) = self.members.iter_mut().find(|m| m.field == field) {
+            *old = next;
+        } else {
+            self.members.push(next);
+        }
+    }
     pub(super) fn install_sources(&mut self, at: Instant) {
         for member in &mut self.members {
             member.value = member.run.install_source(at);

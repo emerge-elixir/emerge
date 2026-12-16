@@ -583,6 +583,40 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     assert_kept(card)
   end
 
+  test "a mixed change without a matching allocation site is refused or skipped as a unit" do
+    strict = start(config(:reject))
+    skip = start(config(:warn_and_skip))
+
+    card =
+      el(
+        [
+          Animation.change([width(fill()), height(px(60))], 300, :ease_out),
+          Event.on_click(:card)
+        ],
+        none()
+      )
+
+    assert_raise RuntimeError, ~r/fill-width change requires/, fn ->
+      EmergeSkia.upload_tree(strict, card)
+    end
+
+    assert_raise RuntimeError, ~r/fill-width change requires/, fn ->
+      EmergeSkia.TreeRenderer.render_to_pixels(
+        card,
+        [otp_app: :emerge, width: 120, height: 120],
+        5000
+      )
+    end
+
+    assert capture_log(fn ->
+             {_, kept} = EmergeSkia.upload_tree(skip, card)
+             refute Map.has_key?(kept.attrs, :animate_change)
+
+             assert {kept.attrs.width, kept.attrs.height, kept.attrs.on_click} ==
+                      {fill(), px(60), {self(), :card}}
+           end) =~ "Animation.change"
+  end
+
   test "a regular paint clock doesn't admit a partially supported change group" do
     regular = Animation.animate([[Transform.move_x(0)], [Transform.move_x(8)]], 500, :linear)
 
