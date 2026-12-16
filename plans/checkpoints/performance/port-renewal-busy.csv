@@ -1,0 +1,5 @@
+attempt,budget,backend,fixture,trace,round,previous_mean_ns,previous_p50_ns,previous_p95_ns,previous_late,previous_candidates,previous_stores,previous_hits,previous_reused_pixels,previous_peak_bytes,previous_peak_charged,previous_denied,new_mean_ns,new_p50_ns,new_p95_ns,new_late,new_candidates,new_stores,new_hits,new_reused_pixels,new_peak_bytes,new_peak_charged,new_denied
+busy-1,default,opengl,cards,reverse,22,216390,196348,241218,0,129,1,127,28269920,891520,917504,0,255431,231438,298746,0,129,1,127,28269920,891520,917504,0
+busy-1,default,opengl,cards,advance,22,237892,223048,322547,0,129,7,127,25672640,891520,1835008,0,287447,272627,370816,0,129,7,127,25672640,891520,1835008,0
+busy-1,default,opengl,cards,sweep,22,266240,241258,348226,0,129,22,127,25110960,891520,1835008,0,278284,245567,375816,0,129,22,127,25110960,891520,1835008,0
+busy-1,default,opengl,cards,jumps,22,376139,372426,419625,0,129,0,0,0,0,0,0,396180,376676,502644,0,129,0,0,0,0,0,0

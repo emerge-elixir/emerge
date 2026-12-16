@@ -255,10 +255,14 @@ other builds. Keep the safeguards and selection diagnostic only.
 all 18 reuse cases versus **both** `73490564` and `c4737219`. Combining
 opaque triangles reduces the work of repainting exposed edges. It also
 helps jumps with zero hits. This is cheaper drawing, not more pixel reuse.
-Use `cbe484e6` as the next GPU port baseline. Reprice the now cheaper
-direct work and compare against batched replay without snapshots before
-expanding admission. Test preserving useful anchors on denial, real
-pressure and live document churn before rollout.
+
+[Denied renewal][renewal] keeps the verified image usable while stores
+back off. At one-image credit, advance and sweep beat `cbe484e6` at median
+and p95 on both fixtures and all three GPU paths. No repeatable win at
+the default budget. Use `b25489e3` as the next GPU baseline, also checking
+`cbe484e6` where faster. Reprice the now cheaper direct work and compare
+against batched replay without snapshots before expanding admission.
+Test real pressure, cold denials and live document churn before rollout.
 
 - [ ] Hook [Window and selected segments][window] after existing projection.
       Compare direct replay, whole local rows, then fixed content-space strips
@@ -485,6 +489,7 @@ public policy knobs.
 [residency]: checkpoints/performance/port-residency.md
 [delta]: checkpoints/performance/port-slice-delta.md
 [glyph-batch]: checkpoints/performance/port-glyph-batch.md
+[renewal]: checkpoints/performance/port-renewal.md
 [layers]: ../native/emerge_skia/src/tree/layers.rs
 [paint]: ../native/emerge_skia/src/tree/paint.rs
 [scroll]: retained-scroll-composition.md#measured-work-cards--view-source

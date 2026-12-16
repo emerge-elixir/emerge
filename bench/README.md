@@ -157,6 +157,9 @@ Alternate order within matched rounds. Omit `EMERGE_BENCH_PORT` only for
 the separate direct control. GPU port replay also batches eligible warm
 text runs. The [glyph batch comparison][glyph-batch] rotates three release
 builds to measure it against both earlier automatic implementations.
+For [denied renewals][renewal], set `EMERGE_BENCH_PORT_BYTES=917504`
+in both VMs for Cards or ledger. Repeat with that variable unset to
+measure the default budget separately.
 See the [CPU checkpoint][auto-port] for raster byte checks and synthetic
 churn controls. For `API=opengl` or `API=vulkan`,
 use the [GPU checkpoint][gpu-port] for modifier selection, DMA-BUF checks
@@ -167,6 +170,7 @@ isolates 512 disjoint jumps instead of four 128-event traces. For PRIME,
 compare selection and direct replay within one session. See the
 [residency checkpoint][residency] for controls and accounting boundaries.
 
+[renewal]: ../plans/checkpoints/performance/port-renewal.md
 [glyph-batch]: ../plans/checkpoints/performance/port-glyph-batch.md
 [delta]: ../plans/checkpoints/performance/port-slice-delta.md
 [residency]: ../plans/checkpoints/performance/port-residency.md
