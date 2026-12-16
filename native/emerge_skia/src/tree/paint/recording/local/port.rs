@@ -115,6 +115,9 @@ impl Sample {
 struct Stored {
     sample: Sample,
     image: Image,
+    // Raster snapshots share the surface's pixels. No other reader gets
+    // this image; drop it before overwriting the same allocation.
+    surface: skia_safe::Surface,
 }
 #[derive(Default)]
 struct State {
@@ -137,6 +140,14 @@ impl Cache {
     }
     pub(in crate::tree) fn stats(&self) -> Stats {
         self.state.borrow().stats
+    }
+    #[cfg(test)]
+    pub(in crate::tree) fn snapshot_address(&mut self) -> *const std::ffi::c_void {
+        let entry = self.state.get_mut().stored.as_mut().unwrap();
+        let pixels = entry.surface.peek_pixels().unwrap();
+        assert_eq!(pixels.addr(), entry.image.peek_pixels().unwrap().addr());
+        assert_eq!(pixels.row_bytes(), pixels.width() as usize * 4);
+        pixels.addr()
     }
     pub(crate) fn raster(&mut self, scene: &Scene) -> Result<Vec<u8>, String> {
         let Some(token) = scene.hits.tables().session.as_ref() else {
@@ -343,15 +354,32 @@ impl Cache {
         // Capture the completed result (including any freshly painted edge)
         // before chrome. Evict before allocating replacement storage. Failure
         // still leaves a complete result on the target, not a second replay.
-        state.stored = None;
         let info = canvas.image_info().with_dimensions(device.size());
-        if let Some(mut surface) = surfaces::raster(&info, None, Some(&canvas.base_props()))
+        let buffer = state.stored.take().and_then(|entry| {
+            let Stored {
+                sample,
+                image,
+                mut surface,
+            } = entry;
+            drop(image);
+            if sample.port.device.size() != device.size() {
+                return None;
+            }
+            surface.notify_content_will_change(skia_safe::surface::ContentChangeMode::Discard);
+            Some(surface)
+        });
+        if let Some(mut surface) =
+            buffer.or_else(|| surfaces::raster(&info, None, Some(&canvas.base_props())))
             && let Some(mut dst) = surface.peek_pixels()
             && canvas.read_pixels_to_pixmap(&mut dst, (device.left, device.top))
             && let Some(image) = surface.image_snapshot_with_bounds(info.bounds())
         {
             let sample = state.previous.take().unwrap();
-            state.stored = Some(Stored { sample, image });
+            state.stored = Some(Stored {
+                sample,
+                image,
+                surface,
+            });
             state.age = 0;
             state.stats.stores += 1;
             state.stats.peak = state.stats.peak.max(pixels * 4);

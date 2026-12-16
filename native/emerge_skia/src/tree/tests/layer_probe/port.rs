@@ -68,6 +68,7 @@ fn scroll_versions_and_background_belong_to_installed_readers() {
     compare(&mut c, &frame(&mut t, 0., 0));
     assert_eq!(c.stats().stores, 0);
     compare(&mut c, &frame(&mut t, 1., 1));
+    let allocation = c.snapshot_address();
     let pinned = frame(&mut t, 2., 2);
     compare(&mut c, &pinned);
     assert_eq!((c.stats().stores, c.stats().hits), (1, 1));
@@ -95,6 +96,7 @@ fn scroll_versions_and_background_belong_to_installed_readers() {
     compare(&mut c, &frame(&mut t, 7., 7));
     compare(&mut c, &frame(&mut t, 8., 8));
     assert_eq!((c.stats().stores, c.stats().hits), (3, 3));
+    assert_eq!(c.snapshot_address(), allocation);
     let mut fresh = listing(Some(BG), true);
     compare(&mut c, &frame(&mut fresh, 0., 0));
     assert_eq!(c.stats().hits, 3);
