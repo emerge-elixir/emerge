@@ -1510,10 +1510,6 @@ fn decode_funded(
         if spec.indexed_scalar() {
             a.animation.0 |= AnimationDecl::INDEXED;
         }
-        if live && reach.has(16) && spec.material.is_none() {
-            // Material clocks carry the same sampled strike demand below.
-            a.motion_effect = MotionEffect::FontMetrics;
-        }
         let main_pixels = match shape {
             Shape::Slider => reach.only(&[1]) || reach.only(&[2]),
             Shape::Row => reach.only(&[1]),
@@ -1549,23 +1545,26 @@ fn decode_funded(
         }
         let transform = standalone_regular && reach.only(&[78, 79]);
         let box_paint = shape.paints_box() && spec.supports_enter(&reach);
-        let metrics = reach.has(16) || reach.has(49) || reach.has(50);
+        let metric_paint = spec.material.is_none()
+            && reach.metric_paint()
+            && (shape.layout_container() || shape.editor())
+            && (shape == Shape::El || reach.bounded_pose());
         let typography = reach.typography()
             || spec
                 .material
                 .is_some_and(|table| !table.compound() && table.has(regular::Material::Font));
         let owner_ok = match spec.material {
-            None if main_pixels || box_paint || transform || file_paint => true,
+            None if main_pixels || box_paint || transform || file_paint || metric_paint => true,
             Some(table) if table.has(regular::Material::Svg) => {
                 if shape != Shape::Image || !a.svg_expected {
                     return Err("Svg.color/1 requires svg/2 in animations".into());
                 }
-                !metrics && !reach.has(1) && !reach.has(2)
+                !reach.metrics() && !reach.has(1) && !reach.has(2)
             }
             Some(_) if reach.has(1) || reach.has(2) => shape == Shape::El,
             _ if typography => shape.layout_container() || shape.uses_glyphs(),
             Some(table) if table.compound() => {
-                shape.layout_container() || shape == Shape::Image && !metrics
+                shape.layout_container() || shape == Shape::Image && !reach.metrics()
             }
             None if reach.only(&[3, 4, 49, 50]) => matches!(
                 shape,
@@ -1596,7 +1595,7 @@ fn decode_funded(
             a.animation.0 |= AnimationDecl::FOLLOW;
         }
         let styles_ok = ink_only
-            && if file_paint || spec.material.is_some() {
+            && if file_paint || metric_paint || spec.material.is_some() {
                 true
             } else if shape != Shape::El && box_paint && shape.layout_container() {
                 !a.animation.has_exit()
@@ -1724,6 +1723,11 @@ fn decode_funded(
             };
         } else if !enter && reach.only(&[31, 32, 33, 34, 35]) {
             a.motion_effect = MotionEffect::PaintOnly(reach.has(35));
+        } else if live && spec.material.is_none() && reach.has(16) {
+            // Opacity must not displace sampled strike demand on the same clock.
+            a.motion_effect = MotionEffect::FontMetrics {
+                alpha: reach.has(35),
+            };
         } else if !enter && spec.material.is_none() && reach.has(35) {
             a.motion_effect = MotionEffect::Alpha;
         }

@@ -830,6 +830,105 @@ fn inherited_type_curves_rewrap_and_move_installed_carets() {
 }
 
 #[test]
+fn font_metrics_and_solid_paint_reflow_before_translation_and_mask_only_selected_channels() {
+    use interaction::styles;
+    let at = Instant::now();
+    let fields = |step: u8, mask: u8| {
+        let u = f64::from(step);
+        let bg = if mask & 1 != 0 {
+            color([220, 200, 40])
+        } else {
+            color([50 * step, 90, 120])
+        };
+        let alpha = if mask & 2 != 0 { 0.5 } else { 1. - u / 16. };
+        let ink = if mask & 4 != 0 {
+            vec![17, 0, 20, 255, 90]
+        } else {
+            vec![17, 0, 230, 200 - step * 50, 70]
+        };
+        vec![
+            number(16, 12. + 2. * u),
+            number(49, u / 2. - 1.),
+            number(50, u),
+            number(31, 2. * u),
+            bg,
+            ink,
+            number(35, alpha),
+        ]
+    };
+    let doc = |attrs: &[Bytes]| {
+        upload(&[
+            node(1, 3, block(&[px(1, 90.)]), &[2, 4]),
+            node(
+                2,
+                7,
+                block(&[&[vec![1, 0], vec![40, 1]][..], attrs].concat()),
+                &[3],
+            ),
+            node(3, 5, text("one two three four five"), &[]),
+            node(
+                4,
+                4,
+                block(&[vec![1, 0], px(2, 8.), color([120, 180, 60]), vec![40, 1]]),
+                &[],
+            ),
+        ])
+    };
+    let mut last = fields(4, 0);
+    last.reverse();
+    let run = keyframes(&[block(&fields(0, 0)), block(&last)], 400., "linear", &[0]);
+    let wire = doc(&[
+        run.clone(),
+        state(46, &[color([220, 200, 40])]),
+        state(59, &[number(35, 0.5)]),
+        state(60, &[vec![17, 0, 20, 255, 90]]),
+    ]);
+    for headroom in [0, 80] {
+        let mut t = Tree::for_session(headroom);
+        let mut publisher = Publisher::new(headroom);
+        publisher.apply(&wire, 1.).unwrap().install_at(&mut t, at);
+        present_initial(&mut t, at, 120., 180., 1.);
+        let k = t.elements.ids[&2];
+        let a = &t.elements.attrs[k];
+        assert!(a.motion_effect.samples_font_size() && a.priced_group());
+        let owner = Attachment(k, t.elements.slots[k].attachment);
+        let styles = styles::Inbox::default();
+        let pins = [(0, 0), (1, 1), (2, 3), (3, 7), (3, 0)].map(|(step, mask)| {
+            let mut active = styles::Selection::default();
+            if mask & 1 != 0 {
+                active.over.push(owner);
+            }
+            active.focus = (mask & 2 != 0).then_some(owner);
+            active.down = (mask & 4 != 0).then_some(owner);
+            styles.post(&active);
+            styles.collect(&mut t, false);
+            let frame = disjoint::ordinary_pose(
+                &mut t,
+                at + Duration::from_millis(100 * u64::from(step)),
+                doc(&fields(step, mask)),
+                [120., 180.],
+            );
+            let bytes = frame.rasterize().unwrap();
+            (frame, bytes, t.layers.frames[t.elements.ids[&4]].y)
+        });
+        assert!(pins[0].2 != pins[3].2 && pins[3].2 == pins[4].2 && pins[3].1 != pins[4].1);
+        let mut enter = run.clone();
+        enter[0] = 66;
+        let mut wide = fields(4, 0);
+        wide[3] = number(31, 65_537.);
+        let out_of_bounds = keyframes(&[block(&fields(0, 0)), block(&wide)], 400., "linear", &[0]);
+        for invalid in [enter, out_of_bounds] {
+            let rejected = set(2, 7, block(&[vec![1, 0], vec![40, 1], invalid.clone()]));
+            assert!(publisher.apply(&rejected, 1.).is_err());
+            assert!(Tree::default().upload(&doc(&[invalid])).is_err());
+        }
+        for (frame, bytes, _) in pins {
+            assert!(frame.rasterize().unwrap() == bytes);
+        }
+    }
+}
+
+#[test]
 fn one_typography_clock_keeps_its_metrics_while_states_mask_the_sampled_color() {
     typography_clock(false);
 }

@@ -1815,15 +1815,19 @@ defmodule EmergeSkia.FeatureProjection do
     lifecycle_paint?(spec) or solid_policy?(spec, &lifecycle_paint?/1)
   end
 
-  defp lifecycle_paint?(%{keyframes: rows}) do
-    Enum.all?(rows, fn row ->
-      Enum.all?(row, fn
-        {:alpha, _} -> true
-        {axis, v} when axis in [:move_x, :move_y] -> abs(v) <= 65_536
-        {:rotate, _} -> true
-        {:scale, v} -> abs(v) <= 65_536
-        _ -> false
-      end)
+  defp lifecycle_paint?(%{keyframes: rows}),
+    do: Enum.all?(rows, fn row -> Enum.all?(row, &bounded_paint?/1) end)
+
+  defp bounded_paint?({field, value}) when field in [:move_x, :move_y, :scale],
+    do: abs(value) <= 65_536
+
+  defp bounded_paint?({field, _value}), do: field in [:alpha, :rotate]
+
+  defp metric_paint_row?(kind, row) do
+    Enum.all?(row, fn
+      {field, value} when field in @inks -> inline_solid?(value)
+      {field, _} when field in @metrics -> true
+      paint -> kind == :el or bounded_paint?(paint)
     end)
   end
 
@@ -1947,10 +1951,10 @@ defmodule EmergeSkia.FeatureProjection do
       Enum.any?(rows, fn row -> Enum.any?(@inks, &match?({:color_gradient, _, _}, row[&1])) end)
   end
 
-  defp compound_material?(kind, attrs, %{keyframes: [first | _] = rows} = spec) do
+  defp compound_material?(kind, attrs, %{keyframes: [first | _] = rows}) do
     typography? = kind in @typography_owners and Map.keys(first) -- @typography == []
 
-    compound_table?(spec) and (kind in @containers or kind == :image or typography?) and
+    (kind in @containers or kind == :image or typography?) and
       (not Map.has_key?(first, :svg_color) or (kind == :image and attrs[:svg_expected] == true)) and
       size_styles?(attrs, true, true) and
       Enum.all?(rows, fn row ->
@@ -2008,6 +2012,12 @@ defmodule EmergeSkia.FeatureProjection do
         fields -- @solid_paint == [] and size_styles?(attrs, true, true) and
           Enum.all?(spec.keyframes, &(&1.background == first.background)) and
           solid_rows?(spec.keyframes, keys)
+
+      not scaled? and kind in @typography_owners and kind != :text and
+        Enum.any?(@metrics, &Map.has_key?(first, &1)) and
+          fields -- (@solid_paint ++ @metrics) == [] ->
+        size_styles?(attrs, true, true) and
+          Enum.all?(spec.keyframes, &metric_paint_row?(kind, &1))
 
       not scaled? and kind != :el and kind in @paint_boxes and entrance?(spec) ->
         no_overrides?(attrs) or

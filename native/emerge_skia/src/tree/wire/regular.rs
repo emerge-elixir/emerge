@@ -123,6 +123,17 @@ impl Reach {
     pub fn typography(&self) -> bool {
         self.only(&[16, 17, 49, 50])
     }
+    pub fn metrics(&self) -> bool {
+        self.has(16) || self.has(49) || self.has(50)
+    }
+    pub fn bounded_pose(&self) -> bool {
+        !self.wide_zoom && self.max_offset <= ENTER_OFFSET_LIMIT
+    }
+    pub fn metric_paint(&self) -> bool {
+        self.metrics()
+            && self.backdrop.is_none()
+            && self.only(&[12, 15, 16, 17, 31, 32, PAINT_TURN, ZOOM, ALPHA, 49, 50])
+    }
     pub fn entrance_fields(&self) -> u8 {
         Field::ALL
             .into_iter()
@@ -880,7 +891,7 @@ impl Spec {
         let mut r = Reader(data);
         let reach = rows(&mut r, Mode::Run, raw)?;
         let spec = Self::read(raw, data)?;
-        if reach.has(16) && !reach.typography() && spec.material.is_none() {
+        if reach.has(16) && !reach.metric_paint() && spec.material.is_none() {
             return Err("font size keyframes require a metric table".into());
         }
         check_duration(spec.ms, spec.cycles)?;
@@ -902,8 +913,7 @@ impl Spec {
         self.material.is_none()
             && reach.backdrop.is_none()
             && reach.only(PAINT_FIELDS)
-            && !reach.wide_zoom
-            && reach.max_offset <= ENTER_OFFSET_LIMIT
+            && reach.bounded_pose()
     }
     pub(super) fn bounded_pixel_axes(self, r: &Reach) -> Option<u8> {
         let axes = u8::from(r.has(1)) | u8::from(r.has(2)) << 1;
@@ -912,9 +922,8 @@ impl Spec {
             && r.backdrop.is_none()
             && r.only(&[1, 2, 12, 15, 17, 31, 32, 33, 34, ALPHA])
             && r.max_px.iter().all(|v| *v <= ENTER_OFFSET_LIMIT)
-            && !r.wide_zoom
-            && r.max_offset <= ENTER_OFFSET_LIMIT)
-            .then_some(axes)
+            && r.bounded_pose())
+        .then_some(axes)
     }
     // Hold the installed extent of animated axes when removing the clock.
     pub fn cut_axes(self, raw: &[u8]) -> u8 {

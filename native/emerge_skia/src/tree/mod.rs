@@ -438,7 +438,9 @@ enum MotionEffect {
         alpha: bool,
         font_size: bool,
     },
-    FontMetrics, // sampled strike demand, not a local layout scale
+    FontMetrics {
+        alpha: bool,
+    }, // sampled strikes and optional opacity group
     Enter,
     FillEnter,
     OpeningHeight, // effective pose only, until the content entrance releases
@@ -571,7 +573,7 @@ impl MotionEffect {
     fn samples_font_size(self) -> bool {
         matches!(
             self,
-            Self::FontMetrics
+            Self::FontMetrics { .. }
                 | Self::Material {
                     font_size: true,
                     ..

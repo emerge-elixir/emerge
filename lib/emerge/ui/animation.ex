@@ -46,6 +46,8 @@ defmodule Emerge.UI.Animation do
   - `animate/4` can change font size, letter and word spacing, and a solid or
     gradient font color together. Inherited text rewraps and editor carets
     follow the sampled metrics. An interaction color replaces only the ink
+  - layout containers and editors can also animate font size and spacing
+    together with solid box colors, paint transforms and opacity
   - compatible gradients and shadows can share a regular spec with padding,
     border widths, rounded corners, spacing, paint transforms and opacity.
     On layout containers, they can also share the spec with font metrics.

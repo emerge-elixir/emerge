@@ -182,6 +182,7 @@ impl Attrs {
             || matches!(
                 self.motion_effect,
                 MotionEffect::Alpha
+                    | MotionEffect::FontMetrics { alpha: true }
                     | MotionEffect::Material { alpha: true, .. }
                     | MotionEffect::PaintOnly(true)
                     | MotionEffect::PaintSize(_, super::PaintDemand::Alpha)

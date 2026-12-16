@@ -234,7 +234,9 @@ and the historical rollout. No extension or family bits are exchanged.
   flow and paint at the sampled attributes. Turn requires definite pixel axes.
   Typography tables can combine solid or gradient font ink (`17`) with font
   size (`16`) and signed letter/word spacing (`49`/`50`). Layout containers
-  can also sample those metrics with other compatible materials. Retain the
+  and editors can sample metrics with solid paint, paint transforms and
+  opacity. Layout containers can also combine metrics with compatible
+  gradients and shadows. Retain the
   sampled strike demand independently of brush and opacity costs. Compound
   tables can combine box fields, paint transforms and opacity (`31`–`35`)
   with compatible solid/gradient inks, SVG foreground tint and shadow slots.

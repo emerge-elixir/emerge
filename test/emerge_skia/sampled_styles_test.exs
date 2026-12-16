@@ -55,6 +55,40 @@ defmodule EmergeSkia.SampledStylesTest do
     ])
   end
 
+  defp painted_type(mode) do
+    attrs =
+      fields(
+        [
+          Font.size(10),
+          Font.letter_spacing(-1),
+          Font.word_spacing(0),
+          Font.color(:red),
+          Background.color(:white),
+          Transform.move_x(0),
+          Transform.alpha(1)
+        ],
+        [
+          Transform.alpha(0.75),
+          Transform.move_x(8),
+          Background.color(:blue),
+          Font.color(:white),
+          Font.word_spacing(2),
+          Font.letter_spacing(1),
+          Font.size(16)
+        ],
+        mode
+      )
+
+    editor = [width(px(80)), height(px(26)) | attrs]
+
+    column([width(px(96))], [
+      el([Event.on_click(:label) | attrs], text("A B")),
+      paragraph([width(px(78)) | attrs], [text("one two three")]),
+      Input.text(editor, "single"),
+      Input.multiline(editor, "wrap words")
+    ])
+  end
+
   defp inks(:solid), do: {:blue, :green}
   defp inks(:gradient), do: {gradient([:blue, :black], 90), gradient([:green, :red])}
 
@@ -84,6 +118,37 @@ defmodule EmergeSkia.SampledStylesTest do
         send(pid, {:scene, fn -> typography(:run, green_ink) end})
         Headless.pixels_matching(&(&1 == green))
       end
+    end
+
+    test "#{policy} keeps regular solid paint and typography together on containers and editors" do
+      pixels = fn mode ->
+        TreeRenderer.render_to_pixels(
+          painted_type(mode),
+          [width: 96, height: 180, otp_app: :emerge],
+          5000
+        )
+      end
+
+      first = pixels.(:first)
+      last = pixels.(:last)
+      assert first != last
+      assert pixels.(:run) == first
+
+      {pid, r} =
+        Headless.mount({96, 180}, fn -> painted_type(:run) end, [],
+          unsupported_features: unquote(policy)
+        )
+
+      assert Enum.all?(
+               Headless.accepted_state(pid, 1).vdom.children,
+               &Map.has_key?(&1.attrs, :animate)
+             )
+
+      Headless.pixels_matching(&(&1 == first))
+      Headless.pixels_matching(&(&1 != first and &1 != last))
+      Headless.pixels_matching(&(&1 == last))
+      for phase <- [:press, :release], do: Headless.button(r, phase, 12, 4)
+      assert_receive {:application, {:label, %{x: 4.0, y: 4.0}}}
     end
 
     test "#{policy} samples font size with shadow, opacity and spacing on one container" do
