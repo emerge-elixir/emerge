@@ -116,6 +116,51 @@ fn missing_background_cheap_content_fractional_pans_and_jumps_stay_direct() {
     }
 }
 #[test]
+fn a_hidden_edit_is_checked_against_the_stored_contributors_on_return() {
+    let mut t = listing(Some(BG), true);
+    let mut c = PortCache::default();
+    for (serial, dy) in [0., 1., 2., 400.].into_iter().enumerate() {
+        compare(&mut c, &frame(&mut t, dy, serial as u64));
+    }
+    let before = c.stats();
+    assert_eq!((before.hits, before.stores), (1, 1));
+    t.patch(&set(15, 5, text("edited while outside"))).unwrap();
+    compare(&mut c, &frame(&mut t, 3., 4));
+    assert_eq!(c.stats().hits, before.hits);
+}
+
+#[test]
+fn transformed_or_isolated_rows_and_oversize_ports_use_direct_replay() {
+    for field in [number(33, 8.), number(35, 0.5)] {
+        let mut t = listing(Some(BG), true);
+        let mut c = PortCache::default();
+        t.patch(&set(14, 4, block(&[px(1, 340.), px(2, 20.), field])))
+            .unwrap();
+        for i in 0..4 {
+            compare(&mut c, &frame(&mut t, i as f64, i));
+        }
+        assert_eq!(c.stats().stores, 0);
+    }
+    let mut t = listing(Some(BG), true);
+    t.patch(&set(
+        1,
+        3,
+        block(&[px(1, 2800.), px(2, 200.), vec![7, 1], color(BG)]),
+    ))
+    .unwrap();
+    let mut c = PortCache::default();
+    for i in 0..3 {
+        if i != 0 {
+            move_to(&mut t, 1, i as f64, i);
+        }
+        t.layout(2800., 200., 1.).unwrap();
+        assert!(t.collect_if_available());
+        compare(&mut c, &t.seal().unwrap());
+    }
+    assert_eq!(c.stats().candidates, 0);
+}
+
+#[test]
 fn forward_reverse_and_reordered_rows_match_direct() {
     let mut t = listing(Some(BG), true);
     let mut c = PortCache::default();

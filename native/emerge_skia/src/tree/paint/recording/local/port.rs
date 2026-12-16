@@ -98,12 +98,18 @@ impl Sample {
             return None;
         }
         let band = IRect::intersect(&self.content, &new.content)?;
-        let intersects = |(_, r): &&(u32, IRect)| IRect::intersects(r, &band);
-        self.rows
-            .iter()
-            .filter(intersects)
-            .eq(new.rows.iter().filter(intersects))
-            .then_some(band)
+        // Selection uses unpadded reach. A newly selected row's one-pixel
+        // guard may touch this intersection. Retry the *whole* ordered proof
+        // for the interior, never ignore a changed contributor inside it.
+        [band, band.with_inset((0, 1))].into_iter().find(|region| {
+            let intersects = |(_, r): &&(u32, IRect)| IRect::intersects(r, region);
+            !region.is_empty()
+                && self
+                    .rows
+                    .iter()
+                    .filter(intersects)
+                    .eq(new.rows.iter().filter(intersects))
+        })
     }
 }
 struct Stored {
@@ -183,7 +189,7 @@ impl Cache {
         background: u32,
     ) -> Result<bool, String> {
         let mut state = self.state.borrow_mut();
-        // One composite or store per frame. Don't enumerate cheap windows.
+        // At most one composite and one store per frame. Skip cheap windows.
         if state.used
             || w.counts[1] < 64
             || w.host != w.key
@@ -245,9 +251,10 @@ impl Cache {
         // Only count work we can skip entirely. Rows touching an exposed
         // edge must still run their full program. Prices in ns are initial
         // CPU estimates from the Cards direct, copy and cold-store controls.
-        let saves = |band: IRect, build: bool| {
-            let skipped_ns: u64 = rows
-                .iter()
+        let transfer = pixels as u64 * 14 / 100;
+        let composite = 4_000 + transfer;
+        let skipped = |band: IRect| -> u64 {
+            rows.iter()
                 .zip(&now.rows)
                 .filter(|(_, (_, b))| {
                     IRect::intersects(b, &band)
@@ -260,38 +267,47 @@ impl Cache {
                     // batches of cheap fills just for having many commands.
                     glyphs as u64 * 125 + commands.min(glyphs) as u64 * 650
                 })
-                .sum();
-            let transfer = pixels as u64 * 14 / 100;
-            let hit = 4_000 + transfer;
-            let store = if build { transfer } else { 0 };
-            3 * skipped_ns > 3 * hit + store
+                .sum()
+        };
+        let recent = || {
+            previous
+                .as_ref()
+                .filter(|last| last.content != content)
+                .and_then(|last| last.overlap(now))
         };
         if let Some(entry) = &state.stored
             && let Some(band) = entry.sample.overlap(now)
-            && saves(band, false)
+            && let saved = skipped(band)
+            && saved > composite
         {
             let _guard = AutoCanvasRestore::guard(canvas, true);
             canvas.translate((0., w.shift[1]));
             let mut paint = Paint::default();
             paint.set_blend_mode(BlendMode::Src);
             let source = entry.sample.content;
-            canvas.draw_image(
-                &entry.image,
-                (source.left as f32, source.top as f32),
-                Some(&paint),
-            );
-            if band != content {
-                let edge = if band.top > content.top {
-                    IRect {
-                        bottom: band.top,
-                        ..content
-                    }
-                } else {
-                    IRect {
-                        top: band.bottom,
-                        ..content
-                    }
-                };
+            {
+                let _clip = AutoCanvasRestore::guard(canvas, true);
+                canvas.clip_rect(Bounds::from(band), None, false);
+                canvas.draw_image(
+                    &entry.image,
+                    (source.left as f32, source.top as f32),
+                    Some(&paint),
+                );
+            }
+            for edge in [
+                IRect {
+                    bottom: band.top,
+                    ..content
+                },
+                IRect {
+                    top: band.bottom,
+                    ..content
+                },
+            ] {
+                if edge.is_empty() {
+                    continue;
+                }
+                let _clip = AutoCanvasRestore::guard(canvas, true);
                 canvas.clip_rect(Bounds::from(edge), None, false);
                 let replay = replay.translated(w.shift);
                 for (r, (_, bounds)) in rows.iter().zip(&now.rows) {
@@ -300,21 +316,31 @@ impl Cache {
                     }
                 }
             }
+            // On a continuing pan, price a fresh capture against paying for
+            // increasingly wide edges. Require three predicted uses to pay
+            // back the extra copy; a reversal toward the anchor doesn't roll.
+            let roll = previous.as_ref().is_some_and(|last| {
+                let a = source.top;
+                let b = last.content.top;
+                let c = content.top;
+                ((a < b && b < c) || (a > b && b > c))
+                    && recent().is_some_and(|next| 3 * skipped(next) > 3 * saved + transfer)
+            });
             state.age = 0;
             state.stats.hits += 1;
             state.stats.reused += band.width() as u64 * band.height() as u64;
-            return Ok(true);
+            if !roll {
+                return Ok(true);
+            }
+        } else {
+            if recent().is_none_or(|next| 3 * skipped(next) <= 3 * composite + transfer) {
+                return Ok(false);
+            }
+            w.draw(canvas, glyphs, replay)?;
         }
-        let Some(last) = previous else {
-            return Ok(false);
-        };
-        if last.content == content || !last.overlap(now).is_some_and(|b| saves(b, true)) {
-            return Ok(false);
-        }
-        // Establish pixels in their exact device coordinates, before chrome.
-        // Evict before allocating replacement storage. Failure leaves a
-        // complete direct result on the target, not a second replay.
-        w.draw(canvas, glyphs, replay)?;
+        // Capture the completed result (including any freshly painted edge)
+        // before chrome. Evict before allocating replacement storage. Failure
+        // still leaves a complete result on the target, not a second replay.
         state.stored = None;
         let info = canvas.image_info().with_dimensions(device.size());
         if let Some(mut surface) = surfaces::raster(&info, None, Some(&canvas.base_props()))

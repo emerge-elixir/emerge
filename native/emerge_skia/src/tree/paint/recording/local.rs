@@ -584,6 +584,14 @@ pub(super) fn recorded(l: &mut Layers, k: Key, side: usize, window_draw: bool) -
         l.saved(k, side).expect("recorded child").clone()
     }
 }
+#[derive(Default)]
+struct Ordered {
+    root: Root<Local>,
+    counts: [usize; 3],
+    bounds: skia_safe::Rect,
+    #[cfg(feature = "bench-diagnostics")]
+    complex: bool,
+}
 fn order(
     kids: &[Key],
     l: &mut Layers,
@@ -591,50 +599,36 @@ fn order(
     window_draw: bool,
     origin: [f32; 2],
     stock: &Stock<Node<Local>>,
-    #[cfg(feature = "bench-diagnostics")] plain: &mut bool,
-) -> (Root<Local>, [usize; 3], skia_safe::Rect) {
+) -> Ordered {
     if kids.is_empty() {
-        return (None, [0; 3], Default::default());
+        return Ordered::default();
     }
     let mid = kids.len() / 2;
     let k = kids[mid];
     let mut row = recorded(l, k, side, window_draw);
     row.origin[0] -= origin[0];
     row.origin[1] -= origin[1];
-    #[cfg(feature = "bench-diagnostics")]
-    {
-        *plain &= row.plain || row.counts[0] == 0;
-    }
-    let (a, left, mut bounds) = order(
-        &kids[..mid],
-        l,
-        side,
-        window_draw,
-        origin,
-        stock,
-        #[cfg(feature = "bench-diagnostics")]
-        plain,
-    );
-    let (b, right, other) = order(
-        &kids[mid + 1..],
-        l,
-        side,
-        window_draw,
-        origin,
-        stock,
-        #[cfg(feature = "bench-diagnostics")]
-        plain,
-    );
+    let left = order(&kids[..mid], l, side, window_draw, origin, stock);
+    let right = order(&kids[mid + 1..], l, side, window_draw, origin, stock);
+    let mut bounds = left.bounds;
     bounds.join(row.placed_bounds());
-    bounds.join(other);
-    let counts = std::array::from_fn(|i| left[i] + row.counts[i] + right[i]);
+    bounds.join(right.bounds);
+    #[cfg(feature = "bench-diagnostics")]
+    let complex = left.complex || right.complex || (!row.plain && row.counts[0] != 0);
+    let counts = std::array::from_fn(|i| left.counts[i] + row.counts[i] + right.counts[i]);
     let root = (counts != [0; 3]).then(|| {
         stock.issue(|v| {
-            v.children = [a, b];
+            v.children = [left.root, right.root];
             v.value = Some(row);
         })
     });
-    (root, counts, bounds)
+    Ordered {
+        root,
+        counts,
+        bounds,
+        #[cfg(feature = "bench-diagnostics")]
+        complex,
+    }
 }
 impl Cache {
     #[allow(clippy::too_many_arguments)]
@@ -754,29 +748,16 @@ impl Cache {
                 };
                 self.shell(out, e, l, k, s, split, &mut row, &mut geometry);
                 row.n = if split { kids.len() } else { 0 };
-                #[cfg(feature = "bench-diagnostics")]
-                let mut children_plain = true;
-                #[cfg(feature = "bench-diagnostics")]
-                let plain = &mut children_plain;
-                let (root, counts, bounds) = if split {
-                    order(
-                        kids,
-                        l,
-                        s,
-                        window_draw,
-                        origin,
-                        &self.nodes,
-                        #[cfg(feature = "bench-diagnostics")]
-                        plain,
-                    )
+                let children = if split {
+                    order(kids, l, s, window_draw, origin, &self.nodes)
                 } else {
-                    (None, [0; 3], Default::default())
+                    Ordered::default()
                 };
-                row.child_bounds = bounds;
-                row.order = root;
+                row.child_bounds = children.bounds;
+                row.order = children.root;
                 row.counts = row.own_counts;
                 if row.marker {
-                    for (n, c) in row.counts.iter_mut().zip(counts) {
+                    for (n, c) in row.counts.iter_mut().zip(children.counts) {
                         *n += c;
                     }
                 }
@@ -785,7 +766,7 @@ impl Cache {
                     {
                         // Fresh ticket even when own ink survived but the child
                         // order was replaced. Copies in the frozen order keep it.
-                        row.plain = children_plain && port::plain(&row.body);
+                        row.plain = !children.complex && port::plain(&row.body);
                         if let Input::Ordinary { reach } = &mut row.input {
                             *reach = port::coverage(p.reach(), row.counts[0]);
                         }
