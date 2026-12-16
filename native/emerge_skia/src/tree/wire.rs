@@ -1586,7 +1586,7 @@ fn decode_funded(
         let compound = spec.material.is_some_and(|t| t.compound());
         let styles_ok = ink_only
             && if compound {
-                reach.ink_mask() & states.ink_mask(states.present()) == 0
+                reach.ink_mask() & states.ink_mask(states.present()) & !states::OPACITY == 0
             } else if shape != Shape::El && box_paint && shape.layout_container() {
                 !a.animation.has_exit()
             } else {
@@ -1612,7 +1612,10 @@ fn decode_funded(
                 .kinds()
                 .map(|kind| spec.material_span(raw, kind).len as usize)
                 .sum();
-            a.motion_effect = MotionEffect::Material;
+            a.motion_effect = MotionEffect::Material {
+                font: table.has(regular::Material::Font),
+                alpha: reach.has(35),
+            };
             a.shape_at[2] = if live {
                 reach.max_material.saturating_sub(base) as u32
             } else {
@@ -1650,7 +1653,6 @@ fn decode_funded(
                     regular::Material::Font => {
                         a.color = solid;
                         a.font_gradient = span;
-                        a.motion_effect = MotionEffect::FontMaterial;
                     }
                     regular::Material::Shadows => {
                         a.decor.shadows = span;
@@ -1711,7 +1713,7 @@ fn decode_funded(
             };
         } else if !enter && reach.only(&[31, 32, 33, 34, 35]) {
             a.motion_effect = MotionEffect::PaintOnly(reach.has(35));
-        } else if !enter && reach.has(35) {
+        } else if !enter && spec.material.is_none() && reach.has(35) {
             a.motion_effect = MotionEffect::Alpha;
         }
         largest_px[0] = a
@@ -1745,8 +1747,8 @@ fn decode_funded(
     if live && disjoint {
         let (at, change) = declared_change.unwrap();
         let demand = match a.motion_effect {
-            MotionEffect::FontMaterial => PaintDemand::FontMaterial,
-            MotionEffect::Material => PaintDemand::Material,
+            MotionEffect::Material { font: true, .. } => PaintDemand::FontMaterial,
+            MotionEffect::Material { .. } => PaintDemand::Material,
             MotionEffect::Alpha | MotionEffect::PaintOnly(true) => PaintDemand::Alpha,
             _ => PaintDemand::Scalar,
         };

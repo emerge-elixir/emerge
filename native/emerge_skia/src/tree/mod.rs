@@ -433,8 +433,10 @@ enum MotionEffect {
     LiteralLoop(u8),       // current pixel charge; never extends a finite deadline
     PaintOnly(bool),       // scalar paint transforms; bool prices the opacity group
     LayoutTransform(bool), // independent regular layout scale (true) or turn
-    Material,
-    FontMaterial,
+    Material {
+        font: bool,
+        alpha: bool,
+    },
     FontMetrics, // sampled strike demand, not a local layout scale
     Enter,
     FillEnter,
@@ -581,8 +583,7 @@ impl MotionEffect {
     fn material(self) -> bool {
         matches!(
             self,
-            Self::Material
-                | Self::FontMaterial
+            Self::Material { .. }
                 | Self::PaintSize(_, PaintDemand::Material | PaintDemand::FontMaterial)
                 | Self::ChangeGroup(_, Some(PaintDemand::Material | PaintDemand::FontMaterial))
         )
@@ -590,7 +591,7 @@ impl MotionEffect {
     fn font_material(self) -> bool {
         matches!(
             self,
-            Self::FontMaterial
+            Self::Material { font: true, .. }
                 | Self::PaintSize(_, PaintDemand::FontMaterial)
                 | Self::ChangeGroup(_, Some(PaintDemand::FontMaterial))
         )

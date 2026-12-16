@@ -233,8 +233,10 @@ and the historical rollout. No extension or family bits are exchanged.
 - **Regular (`65`).** Layout scale and turn use ordinary context, measurement,
   flow and paint at the sampled attributes. Turn requires definite pixel axes.
   Eligible typography tables sample size and letter/word spacing. Compound
-  tables can combine box fields with compatible solid/gradient inks and shadow
-  slots. Validate every row and charge reachable intermediate data and the
+  tables can combine box fields, paint transforms and opacity (`31`–`35`)
+  with compatible solid/gradient inks, SVG foreground tint and shadow slots.
+  Preserve both material and opacity costs when they share one clock. Validate
+  every row and charge reachable intermediate data and the
   compiled row index; the index is not on the wire. Detached output uses key zero.
 - **Entrance (`66`).** Only a new live attachment captures an entrance; later
   edits cannot replay it. Bounded paint entrances can run on layout containers,

@@ -135,6 +135,18 @@ impl Reach {
             .enumerate()
             .fold(0, |mask, (i, tag)| mask | (u8::from(self.has(tag)) << i))
     }
+    fn paint_scalar(&mut self, tag: u8, value: f64) -> Result<()> {
+        match tag {
+            31 | 32 => self.max_offset = self.max_offset.max(value.abs()),
+            ZOOM if !(value as f32).is_finite() => {
+                return Err("paint scale exceeds device range".into());
+            }
+            ZOOM => self.wide_zoom |= value.abs() > ENTER_OFFSET_LIMIT,
+            PAINT_TURN | ALPHA => (),
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
     pub fn largest_offset(&self) -> f64 {
         self.max_offset
     }
@@ -367,7 +379,7 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
             }
             let value = k.signed()?;
             match tag {
-                31 | 32 => reach.max_offset = reach.max_offset.max(value.abs()),
+                31..=35 => reach.paint_scalar(tag, value)?,
                 49 | 50 => {
                     reach.max_gap = reach.max_gap.max(value.abs());
                     reach.wide_gap |= !(0. ..=scale::LABEL_METRIC_LIMIT).contains(&value);
@@ -380,10 +392,6 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
                     range[0] = range[0].min(value);
                     range[1] = range[1].max(value);
                 }
-                ZOOM if !(value as f32).is_finite() => {
-                    return Err("paint scale exceeds device range".into());
-                }
-                ZOOM => reach.wide_zoom |= value.abs() > ENTER_OFFSET_LIMIT,
                 _ => (),
             }
         }

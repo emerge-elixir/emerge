@@ -1929,7 +1929,7 @@ defmodule EmergeSkia.FeatureProjection do
             Enum.all?(rows, &(&1.layout_scale >= 1 / 65_536 and &1.layout_scale <= 65_536))))
   end
 
-  # Material tables still require disjoint interaction paint.
+  # Material inks must be disjoint; opacity is sampled as ordinary scalar paint.
   @box_keys [:padding, :spacing, :spacing_xy, :border_width, :border_radius]
   defp compound_table?(%{keyframes: [first | _] = rows}) do
     map_size(first) >= 2 and
@@ -1942,10 +1942,15 @@ defmodule EmergeSkia.FeatureProjection do
       (not Map.has_key?(first, :svg_color) or (kind == :image and attrs[:svg_expected] == true)) and
       size_styles?(attrs, true, true) and
       Enum.all?(@states, fn key ->
-        Enum.all?(Map.get(attrs, key, %{}), fn {f, _} -> not Map.has_key?(first, f) end)
+        Enum.all?(Map.get(attrs, key, %{}), fn {f, _} ->
+          f == :alpha or not Map.has_key?(first, f)
+        end)
       end) and
       Enum.all?(rows, fn row ->
         Enum.all?(row, fn
+          {field, n} when field in [:move_x, :move_y, :rotate, :scale, :alpha] ->
+            is_number(n)
+
           {field, _} when field in @box_keys ->
             true
 

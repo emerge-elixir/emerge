@@ -63,6 +63,77 @@ defmodule EmergeSkia.RegularMaterialsTest do
         5000
       )
 
+  defp moving_ink(kind, n) do
+    ramp = gradient([:red, :blue], 90 * n)
+
+    ink =
+      case kind do
+        :background -> Background.color(ramp)
+        :border -> Border.color(ramp)
+        :font -> Font.color(ramp)
+        :shadow -> sample(:shadow, n)
+        :svg -> Svg.color(ramp)
+      end
+
+    [
+      ink,
+      Transform.alpha(1 - 0.5 * n),
+      Transform.move_x(14 * n),
+      Transform.move_y(6 * n),
+      Transform.rotate(90 * n),
+      Transform.scale(1 - 0.25 * n)
+    ]
+  end
+
+  defp moving_box(kind, fields) do
+    attrs = [width(px(40)), height(px(24)) | fields]
+
+    case kind do
+      :svg -> svg(attrs, "test_assets/gradient_mask.svg")
+      :font -> el(attrs, text("Hi"))
+      :border -> el([Border.width(4) | attrs], none())
+      :shadow -> el([Background.color(:black) | attrs], none())
+      :background -> el(attrs, none())
+    end
+  end
+
+  for policy <- [:reject, :warn_and_skip], kind <- [:background, :border, :font, :shadow, :svg] do
+    test "#{policy} samples #{kind} ink with paint transforms and opacity" do
+      kind = unquote(kind)
+      start = moving_ink(kind, 0)
+      finish = moving_ink(kind, 1)
+      first = pixels(moving_box(kind, start))
+      last = pixels(moving_box(kind, finish))
+      assert first != last
+      run = Animation.animate([start, finish], 400, :linear)
+
+      scene = fn ->
+        moving_box(kind, [
+          run,
+          Interactive.mouse_over([Transform.alpha(1)]),
+          Event.on_click(:moving)
+        ])
+      end
+
+      assert pixels(scene.()) == first
+      {pid, r} = Headless.mount({80, 40}, scene, [], unsupported_features: unquote(policy))
+      assert Headless.accepted_state(pid, 1).vdom.attrs.animate
+      Headless.pixels_matching(&(&1 == first))
+      Headless.pixels_matching(&(&1 != first and &1 != last))
+      Headless.pixels_matching(&(&1 == last))
+      hover = pixels(moving_box(kind, Keyword.put(finish, :alpha, 1)))
+      assert hover != last
+      :ok = Headless.move(r, 34, 18)
+      Headless.pixels_matching(&(&1 == hover))
+      for phase <- [:press, :release], do: Headless.button(r, phase, 34, 18)
+      assert_receive {:application, {:moving, %{x: x, y: y}}}
+      assert_in_delta x, 20, 0.001
+      assert_in_delta y, 12, 0.001
+      :ok = Headless.move(r, 74, 32)
+      Headless.pixels_matching(&(&1 == last))
+    end
+  end
+
   for policy <- [:reject, :warn_and_skip] do
     test "#{policy} keeps animated palette stops and rejects unknown names without losing the last frame" do
       build = fn field -> el([width(px(80)), height(px(40)), field], none()) end

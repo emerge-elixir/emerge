@@ -1325,6 +1325,170 @@ fn a_compound_material_and_box_pose_matches_ordinary_rows_and_independent_focus_
 }
 
 #[test]
+fn regular_materials_and_paint_transforms_share_a_phase_not_a_layout() {
+    let at = Instant::now();
+    let fields = |u: f64| {
+        let ink = |tag| {
+            let mut field = gradient(
+                &[[(200. * u) as u8, 24, 80, 255], [108, 12, 72, 152]],
+                180. * u,
+            );
+            field[0] = tag;
+            if tag == 12 {
+                field.insert(1, 0);
+            }
+            field
+        };
+        vec![
+            ink(12),
+            ink(15),
+            ink(17),
+            shadow(4. * u, 2., [0, 0, 0, 128]),
+            number(31, 24. * u),
+            number(32, 12. * u),
+            number(33, 450. * u),
+            number(34, 1. - 0.5 * u),
+            number(35, 1. - 0.75 * u),
+        ]
+    };
+    let doc = |attrs: Vec<Bytes>| {
+        let base = [
+            px(1, 72.),
+            px(2, 32.),
+            vec![40, 1],
+            [vec![14, 0], 4f64.to_be_bytes().to_vec()].concat(),
+        ];
+        upload(&[
+            node(1, 1, block(&[px(1, 140.), px(2, 80.)]), &[2, 4]),
+            node(2, 4, block(&[base.to_vec(), attrs].concat()), &[3]),
+            node(3, 5, text("Ink"), &[]),
+            node(
+                4,
+                4,
+                block(&[px(1, 8.), px(2, 48.), vec![40, 1], color([255, 0, 0])]),
+                &[],
+            ),
+        ])
+    };
+    let mut last = fields(1.);
+    last.reverse();
+    let run = keyframes(&[block(&fields(0.)), block(&last)], 1000., "linear", &[0]);
+    let wire = doc(vec![run]);
+    let ordinary = |wire: &[u8]| {
+        let mut d = Tree::default();
+        d.upload(wire).unwrap();
+        frame(&mut d, at, 140., 80.)
+    };
+    let detached = ordinary(&wire);
+    for headroom in [0, 80] {
+        let mut p = Publisher::new(headroom);
+        let mut t = Tree::for_session(headroom);
+        p.apply(&wire, 1.).unwrap().install_at(&mut t, at);
+        present_initial(&mut t, at, 140., 80., 1.);
+        let pins = [0, 250, 500, 750, 1000].map(|ms| {
+            let live = frame(&mut t, at + Duration::from_millis(ms), 140., 80.);
+            assert_eq!(t.layers.frames[t.elements.ids[&4]].x, 72.);
+            let expected = ordinary(&doc(fields(ms as f64 / 1000.)));
+            for x in 0..106 {
+                let hit = |s: &paint::Scene| {
+                    s.hits
+                        .target_at(s.viewport, x as f32 + 0.5, 18.5)
+                        .map(|(_, i, x, y)| (i, x, y))
+                };
+                assert_eq!(hit(&live), hit(&expected), "at {ms}, x={x}");
+            }
+            (live, expected.rasterize().unwrap())
+        });
+        assert!(pins[0].1 == detached.rasterize().unwrap());
+        for (i, (s, expected)) in pins.into_iter().enumerate() {
+            assert!(s.rasterize().unwrap() == expected, "quarter {i}");
+        }
+    }
+}
+
+#[test]
+fn a_late_compound_segment_keeps_its_opacity_phase_across_selection_and_failed_edits() {
+    use interaction::styles::{Inbox, Selection};
+    let at = Instant::now();
+    let base = [px(1, 28.), px(2, 20.), vec![40, 1]];
+    let attrs = |fields: Vec<Bytes>| block(&[base.to_vec(), fields].concat());
+    let doc = |fields| upload(&[node(1, 4, attrs(fields), &[])]);
+    let rows = |last: Bytes| {
+        let rows = (0..=64u8)
+            .map(|i| {
+                let c = [2 * i, 32, 48, 255];
+                let bg = if i % 2 == 0 {
+                    color([2 * i, 32, 48])
+                } else {
+                    [vec![12, 0], gradient(&[c, c], 0.)[1..].to_vec()].concat()
+                };
+                block(&[
+                    number(31, i as f64),
+                    bg,
+                    number(35, 1. - i as f64 / 128.),
+                    if i == 64 {
+                        last.clone()
+                    } else {
+                        number(34, 1.)
+                    },
+                ])
+            })
+            .collect::<Vec<_>>();
+        keyframes(&rows, 640., "linear", &[0])
+    };
+    let wire = doc(vec![
+        rows(number(34, 1.)),
+        state(46, &[number(35, 0.25)]),
+        state(59, &[number(35, 0.75)]),
+        state(60, &[number(35, 1.)]),
+    ]);
+    let mut t = Tree::for_session(80);
+    let mut p = Publisher::new(80);
+    p.apply(&wire, 1.).unwrap().install_at(&mut t, at);
+    present_initial(&mut t, at, 100., 20., 1.);
+    let first = frame(&mut t, at, 100., 20.);
+    let id = first.hits.target_at(first.viewport, 4., 4.).unwrap().0;
+    let inbox = Inbox::default();
+    for (ms, mask, opacity) in [
+        (400, 1, 0.25),
+        (500, 3, 0.75),
+        (620, 7, 1.),
+        (620, 0, 1. - 62. / 128.),
+        (640, 0, 0.5),
+    ] {
+        if ms == 500 {
+            for field in [number(34, f64::NAN), number(34, f64::MAX)] {
+                let invalid = rows(field);
+                assert!(Tree::default().upload(&doc(vec![invalid.clone()])).is_err());
+                assert!(p.apply(&set(1, 4, attrs(vec![invalid])), 1.).is_err());
+            }
+        }
+        let mut selected = Selection::default();
+        if mask & 1 != 0 {
+            selected.over.push(id);
+        }
+        selected.focus = (mask & 2 != 0).then_some(id);
+        selected.down = (mask & 4 != 0).then_some(id);
+        inbox.post(&selected);
+        inbox.collect(&mut t, false);
+        let live = frame(&mut t, at + Duration::from_millis(ms), 100., 20.);
+        let x = ms as f64 / 10.;
+        let mut d = Tree::default();
+        d.upload(&doc(vec![
+            number(31, x),
+            number(35, opacity),
+            color([2 * x as u8, 32, 48]),
+        ]))
+        .unwrap();
+        let ordinary = frame(&mut d, at, 100., 20.);
+        assert!(
+            live.rasterize().unwrap() == ordinary.rasterize().unwrap(),
+            "at {ms} mask {mask}"
+        );
+    }
+}
+
+#[test]
 fn a_variable_material_directory_is_shared_but_larger_blends_still_need_room() {
     let at = Instant::now();
     let attrs = |n| {

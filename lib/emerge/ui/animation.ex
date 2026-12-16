@@ -45,7 +45,8 @@ defmodule Emerge.UI.Animation do
     color together. Inherited text rewraps and editor carets follow the sampled
     metrics. A supported interaction color temporarily replaces only the ink
   - compatible gradients and shadows can share a regular spec with padding,
-    border widths, rounded corners and spacing
+    border widths, rounded corners, spacing, paint transforms and opacity.
+    An SVG tint can move, turn, scale and fade with its artwork
   - image backgrounds must keep the same source and fit across keyframes;
     exits can mix that file with solid colors and gradients
   - keep the same number of shadows and glows in each keyframe except
