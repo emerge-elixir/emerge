@@ -93,6 +93,7 @@ branch stays in [API parity](../../plans/api-parity.md).
 - [D88](retained-decisions.md#d88-allow-independent-interaction-ink-with-standalone-materials): Restored independent solid interaction colors and opacity while a standalone gradient, SVG tint or shadow animates. [All three states and local clicks](../../test/emerge_skia/regular_materials_test.exs).
 - [D89](retained-decisions.md#d89-let-solid-interaction-colors-cover-sampled-gradients): Solid interaction colors can temporarily replace a regular background, border or font gradient without pausing it. [An exit starts from the displayed override](../../native/emerge_skia/src/tree/tests/motion/exit/gradients.rs).
 - [D90](retained-decisions.md#d90-sample-literal-pixel-sizes-with-regular-el-materials): Restored regular El pixel sizes with gradients and shadows. Text and sibling allocation follow ordinary layout at each sample. [Both policies and sibling clicks](../../test/emerge_skia/regular_materials_test.exs).
+- [D91](retained-decisions.md#d91-keep-sampled-font-metrics-with-regular-materials): Regular font gradients can accompany changing size and letter and word spacing. [Wrapping and editor picks](../../native/emerge_skia/src/tree/tests/motion/sampled_layout.rs) follow the current metrics even under a solid interaction color.
 
 ## Verified fix candidates
 

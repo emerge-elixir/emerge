@@ -43,11 +43,12 @@ defmodule Emerge.UI.Animation do
     stop counts by crossfading the gradients
   - regular animations can mix named, RGB and RGBA colors in solid paint,
     gradients, SVG tints and shadows even with more than 32 keyframes
-  - `animate/4` can change font size, letter and word spacing, and solid font
-    color together. Inherited text rewraps and editor carets follow the sampled
-    metrics. A supported interaction color temporarily replaces only the ink
+  - `animate/4` can change font size, letter and word spacing, and a solid or
+    gradient font color together. Inherited text rewraps and editor carets
+    follow the sampled metrics. An interaction color replaces only the ink
   - compatible gradients and shadows can share a regular spec with padding,
     border widths, rounded corners, spacing, paint transforms and opacity.
+    On layout containers, they can also share the spec with font metrics.
     An SVG tint can move, turn, scale and fade with its artwork
   - `el/2` can animate pixel width and height together with gradients and
     shadows. Text wraps and siblings move as the box resizes

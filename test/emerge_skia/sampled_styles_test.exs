@@ -36,7 +36,13 @@ defmodule EmergeSkia.SampledStylesTest do
   end
 
   defp typography(mode, last) do
-    attrs = fields([Font.size(12), Font.color(:red)], [Font.color(last), Font.size(21)], mode)
+    attrs =
+      fields(
+        [Font.size(12), Font.color(:red), Font.letter_spacing(-0.5), Font.word_spacing(0)],
+        [Font.color(last), Font.size(21), Font.word_spacing(1), Font.letter_spacing(0.5)],
+        mode
+      )
+
     editor = [width(fill()), height(px(30)) | attrs]
     ink = fields([Font.color(:red)], [Font.color(last)], mode)
 
@@ -49,29 +55,81 @@ defmodule EmergeSkia.SampledStylesTest do
     ])
   end
 
-  for policy <- [:reject, :warn_and_skip] do
-    test "#{policy} keeps size and solid ink together on containers and editors" do
-      opts = [width: 120, height: 200, otp_app: :emerge]
+  defp inks(:solid), do: {:blue, :green}
+  defp inks(:gradient), do: {gradient([:blue, :black], 90), gradient([:green, :red])}
 
-      pixels = fn mode, color ->
-        TreeRenderer.render_to_pixels(typography(mode, color), opts, 5000)
+  for policy <- [:reject, :warn_and_skip] do
+    for kind <- [:solid, :gradient] do
+      test "#{policy} keeps size and #{kind} ink together on containers and editors" do
+        {blue_ink, green_ink} = inks(unquote(kind))
+        opts = [width: 120, height: 200, otp_app: :emerge]
+
+        pixels = fn mode, color ->
+          TreeRenderer.render_to_pixels(typography(mode, color), opts, 5000)
+        end
+
+        first = pixels.(:first, blue_ink)
+        assert pixels.(:run, blue_ink) == first
+        blue = pixels.(:last, blue_ink)
+        green = pixels.(:last, green_ink)
+        assert first != blue and blue != green
+
+        {pid, _} =
+          Headless.mount({120, 200}, fn -> typography(:run, blue_ink) end, [],
+            unsupported_features: unquote(policy)
+          )
+
+        assert Headless.pixels() == first
+        Headless.pixels_matching(&(&1 == blue))
+        send(pid, {:scene, fn -> typography(:run, green_ink) end})
+        Headless.pixels_matching(&(&1 == green))
+      end
+    end
+
+    test "#{policy} samples font size with shadow, opacity and spacing on one container" do
+      first = [
+        Font.size(10),
+        Font.letter_spacing(-1),
+        Border.shadow(color: :red),
+        Transform.alpha(1)
+      ]
+
+      last = [
+        Transform.alpha(0.7),
+        Border.shadow(color: :blue),
+        Font.letter_spacing(1),
+        Font.size(20)
+      ]
+
+      tree = fn mode ->
+        el(
+          [width(px(80)) | fields(first, last, mode)],
+          paragraph([width(fill())], [text("one two three")])
+        )
       end
 
-      first = pixels.(:first, :blue)
-      assert pixels.(:run, :blue) == first
-      blue = pixels.(:last, :blue)
-      green = pixels.(:last, :green)
-      assert first != blue and blue != green
+      pixels = fn mode ->
+        TreeRenderer.render_to_pixels(
+          tree.(mode),
+          [width: 96, height: 100, otp_app: :emerge],
+          5000
+        )
+      end
+
+      start = pixels.(:first)
+      finish = pixels.(:last)
+      assert start != finish
+      assert pixels.(:run) == start
 
       {pid, _} =
-        Headless.mount({120, 200}, fn -> typography(:run, :blue) end, [],
+        Headless.mount({96, 100}, fn -> tree.(:run) end, [],
           unsupported_features: unquote(policy)
         )
 
-      assert Headless.pixels() == first
-      Headless.pixels_matching(&(&1 == blue))
-      send(pid, {:scene, fn -> typography(:run, :green) end})
-      Headless.pixels_matching(&(&1 == green))
+      assert Headless.accepted_state(pid, 1).vdom.attrs.animate
+      Headless.pixels_matching(&(&1 == start))
+      Headless.pixels_matching(&(&1 != start and &1 != finish))
+      Headless.pixels_matching(&(&1 == finish))
     end
 
     test "#{policy} samples text and compound box styles before ordinary flow and picking" do

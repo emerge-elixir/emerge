@@ -232,7 +232,10 @@ and the historical rollout. No extension or family bits are exchanged.
 
 - **Regular (`65`).** Layout scale and turn use ordinary context, measurement,
   flow and paint at the sampled attributes. Turn requires definite pixel axes.
-  Eligible typography tables sample size and letter/word spacing. Compound
+  Typography tables can combine solid or gradient font ink (`17`) with font
+  size (`16`) and signed letter/word spacing (`49`/`50`). Layout containers
+  can also sample those metrics with other compatible materials. Retain the
+  sampled strike demand independently of brush and opacity costs. Compound
   tables can combine box fields, paint transforms and opacity (`31`–`35`)
   with compatible solid/gradient inks, SVG foreground tint and shadow slots.
   On El, gradients and shadows can also share rows with literal pixel width

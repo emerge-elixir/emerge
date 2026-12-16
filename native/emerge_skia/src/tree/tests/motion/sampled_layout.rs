@@ -831,6 +831,15 @@ fn inherited_type_curves_rewrap_and_move_installed_carets() {
 
 #[test]
 fn one_typography_clock_keeps_its_metrics_while_states_mask_the_sampled_color() {
+    typography_clock(false);
+}
+
+#[test]
+fn a_gradient_font_reflows_inherited_text_and_editor_carets_behind_solid_states() {
+    typography_clock(true);
+}
+
+fn typography_clock(ramp: bool) {
     use interaction::styles;
     let ink = |r, g, b| vec![17, 0, r, g, b];
     let fields = |step: u8, mask| {
@@ -838,6 +847,17 @@ fn one_typography_clock_keeps_its_metrics_while_states_mask_the_sampled_color() 
             1 => ink(0, 200, 0),
             3 => ink(20, 20, 200),
             7 => ink(200, 100, 0),
+            _ if ramp && step != 0 => {
+                let mut field = materials::gradient(
+                    &[
+                        [step * 50, 0, 200 - step * 50, 255],
+                        [0, step * 50, 200 - step * 50, 255],
+                    ],
+                    90.,
+                );
+                field[0] = 17;
+                field
+            }
             _ => ink(step * 50, 0, 200 - step * 50),
         };
         let u = f64::from(step);
@@ -921,6 +941,23 @@ fn one_typography_clock_keeps_its_metrics_while_states_mask_the_sampled_color() 
         });
         assert_ne!(pins[0].2, pins[3].2);
         assert_eq!(pins[3].2, pins[4].2);
+        if ramp {
+            for bad in [
+                number(16, -1.),
+                number(49, f64::INFINITY),
+                number(50, f64::NAN),
+            ] {
+                let mut end = fields(4, 0);
+                let tag = bad[0];
+                *end.iter_mut().find(|f| f[0] == tag).unwrap() = bad;
+                let run = keyframes(&[block(&fields(0, 0)), block(&end)], 800., "linear", &[0]);
+                assert!(
+                    p.apply(&set(1, 3, block(&[px(1, 82.), run.clone()])), 1.)
+                        .is_err()
+                );
+                assert!(Tree::default().upload(&doc(&[run], "bad")).is_err());
+            }
+        }
         assert!(pins[3].1 != pins[4].1);
         for (frame, pixels, picks) in pins {
             assert!(frame.rasterize().unwrap() == pixels);

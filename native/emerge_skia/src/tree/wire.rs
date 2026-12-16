@@ -787,7 +787,7 @@ fn decode_funded(
                 if spec.indexed_scalar() {
                     return Err("inconsistent animation row stride".into());
                 }
-                if !live && reach.has(16) && !reach.has(17) && shape == Shape::El {
+                if !live && reach.has(16) && reach.only(&[16, 49, 50]) && shape == Shape::El {
                     // Validate all metrics and timing without creating a transient clock
                     // or applying its first strike to the ordinary one-shot layout.
                     still_font_enter = Some(reach.metric_bound());
@@ -1510,9 +1510,8 @@ fn decode_funded(
         if spec.indexed_scalar() {
             a.animation.0 |= AnimationDecl::INDEXED;
         }
-        if live && reach.has(16) {
-            // Spec::decode verified the metric table. A solid color on the
-            // same clock still needs sampled strikes for the entire subtree.
+        if live && reach.has(16) && spec.material.is_none() {
+            // Material clocks carry the same sampled strike demand below.
             a.motion_effect = MotionEffect::FontMetrics;
         }
         let main_pixels = match shape {
@@ -1550,17 +1549,24 @@ fn decode_funded(
         }
         let transform = standalone_regular && reach.only(&[78, 79]);
         let box_paint = shape.paints_box() && spec.supports_enter(&reach);
+        let metrics = reach.has(16) || reach.has(49) || reach.has(50);
+        let typography = reach.typography()
+            || spec
+                .material
+                .is_some_and(|table| !table.compound() && table.has(regular::Material::Font));
         let owner_ok = match spec.material {
             None if main_pixels || box_paint || transform || file_paint => true,
             Some(table) if table.has(regular::Material::Svg) => {
                 if shape != Shape::Image || !a.svg_expected {
                     return Err("Svg.color/1 requires svg/2 in animations".into());
                 }
-                !reach.has(1) && !reach.has(2)
+                !metrics && !reach.has(1) && !reach.has(2)
             }
             Some(_) if reach.has(1) || reach.has(2) => shape == Shape::El,
-            Some(table) if table.compound() => shape.layout_container() || shape == Shape::Image,
-            None if reach.typography() => shape.layout_container() || shape.uses_glyphs(),
+            _ if typography => shape.layout_container() || shape.uses_glyphs(),
+            Some(table) if table.compound() => {
+                shape.layout_container() || shape == Shape::Image && !metrics
+            }
             None if reach.only(&[3, 4, 49, 50]) => matches!(
                 shape,
                 Shape::El | Shape::Row | Shape::Column | Shape::WrappedRow | Shape::WrappedColumn
@@ -1619,6 +1625,7 @@ fn decode_funded(
             a.motion_effect = MotionEffect::Material {
                 font: table.has(regular::Material::Font),
                 alpha: reach.has(35),
+                font_size: live && reach.has(16),
             };
             a.shape_at[2] = if live {
                 reach.max_material.saturating_sub(base) as u32

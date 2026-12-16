@@ -144,6 +144,16 @@ impl Reach {
         }
         Ok(())
     }
+    fn metric_key(&mut self, tag: u8, row: &mut Reader) -> Result<()> {
+        if tag == 16 {
+            self.max_font = self.max_font.max(row.number()?);
+        } else {
+            let gap = row.signed()?;
+            self.max_gap = self.max_gap.max(gap.abs());
+            self.wide_gap |= !(0. ..=scale::LABEL_METRIC_LIMIT).contains(&gap);
+        }
+        Ok(())
+    }
     fn paint_scalar(&mut self, tag: u8, value: f64) -> Result<()> {
         match tag {
             31 | 32 => self.max_offset = self.max_offset.max(value.abs()),
@@ -321,8 +331,8 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
                     }
                     continue;
                 }
-                16 => {
-                    reach.max_font = reach.max_font.max(k.number()?);
+                16 | 49 | 50 => {
+                    reach.metric_key(tag, &mut k)?;
                     continue;
                 }
                 3 | 14 if exit => {
@@ -374,10 +384,6 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
             let value = k.signed()?;
             match tag {
                 31..=35 => reach.paint_scalar(tag, value)?,
-                49 | 50 => {
-                    reach.max_gap = reach.max_gap.max(value.abs());
-                    reach.wide_gap |= !(0. ..=scale::LABEL_METRIC_LIMIT).contains(&value);
-                }
                 78 => {
                     if !(1. / 65536. ..=65536.).contains(&value) {
                         return Err("animated layout scale outside supported range".into());
@@ -873,10 +879,10 @@ impl Spec {
     pub(super) fn decode(raw: &[u8], data: &[u8]) -> Result<(Self, Reach)> {
         let mut r = Reader(data);
         let reach = rows(&mut r, Mode::Run, raw)?;
-        if reach.has(16) && !reach.typography() {
+        let spec = Self::read(raw, data)?;
+        if reach.has(16) && !reach.typography() && spec.material.is_none() {
             return Err("font size keyframes require a metric table".into());
         }
-        let spec = Self::read(raw, data)?;
         check_duration(spec.ms, spec.cycles)?;
         Ok((spec, reach))
     }

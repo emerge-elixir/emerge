@@ -116,7 +116,7 @@ fn take<'a>(tag: u8, r: &mut Reader<'a>) -> Result<&'a [u8]> {
         4 | 36 => {
             r.spacing(tag)?;
         }
-        31..=35 => {
+        16 | 31..=35 | 49 | 50 => {
             r.take(8)?;
         }
         _ => return Err("unsupported compound material field".into()),
@@ -130,12 +130,12 @@ pub(super) fn detect(mut r: Reader, frames: usize) -> Option<Materials> {
     for _ in 0..frames {
         let mut row = Reader(r.block().ok()?);
         let n = row.count().ok()?;
-        if !(2..=16).contains(&n) {
+        if !(2..=19).contains(&n) {
             return None;
         }
         for _ in 0..n {
             let tag = row.byte().ok()?;
-            if !matches!(tag, 1..=4 | 12..=15 | 17 | 31..=36 | 52 | 63) {
+            if !matches!(tag, 1..=4 | 12..=17 | 31..=36 | 49 | 50 | 52 | 63) {
                 return None;
             }
             let data = take(tag, &mut row).ok()?;
@@ -192,6 +192,7 @@ pub(super) fn validate(r: &mut Reader, frames: usize, table: Materials) -> Resul
                 let mut v = Reader(data);
                 match tag {
                     1 | 2 => reach.size_key(tag, &mut v, false)?,
+                    16 | 49 | 50 => reach.metric_key(tag, &mut v)?,
                     31..=35 => reach.paint_scalar(tag, v.signed()?)?,
                     3 => {
                         form[0] = Some(data[0]);
@@ -229,10 +230,10 @@ pub(super) fn validate(r: &mut Reader, frames: usize, table: Materials) -> Resul
     Ok(reach)
 }
 // Unlike regular compound tables, validated exits may include layout
-// transforms, metrics and one independently bound file.
+// transforms and one independently bound file.
 pub(super) fn sample<'a>(tag: u8, r: &mut Reader<'a>) -> &'a [u8] {
     match (tag, r.0) {
-        (16 | 49 | 50 | 78 | LAYOUT_TURN, _) => r.take(8).unwrap(),
+        (78 | LAYOUT_TURN, _) => r.take(8).unwrap(),
         (12, [2, _, hi, lo, ..]) => r
             .take(5 + usize::from(u16::from_be_bytes([*hi, *lo])))
             .unwrap(),

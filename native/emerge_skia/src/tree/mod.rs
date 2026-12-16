@@ -436,6 +436,7 @@ enum MotionEffect {
     Material {
         font: bool,
         alpha: bool,
+        font_size: bool,
     },
     FontMetrics, // sampled strike demand, not a local layout scale
     Enter,
@@ -571,6 +572,10 @@ impl MotionEffect {
         matches!(
             self,
             Self::FontMetrics
+                | Self::Material {
+                    font_size: true,
+                    ..
+                }
                 | Self::Frozen {
                     font_size: true,
                     ..

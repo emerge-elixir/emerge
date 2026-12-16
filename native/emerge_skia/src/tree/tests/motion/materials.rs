@@ -1546,6 +1546,57 @@ fn detached_type_sizes_validate_unseen_rows_and_only_regular_tables_admit_a_live
 }
 
 #[test]
+fn a_shadow_and_size_clock_funds_sampled_strikes_but_does_not_authorize_an_entrance() {
+    let fields = |step: f64| {
+        [
+            number(16, 10. + step * 4.),
+            shadow(step, 3., [0, 0, 0, 128]),
+            number(35, 1. - 0.125 * step),
+        ]
+    };
+    let mut run = keyframes(
+        &[block(&fields(0.)), block(&fields(4.))],
+        400.,
+        "linear",
+        &[0],
+    );
+    let doc = |attrs: &[Bytes]| {
+        upload(&[
+            node(1, 4, block(&[&[px(1, 72.)][..], attrs].concat()), &[2]),
+            node(2, 7, block(&[vec![1, 0]]), &[3]),
+            node(3, 5, text("one two three"), &[]),
+        ])
+    };
+    let at = Instant::now();
+    for headroom in [0, 80] {
+        let mut t = Tree::for_session(headroom);
+        Publisher::new(headroom)
+            .apply(&doc(std::slice::from_ref(&run)), 1.)
+            .unwrap()
+            .install_at(&mut t, at);
+        present_initial(&mut t, at, 100., 140., 1.);
+        assert!(
+            t.elements.attrs[t.elements.ids[&1]]
+                .motion_effect
+                .samples_font_size()
+        );
+        for step in 0..=4 {
+            let plain = doc(&fields(step as f64));
+            disjoint::ordinary_pose(
+                &mut t,
+                at + Duration::from_millis(100 * step),
+                plain,
+                [100., 140.],
+            );
+        }
+    }
+    run[0] = 66;
+    let entrance = doc(&[run]);
+    assert!(Publisher::new(0).apply(&entrance, 1.).is_err());
+    assert!(Tree::default().upload(&entrance).is_err());
+}
+
+#[test]
 fn unequal_solid_rows_keep_their_ink_and_translation_at_each_segment() {
     let at = Instant::now();
     let a = vec![12, 0, 2, 0, 3, b'r', b'e', b'd'];

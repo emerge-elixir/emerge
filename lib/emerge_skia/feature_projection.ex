@@ -1938,6 +1938,7 @@ defmodule EmergeSkia.FeatureProjection do
 
   # A solid interaction color can temporarily replace a sampled gradient.
   @box_keys [:padding, :spacing, :spacing_xy, :border_width, :border_radius]
+  @typography [:font_color | @metrics]
   defp compound_table?(%{keyframes: [first | _]} = spec),
     do: map_size(first) >= 2 and material_table?(spec)
 
@@ -1947,13 +1948,18 @@ defmodule EmergeSkia.FeatureProjection do
   end
 
   defp compound_material?(kind, attrs, %{keyframes: [first | _] = rows} = spec) do
-    compound_table?(spec) and (kind in @containers or kind == :image) and
+    typography? = kind in @typography_owners and Map.keys(first) -- @typography == []
+
+    compound_table?(spec) and (kind in @containers or kind == :image or typography?) and
       (not Map.has_key?(first, :svg_color) or (kind == :image and attrs[:svg_expected] == true)) and
       size_styles?(attrs, true, true) and
       Enum.all?(rows, fn row ->
         Enum.all?(row, fn
           {field, {:px, _}} when field in [:width, :height] ->
             kind == :el
+
+          {field, n} when field in @metrics ->
+            kind in @typography_owners and is_number(n)
 
           {field, n} when field in [:move_x, :move_y, :rotate, :scale, :alpha] ->
             is_number(n)
@@ -1990,9 +1996,11 @@ defmodule EmergeSkia.FeatureProjection do
       not scaled? and fields in [[:background], [:font_color], [:border_color], [:svg_color]] and
           gradient_table?(spec.keyframes, hd(fields)) ->
         size_styles?(attrs, true, true) and
-          if fields == [:svg_color],
-            do: kind == :image and attrs[:svg_expected] == true,
-            else: kind == :el
+          case fields do
+            [:svg_color] -> kind == :image and attrs[:svg_expected] == true
+            [:font_color] -> kind in @typography_owners
+            _ -> kind == :el
+          end
 
       kind in @paint_boxes and match?({:image, _, _}, first[:background]) ->
         keys = Enum.filter([:font_color, :border_color], &Map.has_key?(first, &1))
@@ -2014,7 +2022,7 @@ defmodule EmergeSkia.FeatureProjection do
       ) ->
         false
 
-      not scaled? and fields -- [:font_size, :font_color | gaps] == [] and
+      not scaled? and fields -- @typography == [] and
         kind in @typography_owners and
           (:font_color not in fields or solid_rows?(spec.keyframes, [:font_color])) ->
         true
