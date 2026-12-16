@@ -33,6 +33,7 @@ pub(in crate::session) fn verify(
             )),
         };
         let mut painter = GeometryPainter::default();
+        let mut direct = GeometryPainter::default();
         let mut pinned = None;
         let mut check = |producer: &mut Producer,
                          port: &mut Port,
@@ -40,7 +41,7 @@ pub(in crate::session) fn verify(
                          i: usize,
                          scene: Scene| {
             let reference = producer
-                .draw(false, |s| painter.record(s.canvas(), &scene))
+                .draw(false, |s| direct.record(s.canvas(), &scene))
                 .unwrap();
             let export = port.draw(producer, false, &mut painter, &scene).unwrap();
             let expected = read(&reference, layout);
@@ -92,6 +93,9 @@ pub(in crate::session) fn verify(
             }
             port.check_edits(limit);
         }
+        assert_eq!(direct.combined, 0);
+        assert!(painter.combined > 0);
+        eprintln!("{api} {layout:#x} combined runs {}", painter.combined);
         drop(producer);
         let (export, expected) = pinned.unwrap();
         assert!(read(&export, layout) == expected);

@@ -13,6 +13,9 @@ use skrifa::{
 };
 use std::collections::{HashMap, VecDeque};
 
+#[cfg(feature = "bench-diagnostics")]
+mod batch;
+
 struct Pen(Builder);
 impl OutlinePen for Pen {
     fn move_to(&mut self, x: f32, y: f32) {
@@ -35,9 +38,11 @@ impl OutlinePen for Pen {
 #[derive(Clone)]
 enum Outline {
     Mesh(Vertices),
+    #[cfg(feature = "bench-diagnostics")]
+    Batch(Vertices, std::sync::Arc<batch::Triangles>),
     Synthetic(skia_safe::Path),
 }
-fn mesh(face: text::Face, size: f32, id: u16) -> Result<Option<Outline>, String> {
+fn mesh(face: text::Face, size: f32, id: u16, _batch: bool) -> Result<Option<Outline>, String> {
     // Synthetic embolden/skew changes the outline, not just the advance.
     if face.synthetic() {
         return Ok(face.font(size).get_path(id).map(Outline::Synthetic));
@@ -77,6 +82,13 @@ fn mesh(face: text::Face, size: f32, id: u16) -> Result<Option<Outline>, String>
         .indices()
         .ok_or("missing triangle indices")?
         .copy_from_slice(&buf.indices);
+    #[cfg(feature = "bench-diagnostics")]
+    if _batch {
+        return Ok(Some(Outline::Batch(
+            builder.detach(),
+            batch::Triangles::from(buf).into(),
+        )));
+    }
     Ok(Some(Outline::Mesh(builder.detach())))
 }
 type MeshKey = (text::Face, u32, u16);
@@ -89,6 +101,8 @@ pub(crate) struct GeometryPainter {
     meshes: HashMap<MeshKey, Option<Outline>>,
     fifo: VecDeque<(MeshKey, usize)>,
     bytes: usize,
+    #[cfg(all(test, feature = "bench-diagnostics"))]
+    pub(crate) combined: usize,
 }
 impl GeometryPainter {
     // Evict only what a miss needs. Clearing the entire table at capacity
@@ -96,6 +110,8 @@ impl GeometryPainter {
     fn remember(&mut self, key: MeshKey, outline: &Option<Outline>, budget: usize) {
         let bytes = match outline {
             Some(Outline::Mesh(v)) => v.approximate_size(),
+            #[cfg(feature = "bench-diagnostics")]
+            Some(Outline::Batch(v, data)) => v.approximate_size() + data.bytes(),
             Some(Outline::Synthetic(path)) => path.approximate_bytes_used(),
             None => 0,
         };
@@ -171,6 +187,17 @@ impl GeometryPainter {
                     .map(|f| f.get(text::StrikeKey::new(run.face, run.size)));
                 let custom = strike.and_then(|s| s.outlines());
                 let sampled = strike.and_then(|s| s.sampled_custom_font());
+                #[cfg(feature = "bench-diagnostics")]
+                let batch = replay.port.is_some()
+                    && sampled.is_none()
+                    && custom.is_none()
+                    && !run.face.synthetic();
+                #[cfg(not(feature = "bench-diagnostics"))]
+                let batch = false;
+                #[cfg(feature = "bench-diagnostics")]
+                if batch && self.batch(canvas, &run, paint) {
+                    return Ok(());
+                }
                 for (&id, p) in run.ids.iter().zip(run.positions) {
                     let key = (run.face, run.size.to_bits(), id);
                     let prepared;
@@ -187,7 +214,7 @@ impl GeometryPainter {
                     } else if let Some(cached) = self.meshes.get(&key) {
                         cached
                     } else {
-                        prepared = mesh(run.face, run.size, id)?;
+                        prepared = mesh(run.face, run.size, id, batch)?;
                         self.remember(key, &prepared, OUTLINE_BYTES);
                         &prepared
                     };
@@ -205,6 +232,10 @@ impl GeometryPainter {
                         let paint = anchored.as_ref().unwrap_or(paint);
                         match m {
                             Outline::Mesh(v) => {
+                                canvas.draw_vertices(v, BlendMode::SrcOver, paint);
+                            }
+                            #[cfg(feature = "bench-diagnostics")]
+                            Outline::Batch(v, _) => {
                                 canvas.draw_vertices(v, BlendMode::SrcOver, paint);
                             }
                             Outline::Synthetic(path) => {
@@ -231,7 +262,7 @@ mod tests {
             .map('A')
             .unwrap()
             .to_u32() as u16;
-        let a = mesh(face, 16., id).unwrap();
+        let a = mesh(face, 16., id, false).unwrap();
         let Some(Outline::Mesh(v)) = &a else {
             panic!("expected a mesh")
         };
@@ -260,13 +291,13 @@ mod tests {
         for f in [Family::Sans, Family::Mono].map(text::Face::from) {
             let font = FontRef::new(f.bytes()).unwrap();
             assert!(
-                mesh(f, 16., u16::MAX).is_err(),
+                mesh(f, 16., u16::MAX, false).is_err(),
                 "a missing outline is not an empty or bitmap glyph"
             );
             for c in " Moves:123Coral".chars() {
                 let id = font.charmap().map(c).unwrap();
                 assert_eq!(
-                    mesh(f, 16., id.to_u32() as u16).unwrap().is_some(),
+                    mesh(f, 16., id.to_u32() as u16, false).unwrap().is_some(),
                     c != ' '
                 );
             }
