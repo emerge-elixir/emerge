@@ -151,7 +151,7 @@ impl GeometryPainter {
         scene: &Scene,
         cache: &mut PortCache,
         can_replace: bool,
-        capture: Option<&dyn Fn(skia_safe::IRect, bool) -> recording::port::Capture>,
+        capture: Option<&recording::port::Store<'_>>,
     ) -> Result<(), String> {
         if !cache.begin(scene) {
             return self.record(canvas, scene);

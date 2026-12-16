@@ -35,6 +35,7 @@ pub(in crate::session) fn verify(
         let mut painter = GeometryPainter::default();
         let mut direct = GeometryPainter::default();
         let mut pinned = None;
+        let mut refreshed = None;
         let quota = crate::tree::storage::Quota::detached_inline();
         let mut check = |producer: &mut Producer,
                          port: &mut Port,
@@ -67,12 +68,17 @@ pub(in crate::session) fn verify(
                     port.cache.stats()
                 );
             }
+            // Query only after external acquisition, without a flush.
+            #[cfg(feature = "opengl")]
+            let private = port.cache.private_texture();
+            #[cfg(not(feature = "opengl"))]
+            let private: Option<u32> = None;
             if pinned.is_none() && port.cache.stats().hits > 0 {
                 pinned = Some((export, expected, grant));
-            } else {
-                drop(export);
-                drop(grant);
+            } else if refreshed.is_none() && port.cache.stats().stores > 1 && private.is_some() {
+                refreshed = Some((export, expected, grant));
             }
+            private
         };
         let mut batch = GeometryPainter::default();
         for (trace, _, frames) in port_frames() {
@@ -93,8 +99,17 @@ pub(in crate::session) fn verify(
         for limit in [usize::MAX, 917_504] {
             for (trace, reuse, frames) in port_frames() {
                 let mut port = Port::new(&producer, SIZE, limit);
+                let mut texture = None;
                 for (i, scene) in frames.enumerate() {
-                    check(&mut producer, &mut port, &mut painter, &trace, i, scene);
+                    let private = check(&mut producer, &mut port, &mut painter, &trace, i, scene);
+                    // Every renewal must keep the original private texture.
+                    if api == "opengl" && limit == 917_504 && reuse && i > 0 {
+                        let id = private.unwrap();
+                        assert_ne!(id, 0);
+                        assert_eq!(*texture.get_or_insert(id), id);
+                    } else {
+                        assert!(private.is_none());
+                    }
                     #[cfg(feature = "opengl")]
                     assert_eq!(
                         port.can_prepare(),
@@ -107,7 +122,7 @@ pub(in crate::session) fn verify(
                 if reuse {
                     assert!(stats.hits > 100 && stats.stores > 0);
                     if limit != usize::MAX {
-                        port.check_single(limit);
+                        port.check_single(limit, api == "opengl");
                     }
                 } else {
                     assert_eq!((stats.hits, stats.stores), (0, 0));
@@ -126,9 +141,13 @@ pub(in crate::session) fn verify(
                 }
                 check(&mut producer, &mut port, &mut painter, &limit, i, scene);
                 if limit == 327_680 && i == 5 {
-                    // A reversal can reuse the original anchor during the
-                    // delay, but the edit on the very next frame cannot.
-                    port.assert_deferred();
+                    // The reversal must reuse the private GL refresh or the
+                    // deferred anchor. The very next edit cannot use either.
+                    if api == "opengl" {
+                        port.assert_refreshed();
+                    } else {
+                        port.assert_deferred();
+                    }
                     assert_eq!(port.cache.stats().hits, hits + 1);
                 }
                 if i % 6 == 0 || i == 4 && limit == usize::MAX {
@@ -141,9 +160,10 @@ pub(in crate::session) fn verify(
         assert!(painter.combined > 0);
         eprintln!("{api} {layout:#x} combined runs {}", painter.combined);
         drop(producer);
-        let (export, expected, grant) = pinned.unwrap();
-        assert!(read(&export, layout) == expected);
-        drop((export, grant));
+        assert_eq!(refreshed.is_some(), api == "opengl");
+        for (export, expected, _grant) in [Some(pinned.unwrap()), refreshed].into_iter().flatten() {
+            assert!(read(&export, layout) == expected);
+        }
         assert_eq!(quota.bytes().0, 0);
     }
 }

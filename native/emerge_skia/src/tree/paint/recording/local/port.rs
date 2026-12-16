@@ -114,10 +114,12 @@ impl Sample {
 }
 struct Stored {
     sample: Sample,
-    image: Image,
-    // Raster snapshots share the surface's pixels. No other reader gets
-    // this image; drop it before overwriting the same allocation.
-    surface: Option<skia_safe::Surface>,
+    pixels: Pixels,
+}
+enum Pixels {
+    Snapshot(Image),
+    Raster(Image, skia_safe::Surface),
+    Private(skia_safe::Surface),
 }
 // Only a denied renewal can leave the verified image in place. A failed
 // transfer releases the old image, never its completion proof.
@@ -127,16 +129,19 @@ struct Stored {
 )]
 pub(crate) enum Capture {
     Replace(Image),
+    Private(skia_safe::Surface),
     Keep,
     Discard,
 }
 
-// Borrow the target only for this replay. A GPU store must use a strict
-// subset snapshot, never a full image which could alias a leased export.
+// Borrow the target only for this replay. Copy only the port into private
+// storage, never retain an alias of the leased export.
+pub(in crate::tree::paint) type Store<'a> =
+    dyn Fn(IRect, bool, Option<skia_safe::Surface>) -> Capture + 'a;
 pub(in crate::tree::paint) struct Run<'a> {
     pub cache: &'a Cache,
     pub can_replace: bool,
-    pub capture: Option<&'a dyn Fn(IRect, bool) -> Capture>,
+    pub capture: Option<&'a Store<'a>>,
 }
 #[derive(Default)]
 struct State {
@@ -170,11 +175,30 @@ impl Cache {
         state.stored = None;
         state.previous = None;
     }
+    #[cfg(all(
+        test,
+        target_os = "linux",
+        feature = "wayland",
+        feature = "vulkan",
+        feature = "opengl"
+    ))]
+    pub(crate) fn private_texture(&mut self) -> Option<u32> {
+        let Pixels::Private(surface) = &mut self.state.get_mut().stored.as_mut()?.pixels else {
+            return None;
+        };
+        let image = surface.make_temporary_image().unwrap();
+        let (texture, _) =
+            skia_safe::gpu::images::get_backend_texture_from_image(&image, false).unwrap();
+        Some(texture.gl_texture_info().unwrap().id)
+    }
     #[cfg(test)]
     pub(in crate::tree) fn snapshot_address(&mut self) -> *const std::ffi::c_void {
         let entry = self.state.get_mut().stored.as_mut().unwrap();
-        let pixels = entry.surface.as_mut().unwrap().peek_pixels().unwrap();
-        assert_eq!(pixels.addr(), entry.image.peek_pixels().unwrap().addr());
+        let Pixels::Raster(image, surface) = &mut entry.pixels else {
+            panic!()
+        };
+        let pixels = surface.peek_pixels().unwrap();
+        assert_eq!(pixels.addr(), image.peek_pixels().unwrap().addr());
         assert_eq!(pixels.row_bytes(), pixels.width() as usize * 4);
         pixels.addr()
     }
@@ -282,7 +306,7 @@ impl Run<'_> {
         replay: Replay<'_>,
         background: u32,
     ) -> Result<bool, String> {
-        let mut state = self.cache.state.borrow_mut();
+        let state = &mut *self.cache.state.borrow_mut();
         // At most one composite and one store per frame. Skip cheap windows.
         if state.used
             || w.counts[1] < 64
@@ -348,7 +372,7 @@ impl Run<'_> {
         // edge must still run their full program. Prices in ns are initial
         // CPU estimates from the Cards direct, copy and cold-store controls.
         // Keep initial admission and hit thresholds fixed. Only replacement
-        // on a two-generation GPU owner uses batched edge prices below.
+        // or in-place GPU refresh uses batched edge prices below.
         let transfer = pixels as u64 * 14 / 100;
         let composite = 4_000 + transfer;
         let skipped = |band: IRect| -> u64 {
@@ -373,7 +397,7 @@ impl Run<'_> {
                 .filter(|last| last.content != content)
                 .and_then(|last| last.overlap(now))
         };
-        let renewal = if let Some(entry) = &state.stored
+        let renewal = if let Some(entry) = &mut state.stored
             && let Some(band) = entry.sample.overlap(now)
             && let saved = skipped(band)
             && saved > composite
@@ -386,11 +410,18 @@ impl Run<'_> {
             {
                 let _clip = AutoCanvasRestore::guard(canvas, true);
                 canvas.clip_rect(Bounds::from(band), None, false);
-                canvas.draw_image(
-                    &entry.image,
-                    (source.left as f32, source.top as f32),
-                    Some(&paint),
-                );
+                let at = (source.left as f32, source.top as f32);
+                match &mut entry.pixels {
+                    Pixels::Snapshot(image) | Pixels::Raster(image, _) => {
+                        canvas.draw_image(image, at, Some(&paint));
+                    }
+                    Pixels::Private(surface) => surface.draw(
+                        canvas,
+                        at,
+                        skia_safe::SamplingOptions::default(),
+                        Some(&paint),
+                    ),
+                }
             }
             for edge in [
                 IRect {
@@ -427,7 +458,7 @@ impl Run<'_> {
                 let Some(next) = recent() else {
                     return false;
                 };
-                if !self.can_replace {
+                if !self.can_replace && !matches!(entry.pixels, Pixels::Private(_)) {
                     return 3 * skipped(next) > 3 * saved + transfer;
                 }
                 // Experimental GPU prices in ns. Don't wait for the back
@@ -461,8 +492,13 @@ impl Run<'_> {
         // sample and its pixels together. The next draw must still prove its
         // own band against them. Never replay a finished frame a second time.
         let capture = if let Some(snapshot) = self.capture {
-            match snapshot(device, renewal) {
-                Capture::Replace(image) => Some((image, None)),
+            let buffer = state.stored.as_ref().and_then(|entry| match &entry.pixels {
+                Pixels::Private(surface) => Some(surface.clone()),
+                _ => None,
+            });
+            match snapshot(device, renewal, buffer) {
+                Capture::Private(surface) => Some(Pixels::Private(surface)),
+                Capture::Replace(image) => Some(Pixels::Snapshot(image)),
                 Capture::Keep if renewal => return Ok(true),
                 Capture::Keep | Capture::Discard => {
                     state.stored = None;
@@ -472,12 +508,11 @@ impl Run<'_> {
         } else {
             capture_raster(canvas, device, state.stored.take())
         };
-        if let Some((image, surface)) = capture {
+        if let Some(backing) = capture {
             let sample = state.previous.take().unwrap();
             state.stored = Some(Stored {
                 sample,
-                image,
-                surface,
+                pixels: backing,
             });
             state.age = 0;
             state.stats.stores += 1;
@@ -487,19 +522,17 @@ impl Run<'_> {
     }
 }
 
-fn capture_raster(
-    canvas: &Canvas,
-    device: IRect,
-    previous: Option<Stored>,
-) -> Option<(Image, Option<skia_safe::Surface>)> {
+fn capture_raster(canvas: &Canvas, device: IRect, previous: Option<Stored>) -> Option<Pixels> {
     let info = canvas.image_info().with_dimensions(device.size());
     let buffer = previous.and_then(|entry| {
         let Stored {
             sample,
-            image,
-            surface,
-        } = entry;
-        let mut surface = surface?;
+            pixels: Pixels::Raster(image, mut surface),
+        } = entry
+        else {
+            return None;
+        };
+        // The snapshot shares raster storage. Drop the sole reader first.
         drop(image);
         if sample.port.device.size() != device.size() {
             return None;
@@ -513,7 +546,7 @@ fn capture_raster(
         && canvas.read_pixels_to_pixmap(&mut dst, (device.left, device.top))
         && let Some(image) = surface.image_snapshot_with_bounds(info.bounds())
     {
-        Some((image, Some(surface)))
+        Some(Pixels::Raster(image, surface))
     } else {
         None
     }

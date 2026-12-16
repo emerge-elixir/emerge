@@ -12,12 +12,21 @@ impl Port {
         assert_eq!(self.cache.stats().stores, 1);
         assert!(self.cache.resident());
     }
-    pub(in crate::session::prime_output) fn check_single(&self, limit: usize) {
+    pub(in crate::session::prime_output) fn assert_refreshed(&self) {
+        assert_eq!(self.account.stats.denied, 0);
+        assert_eq!(self.account.defer_store, 0);
+        assert!(self.cache.stats().stores > 1);
+        assert!(self.cache.resident());
+    }
+    pub(in crate::session::prime_output) fn check_single(&self, limit: usize, gl: bool) {
         let stats = self.cache.stats();
         let charges = &self.account.stats;
         assert_eq!(charges.peak_charged, limit);
         assert_eq!(charges.failed, 0);
-        if stats.stores > 1 || charges.denied > 0 {
+        if gl {
+            assert_eq!(charges.denied, 0);
+            assert_eq!(stats.hits, 127);
+        } else if stats.stores > 1 || charges.denied > 0 {
             assert!(charges.denied > 0);
             // One direct refresh per denied renewal, not eight lost hits.
             assert!(stats.hits + charges.denied as u64 >= 126);
@@ -36,6 +45,7 @@ impl Port {
         } else {
             assert!(stats.hits > 0);
             if limit == 327_680 {
+                // The scaled port no longer fits, even with private storage.
                 assert!(charges.denied > 0);
             } else {
                 assert_eq!(charges.trims, 1);
@@ -98,20 +108,29 @@ fn denied_roll_keeps_the_anchor_but_not_a_miss_or_an_unfunded_replacement() {
     a.finish(true, || Completion::Done);
     let mut s = skia_safe::surfaces::raster_n32_premul((32, 32)).unwrap();
     let rect = IRect::from_wh(16, 16);
-    assert!(matches!(a.capture(&mut s, rect, true), PortCapture::Keep));
-    assert_eq!((a.backoff, a.defer_store), (0, RETRY));
-    assert!(matches!(a.capture(&mut s, rect, true), PortCapture::Keep));
     assert!(matches!(
-        a.capture(&mut s, rect, false),
+        a.capture(&mut s, rect, true, None),
+        PortCapture::Keep
+    ));
+    assert_eq!((a.backoff, a.defer_store), (0, RETRY));
+    assert!(matches!(
+        a.capture(&mut s, rect, true, None),
+        PortCapture::Keep
+    ));
+    assert!(matches!(
+        a.capture(&mut s, rect, false, None),
         PortCapture::Discard
     ));
     a.defer_store = 1;
     // A transient denial needn't evict on the last suppressed draw.
     a.limit = 2 * GRANULE;
-    assert!(matches!(a.capture(&mut s, rect, true), PortCapture::Keep));
+    assert!(matches!(
+        a.capture(&mut s, rect, true, None),
+        PortCapture::Keep
+    ));
     a.limit = GRANULE;
     assert!(matches!(
-        a.capture(&mut s, rect, true),
+        a.capture(&mut s, rect, true, None),
         PortCapture::Discard
     ));
     assert_eq!((a.stats.denied, a.stats.failed), (1, 0));
@@ -126,12 +145,45 @@ fn denied_roll_keeps_the_anchor_but_not_a_miss_or_an_unfunded_replacement() {
 }
 
 #[test]
+fn private_resize_retires_the_original_credit_before_another_claim() {
+    let mut a = Account::default();
+    a.limit = GRANULE;
+    a.texture_target = true;
+    assert!(a.reserve(GRANULE));
+    a.resident = GRANULE;
+    let mut target = skia_safe::surfaces::raster_n32_premul((32, 32)).unwrap();
+    let old = target.new_surface_with_dimensions((16, 16)).unwrap();
+    // Same rounded price but different dimensions: never relabel the old pixels.
+    assert!(matches!(
+        a.capture(&mut target, IRect::from_wh(17, 16), false, Some(old)),
+        PortCapture::Discard
+    ));
+    let (read, mut write) = UnixStream::pair().unwrap();
+    a.finish(false, || {
+        Completion::Pending(read.try_clone().unwrap().into())
+    });
+    assert_eq!(a.charged, GRANULE);
+    assert!(!a.reserve(GRANULE));
+    write.write_all(b"done").unwrap();
+    a.collect();
+    assert_eq!(a.charged, 0);
+    // A renderable surface alone isn't proof of a GPU texture.
+    assert!(matches!(
+        a.capture(&mut target, IRect::from_wh(17, 16), false, None),
+        PortCapture::Discard
+    ));
+    assert_eq!((a.stats.failed, a.backoff), (1, 120));
+    a.finish(false, || Completion::Done);
+    assert_eq!(a.charged, 0);
+}
+
+#[test]
 fn failed_capture_backs_off_without_retaining_a_non_texture() {
     let mut a = Account::default();
     a.limit = GRANULE;
     let mut s = skia_safe::surfaces::raster_n32_premul((32, 32)).unwrap();
     assert!(matches!(
-        a.capture(&mut s, IRect::from_wh(16, 16), false),
+        a.capture(&mut s, IRect::from_wh(16, 16), false, None),
         PortCapture::Discard
     ));
     assert_eq!(a.stats.failed, 1);

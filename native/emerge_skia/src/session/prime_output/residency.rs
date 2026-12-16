@@ -88,6 +88,7 @@ struct Stats {
 #[derive(Default)]
 struct Account {
     limit: usize,
+    texture_target: bool,
     slot: Option<usize>,
     charged: usize,
     resident: usize,
@@ -142,10 +143,37 @@ impl Account {
         self.stats.peak_charged = self.stats.peak_charged.max(self.charged);
         true
     }
-    fn capture(&mut self, surface: &mut Surface, rect: IRect, renewal: bool) -> PortCapture {
+    // Both surfaces are textures on the same Ganesh context. Surface::draw
+    // orders the old band's read, this overwrite and the later chrome. No
+    // snapshot of either surface survives to force a copy on write. The
+    // private target stays charged through its final submission as usual.
+    fn refresh(surface: &mut Surface, rect: IRect, mut dst: Surface) -> PortCapture {
+        let mut copy = skia_safe::Paint::default();
+        copy.set_blend_mode(skia_safe::BlendMode::Src);
+        surface.draw(
+            dst.canvas(),
+            (-(rect.left as f32), -(rect.top as f32)),
+            skia_safe::SamplingOptions::default(),
+            Some(&copy),
+        );
+        PortCapture::Private(dst)
+    }
+    fn capture(
+        &mut self,
+        surface: &mut Surface,
+        rect: IRect,
+        renewal: bool,
+        buffer: Option<Surface>,
+    ) -> PortCapture {
         // Strict, exact-fit, non-mipmapped RGBA8 copy. Credits include
         // rounding, not a claim about physical device allocation size.
         let bytes = (rect.width() as usize * rect.height() as usize * 4).next_multiple_of(GRANULE);
+        if let Some(dst) = buffer {
+            if dst.image_info().dimensions() != rect.size() || self.resident != bytes {
+                return PortCapture::Discard;
+            }
+            return Self::refresh(surface, rect, dst);
+        }
         if self.defer_store != 0 {
             // If two generations can *never* fit and we're still moving
             // away, retire after this hit. The next frame can capture its
@@ -166,7 +194,16 @@ impl Account {
             self.backoff = RETRY;
             return PortCapture::Discard;
         }
-        let image = surface.image_snapshot_with_bounds(rect).filter(|image| {
+        // When a second generation cannot fit, use one private renderable
+        // texture instead. Validate it once and drop the view before drawing.
+        let mut private = None;
+        let image = if self.texture_target && bytes > self.limit / 2 && self.resident == 0 {
+            private = surface.new_surface_with_dimensions(rect.size());
+            private.as_mut().and_then(Surface::make_temporary_image)
+        } else {
+            surface.image_snapshot_with_bounds(rect)
+        }
+        .filter(|image| {
             image.is_texture_backed()
                 && image.dimensions() == rect.size()
                 && (1..=bytes).contains(&image.texture_size())
@@ -174,7 +211,12 @@ impl Account {
         if let Some(image) = image {
             self.stats.peak_texture = self.stats.peak_texture.max(image.texture_size());
             self.resident = bytes;
-            PortCapture::Replace(image)
+            if let Some(dst) = private {
+                drop(image);
+                Self::refresh(surface, rect, dst)
+            } else {
+                PortCapture::Replace(image)
+            }
         } else {
             self.stats.failed += 1;
             self.backoff = 120;
@@ -225,8 +267,12 @@ impl Port {
                 Producer::Gl(_) => None,
             };
         }
-        #[cfg(not(feature = "vulkan"))]
-        let _ = device;
+        // GL wraps the exported EGLImage as a texture. A Vulkan export can
+        // be render-target-only: sampling it might copy the entire target.
+        #[cfg(feature = "opengl")]
+        {
+            port.account.texture_target = matches!(device, Producer::Gl(_));
+        }
         port
     }
     // A selector-only control for disjoint jumps. Exclude mount, then
@@ -295,8 +341,8 @@ impl Port {
             if bypass {
                 return painter.record(s.canvas(), scene);
             }
-            // Price an earlier roll only if both generations fit locally.
-            // Actual capture still has to claim the bytes and prove retirement.
+            // A new generation needs headroom; refreshing a private surface
+            // uses its original charge. Neither bypasses final retirement.
             let can_replace = a.fits_replacement();
             let target = RefCell::new((s.clone(), &mut *a));
             painter.record_port(
@@ -304,10 +350,10 @@ impl Port {
                 scene,
                 &mut self.cache,
                 can_replace,
-                Some(&|rect, renewal| {
+                Some(&|rect, renewal, buffer| {
                     let mut target = target.borrow_mut();
                     let (surface, account) = &mut *target;
-                    account.capture(surface, rect, renewal)
+                    account.capture(surface, rect, renewal, buffer)
                 }),
             )
         });
