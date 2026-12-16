@@ -39,8 +39,10 @@ this is not evidence for subtree caching.
 
 [Forced layer checkpoint][forced]: the matched live counter and 4K marker
 show large savings, but a cheap rectangle loses. The [Vulkan fix][vk-fix]
-restores exact PRIME output for the counter. These are forced experiments,
-not rollout evidence.
+restores exact PRIME output for the counter. [Negotiated PRIME][tiled]
+removes the private composition surface for compatible tiled consumers.
+Use the selected output layout for both arms of future cache comparisons.
+The forced experiments are not rollout evidence.
 
 - [x] Replay deterministic sequences of sealed scenes on a fresh or cleared
       target, and separately drive the same updates through a live viewport
@@ -415,6 +417,7 @@ public policy knobs.
 [showcase]: checkpoints/performance/showcase-4k.md
 [forced]: checkpoints/performance/forced-layer.md
 [vk-fix]: checkpoints/performance/vulkan-prime-composition.md
+[tiled]: prime-modifiers.md
 [trace]: ../native/emerge_skia/src/tree/tests/layer_probe.rs
 [layers]: ../native/emerge_skia/src/tree/layers.rs
 [paint]: ../native/emerge_skia/src/tree/paint.rs
