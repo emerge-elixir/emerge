@@ -117,7 +117,7 @@ program reuse, motion, changed exposure and sampling phase on selected
 locals. On Cards, 119 unchanged programs moved on a warm pan without a
 single Compose job. Only 90 kept the same clipped region. Neither a ticket
 nor that observation proves pixel reuse. Flat ranges, general cause tracking
-and automatic admission remain open. Keep hints outside `Scene::same_drawing`.
+and general admission remain open. Keep hints outside `Scene::same_drawing`.
 Don't enlarge every slot just to count.
 
 ## 2. Make one whole-subtree substitution correct
@@ -216,12 +216,17 @@ strips. On Cards, replacing the overlap with `Src` cut median / p95 by
 same strips instead regressed reversal by over 5%. The full visibility
 observer also costs over 5% here. Don't ship either as the default policy.
 
-Next, test one port-level decision. Seal reach with the recording, prove
-an unchanged uniform backdrop without scanning the target, and measure
-selection and invalidation under churn. Keep transparent text, unknown
-backdrops and uncertain sampling direct. The forced probe uses the current
-writer, a separately verified backdrop and static content. It does not
-qualify installed readers, GPU paths or automatic caching.
+[Automatic CPU overlap][auto-port] now seals reach with the recording,
+requires a full opaque overwrite, checks ordered contributors and prices
+one candidate without the full observer. On Cards, native changed-frame
+median and p95 both fell over 40% on three reuse traces. Jumps, cheap
+labels and visible churn got no stores. Reusing the capture allocation
+turned a 5.2% live sweep p95 regression into a 19.0% same-build saving.
+Against direct without diagnostics, wheel input to binary receipt improved
+28.3% / 20.4% on reversal, 24.5% / 21.2% on advance and 27.1% / 19.9% on
+sweep (median / p95). Sweep still falls short in both series.
+This remains opt-in diagnostics for simple vertical windows. Keep unknown
+backdrops, unsupported scopes and uncertain sampling direct.
 
 - [ ] Hook [Window and selected segments][window] after existing projection.
       Compare direct replay, whole local rows, then fixed content-space strips
@@ -438,6 +443,7 @@ public policy knobs.
 [tiled]: prime-modifiers.md
 [trace]: ../native/emerge_skia/src/tree/tests/layer_probe.rs
 [visible]: checkpoints/performance/visible-scroll.md
+[auto-port]: checkpoints/performance/automatic-port.md
 [layers]: ../native/emerge_skia/src/tree/layers.rs
 [paint]: ../native/emerge_skia/src/tree/paint.rs
 [scroll]: retained-scroll-composition.md#measured-work-cards--view-source

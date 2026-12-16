@@ -149,6 +149,14 @@ Set `EMERGE_BENCH_VISIBLE=1` instead of forcing a layer to count selected
 local replay opportunities on PRIME without storing pixels. See the
 [visible scroll checkpoint][visible] for scope, counters and CPU controls.
 
+`bench/scroll_frames.exs` drives the Cards source view through headless
+raster input and binary frame delivery. Start separate VMs with the same
+`CARDS_WIRE` upload and matching `bench-diagnostics` build. Leave
+`EMERGE_BENCH_PORT` unset for direct, set it to `1` for automatic CPU
+overlap. See the [automatic port checkpoint][auto-port] for byte comparisons,
+release timing and the synthetic churn controls.
+
+[auto-port]: ../plans/checkpoints/performance/automatic-port.md
 [forced]: ../plans/checkpoints/performance/forced-layer.md
 [visible]: ../plans/checkpoints/performance/visible-scroll.md
 

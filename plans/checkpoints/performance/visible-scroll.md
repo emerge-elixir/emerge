@@ -184,7 +184,7 @@ as `$BIN`. The synthetic list tests do not require Cards.
 scripts/performance-lock.sh shared cargo test --release --locked \
   --manifest-path native/emerge_skia/Cargo.toml \
   --features wayland-all,presentation-probes,bench-diagnostics \
-  layer_probe -- --include-ignored --skip cost --test-threads=1
+  layer_probe -- --include-ignored --skip cost --skip prices --test-threads=1
 scripts/performance-lock.sh exclusive taskset -c 6 "$BIN" --ignored \
   --nocapture --test-threads=1 cards_scroll_cost cards_trace_cost
 ```
