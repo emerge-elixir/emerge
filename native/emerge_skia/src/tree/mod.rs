@@ -13,6 +13,8 @@ mod layers;
 mod multiline;
 mod nearby;
 mod paint;
+#[cfg(feature = "bench-diagnostics")]
+pub(crate) use paint::PortCache;
 #[cfg(all(
     feature = "bench-diagnostics",
     target_os = "linux",

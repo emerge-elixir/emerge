@@ -3,6 +3,8 @@
 use super::*;
 #[cfg(test)]
 mod member_tests;
+#[cfg(feature = "bench-diagnostics")]
+pub(crate) mod port;
 #[cfg(all(test, feature = "bench-diagnostics"))]
 pub(in crate::tree) mod scroll_probe;
 #[derive(Clone, Copy, PartialEq)]
@@ -10,6 +12,40 @@ struct SpanInput {
     paragraph: Attachment,
     revision: u64,
     size: [f32; 2],
+}
+// An inline continuation depends on its paragraph. An ordinary local can
+// instead carry the conservative reach used by the scroll selector. Never
+// borrow the writer's mutable Parts while replaying an installed frame.
+#[derive(Clone, Copy)]
+enum Input {
+    Span(SpanInput),
+    Ordinary {
+        #[cfg(feature = "bench-diagnostics")]
+        reach: Option<skia_safe::IRect>,
+    },
+}
+impl Default for Input {
+    fn default() -> Self {
+        Self::Ordinary {
+            #[cfg(feature = "bench-diagnostics")]
+            reach: None,
+        }
+    }
+}
+impl Input {
+    fn span(self) -> Option<SpanInput> {
+        match self {
+            Self::Span(s) => Some(s),
+            Self::Ordinary { .. } => None,
+        }
+    }
+    #[cfg(feature = "bench-diagnostics")]
+    fn reach(self) -> Option<skia_safe::IRect> {
+        match self {
+            Self::Ordinary { reach } => reach,
+            _ => None,
+        }
+    }
 }
 fn span_input(e: &Elements, l: &Layers, k: Key) -> Option<SpanInput> {
     let h = e.layout_parent(k)?;
@@ -240,7 +276,7 @@ pub(in crate::tree) struct Local {
     closed: u32,
     pub(super) origin: [f32; 2],
     body: Body,
-    span: Option<SpanInput>,
+    input: Input,
     floats: bool,
     pub(super) floating: bool,
     own: Option<(u64, bool)>,
@@ -281,7 +317,7 @@ impl Local {
         }
         self.key == b.key
             && self.origin == b.origin
-            && self.span == b.span
+            && self.input.span() == b.input.span()
             && self.n == b.n
             && self.floats == b.floats
             && self.marker == b.marker
@@ -309,7 +345,7 @@ impl Local {
     pub(in crate::tree::paint) fn valid(&self, e: &Elements, l: &Layers, k: Key, s: usize) -> bool {
         self.key == Some(Attachment(k, e.slots[k].attachment))
             && self.stamp == l.parts.at(k).side(s).port.revision
-            && self.span == span_input(e, l, k)
+            && self.input.span() == span_input(e, l, k)
     }
     pub(in crate::tree::paint) fn placed_bounds(&self) -> skia_safe::Rect {
         let Body::Ink(draw, extent) = &self.body else {
@@ -601,7 +637,10 @@ impl Cache {
         ));
         let span = span_input(e, l, k);
         let origin = span.map_or(f, |s| l.paint[s.paragraph.0].frame);
-        if row.own != own || row.span != span || (row.marker != p.calls_children(s) && split) {
+        if row.own != own
+            || row.input.span() != span
+            || (row.marker != p.calls_children(s) && split)
+        {
             if let Some(outputs) = geometry.take() {
                 out.inline_base = span.map(|input| {
                     let h = input.paragraph.0;
@@ -643,7 +682,7 @@ impl Cache {
         }
         row.key = Some(key);
         row.stamp = p.side(s).port.revision;
-        row.span = span;
+        row.input = span.map(Input::Span).unwrap_or_default();
         row.origin = [origin.x, origin.y];
         row.floats = l.paragraphs.has_floats(k);
         row.floating = e.float_side(k).is_some();
@@ -708,7 +747,9 @@ impl Cache {
                     {
                         // Fresh ticket even when own ink survived but the child
                         // order was replaced. Copies in the frozen order keep it.
-                        let p = l.parts.at(k);
+                        if let Input::Ordinary { reach } = &mut row.input {
+                            *reach = port::coverage(p.reach(), row.counts[0]);
+                        }
                         row.closed = if p.separate_body
                             && !p.coupled
                             && !p.defer_clips

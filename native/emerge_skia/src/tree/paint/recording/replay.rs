@@ -18,6 +18,8 @@ pub(in crate::tree::paint) struct Replay<'a> {
     pub visible: Option<&'a std::cell::RefCell<layer_probe::visible::Trace>>,
     #[cfg(feature = "bench-diagnostics")]
     pub selected: u8,
+    #[cfg(feature = "bench-diagnostics")]
+    pub port: Option<&'a port::Cache>,
     #[cfg(all(test, feature = "bench-diagnostics"))]
     pub scroll: Option<&'a scroll_probe::Probe<'a>>,
 }
@@ -71,6 +73,8 @@ impl<'a> Replay<'a> {
             visible: None,
             #[cfg(feature = "bench-diagnostics")]
             selected: 0,
+            #[cfg(feature = "bench-diagnostics")]
+            port: None,
             #[cfg(all(test, feature = "bench-diagnostics"))]
             scroll: None,
             outer: None,
@@ -127,6 +131,7 @@ impl<'a> Replay<'a> {
         defer_clips: bool,
         call: Call,
         glyphs: &mut impl FnMut(&Canvas, GlyphPaintRun, &Paint) -> Result<(), String>,
+        _index: usize,
     ) -> Result<(), String> {
         let _save = skia_safe::AutoCanvasRestore::guard(canvas, true);
         let boundary = Boundary {
@@ -153,6 +158,8 @@ impl<'a> Replay<'a> {
         let replay = Replay {
             outer,
             limit: Some(limit),
+            #[cfg(feature = "bench-diagnostics")]
+            port: None, // only top-level windows on the base raster device
             ..self
         };
         match call {
@@ -162,11 +169,19 @@ impl<'a> Replay<'a> {
                 .expect("sealed band order")
                 .segment(0, s)
                 .draw(canvas, glyphs, replay),
-            Call::Window(k) => self
-                .tables
-                .get(k, 0)
-                .expect("sealed content")
-                .draw(canvas, glyphs, replay),
+            Call::Window(k) => {
+                let window = self.tables.get(k, 0).expect("sealed content");
+                #[cfg(feature = "bench-diagnostics")]
+                if !defer_clips
+                    && scope.plane == 0
+                    && let Some(cache) = self.port
+                    && let Some(color) = port::backdrop(d, _index, scope.mask, limit.body)
+                    && cache.draw(window, canvas, glyphs, replay, color)?
+                {
+                    return Ok(());
+                }
+                window.draw(canvas, glyphs, replay)
+            }
             Call::Children => self
                 .children
                 .expect("sealed child order")

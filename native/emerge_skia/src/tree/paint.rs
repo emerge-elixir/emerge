@@ -18,6 +18,8 @@ mod recording;
 mod row_run_tests;
 use pages::Buffer;
 use recording::Tables;
+#[cfg(feature = "bench-diagnostics")]
+pub(crate) use recording::port::Cache as PortCache;
 #[cfg(all(test, feature = "bench-diagnostics"))]
 pub(super) use recording::scroll_probe;
 pub(super) use recording::{DrawRoom, Local, Sites, Window, charge as recording_charge};
@@ -3021,10 +3023,24 @@ fn replay_range(
                 defer_clips,
                 ..
             } => {
-                replay.enter(canvas, draw, *scope, *clip, *defer_clips, *call, glyphs)?;
+                replay.enter(
+                    canvas,
+                    draw,
+                    *scope,
+                    *clip,
+                    *defer_clips,
+                    *call,
+                    glyphs,
+                    i - 1,
+                )?;
                 continue;
             }
             Command::Group { alpha, bounds, end } => {
+                // The raster port experiment captures only on the base device.
+                #[cfg(feature = "bench-diagnostics")]
+                {
+                    replay.port = None;
+                }
                 let bounds = bounds.resolved(
                     draw,
                     replay.children.map_or_else(Default::default, |c| c.bounds),

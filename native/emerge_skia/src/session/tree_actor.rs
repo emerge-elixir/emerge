@@ -520,6 +520,9 @@ impl Cpu {
     }
 }
 fn run_cpu(owner: &Owner, wake: &Wake, mut cpu: Cpu) -> Result<(), String> {
+    #[cfg(feature = "bench-diagnostics")]
+    let mut ports =
+        std::env::var_os("EMERGE_BENCH_PORT").map(|_| crate::tree::PortCache::default());
     let mut env = OwnedEnv::new();
     loop {
         if owner.lifecycle.stop.load(Ordering::Acquire) {
@@ -551,6 +554,10 @@ fn run_cpu(owner: &Owner, wake: &Wake, mut cpu: Cpu) -> Result<(), String> {
                         if gray {
                             scene.rasterize_gray()
                         } else {
+                            #[cfg(feature = "bench-diagnostics")]
+                            if let Some(cache) = &mut ports {
+                                return cache.raster(scene);
+                            }
                             scene.rasterize()
                         }
                     },

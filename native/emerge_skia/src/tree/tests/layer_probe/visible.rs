@@ -5,7 +5,7 @@ use paint::{
 };
 use scrolling::{recordings::move_to, set_input, visibility::list};
 
-fn cards() -> Tree {
+pub(super) fn cards() -> Tree {
     let input = std::fs::read(std::env::var_os("CARDS_WIRE").unwrap()).unwrap();
     let mut t = Tree::for_session(80);
     Publisher::new(80)
@@ -14,7 +14,7 @@ fn cards() -> Tree {
         .install(&mut t);
     t
 }
-fn scroll_cards(t: &mut Tree, dy: f64, serial: u64) -> Scene {
+pub(super) fn scroll_cards(t: &mut Tree, dy: f64, serial: u64) -> Scene {
     if serial != 0 {
         move_to(t, 17, dy, serial);
     }
@@ -58,10 +58,10 @@ const MODES: [Mode; 6] = [
     Mode::Overlap(Transfer::Copy),
     Mode::Strips(Transfer::Copy),
 ];
-fn verify_scroll(t: &Tree, s: &Scene, caches: &[Cache], dy: f64) {
+fn verify_scroll(s: &Scene, caches: &[Cache], dy: f64) {
     let direct = s.rasterize().unwrap();
     for (i, c) in caches.iter().enumerate() {
-        let pixels = c.raster(s, &t.layers.parts);
+        let pixels = c.raster(s);
         if let Some(pos) = direct.iter().zip(&pixels).position(|(a, b)| a != b) {
             let j = pos & !3;
             let w = s.viewport.width as usize;
@@ -94,6 +94,7 @@ fn cards_overlap() {
         (0..128).map(|i| offset(true, i)).collect(),
     ] {
         let caches = MODES.map(|m| Cache::new(m, true));
+        let mut auto = PortCache::default();
         if serial != 0 {
             drop(scroll_cards(&mut t, 0., serial));
             serial += 1;
@@ -102,8 +103,12 @@ fn cards_overlap() {
         for dy in steps {
             let s = scroll_cards(&mut t, dy, serial);
             serial += 1;
-            verify_scroll(&t, &s, &caches, dy);
+            verify_scroll(&s, &caches, dy);
+            let pixels = auto.raster(&s).unwrap();
+            assert!(s.rasterize().unwrap() == pixels, "offset={dy}");
         }
+        assert!(auto.stats().hits > 0);
+        eprintln!("auto {:?}", auto.stats());
         for (cache, height) in caches.iter().zip([398, 64].into_iter().cycle()) {
             let stats = cache.stats();
             assert!(stats.hits > 0 && stats.stores > 0);
@@ -137,7 +142,7 @@ fn cards_scroll_cost() {
                     {
                         let s = scroll_cards(&mut t, dy, serial);
                         let pixels = match &cache {
-                            Some(c) => c.raster(&s, &t.layers.parts),
+                            Some(c) => c.raster(&s),
                             None => s.rasterize().unwrap(),
                         };
                         black_box(pixels);
@@ -177,10 +182,10 @@ fn scroll_rows_and_overlap_match_the_selected_list() {
         .map(|m| Cache::new(m, true))
         .collect::<Vec<_>>();
     let s = install(&mut t, false);
-    verify_scroll(&t, &s, &caches, 0.);
+    verify_scroll(&s, &caches, 0.);
     for (i, dy) in [30., 31., 180., 181., 30.].into_iter().enumerate() {
         let s = pan(&mut t, false, dy, i as u64 + 1);
-        verify_scroll(&t, &s, &caches, dy);
+        verify_scroll(&s, &caches, dy);
     }
     for cache in &caches {
         assert!(cache.stats().hits > 0);
@@ -193,7 +198,7 @@ fn scroll_rows_and_overlap_match_the_selected_list() {
     ))
     .unwrap();
     let s = install(&mut t, false);
-    verify_scroll(&t, &s, &caches, 30.);
+    verify_scroll(&s, &caches, 30.);
     assert_eq!(caches[1].stats().stores, before.stores + 1);
 }
 
@@ -214,7 +219,7 @@ fn scroll_storage_sweep() {
         } else {
             pan(&mut t, false, dy, i)
         };
-        verify_scroll(&t, &s, &caches, dy);
+        verify_scroll(&s, &caches, dy);
         if i == 512 {
             plateau = Some(caches.each_ref().map(|c| c.stats().peak));
         }

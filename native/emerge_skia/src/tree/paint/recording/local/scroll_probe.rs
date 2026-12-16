@@ -1,9 +1,8 @@
-//! Forced CPU experiment for one static document on one vertical port. Only
-//! the test writer may supply reach from the exact layout just sealed. Never
-//! use live Parts for installed readers. Compare every output with direct.
+//! Forced CPU controls for one static document on one vertical port.
+//! Compare every output with direct. Automatic selection lives in port.rs.
 use super::*;
 use arrayvec::ArrayVec;
-use skia_safe::{AutoCanvasRestore, Canvas, Color, IRect, Image, Rect as Bounds, RoundOut};
+use skia_safe::{AutoCanvasRestore, Canvas, Color, IRect, Image, Rect as Bounds};
 use std::cell::RefCell;
 
 const LIMIT: usize = 2 << 20;
@@ -76,7 +75,6 @@ struct State {
 pub(in crate::tree) struct Cache(RefCell<State>);
 pub(in crate::tree) struct Probe<'a> {
     cache: &'a Cache,
-    parts: &'a Parts,
 }
 impl Cache {
     pub(in crate::tree) fn new(mode: Mode, verify: bool) -> Self {
@@ -92,8 +90,8 @@ impl Cache {
     pub(in crate::tree) fn stats(&self) -> Stats {
         self.0.borrow().stats
     }
-    pub(in crate::tree) fn raster(&self, scene: &Scene, parts: &Parts) -> Vec<u8> {
-        let probe = Probe { cache: self, parts };
+    pub(in crate::tree) fn raster(&self, scene: &Scene) -> Vec<u8> {
+        let probe = Probe { cache: self };
         let mut replay = scene.replay();
         replay.scroll = Some(&probe);
         raster_target(scene.viewport, |c| {
@@ -233,12 +231,9 @@ impl Probe<'_> {
         let mut rows = ArrayVec::<_, MAX>::new();
         children.find::<()>(false, |r| {
             assert_ne!(r.closed, 0);
-            let reach = self.parts.at(r.key.unwrap().0).reach();
-            assert!(matches!(reach.shadow, scroll::Extent::Empty));
-            match reach.ink {
-                scroll::Extent::Box(b) => rows.push((r, b.with_outset((1., 1.)).round_out())),
-                scroll::Extent::Empty => assert_eq!(r.counts[0], 0),
-                scroll::Extent::Unknown => panic!("fixture needs bounded ink"),
+            let b = r.input.reach().expect("fixture needs bounded ink");
+            if !b.is_empty() {
+                rows.push((r, b));
             }
             None
         });

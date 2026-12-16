@@ -1,0 +1,299 @@
+//! Opt-in CPU scroll experiment. One owner, one ordinary vertical window,
+//! one captured image. Only the raster target below supplies a cache to replay.
+//! No callbacks into the writer and no references to recordings between draws.
+use super::*;
+use arrayvec::ArrayVec;
+use skia_safe::{AutoCanvasRestore, BlendMode, Canvas, IRect, Image, Rect as Bounds, RoundOut};
+use std::cell::RefCell;
+
+const MAX_ROWS: usize = 64;
+const MAX_BYTES: usize = 2 << 20;
+const STALE: u64 = 120;
+
+pub(super) fn coverage(reach: scroll::Reach, commands: usize) -> Option<IRect> {
+    match (reach.ink, reach.shadow) {
+        (scroll::Extent::Box(b), scroll::Extent::Empty) if b.is_finite() => {
+            let rect: IRect = b.with_outset((1., 1.)).round_out();
+            (!rect.is_empty()).then_some(rect)
+        }
+        (scroll::Extent::Empty, scroll::Extent::Empty) if commands == 0 => Some(IRect::default()),
+        _ => None,
+    }
+}
+
+// A full opaque overwrite immediately before entering the window erases
+// *all* earlier ink. No looking back through the command stream, or reading
+// the destination to guess the colour. Reject even slightly rounded corners.
+pub(in crate::tree::paint) fn backdrop(
+    draw: &Drawing,
+    index: usize,
+    mask: Mask,
+    port: Rect,
+) -> Option<u32> {
+    let (scope, Command::Fill(rect, Brush::Solid(color))) = &draw.commands[index.checked_sub(1)?]
+    else {
+        return None;
+    };
+    if *scope != Scope::default() || *rect != port || *color as u8 != 255 {
+        return None;
+    }
+    if let Some(clip) = draw.clips.one(mask)
+        && (clip.rect != port || clip.radii != [0.; 4] || draw.clips.parent(mask) != OPEN)
+    {
+        return None;
+    }
+    Some(*color)
+}
+
+#[derive(Default, Debug, Clone, Copy)]
+pub(in crate::tree) struct Stats {
+    pub candidates: u64,
+    pub stores: u64,
+    pub hits: u64,
+    pub reused: u64,
+    pub peak: usize,
+}
+#[derive(PartialEq)]
+struct Port {
+    key: Key,
+    device: IRect,
+    background: u32,
+    scale: f32,
+}
+struct Sample {
+    port: Port,
+    content: IRect,
+    // Publication tickets are unique in the workspace. Bound both lookups
+    // and recorded evidence by the number of selected rows, never document size.
+    rows: ArrayVec<(u32, IRect), MAX_ROWS>,
+}
+impl Sample {
+    fn overlap(&self, new: &Self) -> Option<IRect> {
+        if self.port != new.port {
+            return None;
+        }
+        let band = IRect::intersect(&self.content, &new.content)?;
+        if band.height() * 2 < self.content.height() {
+            return None;
+        }
+        let intersects = |(_, r): &&(u32, IRect)| IRect::intersects(r, &band);
+        self.rows
+            .iter()
+            .filter(intersects)
+            .eq(new.rows.iter().filter(intersects))
+            .then_some(band)
+    }
+}
+struct Stored {
+    sample: Sample,
+    image: Image,
+}
+#[derive(Default)]
+struct State {
+    previous: Option<Sample>,
+    stored: Option<Stored>,
+    age: u64,
+    used: bool,
+    stats: Stats,
+}
+#[derive(Default)]
+pub(crate) struct Cache {
+    session: Option<Arc<()>>,
+    turn: Option<u64>,
+    viewport: Option<Rect>,
+    state: RefCell<State>,
+}
+impl Cache {
+    #[cfg(test)]
+    pub(in crate::tree) fn stats(&self) -> Stats {
+        self.state.borrow().stats
+    }
+    pub(crate) fn raster(&mut self, scene: &Scene) -> Result<Vec<u8>, String> {
+        let Some(token) = scene.hits.tables().session.as_ref() else {
+            return scene.rasterize();
+        };
+        let state = self.state.get_mut();
+        if !self.session.as_ref().is_some_and(|s| Arc::ptr_eq(s, token))
+            || self.viewport != Some(scene.viewport)
+        {
+            self.session = Some(token.clone());
+            self.turn = None;
+            self.viewport = Some(scene.viewport);
+            state.previous = None;
+            state.stored = None;
+        }
+        if self.turn.is_some_and(|turn| turn >= scene.draw_turn) {
+            return scene.rasterize();
+        }
+        self.turn = Some(scene.draw_turn);
+        state.age = state.age.saturating_add(1);
+        state.used = false;
+        if state.age > STALE {
+            state.previous = None;
+            state.stored = None;
+        }
+        if scene.has_video
+            || scene.video.is_some()
+            || scene
+                .fonts
+                .as_ref()
+                .is_some_and(|f| f.base.catalog.custom())
+            || scene.exit_frame.values.as_ref().is_some_and(|v| v.streamed)
+        {
+            return scene.rasterize();
+        }
+        // raster_target fixes format, alpha, colour space and surface props.
+        let mut replay = scene.replay();
+        replay.port = Some(self);
+        raster_target(scene.viewport, |c| {
+            raster_replay(c, &scene.drawing, replay, scene.fonts.as_ref())
+        })
+    }
+
+    pub(in crate::tree::paint) fn draw(
+        &self,
+        w: &Window,
+        canvas: &Canvas,
+        glyphs: &mut impl FnMut(&Canvas, GlyphPaintRun, &Paint) -> Result<(), String>,
+        replay: Replay<'_>,
+        background: u32,
+    ) -> Result<bool, String> {
+        let mut state = self.state.borrow_mut();
+        // One composite or store per frame. Don't enumerate cheap windows.
+        if state.used
+            || w.counts[1] < 64
+            || w.host != w.key
+            || w.banded
+            || w.floats
+            || w.shift[0] != 0.
+            || w.shift[1].fract() != 0.
+            || w.shift[1].abs() > 1_000_000.
+            || !canvas.is_clip_rect()
+            || !canvas.local_to_device_as_3x3().is_identity()
+        {
+            return Ok(false);
+        }
+        let Some(device) = canvas.device_clip_bounds() else {
+            return Ok(false);
+        };
+        if replay
+            .limit
+            .is_none_or(|a| sk(a.body) != Bounds::from(device))
+            || sk(w.clip) != Bounds::from(device)
+        {
+            return Ok(false);
+        }
+        let pixels = device.width() as usize * device.height() as usize;
+        if pixels > MAX_BYTES / 4 {
+            return Ok(false);
+        }
+        let content = device.with_offset((0, -w.shift[1] as i32));
+        let mut rows = ArrayVec::<&Local, MAX_ROWS>::new();
+        if w.children(0)
+            .find(false, |r| {
+                (r.closed == 0 || r.input.reach().is_none() || rows.try_push(r).is_err())
+                    .then_some(())
+            })
+            .is_some()
+        {
+            return Ok(false);
+        }
+        let now = Sample {
+            port: Port {
+                key: w.key.expect("sealed window"),
+                device,
+                background,
+                scale: w.view.scale,
+            },
+            content,
+            rows: rows
+                .iter()
+                .map(|r| (r.closed, r.input.reach().unwrap()))
+                .collect(),
+        };
+        state.used = true;
+        state.age = 0;
+        state.stats.candidates += 1;
+        let previous = state.previous.replace(now);
+        let now = state.previous.as_ref().unwrap();
+        // Only count work we can skip entirely. Rows touching an exposed
+        // edge must still run their full program. Prices in ns are initial
+        // CPU estimates from the Cards direct, copy and cold-store controls.
+        let saves = |band: IRect, build: bool| {
+            let glyphs: usize = rows
+                .iter()
+                .zip(&now.rows)
+                .filter(|(_, (_, b))| {
+                    IRect::intersects(b, &band)
+                        && (band.top == content.top || b.top >= band.top)
+                        && (band.bottom == content.bottom || b.bottom <= band.bottom)
+                })
+                .map(|(r, _)| r.counts[1])
+                .sum();
+            let hit = 5_000 + pixels / 5;
+            let store = if build { pixels * 2 / 5 } else { 0 };
+            3 * glyphs * 250 > 3 * hit + store
+        };
+        if let Some(entry) = &state.stored
+            && let Some(band) = entry.sample.overlap(now)
+            && saves(band, false)
+        {
+            let _guard = AutoCanvasRestore::guard(canvas, true);
+            canvas.translate((0., w.shift[1]));
+            let mut paint = Paint::default();
+            paint.set_blend_mode(BlendMode::Src);
+            let source = entry.sample.content;
+            canvas.draw_image(
+                &entry.image,
+                (source.left as f32, source.top as f32),
+                Some(&paint),
+            );
+            if band != content {
+                let edge = if band.top > content.top {
+                    IRect {
+                        bottom: band.top,
+                        ..content
+                    }
+                } else {
+                    IRect {
+                        top: band.bottom,
+                        ..content
+                    }
+                };
+                canvas.clip_rect(Bounds::from(edge), None, false);
+                let replay = replay.translated(w.shift);
+                for (r, (_, bounds)) in rows.iter().zip(&now.rows) {
+                    if IRect::intersects(bounds, &edge) {
+                        r.draw(canvas, glyphs, replay)?;
+                    }
+                }
+            }
+            state.stats.hits += 1;
+            state.stats.reused += band.width() as u64 * band.height() as u64;
+            return Ok(true);
+        }
+        let Some(last) = previous else {
+            return Ok(false);
+        };
+        if last.content == content || !last.overlap(now).is_some_and(|b| saves(b, true)) {
+            return Ok(false);
+        }
+        // Establish pixels in their exact device coordinates, before chrome.
+        // Evict before allocating replacement storage. Failure leaves a
+        // complete direct result on the target, not a second replay.
+        w.draw(canvas, glyphs, replay)?;
+        state.stored = None;
+        let info = canvas.image_info().with_dimensions(device.size());
+        if let Some(mut surface) = surfaces::raster(&info, None, Some(&canvas.base_props()))
+            && let Some(mut dst) = surface.peek_pixels()
+            && canvas.read_pixels_to_pixmap(&mut dst, (device.left, device.top))
+            && let Some(image) = surface.image_snapshot_with_bounds(info.bounds())
+        {
+            let sample = state.previous.take().unwrap();
+            state.stored = Some(Stored { sample, image });
+            state.stats.stores += 1;
+            state.stats.peak = state.stats.peak.max(pixels * 4);
+        }
+        Ok(true)
+    }
+}

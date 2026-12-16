@@ -167,6 +167,8 @@ fn visit<'a, T: Clone, R>(
         .or_else(|| branch(!rev, f))
 }
 mod local;
+#[cfg(feature = "bench-diagnostics")]
+pub(crate) use local::port;
 #[cfg(all(test, feature = "bench-diagnostics"))]
 pub(in crate::tree) use local::scroll_probe;
 mod replay;
