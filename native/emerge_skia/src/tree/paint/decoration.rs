@@ -49,7 +49,7 @@ impl Material {
                 background_gradient: copy(a.decor.background_gradient),
                 border_gradient: copy(a.decor.border_gradient),
                 shadows: copy(a.decor.shadows),
-                ..a.decor
+                ..a.decor.paint()
             },
             font: copy(a.font_gradient),
             svg: copy(a.svg_gradient),
@@ -205,7 +205,7 @@ impl Materials {
                 outer,
                 corners,
                 d.border.map(|v| scale::pixels(v, m.scale)),
-                d.style,
+                d.style(),
                 pass.paint(
                     ink(
                         sampled_color(d.border_color, d.border_gradient, raw),

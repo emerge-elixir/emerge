@@ -1606,10 +1606,11 @@ defmodule EmergeSkia.FeatureProjection do
   defp exit_axes(%{keyframes: [first | _] = rows} = spec, attrs, kind)
        when is_map_key(first, :background) or is_map_key(first, :border_color) or
               is_map_key(first, :font_color) or is_map_key(first, :svg_color) or
-              is_map_key(first, :box_shadow) or is_map_key(first, :border_radius) do
-    fields = Enum.filter([:border_radius, :box_shadow | @inks], &Map.has_key?(first, &1))
-    # Normalized corners have one width throughout the table. Only ink can vary.
-    inks = List.delete(fields, :border_radius)
+              is_map_key(first, :box_shadow) or is_map_key(first, :border_radius) or
+              is_map_key(first, :border_width) do
+    # Normalized sides and corners have fixed sizes. Only ink can vary.
+    inks = Enum.filter([:box_shadow | @inks], &Map.has_key?(first, &1))
+    fields = Enum.filter([:border_radius, :border_width], &Map.has_key?(first, &1)) ++ inks
 
     if (kind in @paint_boxes or fields == [:font_color]) and
          (:svg_color not in inks or (kind == :image and attrs[:svg_expected] == true)) and

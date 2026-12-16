@@ -45,18 +45,27 @@ defmodule Emerge.AnimationChangeTest do
       assert AttrCodec.decode_attrs(AttrCodec.encode_attrs(attrs)) ==
                Emerge.Engine.Tree.Attrs.strip_runtime_attrs(attrs)
     end
+  end
 
-    assert_raise ArgumentError, ~r/border_width in the same variant/, fn ->
-      el(
-        [
-          Animation.animate_exit(
-            [[Border.width(1)], [Border.width_each(1, 2, 3, 1)]],
-            100,
-            :linear
-          )
-        ],
-        none()
-      )
+  test "mixed border widths expand in edge order on exit only" do
+    uniform = [Border.width(2), Border.rounded_each(4, 3, 2, 1)]
+    sides = [Border.rounded(3), Border.width_each(1, 2, 3, 4)]
+    rows = List.duplicate(uniform, 31) ++ [sides, uniform]
+    attrs = el([Animation.animate_exit(rows, 300, :linear)], none()).attrs
+
+    assert %{border_width: {2, 2, 2, 2}, border_radius: {4, 3, 2, 1}} =
+             hd(attrs.animate_exit.keyframes)
+
+    assert %{border_width: {1, 2, 3, 4}, border_radius: {3, 3, 3, 3}} =
+             Enum.at(attrs.animate_exit.keyframes, -2)
+
+    assert AttrCodec.decode_attrs(AttrCodec.encode_attrs(attrs)) ==
+             Emerge.Engine.Tree.Attrs.strip_runtime_attrs(attrs)
+
+    for animate <- [&Animation.animate/3, &Animation.animate_enter/3] do
+      assert_raise ArgumentError, ~r/border_width in the same variant/, fn ->
+        el([animate.([[Border.width(1)], [Border.width_each(1, 2, 3, 4)]], 100, :linear)], none())
+      end
     end
   end
 

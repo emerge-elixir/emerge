@@ -89,6 +89,7 @@ pub(super) struct Reach {
     exit_gradient: bool,
     pub max_font: f64,
     pub max_border: f64,
+    width_at: u32,
     pub max_radius: f64,
     pub scale_range: Option<[f64; 2]>,
     pub max_gap: f64,
@@ -188,11 +189,14 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
         };
         let variable = material.is_some_and(|k| k.variable(frames, row));
         let small_gradient = variable && material != Some(Material::Shadows);
-        // Ink and corner exits use the regular row reader. Detached symbolic
+        // Ink and outline exits use the regular row reader. Detached symbolic
         // lengths alone still need no direct row lookup.
         let first = *stride.get_or_insert(row.len());
         if (mode == Mode::Run
-            || exit && (reach.has(13) || EXIT_INKS.into_iter().any(|tag| reach.has(tag))))
+            || exit
+                && (reach.has(13)
+                    || reach.has(14)
+                    || EXIT_INKS.into_iter().any(|tag| reach.has(tag))))
             && !variable
             && !(material.is_none() && frames <= 32)
             && i + 1 < frames
@@ -249,7 +253,7 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
                 return Err("unsupported symbolic keyframe composition".into());
             }
             if exit
-                && !matches!(tag, 1 | 2 | 13 | 31 | 32 | PAINT_TURN | ZOOM | ALPHA)
+                && !matches!(tag, 1 | 2 | 13 | 14 | 31 | 32 | PAINT_TURN | ZOOM | ALPHA)
                 && !EXIT_INKS.contains(&tag)
             {
                 return Err("unsupported exit keyframe field".into());
@@ -300,6 +304,18 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
                 }
                 16 => {
                     reach.max_font = reach.max_font.max(k.number()?);
+                    continue;
+                }
+                14 if exit => {
+                    let start = decoration::Bytes::of(raw, k.0).start + 1;
+                    for (i, v) in k.quad()?.into_iter().enumerate() {
+                        // For a uniform key all four values are identical:
+                        // only the first can replace the previous maximum.
+                        if reach.width_at == 0 || v > reach.max_border {
+                            reach.max_border = v;
+                            reach.width_at = start + 8 * i as u32;
+                        }
+                    }
                     continue;
                 }
                 13 | 14 => {
@@ -427,6 +443,7 @@ pub(super) struct Exit {
     pub axes: Option<u8>,
     pub transforms: u8,
     pub radius: Option<f64>,
+    pub width_at: u32,
     pub shadow_extent: f64,
     pub inks: Materials,
     pub gradient: bool,
@@ -447,6 +464,7 @@ pub(super) fn validate_exit(raw: &[u8], data: &[u8]) -> Result<Exit> {
     Ok(Exit {
         gradient: reach.exit_gradient,
         radius: reach.has(13).then_some(reach.max_radius),
+        width_at: reach.width_at,
         shadow_extent: reach.shadow_extent,
         axes: bounded.then_some(axes),
         transforms: reach.entrance_fields() & (Field::Turn.bit() | Field::Zoom.bit()),
@@ -1300,7 +1318,7 @@ impl Spec {
         pos: f64,
         a: &mut Attrs,
         from: motion::exit::Pose,
-        installed: Option<&Attrs>,
+        installed: Option<&declaration::Record>,
     ) -> bool {
         if source.attrs.content_exit() {
             let (_, end) = self.fields(&source.raw, 1).next().unwrap();
@@ -1324,7 +1342,7 @@ impl Spec {
         raw: &[u8],
         pos: f64,
         a: &mut Attrs,
-        from: Option<(motion::exit::Pose, Option<&Attrs>)>,
+        from: Option<(motion::exit::Pose, Option<&declaration::Record>)>,
         masked: u8,
     ) -> bool {
         // Material values are copied at the sampled phase directly into the scene.
@@ -1333,14 +1351,15 @@ impl Spec {
         }
         let (i, u) = self.segment(pos);
         let mut start = [0.; FIELDS];
+        let root = from.and_then(|(_, root)| root);
+        let frozen = root.map(|r| r.block.styled(r.frozen_style));
         for (tag, x) in self.fields(raw, i) {
-            start[index(tag).unwrap()] = if let Some((p, installed)) = from.filter(|_| i == 0) {
-                // Prior-frame reconstruction starts with a fresh clone of
-                // the installed attrs. A running track passes them separately.
-                let frozen = installed.unwrap_or(a);
+            start[index(tag).unwrap()] = if let Some((p, _)) = from.filter(|_| i == 0) {
+                let frozen = frozen.unwrap_or(a);
                 match tag {
                     1 | 2 => p.length(usize::from(tag - 1)),
                     RADIUS..=137 => frozen.decor.radius[usize::from(tag - RADIUS)],
+                    BORDER..=141 => frozen.decor.border[usize::from(tag - BORDER)],
                     12 => p.background().map_or(FILE, f64::from),
                     31 | 32 => p.offset()[(tag - 31) as usize],
                     PAINT_TURN => frozen.pose.angle(),
@@ -1402,13 +1421,7 @@ impl Spec {
                 *g = Default::default();
                 continue;
             }
-            let value = if u == 1. {
-                y
-            } else if x.signum() == y.signum() {
-                x + (y - x) * u
-            } else {
-                x * (1. - u) + y * u
-            };
+            let value = interpolate(x, y, u);
             match tag {
                 1 | 2 => {
                     let (axis, floor) = if tag == 1 {
@@ -1472,20 +1485,42 @@ impl Spec {
         }
         // Layout consumes the sum, independent of wire order. Never derive
         // authored padding by subtracting a rounded previous border sample.
-        if let Some(pad) = pad.or_else(|| {
-            border.then(|| {
-                let at = a.shape_at[if self.material.is_some() { 1 } else { 2 }] as usize;
-                if at == 0 {
-                    [0.; 4]
-                } else {
-                    Reader(&raw[at..]).padding().unwrap()
-                }
-            })
-        }) {
+        if let Some(pad) =
+            pad.or_else(|| border.then(|| a.authored_padding(root.map_or(raw, |r| &r.block.raw))))
+        {
             let inset = std::array::from_fn(|i| pad[i] + a.decor.border[i]);
             changed |= a.sizing.padding != inset;
             a.sizing.padding = inset;
         }
+        if let Some(frozen) = frozen {
+            a.image_host_clip = frozen.image_host_clip || a.clips_media();
+        }
         self.material.is_some() || changed || before != (a.offset, a.rotation, a.pose, a.opacity)
+    }
+
+    // At removal only, recover a regular padding sample before the border was
+    // added. This uses the same segment, easing and arithmetic as playback.
+    pub fn padding_sample(self, raw: &[u8], pos: f64) -> [f64; 4] {
+        let (i, u) = self.segment(pos);
+        let row = |index| {
+            self.fields(raw, index)
+                .filter(|(tag, _)| matches!(*tag, PAD..=131))
+                .fold([0.; 4], |mut pad, (tag, v)| {
+                    pad[usize::from(tag - PAD)] = v;
+                    pad
+                })
+        };
+        let (a, b) = (row(i), row(i + 1));
+        std::array::from_fn(|j| interpolate(a[j], b[j], u))
+    }
+}
+
+fn interpolate(x: f64, y: f64, u: f64) -> f64 {
+    if u == 1. {
+        y
+    } else if x.signum() == y.signum() {
+        x + (y - x) * u
+    } else {
+        x * (1. - u) + y * u
     }
 }

@@ -218,6 +218,74 @@ defmodule EmergeSkia.LiveExitTest do
       end)
     end
 
+    test "#{policy} moves a fill peer with the exiting content box and keeps its padding" do
+      scene = fn fields ->
+        card =
+          el(
+            [
+              key(:card),
+              padding_each(1, 2, 1, 3),
+              Background.color(:red),
+              Border.color(:yellow) | fields
+            ],
+            el([width(px(10)), height(px(4)), Background.color(:green)], none())
+          )
+
+        strip_with([card])
+      end
+
+      start = Border.width_each(0, 1, 2, 1)
+      last = Border.width_each(2, 4, 2, 6)
+      exit = Animation.animate_exit([[Border.width(8)], [last], [last]], 600, :linear)
+      tree = scene.([exit, Interactive.mouse_over([start])])
+      first = detached(scene.([]))
+      shown = detached(scene.([start]))
+      target = detached(scene.([last]))
+      assert detached(tree) == first
+
+      {pid, renderer} =
+        Headless.mount({80, 16}, fn -> tree end, [], unsupported_features: unquote(policy))
+
+      Headless.pixels_matching(&(&1 == first))
+      Headless.move(renderer, 5, 3)
+      Headless.pixels_matching(&(&1 == shown))
+      send(pid, {:scene, fn -> strip_with([]) end})
+      assert Headless.pixels() == shown
+      Headless.pixels_matching(&(&1 == target))
+      gone = detached(strip_with([]))
+      Headless.pixels_matching(&(&1 == gone))
+    end
+
+    test "#{policy} retains installed widths after a rejected border color and retries" do
+      tree = fn name ->
+        keys = [Border.width(1), Border.color(:red)]
+        target = [Border.color(name), Border.width_each(2, 0, 0, 5)]
+        exit = Animation.animate_exit(List.duplicate(keys, 32) ++ [target], 600, :linear)
+
+        strip_with([
+          el(
+            [
+              key(:card),
+              width(px(24)),
+              height(fill()),
+              Background.color(:green),
+              Border.width(1),
+              Border.color(:yellow),
+              exit
+            ],
+            none()
+          )
+        ])
+      end
+
+      first = exit_after_rejected_patch(unquote(policy), tree, :red)
+      assert ink(first, 0) == <<255, 255, 0, 255>>
+
+      Headless.pixels_matching(fn p ->
+        binary_part(p, 4 * (8 * 80 + 4), 8) == <<255, 0, 0, 255, 0, 255, 0, 255>>
+      end)
+    end
+
     test "#{policy} pairs displayed corners independently without moving the peer" do
       scene = fn fields ->
         strip_with([

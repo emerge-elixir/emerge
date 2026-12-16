@@ -23,7 +23,6 @@ impl std::ops::Deref for Handle {
     fn deref(&self) -> &States {
         const EMPTY: States = States {
             at: [0; 3],
-            padding_at: 0,
             layout_degrees: 0.,
             mask: 0,
             inks: [0; 4],
@@ -94,7 +93,6 @@ impl Handle {
 #[derive(Clone, Copy, Debug, Default)]
 pub(in crate::tree) struct States {
     at: [u32; 3],
-    pub(super) padding_at: u32,
     // Rotation's unsigned layout coefficients cannot recover the signed turn
     // when an interaction replaces just the paint angle.
     pub(super) layout_degrees: f32,
@@ -273,11 +271,7 @@ impl States {
                         return Err("trailing interaction style bytes".into());
                     }
                 }
-                let padding = if self.padding_at == 0 {
-                    [0.; 4]
-                } else {
-                    Reader(&raw[self.padding_at as usize..]).padding()?
-                };
+                let padding = next.authored_padding(raw);
                 next.sizing.padding = std::array::from_fn(|i| padding[i] + next.decor.border[i]);
                 Ok((next, fonts))
             })
@@ -310,10 +304,11 @@ impl Reader<'_> {
                 *slot = Some(self.signed()?);
             }
             51 => {
-                a.decor.style = self.byte()?;
-                if a.decor.style > 2 {
+                let style = self.byte()?;
+                if style > 2 {
                     return Err("invalid border style".into());
                 }
+                a.decor.set_style(style);
             }
             52 => (a.decor.shadows, a.decor.max_shadow) = self.shadows(raw)?,
             33 => {

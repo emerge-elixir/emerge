@@ -147,6 +147,14 @@ defmodule Emerge.UI.Animation do
   its color alone never creates a border or changes the space available to
   children.
 
+  Border width exits start from the displayed widths, or zero when absent.
+  Mix `Border.width/1` and `Border.width_each/4` to animate the top, right,
+  bottom and left edges independently. Each width adds to the displayed
+  padding. Fixed boxes keep their outer size and give children the remaining
+  space. Content-sized boxes can grow or shrink, moving their siblings.
+  Width reserves space even without a border color. To change both width
+  and color, include both in every keyframe.
+
   Corner exits start from the displayed radii, or square corners if absent.
   You can mix `Border.rounded/1` and `Border.rounded_each/4` on exit. Each
   corner changes independently, in top-left, top-right, bottom-right and

@@ -8,6 +8,27 @@ mod visual;
 use receipts::{Receipts, Table};
 pub(in crate::tree) use visual::{Frozen, Inherited, Look, Visual};
 
+impl declaration::DepartingBranch {
+    pub(in crate::tree) fn outline_bound(&self) -> f64 {
+        let policy = &self.policy.attrs;
+        let radius = if policy.radius_exit() {
+            policy.largest_length_px
+        } else {
+            0.
+        };
+        if !policy.decor.width_exit() {
+            return radius;
+        }
+        let root = &self.members[0].1;
+        let padding = root
+            .block
+            .styled(root.frozen_style)
+            .authored_padding(&root.block.raw);
+        radius
+            .max(policy.decor.exit_width(&self.policy.raw) + padding.into_iter().fold(0., f64::max))
+    }
+}
+
 impl Attrs {
     pub(in crate::tree) fn layout_conflicts_with(&self, paint_fields: u8) -> bool {
         paint_fields & fields::Field::Turn.bit() != 0 && self.layout_turn

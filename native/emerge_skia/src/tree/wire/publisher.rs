@@ -1759,14 +1759,7 @@ impl Publication {
                 let k = b.root();
                 let prior = e.attrs[k].clone();
                 let r = self.version.get(k).unwrap();
-                e.attrs.motion.bind_exit(
-                    k,
-                    (&b.policy, r.block.styled(r.frozen_style)),
-                    b.from,
-                    &b.done,
-                    &mut e.slots[k].change,
-                    at,
-                );
+                e.attrs.motion.bind_exit(k, b, &mut e.slots[k].change, at);
                 if prior.offset != e.attrs[k].offset
                     || prior.opacity != e.attrs[k].opacity
                     || prior.sizing != e.attrs[k].sizing

@@ -385,7 +385,7 @@ pub(super) fn project<'a>(
         // A square, solid root may need a material for its first rounded
         // sample, even without any swatches. Price the shared slot only once.
         let swatches = b.from.swatch_bytes();
-        if b.policy.attrs.radius_exit() || swatches.is_some() {
+        if b.policy.attrs.radius_exit() || b.policy.attrs.decor.width_exit() || swatches.is_some() {
             t.materials += usize::from(!b.members[0].1.block.attrs.priced_material());
             t.material_bytes += swatches.unwrap_or_default();
         }
@@ -429,10 +429,8 @@ pub(super) fn project<'a>(
                 // scale of the frozen root or its new ancestor path.
                 let policy = &b.policy.attrs;
                 let upper = inputs.upper_scale.max(inputs.scale);
-                if policy.radius_exit()
-                    && !scale::pixels(policy.largest_length_px, upper).is_finite()
-                {
-                    return Err("exit corner radius exceeds device range".into());
+                if !scale::pixels(b.outline_bound(), upper).is_finite() {
+                    return Err("exit outline exceeds device range".into());
                 }
                 if policy.exit_inks.has(regular::Material::Shadows)
                     && !scale::pixels(4. * policy.decor.max_shadow.max(a.decor.max_shadow), upper)

@@ -138,7 +138,14 @@ defmodule Emerge.UI.Border do
   @spec width(width_value()) :: {:border_width, width_value()}
   def width(w), do: {:border_width, w}
 
-  @doc "Set per-edge border widths (top, right, bottom, left). These widths participate in layout on their respective sides."
+  @doc """
+  Set per-edge border widths (top, right, bottom, left). Each edge adds to
+  the padding on that side, even without a border color.
+
+  `Emerge.UI.Animation.animate_exit/4` can mix `width/1` and `width_each/4`.
+  Each edge starts at its displayed width, or zero if absent. Fixed outer
+  dimensions stay fixed. Content-sized dimensions follow the changing insets.
+  """
   @spec width_each(number(), number(), number(), number()) :: {:border_width, width_value()}
   def width_each(top, right, bottom, left)
       when top == right and right == bottom and bottom == left,

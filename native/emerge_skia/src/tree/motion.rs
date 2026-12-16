@@ -746,9 +746,7 @@ impl Motion {
     pub fn bind_exit(
         &mut self,
         k: Key,
-        source: (&Arc<declaration::Block>, &Attrs),
-        from: exit::Pose,
-        done: &Point,
+        branch: &declaration::DepartingBranch,
         change: &mut changes::Change,
         at: Instant,
     ) {
@@ -760,13 +758,13 @@ impl Motion {
             return;
         }
         self.withdraw(k, change);
-        let (source, visual) = source;
+        let (source, from) = (&branch.policy, branch.from);
+        let root = &branch.members[0].1;
+        let visual = root.block.styled(root.frozen_style);
         let spec = Spec::from_exit(&source.attrs, &source.raw, from.swatch_bytes().is_some());
         let mut pose = visual.clone();
         pose.pose_declared |= source.attrs.exit_transforms != 0;
-        if source.attrs.radius_exit() {
-            pose.largest_length_px = pose.largest_length_px.max(source.attrs.largest_length_px);
-        }
+        pose.largest_length_px = pose.largest_length_px.max(branch.outline_bound());
         if source.attrs.exit_inks.has(wire::regular::Material::Shadows) {
             pose.decor.max_shadow = pose.decor.max_shadow.max(source.attrs.decor.max_shadow);
             // Carry the bound through display rebases and enclosing cuts.
@@ -789,7 +787,7 @@ impl Motion {
                 #[cfg(test)]
                 duration: Duration::ZERO,
                 first: Some(Default::default()),
-                end: Some(done.clone()),
+                end: Some(branch.done.clone()),
                 current: Sample::Value(0.),
                 terminal: false,
                 slot: None,
@@ -797,13 +795,13 @@ impl Motion {
             true,
         );
     }
-    pub fn prior_exit(&self, k: Key, s: Sample, a: &mut Attrs) {
+    pub fn prior_exit(&self, k: Key, s: Sample, a: &mut Attrs, root: &declaration::Record) {
         let t = &self.tracks[&k];
         let Property::Exit(spec, from) = t.property else {
             unreachable!()
         };
         from.apply(a);
-        spec.apply_exit(&t.source, s.value().unwrap(), a, from, None);
+        spec.apply_exit(&t.source, s.value().unwrap(), a, from, Some(root));
     }
     // A borrowed width/height must not keep the old declaration's other
     // fields (notably image offsets) visible between publication and layout.
@@ -1183,10 +1181,9 @@ impl Tree {
                     // Read the frozen declaration, never the previous tick. An
                     // unshown replacement policy may supply different targets.
                     let a = &t.source.attrs;
-                    let installed = (a.exit_transforms != 0 || a.radius_exit()).then(|| {
-                        let r = e.attrs.version.as_ref().unwrap().get(k).unwrap();
-                        r.block.styled(r.frozen_style)
-                    });
+                    let installed =
+                        (a.exit_transforms != 0 || a.radius_exit() || a.decor.width_exit())
+                            .then(|| e.attrs.version.as_ref().unwrap().get(k).unwrap().as_ref());
                     spec.apply_exit(&t.source, v.value().unwrap(), &mut t.pose, *from, installed)
                 }
                 Property::Enter(spec, captured, _) if opening && !done => {

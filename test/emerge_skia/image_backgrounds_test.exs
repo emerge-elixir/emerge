@@ -100,6 +100,48 @@ defmodule EmergeSkia.ImageBackgroundsTest do
   end
 
   for policy <- [:reject, :warn_and_skip] do
+    test "#{policy} insets departing media but not its full-box file background" do
+      scene = fn fields ->
+        image(
+          [
+            key(:art),
+            width(px(40)),
+            height(px(40)),
+            image_fit(:cover),
+            Background.image("test_assets/single_axis_wide.svg") | fields
+          ],
+          "test_assets/alpha_grid.png"
+        )
+        |> then(&row([], [&1]))
+      end
+
+      target = [Border.width_each(3, 5, 6, 8), Border.rounded_each(12, 0, 8, 0)]
+
+      exit =
+        Animation.animate_exit(
+          [[Border.width(2), Border.rounded(2)], target, target],
+          600,
+          :linear
+        )
+
+      start = frame(scene.([]), 40, 40)
+      last = frame(scene.(target), 40, 40)
+      assert frame(scene.([exit]), 40, 40) == start
+      assert px(last, 40, 0, 0) == <<0, 0, 0, 0>>
+      assert px(last, 40, 3, 20) != <<0, 0, 0, 0>>
+
+      {pid, _} =
+        Headless.mount({40, 40}, fn -> scene.([exit]) end, [],
+          unsupported_features: unquote(policy)
+        )
+
+      Headless.pixels_matching(&(&1 == start))
+      send(pid, {:scene, fn -> row([], []) end})
+      assert Headless.pixels() == start
+      Headless.pixels_matching(&(&1 == last))
+      Headless.pixels_matching(&(&1 == :binary.copy(<<0>>, 40 * 40 * 4)))
+    end
+
     test "#{policy} clips a file and a direct image child to the same departing corners" do
       scene = fn fields ->
         axes = [width(px(40)), height(px(40))]

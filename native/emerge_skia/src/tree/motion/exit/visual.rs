@@ -148,7 +148,7 @@ pub(in crate::tree) struct Visual {
     pub value: Option<Arc<str>>,
     resolved: Option<(usize, f64)>,
     pose: Option<Attrs>,
-    material: Option<(Spec, f64)>,
+    sample: Option<(Spec, f64)>,
 }
 impl PartialEq for Visual {
     fn eq(&self, b: &Self) -> bool {
@@ -200,13 +200,13 @@ impl Visual {
                 .map(|v| Arc::from(v.value.as_str())),
             pose: e.attrs.motion.get(k).cloned(),
             resolved: Self::extent(k, e, frames),
-            material: e.attrs.motion.tracks.get(&k).and_then(|t| {
+            sample: e.attrs.motion.tracks.get(&k).and_then(|t| {
                 Some((
                     match t.property {
                         Property::Exit(spec, _) => Some(spec),
                         _ => t.property.spec(),
                     }
-                    .filter(|s| s.material.is_some())?,
+                    .filter(|s| s.material.is_some() || t.pose.decor.sampled_padding())?,
                     t.current.value()?,
                 ))
             }),
@@ -234,7 +234,8 @@ impl Visual {
         let bound = b.raw.len()
             + inherited.map_or(Ok(0), Inherited::bytes)?
             + value.map_or(0, <[u8]>::len)
-            + if self.material.is_some() {
+            + usize::from(a.decor.sampled_padding()) * 33
+            + if self.sample.is_some_and(|(s, _)| s.material.is_some()) {
                 a.material_bytes()
             } else {
                 0
@@ -242,13 +243,21 @@ impl Visual {
         let grant = q.reserve(size_of::<declaration::Block>() + bound + 96)?;
         let mut raw = declaration::Raw::with_capacity(bound);
         raw.extend_from_slice(&b.raw);
-        if let Some((spec, pos)) = self.material {
+        if let Some((spec, pos)) = self.sample {
             let (spec, pos) = if child_policy.is_some() {
                 (spec, pos)
             } else {
                 b.raw.window(Some(spec), pos).unwrap()
             };
-            for kind in spec.material.unwrap().kinds() {
+            if a.decor.sampled_padding() {
+                a.decor.padding_at = raw.len() as u32;
+                raw.push(1);
+                for edge in spec.padding_sample(&b.raw, pos) {
+                    raw.extend_from_slice(&edge.to_be_bytes());
+                }
+                a.decor.set_sampled_padding(false);
+            }
+            for kind in spec.material.unwrap_or_default().kinds() {
                 let dest = kind.span(&mut a);
                 if dest.len != 0 {
                     let start = raw.len();

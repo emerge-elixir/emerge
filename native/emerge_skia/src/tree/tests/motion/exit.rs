@@ -16,6 +16,7 @@ mod shadows;
 mod shares;
 mod tints;
 mod transforms;
+mod widths;
 
 fn exit(mut spec: Bytes) -> Bytes {
     spec[0] = 67;

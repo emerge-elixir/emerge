@@ -257,7 +257,11 @@ and the historical rollout. No extension or family bits are exchanged.
   radii (zero if absent) to each destination. Allow both existing variants:
   one radius applies to all four corners, or supply TL, TR, BR, BL. Elixir
   expands uniform values in mixed exit tables so the field has constant
-  width. Regular tables still require a consistent variant. SVG tint (`63`) requires
+  width. Border width (`14`) follows the same variant rule in top, right,
+  bottom, left order. Start from the installed widths or zero. Add each
+  sampled width to the independently frozen padding on that side. The
+  resulting inset participates in layout even without a border color.
+  Regular tables still require a consistent variant. SVG tint (`63`) requires
   kind `9` with `64` true on both the policy and the installed foreground.
   Without an installed tint, crossfade the original composited artwork into
   the first destination tint. Its coverage is private, not a wire color tag.
@@ -276,8 +280,8 @@ and the historical rollout. No extension or family bits are exchanged.
   Pair equal counts and interpolate angles, or repeat a solid across its peer’s
   stops. Unequal counts crossfade the two rendered gradients instead. The
   paired swatch exists only in private paint storage, never on the wire.
-  Above 32 rows, nonterminal rows with corner radii or any of these inks
-  require a common stride.
+  Above 32 rows, nonterminal rows with corner radii, edge widths or any
+  of these inks require a common stride.
   Size exits require a non-root layout container and
   independently bounded literal pixel operands. A detached tree validates but
   never plays an exit; it can still display regular key zero.

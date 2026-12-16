@@ -73,21 +73,64 @@ pub(super) struct Decor {
     pub radius: [f64; 4],
     pub border: [f64; 4],
     pub border_color: Option<u32>,
-    pub style: u8,
+    // Keep authored padding separate from the combined inset, even if a
+    // large width swallows a small pad. Both offsets fit beside border style.
+    pub padding_at: u32,
+    pub(super) outline: u32,
     pub border_gradient: Bytes,
     pub background_gradient: Bytes,
     pub shadows: Bytes,
 }
 impl Decor {
+    const STYLE: u32 = 3;
+    const SAMPLED_PAD: u32 = 4;
+    const WIDTH_SHIFT: u32 = 3;
+    pub fn style(&self) -> u8 {
+        (self.outline & Self::STYLE) as u8
+    }
+    pub fn set_style(&mut self, style: u8) {
+        self.outline = (self.outline & !Self::STYLE) | u32::from(style);
+    }
+    pub fn sampled_padding(&self) -> bool {
+        self.outline & Self::SAMPLED_PAD != 0
+    }
+    pub fn set_sampled_padding(&mut self, sampled: bool) {
+        self.outline =
+            (self.outline & !Self::SAMPLED_PAD) | (u32::from(sampled) * Self::SAMPLED_PAD);
+    }
+    // Offset of the largest width operand in the accepted exit table. A
+    // replacement policy can meet different installed padding and scale.
+    pub fn set_width_exit(&mut self, at: u32) {
+        const {
+            assert!(wire::MAX_BYTES <= (u32::MAX >> Decor::WIDTH_SHIFT) as usize);
+        }
+        self.outline |= at << Self::WIDTH_SHIFT;
+    }
+    pub fn width_exit(&self) -> bool {
+        self.outline >> Self::WIDTH_SHIFT != 0
+    }
+    pub fn exit_width(&self, raw: &[u8]) -> f64 {
+        let at = (self.outline >> Self::WIDTH_SHIFT) as usize;
+        wire::Reader(&raw[at..])
+            .number()
+            .expect("validated border width")
+    }
+    pub fn paint(self) -> Self {
+        Self {
+            padding_at: 0,
+            outline: self.outline & Self::STYLE,
+            ..self
+        }
+    }
     pub fn active(self) -> bool {
         // An exit-only extent reserves no visible decoration while mounted.
         Self {
             max_shadow: 0.,
-            ..self
+            ..self.paint()
         } != Self::default()
     }
     pub fn differs(self, raw: &[u8], other: Self, next: &[u8]) -> bool {
-        self != other
+        self.paint() != other.paint()
             || self.shadows.differs(raw, other.shadows, next)
             || self
                 .border_gradient

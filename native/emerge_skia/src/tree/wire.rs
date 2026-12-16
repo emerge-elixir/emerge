@@ -385,6 +385,12 @@ impl MotionEffect {
     }
 }
 impl Attrs {
+    pub(in crate::tree) fn authored_padding(&self, raw: &[u8]) -> [f64; 4] {
+        match self.decor.padding_at as usize {
+            0 => [0.; 4],
+            at => Reader(&raw[at..]).padding().expect("validated padding"),
+        }
+    }
     fn check_exit_file(&self, raw: &[u8], file: decoration::Bytes, fit: ImageFit) -> Result<()> {
         if self.backdrop.len != 0
             && (self.backdrop_fit != fit || self.backdrop.differs(raw, file, raw))
@@ -506,6 +512,7 @@ fn decode_funded(
     let mut exit_file = None;
     let mut exit_shadow_extent = 0.;
     let mut exit_radius = 0.;
+    let mut max_padding = 0f64;
     let mut declared_change = None;
     let mut entrance = None;
     let mut content_enter = None;
@@ -538,7 +545,7 @@ fn decode_funded(
             }
             3 => {
                 a.image_host_clip = true;
-                states.padding_at = (raw.len() - r.0.len()) as u32;
+                a.decor.padding_at = (raw.len() - r.0.len()) as u32;
                 a.sizing.padding = r.padding()?
             }
             tag @ (4 | 36) => a.sizing.spacing = r.spacing(tag)?,
@@ -649,6 +656,7 @@ fn decode_funded(
                     inks,
                     transforms,
                     radius,
+                    width_at,
                     shadow_extent,
                     gradient,
                     file,
@@ -679,6 +687,12 @@ fn decode_funded(
                 }
                 if let Some(axes) = axes {
                     a.secondary_policy_at = offset | (u32::from(axes) << 30);
+                }
+                if width_at != 0 {
+                    if !shape.paints_box() {
+                        return Err("a border width exit requires a painted box".into());
+                    }
+                    a.decor.set_width_exit(width_at);
                 }
                 if let Some(max) = radius {
                     if !shape.paints_box() {
@@ -1243,7 +1257,7 @@ fn decode_funded(
         }
     } else if a.motion_effect == MotionEffect::ChangePadding {
         if !matches!(shape, Shape::El | Shape::Row | Shape::Column)
-            || states.padding_at == 0
+            || a.decor.padding_at == 0
             || states.any()
             || a.animation.has_exit()
             || entrance.is_some()
@@ -1619,9 +1633,9 @@ fn decode_funded(
             a.animation.0 |= AnimationDecl::BORDER;
             a.image_host_clip |= reach.has(13) || reach.has(14);
         }
-        if reach.has(14) {
-            a.shape_at[if spec.material.is_some() { 1 } else { 2 }] = states.padding_at;
-        }
+        a.decor
+            .set_sampled_padding(a.animation.has_exit() && reach.has(3));
+        max_padding = reach.max_padding;
         if let Some([lo, hi]) = reach.scale_range {
             a.animation.0 |= AnimationDecl::SCALE;
             let (l, h) = (lo as f32, hi as f32);
@@ -1810,6 +1824,14 @@ fn decode_funded(
         .max(largest_px[1])
         .max(pen_extent(&a))
         .max(exit_radius)
+        .max(if a.decor.width_exit() {
+            a.decor.exit_width(raw)
+                + a.authored_padding(raw)
+                    .into_iter()
+                    .fold(max_padding, f64::max)
+        } else {
+            0.
+        })
         .max(4. * exit_shadow_extent);
     if states.any() {
         let source = a.clone();

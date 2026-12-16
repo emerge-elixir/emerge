@@ -539,7 +539,7 @@ impl Layers {
                     from.swatch_bytes().is_some(),
                 );
                 from.apply(&mut prior);
-                spec.apply_exit(policy, old.value().unwrap(), &mut prior, from, None);
+                spec.apply_exit(policy, old.value().unwrap(), &mut prior, from, Some(root));
                 if policy.attrs.exit_inks.has(wire::regular::Material::Font) {
                     e.slots[k].ink_revision += 1;
                     self.enqueue(Pass::PaintContext, k, e);
@@ -557,11 +557,11 @@ impl Layers {
                 }
                 // The mount spec can outlive a rebind or withdrawal. Sample its fields
                 // over the ordinary declaration that actually produced the old frame.
-                let (base, spec) = if change.exit_before {
-                    (
-                        &e.attrs.version.as_ref().unwrap().get(k).unwrap().block,
-                        None,
-                    )
+                let exit_root = change
+                    .exit_before
+                    .then(|| e.attrs.version.as_ref().unwrap().get(k).unwrap());
+                let (base, spec) = if let Some(root) = exit_root {
+                    (&root.block, None)
                 } else if change.enter_before {
                     (
                         change.before.as_ref().map(|r| &r.block).unwrap_or_else(|| {
@@ -572,17 +572,7 @@ impl Layers {
                 } else {
                     (source, None)
                 };
-                let style = if change.exit_before {
-                    e.attrs
-                        .version
-                        .as_ref()
-                        .unwrap()
-                        .get(k)
-                        .unwrap()
-                        .frozen_style
-                } else {
-                    change.style_before
-                };
+                let style = exit_root.map_or(change.style_before, |r| r.frozen_style);
                 let mut prior = base.styled(style).clone();
                 if change.enter_before
                     && (source.attrs.enter_geometry & Subtree::ENTER_LAYOUT != 0
@@ -592,8 +582,8 @@ impl Layers {
                         .apply_enter(source, old.value().unwrap(), &mut prior);
                 } else if change.enter_before && source.attrs.has_fill_enter() {
                     spec.unwrap().apply_enter(source, 0., &mut prior);
-                } else if change.exit_before {
-                    e.attrs.motion.prior_exit(k, *old, &mut prior);
+                } else if let Some(root) = exit_root {
+                    e.attrs.motion.prior_exit(k, *old, &mut prior, root);
                 } else {
                     old.apply_selected(
                         &mut prior,
