@@ -132,7 +132,9 @@ pub(crate) struct Cache {
     state: RefCell<State>,
 }
 impl Cache {
-    #[cfg(test)]
+    pub(crate) fn report(&self) {
+        eprintln!("CPU port {:?}", self.stats());
+    }
     pub(in crate::tree) fn stats(&self) -> Stats {
         self.state.borrow().stats
     }

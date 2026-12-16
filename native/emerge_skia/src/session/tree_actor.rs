@@ -526,6 +526,10 @@ fn run_cpu(owner: &Owner, wake: &Wake, mut cpu: Cpu) -> Result<(), String> {
     let mut env = OwnedEnv::new();
     loop {
         if owner.lifecycle.stop.load(Ordering::Acquire) {
+            #[cfg(feature = "bench-diagnostics")]
+            if let Some(cache) = &ports {
+                cache.report();
+            }
             return Ok(());
         }
         let (next, deadline) = {
