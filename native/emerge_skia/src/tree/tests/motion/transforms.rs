@@ -51,24 +51,35 @@ fn a_slider_value_edit_during_entrance_preserves_the_capture_and_installed_hando
 
 #[test]
 fn control_paint_changes_preserve_slider_operands_and_installed_local_picks() {
-    painted_controls(ControlPaint::Change);
+    painted_controls(ControlPaint::Change { paired: false });
+}
+
+#[test]
+fn changing_a_control_pose_does_not_restart_the_regular_ink_clock() {
+    painted_controls(ControlPaint::Change { paired: true });
 }
 
 enum ControlPaint {
     Solid,
     Entrance,
     Material,
-    Change,
+    Change { paired: bool },
 }
 
 fn painted_controls(mode: ControlPaint) {
     use interaction::styles;
     let enter = matches!(mode, ControlPaint::Entrance);
-    let change = matches!(mode, ControlPaint::Change);
+    let change = matches!(mode, ControlPaint::Change { .. });
+    let paired = matches!(mode, ControlPaint::Change { paired: true });
     let fields = |step: u8, mask| {
         let u = f64::from(step) / 4.;
         let material = matches!(mode, ControlPaint::Material);
-        let ink = if change { 80 } else { 40 * step };
+        let ink = match mode {
+            ControlPaint::Change { paired: false } => 80,
+            // Regular ink finishes halfway through the pose change.
+            ControlPaint::Change { paired: true } => 80 * step.min(2),
+            _ => 40 * step,
+        };
         let bg = if mask & 4 != 0 {
             color([0, 0, 200])
         } else if mask & 1 != 0 {
@@ -133,7 +144,18 @@ fn painted_controls(mode: ControlPaint) {
             ("scale", 100., "linear"),
             ("alpha", 100., "linear"),
         ]);
-        [&fields(step, 0)[..], &animated[1..], &[timing]].concat()
+        let target = fields(step, 0);
+        let ink = if paired {
+            vec![keyframes(
+                &[block(&fields(0, 0)[..2]), block(&fields(4, 0)[..2])],
+                50.,
+                "linear",
+                &[0],
+            )]
+        } else {
+            target[..2].to_vec()
+        };
+        [&ink[..], &target[2..], &animated[1..], &[timing]].concat()
     };
     let mounted = if change {
         changed(0)
@@ -265,6 +287,16 @@ fn painted_controls(mode: ControlPaint) {
                     number(33, 90.),
                     sidebar::policy("rotate", 100., "linear"),
                     animated[0].clone(),
+                ],
+                vec![
+                    number(35, 0.5),
+                    sidebar::policy("alpha", 100., "linear"),
+                    keyframes(
+                        &[0., 4.].map(|x| block(&[materials::shadow(x, 2., [0, 0, 0, 120])])),
+                        100.,
+                        "linear",
+                        &[0],
+                    ),
                 ],
             ] {
                 assert!(p.apply(&set(3, 13, slider(75., &invalid)), 1.).is_err());

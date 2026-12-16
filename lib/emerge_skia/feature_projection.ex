@@ -1431,14 +1431,14 @@ defmodule EmergeSkia.FeatureProjection do
 
           box_paint? =
             kind in @paint_boxes and supported_fields? and not Map.has_key?(fields, :width) and
-              not Map.has_key?(fields, :height) and is_nil(attrs[:animate]) and
-              is_nil(attrs[:animate_enter]) and is_nil(attrs[:animate_exit])
+              not Map.has_key?(fields, :height) and is_nil(attrs[:animate_enter]) and
+              is_nil(attrs[:animate_exit])
 
           qualified? =
             (content_column?(element, site, fields) or
                content_row?(element, site, fields) or box_paint? or
                (kind == :el and (supported_axis? or supported_fields?))) and
-              (is_nil(attrs[:animate]) or paired_paint?(attrs, fields)) and
+              (is_nil(attrs[:animate]) or paired_paint?(attrs, fields, kind)) and
               not Map.has_key?(attrs, :layout_rotate) and
               attrs[:scrollbar_x] != true and attrs[:scrollbar_y] != true
 
@@ -1538,7 +1538,7 @@ defmodule EmergeSkia.FeatureProjection do
 
   defp rail_width?(_, _, _), do: true
 
-  defp paired_paint?(attrs, fields) do
+  defp paired_paint?(attrs, fields, kind \\ :el) do
     spec = Emerge.Engine.AttrValidation.normalize_animation!(attrs.animate)
     first = hd(spec.keyframes)
 
@@ -1559,7 +1559,7 @@ defmodule EmergeSkia.FeatureProjection do
       no_overrides?(attrs) or
         (size_styles?(attrs, true, true) and (is_nil(axis) or match?({:px, _}, attrs[axis])))
 
-    styles? and
+    styles? and (kind == :el or not material_table?(spec)) and
       Enum.all?(
         [
           :animate_exit,

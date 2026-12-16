@@ -102,6 +102,7 @@ branch stays in [API parity](../../plans/api-parity.md).
 - [D97](retained-decisions.md#d97-change-paint-transforms-and-opacity-on-painted-boxes): Standalone changes can move, turn, scale and fade layout containers, media and controls. [Detached targets, live transitions and local clicks](../../test/emerge_skia/block_paint_animation_test.exs).
 - [D98](retained-decisions.md#d98-keep-interaction-ink-on-paired-material-and-change-clocks): Solid interaction colors and opacity no longer prevent a regular gradient or shadow stack from running alongside independent changes on El. [Resizing while pressed and revealing the current gradient](../../native/emerge_skia/src/tree/tests/motion/disjoint/priority.rs).
 - [D99](retained-decisions.md#d99-pair-compound-paint-with-independent-changes): El can combine gradients, shadows, paint transforms and opacity in one regular animation while independently changing other paint properties or pixel dimensions. [Both policies and transformed clicks](../../test/emerge_skia/regular_materials_test.exs).
+- [D100](retained-decisions.md#d100-pair-independent-scalar-paint-clocks-on-painted-boxes): Regular solid colors, paint transforms and opacity can accompany changes to other paint properties on layout containers, media and controls. [Retained editor and Slider input](../../native/emerge_skia/src/tree/tests/motion/transforms.rs).
 
 ## Verified fix candidates
 

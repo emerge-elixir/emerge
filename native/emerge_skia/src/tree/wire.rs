@@ -1300,7 +1300,14 @@ fn decode_funded(
         }
         largest_px[0] = largest_px[0].max(ENTER_OFFSET_LIMIT);
     } else if let MotionEffect::ChangeGroup(mask, _) = a.motion_effect {
-        let box_paint = shape.paints_box() && mask & 3 == 0 && !disjoint && !a.animation.has_exit();
+        // A non-El paint change may share a pose with disjoint scalar ink.
+        // Paired material growth still needs the El-only free step slot.
+        let box_paint = shape.paints_box()
+            && mask & 3 == 0
+            && !a.animation.has_exit()
+            && regular
+                .as_ref()
+                .is_none_or(|(spec, _)| spec.material.is_none());
         if !(shape == Shape::El || box_paint)
             || a.scroll.port()
             || layout_angle

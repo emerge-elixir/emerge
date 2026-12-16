@@ -1839,23 +1839,22 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     assert Enum.map(kept.children, & &1.attrs) == Enum.map(owner.children, & &1.attrs)
   end
 
-  test "a Row with a regular clock skips only the unsupported paint change" do
-    tree =
-      row(
-        [
-          width(px(60)),
-          height(px(24)),
-          Event.on_click(:row),
-          Interactive.mouse_over([Background.color(:red)]),
-          Animation.animate([[Transform.move_x(0)], [Transform.move_x(8)]], 400, :linear),
-          Animation.change([Transform.alpha(0.5)], 300, :linear)
-        ],
-        [text("Ink")]
-      )
+  test "a Row with regular paint skips only the unsupported change on a scroll port" do
+    attrs = [
+      width(px(60)),
+      height(px(24)),
+      Event.on_click(:row),
+      Interactive.mouse_over([Background.color(:red)]),
+      Animation.animate([[Transform.move_x(0)], [Transform.move_x(8)]], 400, :linear),
+      Animation.change([Transform.alpha(0.5)], 300, :linear)
+    ]
+
+    assert_kept(row(attrs, [text("Ink")]))
+    tree = row([scrollbar_y() | attrs], [text("Ink")])
 
     strict = start(config(:reject))
 
-    assert_raise RuntimeError, ~r/unsupported change policy owner/, fn ->
+    assert_raise RuntimeError, ~r/unsupported composition of regular and change policies/, fn ->
       EmergeSkia.upload_tree(strict, tree)
     end
 

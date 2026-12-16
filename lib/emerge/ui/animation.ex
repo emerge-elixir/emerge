@@ -445,8 +445,11 @@ defmodule Emerge.UI.Animation do
 
       row([Animation.change([Transform.move_x(x), Transform.alpha(a)], 200, :linear)], items)
 
-  Use this paint change on its own, without a scroll port or layout rotation.
-  Hover, focus and press can still set solid colors and opacity.
+  You can also use regular keyframes for solid colors, paint transforms
+  and opacity on the same box, as long as the two animations control
+  different fields. Keep this combination separate from scroll ports,
+  layout transforms, entrances and exits. Hover, focus and press can
+  still set solid colors and opacity.
 
   A Column with `height(fill())` can change its pixel width, and a Row with
   `width(fill())` can change its pixel height. Hover, focus and press can

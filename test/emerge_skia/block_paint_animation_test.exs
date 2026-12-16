@@ -123,18 +123,31 @@ defmodule EmergeSkia.BlockPaintAnimationTest do
     end
   end
 
-  for policy <- [:reject, :warn_and_skip], group <- [:containers, :controls] do
-    test "#{policy} changes paint on #{group} without resizing the boxes" do
+  for policy <- [:reject, :warn_and_skip],
+      group <- [:containers, :controls],
+      mode <- [:standalone, :paired] do
+    test "#{policy} changes #{mode} paint on #{group} without resizing the boxes" do
       {build, target} =
         if unquote(group) == :controls, do: {&scene/1, :photo}, else: {&containers/1, :row}
 
       start = start_pose()
       finish = end_pose()
       ink = [Background.color(:blue), Font.color(:white)]
-      change = fn fields -> [Animation.change(fields, 400, :linear) | ink] end
+
+      {paint, last_ink} =
+        case unquote(mode) do
+          :standalone ->
+            {ink, ink}
+
+          :paired ->
+            final = [Background.color(:yellow), Font.color(:green)]
+            {[Animation.animate([ink, final], 700, :linear)], final}
+        end
+
+      change = fn fields -> [Animation.change(fields, 400, :linear) | paint] end
       a = pixels(start ++ ink, build)
-      b = pixels(finish ++ ink, build)
-      assert pixels(change.(finish), build) == b
+      b = pixels(finish ++ last_ink, build)
+      assert pixels(change.(finish), build) == pixels(finish ++ ink, build)
 
       {pid, r} =
         Headless.mount({80, 240}, fn -> build.(change.(start)) end, [:pointer_button],
@@ -143,7 +156,8 @@ defmodule EmergeSkia.BlockPaintAnimationTest do
 
       assert Enum.all?(
                Headless.accepted_state(pid, 1).vdom.children,
-               &Map.has_key?(&1.attrs, :animate_change)
+               &(Map.has_key?(&1.attrs, :animate_change) and
+                   Map.has_key?(&1.attrs, :animate) == unquote(mode == :paired))
              )
 
       Headless.pixels_matching(&(&1 == a))

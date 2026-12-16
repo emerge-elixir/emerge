@@ -361,6 +361,8 @@ and the historical rollout. No extension or family bits are exchanged.
   turn, zoom and opacity (`31`–`35`) are valid on painted boxes without
   a scroll port or layout rotation. Retain the exact authored turn and
   unrounded zoom and opacity targets independently of Slider parameters.
+  These changes may also accompany a regular scalar paint table on different
+  fields, without layout transforms, scroll tracking, entrance or exit.
 - **Interaction (`46`, `59`, `60`).** On supported scalar tracks, apply solid
   background, font and border colors and opacity over the current sample, in
   hover, focus, pressed order. These overrides do not own clocks. They mask
