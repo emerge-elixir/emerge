@@ -244,8 +244,11 @@ and the historical rollout. No extension or family bits are exchanged.
   and height (`1`/`2`, length tag `2`), sampled before ordinary layout.
   Preserve both material and opacity costs when they share one clock. Validate
   every row and charge reachable intermediate data and the
-  compiled row index; the index is not on the wire. A standalone gradient,
-  shadow stack, SVG tint or long scalar paint table can use the same variable-row
+  compiled row index; the index is not on the wire. Painted boxes can animate
+  a single background, border or font gradient or shadow stack. Keep the
+  intermediate material charge independent of Slider operands (`80`–`83`).
+  A standalone gradient, shadow stack, SVG tint or long scalar paint table
+  can use the same variable-row
   index as a compound table. Regular color payloads need not have the same
   byte length even beyond 32 rows. Shadow stacks (`52`) retain the same
   one-byte count across regular rows. Check gradient counts per shadow slot,

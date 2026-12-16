@@ -1993,7 +1993,7 @@ defmodule EmergeSkia.FeatureProjection do
       not scaled? and compound_table?(spec) ->
         compound_material?(kind, attrs, spec)
 
-      not scaled? and kind == :el and fields == [:box_shadow] ->
+      not scaled? and kind in @paint_boxes and fields == [:box_shadow] ->
         size_styles?(attrs, true, true) and
           Enum.all?(spec.keyframes, &shadow_inks?(&1.box_shadow))
 
@@ -2002,8 +2002,8 @@ defmodule EmergeSkia.FeatureProjection do
         size_styles?(attrs, true, true) and
           case fields do
             [:svg_color] -> kind == :image and attrs[:svg_expected] == true
-            [:font_color] -> kind in @typography_owners
-            _ -> kind == :el
+            [:font_color] -> kind in @paint_boxes or kind == :text
+            _ -> kind in @paint_boxes
           end
 
       kind in @paint_boxes and match?({:image, _, _}, first[:background]) ->

@@ -95,6 +95,7 @@ branch stays in [API parity](../../plans/api-parity.md).
 - [D90](retained-decisions.md#d90-sample-literal-pixel-sizes-with-regular-el-materials): Restored regular El pixel sizes with gradients and shadows. Text and sibling allocation follow ordinary layout at each sample. [Both policies and sibling clicks](../../test/emerge_skia/regular_materials_test.exs).
 - [D91](retained-decisions.md#d91-keep-sampled-font-metrics-with-regular-materials): Regular font gradients can accompany changing size and letter and word spacing. [Wrapping and editor picks](../../native/emerge_skia/src/tree/tests/motion/sampled_layout.rs) follow the current metrics even under a solid interaction color.
 - [D92](retained-decisions.md#d92-combine-regular-typography-and-solid-box-paint): Font size and spacing can share a regular animation with solid paint, opacity and paint transforms on layout containers and editors. [Ordinary reflow and installed input](../../native/emerge_skia/src/tree/tests/motion/sampled_layout.rs).
+- [D93](retained-decisions.md#d93-allow-single-regular-materials-on-painted-boxes): Standalone regular gradients and shadows work on layout containers, media and controls without a second animated property. [Slider step and sparse edits](../../native/emerge_skia/src/tree/tests/motion/materials.rs) · [Media and editor checks](../../test/emerge_skia/block_paint_animation_test.exs).
 
 ## Verified fix candidates
 

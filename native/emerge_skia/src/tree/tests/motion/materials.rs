@@ -719,6 +719,12 @@ fn background_border_and_inherited_font_gradients_match_each_plain_three_stop_fr
 
 #[test]
 fn standalone_materials_keep_their_phase_under_independent_state_ink() {
+    for shape in [1, 2, 3, 4, 7, 8, 14] {
+        material_styles(shape);
+    }
+}
+
+fn material_styles(shape: u8) {
     use interaction::styles::{Inbox, Selection};
     let at = Instant::now();
     for tag in [12, 15, 17, 52] {
@@ -757,7 +763,7 @@ fn standalone_materials_keep_their_phase_under_independent_state_ink() {
         };
         let doc = |fields| {
             upload(&[
-                node(1, 4, attrs(fields), &[2]),
+                node(1, shape, attrs(fields), &[2]),
                 node(2, 5, text("Ink"), &[]),
             ])
         };
@@ -779,7 +785,7 @@ fn standalone_materials_keep_their_phase_under_independent_state_ink() {
             let inbox = Inbox::default();
             if tag != 52 {
                 let unsupported = attrs(vec![run.clone(), state(60, &[material(100)])]);
-                assert!(p.apply(&set(1, 4, unsupported), 1.).is_err());
+                assert!(p.apply(&set(1, shape, unsupported), 1.).is_err());
             }
             let pins =
                 [(25, 1, 80), (50, 3, 80), (75, 7, 200), (75, 0, 40)].map(|(ms, mask, v)| {
@@ -814,6 +820,74 @@ fn standalone_materials_keep_their_phase_under_independent_state_ink() {
             let mut d = Tree::with_headroom(headroom);
             d.upload(&wire).unwrap();
             assert!(first.rasterize().unwrap() == frame(&mut d, at, 64., 36.).rasterize().unwrap());
+        }
+    }
+}
+
+#[test]
+fn lifted_slider_gradients_preserve_step_and_value_through_sparse_edits() {
+    let at = Instant::now();
+    let field = |step: u8| {
+        if step == 0 {
+            return color([0, 0, 0]);
+        }
+        let mut ramp = gradient(&[[step * 50, 0, 0, 255], [0, step * 50, 0, 255]], 90.);
+        ramp[0] = 12;
+        ramp.insert(1, 0);
+        ramp
+    };
+    let run = spec(&[field(0), field(4)], 400., &[0]);
+    let attrs = |value, f| {
+        block(&[
+            px(1, 80.),
+            px(2, 36.),
+            number(80, 10.),
+            number(81, 50.),
+            number(82, value),
+            number(83, 5.),
+            f,
+        ])
+    };
+    let doc = |value, f| {
+        upload(&[
+            node(1, 13, attrs(value, f), &[2, 3, 4]),
+            node(2, 4, block(&[px(2, 4.), color([60; 3])]), &[]),
+            node(3, 4, block(&[px(2, 4.), color([130; 3])]), &[]),
+            node(4, 4, block(&[px(1, 12.), px(2, 12.), color([255; 3])]), &[]),
+        ])
+    };
+    let wire = doc(24., run.clone());
+    for headroom in [0, 80] {
+        let mut t = Tree::for_session(headroom);
+        let mut p = Publisher::new(headroom);
+        p.apply(&wire, 1.).unwrap().install_at(&mut t, at);
+        present_initial(&mut t, at, 100., 48., 1.);
+        let mut d = Tree::with_headroom(headroom);
+        d.upload(&wire).unwrap();
+        let first = frame(&mut d, at, 100., 48.).rasterize().unwrap();
+        let pins = [0, 1, 2, 3, 4].map(|step| {
+            let time = at + Duration::from_millis(100 * u64::from(step));
+            if step == 2 {
+                p.apply(&set(1, 13, attrs(41., run.clone())), 1.)
+                    .unwrap()
+                    .install_at(&mut t, time);
+            }
+            let value = if step < 2 { 25. } else { 40. };
+            let s = disjoint::ordinary_pose(&mut t, time, doc(value, field(step)), [100., 48.]);
+            let k = t.elements.ids[&1];
+            assert_eq!(
+                t.elements.attrs[k]
+                    .slider_params(t.elements.raw(k))
+                    .unwrap()
+                    .1,
+                value
+            );
+            let rgba = s.rasterize().unwrap();
+            (s, rgba)
+        });
+        assert!(pins[0].1 == first && pins[0].1 != pins[4].1);
+        for (s, pixels) in pins {
+            assert!(s.rasterize().unwrap() == pixels);
         }
     }
 }

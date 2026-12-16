@@ -73,6 +73,41 @@ defmodule EmergeSkia.BlockPaintAnimationTest do
     assert {:ok, ^final} = EmergeSkia.render_to_pixels(renderer)
   end
 
+  defp single_material(:background, ink), do: Background.color(ink)
+  defp single_material(:border, ink), do: Border.color(ink)
+  defp single_material(:font, ink), do: Font.color(ink)
+
+  defp single_material(:shadow, ink),
+    do: Border.shadow(offset: {2, 2}, size: 2, blur: 3, color: ink)
+
+  for policy <- [:reject, :warn_and_skip], kind <- [:background, :border, :font, :shadow] do
+    test "#{policy} keeps standalone #{kind} material on media, editors and Slider" do
+      first = single_material(unquote(kind), :red)
+      last = single_material(unquote(kind), gradient([:green, :blue], 90))
+      run = Animation.animate([[first], [last]], 400, :linear)
+      attrs = fn field -> [Border.width(2), field] end
+      start = pixels(attrs.(first))
+      finish = pixels(attrs.(last))
+      assert start != finish
+      assert pixels(attrs.(run)) == start
+
+      {pid, r} =
+        Headless.mount({80, 240}, fn -> scene(attrs.(run)) end, [:pointer_button],
+          unsupported_features: unquote(policy)
+        )
+
+      assert Enum.all?(
+               Headless.accepted_state(pid, 1).vdom.children,
+               &Map.has_key?(&1.attrs, :animate)
+             )
+
+      Headless.pixels_matching(&(&1 == start))
+      Headless.pixels_matching(&(&1 != start and &1 != finish))
+      Headless.pixels_matching(&(&1 == finish))
+      BoxAssertions.click(r, {40.0, 12.0}, :photo, {40.0, 12.0})
+    end
+  end
+
   for policy <- [:reject, :warn_and_skip] do
     test "#{policy} captures a paint entrance on media and controls and releases to the latest base" do
       enter = Animation.animate_enter([last(), last()], 700, :linear)

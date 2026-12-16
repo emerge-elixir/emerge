@@ -156,10 +156,10 @@ impl Attrs {
         .map(|s| s.len as usize)
         .sum::<usize>()
             + if self.motion_effect.material() {
-                if matches!(self.motion_effect, MotionEffect::ChangeGroup(_, Some(_))) {
-                    self.shape_at[0] as usize
-                } else {
+                if matches!(self.motion_effect, MotionEffect::PaintSize(..)) {
                     self.shape_at[2] as usize
+                } else {
+                    self.shape_at[0] as usize
                 }
             } else {
                 0

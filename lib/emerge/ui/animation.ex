@@ -69,8 +69,10 @@ defmodule Emerge.UI.Animation do
   and other ongoing transitions. Images, SVGs, videos, text inputs, multiline
   inputs and sliders can animate translation, rotation, scale, opacity and solid
   background, border or font colors together. Paint transforms move the visible control
-  and its hit targets without reallocating its layout slot. Font color affects
-  text, not the pixels of a media source.
+  and its hit targets without reallocating its layout slot. Layout containers,
+  media and controls can also animate a background, border or font gradient
+  or a shadow stack on its own. Font color affects text, not the pixels of a
+  media source.
 
   On supported tracks, `Emerge.UI.Interactive` styles temporarily override
   animated solid colors and opacity, including during `animate_enter/4`.

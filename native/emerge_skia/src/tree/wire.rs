@@ -1549,10 +1549,6 @@ fn decode_funded(
             && reach.metric_paint()
             && (shape.layout_container() || shape.editor())
             && (shape == Shape::El || reach.bounded_pose());
-        let typography = reach.typography()
-            || spec
-                .material
-                .is_some_and(|table| !table.compound() && table.has(regular::Material::Font));
         let owner_ok = match spec.material {
             None if main_pixels || box_paint || transform || file_paint || metric_paint => true,
             Some(table) if table.has(regular::Material::Svg) => {
@@ -1561,11 +1557,12 @@ fn decode_funded(
                 }
                 !reach.metrics() && !reach.has(1) && !reach.has(2)
             }
-            Some(_) if reach.has(1) || reach.has(2) => shape == Shape::El,
-            _ if typography => shape.layout_container() || shape.uses_glyphs(),
-            Some(table) if table.compound() => {
-                shape.layout_container() || shape == Shape::Image && !reach.metrics()
+            Some(table) if !table.compound() => {
+                shape.paints_box() || table.has(regular::Material::Font) && shape.uses_glyphs()
             }
+            Some(_) if reach.has(1) || reach.has(2) => shape == Shape::El,
+            _ if reach.typography() => shape.layout_container() || shape.uses_glyphs(),
+            Some(_) => shape.layout_container() || shape == Shape::Image && !reach.metrics(),
             None if reach.only(&[3, 4, 49, 50]) => matches!(
                 shape,
                 Shape::El | Shape::Row | Shape::Column | Shape::WrappedRow | Shape::WrappedColumn
@@ -1626,7 +1623,10 @@ fn decode_funded(
                 alpha: reach.has(35),
                 font_size: live && reach.has(16),
             };
-            a.shape_at[2] = if live {
+            // Regular materials cannot follow a captured entrance. Store growth
+            // in its free slot, never over the Slider's value or step offsets.
+            debug_assert!(a.enter_geometry == 0);
+            a.shape_at[0] = if live {
                 reach.max_material.saturating_sub(base) as u32
             } else {
                 0
@@ -1771,15 +1771,14 @@ fn decode_funded(
             // No exit can coexist here. Preserve the exact authored
             // scalar offsets and the largest intermediate material charge.
             a.secondary_policy_at = at as u32;
-            if a.motion_effect.material() {
-                debug_assert!(a.enter_geometry == 0);
-                a.shape_at[0] = a.shape_at[2];
-            }
             a.set_change_offsets(mask, &paint_offsets);
             a.motion_effect = MotionEffect::ChangeGroup(mask, Some(demand));
         } else {
-            // Slot one belongs to an optional entrance. Keep the change timing
-            // separate from both that offset and the regular table.
+            // A paired size change needs slot zero for timing. Only El can
+            // pair this way; slot two is free for material growth there.
+            if a.motion_effect.material() {
+                a.shape_at[2] = a.shape_at[0];
+            }
             a.shape_at[0] = at as u32;
             a.motion_effect =
                 MotionEffect::PaintSize(u8::from(change == MotionEffect::ChangeHeight), demand);
