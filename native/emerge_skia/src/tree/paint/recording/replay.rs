@@ -18,6 +18,8 @@ pub(in crate::tree::paint) struct Replay<'a> {
     pub visible: Option<&'a std::cell::RefCell<layer_probe::visible::Trace>>,
     #[cfg(feature = "bench-diagnostics")]
     pub selected: u8,
+    #[cfg(all(test, feature = "bench-diagnostics"))]
+    pub scroll: Option<&'a scroll_probe::Probe<'a>>,
 }
 struct Boundary<'a> {
     parent: Option<&'a Boundary<'a>>,
@@ -69,6 +71,8 @@ impl<'a> Replay<'a> {
             visible: None,
             #[cfg(feature = "bench-diagnostics")]
             selected: 0,
+            #[cfg(all(test, feature = "bench-diagnostics"))]
+            scroll: None,
             outer: None,
             limit: None,
         }

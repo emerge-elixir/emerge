@@ -1,5 +1,8 @@
 use super::*;
-use paint::layer_probe::visible::Counts;
+use paint::{
+    layer_probe::visible::Counts,
+    scroll_probe::{Cache, Mode},
+};
 use scrolling::{recordings::move_to, set_input, visibility::list};
 
 fn cards() -> Tree {
@@ -44,6 +47,178 @@ fn cards_visible_work() {
             assert!(!t.layers.trace.iter().any(|(pass, _, _)| *pass == Compose));
             assert!(c.moved > before.moved);
         }
+    }
+}
+
+fn verify_scroll(t: &Tree, s: &Scene, caches: &[Cache], dy: f64) {
+    let direct = s.rasterize().unwrap();
+    for (i, c) in caches.iter().enumerate() {
+        let pixels = c.raster(s, &t.layers.parts);
+        if let Some(pos) = direct.iter().zip(&pixels).position(|(a, b)| a != b) {
+            let j = pos & !3;
+            let w = s.viewport.width as usize;
+            panic!(
+                "mode={i} offset={dy} at ({},{}) direct={:?} cache={:?}",
+                j / 4 % w,
+                j / 4 / w,
+                &direct[j..j + 4],
+                &pixels[j..j + 4]
+            );
+        }
+    }
+}
+fn offset(moving: bool, i: usize) -> f64 {
+    if moving {
+        (3 * (i + 1)) as f64
+    } else {
+        (30 + i % 2) as f64
+    }
+}
+
+#[test]
+#[ignore = "set CARDS_WIRE to a Cards source view full upload"]
+fn cards_overlap() {
+    let mut t = cards();
+    let mut serial = 0;
+    for steps in [
+        vec![0., 30., 31., 180., 181., 30.],
+        (0..128).map(|i| offset(false, i)).collect(),
+        (0..128).map(|i| offset(true, i)).collect(),
+    ] {
+        let caches = [
+            Cache::new(Mode::Overlap, true),
+            Cache::new(Mode::Strips, true),
+        ];
+        if serial != 0 {
+            drop(scroll_cards(&mut t, 0., serial));
+            serial += 1;
+        }
+        let total = steps.len() * 560 * 398;
+        for dy in steps {
+            let s = scroll_cards(&mut t, dy, serial);
+            serial += 1;
+            verify_scroll(&t, &s, &caches, dy);
+        }
+        for (cache, height) in caches.iter().zip([398, 64]) {
+            let stats = cache.stats();
+            assert!(stats.hits > 0 && stats.stores > 0);
+            assert_eq!(
+                stats.reused + stats.direct + stats.stores * 560 * height,
+                total
+            );
+            eprintln!("{stats:?}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "set CARDS_WIRE and run with the exclusive performance lock"]
+fn cards_scroll_cost() {
+    use std::{hint::black_box, time::Instant};
+    let mut t = cards();
+    let mut serial = 0;
+    for moving in [false, true] {
+        let mut modes = [None, Some(Mode::Overlap), Some(Mode::Strips)];
+        for round in 0..=31 {
+            for mode in modes {
+                drop(scroll_cards(&mut t, 0., serial));
+                let cache = mode.map(|m| Cache::new(m, false));
+                let mut ns: [u128; 128] = std::array::from_fn(|i| {
+                    let dy = offset(moving, i);
+                    serial += 1;
+                    let start = Instant::now();
+                    {
+                        let s = scroll_cards(&mut t, dy, serial);
+                        let pixels = match &cache {
+                            Some(c) => c.raster(&s, &t.layers.parts),
+                            None => s.rasterize().unwrap(),
+                        };
+                        black_box(pixels);
+                    }
+                    start.elapsed().as_nanos()
+                });
+                serial += 1;
+                if round == 0 {
+                    continue;
+                }
+                let late = ns.iter().filter(|&&n| n * 240 > 1_000_000_000).count();
+                ns.sort_unstable();
+                let stats = cache.as_ref().map(Cache::stats).unwrap_or_default();
+                assert!(mode.is_none() || stats.hits > 0);
+                eprintln!(
+                    "sample,{moving},{round},{mode:?},{},{},{},{late},{},{},{},{},{}",
+                    ns.iter().sum::<u128>() / 128,
+                    ns[63],
+                    ns[121],
+                    stats.hits,
+                    stats.stores,
+                    stats.direct,
+                    stats.reused,
+                    stats.peak
+                );
+            }
+            modes.rotate_left(1);
+        }
+    }
+}
+
+#[test]
+fn scroll_rows_and_overlap_match_the_selected_list() {
+    let mut t = document(100, false, false);
+    let caches = [
+        Cache::new(Mode::Rows, true),
+        Cache::new(Mode::Overlap, true),
+        Cache::new(Mode::Strips, true),
+    ];
+    let s = install(&mut t, false);
+    verify_scroll(&t, &s, &caches, 0.);
+    for (i, dy) in [30., 31., 180., 181., 30.].into_iter().enumerate() {
+        let s = pan(&mut t, false, dy, i as u64 + 1);
+        verify_scroll(&t, &s, &caches, dy);
+    }
+    for cache in &caches {
+        assert!(cache.stats().hits > 0);
+    }
+    let before = caches[1].stats();
+    t.patch(&set(
+        12,
+        4,
+        block(&[px(1, 100.), px(2, 20.), color([99, 20, 30]), vec![40, 1]]),
+    ))
+    .unwrap();
+    let s = install(&mut t, false);
+    verify_scroll(&t, &s, &caches, 30.);
+    assert_eq!(caches[1].stats().stores, before.stores + 1);
+}
+
+#[test]
+#[ignore = "sweep 20k rows with three forced raster controls"]
+fn scroll_storage_sweep() {
+    let mut t = document(20_000, false, false);
+    let caches = [
+        Cache::new(Mode::Rows, true),
+        Cache::new(Mode::Overlap, true),
+        Cache::new(Mode::Strips, true),
+    ];
+    let mut plateau = None;
+    for i in 0..5000 {
+        let dy = (i * 80) as f64;
+        let s = if i == 0 {
+            install(&mut t, false)
+        } else {
+            pan(&mut t, false, dy, i)
+        };
+        verify_scroll(&t, &s, &caches, dy);
+        if i == 512 {
+            plateau = Some(caches.each_ref().map(|c| c.stats().peak));
+        }
+    }
+    for (c, bytes) in caches.iter().zip(plateau.unwrap()) {
+        let stats = c.stats();
+        assert_eq!(stats.peak, bytes);
+        assert!(bytes > 0 && bytes <= 2 << 20);
+        assert_eq!(stats.hits, 0);
+        eprintln!("{stats:?}");
     }
 }
 

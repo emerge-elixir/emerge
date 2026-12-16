@@ -112,8 +112,13 @@ composes equal: one `stop`, no parent wake or manufactured reuse.
 
 [Bounded trace tests][trace] pass the clock, panel, hit-only and forced
 stop gate with storage disabled. They watch three attachments and one
-visible range, not general scroll, exposure or cause tracking. Keep hints
-outside `Scene::same_drawing`. Don't enlarge every slot just to count.
+visible range. [Visible replay tracing][visible] now separates recorded
+program reuse, motion, changed exposure and sampling phase on selected
+locals. On Cards, 119 unchanged programs moved on a warm pan without a
+single Compose job. Only 90 kept the same clipped region. Neither a ticket
+nor that observation proves pixel reuse. Flat ranges, general cause tracking
+and automatic admission remain open. Keep hints outside `Scene::same_drawing`.
+Don't enlarge every slot just to count.
 
 ## 2. Make one whole-subtree substitution correct
 
@@ -419,6 +424,7 @@ public policy knobs.
 [vk-fix]: checkpoints/performance/vulkan-prime-composition.md
 [tiled]: prime-modifiers.md
 [trace]: ../native/emerge_skia/src/tree/tests/layer_probe.rs
+[visible]: checkpoints/performance/visible-scroll.md
 [layers]: ../native/emerge_skia/src/tree/layers.rs
 [paint]: ../native/emerge_skia/src/tree/paint.rs
 [scroll]: retained-scroll-composition.md#measured-work-cards--view-source

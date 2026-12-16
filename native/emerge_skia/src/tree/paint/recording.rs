@@ -132,13 +132,13 @@ fn prune<T: Clone>(
     prune(stock, &mut a.children[1], mid + 1, hi, gone);
     *node = (a.value.is_some() || a.children.iter().any(Option::is_some)).then(|| stock.put(a));
 }
-fn visit<T: Clone, R>(
-    node: Option<&Node<T>>,
+fn visit<'a, T: Clone, R>(
+    node: Option<&'a Node<T>>,
     lo: usize,
     hi: usize,
     range: &Range<usize>,
     rev: bool,
-    f: &mut impl FnMut(&T) -> Option<R>,
+    f: &mut impl FnMut(&'a T) -> Option<R>,
 ) -> Option<R> {
     if lo >= hi || range.start >= hi || range.end <= lo {
         return None;
@@ -167,6 +167,8 @@ fn visit<T: Clone, R>(
         .or_else(|| branch(!rev, f))
 }
 mod local;
+#[cfg(all(test, feature = "bench-diagnostics"))]
+pub(in crate::tree) use local::scroll_probe;
 mod replay;
 use local::{Member, MemberOrder, MemberSplit, recorded};
 const MEMBER_LEAF: usize = 32;

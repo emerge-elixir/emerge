@@ -18,6 +18,8 @@ mod recording;
 mod row_run_tests;
 use pages::Buffer;
 use recording::Tables;
+#[cfg(all(test, feature = "bench-diagnostics"))]
+pub(super) use recording::scroll_probe;
 pub(super) use recording::{DrawRoom, Local, Sites, Window, charge as recording_charge};
 #[cfg(test)]
 pub(super) use recording::{MEMBER_WRITES, member_credits};

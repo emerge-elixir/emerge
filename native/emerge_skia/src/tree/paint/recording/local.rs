@@ -3,6 +3,8 @@
 use super::*;
 #[cfg(test)]
 mod member_tests;
+#[cfg(all(test, feature = "bench-diagnostics"))]
+pub(in crate::tree) mod scroll_probe;
 #[derive(Clone, Copy, PartialEq)]
 struct SpanInput {
     paragraph: Attachment,
@@ -454,8 +456,8 @@ pub(in crate::tree::paint) struct Children<'a> {
     pub(super) floats: bool,
     pub(super) slice: Option<Segment>,
 }
-impl Children<'_> {
-    fn find<R>(self, rev: bool, mut f: impl FnMut(&Local) -> Option<R>) -> Option<R> {
+impl<'a> Children<'a> {
+    fn find<R>(self, rev: bool, mut f: impl FnMut(&'a Local) -> Option<R>) -> Option<R> {
         let mut pass = |floats: bool| {
             let mut walk = |r: &Range<usize>| {
                 let r = self.slice.map_or(r.clone(), |s| {
@@ -491,6 +493,12 @@ impl Children<'_> {
         let observer = replay.observer().and_then(|trace| {
             layer_probe::visible::View::at(canvas, replay.limit).map(|view| (trace, view))
         });
+        #[cfg(all(test, feature = "bench-diagnostics"))]
+        if self.selection.is_some()
+            && let Some(probe) = replay.scroll
+        {
+            return probe.draw(self, canvas, glyphs, replay);
+        }
         self.find(false, |r| {
             #[cfg(feature = "bench-diagnostics")]
             let replay = if r.closed != 0
