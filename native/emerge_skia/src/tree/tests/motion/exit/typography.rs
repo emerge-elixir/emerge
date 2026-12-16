@@ -175,6 +175,15 @@ fn interaction_metrics_use_the_declaring_scale_and_interpolate_only_requested_fi
 
 #[test]
 fn wrapping_and_editor_rows_follow_the_sample_without_restoring_input() {
+    check_text_sites(|step| metrics(10. + step * 2., step / 2., -step / 2.).into());
+}
+
+#[test]
+fn layout_scale_exits_keep_editor_selections_and_move_sibling_hits() {
+    check_text_sites(|step| vec![number(78, 1. - step / 8.)]);
+}
+
+fn check_text_sites(fields: impl Fn(f64) -> Vec<Bytes>) {
     let at = Instant::now();
     for headroom in [0, 80] {
         for shape in [5, 7, 10, 12] {
@@ -207,8 +216,8 @@ fn wrapping_and_editor_rows_follow_the_sample_without_restoring_input() {
             };
             let mut p = Publisher::new(headroom);
             let mut t = Tree::for_session(headroom);
-            let start = metrics(10., 0., 0.);
-            let end = metrics(18., 2., -2.);
+            let start = fields(0.);
+            let end = fields(4.);
             let policy = table(&[block(&end), block(&end)]);
             let select = |t: &mut Tree| {
                 let k = t.elements.ids[&2];
@@ -232,7 +241,7 @@ fn wrapping_and_editor_rows_follow_the_sample_without_restoring_input() {
             let frames = [25, 50, 75, 100].map(|m| draw(&mut t, at + Duration::from_millis(m)));
             for (i, s) in frames.iter().enumerate() {
                 let step = (i + 1) as f64;
-                let wire = scene(&metrics(10. + step * 2., step / 2., -step / 2.));
+                let wire = scene(&fields(step));
                 let pixels = if let Some(key) = selected {
                     assert!(
                         s.navigation
@@ -264,7 +273,7 @@ fn wrapping_and_editor_rows_follow_the_sample_without_restoring_input() {
 }
 
 #[test]
-fn size_exits_fund_all_sampled_readers_before_accepting_a_cut_but_gaps_need_no_new_strikes() {
+fn size_and_scale_exits_fund_all_sampled_readers_but_gaps_need_no_new_strikes() {
     let at = Instant::now();
     let n = 1 + (64 * 1024 * 1024) / (text::Face::max_bundled_glyphs() * 22);
     let ids = (3..3 + n as u64).collect::<Vec<_>>();
@@ -285,6 +294,16 @@ fn size_exits_fund_all_sampled_readers_before_accepting_a_cut_but_gaps_need_no_n
         .err()
         .unwrap();
     assert_eq!(err, storage::LIMIT);
+    let scale = exit(scalar_spec(78, &[1., 2.], 100., "linear", &[0]));
+    p.apply(&set(2, 3, block(&[scale])), 1.)
+        .unwrap()
+        .install_at(&mut t, at);
+    assert_eq!(
+        p.apply_with_frame(&remove, 1., None, shown.exit_frame.clone())
+            .err()
+            .unwrap(),
+        storage::LIMIT
+    );
     p.apply(&set(2, 3, policy(49)), 1.)
         .unwrap()
         .install_at(&mut t, at);

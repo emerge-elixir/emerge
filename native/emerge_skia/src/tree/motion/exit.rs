@@ -33,6 +33,15 @@ impl declaration::DepartingBranch {
 }
 
 impl Attrs {
+    pub(in crate::tree) fn check_scale_source(&self) -> Result<(), String> {
+        if self
+            .layout_scale
+            .is_some_and(|s| !(1. / 65536. ..=65536.).contains(&s.value()))
+        {
+            return Err("exit layout scale source outside supported range".into());
+        }
+        Ok(())
+    }
     pub(in crate::tree) fn layout_conflicts_with(
         &self,
         geometry: wire::regular::ExitGeometry,
@@ -198,6 +207,7 @@ impl Pose {
             a.motion_effect = MotionEffect::Frozen {
                 reveal: self.reveal,
                 font_size: a.motion_effect.samples_font_size(),
+                fixed_metrics: a.motion_effect.fixed_metrics(),
             };
         }
         if self.held & 1 != 0 {
@@ -295,7 +305,8 @@ impl Installed {
 #[derive(Default)]
 pub(in crate::tree) struct Sources<'a> {
     ink: Option<&'a Inherited>,
-    metrics: Option<(&'a Installed, bool)>,
+    metrics: Option<(&'a Installed, wire::regular::ExitGeometry)>,
+    scale_upper: f32,
 }
 impl Sources<'_> {
     pub fn needed(&self) -> bool {
@@ -323,13 +334,13 @@ impl Frame {
         let installed = self.poses.get(k).expect("installed exit root");
         let geometry = policy.exit_geometry;
         Sources {
+            scale_upper: policy.exit_scale,
             ink: installed
                 .inherited
                 .as_ref()
                 .filter(|_| policy.exit_inks.has(Material::Font)),
-            metrics: geometry
-                .typography()
-                .then_some((installed, geometry.font_size())),
+            metrics: (geometry.typography() || geometry.layout_scale())
+                .then_some((installed, geometry)),
         }
     }
     pub(in crate::tree) fn visual(&self, k: Key) -> Option<&Visual> {

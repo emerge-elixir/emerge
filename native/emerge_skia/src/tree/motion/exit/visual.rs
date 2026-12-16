@@ -282,15 +282,23 @@ impl Visual {
         if let Some(font) = inherited.ink {
             font.freeze(&mut a, &mut raw);
         }
-        if let Some((shown, _)) = inherited.metrics {
+        // An enclosing cut must preserve the original metric basis of a
+        // child already partway through a layout-scale exit.
+        let mut fixed_metrics = a.motion_effect.fixed_metrics();
+        if let Some((shown, geometry)) = inherited.metrics {
+            if geometry.layout_scale() {
+                fixed_metrics = geometry.fixed_metrics(&a);
+            }
             // Local operands are already exact. Inherited values are device
             // pixels; convert once at the installed root, not the new parent.
             if a.font_size == scale::FontSize::Inherit {
                 a.font_size = shown.size.freeze(shown.pose.scale);
             }
-            for (gap, v) in a.font_spacing.iter_mut().zip(shown.spacing) {
+            for (i, (gap, v)) in a.font_spacing.iter_mut().zip(shown.spacing).enumerate() {
                 let gap = gap.get_or_insert_with(|| f64::from(v) / f64::from(shown.pose.scale));
-                a.largest_length_px = a.largest_length_px.max(scale::pen_extent(*gap));
+                if !fixed_metrics[i + 1] {
+                    a.largest_length_px = a.largest_length_px.max(scale::pen_extent(*gap));
+                }
             }
         }
         if let Some(v) = value {
@@ -314,12 +322,33 @@ impl Visual {
         a.pose_declared |= a.posed();
         a.states = Default::default();
         a.animation = Default::default();
+        if inherited.scale_upper != 0. {
+            if a.paint_zoom {
+                return Err("exit layout scale conflicts with installed paint scale".into());
+            }
+            a.check_scale_source()?;
+            // Every exit is nested. Mark even an implicit 1 as a scale site
+            // so ordinary descendant admission and sampled strikes see it.
+            let start = a
+                .layout_scale
+                .get_or_insert_with(|| scale::Factor::from_positive(1.))
+                .value() as f32;
+            a.animation.0 |= AnimationDecl::SCALE;
+            // Nested composition floors every edge at EPSILON, so a private
+            // range needs only its upper bound. Keep the installed factor
+            // in the first slot to resolve metrics declared above the cut.
+            a.motion_scale_range = [start, start.max(inherited.scale_upper)];
+            // Validate the same translation and pixel-axis envelope at every
+            // reachable scale, including later display changes.
+            a.largest_length_px = a.largest_length_px.max(wire::ENTER_OFFSET_LIMIT);
+        }
         if b.attrs.animation.has_exit() {
             a.animation.declare_exit();
         }
         a.motion_effect = MotionEffect::Frozen {
             reveal: a.reveals_size(),
-            font_size: inherited.metrics.is_some_and(|(_, size)| size),
+            font_size: inherited.metrics.is_some_and(|(_, g)| g.font_size()),
+            fixed_metrics,
         };
         Ok(Arc::new(declaration::Block {
             attrs: a,

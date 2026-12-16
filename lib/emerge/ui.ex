@@ -591,7 +591,13 @@ defmodule Emerge.UI do
   `Transform.scale/1` scales the painted subtree and its hit targets without
   changing sibling layout. You can apply it after `scale/1` on the same
   element. For example, `scale(2)` and `Transform.scale(0.5)` reserve double
-  the size and paint at the original size.
+  the size and paint at the original size. Use only one of these two
+  attributes when either is animated.
+
+  With `Emerge.UI.Animation.animate_exit/4`, the starting multiplier is
+  the last one displayed, or 1 if absent. For example, a 24px child exiting
+  from 1.5 to 2 occupies 42px halfway through a linear exit at display
+  scale 1.
   """
   @spec scale(number()) :: layout_scale_attr()
   def scale(value) when is_number(value) and value > 0, do: {:layout_scale, value}

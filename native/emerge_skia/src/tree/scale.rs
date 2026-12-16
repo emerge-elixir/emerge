@@ -125,15 +125,34 @@ impl Factor {
         debug_assert!(value.is_finite() && value > 0.);
         Self(std::num::NonZeroU64::new(value.to_bits()).expect("validated positive layout scale"))
     }
-    fn value(self) -> f64 {
+    pub(super) fn value(self) -> f64 {
         f64::from_bits(self.0.get())
     }
+}
+pub(super) fn animated_range([lo, hi]: [f64; 2]) -> [f32; 2] {
+    let (l, h) = (lo as f32, hi as f32);
+    [
+        if f64::from(l) > lo { l.next_down() } else { l },
+        if f64::from(h) < hi { h.next_up() } else { h },
+    ]
 }
 fn factor(parent: f32, local: f64, nested: bool) -> f32 {
     if nested {
         (parent * local as f32).max(f32::EPSILON)
     } else {
         pixels(local, parent)
+    }
+}
+impl Attrs {
+    // Inherited size, letter and word spacing are frozen in installed root
+    // units. Compose their original factor, not a ratio of two authored
+    // factors: either device scale may have hit the nested EPSILON floor.
+    pub(super) fn metric_scale(&self, i: usize, local: f32, parent: impl FnOnce() -> f32) -> f32 {
+        if self.motion_effect.fixed_metrics()[i] {
+            factor(parent(), f64::from(self.motion_scale_range[0]), true)
+        } else {
+            local
+        }
     }
 }
 impl super::Elements {
@@ -196,7 +215,9 @@ impl Inputs {
             wide_label_path: self.wide_label_path
                 || a.wide_label_metrics()
                 || !(1. / 65536. ..=65536.).contains(&scale),
-            size: a.font_size.resolve(self.size, scale),
+            size: a
+                .font_size
+                .resolve(self.size, a.metric_scale(0, scale, || self.scale)),
             scale,
         }
     }
@@ -352,12 +373,24 @@ impl Inputs {
         } else {
             scale
         };
+        let size_upper = a.metric_scale(0, upper, || parent_max);
         if !upper.is_finite()
             || a.declared_font_sizes()
-                .any(|v| !pixels(v, upper).is_finite())
+                .any(|v| !pixels(v, size_upper).is_finite())
             || (shape.uses_glyphs() && !next.size.at(upper).is_finite())
         {
             return Err("animated layout scale exceeds device range".into());
+        }
+        if let MotionEffect::Frozen { fixed_metrics, .. } = a.motion_effect {
+            for (i, gap) in a.font_spacing.into_iter().enumerate() {
+                if fixed_metrics[i + 1]
+                    && let Some(v) = gap
+                    && !pixels(pen_extent(v), a.metric_scale(i + 1, upper, || parent_max))
+                        .is_finite()
+                {
+                    return Err("scaled length exceeds device range".into());
+                }
+            }
         }
         let b = a.sizing;
         if !std::iter::once(a.largest_length_px)

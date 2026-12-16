@@ -7,6 +7,7 @@ mod disclosure;
 mod fonts;
 mod gradients;
 mod identity;
+mod layout_scale;
 mod list_row;
 mod moves;
 mod policy;

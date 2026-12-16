@@ -131,6 +131,13 @@ defmodule Emerge.UI.Animation do
   on exit; siblings follow its sampled extent without restoring its input. A
   retained child moved elsewhere remains live at its new site.
 
+  `Emerge.UI.scale/1` exits from the last displayed local scale, or 1 if
+  absent. The starting scale and all keys must be between 1/65,536 and
+  65,536 inclusive. Layout updates at each sample: text can rewrap and
+  siblings move. Font sizes declared inside the exiting subtree scale with
+  it; sizes inherited from above do not. Don't combine this animation with
+  `Transform.scale/1` on the same element.
+
   `Transform.rotate/1` and `Transform.scale/1` exit from the last displayed
   angle and scale, or from 0 degrees and 1 if absent. Rotation preserves
   direction and full turns: 360 to 720 degrees makes one complete turn.

@@ -1608,6 +1608,7 @@ defmodule EmergeSkia.FeatureProjection do
   defp exit_axes(%{keyframes: [first | _] = rows} = spec, attrs, kind) do
     # Metrics and normalized geometry have fixed sizes. Only ink can vary.
     metrics = Enum.filter(@metrics, &Map.has_key?(first, &1))
+    scale = if Map.has_key?(first, :layout_scale), do: [:layout_scale], else: []
     inks = Enum.filter([:box_shadow | @inks], &Map.has_key?(first, &1))
 
     fields =
@@ -1620,7 +1621,7 @@ defmodule EmergeSkia.FeatureProjection do
          (fields == [] or kind in @paint_boxes or fields == [:font_color]) and
          (:svg_color not in inks or (kind == :image and attrs[:svg_expected] == true)) and
          (inks == [] or (paint_rows?(rows, inks, :exit) and exit_source?(attrs, inks))) do
-      fields = metrics ++ fields
+      fields = scale ++ metrics ++ fields
       keys = if fields == [], do: rows, else: Enum.map(rows, &Map.drop(&1, fields))
       exit_lengths(%{spec | keyframes: keys}, attrs)
     end

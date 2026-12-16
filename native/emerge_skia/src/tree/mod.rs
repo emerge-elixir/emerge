@@ -372,7 +372,7 @@ enum BoxGoal {
     #[default]
     Fill,
     Content,
-    Cross(usize),
+    Cross(u8),
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum MotionEffect {
@@ -404,6 +404,7 @@ enum MotionEffect {
     Frozen {
         reveal: bool,
         font_size: bool,
+        fixed_metrics: [bool; 3],
     },
     // Literal main-axis regular track on the allocating Row or Column itself.
     MainPixels,
@@ -495,6 +496,12 @@ impl Attrs {
 }
 const RESET_POOL_LIMIT: usize = 8;
 impl MotionEffect {
+    fn fixed_metrics(self) -> [bool; 3] {
+        match self {
+            Self::Frozen { fixed_metrics, .. } => fixed_metrics,
+            _ => [false; 3],
+        }
+    }
     fn samples_font_size(self) -> bool {
         matches!(
             self,
@@ -645,6 +652,9 @@ struct Attrs {
     font_spacing: [Option<f64>; 2],
     layout_scale: Option<scale::Factor>,
     motion_scale_range: [f32; 2],
+    // Dormant until the cut. Never widen a concurrent regular clock.
+    exit_scale: f32,
+    paint_zoom: bool,
     color: Option<u32>,
     background: Option<u32>,
     backdrop: decoration::Bytes,

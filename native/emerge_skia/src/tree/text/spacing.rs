@@ -4,9 +4,9 @@ use super::Break;
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(in crate::tree) struct Spacing(pub [f32; 2]);
 impl Spacing {
-    pub fn inherit(parent: Self, local: [Option<f64>; 2], scale: f32) -> Self {
+    pub fn inherit(parent: Self, local: [Option<f64>; 2], scale: impl Fn(usize) -> f32) -> Self {
         Self(std::array::from_fn(|i| {
-            local[i].map_or(parent.0[i], |n| crate::tree::scale::pixels(n, scale))
+            local[i].map_or(parent.0[i], |n| crate::tree::scale::pixels(n, scale(i)))
         }))
     }
     pub fn gap(self, after: Break) -> f32 {

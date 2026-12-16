@@ -657,6 +657,7 @@ fn decode_funded(
                     axes,
                     inks,
                     geometry,
+                    scale_upper,
                     length,
                     inset_at,
                     max_inset,
@@ -666,6 +667,7 @@ fn decode_funded(
                 } = regular::validate_exit(raw, data)?;
                 exit_shadow_extent = shadow_extent;
                 a.exit_geometry = geometry;
+                a.exit_scale = scale_upper;
                 if geometry.typography() && !(shape.layout_container() || shape.uses_glyphs()) {
                     return Err(
                         "a typography exit requires a layout container, text or text editor".into(),
@@ -843,11 +845,11 @@ fn decode_funded(
                 .is_some_and(|(_, _, r)| r.has(layout) || r.has(paint))
     };
     let animated_turn = animated(79, 33);
-    let animated_zoom = animated(78, 34)
-        || matches!(
-            declared_change,
-            Some((_, MotionEffect::ChangeGroup(mask, _))) if mask & Field::Zoom.bit() != 0
-        );
+    let change_zoom = matches!(
+        declared_change,
+        Some((_, MotionEffect::ChangeGroup(mask, _))) if mask & Field::Zoom.bit() != 0
+    );
+    let animated_zoom = animated(78, 34) || change_zoom;
     if content_enter.is_some() || a.content_exit() {
         if !literal_content_height
             || a.sizing.width != Length::Fill
@@ -954,6 +956,7 @@ fn decode_funded(
         largest_px[1] = largest_px[1].max(h);
         if live {
             if let BoxGoal::Cross(i) = goal {
+                let i = usize::from(i);
                 a.motion_effect = [
                     MotionEffect::RowKeyframes(false),
                     MotionEffect::ColumnKeyframes(false),
@@ -1640,13 +1643,9 @@ fn decode_funded(
             .set_sampled_padding(a.animation.has_exit() && reach.has(3));
         max_padding = reach.max_padding;
         max_border = reach.max_border;
-        if let Some([lo, hi]) = reach.scale_range {
+        if let Some(range) = reach.scale_range {
             a.animation.0 |= AnimationDecl::SCALE;
-            let (l, h) = (lo as f32, hi as f32);
-            a.motion_scale_range = [
-                if f64::from(l) > lo { l.next_down() } else { l },
-                if f64::from(h) < hi { h.next_up() } else { h },
-            ];
+            a.motion_scale_range = scale::animated_range(range);
         }
         if reach.wide_gap || reach.max_font > scale::LABEL_METRIC_LIMIT {
             a.animation.0 |= AnimationDecl::WIDE_GAP;
@@ -1778,11 +1777,16 @@ fn decode_funded(
     }
     a.layout_turn = layout_angle;
     a.pose_declared = layout_angle || paint_angle || paint_scale;
-    if a.layout_conflicts_with(a.exit_geometry)
+    a.paint_zoom = paint_scale || change_zoom;
+    if a.exit_geometry.layout_scale() && (a.paint_zoom || a.exit_geometry.zoom())
+        || a.layout_conflicts_with(a.exit_geometry)
         || animated_turn && layout_angle && paint_angle
         || animated_zoom && a.layout_scale.is_some() && paint_scale
     {
         return Err("conflicting layout and paint transforms".into());
+    }
+    if a.exit_geometry.layout_scale() {
+        a.check_scale_source()?;
     }
     if shape == Shape::Video {
         if a.leaf.0[0] == 0 {

@@ -257,6 +257,12 @@ and the historical rollout. No extension or family bits are exchanged.
   together. Start from the installed local or inherited metrics. Default
   size is 16 at the text site, not the departing ancestor; spacing defaults
   to zero. Preserve per-field descendant overrides while remeasuring text.
+  Layout scale (`78`, positive f64) starts at the installed local factor or
+  1. Require the source and every key in `[1/65536, 65536]` and exclude
+  competing paint scale (`34`). Compose the sample with parent and display
+  scale for ordinary layout. Size and gaps inherited from above retain their
+  original basis unless animated. Check the entire frozen branch and fund
+  sampled text readers at removal, not when declaring the exit.
   Border color does not supply width or alter the installed geometry.
   A separate corner radius field (`13`) on painted boxes interpolates the
   four installed radii (zero if absent) to each destination. Allow both existing variants:

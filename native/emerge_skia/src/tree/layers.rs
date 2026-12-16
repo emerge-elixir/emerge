@@ -1348,7 +1348,11 @@ impl Layers {
                 .map(|p| self.context[p].spacing)
                 .unwrap_or_default(),
             e.attrs[k].font_spacing,
-            ctx.scale,
+            |i| {
+                e.attrs[k].metric_scale(i + 1, ctx.scale, || {
+                    self.context[e.slots[k].parent.unwrap()].inputs.scale
+                })
+            },
         );
         let inputs_changed = old.is_none_or(|c| c.inputs != ctx || c.spacing != spacing);
         let metrics_only =

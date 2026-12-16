@@ -99,11 +99,17 @@ defmodule EmergeSkia.LiveExitTest do
     )
   end
 
-  defp exit_after_rejected_patch(policy, tree, color) do
-    first = detached(tree.(color))
+  defp exit_after_rejected_patch(
+         policy,
+         tree,
+         valid,
+         invalid \\ :unknown,
+         reason \\ ~r/unsupported named color unknown/
+       ) do
+    first = detached(tree.(valid))
 
-    assert_raise RuntimeError, ~r/unsupported named color unknown/, fn ->
-      detached(tree.(:unknown))
+    assert_raise RuntimeError, reason, fn ->
+      detached(tree.(invalid))
     end
 
     {:ok, renderer} =
@@ -114,12 +120,12 @@ defmodule EmergeSkia.LiveExitTest do
       })
 
     on_exit(fn -> EmergeSkia.stop(renderer) end)
-    {state, accepted} = EmergeSkia.upload_tree(renderer, tree.(color))
+    {state, accepted} = EmergeSkia.upload_tree(renderer, tree.(valid))
     assert hd(accepted.children).attrs.animate_exit
     assert Headless.pixels() == first
 
-    assert_raise RuntimeError, ~r/unsupported named color unknown/, fn ->
-      EmergeSkia.patch_tree(renderer, state, tree.(:unknown))
+    assert_raise RuntimeError, reason, fn ->
+      EmergeSkia.patch_tree(renderer, state, tree.(invalid))
     end
 
     assert {:ok, ^first} = EmergeSkia.render_to_pixels(renderer)
@@ -216,6 +222,52 @@ defmodule EmergeSkia.LiveExitTest do
           _ -> false
         end
       end)
+    end
+
+    test "#{policy} layout scale exits move the fill peer from the installed scale" do
+      scene = fn fields ->
+        strip_with([
+          el([key(:card), width(px(24)), height(px(8)), Background.color(:red) | fields], none())
+        ])
+      end
+
+      exit = Animation.animate_exit([[scale(0.25)], [scale(2)], [scale(2)]], 600, :linear)
+      tree = scene.([scale(1.5), exit])
+      start = detached(scene.([scale(1.5)]))
+      last = detached(scene.([scale(2)]))
+      assert detached(tree) == start
+      assert ink(start, 36) == <<0, 0, 255, 255>>
+      assert ink(last, 36) == <<255, 0, 0, 255>>
+
+      {pid, _} =
+        Headless.mount({80, 16}, fn -> tree end, [], unsupported_features: unquote(policy))
+
+      assert Headless.pixels() == start
+      send(pid, {:scene, fn -> strip_with([]) end})
+      assert Headless.pixels() == start
+      Headless.pixels_matching(&(&1 == last))
+      Headless.pixels_matching(&(ink(&1, 0) == <<0, 0, 255, 255>>))
+    end
+
+    test "#{policy} rejects an out-of-range final layout scale without dropping the exit" do
+      scene = fn last ->
+        rows = List.duplicate([scale(2)], 32) ++ [[scale(last)]]
+        exit = Animation.animate_exit(rows, 600, :linear)
+
+        strip_with([
+          el([key(:card), width(px(24)), height(fill()), Background.color(:red), exit], none())
+        ])
+      end
+
+      exit_after_rejected_patch(
+        unquote(policy),
+        scene,
+        2,
+        65_537,
+        ~r/animated layout scale outside supported range/
+      )
+
+      Headless.pixels_matching(&(ink(&1, 36) == <<255, 0, 0, 255>>))
     end
 
     test "#{policy} exits from inherited typography and preserves a child's overrides" do

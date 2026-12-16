@@ -198,7 +198,7 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
         let first = *stride.get_or_insert(row.len());
         if (mode == Mode::Run
             || exit
-                && [3, 4, 13, 14, 16, 49, 50]
+                && [3, 4, 13, 14, 16, 49, 50, 78]
                     .into_iter()
                     .chain(EXIT_INKS)
                     .any(|tag| reach.has(tag)))
@@ -261,7 +261,7 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
             if exit
                 && !matches!(
                     tag,
-                    1..=4 | 13 | 14 | 16 | 31 | 32 | PAINT_TURN | ZOOM | ALPHA | 36 | 49 | 50
+                    1..=4 | 13 | 14 | 16 | 31 | 32 | PAINT_TURN | ZOOM | ALPHA | 36 | 49 | 50 | 78
                 )
                 && !EXIT_INKS.contains(&tag)
             {
@@ -455,16 +455,18 @@ pub(super) fn content_height(data: &[u8], exit: bool) -> Option<f64> {
 // Geometry channels that sample the frozen declaration rather than the
 // previous tick. Both spacing encodings have the same Reach bit.
 #[derive(Clone, Copy, Debug, Default)]
-pub(in crate::tree) struct ExitGeometry(u8);
+pub(in crate::tree) struct ExitGeometry(u16);
 impl ExitGeometry {
-    const PADDING: u8 = 1;
-    const SPACING: u8 = 2;
-    const RADIUS: u8 = 4;
-    const BORDER: u8 = 8;
-    const TURN: u8 = 16;
-    const ZOOM: u8 = 32;
-    const FONT_SIZE: u8 = 64;
-    const FONT_SPACING: u8 = 128;
+    const PADDING: u16 = 1;
+    const SPACING: u16 = 2;
+    const RADIUS: u16 = 4;
+    const BORDER: u16 = 8;
+    const TURN: u16 = 16;
+    const ZOOM: u16 = 32;
+    const FONT_SIZE: u16 = 64;
+    const LETTER: u16 = 128;
+    const WORD: u16 = 256;
+    const SCALE: u16 = 512;
 
     fn of(reach: &Reach) -> Self {
         let flag = |tag, bit| if reach.has(tag) { bit } else { 0 };
@@ -476,8 +478,9 @@ impl ExitGeometry {
                 | flag(PAINT_TURN, Self::TURN)
                 | flag(ZOOM, Self::ZOOM)
                 | flag(16, Self::FONT_SIZE)
-                | flag(49, Self::FONT_SPACING)
-                | flag(50, Self::FONT_SPACING),
+                | flag(49, Self::LETTER)
+                | flag(50, Self::WORD)
+                | flag(78, Self::SCALE),
         )
     }
     pub fn any(self) -> bool {
@@ -508,13 +511,24 @@ impl ExitGeometry {
         self.0 & Self::FONT_SIZE != 0
     }
     pub fn typography(self) -> bool {
-        self.0 & (Self::FONT_SIZE | Self::FONT_SPACING) != 0
+        self.0 & (Self::FONT_SIZE | Self::LETTER | Self::WORD) != 0
+    }
+    pub fn layout_scale(self) -> bool {
+        self.0 & Self::SCALE != 0
+    }
+    pub fn fixed_metrics(self, a: &Attrs) -> [bool; 3] {
+        [
+            !self.font_size() && a.font_size == scale::FontSize::Inherit,
+            self.0 & Self::LETTER == 0 && a.font_spacing[0].is_none(),
+            self.0 & Self::WORD == 0 && a.font_spacing[1].is_none(),
+        ]
     }
 }
 
 pub(super) struct Exit {
     pub axes: Option<u8>,
     pub geometry: ExitGeometry,
+    pub scale_upper: f32,
     pub length: f64,
     pub inset_at: u32,
     pub max_inset: f64,
@@ -538,6 +552,9 @@ pub(super) fn validate_exit(raw: &[u8], data: &[u8]) -> Result<Exit> {
     Ok(Exit {
         gradient: reach.exit_gradient,
         geometry: ExitGeometry::of(&reach),
+        scale_upper: reach
+            .scale_range
+            .map_or(0., |r| scale::animated_range(r)[1]),
         length: reach
             .max_radius
             .max(reach.max_spacing)
@@ -1456,6 +1473,7 @@ impl Spec {
                     31 | 32 => p.offset()[(tag - 31) as usize],
                     PAINT_TURN => frozen.pose.angle(),
                     ZOOM => f64::from(frozen.pose.zoom),
+                    78 => frozen.layout_scale.map_or(1., scale::Factor::value),
                     35 => p.alpha(),
                     _ => x,
                 }

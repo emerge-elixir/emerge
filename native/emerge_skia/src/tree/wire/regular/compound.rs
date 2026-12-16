@@ -216,7 +216,7 @@ pub(super) fn validate(r: &mut Reader, frames: usize, table: Materials) -> Resul
 pub(super) fn sample<'a>(tag: u8, r: &mut Reader<'a>) -> &'a [u8] {
     match (tag, r.0) {
         (1 | 2, _) => r.take(9).unwrap(),
-        (16 | 31 | 32 | PAINT_TURN | ZOOM | ALPHA | 49 | 50, _) => r.take(8).unwrap(),
+        (16 | 31 | 32 | PAINT_TURN | ZOOM | ALPHA | 49 | 50 | 78, _) => r.take(8).unwrap(),
         (12, [2, _, hi, lo, ..]) => r
             .take(5 + usize::from(u16::from_be_bytes([*hi, *lo])))
             .unwrap(),
