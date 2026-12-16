@@ -1090,6 +1090,100 @@ fn a_constant_file_backdrop_uses_ordinary_artwork_while_alpha_changes() {
 }
 
 #[test]
+fn a_file_table_turns_with_its_host_and_freezes_at_the_installed_resize_cut() {
+    use super::super::images::{GRID, load, loader, path};
+    let art = [vec![12, 2], path(GRID)[1..].to_vec(), vec![2]].concat();
+    let fields = |u: f64| {
+        vec![
+            art.clone(),
+            number(31, 16. * u),
+            number(32, 8. * u),
+            number(33, 180. * u),
+            number(34, 1. - 0.5 * u),
+            number(35, 1. - 0.5 * u),
+        ]
+    };
+    let motion = keyframes(
+        &[block(&fields(0.)), block(&fields(1.))],
+        100.,
+        "linear",
+        &[0],
+    );
+    let mut resize = keyframes(
+        &[block(&[px(1, 40.)]), block(&[px(1, 20.)])],
+        100.,
+        "linear",
+        &[0],
+    );
+    resize[0] = 67;
+    let at = Instant::now();
+    let ms = |n| at + Duration::from_millis(n);
+    let mut l = loader();
+    for (kind, headroom) in [(4, 0), (1, 80)] {
+        let doc = |w, attrs: Vec<Bytes>| {
+            upload(&[
+                node(1, 1, block(&[px(1, 100.), px(2, 56.)]), &[2, 3]),
+                node(
+                    2,
+                    kind,
+                    block(&[vec![px(1, w), px(2, 24.), vec![40, 1]], attrs].concat()),
+                    &[],
+                ),
+                node(
+                    3,
+                    4,
+                    block(&[vec![1, 0], px(2, 8.), color([0, 255, 0]), vec![40, 1]]),
+                    &[],
+                ),
+            ])
+        };
+        let mut p = Publisher::new(headroom);
+        let mut t = Tree::for_session(headroom);
+        let wire = doc(40., vec![motion.clone(), resize.clone()]);
+        p.apply(&wire, 1.).unwrap().install_at(&mut t, at);
+        load(&mut t, &mut l);
+        let mut ordinary = |wire: &[u8]| {
+            let mut d = Tree::default();
+            d.upload(wire).unwrap();
+            load(&mut d, &mut l);
+            frame(&mut d, at, 100., 56.)
+        };
+        let first = frame(&mut t, at, 100., 56.);
+        assert!(first.rasterize().unwrap() == ordinary(&wire).rasterize().unwrap());
+        t.motion_endpoints().observe(at);
+        let live = frame(&mut t, ms(50), 100., 56.);
+        let front = live.rasterize().unwrap();
+        let expected = ordinary(&doc(40., fields(0.5)));
+        assert!(front == expected.rasterize().unwrap());
+        let (id, _, x, y) = live.hits.target_at(live.viewport, 28., 16.).unwrap();
+        let (_, owner, a, b) = expected
+            .hits
+            .target_at(expected.viewport, 28., 16.)
+            .unwrap();
+        assert_eq!((owner, x, y), (2, a, b));
+        assert!(frame(&mut t, ms(100), 100., 56.).rasterize().unwrap() != front);
+        p.apply_with_frame(&patch(2, 0, &[]), 1., None, live.exit_frame.clone())
+            .unwrap()
+            .install_at(&mut t, ms(110));
+        for (now, w) in [(110, 40.), (160, 30.), (210, 20.)] {
+            let s = frame(&mut t, ms(now), 100., 56.);
+            let plain = ordinary(&doc(w, fields(0.5)));
+            assert!(
+                s.rasterize().unwrap() == plain.rasterize().unwrap(),
+                "{kind} at {now}"
+            );
+            assert!(!s.hits.has_target(id));
+            assert_eq!(
+                s.hits.target_at(s.viewport, w as f32 + 2., 3.).unwrap().1,
+                3
+            );
+            t.motion_endpoints().observe(ms(now));
+        }
+        assert!(live.rasterize().unwrap() == front);
+    }
+}
+
+#[test]
 fn detached_type_sizes_validate_unseen_rows_and_only_regular_tables_admit_a_live_clock() {
     use super::super::attribute_table::{record, table};
     let seal = |t: &mut Tree| {

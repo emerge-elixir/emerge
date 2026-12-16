@@ -1522,13 +1522,12 @@ fn decode_funded(
         if main_pixels {
             a.motion_effect = MotionEffect::MainPixels;
         }
+        // A regular file is identical in every row. Bind it once at the
+        // ordinary background site; only the other paint fields are sampled.
+        let file_paint = reach.backdrop.is_some();
         if let Some((image, fit)) = reach.backdrop {
-            if shape != Shape::El
-                || !reach.only(&[12, 31, 32, 35])
-                || a.exit_axes() != 0
-                || states.any()
-            {
-                return Err("image keyframes require an ordinary El paint policy".into());
+            if !shape.paints_box() || !reach.only(regular::PAINT_FIELDS) {
+                return Err("image keyframes require an ordinary box paint policy".into());
             }
             a.backdrop = image;
             a.backdrop_fit = fit;
@@ -1546,7 +1545,7 @@ fn decode_funded(
         let transform = standalone_regular && reach.only(&[78, 79]);
         let box_paint = shape.paints_box() && spec.supports_enter(&reach);
         let owner_ok = match spec.material {
-            None if main_pixels || box_paint || transform => true,
+            None if main_pixels || box_paint || transform || file_paint => true,
             Some(table) if table.has(regular::Material::Svg) => {
                 if shape != Shape::Image || !a.svg_expected {
                     return Err("Svg.color/1 requires svg/2 in animations".into());
@@ -1585,7 +1584,9 @@ fn decode_funded(
         }
         let compound = spec.material.is_some_and(|t| t.compound());
         let styles_ok = ink_only
-            && if compound {
+            && if file_paint {
+                true
+            } else if compound {
                 reach.ink_mask() & states.ink_mask(states.present()) & !states::OPACITY == 0
             } else if shape != Shape::El && box_paint && shape.layout_container() {
                 !a.animation.has_exit()

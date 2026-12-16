@@ -7,6 +7,7 @@ defmodule EmergeSkia.AnimatedBackgroundTest do
   defp owner(:row, attrs), do: row(attrs, [])
   defp owner(:column, attrs), do: column(attrs, [])
   defp owner(:wrapped_row, attrs), do: wrapped_row(attrs, [])
+  defp owner(:svg, attrs), do: svg(attrs, "test_assets/gradient_mask.svg")
 
   defp scene(kind, attrs, w \\ 20) do
     column([width(px(80)), height(px(48))], [
@@ -14,12 +15,89 @@ defmodule EmergeSkia.AnimatedBackgroundTest do
     ])
   end
 
-  defp still(tree) do
+  defp still(tree, opts \\ []) do
     EmergeSkia.TreeRenderer.render_to_pixels(
       tree,
-      [width: 80, height: 48, otp_app: :emerge],
+      [width: 80, height: 48, otp_app: :emerge] ++ opts,
       3000
     )
+  end
+
+  defp resize_exit(:svg), do: nil
+
+  defp resize_exit(_),
+    do: Animation.animate_exit([[width(px(40))], [width(px(20))]], 300, :linear)
+
+  for kind <- [:el, :row, :svg], policy <- [:reject, :warn_and_skip] do
+    test "#{policy} keeps a constant file on a turning #{kind} across interaction and release" do
+      kind = unquote(kind)
+      resize = resize_exit(kind)
+      art = Background.tiled("test_assets/alpha_grid.png")
+
+      fields = fn bg, n, alpha ->
+        [
+          bg,
+          Border.color(color_rgb(220 * n, 40, 20)),
+          Transform.move_x(14 * n),
+          Transform.move_y(6 * n),
+          Transform.rotate(90 * n),
+          Transform.scale(1 - 0.25 * n),
+          Transform.alpha(alpha)
+        ]
+      end
+
+      start = fields.(art, 0, 1)
+      finish = fields.(art, 1, 0.5)
+      run = Animation.animate([start, finish], 400, :linear)
+      enter = Background.color(:cyan)
+      build = fn attrs -> scene(kind, [Border.width(2) | attrs], 40) end
+
+      card = fn ->
+        build.([
+          run,
+          resize,
+          Interactive.mouse_over([enter]),
+          Interactive.focused([Transform.alpha(0.75)]),
+          Interactive.mouse_down([Transform.alpha(1)]),
+          Event.on_click(:art),
+          Event.on_focus(:focus)
+        ])
+      end
+
+      # Compare like-for-like: live defaults to full-size bitmap decoding.
+      render = fn tree -> still(tree, assets: [decode_at_size: false]) end
+
+      first = render.(build.(start))
+      last = render.(build.(finish))
+      assert render.(card.()) == first
+      {pid, r} = Headless.mount({80, 48}, card, [], unsupported_features: unquote(policy))
+      [box] = Headless.accepted_state(pid, 1).vdom.children
+      assert box.attrs.animate
+      assert Map.has_key?(box.attrs, :animate_exit) == unquote(kind != :svg)
+      Headless.pixels_matching(&(&1 == first))
+      Headless.pixels_matching(&(&1 == last))
+
+      check = fn alpha ->
+        expected = render.(build.(fields.(enter, 1, alpha)))
+        assert expected != last
+        Headless.pixels_matching(&(&1 == expected))
+      end
+
+      :ok = Headless.move(r, 34, 18)
+      check.(0.5)
+      :ok = EmergeSkia.send_input(r, {:key, {:tab, :press, []}})
+      assert_receive {:application, :focus}
+      check.(0.75)
+      :ok = Headless.button(r, :press, 34, 18)
+      check.(1)
+      :ok = Headless.button(r, :release, 34, 18)
+      assert_receive {:application, {:art, %{x: x, y: y}}}
+      assert_in_delta x, 20, 0.001
+      assert_in_delta y, 12, 0.001
+      :ok = Headless.move(r, 70, 42)
+      :ok = EmergeSkia.send_input(r, {:focus, false})
+      Headless.pixels_matching(&(&1 == last))
+    end
   end
 
   defp keyframes(:resizing_el, first, last),

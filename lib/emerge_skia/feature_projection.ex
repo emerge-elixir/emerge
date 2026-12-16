@@ -1977,6 +1977,13 @@ defmodule EmergeSkia.FeatureProjection do
       not scaled? and compound_table?(spec) ->
         compound_material?(kind, attrs, spec)
 
+      kind in @paint_boxes and match?({:image, _, _}, first[:background]) ->
+        keys = Enum.filter([:font_color, :border_color], &Map.has_key?(first, &1))
+
+        fields -- @solid_paint == [] and size_styles?(attrs, true, true) and
+          Enum.all?(spec.keyframes, &(&1.background == first.background)) and
+          solid_rows?(spec.keyframes, keys)
+
       not scaled? and kind != :el and kind in @paint_boxes and entrance?(spec) ->
         no_overrides?(attrs) or
           (is_nil(attrs[:animate_exit]) and size_styles?(attrs, true, true)) or
@@ -1994,12 +2001,6 @@ defmodule EmergeSkia.FeatureProjection do
         kind in @typography_owners and
           (:font_color not in fields or solid_rows?(spec.keyframes, [:font_color])) ->
         true
-
-      kind == :el and
-        match?({:image, _, _}, first[:background]) and
-          fields -- [:background, :move_x, :move_y, :alpha] == [] ->
-        no_overrides?(attrs) and paint_exit?(attrs[:animate_exit]) and
-          Enum.all?(spec.keyframes, &(&1.background == first.background))
 
       kind == :el and fields == [:box_shadow] and
         length(spec.keyframes) <= 32 and length(first.box_shadow) <= 8 ->

@@ -85,6 +85,7 @@ branch stays in [API parity](../../plans/api-parity.md).
 - [D80](retained-decisions.md#d80-use-the-imposed-slider-width-for-rail-layout): Restored regular pixel-width animation on custom Slider rails alongside height, movement or interaction colors. A Row rail's children divide the actual travel with or without animation. Explicit rail widths remain invalid. [Installed slots and clicks](../../test/emerge_skia/slider_geometry_test.exs).
 - [D81](retained-decisions.md#d81-change-a-fill-share-and-a-pixel-dimension-together): Restored the documented fill-width and pixel-height change on a Row child and the corresponding Column case. Resizing the window updates the share without restarting the other dimension. [Live and detached boxes](../../test/emerge_skia/live_length_change_test.exs).
 - [D82](retained-decisions.md#d82-sample-material-ink-with-paint-transforms-and-opacity): Restored regular gradients, shadows and SVG tint alongside translation, rotation, scale and opacity. Click coordinates follow the displayed transform, and interaction opacity reveals the current sample on release. [Material and hit comparisons](../../test/emerge_skia/regular_materials_test.exs).
+- [D83](retained-decisions.md#d83-bind-a-constant-file-once-for-regular-paint): Restored regular paint animation with a constant file background, including interaction colors and eligible container size exits. An SVG foreground stays separate from its background. [Installed file and interaction checks](../../test/emerge_skia/animated_background_test.exs).
 
 ## Verified fix candidates
 
