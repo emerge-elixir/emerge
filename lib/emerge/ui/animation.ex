@@ -37,9 +37,9 @@ defmodule Emerge.UI.Animation do
   - `min/2` and `max/2` remain static layout expressions and cannot be animation endpoints
   - `padding(8)` can animate to `padding(16)`, but not to `padding_each(8, 12, 8, 12)`
   - solid backgrounds can animate to other solid backgrounds
-  - background, border and font gradients with matching stop counts interpolate
-    colors and angles. `animate_exit/4` also supports different stop counts
-    by crossfading the gradients
+  - background, border, font and SVG tint gradients with matching stop counts
+    interpolate colors and angles. `animate_exit/4` also supports different
+    stop counts by crossfading the gradients
   - `animate/4` can change font size, letter and word spacing, and solid font
     color together. Inherited text rewraps and editor carets follow the sampled
     metrics. A supported interaction color temporarily replaces only the ink
@@ -143,6 +143,10 @@ defmodule Emerge.UI.Animation do
   when inherited. With no color anywhere in the parent chain, text starts
   black. Descendants with their own font color keep it. Font, background and
   border colors can share one exit animation.
+
+  On `svg/2`, `Svg.color/1` starts from the displayed tint. If the SVG is
+  untinted, its original colors crossfade into the second key's tint. Only
+  the visible artwork is tinted, not its background or border.
 
   When exiting between gradients with matching stop counts, the colors and
   angle change together. With different counts, the two gradients crossfade

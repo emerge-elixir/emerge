@@ -80,6 +80,42 @@ fn font_exits_start_at_black_or_installed_inherited_ink_and_keep_descendant_over
 }
 
 #[test]
+fn a_fade_keeps_sampled_font_and_background_even_when_neither_is_an_exit_key() {
+    let at = Instant::now();
+    let ms = |n| at + Duration::from_millis(n);
+    for tag in [65, 66] {
+        let mut p = Publisher::new(0);
+        let mut t = Tree::for_session(0);
+        let mut run = keyframes(
+            &[
+                block(&[solid([200, 0, 0]), color([0, 200, 0])]),
+                block(&[solid([0, 200, 0]), color([0, 0, 200])]),
+            ],
+            100.,
+            "linear",
+            &[0],
+        );
+        run[0] = tag;
+        p.apply(&doc(&[], &[run, fade()]), 1.)
+            .unwrap()
+            .install_at(&mut t, at);
+        present_initial(&mut t, at, 120., 28., 1.);
+        let shown = draw(&mut t, ms(50));
+        assert_ne!(
+            draw(&mut t, ms(75)).rasterize().unwrap(),
+            shown.rasterize().unwrap()
+        );
+        p.apply_with_frame(&patch(2, 0, &[]), 1., None, shown.exit_frame.clone())
+            .unwrap()
+            .install_at(&mut t, ms(80));
+        assert_eq!(
+            draw(&mut t, ms(80)).rasterize().unwrap(),
+            shown.rasterize().unwrap()
+        );
+    }
+}
+
+#[test]
 fn font_background_and_border_have_independent_ink_when_a_local_run_is_cut() {
     let at = Instant::now();
     let ms = |n| at + Duration::from_millis(n);

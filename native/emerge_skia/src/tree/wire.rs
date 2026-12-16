@@ -784,6 +784,9 @@ fn decode_funded(
     if let Some((file, fit)) = exit_file {
         a.check_exit_file(raw, file, fit)?;
     }
+    if a.exit_inks.has(regular::Material::Svg) && (shape != Shape::Image || !a.svg_expected) {
+        return Err("Svg.color/1 requires svg/2 in animations".into());
+    }
     a.exit_inks.check_sources(&a, raw)?;
     // A static layout turn reserves space independently of the paint turn.
     // Compose only after reading both tags, in either wire order. A sampled

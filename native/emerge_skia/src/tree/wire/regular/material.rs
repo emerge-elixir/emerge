@@ -251,7 +251,7 @@ impl Blend<'_> {
         let from = if u == 1. && to[0] == 3 { to } else { from };
         emit_ink(&mut Reader(from), &mut Reader(to), u, true, &mut emit);
     }
-    pub(super) fn visit_exit(self, mut emit: impl FnMut(&[u8])) {
+    pub(in crate::tree) fn visit_exit(self, mut emit: impl FnMut(&[u8])) {
         let Self { from, to, u, .. } = self;
         // A file has no ink payload. Keep its peer at full strength here;
         // the image command supplies the complementary premultiplied weights.

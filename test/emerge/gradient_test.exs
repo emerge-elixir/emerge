@@ -189,7 +189,7 @@ defmodule Emerge.GradientTest do
           ] do
         build = fn -> svg([animate.(frames, 200, :linear)], "test_assets/gradient_mask.svg") end
 
-        if color in [&Background.color/1, &Border.color/1, &Font.color/1] and
+        if color in [&Background.color/1, &Border.color/1, &Font.color/1, &Svg.color/1] and
              animate == (&Animation.animate_exit/3) do
           attrs = Emerge.Engine.Tree.Attrs.strip_runtime_attrs(build.().attrs)
           assert attrs |> AttrCodec.encode_attrs() |> AttrCodec.decode_attrs() == attrs

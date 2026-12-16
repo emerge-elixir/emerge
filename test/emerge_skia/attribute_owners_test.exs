@@ -143,12 +143,17 @@ defmodule EmergeSkia.AttributeOwnersTest do
 
   test "bypassing the builder cannot turn an invalid tint into a skipped or installed policy" do
     trees =
-      for fields <- [[Svg.color(:blue)], [Border.width(1), Svg.color(gradient([:blue, :green]))]],
-          {:animate, raw} = attr = Animation.animate([fields, fields], 200, :linear),
-          spec <- [raw, svg([attr], @svg).attrs.animate],
+      for {animate, other} <- [
+            {&Animation.animate/3, Border.width(1)},
+            {&Animation.animate_exit/3, Background.color(:white)}
+          ],
+          fields <- [[Svg.color(:blue)], [other, Svg.color(gradient([:blue, :green]))]],
+          {key, raw} = attr = animate.([fields, fields], 200, :linear),
+          spec <- [raw, svg([attr], @svg).attrs[key]],
           base <- [image([], @svg), el([Background.image(@svg)], none())] do
-        attrs = Map.put(base.attrs, :animate, spec)
-        Emerge.UI.Internal.Builder.build_element(attrs, base.type, base.children)
+        attrs = Map.put(base.attrs, key, spec)
+        invalid = Emerge.UI.Internal.Builder.build_element(attrs, base.type, base.children)
+        if key == :animate_exit, do: row([], [invalid]), else: invalid
       end
 
     reason = ~r|Svg\.color/1 requires svg/2 in animations|
@@ -158,6 +163,30 @@ defmodule EmergeSkia.AttributeOwnersTest do
 
     for tree <- trees do
       assert_raise ArgumentError, reason, fn -> EmergeSkia.upload_tree(renderer, tree) end
+    end
+  end
+
+  for policy <- [:reject, :warn_and_skip] do
+    test "#{policy} rejects a malformed later tint stop without replacing the accepted SVG" do
+      tree = fn name ->
+        tint = Svg.color(gradient([name, :green]))
+        exit = Animation.animate_exit([[Svg.color(:blue)], [tint]], 100, :linear)
+        row([], [svg([width(px(96)), height(px(64)), exit], @svg)])
+      end
+
+      bad = tree.(:unknown)
+      reason = ~r/unsupported named color unknown/
+      assert_raise RuntimeError, reason, fn -> still(bad) end
+
+      renderer = start_renderer(unquote(policy))
+      good = tree.(:red)
+      {state, accepted} = EmergeSkia.upload_tree(renderer, good)
+      assert hd(accepted.children).attrs.animate_exit
+      before = installed(renderer, good)
+      assert_raise RuntimeError, reason, fn -> EmergeSkia.patch_tree(renderer, state, bad) end
+      assert {:ok, ^before} = EmergeSkia.render_to_pixels(renderer)
+      EmergeSkia.patch_tree(renderer, state, tree.(:blue))
+      assert {:ok, ^before} = EmergeSkia.render_to_pixels(renderer)
     end
   end
 

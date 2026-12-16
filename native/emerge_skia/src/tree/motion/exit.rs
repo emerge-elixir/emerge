@@ -13,7 +13,7 @@ enum Ink {
     Keep,
     Background(u32),
     Swatches {
-        bytes: [u16; 3],
+        bytes: [u16; 4],
         starts_on_file: bool,
     },
 }
@@ -26,27 +26,24 @@ pub(in crate::tree) struct Pose {
     held: u8,
     reveal: bool,
     ink: Ink,
-    font: Option<u32>,
 }
 impl Pose {
     fn at(k: Key, e: &Elements, frames: &SecondaryMap<Key, Rect>) -> Self {
         let a = &e.attrs[k];
         let scale = e.layout_scale(k);
-        let (held, channels) = e
+        let held = e
             .attrs
             .motion
             .tracks
             .get(&k)
-            .map_or((0, [false; 2]), |t| match &t.property {
-                Property::Regular(s) => s.cut_channels(&t.source.raw),
-                Property::Enter(_, captured, _) if captured.attrs.has_fill_enter() => {
-                    (0, [false; 2])
-                }
-                Property::Enter(s, captured, _) if !t.terminal => s.cut_channels(&captured.raw),
+            .map_or(0, |t| match &t.property {
+                Property::Regular(s) => s.cut_axes(&t.source.raw),
+                Property::Enter(_, captured, _) if captured.attrs.has_fill_enter() => 0,
+                Property::Enter(s, captured, _) if !t.terminal => s.cut_axes(&captured.raw),
                 Property::Enter(..) if t.source.attrs.animation.follows() => {
-                    Spec::from_attrs(&t.source.attrs, &t.source.raw).cut_channels(&t.source.raw)
+                    Spec::from_attrs(&t.source.attrs, &t.source.raw).cut_axes(&t.source.raw)
                 }
-                _ => (t.source.attrs.change_pixel_axes(), [false; 2]),
+                _ => t.source.attrs.change_pixel_axes(),
             });
         // A later declaration may own size even when this frame only had a
         // paint exit. Never substitute authored dimensions for a missing slot.
@@ -55,11 +52,9 @@ impl Pose {
             extent,
             held,
             reveal: a.reveals_size(),
-            ink: a
-                .background
-                .filter(|_| channels[0])
-                .map_or(Ink::Keep, Ink::Background),
-            font: a.color.filter(|_| channels[1]),
+            // Visual::freeze preserves the installed paint. Only a channel
+            // owned by the policy at removal needs a replacement here.
+            ink: Ink::Keep,
             device: a.offset.map(|x| scale::pixels(x, scale)),
             scale,
             opacity: a.opacity,
@@ -106,6 +101,9 @@ impl Pose {
             // A new policy can arrive before its base is displayed. The frozen
             // root includes the installed interaction mask and any sampled ink.
             let installed = root.block.styled(root.frozen_style);
+            if a.exit_inks.has(Material::Svg) && !installed.svg_expected {
+                return Err("Svg.color/1 requires svg/2 in the installed frame".into());
+            }
             if a.file_exit()
                 && (installed.backdrop_fit != a.backdrop_fit
                     || installed
@@ -114,11 +112,9 @@ impl Pose {
             {
                 return Err("exit image destination is not in the installed frame".into());
             }
-            if a.exit_inks.has(Material::Font) {
-                self.font = None; // The frozen font swatch owns the entire exit.
-            }
             self.ink = if a.exit_inks.has(Material::Border)
                 || a.exit_inks.has(Material::Font)
+                || a.exit_inks.has(Material::Svg)
                 || a.gradient_exit()
                 || installed.decor.background_gradient.len != 0
             {
@@ -133,7 +129,7 @@ impl Pose {
             };
         }
         let regular = if a.animation.follows() {
-            Spec::from_attrs(a, &b.raw).cut_channels(&b.raw).0
+            Spec::from_attrs(a, &b.raw).cut_axes(&b.raw)
         } else {
             0
         };
@@ -173,7 +169,7 @@ impl Pose {
         }
         match self.ink {
             Ink::Swatches {
-                bytes: [background, border, font],
+                bytes: [background, border, font, svg],
                 ..
             } => {
                 if background != 0 {
@@ -190,16 +186,16 @@ impl Pose {
                     a.color = None;
                     a.font_gradient = decoration::Bytes::exit_swatch(Material::Font, font);
                 }
+                if svg != 0 {
+                    a.svg_color = None;
+                    a.svg_gradient = decoration::Bytes::exit_swatch(Material::Svg, svg);
+                }
             }
             Ink::Background(bg) => {
                 a.background = Some(bg);
                 a.decor.background_gradient = Default::default();
             }
             Ink::Keep => (),
-        }
-        if let Some(fg) = self.font {
-            a.color = Some(fg);
-            a.font_gradient = Default::default();
         }
         a.offset = self.offset();
         a.opacity = self.opacity;

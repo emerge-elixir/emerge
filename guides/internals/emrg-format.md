@@ -248,10 +248,14 @@ and the historical rollout. No extension or family bits are exchanged.
   Missing border and background colors start transparent. Font color starts
   from the installed local or inherited ink, defaulting to opaque black.
   Explicit descendant font colors still override it. Border color does not
-  supply width or alter the installed border geometry. All background files
-  share one source and fit. Preload a live file destination through the
-  background site. Neither detached output nor a nominal first key opens
-  an exit-only file. Blend image pixels with the
+  supply width or alter the installed border geometry. SVG tint (`63`) requires
+  kind `9` with `64` true on both the policy and the installed foreground.
+  Without an installed tint, crossfade the original composited artwork into
+  the first destination tint. Its coverage is private, not a wire color tag.
+  Tint gradients span the content box, independently of background paint.
+  All background files share one source and fit. Preload a live file
+  destination through the background site. Neither detached output nor a
+  nominal first key opens an exit-only file. Blend image pixels with the
   full-box solid or gradient using complementary premultiplied weights.
   Gradient exits allow 2–256 stops.
   Pair equal counts and interpolate angles, or repeat a solid across its peer’s

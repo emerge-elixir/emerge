@@ -4,6 +4,7 @@ use super::*;
 // Bound replay scratch for animated gradients. Static gradients can still spill.
 pub(super) const INLINE_STOPS: usize = 256;
 pub(super) const CROSSFADE: u8 = 4;
+pub(super) const TINT_COVERAGE: u8 = 5;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Bytes {
     pub start: u32,
@@ -15,11 +16,13 @@ impl Bytes {
     const BACKGROUND: u32 = u32::MAX;
     const BORDER: u32 = u32::MAX - 1;
     const FONT: u32 = u32::MAX - 2;
+    const SVG: u32 = u32::MAX - 3;
     pub fn exit_swatch(kind: wire::regular::Material, len: u16) -> Self {
         let start = match kind {
             wire::regular::Material::Background => Self::BACKGROUND,
             wire::regular::Material::Border => Self::BORDER,
             wire::regular::Material::Font => Self::FONT,
+            wire::regular::Material::Svg => Self::SVG,
             _ => unreachable!("validated exit ink"),
         };
         Self {
@@ -32,6 +35,7 @@ impl Bytes {
             Self::BACKGROUND => Some(wire::regular::Material::Background),
             Self::BORDER => Some(wire::regular::Material::Border),
             Self::FONT => Some(wire::regular::Material::Font),
+            Self::SVG => Some(wire::regular::Material::Svg),
             _ => None,
         }
     }

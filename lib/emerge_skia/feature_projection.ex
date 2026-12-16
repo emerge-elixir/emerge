@@ -1602,13 +1602,15 @@ defmodule EmergeSkia.FeatureProjection do
 
   defp content_keys?(_, _), do: false
 
+  @inks [:background, :border_color, :font_color, :svg_color]
   defp exit_axes(%{keyframes: [first | _] = rows} = spec, attrs, kind)
        when is_map_key(first, :background) or is_map_key(first, :border_color) or
-              is_map_key(first, :font_color) do
-    inks = Enum.filter([:background, :border_color, :font_color], &Map.has_key?(first, &1))
+              is_map_key(first, :font_color) or is_map_key(first, :svg_color) do
+    inks = Enum.filter(@inks, &Map.has_key?(first, &1))
 
-    if (kind in @paint_boxes or inks == [:font_color]) and paint_rows?(rows, inks, :exit) and
-         exit_source?(attrs, inks) do
+    if (kind in @paint_boxes or inks == [:font_color]) and
+         (:svg_color not in inks or (kind == :image and attrs[:svg_expected] == true)) and
+         paint_rows?(rows, inks, :exit) and exit_source?(attrs, inks) do
       exit_axes(%{spec | keyframes: Enum.map(rows, &Map.drop(&1, inks))}, attrs, kind)
     end
   end
@@ -1879,7 +1881,6 @@ defmodule EmergeSkia.FeatureProjection do
 
   # Material tables still require disjoint interaction paint.
   @box_keys [:padding, :spacing, :spacing_xy, :border_width, :border_radius]
-  @inks [:background, :border_color, :font_color, :svg_color]
   defp compound_table?(%{keyframes: [first | _] = rows}) do
     map_size(first) >= 2 and
       (Map.has_key?(first, :box_shadow) or Map.has_key?(first, :svg_color) or

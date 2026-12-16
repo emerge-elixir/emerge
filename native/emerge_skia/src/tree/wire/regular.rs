@@ -14,6 +14,7 @@ const PAINT_TURN: u8 = 33;
 const ZOOM: u8 = 34;
 const ALPHA: u8 = 35;
 const PAINT_FIELDS: &[u8] = &[12, 15, 17, 31, 32, PAINT_TURN, ZOOM, ALPHA];
+const EXIT_INKS: [u8; 4] = [12, 15, 17, 63];
 const FIELDS: usize = 29;
 const RADIUS: u8 = 134;
 const BORDER: u8 = 138;
@@ -190,7 +191,7 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
         // Color exits use the regular row reader. Detached symbolic lengths
         // without color still need no direct row lookup.
         let first = *stride.get_or_insert(row.len());
-        if (mode == Mode::Run || exit && (reach.has(12) || reach.has(15) || reach.has(17)))
+        if (mode == Mode::Run || exit && EXIT_INKS.into_iter().any(|tag| reach.has(tag)))
             && !variable
             && !(material.is_none() && frames <= 32)
             && i + 1 < frames
@@ -246,10 +247,10 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
             if mode == Mode::StillLengths && !matches!(tag, 1 | 2) {
                 return Err("unsupported symbolic keyframe composition".into());
             }
-            if exit && !matches!(tag, 1 | 2 | 12 | 15 | 17 | 31 | 32 | ALPHA) {
+            if exit && !matches!(tag, 1 | 2 | 31 | 32 | ALPHA) && !EXIT_INKS.contains(&tag) {
                 return Err("unsupported exit keyframe field".into());
             }
-            if matches!(tag, 52 | 63) || tag >= PAD {
+            if tag == 52 || tag == 63 && !exit || tag >= PAD {
                 return Err("unsupported animation keyframe field".into());
             }
             let bit = 1 << index(tag)?;
@@ -275,7 +276,7 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
                     }
                     continue;
                 }
-                12 | 15 | 17 => {
+                12 | 15 | 17 | 63 => {
                     if tag == 12 && (!exit && reach.backdrop.is_some() || k.byte()? != 0) {
                         return Err("expected a solid animated background".into());
                     }
@@ -759,21 +760,16 @@ impl Spec {
             && r.max_offset <= ENTER_OFFSET_LIMIT)
             .then_some(axes)
     }
-    // On an exit-eligible block, identify just the animated channels that
-    // must not revert to base when the captured clock is removed.
-    pub fn cut_channels(self, raw: &[u8]) -> (u8, [bool; 2]) {
+    // Hold the installed extent of animated axes when removing the clock.
+    pub fn cut_axes(self, raw: &[u8]) -> u8 {
         if self.material.is_some_and(|t| !t.compound()) {
-            return (0, [false; 2]);
+            return 0;
         }
-        self.fields(raw, 0)
-            .fold((0, [false; 2]), |(axes, [bg, fg]), (tag, _)| {
-                let axes = match tag {
-                    1 => axes | 1,
-                    2 => axes | 2,
-                    _ => axes,
-                };
-                (axes, [bg || tag == 12, fg || tag == 17])
-            })
+        self.fields(raw, 0).fold(0, |axes, (tag, _)| match tag {
+            1 => axes | 1,
+            2 => axes | 2,
+            _ => axes,
+        })
     }
     pub fn sizes_axis(self, raw: &[u8], axis: usize) -> bool {
         self.material.is_none()
@@ -1166,7 +1162,7 @@ impl Spec {
         policy: &declaration::Block,
         installed: &Attrs,
         raw: &[u8],
-    ) -> Result<[u16; 3]> {
+    ) -> Result<[u16; 4]> {
         let a = &policy.attrs;
         let stops = if a.gradient_exit() {
             Self::exit_stop_bound(policy)
@@ -1179,16 +1175,22 @@ impl Spec {
             }
             let source = kind.source_span(installed).check_exit_stops(raw)?;
             // Canonical RGBA solid, one lifted gradient, or two weighted ramps.
-            Ok(match (stops, source) {
+            let bytes = match (stops, source) {
                 (0, 0) => 5,
                 (0, n) => 13 + 5 * n,
                 _ => 2 + 2 * 13 + 5 * (stops + stops.max(source)),
-            } as u16)
+            };
+            // An untinted start also carries the coverage of the first tint.
+            let original = kind == Material::Svg
+                && installed.svg_color.is_none()
+                && installed.svg_gradient.len == 0;
+            Ok((bytes + 2 * usize::from(original)) as u16)
         };
         Ok([
             bound(Material::Background)?,
             bound(Material::Border)?,
             bound(Material::Font)?,
+            bound(Material::Svg)?,
         ])
     }
     // Bound each canonical ramp by the number of stops that fit its
@@ -1216,7 +1218,7 @@ impl Spec {
         pos: f64,
         kind: Material,
         (installed, raw): (&Attrs, &[u8]),
-        emit: impl FnMut(&[u8]),
+        mut emit: impl FnMut(&[u8]),
     ) {
         let mut blend = self.blend(policy, pos, kind);
         let solid;
@@ -1226,6 +1228,12 @@ impl Spec {
                 &[]
             } else if span.len == 0 {
                 let color = match kind {
+                    Material::Svg if installed.svg_color.is_none() => {
+                        emit(&[decoration::TINT_COVERAGE, (blend.u * 255.).round() as u8]);
+                        blend.from = blend.to;
+                        return blend.visit_exit(emit);
+                    }
+                    Material::Svg => installed.svg_color,
                     Material::Background => installed.background,
                     Material::Border => installed.decor.border_color,
                     Material::Font => Some(installed.color.unwrap_or(0xff)),

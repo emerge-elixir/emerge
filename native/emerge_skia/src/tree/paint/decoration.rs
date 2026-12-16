@@ -17,7 +17,6 @@ pub(super) enum Brush {
     Solid(u32),
     Background(u32, Rect),
     Font(u32, Rect),
-    Svg(u32, Rect),
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Phase {
@@ -118,15 +117,22 @@ impl Materials {
                     r,
                 )
             }
-            Brush::Svg(i, r) => {
-                let (m, raw) = self.parts(i);
-                ink(None, m.svg, raw, r)
-            }
             Brush::Font(i, r) => {
                 let (m, raw) = self.parts(i);
                 ink(sampled_color(None, m.font, raw), m.font, raw, r)
             }
         }
+    }
+    pub fn svg_tint(&self, i: u32, r: Rect) -> Option<(Paint, u8)> {
+        let (m, raw) = self.parts(i);
+        let (span, coverage) = match m.svg.get(raw) {
+            [crate::tree::decoration::TINT_COVERAGE, 0, ..] => return None,
+            [crate::tree::decoration::TINT_COVERAGE, share, tint @ ..] => {
+                (Bytes::of(raw, tint), *share)
+            }
+            _ => (m.svg, 255),
+        };
+        Some((ink(sampled_color(None, span, raw), span, raw, r), coverage))
     }
     pub fn shadow_pass(&self, i: u32, phase: Phase) -> bool {
         matches!(phase, Phase::Under | Phase::OuterShadow) && self.parts(i).0.decor.shadows.len != 0

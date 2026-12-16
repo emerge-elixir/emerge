@@ -7,7 +7,7 @@ pub(in crate::tree) struct Materials(u8);
 const COMPOUND: u8 = 128;
 impl Materials {
     pub(super) fn exit_inks(reach: &Reach) -> Self {
-        [12, 15, 17]
+        EXIT_INKS
             .into_iter()
             .filter(|&tag| reach.has(tag))
             .fold(Self::default(), |mask, tag| {

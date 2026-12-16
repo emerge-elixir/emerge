@@ -429,11 +429,12 @@ impl Sample {
                 // Tint replaces the RGB of the *composited* source, not each
                 // component path. The gradient's coordinates are the content box.
                 let tint = match self.effect {
-                    Some(Effect::Tint(c)) => Some(Brush::Solid(c)),
-                    Some(Effect::Gradient(i, r)) => Some(Brush::Svg(i, r)),
-                    _ => (pass != Pass::Color).then_some(Brush::Solid(0xffffffff)),
+                    Some(Effect::Tint(c)) => Some((materials.paint(Brush::Solid(c)), 255)),
+                    Some(Effect::Gradient(i, r)) => materials.svg_tint(i, r),
+                    _ => None,
                 };
-                if tint.is_some() {
+                let isolated = tint.is_some() || pass != Pass::Color;
+                if isolated {
                     canvas.save_layer_alpha(self.dst, 255);
                 }
                 canvas.save();
@@ -442,10 +443,27 @@ impl Sample {
                 canvas.translate((-src.x, -src.y));
                 canvas.draw_picture(art.picture(), None, None);
                 canvas.restore();
-                if let Some(brush) = tint {
-                    let mut p = pass.paint(materials.paint(brush), Ink::Protected);
+                if pass != Pass::Color && tint.as_ref().is_none_or(|(_, share)| *share < 255) {
+                    // The untinted share is also protected SVG ink, not RGB
+                    // from the artwork leaking into the grayscale policy planes.
+                    let mut mask = pass.paint(Paint::default(), Ink::Protected);
+                    mask.set_blend_mode(skia_safe::BlendMode::SrcIn);
+                    canvas.draw_paint(&mask);
+                }
+                if let Some((paint, coverage)) = tint {
+                    // Coverage interpolates the result of SrcIn with the original
+                    // picture. Changing paint alpha would discard its original RGB.
+                    if coverage < 255 {
+                        canvas.clip_shader(
+                            skia_safe::shaders::color(Color::BLACK.with_a(coverage)),
+                            None,
+                        );
+                    }
+                    let mut p = pass.paint(paint, Ink::Protected);
                     p.set_blend_mode(skia_safe::BlendMode::SrcIn);
                     canvas.draw_paint(&p);
+                }
+                if isolated {
                     canvas.restore();
                 }
             }

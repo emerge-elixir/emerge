@@ -276,6 +276,96 @@ defmodule EmergeSkia.SvgPicturesTest do
     end
   end
 
+  for policy <- [:reject, :warn_and_skip] do
+    test "#{policy} blends the installed untinted SVG without coloring holes or changing the border" do
+      source = ~m"test_assets/gradient_mask.svg"
+
+      attrs = [
+        key(:art),
+        Border.width(2),
+        Border.color(:yellow),
+        Background.color(:black) | axes(40, 32)
+      ]
+
+      scene = fn fields ->
+        row(axes(40, 32), if(fields, do: [svg(fields ++ attrs, source)], else: []))
+      end
+
+      exit = Animation.animate_exit([[Svg.color(:white)], [Svg.color(:blue)]], 500, :linear)
+      first = pixels(scene.([]), 40, 32)
+      assert pixels(scene.([exit]), 40, 32) == first
+
+      {pid, _} =
+        Headless.mount({40, 32}, fn -> scene.([exit]) end, [],
+          unsupported_features: unquote(policy)
+        )
+
+      Headless.pixels_matching(&(&1 == first))
+      send(pid, {:scene, fn -> scene.(nil) end})
+      assert Headless.pixels() == first
+
+      mid =
+        Headless.pixels_matching(fn p ->
+          case rgba(p, 40, 2, 16) do
+            <<r, 0, b, 255>> when b in 40..210 -> (r + b) in 254..256
+            _ -> false
+          end
+        end)
+
+      assert rgba(mid, 40, 20, 16) == <<0, 0, 0, 255>>
+      assert rgba(mid, 40, 1, 16) == <<255, 255, 0, 255>>
+      assert rgba(mid, 40, 10, 3) == <<0, 0, 0, 255>>
+      Headless.pixels_matching(&(&1 == :binary.copy(<<0>>, 40 * 32 * 4)))
+    end
+
+    test "#{policy} starts a gradient tint exit from hover and keeps the background independent" do
+      src = binary(@xml)
+      attrs = [key(:art), Background.color(:black) | axes(40, 32)]
+
+      scene = fn fields ->
+        row(axes(40, 32), if(fields, do: [svg(fields ++ attrs, src)], else: []))
+      end
+
+      source = Svg.color(gradient([:red, :yellow, :red], 0))
+      dest = Svg.color(gradient([:blue, :cyan], 90))
+
+      exit =
+        Animation.animate_exit(
+          [[Svg.color(:white), Background.color(:red)], [dest, Background.color(:white)]],
+          500,
+          :linear
+        )
+
+      fields = [Svg.color(:green), Interactive.mouse_over([source]), exit]
+      shown = pixels(scene.([source]), 40, 32)
+
+      {pid, r} =
+        Headless.mount({40, 32}, fn -> scene.(fields) end, [],
+          unsupported_features: unquote(policy)
+        )
+
+      initial = pixels(scene.(fields), 40, 32)
+      Headless.pixels_matching(&(&1 == initial))
+      Headless.move(r, 10, 16)
+      Headless.pixels_matching(&(&1 == shown))
+      send(pid, {:scene, fn -> scene.(nil) end})
+      assert Headless.pixels() == shown
+
+      Headless.pixels_matching(fn p ->
+        case rgba(p, 40, 10, 16) do
+          <<r, _, b, 255>> when b in 40..210 ->
+            <<x, x, x, 255>> = rgba(p, 40, 10, 2)
+            (r + b) in 254..256 and abs(x - b) <= 1
+
+          _ ->
+            false
+        end
+      end)
+
+      Headless.pixels_matching(&(&1 == :binary.copy(<<0>>, 40 * 32 * 4)))
+    end
+  end
+
   test "template tint and group opacity apply once to overlapping translucent ink" do
     xml =
       ~S|<svg xmlns="http://www.w3.org/2000/svg" width="8" height="4"><rect width="6" height="4" fill="red" opacity="0.5"/><rect x="2" width="6" height="4" fill="blue" opacity="0.5"/></svg>|

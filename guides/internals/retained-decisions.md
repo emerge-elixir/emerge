@@ -722,3 +722,13 @@ Use [D57](#d57-crossfade-exit-gradients-with-different-stop-counts) for font gra
 On x86-64, the funded [pose receipt](../../native/emerge_skia/src/tree/motion/exit.rs) payload grows from 40 to 72 bytes per registered exit or fill handoff per reader. The shared exit-ink mask fits existing padding. `Attrs` (608 bytes), `Track` (984 bytes) and the motion `Pose` (40 bytes) did not grow. No larger quotas or new EMRG version.
 
 [Inherited ink, discarded samples, independent overrides and nested removal](../../native/emerge_skia/src/tree/tests/motion/exit/fonts.rs) · [Mounted hover, detached validation and retry](../../test/emerge_skia/live_exit_test.exs).
+
+### D61. Start SVG tint exits from displayed artwork
+
+`Svg.color/1` exits start from the last displayed tint, including an interaction style or interrupted gradient. Without a tint, v0.5.1 could show the nominal first tint on removal. Instead, crossfade the original colors into the first destination. Transparent tint is a real tint, not the absence of one. Require `svg/2` on both the policy and the installed foreground, even if an `image/2` uses the same file.
+
+Apply the tint once to the composited picture, not to individual paths. Use the eased share as coverage of the source-in operation: interpolate between the original premultiplied pixel and the tint multiplied by the picture’s alpha. This preserves holes and translucent overlaps. Both shares remain protected SVG ink for grayscale output. Use [D57](#d57-crossfade-exit-gradients-with-different-stop-counts) between tints, with gradients spanning the content box. Freeze a sampled solid as a solid, not the two identical stops used for regular playback. Otherwise a transition to three stops would crossfade instead of interpolating each stop. Background and border paint are independent.
+
+Fund a fourth swatch and two private coverage bytes for an untinted start. The installed visual already freezes sampled paint, so the pose need not also copy background and font samples. On x86-64 the pose shrank from 40 to 36 bytes; the aligned installed receipt stayed 72 bytes, `Attrs` 608, declaration block 680 and track 984. No quota or wire change.
+
+[Installed artwork, nested cuts, retained readers and bounds](../../native/emerge_skia/src/tree/tests/motion/exit/tints.rs) · [Mounted hover and independent backgrounds](../../test/emerge_skia/svg_pictures_test.exs) · [Owner checks and malformed stops](../../test/emerge_skia/attribute_owners_test.exs).

@@ -256,6 +256,10 @@ impl Visual {
                     if let Some(policy) = child_policy {
                         // Freeze every displayed swatch of a child already exiting.
                         spec.visit_exit_ink(&policy.raw, pos, kind, (b.styled(mask), &b.raw), emit);
+                    } else if kind == Material::Svg {
+                        // A regular solid tint replays as a constant two-stop ramp.
+                        // Keep it solid here so it lifts to any destination gradient.
+                        spec.blend(&b.raw, pos, kind).visit_exit(emit);
                     } else {
                         spec.blend(&b.raw, pos, kind).visit(emit);
                     }

@@ -12,6 +12,10 @@ defmodule Emerge.UI.Svg do
 
   Original RGB is replaced; source alpha is multiplied by tint alpha. Gradients
   span the SVG element's content box, not the cached source raster or each tile.
+
+  `Emerge.UI.Animation.animate_exit/4` starts from the displayed tint. If the
+  SVG has no tint, its original colors crossfade into the destination tint.
+  A transparent tint hides the artwork instead of restoring its original colors.
   """
   @spec color(Emerge.UI.Color.color() | Emerge.UI.Color.t()) :: t()
   def color(c), do: {:svg_color, c}
