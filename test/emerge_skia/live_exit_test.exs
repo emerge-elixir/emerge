@@ -224,6 +224,37 @@ defmodule EmergeSkia.LiveExitTest do
       end)
     end
 
+    test "#{policy} a turning wrapped column repacks its content width at each height" do
+      scene = fn h, fields ->
+        cells =
+          Enum.map([:red, :green, :red], fn c ->
+            el([width(px(6)), height(px(5)), Background.color(c)], none())
+          end)
+
+        strip_with([
+          wrapped_column([key(:card), width(content()), height(px(h)) | fields], cells)
+        ])
+      end
+
+      target = [height(px(10)), rotate(90)]
+      exit = Animation.animate_exit([[height(px(5)), rotate(45)], target, target], 600, :linear)
+      tree = scene.(15, [exit])
+      first = detached(scene.(15, []))
+      last = detached(scene.(10, [rotate(90)]))
+      assert detached(tree) == first
+      assert ink(first, 8) == <<0, 0, 255, 255>>
+      refute ink(last, 8) == <<0, 0, 255, 255>>
+
+      {pid, _} =
+        Headless.mount({80, 16}, fn -> tree end, [], unsupported_features: unquote(policy))
+
+      assert Headless.pixels() == first
+      send(pid, {:scene, fn -> strip_with([]) end})
+      assert Headless.pixels() == first
+      Headless.pixels_matching(&(&1 == last))
+      Headless.pixels_matching(&(ink(&1, 0) == <<0, 0, 255, 255>>))
+    end
+
     test "#{policy} layout rotation measures the wrapped content height at the exiting width" do
       leading =
         el([key(:leading), width(fill()), height(fill()), Background.color(:green)], none())

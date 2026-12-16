@@ -364,18 +364,19 @@ impl Transforms {
     const PAINT_TURN: u8 = 2;
     const PAINT_ZOOM: u8 = 4;
     const PLANE: u8 = 8;
-    const FIXED: u8 = 16;
-    const NATURAL_HEIGHT: u8 = 32;
+    // Bits 4–5 mirror exit_axes for a pixel box or a single pixel axis
+    // with an independent content peer. Zero means no eligible basis.
+    const PIXELS: u8 = 3 << 4;
     const REFLOW_TURN: u8 = 64;
-    fn basis(pixel: [bool; 2], natural_height: bool) -> Self {
-        Self(match pixel {
-            [true, true] => Self::FIXED,
-            [true, false] if natural_height => Self::NATURAL_HEIGHT,
-            _ => 0,
-        })
+    fn basis(pixel: [bool; 2], natural: [bool; 2]) -> Self {
+        if (0..2).any(|i| !pixel[i] && !natural[i]) {
+            return Self::default();
+        }
+        Self((u8::from(pixel[0]) | (u8::from(pixel[1]) << 1)) << 4)
     }
     fn supports_turn(self, axes: u8) -> bool {
-        self.has(Self::FIXED) || (self.has(Self::NATURAL_HEIGHT) && axes & 2 == 0)
+        let pixels = (self.0 & Self::PIXELS) >> 4;
+        pixels != 0 && axes & !pixels == 0
     }
     fn with_owners(self, layout: bool, turn: bool, zoom: bool) -> Self {
         Self(
@@ -389,7 +390,7 @@ impl Transforms {
         self.0 & field != 0
     }
     fn plane(self) -> bool {
-        self.0 & !(Self::FIXED | Self::NATURAL_HEIGHT) != 0
+        self.0 & !Self::PIXELS != 0
     }
     fn reserve(&mut self, needed: bool) {
         if needed {

@@ -326,28 +326,32 @@ impl Visual {
         a.states = Default::default();
         a.animation = Default::default();
         if let Some(axes) = inherited.turn_axes(&a) {
-            let (Length::Px(w), true) = (a.sizing.width, a.transforms.supports_turn(axes)) else {
-                return Err("layout rotation exit requires installed pixel width and pixel or unanimated content height".into());
-            };
-            // Bound authored sides at every scale. A natural height is a
-            // reflow result in device units, not an installed pixel operand.
-            let bound = |px: f64, bit: u8| {
-                if axes & bit == 0 {
-                    Ok(px)
-                } else if px <= wire::ENTER_OFFSET_LIMIT {
-                    Ok(wire::ENTER_OFFSET_LIMIT)
-                } else {
-                    Err("installed exit extent exceeds pixel range")
+            if !a.transforms.supports_turn(axes) {
+                return Err("layout rotation exit requires matching installed pixel axes".into());
+            }
+            // Only authored lengths need scaling. Ordinary layout measures
+            // the content side in device units at the other side's sample.
+            let bound = |i: usize| {
+                let animated = axes & (1 << i) != 0;
+                match a.sizing.axis(i) {
+                    Length::Px(px) if !animated => Ok(Some(px)),
+                    Length::Px(px) if px <= wire::ENTER_OFFSET_LIMIT => {
+                        Ok(Some(wire::ENTER_OFFSET_LIMIT))
+                    }
+                    Length::Px(_) => Err("installed exit extent exceeds pixel range"),
+                    Length::Auto | Length::Content if !animated => Ok(None),
+                    _ => Err("unsupported installed layout rotation axis"),
                 }
             };
-            let width = bound(w, 1)?;
-            let extent = match a.sizing.height {
-                Length::Px(h) => width.hypot(bound(h, 2)?),
-                Length::Auto | Length::Content if axes & 2 == 0 => {
+            let extent = match (bound(0)?, bound(1)?) {
+                (Some(w), Some(h)) => w.hypot(h),
+                (Some(px), None) | (None, Some(px)) => {
                     a.transforms.0 |= Transforms::REFLOW_TURN;
-                    width
+                    px
                 }
-                _ => return Err("unsupported installed layout rotation height".into()),
+                (None, None) => {
+                    return Err("layout rotation exit requires an installed pixel axis".into());
+                }
             };
             a.largest_length_px = a.largest_length_px.max(extent);
         }

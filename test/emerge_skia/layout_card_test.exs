@@ -303,6 +303,45 @@ defmodule EmergeSkia.LayoutCardTest do
     end
   end
 
+  test "an omitted column width that requests fill needs explicit content width to turn on exit" do
+    exit = Animation.animate_exit([[rotate(0)], [rotate(90)]], 200, :linear)
+
+    scene = fn fields ->
+      el(
+        [],
+        column([height(px(24)), exit | fields], [el([width(fill()), height(px(10))], none())])
+      )
+    end
+
+    for policy <- [:reject, :warn_and_skip] do
+      {:ok, r} =
+        EmergeSkia.start(%Emerge.Config{
+          output: %Emerge.Config.Headless{target: self(), size: {80, 48}},
+          assets: [otp_app: :emerge],
+          renderer: [api: :raster, unsupported_features: policy]
+        })
+
+      try do
+        {state, %{children: [col]}} = EmergeSkia.upload_tree(r, scene.([width(content())]))
+        assert Map.has_key?(col.attrs, :animate_exit)
+
+        if policy == :reject do
+          assert_raise RuntimeError, ~r/automatic fill/, fn ->
+            EmergeSkia.patch_tree(r, state, scene.([]))
+          end
+        else
+          {{_, %{children: [col]}}, log} =
+            ExUnit.CaptureLog.with_log(fn -> EmergeSkia.patch_tree(r, state, scene.([])) end)
+
+          assert log =~ "skipping unsupported Animation.animate_exit/4"
+          refute Map.has_key?(col.attrs, :animate_exit)
+        end
+      after
+        EmergeSkia.stop(r)
+      end
+    end
+  end
+
   test "a pixel exit keeps the regular layout turn and listener under both policies" do
     scene = fn target ->
       row([], [

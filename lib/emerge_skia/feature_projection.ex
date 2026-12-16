@@ -1431,7 +1431,7 @@ defmodule EmergeSkia.FeatureProjection do
           axes =
             if content_lifecycle?(kind, attrs, spec, :exit),
               do: [:height],
-              else: exit_axes(spec, attrs, kind)
+              else: exit_axes(spec, element)
 
           if spec.repeat == :once and not is_nil(axes) and
                (axes == [] or kind in @containers),
@@ -1597,7 +1597,7 @@ defmodule EmergeSkia.FeatureProjection do
   defp content_keys?(_, _), do: false
 
   @inks [:background, :border_color, :font_color, :svg_color]
-  defp exit_axes(%{keyframes: [first | _] = rows} = spec, attrs, kind) do
+  defp exit_axes(%{keyframes: [first | _] = rows} = spec, %{attrs: attrs, type: kind} = element) do
     # Metrics and normalized geometry have fixed sizes. Only ink can vary.
     metrics = Enum.filter(@metrics, &Map.has_key?(first, &1))
     transforms = Enum.filter([:layout_scale, :layout_rotate], &Map.has_key?(first, &1))
@@ -1609,7 +1609,10 @@ defmodule EmergeSkia.FeatureProjection do
         &Map.has_key?(first, &1)
       ) ++ inks
 
-    if (:layout_rotate not in transforms or turn_box?(attrs, first)) and
+    size? = Map.has_key?(first, :width) or Map.has_key?(first, :height)
+    turn? = :layout_rotate in transforms or (size? and turning?(attrs))
+
+    if (not turn? or turn_box?(element, first)) and
          (metrics == [] or kind in @typography_owners) and
          (fields == [] or kind in @paint_boxes or fields == [:font_color]) and
          (:svg_color not in inks or (kind == :image and attrs[:svg_expected] == true)) and
@@ -1622,11 +1625,31 @@ defmodule EmergeSkia.FeatureProjection do
 
   defp pixel_box?(attrs), do: match?(%{width: {:px, _}, height: {:px, _}}, attrs)
 
-  defp turn_box?(attrs, first) do
-    pixel_box?(attrs) or
-      (match?({:px, _}, attrs[:width]) and attrs[:height] in [nil, :content] and
-         not Map.has_key?(first, :height))
+  defp turn_box?(%{attrs: attrs} = element, first) do
+    case {attrs[:width], attrs[:height]} do
+      {{:px, _}, {:px, _}} ->
+        true
+
+      {{:px, _}, h} when h in [nil, :content] ->
+        not Map.has_key?(first, :height)
+
+      {w, {:px, _}} when w in [nil, :content] ->
+        not Map.has_key?(first, :width) and (w == :content or not auto_fill_column?(element))
+
+      _ ->
+        false
+    end
   end
+
+  defp auto_fill_column?(%{type: type, children: children}) when type in [:column, :text_column],
+    do: Enum.any?(children, &contains_fill?(&1.attrs[:width]))
+
+  defp auto_fill_column?(_), do: false
+
+  defp contains_fill?({op, a, b}) when op in [:min, :max],
+    do: contains_fill?(a) or contains_fill?(b)
+
+  defp contains_fill?(length), do: fill_length?(length)
 
   defp turning?(attrs) do
     not is_nil(attrs[:layout_rotate]) or
@@ -1644,7 +1667,7 @@ defmodule EmergeSkia.FeatureProjection do
       axes == [] and lifecycle_paint?(spec) ->
         []
 
-      axes != [] and (turn_box?(attrs, first) or not turning?(attrs)) and
+      axes != [] and
         Enum.all?(axes, &match?({:px, v} when v <= 65_536, attrs[&1])) and
         Enum.all?(rows, fn row -> Enum.all?(axes, &match?({:px, v} when v <= 65_536, row[&1])) end) and
           lifecycle_paint?(%{spec | keyframes: Enum.map(rows, &Map.drop(&1, axes))}) ->
