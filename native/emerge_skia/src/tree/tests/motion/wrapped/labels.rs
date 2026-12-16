@@ -65,7 +65,7 @@ fn goals(word: &str, font: f64, s: f32) -> [f32; 2] {
         .upload_scaled(&doc(word, font, [vec![1, 0], vec![1, 0]], false), s)
         .unwrap();
     plain.refresh(100. * s, 50. * s, s).unwrap();
-    [2, 4].map(|id| plain.layers.frames[plain.elements.ids[&id]].width)
+    [2, 4].map(|id| plain.frame_by_id(id).width)
 }
 #[test]
 fn edits_refit_the_wrap_pool_from_measured_text_not_glyph_count_or_ink() {
@@ -172,7 +172,7 @@ fn one_refit_uses_both_edited_labels_and_the_rebased_strike() {
         let mut r = Tree::default();
         r.upload_scaled(&doc(words, fill(), false), scale).unwrap();
         r.refresh(100. * scale, 50. * scale, scale).unwrap();
-        [2, 4].map(|id| r.layers.frames[r.elements.ids[&id]].width / scale)
+        [2, 4].map(|id| r.frame_by_id(id).width / scale)
     };
     let pixels = |a: f32, b: f32| [a, b].map(|v| px(1, f64::from(v)));
     p.apply(&doc(old, fill(), true), 1.)

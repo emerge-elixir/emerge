@@ -107,10 +107,10 @@ fn keep_fields_read_the_last_accepted_declaration_and_validate_closed_height() {
     ))
     .unwrap();
     t.refresh(100., 100., 1.).unwrap();
-    assert_eq!(t.layers.frames[t.elements.ids[&7]].x, 12.);
+    assert_eq!(t.frame_by_id(7).x, 12.);
     t.patch(&set(3, 3, block(&[]))).unwrap();
     t.refresh(100., 100., 1.).unwrap();
-    assert_eq!(t.layers.frames[t.elements.ids[&7]].x, 0.);
+    assert_eq!(t.frame_by_id(7).x, 0.);
     // Wrap a kept two-level branch below the maximum depth. The explicit
     // path alone fits; only the cached height uncovers the invalid last edge.
     let mut nodes = vec![edges(1, 3, &[100])];

@@ -58,7 +58,7 @@ fn step(
     t.refresh(w, h, scale).unwrap();
     let s = t.seal().unwrap();
     for (id, &len) in (2..).zip(expected) {
-        let f = t.layers.frames[t.elements.ids[&id]];
+        let f = t.frame_by_id(id);
         assert!(
             (orient(axis, f.width, f.height).0 / scale - len).abs() < 0.001,
             "{id}: {f:?} expected {len}"

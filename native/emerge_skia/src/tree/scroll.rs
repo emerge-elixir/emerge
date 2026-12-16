@@ -243,7 +243,7 @@ impl Ports {
         e: &Elements,
         k: Key,
         local: Rect,
-        frames: &SecondaryMap<Key, Rect>,
+        frames: layers::Coordinates<'_>,
         scale: f32,
         editor: Option<multiline::Viewport>,
     ) -> View {
@@ -276,23 +276,23 @@ impl Ports {
             {
                 self.counts.range_reads += e.children(k).len();
             }
-            state.view.range =
-                e.children(k)
-                    .iter()
-                    .map(|&c| frames[c])
-                    .fold([0f32; 2], |max, f| {
-                        let overflow = [
-                            ((f.x - local.x) + f.width) + r - local.width,
-                            ((f.y - local.y) + f.height) + b - local.height,
-                        ];
-                        std::array::from_fn(|i| {
-                            if spec.enabled[i] {
-                                max[i].max(coordinate(overflow[i]))
-                            } else {
-                                0.
-                            }
-                        })
-                    });
+            state.view.range = e
+                .children(k)
+                .iter()
+                .map(|&c| frames.descendant(e, k, local, c).0)
+                .fold([0f32; 2], |max, f| {
+                    let overflow = [
+                        ((f.x - local.x) + f.width) + r - local.width,
+                        ((f.y - local.y) + f.height) + b - local.height,
+                    ];
+                    std::array::from_fn(|i| {
+                        if spec.enabled[i] {
+                            max[i].max(coordinate(overflow[i]))
+                        } else {
+                            0.
+                        }
+                    })
+                });
         }
         if state.view.scale != scale
             || old_policy.bounce != state.view.policy.bounce
@@ -324,7 +324,7 @@ impl Ports {
                         Some(v)
                     }
                     Some(Proposal::Target { id, .. }) => target(e, k, id, i).map(|c| {
-                        let f = frames[c];
+                        let f = frames.descendant(e, k, local, c).0;
                         fraction([f.x - local.x - l, f.y - local.y - t][i] as f64, range)
                     }),
                     Some(Proposal::Pixels(v)) => Some(fraction(v * f64::from(scale), range)),

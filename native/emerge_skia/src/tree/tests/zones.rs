@@ -320,7 +320,7 @@ fn a_center_begins_at_the_actual_last_start_edge_when_there_is_no_space() {
     ]))
     .unwrap();
     r.refresh(32., 32., 1.).unwrap();
-    let b = |id| r.layers.frames[r.elements.ids[&id]];
+    let b = |id| r.frame_by_id(id);
     assert_eq!(b(5).x, b(4).x + b(4).width);
 }
 #[test]

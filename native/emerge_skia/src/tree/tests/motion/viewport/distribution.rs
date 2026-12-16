@@ -52,7 +52,7 @@ fn a_content_endpoint_blends_the_allowance_for_each_passive_fill_not_just_the_ro
                         t.refresh(w, h, scale).unwrap();
                         let s = t.seal().unwrap();
                         for (id, x, width) in [(1, 0., room), (2, 0., a), (3, a, b)] {
-                            let f = t.layers.frames[t.elements.ids[&id]];
+                            let f = t.frame_by_id(id);
                             assert!(
                                 (xy(f.x, f.y).0 / scale - x).abs() < 0.001
                                     && (xy(f.width, f.height).0 / scale - width).abs() < 0.001,
@@ -177,7 +177,7 @@ fn equal_parent_boxes_can_offer_different_shares_to_their_children() {
                 };
                 let a = 20. + 280. * eased;
                 for (id, size) in [(1, 600.), (2, a), (3, 600. - a)] {
-                    let f = t.layers.frames[t.elements.ids[&id]];
+                    let f = t.frame_by_id(id);
                     assert!(
                         ((if axis == 1 { f.width } else { f.height }) - size).abs() < 0.001,
                         "{axis}/{curve}/{ms} {id} {f:?} expected {size}"
@@ -213,7 +213,7 @@ fn the_installed_content_source_need_not_be_the_last_ready_measurement() {
                 t.sample_motion(ms(ts));
                 t.refresh(640., 640., 1.).unwrap();
                 let s = t.seal().unwrap();
-                let f = t.layers.frames[t.elements.ids[&1]];
+                let f = t.frame_by_id(1);
                 assert_eq!(if axis == 1 { f.width } else { f.height }, expected);
                 s
             };
@@ -264,7 +264,7 @@ fn replaying_either_or_both_fill_cells_keeps_their_once_blended_offer() {
     for axis in [1, 2] {
         let xy = |u, v| if axis == 1 { (u, v) } else { (v, u) };
         let (w, h) = xy(640., 8.);
-        let frames = |t: &Tree| [1, 2, 3, 4, 5].map(|id| t.layers.frames[t.elements.ids[&id]]);
+        let frames = |t: &Tree| [1, 2, 3, 4, 5].map(|id| t.frame_by_id(id));
         let mut t = Tree::for_session(0);
         Publisher::new(0)
             .apply(&doc(axis, false, "linear"), 1.)

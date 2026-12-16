@@ -115,14 +115,14 @@ fn an_unsampled_frame_cannot_acknowledge_either_endpoint() {
     t.motion_endpoints().observe(start); // An authored frame, before the first sample.
     assert!(t.sample_motion(start));
     t.refresh(96., 12., 1.).unwrap();
-    assert_eq!(t.layers.frames[key].width, 12.);
+    assert_eq!(t.frame(key).width, 12.);
     assert!(!t.sample_motion(start + Duration::from_secs(1)));
     let first = t.motion_endpoints();
     first.observe(start);
     assert!(t.motion_active());
     assert!(t.sample_motion(start));
     t.refresh(96., 12., 1.).unwrap();
-    assert_eq!(t.layers.frames[key].width, 32.);
+    assert_eq!(t.frame(key).width, 32.);
     first.observe(start);
     assert!(t.motion_active());
     t.motion_endpoints().observe(start);
@@ -151,7 +151,7 @@ fn first_pose_anchors_only_at_progress_and_width_not_background_reads_measure() 
         t.refresh(96., 12., 1.).unwrap();
         assert_eq!(t.layers.trace.iter().any(|&(p, _, _)| p == Measure), layout);
         if layout {
-            assert_eq!(t.layers.frames[key].width, 20.);
+            assert_eq!(t.frame(key).width, 20.);
         } else {
             assert_eq!(t.elements.attrs[key].background, Some(0x800080ff));
         }
@@ -247,12 +247,12 @@ fn rotating_child_matches_direct_edit_in_pixels_peer_slot_and_local_hits() {
             for tree in [&mut t, &mut control] {
                 tree.refresh(300., 300., 1.).unwrap();
             }
-            let peer = |t: &Tree| t.layers.frames[t.elements.ids[&3]].x;
+            let peer = |t: &Tree| t.frame_by_id(3).x;
             assert_eq!(peer(&t), peer(&control));
             if ms == 50 {
                 let k = t.elements.ids[&2];
                 let diagonal = 140. * std::f32::consts::FRAC_1_SQRT_2;
-                let frame = t.layers.frames[k];
+                let frame = t.frame(k);
                 let local = t.layers.paint[k].frame;
                 let (w, h) = if tag == 79 {
                     (diagonal, diagonal)
@@ -292,7 +292,7 @@ fn rotating_child_matches_direct_edit_in_pixels_peer_slot_and_local_hits() {
             .unwrap()
             .install(&mut t);
         t.refresh(300., 300., 1.).unwrap();
-        assert_eq!(t.layers.frames[t.elements.ids[&3]].x, 100.);
+        assert_eq!(t.frame_by_id(3).x, 100.);
     }
 }
 

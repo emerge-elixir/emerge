@@ -52,7 +52,7 @@ impl View {
     }
     fn goal(&self, name: Option<&str>, l: &mut Loader) -> f64 {
         let t = self.plain(name, None, l);
-        f64::from(t.layers.frames[t.elements.ids[&2]].height) / f64::from(self.scale)
+        f64::from(t.frame_by_id(2).height) / f64::from(self.scale)
     }
     fn check(
         &self,
@@ -66,7 +66,7 @@ impl View {
         t.sample_motion(at);
         self.layout(t);
         for (id, r) in reference.frames() {
-            assert_eq!(t.layers.frames[t.elements.ids[&id]], r, "frame {id}");
+            assert_eq!(t.frame_by_id(id), r, "frame {id}");
         }
         let scene = t.seal().unwrap();
         let expected = reference.seal().unwrap();

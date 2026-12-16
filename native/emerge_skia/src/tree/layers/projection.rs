@@ -175,7 +175,8 @@ impl Layers {
         descend: bool,
         outputs: Outputs,
     ) {
-        let mut f = self.local_frames[k];
+        let local = self.authored(k);
+        let mut f = local;
         f.x -= origin[0];
         f.y -= origin[1];
         let open = Rect {
@@ -198,7 +199,7 @@ impl Layers {
         }
         self.projected[k].projection = Some(paint::Projected::new(e, k, ctx, self.runs.get(k)));
         let origin = if parent.is_none() {
-            [self.local_frames[k].x, self.local_frames[k].y]
+            [local.x, local.y]
         } else {
             origin
         };
@@ -220,7 +221,7 @@ impl Layers {
     ) -> paint::PaintContext {
         // Fragment positions and continuation pivots share paragraph space.
         // The stationary mask/pose belongs to the reference, not to this span.
-        let f = self.local_frames[host];
+        let f = self.authored(host);
         let open = Rect {
             x: -1e30,
             y: -1e30,
@@ -248,7 +249,7 @@ impl Layers {
             return s;
         }
         let parent = e.slots[k].parent.map(|p| self.exposure(e, p));
-        s.geometry(e, k, self.local_frames[k], self.viewport, parent, true)
+        s.geometry(e, k, self.authored(k), self.viewport, parent, true)
     }
     pub(in crate::tree) fn band_owner(&self, e: &Elements, k: Key) -> bool {
         self.paint[k]
@@ -377,14 +378,7 @@ impl Layers {
                 parent.escape_clip = Rect::UNBOUNDED;
                 parent.clip = Rect::UNBOUNDED;
             }
-            let ctx = stable.geometry(
-                e,
-                k,
-                self.local_frames[k],
-                self.viewport,
-                Some(parent),
-                true,
-            );
+            let ctx = stable.geometry(e, k, self.authored(k), self.viewport, Some(parent), true);
             full |= self.projection(k).is_none_or(|old| old.ctx != ctx);
             self.projected[k].projection = Some(paint::Projected::new(e, k, ctx, self.runs.get(k)));
             ctx
@@ -441,7 +435,7 @@ impl Layers {
                 hs.geometry(
                     e,
                     host,
-                    self.local_frames[host],
+                    self.authored(host),
                     self.viewport,
                     Some(window),
                     true,

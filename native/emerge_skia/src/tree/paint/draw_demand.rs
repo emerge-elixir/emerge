@@ -8,6 +8,9 @@ const COLUMN: u8 = 4;
 const OTHER: u8 = 8;
 const VIDEO: u8 = 16;
 const IMAGE: u8 = 32;
+// Orthogonal to the recording admission proof. A plain, passive layout
+// branch has no world-coordinate reader until an edit or explicit export.
+const WORLD: u8 = 64;
 mod framed;
 pub(in crate::tree) use framed::{HEADER_GLYPHS, HEADER_NODES};
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,6 +23,9 @@ pub(in crate::tree) struct DrawTopology {
     flow: framed::Flow,
 }
 impl DrawTopology {
+    pub(in crate::tree) fn needs_world(self) -> bool {
+        self.kind & WORLD != 0
+    }
     pub(super) fn has_image_child(self) -> bool {
         self.children & IMAGE != 0
     }
@@ -49,29 +55,44 @@ impl DrawTopology {
             && !a.clip_nearby
             && a.layout_scale.is_none()
             && a.offset == [0.; 2];
+        let world = self.children & WORLD != 0
+            || !plain
+            || a.actions.any()
+            || a.background.is_some()
+            || a.decor.active()
+            || a.scroll.tracked()
+            || !matches!(
+                shape,
+                Shape::El
+                    | Shape::Empty
+                    | Shape::Column
+                    | Shape::Row
+                    | Shape::WrappedRow
+                    | Shape::WrappedColumn
+            );
+        let children = self.children & !WORLD;
         self.flow.owner(shape, a, plain);
         let plain = plain
             && a.sizing.padding == [0.; 4]
             && a.align[1].unwrap_or_default() == Alignment::Start;
         self.kind = match shape {
-            Shape::Text | Shape::Empty if plain && !a.scroll.tracked() && self.children == 0 => {
-                LEAF
-            }
+            Shape::Text | Shape::Empty if plain && !a.scroll.tracked() && children == 0 => LEAF,
             Shape::Row
                 if plain
                     && shape.clips_children(a)
                     && !a.scroll.tracked()
-                    && self.children & !LEAF == 0 =>
+                    && children & !LEAF == 0 =>
             {
                 ROW
             }
-            Shape::Column if plain && a.scroll.enabled == [false, true] && self.children == ROW => {
+            Shape::Column if plain && a.scroll.enabled == [false, true] && children == ROW => {
                 COLUMN
             }
             // Only a direct child can borrow this owner's border mask.
             Shape::Image => IMAGE,
             _ => OTHER,
-        } | (self.children & VIDEO)
+        } | (children & VIDEO)
+            | if world { WORLD } else { 0 }
             | if shape == Shape::Video { VIDEO } else { 0 };
     }
 }
@@ -120,7 +141,7 @@ impl Subtree {
     pub(in crate::tree) fn prices_draw_window(self) -> bool {
         // A policy switch only. The proof uses the heaviest reachable rows,
         // not these bytes or a first-frame utilization ratio.
-        self.draw.kind == COLUMN
+        self.draw.kind & !WORLD == COLUMN
             && self.bounded_hit_column()
             && self.count * size_of::<Local>() > 64 * 1024
     }

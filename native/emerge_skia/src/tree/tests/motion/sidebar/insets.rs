@@ -54,7 +54,7 @@ fn a_linear_sidebar_and_its_scrolling_insets_interrupt_from_installed_geometry()
     let pose = |t: &mut Tree, ms, w, sides, shown| {
         let s = disjoint::ordinary_pose(t, at(ms), lane(w, sides, None), [140., 64.]);
         let [top, right, _, left] = sides;
-        let child = t.layers.frames[t.elements.ids[&4]];
+        let child = t.frame_by_id(4);
         assert_eq!(
             (child.x, child.y, child.width),
             (left as f32, top as f32, (w - left - right) as f32)

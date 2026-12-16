@@ -66,7 +66,7 @@ fn plain(s: f32, w: Option<f64>, word: &str, gap: f64, second: bool) -> Tree {
 }
 fn goal(s: f32, word: &str, gap: f64, second: bool) -> f64 {
     let t = plain(s, None, word, gap, second);
-    f64::from(t.layers.frames[t.elements.ids[&2]].width) / f64::from(s)
+    f64::from(t.frame_by_id(2).width) / f64::from(s)
 }
 fn check(
     t: &mut Tree,
@@ -81,7 +81,7 @@ fn check(
     t.sample_motion(at);
     t.refresh(400. * s, 40. * s, s).unwrap();
     for (id, frame) in reference.frames() {
-        assert_eq!(t.layers.frames[t.elements.ids[&id]], frame, "frame {id}");
+        assert_eq!(t.frame_by_id(id), frame, "frame {id}");
     }
     let scene = t.seal().unwrap();
     let expected = reference.seal().unwrap();
@@ -296,7 +296,7 @@ fn a_bound_image_retargets_width_and_ordinary_wrap_redistributes_each_line() {
         };
         let width = |file| {
             let t = plain(file, None, 320. * s);
-            f64::from(t.layers.frames[t.elements.ids[&2]].width) / f64::from(s)
+            f64::from(t.frame_by_id(2).width) / f64::from(s)
         };
         let a = width(GRID);
         let b = width(WIDE);
@@ -313,7 +313,7 @@ fn a_bound_image_retargets_width_and_ordinary_wrap_redistributes_each_line() {
             t.sample_motion(at(ms));
             t.refresh(room, 80. * s, s).unwrap();
             for (id, f) in oracle.frames() {
-                assert_eq!(t.layers.frames[t.elements.ids[&id]], f, "{ms} id {id}");
+                assert_eq!(t.frame_by_id(id), f, "{ms} id {id}");
             }
             let scene = t.seal().unwrap();
             let expected = oracle.seal().unwrap();
@@ -350,7 +350,7 @@ fn a_bound_image_retargets_width_and_ordinary_wrap_redistributes_each_line() {
         let mid = (a + b) / 2.;
         check(&mut t, 700, WIDE, mid).size_frame.observe(at(700));
         if root == 2 {
-            assert!(t.layers.frames[t.elements.ids[&3]].y >= 30. * s);
+            assert!(t.frame_by_id(3).y >= 30. * s);
         }
         drop(check(&mut t, 950, WIDE, a + (b - a) * 0.75));
         assert_eq!(t.layers.content_operand_edges, reads);
@@ -370,7 +370,7 @@ fn a_bound_image_retargets_width_and_ordinary_wrap_redistributes_each_line() {
         check(&mut t, 2000, INVERSE, a).size_frame.observe(at(2000));
         assert_eq!(t.layers.content_operand_edges, reads);
         assert!(!t.motion_active());
-        assert_eq!(t.layers.frames[t.elements.ids[&3]].y, 0.);
+        assert_eq!(t.frame_by_id(3).y, 0.);
         assert!(pixels == pin.rasterize().unwrap());
     }
 }

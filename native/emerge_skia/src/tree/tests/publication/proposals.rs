@@ -28,7 +28,7 @@ fn scene(t: &mut Tree) -> paint::Scene {
 }
 
 fn marker(t: &Tree) -> f32 {
-    t.layers.frames[t.elements.ids[&3]].y
+    t.frame_by_id(3).y
 }
 
 fn check(s: &paint::Scene, y: f32) {
@@ -246,7 +246,7 @@ fn a_single_line_prediction_moves_the_caret_not_the_label_below_it() {
         let first = frame(&mut t);
         let endpoint = first.navigation.as_ref().unwrap().editor(key).unwrap();
         let pixels = first.rasterize().unwrap();
-        let boxes = |t: &Tree| [1, 2, 3].map(|id| t.layers.frames[t.elements.ids[&id]]);
+        let boxes = |t: &Tree| [1, 2, 3].map(|id| t.frame_by_id(id));
         let before = boxes(&t);
         assert_eq!(before[1].width, if fill { 200. } else { 180. });
         assert_eq!(before[1].height, before[2].y);

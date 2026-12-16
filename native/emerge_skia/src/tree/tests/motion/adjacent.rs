@@ -49,12 +49,12 @@ impl Band {
         t.refresh(w, h, self.scale).unwrap();
         let s = t.seal().unwrap();
         let pixels = s.rasterize().unwrap();
-        let host = t.layers.frames[t.root.unwrap()];
+        let host = t.frame(t.root.unwrap());
         let extent = self.xy(host.width, host.height).0 / self.scale;
         let mut offset = 0.;
         for id in self.order {
             let len = expected[id as usize - 2];
-            let f = t.layers.frames[t.elements.ids[&id]];
+            let f = t.frame_by_id(id);
             let (start, _) = self.xy(f.x, f.y);
             let (actual, _) = self.xy(f.width, f.height);
             assert!(
@@ -645,7 +645,7 @@ fn a_growing_lane_with_two_fill_clocks_keeps_the_early_boundary_in_sync_with_inp
                 t.refresh(w, h, 1.).unwrap();
                 let scene = t.seal().unwrap();
                 let [room, a, b] = [1, 2, 3].map(|id| {
-                    let f = t.layers.frames[t.elements.ids[&id]];
+                    let f = t.frame_by_id(id);
                     band.xy(f.width, f.height).0
                 });
                 let progress = ms as f32 / 2000.;

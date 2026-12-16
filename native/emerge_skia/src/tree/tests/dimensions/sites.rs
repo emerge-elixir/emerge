@@ -84,7 +84,7 @@ fn width_by_height_at_roots_and_all_supported_parent_child_sites() {
             t.upload(&upload(&nodes)).unwrap();
             t.refresh((w * z) as f32, (h * z) as f32, z as f32).unwrap();
             let key = t.elements.ids[&id];
-            let natural = t.layers.frames[key];
+            let natural = t.frame(key);
             if kind == 5 {
                 assert!(natural.width > (6. * z) as f32 && natural.height > (4. * z) as f32);
             } else {
@@ -99,7 +99,7 @@ fn width_by_height_at_roots_and_all_supported_parent_child_sites() {
                     let edit = set(id, kind, styles(width, height, kind, float));
                     t.patch(&edit).unwrap();
                     t.refresh((w * z) as f32, (h * z) as f32, z as f32).unwrap();
-                    let b = t.layers.frames[key];
+                    let b = t.frame(key);
                     assert_eq!((b.x, b.y), (0., 0.));
                     let expected = (
                         width.single(
@@ -198,9 +198,9 @@ fn seeded_el_child_alignment_reads_each_resolved_extent_after_resize() {
                     .unwrap();
             }
             for (id, b) in cold.frames() {
-                assert_eq!(b, live.layers.frames[live.elements.ids[&id]], "seed {seed}");
+                assert_eq!(b, live.frame_by_id(id), "seed {seed}");
             }
-            let b = live.layers.frames[live.elements.ids[&2]];
+            let b = live.frame_by_id(2);
             for (axis, lead, trail, natural, origin, size) in [
                 (0, pad[3], pad[1], 22., b.x, b.width),
                 (1, pad[0], pad[2], 10., b.y, b.height),
@@ -263,7 +263,7 @@ fn a_mixed_wrapped_height_reads_reflow_only_when_there_is_a_slot() {
                 ))
                 .unwrap();
                 t.refresh(140., 120., 1.).unwrap();
-                let frames = |id| t.layers.frames[t.elements.ids[&id]];
+                let frames = |id| t.frame_by_id(id);
                 let content: f32 = if w >= 100. { 20. } else { 44. };
                 let share = (h as f32 - 4.).max(0.) / 2.;
                 let a = if !definite {

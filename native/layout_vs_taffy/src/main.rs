@@ -3,6 +3,7 @@ mod flex;
 mod scene;
 
 use emerge_skia::tree::{Rect, Tree};
+use emrg::Mode;
 use flex::{Flex, Frames};
 use scene::{Node, Scene};
 use std::time::Duration;
@@ -66,7 +67,7 @@ fn samples(
 fn bench(name: &str, scene: Scene, [width, wide]: [f32; 2], edits: &[(&str, u16)]) {
     let n = scene.0.len();
     println!("\n{name} ({n} nodes)");
-    let wire = emrg::encode(&scene.0, false);
+    let wire = emrg::encode(&scene.0, None, Mode::Layout);
     let mut e = upload(&wire);
     let mut t = Flex::new(&scene);
     let check = |e: &mut Tree, t: &mut Flex, w| {
@@ -113,7 +114,8 @@ fn bench(name: &str, scene: Scene, [width, wide]: [f32; 2], edits: &[(&str, u16)
                     style,
                     children: vec![],
                 }],
-                true,
+                Some(1),
+                Mode::Layout,
             )
         });
         let [edited, restored] = [0, 1].map(|i| {
@@ -138,7 +140,90 @@ fn bench(name: &str, scene: Scene, [width, wide]: [f32; 2], edits: &[(&str, u16)
     }
 }
 
+fn output(name: &str, scene: Scene, width: f32, changed: u16) {
+    for (label, mode) in [("plain", Mode::Layout), ("paint", Mode::Painted)] {
+        let patches = [changed, scene.0[0].style.height.unwrap()].map(|h| {
+            let style = scene::BoxStyle {
+                height: Some(h),
+                ..scene.0[0].style
+            };
+            emrg::encode(
+                &[Node {
+                    style,
+                    children: vec![],
+                }],
+                Some(1),
+                mode,
+            )
+        });
+        collect(&format!("{name}-{label}"), &scene, mode, patches, width);
+    }
+}
+
+fn scroll() {
+    let mut feed = Scene::feed(1000);
+    feed.0.last_mut().unwrap().style.height = Some(240);
+    let patches = [0.5, 0.].map(|position| {
+        emrg::encode(
+            &feed.0[feed.0.len() - 1..],
+            Some(feed.0.len() as u64),
+            Mode::Scroll(position),
+        )
+    });
+    collect("feed-scroll", &feed, Mode::Scroll(0.), patches, 960.);
+}
+
+fn collect(name: &str, scene: &Scene, mode: Mode, patches: [Vec<u8>; 2], width: f32) {
+    use std::{hint::black_box, time::Instant};
+    let mut tree = upload(&emrg::encode(&scene.0, None, mode));
+    tree.bench_collect(width, HEIGHT).unwrap();
+    let original = tree.frames().collect::<Vec<_>>();
+    let mut frames = Vec::with_capacity(scene.0.len());
+    let (mut full, mut export): (Vec<_>, Vec<_>) = (0..112)
+        .map(|i| {
+            tree.patch(&patches[i % 2]).unwrap();
+            let start = Instant::now();
+            tree.bench_collect(width, HEIGHT).unwrap();
+            let full = start.elapsed();
+            frames.clear();
+            let start = Instant::now();
+            frames.extend(tree.frames());
+            black_box(&frames);
+            let export = start.elapsed();
+            assert_eq!(frames.len(), original.len());
+            if i < 2 {
+                assert_eq!(
+                    frames == original,
+                    i == 1 || matches!(mode, Mode::Scroll(_))
+                );
+            }
+            (full, export)
+        })
+        .skip(12)
+        .unzip();
+    let median = |times: &mut [Duration]| {
+        times.sort_unstable();
+        (times[49] + times[50]).as_secs_f64() * 5e5
+    };
+    println!(
+        "{name:15} {:6} {:9.2} {:9.2}",
+        frames.len(),
+        median(&mut full),
+        median(&mut export)
+    );
+}
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--output") {
+        println!("Shift            nodes   collect    export (us)");
+        for (name, fanout, depth) in [("deep", 2, 12), ("balanced", 10, 4), ("wide", 100, 2)] {
+            output(name, Scene::nested(fanout, depth), 2000., 20);
+        }
+        output("feed", Scene::feed(1000), 960., 48);
+        output("chips", Scene::chips(1000), 960., 40);
+        scroll();
+        return;
+    }
     println!(
         "Change   abs/relative   Emerge us median [Q1, Q3]         Taffy us median [Q1, Q3]           E/T"
     );

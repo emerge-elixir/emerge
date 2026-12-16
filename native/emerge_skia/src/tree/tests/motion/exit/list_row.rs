@@ -494,7 +494,7 @@ fn a_departing_thumb_does_not_change_its_replacements_semantic_slot() {
     .install_at(&mut t, at);
     let shown = draw(&mut t, at);
     let old = t.elements.ids[&4];
-    let f = t.layers.frames[old];
+    let f = t.frame(old);
     p.apply_with_frame(
         &patch(4, 5, &[thumb(5, [0, 255, 0], vec![])]),
         1.,
@@ -504,8 +504,8 @@ fn a_departing_thumb_does_not_change_its_replacements_semantic_slot() {
     .unwrap()
     .install_at(&mut t, at);
     let both = draw(&mut t, at);
-    assert_eq!(t.layers.frames[old], f);
-    assert_eq!(t.layers.frames[t.elements.ids[&5]], f);
+    assert_eq!(t.frame(old), f);
+    assert_eq!(t.frame_by_id(5), f);
     assert_eq!(
         both.hits
             .target_at(both.viewport, f.x + 4., f.y + 4.)
@@ -671,7 +671,7 @@ fn a_front_menu_is_scaled_once_even_when_a_live_sibling_changes_scale_at_removal
             (key, x, y)
         });
         if scaled {
-            assert_eq!(t.layers.frames[t.elements.ids[&4]].width, 27.5);
+            assert_eq!(t.frame_by_id(4).width, 27.5);
         }
         let cut = patch(
             1,
@@ -692,7 +692,7 @@ fn a_front_menu_is_scaled_once_even_when_a_live_sibling_changes_scale_at_removal
                 assert!(old.hits.has_target(key));
             }
             if scaled {
-                assert_eq!(t.layers.frames[t.elements.ids[&4]].width, 30.);
+                assert_eq!(t.frame_by_id(4).width, 30.);
                 assert_eq!(gone.hits.target_at(gone.viewport, 451., 291.).unwrap().1, 4);
             }
             assert!(!p.has_finished_exit());

@@ -282,7 +282,7 @@ fn cubic_forecasts_read_the_real_padded_offer_and_gap() {
             let s = t.seal().unwrap();
             t.motion_endpoints().observe(now);
             let widths = [2, 3].map(|id| {
-                let f = t.layers.frames[t.elements.ids[&id]];
+                let f = t.frame_by_id(id);
                 dim(f.width, f.height).0
             });
             assert!(
@@ -734,7 +734,7 @@ fn moving_both_forecast_owners_reprices_the_pair_without_restarting_either_clock
                         let s = band.check(&mut t, at(ms), charges);
                         assert!(tags.iter().all(|&tag| s.hits.has_target(tag)));
                         if moved {
-                            let f = t.layers.frames[t.elements.ids[&11]];
+                            let f = t.frame_by_id(11);
                             let x = if axis == 1 { f.x } else { f.y };
                             assert!((x / scale - charges[0] - charges[1]).abs() < 0.002);
                         }

@@ -205,7 +205,7 @@ fn a_fill_change_can_join_at_the_old_deadline_or_leave_as_the_last_mover() {
                 for (id, origin, len, ink) in
                     [(2, 0., a, [255, 0, 0, 255]), (3, a, b, [0, 0, 255, 255])]
                 {
-                    let f = t.layers.frames[t.elements.ids[&id]];
+                    let f = t.frame_by_id(id);
                     assert!(
                         (xy(f.width, f.height).0 - len).abs() < 0.001,
                         "{us}: {f:?} vs {len}"
@@ -429,7 +429,7 @@ fn unmeasured_fill_edits_cannot_replace_the_running_interval_or_spend_the_retry_
                 );
                 if !due {
                     let s = frame(&mut t, at(750));
-                    assert_eq!(t.layers.frames[t.elements.ids[&2]].width, 137.5);
+                    assert_eq!(t.frame_by_id(2).width, 137.5);
                     for (x, id, local) in [(137., 2, 137.), (138., 3, 0.5)] {
                         let (_, hit, u, _) = s.hits.target_at(s.viewport, x, 3.).unwrap();
                         assert_eq!((hit, u), (id, local));
@@ -450,7 +450,7 @@ fn unmeasured_fill_edits_cannot_replace_the_running_interval_or_spend_the_retry_
                     t.sample_motion(at(ms));
                     t.refresh(800., 20., 1.).unwrap();
                     let s = t.seal().unwrap();
-                    assert_eq!(t.layers.frames[t.elements.ids[&2]].width, width);
+                    assert_eq!(t.frame_by_id(2).width, width);
                     assert_eq!(s.hits.target_at(s.viewport, width + 2., 3.).unwrap().1, 3);
                     s.size_frame.observe(at(ms));
                     assert_eq!(t.motion_active(), ms < 4000);
@@ -545,7 +545,7 @@ fn a_regular_reversal_and_a_same_name_remount_have_distinct_attachment_histories
         p.apply(&wire, 1.).unwrap().install_at(&mut t, ms(750));
         let s = frame(&mut t, ms(750));
         assert_eq!(tag(&old) != tag(&s), matches!(path, Remount));
-        let width = |t: &Tree| t.layers.frames[t.elements.ids[&2]].width;
+        let width = |t: &Tree| t.frame_by_id(2).width;
         let first = width(&t);
         verify(&s, first as usize);
         s.size_frame.observe(ms(750));
@@ -609,7 +609,7 @@ fn a_regular_reversal_refits_the_offer_but_cannot_recover_a_withdrawn_clock() {
             t.refresh(800., 20., 1.).unwrap();
             let s = t.seal().unwrap();
             verify(&s, width as usize);
-            assert_eq!(t.layers.frames[t.elements.ids[&2]].width, width);
+            assert_eq!(t.frame_by_id(2).width, width);
             t.motion_endpoints().observe(at(ms));
             assert_eq!(t.motion_active(), ms < if withdraw { 1750 } else { 1000 });
         }
@@ -842,7 +842,7 @@ fn a_refused_content_pool_cannot_displace_the_fixed_change_at_release() {
             t.refresh(w, h, 1.).unwrap();
             let s = t.seal().unwrap();
             for (id, width) in [(2, red), (3, 600. - red)] {
-                let a = t.layers.frames[t.elements.ids[&id]];
+                let a = t.frame_by_id(id);
                 assert!((dim(a.width, a.height).0 - width).abs() < 0.001);
             }
             for (x, id) in [(red - 0.5, 2), (red + 0.5, 3)] {
@@ -923,7 +923,7 @@ fn viewport_changes_reprice_without_a_new_clock_and_release_at_the_resized_split
             t.refresh(w, h, scale).unwrap();
             let s = t.seal().unwrap();
             for (id, width) in [(2, red), (3, viewport - red)] {
-                let a = t.layers.frames[t.elements.ids[&id]];
+                let a = t.frame_by_id(id);
                 assert!(
                     (dim(a.width, a.height).0 - width).abs() < 0.001,
                     "{field} {us} @ {viewport}/{scale}: {a:?} expected {width}"

@@ -59,7 +59,7 @@ fn compare(t: &mut Tree, mut plain: Tree, now: Instant) -> Scene {
     t.sample_motion(now);
     t.refresh(320., 48., 1.).unwrap();
     for (id, r) in plain.frames() {
-        assert_eq!(t.layers.frames[t.elements.ids[&id]], r, "frame {id}");
+        assert_eq!(t.frame_by_id(id), r, "frame {id}");
     }
     let s = t.seal().unwrap();
     let expected = plain.seal().unwrap();
@@ -89,7 +89,7 @@ fn a_late_face_and_image_at_release_reprice_only_the_ordinary_remaining_space() 
         load(&mut t, &mut l);
         compare(&mut t, cold(&p, GRID, px(1, 20.)), start);
         t.motion_endpoints().observe(start);
-        let width = |t: &Tree, id| t.layers.frames[t.elements.ids[&id]].width;
+        let width = |t: &Tree, id| t.frame_by_id(id).width;
         let goal = width(&cold(&p, GRID, vec![1, 0]), 2);
         let half = px(1, f64::from((20. + goal) / 2.));
         let a = compare(&mut t, cold(&p, GRID, half.clone()), at(500));
@@ -199,7 +199,7 @@ fn a_refused_font_deadline_retries_with_the_new_face_even_when_the_box_is_unchan
         t.motion_endpoints().observe(before);
         assert!(t.motion_active());
         let pin = old.rasterize().unwrap();
-        let label = t.layers.frames[t.elements.ids[&4]];
+        let label = t.frame_by_id(4);
         let d = prepare(&mut p, LOBSTER, &storage.media).unwrap();
         publish(&mut p, d).install_at(&mut t, end);
         let (w, h, scale) = if combined {
@@ -229,9 +229,9 @@ fn a_refused_font_deadline_retries_with_the_new_face_even_when_the_box_is_unchan
         let pixels = s.rasterize().unwrap();
         assert!(pixels == plain.rasterize().unwrap());
         for (id, f) in cold.frames() {
-            assert_eq!(t.layers.frames[t.elements.ids[&id]], f);
+            assert_eq!(t.frame_by_id(id), f);
         }
-        let current = t.layers.frames[t.elements.ids[&4]];
+        let current = t.frame_by_id(4);
         if combined {
             assert_eq!((current.x, current.y, current.width), (20., 20., 380.));
         } else {

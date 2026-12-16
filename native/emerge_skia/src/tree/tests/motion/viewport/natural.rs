@@ -51,7 +51,7 @@ fn a_content_parent_uses_the_childs_first_pixel_key_not_its_loop_phase() {
                 t.refresh(w, h, scale).unwrap();
                 let s = t.seal().unwrap();
                 for (id, expected) in [(1, outer), (2, inner)] {
-                    let f = t.layers.frames[t.elements.ids[&id]];
+                    let f = t.frame_by_id(id);
                     assert!(
                         (xy(f.width, f.height).0 / scale - expected).abs() < 0.001,
                         "axis {axis}, ms {ms}, node {id}: {f:?} expected {expected}"

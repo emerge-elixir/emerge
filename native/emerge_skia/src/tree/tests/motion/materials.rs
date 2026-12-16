@@ -60,7 +60,7 @@ fn a_shadow_loop_matches_ordinary_edits_without_layout_or_moving_the_hit() {
             if ms > 0 {
                 assert!(t.motion_active());
                 assert_eq!(
-                    t.layers.frames[t.elements.ids[&1]],
+                    t.frame_by_id(1),
                     Rect {
                         x: 0.,
                         y: 0.,
@@ -383,13 +383,13 @@ fn a_text_shadow_patch_during_a_shadow_pulse_matches_both_ordinary_edits() {
             present_initial(&mut t, start, 800., 600., 1.);
             let initial = frame(&mut t, start, 800., 600.);
             let id = t.elements.ids[&2];
-            let r = t.layers.frames[id];
+            let r = t.frame(id);
             let now = start + Duration::from_millis(25);
             p.apply(&set(2, 5, child(Some(offset))), 1.)
                 .unwrap()
                 .install_at(&mut t, now);
             let after = frame(&mut t, now, 800., 600.);
-            assert_eq!(t.layers.frames[id], r);
+            assert_eq!(t.frame(id), r);
             assert_eq!(t.motion_active(), pulse);
             // First-time shadow storage may require a new workspace.
             if before.is_some() {
@@ -412,7 +412,7 @@ fn a_text_shadow_patch_during_a_shadow_pulse_matches_both_ordinary_edits() {
                     .install_at(&mut t, now);
                 let update = frame(&mut t, now, 800., 600.);
                 assert_paint_only(&t);
-                assert_eq!(t.layers.frames[id], r);
+                assert_eq!(t.frame(id), r);
                 assert!(update.rasterize().unwrap() == literal((ms % 100) as f64 / 100., next));
             }
             assert!(after.rasterize().unwrap() == pixels);
@@ -562,7 +562,7 @@ fn signed_text_gaps_reflow_and_repaint_at_the_owning_scale() {
                 let h = 24. * scale;
                 t.refresh(w, h, scale).unwrap();
                 d.refresh(w, h, scale).unwrap();
-                let next = t.layers.frames[t.elements.ids[&4]].x;
+                let next = t.frame_by_id(4).x;
                 assert!(next > prev);
                 prev = next;
                 let s = t.seal().unwrap();
@@ -1459,8 +1459,8 @@ fn replacing_an_svg_backdrop_changes_ink_without_restarting_the_owners_width() {
             } else {
                 300.
             };
-            assert_eq!(t.layers.frames[t.elements.ids[&2]].width, edge);
-            assert_eq!(t.layers.frames[t.elements.ids[&3]].x, edge);
+            assert_eq!(t.frame_by_id(2).width, edge);
+            assert_eq!(t.frame_by_id(3).x, edge);
             let (_, id, x, y) = s.hits.target_at(s.viewport, edge + 1., 30.).unwrap();
             assert_eq!((id, x, y), (3, 1., 30.));
             let (_, id, x, y) = s.hits.target_at(s.viewport, edge / 2., 30.).unwrap();

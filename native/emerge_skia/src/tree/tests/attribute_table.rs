@@ -69,8 +69,8 @@ fn shared_blocks_have_independent_occurrences_and_one_resident_charge() {
         detached.elements.attrs.local_key(b)
     );
     detached.refresh(80., 20., 1.).unwrap();
-    assert_eq!(detached.layers.frames[a].width, 8.);
-    assert_eq!(detached.layers.frames[b].width, 20.);
+    assert_eq!(detached.frame(a).width, 8.);
+    assert_eq!(detached.frame(b).width, 20.);
 
     let store = storage::Storage::default();
     let mut writer = Publisher::with_storage(0, store.clone());
@@ -342,8 +342,8 @@ fn shared_slider_blocks_do_not_share_edits_and_a_moved_control_keeps_its_endpoin
     w.apply(&moved, 1.).unwrap().install(&mut t);
     assert!(inbox.collect(&mut t));
     t.refresh(120., 80., 1.).unwrap();
-    assert_eq!(t.layers.frames[t.elements.ids[&4]].width, 75.);
-    assert_eq!(t.layers.frames[t.elements.ids[&8]].width, 0.);
+    assert_eq!(t.frame_by_id(4).width, 75.);
+    assert_eq!(t.frame_by_id(8).width, 0.);
     // Two accepted resets in one layout turn return to the original authored
     // bytes, NOT to the fraction painted by a listener-free native edit.
     for value in [20., 0.] {
@@ -352,7 +352,7 @@ fn shared_slider_blocks_do_not_share_edits_and_a_moved_control_keeps_its_endpoin
             .install(&mut t);
     }
     t.refresh(120., 80., 1.).unwrap();
-    assert_eq!(t.layers.frames[t.elements.ids[&4]].width, 0.);
+    assert_eq!(t.frame_by_id(4).width, 0.);
     drop(t);
     drop(w);
     assert_eq!(storage.document.bytes().0, 2 * RESIDENT);

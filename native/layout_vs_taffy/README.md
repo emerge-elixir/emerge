@@ -9,6 +9,42 @@ scripts/performance-lock.sh exclusive taskset -c 12 native/layout_vs_taffy/targe
 
 Pick an available logical CPU or omit `taskset`. The build has the same Skia prerequisites as `native/emerge_skia`. No display, BEAM or GPU is used for measurement.
 
+## Parent-relative placement
+
+The default comparison still times **layout only**. To check for work pushed past the timer, also run:
+
+```sh
+scripts/performance-lock.sh exclusive taskset -c 12 native/layout_vs_taffy/target/release/layout_vs_taffy --output
+```
+
+This second run is Emerge-only. It times a retained height edit and undo **after patching through `collect_output`**, including invalidation, layout, paint contexts, composition, projection and packing, but not sealing or rasterization. `plain` uses the original scene. `paint` gives every leaf a solid fill and click action. `feed-scroll` alternates the vertical fraction 0 ↔ 0.5 in a 240 px viewport. `export` separately copies absolute, unscrolled frames into a reserved vector after each collection. It is not included in either timer. Each case discards 12 warmups and takes the median of 100 samples.
+
+Linux x86-64, Ryzen 9 7950X, CPU 12, rustc 1.93.1. Median of three process medians, µs, alternating `909f6867` and relative placement under the exclusive lock. Both used the same runner and `layout-timing` collection entry point. All 13 default workloads passed the exact Taffy `f921168cf` comparisons, including undo.
+
+| Height shift | Layout before → after | Taffy layout | Painted through collection before → after | Reduction through collection |
+|---|---:|---:|---:|---:|
+| Deep, 8,191 | 663.21 → 5.91 | 42.75 | 4,287.36 → 3,631.84 | 15.3% |
+| Balanced, 11,111 | 1,133.28 → 4.71 | 102.42 | 6,721.79 → 5,631.64 | 16.2% |
+| Wide, 10,101 | 1,084.06 → 14.85 | 792.79 | 6,334.24 → 5,225.46 | 17.5% |
+| Feed, 6,001 | 693.14 → 76.28 | 554.22 | 3,870.78 → 3,282.43 | 15.2% |
+| Chips, 1,001 | 110.94 → 66.24 | 78.62 | 618.04 → 573.97 | 7.1% |
+
+| Scene | Plain through collection before → after | Plain export before → after | Painted export before → after |
+|---|---:|---:|---:|
+| Deep | 1,342.52 → 10.24 | 56.21 → 183.05 | 56.54 → 56.36 |
+| Balanced | 2,297.07 → 8.63 | 76.64 → 206.88 | 76.43 → 76.44 |
+| Wide | 2,208.88 → 27.35 | 69.83 → 179.99 | 69.63 → 69.73 |
+| Feed | 1,405.00 → 187.15 | 41.47 → 124.92 | 41.45 → 41.32 |
+| Chips | 219.80 → 175.60 | 6.86 → 6.84 | 6.85 → 6.85 |
+
+**Trade-off:** the first explicit export of a translated, unpainted branch costs more. Its descendants had no world-coordinate readers, so the exporter fills their origins in one parent-first walk. A repeat reuses the result. Painted leaves still require absolute clips and hit coordinates, so the layout win is much larger than the end-to-end win. In a flat chip row most offsets change; the gain there comes from updating each offset without solving the chip.
+
+The 6,001-node feed's first layout was 3,209.58 → 3,107.48 µs, resize 1,116.10 → 1,057.32, isolated edit 0.96 → 0.94 and scroll through collection 4.62 → 4.64. No default cold, resize, isolated edit or chip control regressed by more than 5% in these rounds.
+
+An earlier build added 50–70 ns to some single-rectangle updates. The final queue merges any distinct job reasons to full work, and leaves skip the context and row-basis loads for child placement. A focused check (five alternating process pairs, 2,000 retained samples per case, no interleaved Taffy runs) found feed local edits at 0.61 → 0.57 and 0.69 → 0.67 µs for 100 and 1,000 rows. Deep, balanced and wide resizes were 0.86 → 0.88, 1.33 → 1.32 and 5.76 → 5.76 µs respectively.
+
+The evidence below predates relative placement.
+
 ## WrappedRow optimization
 
 Linux x86-64, Ryzen 9 7950X, CPU 12, rustc 1.93.1. Three rounds under the exclusive lock, running separate **baseline → Flow only → Flow + Place** release binaries in each round. Each binary used the same expanded runner and Taffy `f921168cf` (0.16.1). The table shows medians of the three process medians in **µs**, with Taffy from the final variant. All 13 scenes passed exact geometry checks, including undo. Only the layout timer was enabled, not the profiling or test counters.

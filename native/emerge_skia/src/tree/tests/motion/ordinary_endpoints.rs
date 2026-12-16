@@ -49,7 +49,7 @@ fn a_definite_parent_keeps_even_siblings_at_the_sampled_edges_through_release() 
         };
         let _plain = draw(&mut t);
         let start = |t: &Tree, id| {
-            let f = t.layers.frames[t.elements.ids[&id]];
+            let f = t.frame_by_id(id);
             if axis == 1 { f.x } else { f.y }
         };
         assert_eq!(start(&t, 2), 76.5);
@@ -113,7 +113,7 @@ fn implicit_column_reads_the_childs_actual_demand_not_its_pixel_or_fill_spelling
         let s = t.seal().unwrap();
         let rgba = s.rasterize().unwrap();
         for (i, w) in [(2, parent), (3, child)] {
-            assert_eq!(t.layers.frames[t.elements.ids[&i]].width, w);
+            assert_eq!(t.frame_by_id(i).width, w);
         }
         for x in 0..600 {
             let u = x as f32 + 0.5;
@@ -216,8 +216,8 @@ fn compare(t: &mut Tree, plain: &Bytes, size: [f32; 2], ids: &[u64]) {
     let expected = draw(&mut fresh);
     for id in ids {
         assert_eq!(
-            t.layers.frames[t.elements.ids[id]],
-            fresh.layers.frames[fresh.elements.ids[id]]
+            t.frame(t.elements.ids[id]),
+            fresh.frame(fresh.elements.ids[id])
         );
     }
     assert!(actual.rasterize().unwrap() == expected.rasterize().unwrap());
@@ -544,8 +544,8 @@ fn authored_splits_do_not_borrow_the_running_loops_width_or_advance_its_clock() 
         t.refresh(600., 8., 1.).unwrap();
         let s = t.seal().unwrap();
         let before = t.frames().collect::<Vec<_>>();
-        assert_eq!(t.layers.frames[t.elements.ids[&2]].width, width);
-        assert_eq!(t.layers.frames[t.elements.ids[&3]].width, 0.);
+        assert_eq!(t.frame_by_id(2).width, width);
+        assert_eq!(t.frame_by_id(3).width, 0.);
         check(&t);
         assert_eq!(t.frames().collect::<Vec<_>>(), before);
         assert_eq!(s.hits.target_at(s.viewport, 599., 1.).unwrap().1, 2);

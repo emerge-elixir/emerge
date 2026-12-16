@@ -103,7 +103,7 @@ fn width_samples_place_the_moving_boundary_but_keep_the_siblings_strike() {
             cold.tree.upload(&host.wire(px(1, width))).unwrap();
             assert_eq!(s.rasterize().unwrap(), cold.draw(240., 120., 1.).unwrap());
             for (id, frame) in cold.tree.frames() {
-                assert_eq!(t.layers.frames[t.elements.ids[&id]], frame);
+                assert_eq!(t.frame_by_id(id), frame);
             }
             for x in [width as f32 - 0.25, width as f32 + 0.25] {
                 assert_eq!(
@@ -229,7 +229,7 @@ fn a_loop_places_right_aligned_text_without_remeasuring_or_replacing_its_strike(
     t.motion_endpoints().observe(start);
     let pixels = first.rasterize().unwrap();
     let id = t.elements.ids[&2];
-    let initial = t.layers.frames[id];
+    let initial = t.frame(id);
     assert!(initial.width > 0. && initial.width < 80.);
     let strike = t.layers.text.strike(t.layers.runs[id]).clone();
     assert_eq!(t.layers.text.shapes, 1);
@@ -253,7 +253,7 @@ fn a_loop_places_right_aligned_text_without_remeasuring_or_replacing_its_strike(
                 .any(|&(p, id, _)| id == 2 && matches!(p, Measure | Flow | Reflow))
         );
         let x = width as f32 - initial.width;
-        assert_eq!(t.layers.frames[id], Rect { x, ..initial });
+        assert_eq!(t.frame(id), Rect { x, ..initial });
         let mut cold = Raster::default();
         cold.tree.upload(&doc(px(1, width))).unwrap();
         let actual = s.rasterize().unwrap();

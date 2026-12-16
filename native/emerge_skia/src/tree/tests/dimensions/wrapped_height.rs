@@ -69,13 +69,13 @@ fn verify(c: &Case, policy: &Expr, natural: bool, t: &Tree, axis: u8) {
             "{actual} vs {want}, {policy:?}, {c:?}"
         )
     };
-    let root = t.layers.frames[t.elements.ids[&1]];
+    let root = t.frame_by_id(1);
     check(if axis == 2 { root.height } else { root.width }, outer);
     let mut y = pad;
     for line in lines {
         let mut x = pad;
         for k in line {
-            let f = t.layers.frames[t.elements.ids[&k.id]];
+            let f = t.frame_by_id(k.id);
             let actual = if axis == 2 {
                 [f.x, f.y, f.width, f.height]
             } else {
@@ -150,10 +150,7 @@ fn check_cross(axis: u8, kind: u8) {
             cold.upload(&document(&c, &h, axis, kind)).unwrap();
             c.settle(&mut cold).unwrap();
             for (id, f) in cold.frames() {
-                assert_eq!(
-                    live.layers.frames[live.elements.ids[&id]], f,
-                    "seed {seed} step {step} id {id}"
-                );
+                assert_eq!(live.frame_by_id(id), f, "seed {seed} step {step} id {id}");
             }
         }
     }

@@ -9,7 +9,7 @@ const W: usize = 960;
 const H: usize = 900;
 
 fn bounds(t: &Tree, id: u64) -> Rect {
-    t.layers.frames[t.elements.ids[&id]]
+    t.frame_by_id(id)
 }
 fn select(t: &mut Tree, serial: u64) -> f32 {
     let port = bounds(t, PORT);

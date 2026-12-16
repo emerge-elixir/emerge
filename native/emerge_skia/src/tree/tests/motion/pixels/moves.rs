@@ -12,10 +12,7 @@ fn compare(t: &Tree, s: &paint::Scene, wire: Bytes, tag: Attachment) {
     cold.upload(&wire).unwrap();
     let plain = frame(&mut cold, Instant::now());
     for (&id, &k) in &cold.elements.ids {
-        assert_eq!(
-            t.layers.frames[t.elements.ids[&id]], cold.layers.frames[k],
-            "owner {id}"
-        );
+        assert_eq!(t.frame_by_id(id), cold.frame(k), "owner {id}");
     }
     assert!(s.rasterize().unwrap() == plain.rasterize().unwrap());
     let mut found = false;
@@ -89,7 +86,7 @@ fn a_numeric_move_rebases_the_live_extent_before_turning_and_charging_its_new_la
                     let scale = if moved { after } else { before } as f32;
                     let s = frame(t, at(ms));
                     let (sin, cos) = (angle as f32).to_radians().sin_cos();
-                    let size = t.layers.frames[k];
+                    let size = t.frame(k);
                     let main = if axis == 1 { size.width } else { size.height };
                     assert!((main - scale * (len as f32 * cos + 40. * sin)).abs() < 0.001);
                     compare(t, &s, doc(moved, px(axis, len)), tag);

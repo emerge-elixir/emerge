@@ -107,8 +107,8 @@ fn a_scaled_paragraph_rewraps_and_editor_picks_follow_the_selected_run() {
             let reference = plain.seal().unwrap();
             for id in 1..=7 {
                 assert_eq!(
-                    t.layers.frames[t.elements.ids[&id]],
-                    plain.layers.frames[plain.elements.ids[&id]],
+                    t.frame_by_id(id),
+                    plain.frame_by_id(id),
                     "frame {id} at {ms}ms"
                 );
             }
@@ -371,12 +371,12 @@ fn a_joint_curve_installs_pixel_attributes_before_geometry_changes() {
             let k = t.elements.ids[&id];
             assert_eq!(t.elements.attrs[k].sizing.axis(i), Length::Px(px));
             assert_eq!(t.elements.attrs.authored(k).sizing.axis(i), Length::Fill);
-            let f = t.layers.frames[k];
+            let f = t.frame(k);
             assert_eq!([f.width, f.height][i], 40. * scale);
         }
         t.refresh(750., 750., scale).unwrap();
         for (id, px) in [(2, 300.), (3, 170.)] {
-            let f = t.layers.frames[t.elements.ids[&id]];
+            let f = t.frame_by_id(id);
             assert_eq!([f.width, f.height][i], px * scale);
         }
     }
@@ -421,7 +421,7 @@ fn borrowed_fill_fields_withdraw_without_an_edit_or_clock_on_the_children() {
     for id in [2, 3] {
         let k = t.elements.ids[&id];
         assert_eq!(t.elements.attrs[k].sizing.width, Length::Fill);
-        assert_eq!(t.layers.frames[k].width, 300.);
+        assert_eq!(t.frame(k).width, 300.);
     }
     assert!(old == pin.rasterize().unwrap());
 }
@@ -456,9 +456,9 @@ fn nested_curve_samples_are_independent_effective_lengths() {
         [a, b].map(|k| t.elements.attrs[k].sizing.width),
         [Length::Px(120.), Length::Px(60.)]
     );
-    assert_eq!([a, b].map(|k| t.layers.frames[k].width), [200., 40.]);
+    assert_eq!([a, b].map(|k| t.frame(k).width), [200., 40.]);
     t.refresh(240., 12., 1.).unwrap();
-    assert_eq!([a, b].map(|k| t.layers.frames[k].width), [120., 60.]);
+    assert_eq!([a, b].map(|k| t.frame(k).width), [120., 60.]);
 }
 
 #[test]
@@ -750,10 +750,7 @@ fn exact_device_metrics_cross_the_path_boundary_without_rounding_or_querying_his
             .unwrap()
             .install(&mut plain);
         plain.refresh(440., 290., 1.).unwrap();
-        assert_eq!(
-            t.layers.frames[t.elements.ids[&2]],
-            plain.layers.frames[plain.elements.ids[&2]]
-        );
+        assert_eq!(t.frame_by_id(2), plain.frame_by_id(2));
         assert!(
             t.seal().unwrap().rasterize().unwrap() == plain.seal().unwrap().rasterize().unwrap()
         );
@@ -805,7 +802,7 @@ fn inherited_type_curves_rewrap_and_move_installed_carets() {
     let pin = t.seal().unwrap();
     let ink = pin.rasterize().unwrap();
     let start = carets(&pin, key);
-    let y = t.layers.frames[t.elements.ids[&7]].y;
+    let y = t.frame_by_id(7).y;
     for (ms, size, gap) in [(200, 13., 0.), (600, 19., 1.), (800, 10., -0.5)] {
         let mut d = Tree::for_session(0);
         Publisher::new(0)
@@ -821,7 +818,7 @@ fn inherited_type_curves_rewrap_and_move_installed_carets() {
         assert!(s.rasterize().unwrap() == r.rasterize().unwrap());
         assert_eq!(carets(&s, key), carets(&r, other));
         if ms == 600 {
-            assert!(t.layers.frames[t.elements.ids[&7]].y > y);
+            assert!(t.frame_by_id(7).y > y);
             assert_ne!(carets(&s, key), start);
         }
     }

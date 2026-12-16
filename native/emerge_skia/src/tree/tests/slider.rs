@@ -100,7 +100,7 @@ fn invalid_slider_parameters_and_slot_edits_refuse_atomically_in_both_ingresses(
         writer.apply(&edit, 1.).unwrap().install(&mut actor);
         for tree in [&mut t, &mut actor] {
             tree.refresh(200., 40., 1.).unwrap();
-            assert_eq!(tree.layers.frames[tree.elements.ids[&3]].width, expected);
+            assert_eq!(tree.frame_by_id(3).width, expected);
         }
     }
     assert_eq!(pinned.rasterize().unwrap(), before);
@@ -164,7 +164,7 @@ fn unfunded_slider_histories_refuse_the_whole_draft_before_changing_the_installe
         .install(&mut t);
     assert!(inbox.collect(&mut t));
     t.refresh(200., 40., 1.).unwrap();
-    assert_eq!(t.layers.frames[t.elements.ids[&3]].width, 90.);
+    assert_eq!(t.frame_by_id(3).width, 90.);
 }
 
 #[test]
@@ -229,7 +229,7 @@ fn imposed_rail_travel_wins_over_the_current_width_sample_after_a_resize() {
                 .target_at(scene.viewport, x, 20.)
                 .map(|(_, id, u, v)| (id, u, v))
         };
-        assert_eq!(t.layers.frames[t.elements.ids[&2]].width, edge - 20.);
+        assert_eq!(t.frame_by_id(2).width, edge - 20.);
         assert_eq!(target(edge - 0.5), Some((2, f64::from(edge) - 20.5, 4.)));
         assert_ne!(target(edge + 0.5).map(|p| p.0), Some(2));
         let mut plain = Tree::default();
@@ -347,7 +347,7 @@ fn a_runtime_value_moves_the_thumb_and_fill_without_measuring_the_slots() {
     let key = nav.tab(None, false).unwrap().key;
     let (ep, track) = nav.slider(key).unwrap();
     assert_eq!(track, [10., 180.]);
-    let frame = |t: &Tree, id| t.layers.frames[t.elements.ids[&id]];
+    let frame = |t: &Tree, id| t.frame_by_id(id);
     let rail = frame(&t, 2);
     let inbox = Inbox::default();
     for (from, to, value) in [(45., 135., 75.), (135., 45., 25.)] {
@@ -450,9 +450,9 @@ fn a_looping_slider_imposes_both_rail_widths_through_the_finite_release() {
             let travel = if axis == 1 { size as f32 - 40. } else { 560. };
             for (id, width) in [(2, travel), (3, travel * 0.5)] {
                 let k = t.elements.ids[&id];
-                let f = t.layers.frames[k];
+                let f = t.frame(k);
                 assert_eq!(f.width, width);
-                assert_eq!(f, cold.layers.frames[cold.elements.ids[&id]]);
+                assert_eq!(f, cold.frame_by_id(id));
                 let x = if id == 2 { travel - 1. } else { 24. };
                 let (_, target, u, v) = s.hits.target_at(s.viewport, x, f.y + 4.).unwrap();
                 assert_eq!((target, u, v), (id, f64::from(x) - 20., 4.));
@@ -476,6 +476,6 @@ fn a_looping_slider_imposes_both_rail_widths_through_the_finite_release() {
         let mut still = Tree::default();
         still.upload(&doc(None)).unwrap();
         still.refresh(800., h, 1.).unwrap();
-        assert_eq!(still.layers.frames[still.elements.ids[&2]].width, 560.);
+        assert_eq!(still.frame_by_id(2).width, 560.);
     }
 }

@@ -48,7 +48,7 @@ fn compare_tree(t: &mut Tree, at: Instant, scale: f32, mut reference: Tree) -> p
     t.sample_motion(at);
     t.refresh(w, h, scale).unwrap();
     for (id, r) in reference.frames() {
-        assert_eq!(t.layers.frames[t.elements.ids[&id]], r, "frame {id}");
+        assert_eq!(t.frame_by_id(id), r, "frame {id}");
     }
     let scene = t.seal().unwrap();
     let expected = reference.seal().unwrap();
@@ -104,8 +104,8 @@ fn a_wrap_break_moves_between_two_running_fills_without_resetting_either_clock()
                     .install_at(&mut t, at(ms));
             }
             drop(pose(&mut t, ms, a, b, 40.));
-            assert_eq!(t.layers.frames[t.elements.ids[&3]].y, y3 * scale);
-            assert_eq!(t.layers.frames[t.elements.ids[&4]].y, y4 * scale);
+            assert_eq!(t.frame_by_id(3).y, y3 * scale);
+            assert_eq!(t.frame_by_id(4).y, y4 * scale);
             t.motion_endpoints().observe(at(ms));
             assert!(t.motion_active());
         }
@@ -167,7 +167,7 @@ fn terminal_wrap_uses_fill_minima_not_the_sum_of_rounded_pixel_shares() {
         1.,
         doc(false),
     ));
-    assert_eq!(t.layers.frames[t.elements.ids[&12]].y, 0.);
+    assert_eq!(t.frame_by_id(12).y, 0.);
 }
 
 #[test]

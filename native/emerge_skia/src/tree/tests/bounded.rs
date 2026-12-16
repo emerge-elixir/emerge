@@ -409,10 +409,7 @@ fn replaying_bounded_endpoints_preserves_the_ports_pixels_picks_and_scroll_regio
             let view = |t: &Tree| t.layers.scroll.view(t.elements.ids[&1]);
             assert_eq!(view(&t).range, view(&plain).range);
             for id in 1..=3 {
-                assert_eq!(
-                    t.layers.frames[t.elements.ids[&id]],
-                    plain.layers.frames[plain.elements.ids[&id]]
-                );
+                assert_eq!(t.frame_by_id(id), plain.frame_by_id(id));
             }
             for i in 0..620 {
                 for cross in [1., 20., 39.] {

@@ -81,9 +81,7 @@ trait LayoutBehaviour: ShapeMeta {
         cx.offer_inner_width(node.key);
     }
     fn reflow(node: Mounted<'_, Self::Payload>, cx: &mut ReflowCx<'_>) -> Heights;
-    fn place_children(node: Mounted<'_, Self::Payload>, cx: &mut PlaceCx<'_>) {
-        cx.translate_children(node.children());
-    }
+    fn place_children(_node: Mounted<'_, Self::Payload>, _cx: &mut PlaceCx<'_>) {}
 }
 trait PaintBehaviour<P: Payload> {
     const CLIP_CHILDREN: bool = false;

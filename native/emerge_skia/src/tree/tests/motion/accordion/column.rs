@@ -55,7 +55,7 @@ fn reference(w: f32, s: f32, h: Option<f64>, words: &str, gap: f64, second: bool
 }
 fn goal(w: f32, s: f32, words: &str, gap: f64, second: bool) -> f64 {
     let d = reference(w, s, None, words, gap, second);
-    f64::from(d.layers.frames[d.elements.ids[&2]].height) / f64::from(s)
+    f64::from(d.frame_by_id(2).height) / f64::from(s)
 }
 fn check(
     t: &mut Tree,
@@ -70,10 +70,7 @@ fn check(
     t.sample_motion(at);
     t.refresh(w * s, 400. * s, s).unwrap();
     for (id, r) in plain.frames() {
-        assert_eq!(
-            t.layers.frames[t.elements.ids[&id]], r,
-            "frame {id}, w={w}, h={h}"
-        );
+        assert_eq!(t.frame_by_id(id), r, "frame {id}, w={w}, h={h}");
     }
     let scene = t.seal().unwrap();
     let expected = plain.seal().unwrap();
@@ -301,7 +298,7 @@ fn a_below_panel_uses_the_sampled_edge_without_charging_the_content_target() {
         let expected = d.seal().unwrap();
         let pixels = s.rasterize().unwrap();
         assert!(pixels == expected.rasterize().unwrap());
-        let box_ = t.layers.frames[t.elements.ids[&9]];
+        let box_ = t.frame_by_id(9);
         assert_eq!(box_.y, h as f32);
         let x = box_.x as usize + 2;
         let y = box_.y.ceil() as usize + 2;

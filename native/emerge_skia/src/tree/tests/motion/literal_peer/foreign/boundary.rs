@@ -44,7 +44,7 @@ fn a_finite_fill_releases_at_a_literal_reset_even_when_the_opportunity_is_lost()
                     .zip(expected)
                     .zip([[255, 0, 0, 255], [0, 0, 255, 255]])
                 {
-                    let f = t.layers.frames[t.elements.ids[&id]];
+                    let f = t.frame_by_id(id);
                     let actual = xy(f.width, f.height).0;
                     assert!(
                         (actual - width).abs() < 0.002,

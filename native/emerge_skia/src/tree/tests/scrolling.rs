@@ -143,6 +143,41 @@ fn target_reads_settled_ordinary_edges_once_and_not_paint_coordinates() {
     assert_eq!(view(&r, 1).offset()[1], 30.);
 }
 #[test]
+fn a_target_in_a_moving_branch_reads_final_edges_before_descendant_projection() {
+    let port = |token| block(&[px(1, 60.), px(2, 32.), vec![7, 1], target(86, token, 5)]);
+    let spacer = |h| block(&[px(2, h)]);
+    let mut r = Raster::default();
+    r.tree
+        .upload(&upload(&[
+            node(1, 3, port(1), &[2, 3, 6]),
+            node(2, 4, spacer(10.), &[]),
+            node(3, 3, block(&[]), &[4, 5]),
+            node(4, 4, spacer(11.), &[]),
+            node(5, 4, box_attrs(24., 12.), &[]),
+            node(6, 4, spacer(80.), &[]),
+        ]))
+        .unwrap();
+    draw(&mut r);
+    for (token, h) in [(2, 24.), (3, 10.)] {
+        r.tree
+            .patch(&patch(
+                1,
+                1,
+                &[
+                    node(1, 3, port(token), &[2, 3, 6]),
+                    attr_record(2, 4, spacer(h)),
+                ],
+            ))
+            .unwrap();
+        draw(&mut r);
+        assert_eq!(view(&r, 1).offset(), [0., h as f32 + 11.]);
+        assert_eq!(r.hit_at(1., 2.), Some((5, 1., 2.)));
+        assert!(!ran(&r, Place, 5));
+        check_fresh(&r);
+    }
+}
+
+#[test]
 fn scrollable_column_zones_start_at_the_end_of_the_leading_group() {
     let port = |enable| {
         block(&[

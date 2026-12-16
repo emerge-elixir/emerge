@@ -51,7 +51,7 @@ fn a_cross_offered_unary_parent_gives_its_child_the_current_offer() {
                     t.refresh(w, h, scale).unwrap();
                     let s = t.seal().unwrap();
                     for (id, width) in [(1, room), (2, looped)] {
-                        let f = t.layers.frames[t.elements.ids[&id]];
+                        let f = t.frame_by_id(id);
                         assert!(
                             (xy(f.width, f.height).0 / scale - width).abs() < 0.002,
                             "axis {axis}, edit {edit}, {ts}: {id}: {f:?} vs {width}"

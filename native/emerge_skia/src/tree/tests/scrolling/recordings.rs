@@ -49,6 +49,58 @@ fn hit(s: &paint::Scene, x: f32, y: f32) -> Option<(u64, f64, f64)> {
         .map(|(_, id, x, y)| (id, x, y))
 }
 #[test]
+fn moving_a_recorded_leaf_rebinds_its_local_ink_and_listener_but_an_edit_wins() {
+    let port = block(&[px(1, 60.), px(2, 45.), vec![7, 1]]);
+    let control = |h| block(&[px(1, 60.), px(2, h)]);
+    let bytes = upload(&[
+        node(1, 3, port, &[2, 3, 5]),
+        node(2, 4, control(6.), &[]),
+        node(3, 3, block(&[]), &[4]),
+        node(4, 4, row(4, true, 80), &[]),
+        node(5, 4, control(65.), &[]),
+    ]);
+    let mut t = Tree::for_session(0);
+    let mut writer = Publisher::new(0);
+    writer.apply(&bytes, 1.).unwrap().install(&mut t);
+    let first = install(&mut t);
+    let pixels = first.rasterize().unwrap();
+    let mut exhaustive = Tree::default();
+    exhaustive.layers.scroll.exhaustive = true;
+    exhaustive.upload(&bytes).unwrap();
+    for (h, edit) in [(12.5, false), (6., true)] {
+        let changes = patch(
+            1,
+            1,
+            &[edges(1, 3, &[2, 3, 5]), attr_record(2, 4, control(h))]
+                .into_iter()
+                .chain(edit.then(|| edges(3, 3, &[4])))
+                .chain(edit.then(|| attr_record(4, 4, row(4, false, 120))))
+                .collect::<Vec<_>>(),
+        );
+        writer.apply(&changes, 1.).unwrap().install(&mut t);
+        let next = install(&mut t);
+        // The resized spacer is blank. The translated row shell and leaf
+        // require no new commands or listeners until the leaf itself changes.
+        assert_eq!(t.output.recorded(), if edit { [1, 0] } else { [0, 0] });
+        exhaustive.patch(&changes).unwrap();
+        let reference = install(&mut exhaustive);
+        assert_eq!(next.rasterize().unwrap(), reference.rasterize().unwrap());
+        assert_eq!(
+            hit(&next, 1., h as f32 + 1.),
+            (!edit).then_some((4, 1., 1.))
+        );
+        assert!(
+            !t.layers
+                .trace
+                .iter()
+                .any(|&(p, id, _)| p == Place && id == 4)
+        );
+        assert_eq!(first.rasterize().unwrap(), pixels);
+        assert_eq!(hit(&first, 1., 7.), Some((4, 1., 1.)));
+    }
+}
+
+#[test]
 fn translation_seals_only_bindings_and_pinned_frames_keep_their_pixels_and_hits() {
     let bytes = document();
     let mut writer = Publisher::new(0);

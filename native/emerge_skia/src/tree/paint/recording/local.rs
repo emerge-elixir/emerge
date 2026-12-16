@@ -320,6 +320,15 @@ impl Local {
     pub(in crate::tree::paint) fn counts(&self) -> [usize; 3] {
         self.counts
     }
+    pub(in crate::tree::paint) fn rebase(&mut self, key: Attachment, revision: u64, frame: Rect) {
+        // Never revive an absent, superseded or grouped recording. Installed
+        // orders own their headers, so only this mutable binding moves.
+        if self.key == Some(key) && self.stamp + 1 == revision && self.span.is_none() && self.n == 0
+        {
+            self.origin = [frame.x, frame.y];
+            self.stamp = revision;
+        }
+    }
     pub(in crate::tree::paint) fn retire(&mut self, epoch: u64, marker: bool) {
         self.key = None;
         self.order = None;

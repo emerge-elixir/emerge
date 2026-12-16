@@ -93,7 +93,7 @@ impl Wrapper {
         assert_eq!(tree.frames().count(), want.len());
         want.iter()
             .map(|(id, expected)| {
-                let actual = tree.layers.frames[tree.elements.ids[id]];
+                let actual = tree.frame(tree.elements.ids[id]);
                 for (x, e) in [actual.x, actual.y, actual.width, actual.height]
                     .into_iter()
                     .zip(*expected)

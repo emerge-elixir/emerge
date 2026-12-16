@@ -12,7 +12,7 @@ pub(in crate::tree) fn editor_viewport(
     if e.slots[k].shape != Shape::Multiline || !e.attrs[k].scroll.port() || e.slots[k].private() {
         return None;
     }
-    let frame = l.local_frames[k];
+    let frame = l.authored(k);
     let inner = padded(&e.attrs[k], frame, scale);
     let field = e.editors.get(&k);
     let run = l.runs[k];

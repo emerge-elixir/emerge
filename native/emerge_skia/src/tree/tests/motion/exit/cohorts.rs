@@ -362,15 +362,12 @@ fn adjacent_fades_release_individual_column_slots_in_receipt_order() {
             .chain((6..=9).map(live))
             .chain(std::iter::repeat(([0; 4], None)));
         let pixels = s.rasterize().unwrap();
-        assert_eq!(
-            t.layers.frames[t.elements.ids[&1]].height,
-            20. * (5 + departures.len()) as f32
-        );
+        assert_eq!(t.frame_by_id(1).height, 20. * (5 + departures.len()) as f32);
         for (i, (ink, id)) in slots.take(9).enumerate() {
             let y = 20 * i + 5;
             assert_eq!(pixels.as_chunks::<4>().0[y * 100 + 5], ink, "row {i}");
             if let Some(id) = id {
-                assert_eq!(t.layers.frames[t.elements.ids[&id]].y, (20 * i) as f32);
+                assert_eq!(t.frame_by_id(id).y, (20 * i) as f32);
             }
             for (x, delta) in [(5., 100), (95., 0)] {
                 let hit = s

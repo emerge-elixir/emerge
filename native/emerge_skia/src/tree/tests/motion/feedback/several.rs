@@ -80,7 +80,7 @@ fn a_foreign_loop_borrows_a_whole_finite_group_without_resetting_early_finishers
                         let mut offset = 0f32;
                         for id in ids {
                             let width = expected[id as usize - 2];
-                            let f = t.layers.frames[t.elements.ids[&id]];
+                            let f = t.frame_by_id(id);
                             assert!(
                                 (xy(f.width, f.height).0 / scale - width).abs() < 0.003,
                                 "axis {axis}, rev={rev}, edit={edit} ms={ms} id={id}: {f:?} expected {width}"
@@ -237,7 +237,7 @@ fn a_forecast_hold_cannot_keep_the_uninstalled_start_of_a_replaced_peer() {
             t.motion_endpoints().observe(at(ts));
             t.motion_active();
         }
-        [2, 3, 4].map(|id| t.layers.frames[t.elements.ids[&id]].width)
+        [2, 3, 4].map(|id| t.frame_by_id(id).width)
     };
     frame(&mut t, 0, true);
     frame(&mut t, 500, true);
@@ -322,7 +322,7 @@ fn passive_pixels_and_gaps_are_paid_before_the_loop_and_finite_deadlines() {
                 let scene = t.seal().unwrap();
                 let mut offset = 0.;
                 for id in order {
-                    let r = t.layers.frames[t.elements.ids[&id]];
+                    let r = t.frame_by_id(id);
                     let (start, size) = if axis == 1 {
                         (r.x, r.width)
                     } else {
@@ -461,7 +461,7 @@ fn a_late_forecast_release_reads_current_padding_scale_and_scroll_membership() {
                 for ms in [deadline + 100, 4000] {
                     let s = draw(&mut t, ms, extent, scale);
                     let [a, b] = [2, 3].map(|id| {
-                        let f = t.layers.frames[t.elements.ids[&id]];
+                        let f = t.frame_by_id(id);
                         xy(f.width, f.height).0 / scale
                     });
                     assert!((a + b - room).abs() < 0.001);
@@ -545,7 +545,7 @@ fn cancelling_the_last_moving_finite_peer_does_not_cut_short_a_forecast_hold() {
                 t.refresh(w, h, 1.).unwrap();
                 let s = t.seal().unwrap();
                 let sizes = [2, 3, 4].map(|id| {
-                    let f = t.layers.frames[t.elements.ids[&id]];
+                    let f = t.frame_by_id(id);
                     xy(f.width, f.height).0
                 });
                 t.motion_endpoints().observe(at(ms));
@@ -687,7 +687,7 @@ fn two_loops_share_one_release_without_replaying_skipped_boundaries() {
                     t.refresh(wh[0], wh[1], 1.).unwrap();
                     let total = (2..=4)
                         .map(|id| {
-                            let r = t.layers.frames[t.elements.ids[&id]];
+                            let r = t.frame_by_id(id);
                             if axis == 1 { r.width } else { r.height }
                         })
                         .sum::<f32>();

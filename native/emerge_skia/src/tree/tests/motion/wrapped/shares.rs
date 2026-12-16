@@ -171,10 +171,10 @@ fn a_single_destination_line_uses_the_linear_forecast_not_the_displayed_partitio
         linear.sample_motion(at(ms));
         linear.refresh(100., 50., 1.).unwrap();
         linear.seal().unwrap();
-        let widths = [2, 3, 4].map(|id| linear.layers.frames[linear.elements.ids[&id]].width);
+        let widths = [2, 3, 4].map(|id| linear.frame_by_id(id).width);
         compare(&mut wrap, at(ms), 1., doc(2, Some(widths)));
         if ms == 0 {
-            assert!(wrap.layers.frames[wrap.elements.ids[&3]].y > 0.);
+            assert!(wrap.frame_by_id(3).y > 0.);
         }
         wrap.motion_endpoints().observe(at(ms));
         linear.motion_endpoints().observe(at(ms));

@@ -45,10 +45,7 @@ fn compare(t: &mut Tree, kind: u8, at: Instant, scale: f32, w: f64, h: f64) -> p
     t.sample_motion(at);
     t.refresh(view.0, view.1, scale).unwrap();
     for (id, r) in plain.frames() {
-        assert_eq!(
-            t.layers.frames[t.elements.ids[&id]], r,
-            "{kind} {scale} {id} {w} {h}"
-        );
+        assert_eq!(t.frame_by_id(id), r, "{kind} {scale} {id} {w} {h}");
     }
     let s = t.seal().unwrap();
     let reference = plain.seal().unwrap();
@@ -113,8 +110,8 @@ fn slider_parameters_survive_the_reflow_mask_and_an_independent_change_clock() {
                 t.refresh(160., 60., 1.).unwrap();
                 let s = t.seal().unwrap();
                 let travel = 70. + ms as f32 * 0.04;
-                assert_eq!(t.layers.frames[t.elements.ids[&5]].x, 0.4 * travel);
-                assert_eq!(t.layers.frames[k].height, 20. + ms as f32 * 0.02);
+                assert_eq!(t.frame_by_id(5).x, 0.4 * travel);
+                assert_eq!(t.frame(k).height, 20. + ms as f32 * 0.02);
                 show(&t, &s, now);
                 (s, travel)
             })
@@ -134,7 +131,7 @@ fn slider_parameters_survive_the_reflow_mask_and_an_independent_change_clock() {
         );
         assert!(inbox.collect(&mut t));
         t.refresh(160., 60., 1.).unwrap();
-        assert_eq!(t.layers.frames[t.elements.ids[&5]].x, 66.);
+        assert_eq!(t.frame_by_id(5).x, 66.);
     }
 }
 
@@ -344,7 +341,7 @@ impl History {
         };
         publish(&mut p, &mut t, self.doc(px(3 - axis, 200.), 4500., None), 0);
         let coord = |t: &Tree, id, dim| {
-            let f = t.layers.frames[t.elements.ids[&id]];
+            let f = t.frame_by_id(id);
             if dim == 1 {
                 f.width / scale
             } else {
@@ -406,10 +403,7 @@ impl History {
                 );
                 let mut reference = literal(px(3 - axis, state(&t).into()));
                 for (id, r) in reference.frames() {
-                    assert_eq!(
-                        t.layers.frames[t.elements.ids[&id]], r,
-                        "{self:?} {us} {id}"
-                    );
+                    assert_eq!(t.frame_by_id(id), r, "{self:?} {us} {id}");
                 }
                 let plain = reference.seal().unwrap();
                 assert!(
@@ -533,7 +527,7 @@ fn a_sparse_edit_cannot_strand_a_reflow_driver_or_change_its_offer_axis() {
         let now = start + Duration::from_millis(500);
         t.sample_motion(now);
         t.refresh(600., 600., 1.).unwrap();
-        let f = t.layers.frames[t.elements.ids[&2]];
+        let f = t.frame_by_id(2);
         assert_eq!(if axis == 1 { f.width } else { f.height }, 470.);
         assert!(first.rasterize().unwrap() == pin);
     }

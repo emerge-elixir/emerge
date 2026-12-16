@@ -203,7 +203,7 @@ fn pinned_drawings_defer_collection_not_layout_or_new_edits() {
         w.apply(&set(1, 4, attrs(i)), 1.).unwrap().install(&mut t);
         t.layout(16., 4., 1.).unwrap();
         assert!(!t.collect_if_available());
-        assert_eq!(t.layers.frames[t.root.unwrap()].width, f32::from(i));
+        assert_eq!(t.frame(t.root.unwrap()).width, f32::from(i));
     }
     assert!(pins[0].hits.target_at(pins[0].viewport, 5., 1.).is_none());
     pins.pop();

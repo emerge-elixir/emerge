@@ -51,7 +51,7 @@ fn a_finite_repeat_resets_one_pixel_charge_while_the_other_child_continues() {
                 let s = t.seal().unwrap();
                 let pixels = s.rasterize().unwrap();
                 for (i, extent) in [(2, a), (3, b)] {
-                    let f = t.layers.frames[t.elements.ids[&i]];
+                    let f = t.frame_by_id(i);
                     assert!(
                         (dim(f.width, f.height).0 - extent * scale).abs() < 0.001,
                         "{us}/{i}"
@@ -145,7 +145,7 @@ fn finite_sibling_cycles_can_miss_different_wraps_without_restarting_each_other(
         t.refresh(600., 8., 1.).unwrap();
         let s = t.seal().unwrap();
         for (id, w) in [2, 3].into_iter().zip(widths) {
-            assert_eq!(t.layers.frames[t.elements.ids[&id]].width, w, "{n}");
+            assert_eq!(t.frame_by_id(id).width, w, "{n}");
         }
         let pos = widths[0] + 1.;
         assert_eq!(

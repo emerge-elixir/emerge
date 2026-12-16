@@ -101,7 +101,7 @@ impl Lanes {
     }
     fn check_return(&self, t: &Tree, s: &paint::Scene, tag: Attachment, a: f32, b: f32) {
         for (id, expected) in [(2, a), (3, b)] {
-            let f = t.layers.frames[t.elements.ids[&id]];
+            let f = t.frame_by_id(id);
             assert!((self.xy(f.width, f.height).0 - expected).abs() < 0.001);
         }
         let pixels = s.rasterize().unwrap();

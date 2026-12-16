@@ -52,7 +52,7 @@ impl Lane {
         assert!(!p.has_finished_exit());
         assert!(!t.motion_active());
         assert!(!t.elements.attrs.motion.has_tracks());
-        let f = t.layers.frames[t.elements.ids[&3]];
+        let f = t.frame_by_id(3);
         assert_eq!(self.xy(f.width, f.height).0, 600. * self.scale);
         assert_eq!(s.hits.target_at(s.viewport, 2., 2.).unwrap().1, 3);
     }

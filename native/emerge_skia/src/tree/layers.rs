@@ -22,10 +22,12 @@ pub(super) enum Pass {
 use Pass::*;
 mod anchors;
 mod constrained;
+mod coordinates;
 mod document;
 mod measurements;
 mod projection;
 use constrained::{Basis, HeightOffers};
+pub(super) use coordinates::Coordinates;
 use measurements::{Measurements, Pair};
 use projection::ProjectionWake;
 use scale::{Inputs, pixels};
@@ -200,14 +202,30 @@ enum Placement {
     Occupied(Key), // inline block, float or document block: parent-facing slot
     Inline(Key),   // span or its Text: site is the unturned local frame
 }
-impl Placement {
-    fn for_height(self, policy: Length) -> Self {
-        match self {
-            Self::Box { offset, height } => Self::Box {
-                offset,
-                height: height.for_height(policy),
-            },
-            site => site,
+// Place and Compose share the funded queue shape, not the meaning of a job.
+// A separately invalidated placement always wins over a changed offset.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Job {
+    #[default]
+    Full,
+    Move,
+    Rebase,
+    Draw,
+    Hit,
+}
+impl From<Outputs> for Job {
+    fn from(outputs: Outputs) -> Self {
+        match outputs {
+            Outputs::Draw => Self::Draw,
+            Outputs::Hit => Self::Hit,
+            Outputs::Both => Self::Full,
+        }
+    }
+}
+impl std::ops::BitOrAssign for Job {
+    fn bitor_assign(&mut self, rhs: Self) {
+        if *self != rhs {
+            *self = Self::Full;
         }
     }
 }
@@ -238,13 +256,21 @@ pub(super) struct WidthWork {
     pub splits: usize,
 }
 
+#[cfg(test)]
+#[derive(Default, Debug)]
+pub(super) struct PlacementWork {
+    pub solves: usize,
+    pub moves: usize,
+    pub edges: usize,
+}
+
 #[derive(Default)]
 pub(super) struct Layers {
     #[cfg(feature = "layout-timing")]
     pub(super) layout_time: std::time::Duration,
     pub(super) exits: motion::exit::Bank,
     pub(super) frame_port: Option<Subtree>,
-    jobs: [WorkSet; Project as usize],
+    jobs: [WorkSet<Job>; Project as usize],
     projection_jobs: WorkSet<ProjectionWake>,
     changed_children: Vec<Key>, // borrows the drained touch buffer only during Compose → Project
     children_incomplete: bool,
@@ -255,7 +281,8 @@ pub(super) struct Layers {
     constrained: constrained::Constrained,
     context: SecondaryMap<Key, LayoutContext>,
     measures: Measurements,
-    pub(super) local_frames: SecondaryMap<Key, Rect>,
+    // Incoming offsets (before centering) and the resolved authored extents.
+    sites: SecondaryMap<Key, Rect>,
     pub(super) scroll: scroll::Ports,
     pub(super) has_hover_styles: bool,
     pub(super) navigation_changed: bool,
@@ -282,7 +309,10 @@ pub(super) struct Layers {
     slot_heights: SecondaryMap<Key, f32>,
     fit: SecondaryMap<Key, Fit>,
     placement: SecondaryMap<Key, Placement>,
-    pub frames: SecondaryMap<Key, Rect>,
+    // Occupied extents from Place; absolute origins belong to the world reader.
+    pub frames: SecondaryMap<Key, Cell<Rect>>,
+    pub(super) pending_origins: Cell<bool>,
+    pub(super) has_deferred_paint: bool,
     pub(super) paint: SecondaryMap<Key, PaintContext>,
     pub(super) projected: SecondaryMap<Key, paint::ProjectionSlot>,
     pub(super) hit_locals: SecondaryMap<Key, paint::Local>,
@@ -302,6 +332,10 @@ pub(super) struct Layers {
     pub width_work: WidthWork,
     #[cfg(test)]
     pub force_general_wrap: bool,
+    #[cfg(test)]
+    pub placement_work: PlacementWork,
+    #[cfg(test)]
+    pub eager_placement: bool,
 }
 // Pass views expose only settled inputs and keyed writers. A shape cannot run
 // a child early or install geometry, paint or hits on its own.
@@ -542,7 +576,6 @@ pub(super) struct PlaceCx<'a> {
     width: f32,
     pub scale: f32,
     pub row_offer: f32,
-    translated: bool,
 }
 impl PlaceCx<'_> {
     pub fn place_site(&mut self, host: Key, c: Key) {
@@ -551,14 +584,13 @@ impl PlaceCx<'_> {
             // The Text and El can have different pivots. Supply both sites
             // even when the wrapper's bounds alone compare equal.
             if let Some(source) = self.e.span_source(c).filter(|&source| source != c) {
-                self.layers
-                    .offer_edge(self.e, source, inline, self.translated);
+                self.layers.offer_edge(self.e, source, inline);
             }
             inline
         } else {
             Placement::Occupied(host)
         };
-        self.layers.offer_edge(self.e, c, edge, self.translated);
+        self.layers.offer_edge(self.e, c, edge);
     }
     pub fn child(&self, c: Key) -> Size {
         self.layers.fit[c].size
@@ -620,14 +652,7 @@ impl PlaceCx<'_> {
     }
     pub fn place(&mut self, c: Key, offset: [f32; 2], height: Constraint) {
         self.layers
-            .offer_placement(self.e, c, offset, height, self.translated);
-    }
-    pub fn translate_children(&mut self, children: &[Key]) {
-        if self.translated {
-            for &c in children {
-                self.layers.enqueue(Place, c, self.e);
-            }
-        }
+            .offer_edge(self.e, c, Placement::Box { offset, height });
     }
 }
 fn changed<T: PartialEq>(map: &mut SecondaryMap<Key, T>, k: Key, value: T) -> bool {
@@ -642,7 +667,7 @@ macro_rules! layer_maps {
     ($op:ident) => {
         $op!(
             context,
-            local_frames,
+            sites,
             runs,
             width,
             offers,
@@ -696,12 +721,12 @@ impl Layers {
             self.projection_jobs
                 .schedule(depth, k, ProjectionWake::Exposure);
         } else {
-            self.jobs[p as usize].push(depth, k, Outputs::Both);
+            self.jobs[p as usize].push(depth, k, Job::Full);
         }
     }
     pub fn invalidate_composition(&mut self, k: Key, depth: usize, outputs: Outputs) {
         self.parts.invalidate(k, outputs);
-        self.jobs[Compose as usize].push(depth, k, outputs);
+        self.jobs[Compose as usize].push(depth, k, outputs.into());
     }
     #[cfg(test)]
     pub fn worksets_empty(&self) -> bool {
@@ -846,7 +871,7 @@ impl Layers {
         }
         self.context.remove(k);
         self.measures.remove(k);
-        self.local_frames.remove(k);
+        self.sites.remove(k);
         self.width.remove(k);
         self.offers.remove(k);
         self.height_shares.remove(k);
@@ -861,7 +886,7 @@ impl Layers {
     }
     pub(super) fn invalidate_scroll_policies(&mut self, e: &Elements) {
         for k in self.scroll.changed_policies(e) {
-            self.jobs[PaintContext as usize].push(e.depth(k), k, Outputs::Both);
+            self.jobs[PaintContext as usize].push(e.depth(k), k, Job::Full);
         }
     }
     #[cfg_attr(test, track_caller)]
@@ -965,41 +990,48 @@ impl Layers {
             }
         }
     }
-    fn offer_placement(
-        &mut self,
-        e: &Elements,
-        k: Key,
-        offset: [f32; 2],
-        height: Constraint,
-        translated: bool,
-    ) {
-        self.offer_edge(e, k, Placement::Box { offset, height }, translated);
-    }
-    fn placed_site(&self, host: Key, child: Key) -> Rect {
-        let mut r = self.paragraphs.site(child);
-        r.x = coordinate(r.x + self.local_frames[host].x);
-        r.y = coordinate(r.y + self.local_frames[host].y);
-        r
-    }
-    fn offer_edge(&mut self, e: &Elements, k: Key, edge: Placement, translated: bool) {
-        let translated = translated
-            || match edge {
-                Placement::Inline(host) => {
-                    self.local_frames.get(k) != Some(&self.placed_site(host, k))
+    fn offer_edge(&mut self, e: &Elements, k: Key, edge: Placement) {
+        #[cfg(test)]
+        if e.slots[k].parent.is_some() {
+            self.placement_work.edges += 1;
+        }
+        let old = self.placement.get(k).copied();
+        if old == Some(edge) {
+            match edge {
+                Placement::Box { .. } => return,
+                Placement::Inline(_) if self.sites[k] == self.paragraphs.site(k) => return,
+                Placement::Occupied(_) if self.occupied_site(k) == self.paragraphs.site(k) => {
+                    return;
                 }
-                Placement::Occupied(host) => self.frames.get(k) != Some(&self.placed_site(host, k)),
-                Placement::Box { .. } => false,
-            };
-        if self.placement.get(k) == Some(&edge) && !translated {
-            return;
+                _ => (),
+            }
+        } else {
+            self.placement.insert(k, edge);
         }
-        let old = self.placement.insert(k, edge);
-        let policy = e.attrs[k].sizing.height;
-        // Compare what the element reads. Losing an assigned extent matters
-        // even if the new policy ignores changes in available height.
-        if translated || old.is_none_or(|p| p.for_height(policy) != edge.for_height(policy)) {
-            self.enqueue(Place, k, e);
+        if let (
+            Some(Placement::Box {
+                offset: prior,
+                height: before,
+            }),
+            Placement::Box { offset, height },
+        ) = (old, edge)
+        {
+            let policy = e.attrs[k].sizing.height;
+            if before.for_height(policy) == height.for_height(policy) {
+                if offset != prior {
+                    // Box offers only cross ordinary edges in the active rank. All
+                    // deferred full invalidations were promoted before this drain.
+                    debug_assert_eq!(e.depths(k)[1], self.rank);
+                    self.jobs[Place as usize].push(e.depth(k), k, Job::Move);
+                }
+                return;
+            }
+        } else if old.is_some() && old != Some(edge) {
+            // A span can enter or leave a paragraph's coordinates without
+            // changing its immediate parent or the numeric site rectangle.
+            self.enqueue(PaintContext, k, e);
         }
+        self.enqueue(Place, k, e);
     }
     pub fn recompute(
         &mut self,
@@ -1014,6 +1046,7 @@ impl Layers {
         {
             self.trace.clear();
             self.width_work = WidthWork::default();
+            self.placement_work = PlacementWork::default();
             self.paragraphs.frame += 1;
             out.reset_work();
         }
@@ -1032,7 +1065,7 @@ impl Layers {
         // Only a previously bound result that survives every rank is a hit.
         if let Some(w) = &mut work {
             w.reused_measure = self.measures.get(root).is_some();
-            w.reused_placement = self.local_frames.contains_key(root);
+            w.reused_placement = self.sites.contains_key(root);
         }
         if self.context.get(root).map(|c| c.inputs) != Some(self.effective_inputs(e, root)) {
             self.enqueue(Context, root, e);
@@ -1051,7 +1084,21 @@ impl Layers {
                 projected_height: None,
             },
         );
-        self.offer_placement(e, root, [0.; 2], Constraint::Available(local_h), false);
+        self.offer_edge(
+            e,
+            root,
+            Placement::Box {
+                offset: [0.; 2],
+                height: Constraint::Available(local_h),
+            },
+        );
+        #[cfg(test)]
+        if self.eager_placement {
+            for (k, _) in e.slots.iter().filter(|(_, m)| m.detached.is_none()) {
+                self.enqueue(Place, k, e);
+                self.invalidate(PaintContext, k, e.depth(k));
+            }
+        }
         if vp != self.viewport {
             if local_h != self.root_height(e, root) {
                 if Self::reads_early_height(e, root) {
@@ -1143,10 +1190,10 @@ impl Layers {
         {
             self.draining = Some(pass);
         }
-        while let Some((k, requested, full)) = if pass == Project {
+        while let Some((k, job, full)) = if pass == Project {
             self.projection_jobs
                 .pop(pass.direction())
-                .map(|(k, f)| (k, Outputs::Both, f == ProjectionWake::Exposure))
+                .map(|(k, f)| (k, Job::Full, f == ProjectionWake::Exposure))
         } else {
             self.jobs[pass as usize]
                 .pop(pass.direction())
@@ -1155,6 +1202,11 @@ impl Layers {
             if !e.slots.contains_key(k) {
                 continue;
             }
+            let requested = match job {
+                Job::Draw => Outputs::Draw,
+                Job::Hit => Outputs::Hit,
+                _ => Outputs::Both,
+            };
             #[cfg(test)]
             {
                 assert!((pass as usize) >= PaintContext as usize || self.rank == e.depths(k)[1]);
@@ -1182,10 +1234,11 @@ impl Layers {
                     self.reflow(e, k)
                 }
                 Place => {
-                    let base = e.slots[k]
-                        .parent
-                        .map_or(self.viewport, |p| self.local_frames[p]);
-                    self.place(e, k, [base.x, base.y]);
+                    if job == Job::Move {
+                        self.move_box(e, k);
+                    } else {
+                        self.place(e, k);
+                    }
                     if let Some(w) = &mut work {
                         w.placements += 1;
                         w.reused_placement &= e.slots[k].parent.is_some();
@@ -1201,7 +1254,11 @@ impl Layers {
                             eprintln!("compose {k:?} -> {p:?} {outputs:?}");
                         }
                         self.note_projected_change(e, k, p);
-                        self.retire_local(k, outputs, self.parts.at(k));
+                        if job == Job::Rebase {
+                            self.rebase_local(e, k, outputs);
+                        } else {
+                            self.retire_local(k, outputs, self.parts.at(k));
+                        }
                         if let Some(port) = scroll::order_port(e, p)
                             && let Some(i) = self.scroll.ordinal(k)
                             && let Some(w) = self.scroll.recording(port)
@@ -1209,7 +1266,7 @@ impl Layers {
                         {
                             out.retire_local(w, i, k, outputs);
                         }
-                        self.jobs[Compose as usize].push(e.depth(p), p, outputs);
+                        self.jobs[Compose as usize].push(e.depth(p), p, outputs.into());
                     }
                     if !self.scroll.exhaustive() && self.paint[k].scrollport {
                         self.projection_jobs
@@ -1292,7 +1349,7 @@ impl Layers {
         if let Some(slot) = e.slots[k].slot {
             return slot
                 .host_height()
-                .then(|| Constraint::Available(self.local_frames[p].height));
+                .then(|| Constraint::Available(self.sites[p].height));
         }
         // A span's declared height contributes demand, not an allocation for its Text.
         if self.context[p].inline_host.is_some() {
@@ -1346,13 +1403,13 @@ impl Layers {
                 motion::exit::Installed::at(
                     k,
                     e,
-                    &self.frames,
+                    self.frames.get(k).map(Cell::get),
                     &self.paint,
                     ctx.inputs.size,
                     ctx.spacing.0,
                 )
             },
-            &self.local_frames,
+            &self.sites,
             &self.scroll,
             workspace,
         )
@@ -2021,7 +2078,7 @@ impl Layers {
                 k,
                 WidthOffer {
                     axis: if slot.host_width() {
-                        Constraint::Available(self.local_frames[p].width)
+                        Constraint::Available(self.sites[p].width)
                     } else {
                         Constraint::Natural
                     },
@@ -2202,29 +2259,59 @@ impl Layers {
         }
     }
     pub(super) fn slider_track(&self, e: &Elements, k: Key, scale: f32) -> [f64; 2] {
-        let track = self.local_frames[e.slider_slot(k, 0).expect("public slider track")];
-        [track.x - self.local_frames[k].x, track.width].map(|v| f64::from(v) / f64::from(scale))
+        let track = self.authored(e.slider_slot(k, 0).expect("public slider track"));
+        [track.x - self.authored(k).x, track.width].map(|v| f64::from(v) / f64::from(scale))
     }
-    fn place(&mut self, e: &mut Elements, k: Key, origin: [f32; 2]) {
+    fn move_box(&mut self, e: &Elements, k: Key) {
         #[cfg(test)]
-        if e.slots[k].shape == Shape::Paragraph {
-            self.paragraphs.assert_final_width(k, self.width[k].inner);
+        {
+            self.placement_work.moves += 1;
         }
-        let row_offer = self.fit[k].row_offer;
-        let scale = self.context[k].inputs.scale;
+        let Placement::Box { offset: [x, y], .. } = self.placement[k] else {
+            unreachable!()
+        };
+        let site = &mut self.sites[k];
+        site.x = x;
+        site.y = y;
+        self.site_changed(e, k);
+    }
+    fn site_changed(&mut self, e: &Elements, k: Key) {
+        if let Some(p) = e.layout_parent(k) {
+            if e.attrs[p].scroll.port() {
+                self.scroll.resize(p);
+                self.enqueue(PaintContext, p, e);
+            }
+            if !e.sliders.is_empty()
+                && e.slots[p].shape == Shape::Slider
+                && e.slider_slot(p, 0) == Some(k)
+            {
+                self.navigation_changed = true;
+            }
+        }
+        self.enqueue(PaintContext, k, e);
+    }
+    fn place(&mut self, e: &Elements, k: Key) {
+        #[cfg(test)]
+        {
+            self.placement_work.solves += 1;
+            if e.slots[k].shape == Shape::Paragraph {
+                self.paragraphs.assert_final_width(k, self.width[k].inner);
+            }
+        }
         let rotation = e.attrs[k].rotation;
         let placed = |size: Size, [x, y]: [f32; 2]| {
             let local = Rect {
-                x: coordinate(origin[0] + x),
-                y: coordinate(origin[1] + y),
+                x,
+                y,
                 width: size.w,
                 height: size.h,
             };
             (rotation.slot(local), local)
         };
         let role = e.slots[k].slot;
-        let (slot, mut local) = if let Some(slot) = role {
-            let host = self.local_frames[e.slots[k].parent.expect("mounted root")];
+        let (slot, local) = if let Some(slot) = role {
+            self.placement.remove(k);
+            let host = self.sites[e.slots[k].parent.expect("mounted root")];
             let height = if slot.host_height() {
                 Constraint::Available(host.height)
             } else {
@@ -2234,12 +2321,12 @@ impl Layers {
             placed(size, slot.offset(host, size.turned(rotation), &e.attrs[k]))
         } else {
             match self.placement[k] {
-                Placement::Inline(host) => {
-                    let local = self.placed_site(host, k);
-                    (rotation.about_center(local), local)
+                Placement::Inline(_) => {
+                    let local = self.paragraphs.site(k);
+                    (rotation.slot(local), local)
                 }
-                Placement::Occupied(host) => {
-                    let slot = self.placed_site(host, k);
+                Placement::Occupied(_) => {
+                    let slot = self.paragraphs.site(k);
                     let local = if rotation.mixes_axes() {
                         let edge = if e.intrinsic_prose_box(k) {
                             document::intrinsic_edge(e, k, self.measures[k].local)
@@ -2262,22 +2349,7 @@ impl Layers {
                 }
             }
         };
-        if rotation.projects_box()
-            && (role.is_some() || !matches!(self.placement[k], Placement::Inline(_)))
-        {
-            local.x = coordinate(local.x + (slot.width - local.width) * 0.5);
-            local.y = coordinate(local.y + (slot.height - local.height) * 0.5);
-        }
-        let old = self.local_frames.insert(k, local);
-        if !e.sliders.is_empty()
-            && old.is_none_or(|f| f.x != local.x || f.width != local.width)
-            && e.layout_parent(k).is_some_and(|p| {
-                e.slots[p].shape == Shape::Slider && e.slider_slot(p, 0) == Some(k)
-            })
-        {
-            self.navigation_changed = true;
-        }
-        let origin_changed = old.is_none_or(|f| [f.x, f.y] != [local.x, local.y]);
+        let old = self.sites.insert(k, local);
         let Rect { width, height, .. } = local;
         if old != Some(local) {
             self.exits.visual_changed(k);
@@ -2292,39 +2364,44 @@ impl Layers {
                         self.enqueue(p, c, e);
                     }
                 }
-                if origin_changed || slot.reads_placement(dw, dh, &e.attrs[c]) {
+                if slot.reads_placement(dw, dh, &e.attrs[c]) {
                     self.enqueue(Place, c, e);
                 }
             }
         }
-        if changed(&mut self.frames, k, slot) || old != Some(local) {
+        let frame = self.frames.entry(k).unwrap().or_default().get_mut();
+        let resized = frame.width != slot.width || frame.height != slot.height;
+        if resized || old != Some(local) {
+            frame.width = slot.width;
+            frame.height = slot.height;
             if e.attrs[k].animation.has_exit() || e.slots[k].stats.captures_fill() {
                 self.exits.changed(k);
             }
             if e.attrs[k].scroll.port() {
                 self.scroll.resize(k);
             }
-            if let Some(p) = e.layout_parent(k).filter(|&p| e.attrs[p].scroll.port()) {
-                self.scroll.resize(p);
-                self.enqueue(PaintContext, p, e);
-            }
-            self.enqueue(PaintContext, k, e);
+            self.site_changed(e, k);
+        }
+        // Nearby already consumed the settled extents above. A leaf has no
+        // outgoing offers, so don't load its context and row basis again.
+        if e.slots[k].stats.direct == 0 {
+            return;
         }
         e.slots[k].shape.place_children(
             e,
             k,
             &mut PlaceCx {
+                scale: self.context[k].inputs.scale,
+                row_offer: self.fit[k].row_offer,
                 layers: self,
                 e,
                 height,
                 width,
-                scale,
-                row_offer,
-                translated: origin_changed,
             },
         );
     }
     fn paint_context(&mut self, e: &Elements, k: Key) {
+        let (local, moved) = self.resolve_world(e, k);
         let parent = e.slots[k].parent;
         let a = &e.attrs[k];
         let inherited = parent.map(|p| self.paint[p]);
@@ -2338,11 +2415,19 @@ impl Layers {
                 self.paint[p].content
             }
         });
+        if moved && a.scroll.port() {
+            // Direct overflow uses rounded world edges. A translated port can
+            // change pixel phase without changing any of its local extents.
+            self.scroll.resize(k);
+        }
         let previous = self.scroll.view(k);
         let editor = paint::editor_viewport(e, self, k, scale, self.context[k].text_align);
-        let view = self
-            .scroll
-            .settle(e, k, self.local_frames[k], &self.frames, scale, editor);
+        let geometry = Coordinates {
+            sites: &self.sites,
+            frames: &self.frames,
+            placement: &self.placement,
+        };
+        let view = self.scroll.settle(e, k, local, geometry, scale, editor);
         if !e.slots[k].stats.stops.is_empty()
             && (view.range != previous.range
                 || view.policy != previous.policy
@@ -2406,24 +2491,18 @@ impl Layers {
             text_align: ctx.text_align,
             ..Default::default()
         }
-        .geometry(
-            e,
-            k,
-            self.local_frames[k],
-            self.viewport,
-            inherited,
-            content.is_none(),
-        );
+        .geometry(e, k, local, self.viewport, inherited, content.is_none());
         let (f, clip, outer, offset) = (next.frame, next.clip, next.boundary, next.offset);
         let old = self.paint.get(k).copied();
-        if old == Some(next) {
+        if !moved && old == Some(next) {
             return;
         }
         self.paint.insert(k, next);
         if old.is_some_and(|p| p.frame != f || p.content != next.content) {
             self.outer_window_changed(e, k);
         }
-        if self.scroll.recorded(k).is_some()
+        if !moved
+            && self.scroll.recorded(k).is_some()
             && shape != Shape::Multiline
             && old.is_some_and(|p| {
                 PaintContext {
@@ -2460,6 +2539,44 @@ impl Layers {
                 self.projected.remove(k);
                 self.hit_locals.remove(k);
             }
+        }
+        // A local recording starts at (0,0) in an open plane. An origin-only
+        // change invalidates reach and the parent's call, not the shell. A
+        // leaf can also keep its whole program. Independent edits win.
+        if content.is_some()
+            && !content_edge
+            && e.order(k).tags.is_empty()
+            && ctx.inline_host.is_none()
+            && !shape.editor()
+            && !shape.has_prose_sites()
+            && !a.scroll.tracked()
+            && !a.has_art()
+            && !a.posed()
+            && !a.decor.active()
+            && !matches!(shape, Shape::Image | Shape::Video)
+            && old.is_some_and(|p| {
+                p.frame.width == f.width
+                    && p.frame.height == f.height
+                    && paint::PaintContext {
+                        frame: f,
+                        clip: f,
+                        child_clip: f,
+                        ..p
+                    } == next
+            })
+        {
+            let job = if e.children(k).is_empty() {
+                Job::Rebase
+            } else {
+                // The shell can be shared, but child calls still need their
+                // final origins (including inherited f32 rounding).
+                for &child in e.children(k) {
+                    self.enqueue(PaintContext, child, e);
+                }
+                Job::Full
+            };
+            self.jobs[Compose as usize].push(e.depth(k), k, job);
+            return;
         }
         if content_edge
             || (content.is_some() && old.is_none_or(|p| p.frame != f || p.zoom != next.zoom))
@@ -2517,13 +2634,40 @@ impl Layers {
             self.invalidate_composition(k, e.depth(k), outputs);
         }
         let outer_clip_changed = old.is_none_or(|p| p.clip != clip);
-        let frame_changed = old.is_none_or(|p| p.frame != f);
+        let frame_changed = moved || old.is_none_or(|p| p.frame != f);
+        let deferred = old.is_some_and(|p| p.deferred_children);
+        let origin_changed =
+            deferred || moved || old.is_none_or(|p| p.frame.x != f.x || p.frame.y != f.y);
         let escape_clip_changed = old.is_none_or(|p| p.escape_clip != next.escape_clip);
         let content_changed = old.is_none_or(|p| {
             (self.scroll.exhaustive() && p.content_scroll != next.content_scroll)
                 || p.scrollport != next.scrollport
         });
-        if child_clip_changed
+        // Layout-only branches have no paint, clips, navigation, scroll or
+        // input readers. Don't replace a Place sweep with a PaintContext sweep.
+        // A new reader reopens the deferred boundary in invalidate_changes.
+        if old.is_some()
+            && (origin_changed || child_clip_changed || outer_clip_changed)
+            && !color_changed
+            && !inputs_changed
+            && !content_changed
+            && !content_edge
+            && !escape_clip_changed
+            && content.is_none()
+            && e.slots[k].stats.direct != 0
+            && e.slots[k].stats.mounts == 0
+            && !e.slots[k].stats.draw.needs_world()
+        {
+            self.paint[k].deferred_children = true;
+            self.has_deferred_paint = true;
+            // A changed stationary clip alone cannot move a layout frame.
+            if moved {
+                self.pending_origins.set(true);
+            }
+            return;
+        }
+        if deferred
+            || child_clip_changed
             || escape_clip_changed
             || color_changed
             || inputs_changed
@@ -2532,7 +2676,11 @@ impl Layers {
             || content_edge
         {
             for &child in e.owned(k) {
-                if content_edge
+                if deferred && let Some(p) = self.paint.get_mut(child) {
+                    p.deferred_children = true;
+                }
+                if origin_changed
+                    || content_edge
                     || (content_changed && e.slots[child].slot.is_none())
                     || escape_clip_changed
                     || child_clip_changed
@@ -2559,7 +2707,7 @@ impl Layers {
         assert_eq!(self.offers[k], other.offers[peer]);
         assert_eq!(self.fit[k], other.fit[peer]);
         assert_eq!(self.placement.get(k), other.placement.get(peer));
-        assert_eq!(self.frames[k], other.frames[peer]);
+        assert_eq!(self.occupied_site(k), other.occupied_site(peer));
     }
     pub(super) fn profile_measurements(&self) {
         self.measures.profile();
@@ -2570,7 +2718,7 @@ impl Layers {
     pub(super) fn base_bytes<const FUNDED: bool>(keys: u128, owners: u128, mounts: u128) -> u128 {
         use base_price::{array, secondary_field};
         macro_rules! bill { ($($map:ident),+) => { 0 $(+ secondary_field::<FUNDED,_,_>(keys, |s: &Self| &s.$map))+ }; }
-        let queues = Project as u128 * WorkSet::<Outputs>::base_bytes::<FUNDED>(keys, owners);
+        let queues = Project as u128 * WorkSet::<Job>::base_bytes::<FUNDED>(keys, owners);
         let ranks = if mounts != 0 {
             WorkSet::<u8>::base_bytes::<FUNDED>(keys, mounts.min(MAX_DEPTH as u128) + 1)
         } else {

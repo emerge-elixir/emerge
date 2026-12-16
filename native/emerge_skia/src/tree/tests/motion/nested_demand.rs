@@ -68,7 +68,7 @@ fn unanimated_ancestors_exchange_sampled_child_demand_and_residual_offer() {
                         .unwrap();
                     assert!(s.rasterize().unwrap() == refresh(&mut plain).rasterize().unwrap());
                     let size = |id| {
-                        let f = t.layers.frames[t.elements.ids[&id]];
+                        let f = t.frame_by_id(id);
                         xy(f.width, f.height).0 / scale
                     };
                     assert_eq!((size(2), size(4)), (n as f32, n as f32));
@@ -107,7 +107,7 @@ fn unanimated_ancestors_exchange_sampled_child_demand_and_residual_offer() {
                             .unwrap()
                             .install_at(&mut t, start + Duration::from_secs(1));
                         drop(refresh(&mut t));
-                        let f = t.layers.frames[t.elements.ids[&2]];
+                        let f = t.frame_by_id(2);
                         assert_eq!(xy(f.width, f.height).0 / scale, expected);
                     }
                 }

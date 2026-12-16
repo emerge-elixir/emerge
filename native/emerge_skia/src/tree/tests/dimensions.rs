@@ -209,7 +209,7 @@ impl Case {
             .kids
             .iter()
             .map(|c| {
-                let f = t.layers.frames[t.elements.ids[&c.id]];
+                let f = t.frame_by_id(c.id);
                 if site.axis() == 1 {
                     (f.x, f.width)
                 } else {

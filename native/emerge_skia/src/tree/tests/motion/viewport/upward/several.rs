@@ -67,7 +67,7 @@ fn independent_loops_share_the_current_parent_offer() {
                         t.refresh(w, h, scale).unwrap();
                         let s = t.seal().unwrap();
                         for (id, width) in [(1, room), (2, w1), (3, w2)] {
-                            let f = t.layers.frames[t.elements.ids[&id]];
+                            let f = t.frame_by_id(id);
                             assert!(
                                 (xy(f.width, f.height).0 / scale - width).abs() < 0.002,
                                 "axis={axis} rev={reverse} replace={replace} ms={ms} id={id} {f:?} expected {width}"

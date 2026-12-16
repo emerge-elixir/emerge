@@ -74,7 +74,7 @@ fn check(
         [0., 0., sizes[1]]
     };
     for (i, (x, n)) in starts.into_iter().zip(sizes).enumerate() {
-        let f = t.layers.frames[t.elements.ids[&(1 + i as u64)]];
+        let f = t.frame_by_id(1 + i as u64);
         assert!(
             (xy(f.x, f.y).0 / scale - x).abs() < 0.001
                 && (xy(f.width, f.height).0 / scale - n).abs() < 0.001,

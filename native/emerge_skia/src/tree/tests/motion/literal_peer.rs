@@ -166,7 +166,7 @@ fn withdrawing_a_literal_peer_preserves_the_unfinished_fill_interval() {
         let s = t.seal().unwrap();
         t.motion_endpoints().observe(now);
         assert!(s.rasterize().is_ok());
-        [2, 3].map(|id| t.layers.frames[t.elements.ids[&id]].width)
+        [2, 3].map(|id| t.frame_by_id(id).width)
     };
     assert_eq!(widths(&mut t, 500), [250., 65.]);
     p.apply(&set(3, 4, static_owner(1, 240., blue)), 1.)

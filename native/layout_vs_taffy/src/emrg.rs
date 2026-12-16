@@ -25,21 +25,40 @@ fn attrs(style: BoxStyle) -> Vec<u8> {
     raw
 }
 
-pub fn encode(nodes: &[Node], patch: bool) -> Vec<u8> {
+#[derive(Clone, Copy)]
+pub enum Mode {
+    Layout,
+    Painted,
+    Scroll(f64),
+}
+
+pub fn encode(nodes: &[Node], target: Option<u64>, mode: Mode) -> Vec<u8> {
+    let patch = target.is_some();
+    let root = target.unwrap_or(nodes.len() as u64);
     let mut table = HashMap::new();
     let mut defs = Vec::new();
     let mut records = Vec::new();
     for (i, node) in nodes.iter().enumerate() {
         let kind = node.style.kind as u8;
         let next = table.len() as u32;
-        let index = table.entry(node.style).or_insert_with(|| {
-            let raw = attrs(node.style);
+        let id = target.unwrap_or(i as u64 + 1);
+        let port = id == root && matches!(mode, Mode::Scroll(_));
+        let index = table.entry((node.style, port)).or_insert_with(|| {
+            let mut raw = attrs(node.style);
+            if port && let Mode::Scroll(position) = mode {
+                raw[..2].copy_from_slice(&6u16.to_be_bytes());
+                raw.extend([7, 1, 86, 0]); // vertical port + fraction
+                raw.extend(position.to_be_bytes());
+            } else if !matches!(mode, Mode::Layout) && node.style.kind == crate::scene::Kind::Leaf {
+                raw[..2].copy_from_slice(&6u16.to_be_bytes());
+                raw.extend([12, 0, 0, 30, 90, 150, 40, 1]); // solid fill + click
+            }
             defs.push(kind);
             defs.extend((raw.len() as u32).to_be_bytes());
             defs.extend(raw);
             next
         });
-        records.extend((i as u64 + 1).to_be_bytes());
+        records.extend(id.to_be_bytes());
         records.extend([kind, if patch { 1 } else { 3 }]);
         records.extend(index.to_be_bytes());
         if !patch {
@@ -53,8 +72,8 @@ pub fn encode(nodes: &[Node], patch: bool) -> Vec<u8> {
         }
     }
     let mut wire = b"EMRG\x0b".to_vec();
-    wire.extend(u64::from(patch).to_be_bytes());
-    wire.extend((nodes.len() as u64).to_be_bytes());
+    wire.extend(target.unwrap_or(0).to_be_bytes());
+    wire.extend(root.to_be_bytes());
     wire.extend((nodes.len() as u32).to_be_bytes());
     wire.extend((table.len() as u32).to_be_bytes());
     wire.extend(defs);

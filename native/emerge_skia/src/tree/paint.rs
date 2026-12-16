@@ -65,6 +65,8 @@ pub(super) struct PaintContext {
     pub content_scroll: [f32; 2],
     pub scrollport: bool,
     pub bars: bool,
+    // No descendant consumed this branch's last world geometry change.
+    pub deferred_children: bool,
     pub color: u32,
     pub gradient: Option<(Key, u64)>,
     pub rules: u8,
@@ -373,6 +375,19 @@ impl Layers {
     fn valid_local(&self, e: &Elements, k: Key, side: usize) -> bool {
         self.saved(k, side)
             .is_some_and(|r| r.valid(e, self, k, side))
+    }
+    pub(super) fn rebase_local(&mut self, e: &Elements, k: Key, outputs: Outputs) {
+        let frame = self.paint[k].frame;
+        let revisions = self.parts.at(k).sides();
+        let key = Attachment(k, e.slots[k].attachment);
+        if outputs.includes(0) {
+            self.projected[k].drawing.rebase(key, revisions[0], frame);
+        }
+        if outputs.includes(1)
+            && let Some(local) = self.hit_locals.get_mut(k)
+        {
+            local.rebase(key, revisions[1], frame);
+        }
     }
     pub(super) fn retire_local(&mut self, k: Key, outputs: Outputs, p: Composition) {
         if outputs.includes(0)

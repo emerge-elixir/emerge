@@ -30,6 +30,7 @@ mod nearby;
 mod nested;
 mod prose;
 mod publication;
+mod relative;
 mod row;
 mod row_even;
 mod row_height;
@@ -160,8 +161,17 @@ fn color(rgb: [u8; 3]) -> Bytes {
 fn draw(r: &mut Raster) -> &[u8] {
     r.draw(180., 170., 1.).unwrap()
 }
+impl Tree {
+    fn frame_by_id(&self, id: u64) -> Rect {
+        self.frame(self.elements.ids[&id])
+    }
+    fn frame(&self, k: Key) -> Rect {
+        self.resolve_frames();
+        self.layers.frames[k].get()
+    }
+}
 fn bounds(r: &Raster, id: u64) -> Rect {
-    r.tree.layers.frames[r.tree.elements.ids[&id]]
+    r.tree.frame_by_id(id)
 }
 fn check_fresh(r: &Raster) {
     let mut cold = Raster::default();

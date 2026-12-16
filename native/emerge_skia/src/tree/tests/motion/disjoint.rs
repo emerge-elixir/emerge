@@ -370,7 +370,7 @@ pub(super) fn ordinary_pose(t: &mut Tree, at: Instant, plain: Bytes, wh: [f32; 2
     t.sample_motion(at);
     t.refresh(w, h, 1.).unwrap();
     for (id, r) in reference.frames() {
-        assert_eq!(t.layers.frames[t.elements.ids[&id]], r, "frame {id}");
+        assert_eq!(t.frame_by_id(id), r, "frame {id}");
     }
     let s = t.seal().unwrap();
     let expected = reference.seal().unwrap();
@@ -637,7 +637,7 @@ fn a_paired_tick_uses_no_heap_or_visits_in_an_independent_branch() {
                 assert!(t.layers.trace.iter().all(|(_, id, _)| *id < 10));
             }
             let k = t.elements.ids[&3];
-            assert_eq!(t.layers.frames[k].width, 40.);
+            assert_eq!(t.frame(k).width, 40.);
             assert_eq!(t.elements.attrs[k].offset[0], 6.4);
         });
     }
@@ -694,7 +694,7 @@ fn a_larger_intermediate_material_with_the_same_first_row_rejects_before_retarge
         present(&t, &first, at);
         t.sample_motion(at + Duration::from_millis(400));
         t.refresh(80., 8., 1.).unwrap();
-        assert_eq!(t.layers.frames[t.elements.ids[&2]].width, 40.);
+        assert_eq!(t.frame_by_id(2).width, 40.);
         assert!(pin.rasterize().unwrap() == pixels);
     }
 }

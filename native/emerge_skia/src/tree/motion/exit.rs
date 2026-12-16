@@ -83,7 +83,7 @@ impl Pose {
     pub fn local_box(self) -> bool {
         self.held == Self::LOCAL_BOX
     }
-    fn at(k: Key, e: &Elements, frames: &SecondaryMap<Key, Rect>) -> Self {
+    fn at(k: Key, e: &Elements, frame: Option<Rect>) -> Self {
         let a = &e.attrs[k];
         let scale = e.layout_scale(k);
         let held = e
@@ -102,7 +102,7 @@ impl Pose {
             });
         // A later declaration may own size even when this frame only had a
         // paint exit. Never substitute authored dimensions for a missing slot.
-        let extent = frames.get(k).map_or([-1.; 2], |f| [f.width, f.height]);
+        let extent = frame.map_or([-1.; 2], |f| [f.width, f.height]);
         Self {
             extent,
             held,
@@ -317,13 +317,13 @@ impl Installed {
     pub fn at(
         k: Key,
         e: &Elements,
-        frames: &SecondaryMap<Key, Rect>,
+        frame: Option<Rect>,
         paint: &SecondaryMap<Key, paint::PaintContext>,
         size: scale::ResolvedSize,
         spacing: [f32; 2],
     ) -> Self {
         Self {
-            pose: Pose::at(k, e, frames),
+            pose: Pose::at(k, e, frame),
             inherited: Inherited::at(k, e, paint),
             size,
             spacing,

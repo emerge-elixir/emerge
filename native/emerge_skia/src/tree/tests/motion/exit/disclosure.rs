@@ -41,7 +41,7 @@ fn check(t: &mut Tree, at: Instant, scale: f32, height: f32, ghost: bool) -> pai
     t.refresh(48. * scale, 112. * scale, scale).unwrap();
     let s = t.seal().unwrap();
     let h = height * scale;
-    assert_eq!(t.layers.frames[t.elements.ids[&4]].y, h);
+    assert_eq!(t.frame_by_id(4).y, h);
     let pixels = s.rasterize().unwrap();
     for y in 0..(112. * scale) as usize {
         let cy = y as f32 + 0.5;

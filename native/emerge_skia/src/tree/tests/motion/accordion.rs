@@ -65,13 +65,13 @@ fn natural(w: f32, scale: f32) -> f32 {
     let mut d = Tree::default();
     d.upload(&panel(true, None)).unwrap();
     d.refresh(w, 400. * scale, scale).unwrap();
-    d.layers.frames[d.elements.ids[&2]].height
+    d.frame_by_id(2).height
 }
 fn verify(t: &mut Tree, at: Instant, scale: f32, w: f32, open: bool, h: f32) -> paint::Scene {
     t.sample_motion(at);
     t.refresh(w, 400. * scale, scale).unwrap();
-    let host = t.layers.frames[t.elements.ids[&2]];
-    let follower = t.layers.frames[t.elements.ids[&3]];
+    let host = t.frame_by_id(2);
+    let follower = t.frame_by_id(3);
     assert!(
         (host.height - h).abs() < 0.001 && (follower.y - h).abs() < 0.001,
         "scale {scale} width {w} expected {h}, host={host:?} following={follower:?}"
@@ -315,7 +315,7 @@ fn a_viewport_height_host_repositions_the_following_row_without_restarting_reflo
             t.refresh(w, room * scale, scale).unwrap();
             let s = t.seal().unwrap();
             let h = goal * portion;
-            let rect = |id| t.layers.frames[t.elements.ids[&id]];
+            let rect = |id| t.frame_by_id(id);
             assert_eq!(rect(7).height, room * scale);
             assert_eq!(rect(2).height, h);
             assert_eq!(rect(3).y, (room * scale - 12. * scale + h) / 2.);
@@ -402,7 +402,7 @@ fn two_panels_in_one_column_charge_their_independent_display_clocks() {
     cold.upload(&initial).unwrap();
     cold.patch(&second).unwrap();
     cold.refresh(160., 400., 1.).unwrap();
-    let b = cold.layers.frames[cold.elements.ids[&12]].height;
+    let b = cold.frame_by_id(12).height;
     assert!(b > 0.);
     let mut step = |wire: Option<&Bytes>, ms, ha: f32, hb: f32| {
         let at = start + Duration::from_millis(ms);
@@ -411,7 +411,7 @@ fn two_panels_in_one_column_charge_their_independent_display_clocks() {
         }
         t.sample_motion(at);
         t.refresh(160., 400., 1.).unwrap();
-        let rect = |id| t.layers.frames[t.elements.ids[&id]];
+        let rect = |id| t.frame_by_id(id);
         assert!(
             (rect(2).height - ha).abs() < 0.001
                 && (rect(12).height - hb).abs() < 0.001
@@ -476,7 +476,7 @@ fn regular_content_height_key_reads_the_current_wrap_at_an_unchanged_phase() {
         t.refresh(w, 400., 1.).unwrap();
         let s = t.seal().unwrap();
         let h = 10. + (natural(w, 1.) - 10.) * u;
-        assert_eq!(t.layers.frames[t.elements.ids[&3]].y, h, "width {w} u={u}");
+        assert_eq!(t.frame_by_id(3).y, h, "width {w} u={u}");
         let mut d = Tree::default();
         d.upload(&make(Some(h as f64))).unwrap();
         d.refresh(w, 400., 1.).unwrap();

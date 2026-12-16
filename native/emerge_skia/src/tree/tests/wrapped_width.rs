@@ -249,7 +249,7 @@ fn moving_a_closed_pixel_floor_changes_only_the_minimum_its_new_parent_reads() {
         }
         assert!(t.layers.worksets_empty());
         t.refresh(34., 60., 1.).unwrap();
-        let f = |id| t.layers.frames[t.elements.ids[&id]];
+        let f = |id| t.frame_by_id(id);
         assert_eq!((f(2).width, f(3).x, f(3).y), (aw, bx, by));
         let mut cold = Tree::default();
         cold.upload(&t.encode()).unwrap();
@@ -315,19 +315,19 @@ fn content_floor_measure_follows_the_final_parent_and_operator() {
         }
         assert!(t.layers.worksets_empty());
         t.refresh(67., 40., 1.).unwrap();
-        let peer = t.layers.frames[t.elements.ids[&3]];
+        let peer = t.frame_by_id(3);
         assert_eq!((peer.x, peer.y), (bx, by));
         let mut cold = Tree::default();
         cold.upload(&t.encode()).unwrap();
         cold.refresh(67., 40., 1.).unwrap();
         for (id, frame) in cold.frames() {
-            assert_eq!(t.layers.frames[t.elements.ids[&id]], frame);
+            assert_eq!(t.frame_by_id(id), frame);
         }
     }
     t.patch(&set(4, 2, style(two_floors(43., 3.)))).unwrap();
     t.refresh(67., 40., 1.).unwrap();
     assert!(!t.layers.trace.iter().any(|(p, _, _)| *p == Measure));
-    assert_eq!(t.layers.frames[t.elements.ids[&3]].x, 47.);
+    assert_eq!(t.frame_by_id(3).x, 47.);
 }
 
 #[test]

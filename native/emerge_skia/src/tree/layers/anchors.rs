@@ -52,7 +52,11 @@ impl Layers {
     pub(super) fn refresh_scroll_bindings(&mut self, e: &Elements, host: Option<Key>, port: Key) {
         let jobs = &mut self.projection_jobs;
         let geometry = Geometry {
-            frames: &self.local_frames,
+            frames: Coordinates {
+                sites: &self.sites,
+                frames: &self.frames,
+                placement: &self.placement,
+            },
             paint: &self.paint,
             viewport: self.viewport,
         };
@@ -86,14 +90,14 @@ impl Layers {
     }
 }
 struct Geometry<'a> {
-    frames: &'a SecondaryMap<Key, Rect>,
+    frames: Coordinates<'a>,
     paint: &'a SecondaryMap<Key, paint::PaintContext>,
     viewport: Rect,
 }
 impl<'a> Geometry<'a> {
     fn of(l: &'a Layers) -> Self {
         Self {
-            frames: &l.local_frames,
+            frames: l.coordinates(),
             paint: &l.paint,
             viewport: l.viewport,
         }
@@ -104,7 +108,7 @@ impl<'a> Geometry<'a> {
             host,
             Scope::Anchor,
             Matrix::new_identity(),
-            Area::new(self.frames[host], slots),
+            Area::new(self.frames.authored(host), slots),
         )
         .mounted(slots)
     }
@@ -119,9 +123,11 @@ impl<'a> Geometry<'a> {
         loop {
             let node = &e.slots[k];
             let a = &e.attrs[k];
-            let f = self.frames[k];
+            let f = self.frames.authored(k);
             let ctx = self.paint[k];
-            let base = node.parent.map_or(Rect::default(), |p| self.frames[p]);
+            let base = node
+                .parent
+                .map_or(Rect::default(), |p| self.frames.authored(p));
             if a.posed() {
                 m = a.pose.matrix(Rect { x: 0., y: 0., ..f }) * m;
             }

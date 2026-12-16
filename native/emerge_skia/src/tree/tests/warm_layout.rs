@@ -216,7 +216,11 @@ fn a_taller_control_shifts_a_warm_column_without_remeasuring_its_label() {
     for h in [20., 10.] {
         r.tree.patch(&set(2, 4, control(h))).unwrap();
         let shifted = measured(&mut r);
-        assert_eq!(shifted.placements, 4);
+        assert_eq!(shifted.placements, 3);
+        assert_eq!(r.tree.layers.placement_work.solves, 2);
+        assert_eq!(r.tree.layers.placement_work.moves, 1);
+        assert_eq!(r.tree.layers.placement_work.edges, 2);
+        assert!(!ran(&r, Place, 4));
         assert_eq!(visits(&r, Reflow), [2, 1]);
         assert!(visits(&r, Flow).is_empty());
         assert_eq!(visits(&r, Measure), [2, 1]);
@@ -379,7 +383,7 @@ fn every_multiline_caret_follows_the_installed_width_and_strike_after_a_clean_re
             })
             .collect::<Vec<_>>()
     };
-    let frame = |t: &Tree| t.layers.frames[t.elements.ids[&1]];
+    let frame = |t: &Tree| t.frame_by_id(1);
     let (mut p, mut t) = mount(72., 16.);
     t.refresh(180., 170., 1.).unwrap();
     let initial = t.seal().unwrap();

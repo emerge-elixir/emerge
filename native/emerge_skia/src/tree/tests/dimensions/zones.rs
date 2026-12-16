@@ -132,12 +132,13 @@ fn seeded_linear_zones_match_positions_and_fresh_trees() {
                 cold.refresh(180., 170., scale).unwrap();
                 for (id, f) in cold.frames() {
                     assert_eq!(
-                        f, live.layers.frames[live.elements.ids[&id]],
+                        f,
+                        live.frame_by_id(id),
                         "seed {seed} step {step} kind {kind} id {id}"
                     );
                 }
                 for (id, want) in model(&items, (extent - 2.).max(0.), wrap) {
-                    let f = live.layers.frames[live.elements.ids[&id]];
+                    let f = live.frame_by_id(id);
                     let got = if axis == 1 { [f.x, f.y] } else { [f.y, f.x] };
                     assert_eq!(
                         got,

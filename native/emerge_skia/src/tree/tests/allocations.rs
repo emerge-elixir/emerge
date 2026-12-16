@@ -1107,6 +1107,30 @@ fn independent_row_heights(c: &Counter) {
     assert_eq!(r.hit_at(10., 117.), Some((1, 10., 117.)));
 }
 
+fn relative_moves(c: &Counter) {
+    let mut t = Tree::default();
+    t.upload(&relative::passive()).unwrap();
+    let changes = [20., 8.].map(|h| set(2, 4, block(&[px(1, 10.), px(2, h)])));
+    let mut output = Vec::with_capacity(6);
+    c.zero(
+        "first layout, branch move, undo and repeated absolute export",
+        || {
+            for edit in std::iter::once(None).chain(changes.iter().map(Some)) {
+                if let Some(edit) = edit {
+                    t.patch(edit).unwrap();
+                }
+                t.refresh(180., 170., 1.).unwrap();
+                for _ in 0..2 {
+                    output.clear();
+                    output.extend(t.frames());
+                    assert_eq!(output.len(), 6);
+                    black_box(&output);
+                }
+            }
+        },
+    );
+}
+
 fn wrapped_widths(c: &Counter) {
     let mut fixed = Tree::default();
     fixed.upload(&wrapped_width::chips(1000)).unwrap();
@@ -2021,6 +2045,7 @@ fn fitting_wire(c: Counter) {
     mixed_splits(&c);
     independent_column_widths(&c);
     viewport_offers(&c);
+    relative_moves(&c);
     wrapped_widths(&c);
     for (bytes, id, kind, w, heights) in [
         (wrapped_column::shared(), 1, 1, 64., [43., 44.]),
@@ -2120,11 +2145,8 @@ fn fitting_wire(c: Counter) {
         "earlier edit still computes after failed topology admission",
         || topology.refresh(80., 20., 1.).unwrap(),
     );
-    assert_eq!(topology.layers.frames[topology.root.unwrap()].width, 73.);
-    assert_eq!(
-        topology.layers.frames[topology.elements.ids[&101]].height,
-        1.
-    );
+    assert_eq!(topology.frame(topology.root.unwrap()).width, 73.);
+    assert_eq!(topology.frame_by_id(101).height, 1.);
     let topology_growth = c.count(|| topology.patch(&over).unwrap());
     assert!(topology_growth[0] + topology_growth[1] > 0);
     c.zero("first compute after topology growth", || {
@@ -3150,8 +3172,8 @@ fn synchronous_fill_and_paint_only_retries_need_no_warm_heap_traffic() {
                     let share = 40. + 260. * ms as f32 / 1000.;
                     (share, share, 255)
                 };
-                let a = t.layers.frames[t.elements.ids[&2]];
-                let b = t.layers.frames[t.elements.ids[&3]];
+                let a = t.frame_by_id(2);
+                let b = t.frame_by_id(3);
                 assert_eq!((a.width, b.x, b.width), (width, width, peer));
                 let pixels = s.rasterize().unwrap();
                 let row = &pixels.as_chunks::<4>().0[..600];

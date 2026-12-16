@@ -167,7 +167,7 @@ fn resizing_only_the_viewport_has_the_same_postwrap_fit_as_an_el_offer() {
         for t in [&mut direct, &mut nested] {
             t.refresh(w as f32, h as f32, 1.).unwrap();
         }
-        let frame = |t: &Tree, id| t.layers.frames[t.elements.ids[&id]];
+        let frame = |t: &Tree, id| t.frame_by_id(id);
         for id in [2, 3, 4] {
             assert_eq!(frame(&direct, id), frame(&nested, id));
         }
@@ -202,13 +202,13 @@ fn column_demand_changes_when_an_equal_fit_switches_from_measured_fill_to_nonfil
         t.patch(&set(2, 2, height(fill))).unwrap();
         t.refresh(76., 80., 1.).unwrap();
         let h = if fill { 12. } else { 28. };
-        assert_eq!(t.layers.frames[t.elements.ids[&1]].height, h);
-        assert_eq!(t.layers.frames[t.elements.ids[&2]].height, h);
+        assert_eq!(t.frame_by_id(1).height, h);
+        assert_eq!(t.frame_by_id(2).height, h);
         let mut cold = Tree::default();
         cold.upload(&full(fill)).unwrap();
         cold.refresh(76., 80., 1.).unwrap();
         for (id, frame) in t.frames() {
-            assert_eq!(frame, cold.layers.frames[cold.elements.ids[&id]]);
+            assert_eq!(frame, cold.frame_by_id(id));
         }
     }
 }

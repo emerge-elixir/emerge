@@ -471,7 +471,7 @@ fn a_thumb_hover_cannot_hide_a_pending_display_scale_change() {
         assert_paint_only(&cold);
         assert!(reference.rasterize().unwrap() == pixels);
         assert_eq!(pixels == first, scale == 1.);
-        assert_eq!(t.layers.frames[t.elements.ids[&1]].width, 100. * scale);
+        assert_eq!(t.frame_by_id(1).width, 100. * scale);
         assert_eq!(t.layers.runs[t.elements.ids[&3]].metrics.size, 16. * scale);
         assert!(
             t.layers

@@ -30,7 +30,7 @@ fn natural(word: &str, scale: f32) -> f32 {
     t.upload(&label(owner(vec![1, 1], false, 0.), text(word), false))
         .unwrap();
     t.refresh(600., 60., scale).unwrap();
-    t.layers.frames[t.elements.ids[&2]].width
+    t.frame_by_id(2).width
 }
 fn verify(
     t: &mut Tree,
@@ -42,7 +42,7 @@ fn verify(
 ) -> paint::Scene {
     t.sample_motion(at);
     t.refresh(600., 60., scale).unwrap();
-    assert!((t.layers.frames[t.elements.ids[&2]].width - width).abs() < 0.001);
+    assert!((t.frame_by_id(2).width - width).abs() < 0.001);
     let s = t.seal().unwrap();
     let mut direct = Tree::default();
     // Static Column with the same allocation is an independent clipping host.
@@ -226,7 +226,7 @@ fn content_clock_survives_equal_destinations_and_stops_on_policy_withdrawal() {
         t.sample_motion(at);
         t.refresh(600., 60., 1.).unwrap();
         t.seal().unwrap().size_frame.observe(at);
-        t.layers.frames[t.elements.ids[&2]].width
+        t.frame_by_id(2).width
     };
     update(
         &mut p,
@@ -442,10 +442,10 @@ fn two_labels_follow_child_replacement_on_independent_clocks_in_one_row() {
         let s = pulse(&mut t, dt + 100);
         let widths = [1000., 2000.].map(|d| a + (b - a) * (dt as f32 / d).min(1.));
         for (id, w) in [2, 3].into_iter().zip(widths) {
-            assert_eq!(t.layers.frames[t.elements.ids[&id]].width, w);
+            assert_eq!(t.frame_by_id(id).width, w);
         }
         let x = widths[0] + widths[1];
-        assert_eq!(t.layers.frames[t.elements.ids[&7]].x, x);
+        assert_eq!(t.frame_by_id(7).x, x);
         assert_eq!(
             s.hits
                 .target_at(s.viewport, x + 2., 2.)
@@ -815,8 +815,8 @@ fn a_scaled_move_keeps_the_first_shown_width_and_last_accepted_text() {
         }
         assert_eq!(pick(&s, 2., 64.).0, key);
         assert_eq!(pick(&s, 2., 4.).1, 3);
-        assert_eq!(t.layers.frames[t.elements.ids[&3]].width, 600.);
-        assert_eq!(t.layers.frames[t.elements.ids[&2]].width, width);
+        assert_eq!(t.frame_by_id(3).width, 600.);
+        assert_eq!(t.frame_by_id(2).width, width);
         let (_, id, x, y) = pick(&s, width + 2., 64.);
         assert_eq!((id, x, y), (5, 1., 2.));
         let mut plain = Tree::default();
@@ -878,7 +878,7 @@ fn two_content_targets_cannot_displace_a_running_literal_box() {
             t.sample_motion(at(ts));
             t.refresh(200. * scale, 80. * scale, scale).unwrap();
             let s = t.seal().unwrap();
-            let r = t.layers.frames[t.elements.ids[&2]];
+            let r = t.frame_by_id(2);
             assert_eq!((r.width, r.height), (w * scale, h * scale));
             let data = s.rasterize().unwrap();
             for (x, y, id, rgba) in [

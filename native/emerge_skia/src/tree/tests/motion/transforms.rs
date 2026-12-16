@@ -263,7 +263,7 @@ fn one_sample_composes_all_fields_like_one_direct_edit_even_when_rows_are_reorde
             for tree in [&mut t, &mut control] {
                 tree.refresh(160., 90., 1.).unwrap();
             }
-            let peer = |t: &Tree| t.layers.frames[t.elements.ids[&3]];
+            let peer = |t: &Tree| t.frame_by_id(3);
             assert_eq!(peer(&t), peer(&control));
             let a = t.seal().unwrap();
             let b = control.seal().unwrap();
@@ -741,7 +741,7 @@ fn layout_and_paint_transforms_conflict_but_only_layout_moves_the_peer() {
             t.sample_motion(at(500));
             t.refresh(160., 90., 1.).unwrap();
             let x = if tag == layout { occupied } else { 40. };
-            assert_eq!(t.layers.frames[t.elements.ids[&3]].x, x);
+            assert_eq!(t.frame_by_id(3).x, x);
             let half = t.seal().unwrap();
             assert_eq!(hit(&half, x + 2., 3.), Some((3, 2., 3.)));
             let mut plain = Tree::default();

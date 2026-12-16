@@ -2,7 +2,8 @@ use super::*;
 
 fn compare(actual: &Tree, reference: &Tree) {
     assert_eq!(actual.frames().count(), reference.frames().count());
-    for (id, _) in actual.frames() {
+    for (id, frame) in actual.frames() {
+        assert_eq!(frame, reference.frame_by_id(id));
         actual.layers.assert_same_layout(
             actual.elements.ids[&id],
             &reference.layers,
@@ -89,8 +90,8 @@ fn an_oversized_first_chip_pays_the_signed_gap_before_adding_the_next_width() {
     .unwrap();
     for (width, y) in [(0.5, 0.), (0., 16.), (0.5, 0.)] {
         t.layout(width, 80., 1.).unwrap();
-        assert_eq!(t.layers.frames[t.elements.ids[&2]].y, 0.);
-        assert_eq!(t.layers.frames[t.elements.ids[&3]].y, y);
+        assert_eq!(t.frame_by_id(2).y, 0.);
+        assert_eq!(t.frame_by_id(3).y, y);
     }
 }
 

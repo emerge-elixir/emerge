@@ -1,8 +1,30 @@
 # Stop placing unchanged descendants when a branch moves
 
-**Proposed after `909f6867` on `bench/layout-vs-taffy`.** Keep layout relative to the site that placed each box. Moving a row should change its incoming offset, not solve the row and its children again. Keep absolute layout results for callers, and preserve the installed pixels and input coordinates. No EMRG, Elixir or NIF API change.
+**Implemented on `bench/layout-vs-taffy` against `909f6867`.** Moving a row changes its incoming offset without solving the row or placing its unchanged descendants. Callers still see absolute results. No EMRG, Elixir or NIF API change.
 
-## Where it pays
+## Result
+
+The [paired measurements](../native/layout_vs_taffy/README.md#parent-relative-placement) show 89–99.6% less layout time on the four nested shifts, and 15–18% less time through collection with painted, clickable leaves. The latter still require absolute coordinates. The first export from a purely passive tree is more expensive, even though collection plus export is substantially cheaper.
+
+Work counts below are from separate, untimed runs of the runner's encoded scenes. `layout_with_work` supplies the same Measure and total Place counts used by detached stats. Test-only counters split Place into full solves and offset-only moves; edges count actual child offers, not changed rectangles. The last columns count downstream jobs from the pass trace. Both directions gave the same counts, undo restored all frames, and clean repeats ran no passes.
+
+| Scene | Measure | Place: full + move | Child offers | Plain PaintContext | Painted PaintContext / Compose |
+|---|---:|---:|---:|---:|---:|
+| Deep | 13 | 13 + 6 | 24 | 19 | 5,473 / 5,468 |
+| Balanced | 5 | 5 + 18 | 40 | 23 | 10,121 / 10,112 |
+| Wide | 3 | 3 + 99 | 200 | 102 | 10,101 / 10,101 |
+| Feed | 3 | 3 + 999 | 1,003 | 1,002 | 5,999 / 5,998 |
+| Chips | 2 | 2 + 990 | 1,000 | 992 | 1,001 / 1,001 |
+
+Plain composition and both variants' Project counts were zero on these shifts. The scroll control is separate. All Place gates include moves. A full invalidation overrides a move in either queue order, including after deferred mount jobs are promoted.
+
+The allocation test covers first layout, moves, undo, collection and repeated export into a reserved vector. The test-build `Layers::base_bytes` check at 11,111 keys/owners and eight mounts was identical before and after: 11,229,824 bytes unrounded, 16,609,280 funded (including the test trace). `PaintContext`, `DrawTopology`, `ProjectionSlot` and `Subtree` remained 160, 16, 488 and 160 bytes respectively on this target.
+
+- `sites` stores the incoming, pre-centering offset and authored extents. `frames` holds occupied extents and memoized world origins. [Coordinates](../native/emerge_skia/src/tree/layers/coordinates.rs) resolves the actual host, including a paragraph above a span wrapper. It performs the rounded addition before centering, never an update by delta.
+- Active readers project shallow-first. A passive branch can defer geometry until explicit export or until an edit introduces a reader. Export fills the existing cells parent-first, then returns public slot order. No new per-occurrence map or per-node plane.
+- Scroll recordings can keep an unchanged local shell or leaf program; reach, world bindings and parents' child calls still update. Other edits coalesce to full work. The [differential tests](../native/emerge_skia/src/tree/tests/relative.rs) exercise eager and fresh placement, skipped paint, mount ranks, topology, rounding and pinned scenes.
+
+## Original baseline
 
 First-leaf height increase, then undo, in the [native comparison](../native/layout_vs_taffy/README.md). Times are the final WrappedRow build vs Taffy `f921168cf`, µs, median of three process medians on CPU 12. Counts include the host.
 
@@ -18,7 +40,7 @@ The job counts are **measured separately**, not inferred from rectangle changes.
 
 Start with deep and balanced. Wide also tests whether moving a row still scans its 100 children. Chips are a negative control: every shifted chip actually changes its own edge. Relative storage won't close the cold-layout gap either.
 
-## Implementation sequence
+## Original implementation sequence
 
 1. **Separate moving a box from laying out its contents.** [Placement::Box](../native/emerge_skia/src/tree/layers.rs) already stores a relative offset. `drain(Place)` adds the parent's `local_frames` origin; `place` sets `PlaceCx::translated`, so `offer_edge` wakes children even for identical offers. `local_frames` means *authored axes*, not *parent-relative*. First count full solves, origin-only updates, child edges scanned and downstream jobs separately. In `offer_edge`, distinguish an offset-only change on the same incoming box from a change to the effective height constraint (`for_height`). Coalesce reasons in the [existing queue](../native/emerge_skia/src/tree/queue.rs); any independent Place invalidation wins, including deferred mount ranks. Default [edit invalidations](../native/emerge_skia/src/tree/changes.rs) to full work. Never infer clean children from equal host extents: breaks, order, alignment, rotation and shares can change inside a fixed box.
 

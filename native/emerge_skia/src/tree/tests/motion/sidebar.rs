@@ -301,8 +301,8 @@ fn width_change_preserves_fractional_peer_allocation_and_withdrawal_is_immediate
             update(&mut p, &mut t, attrs(50., 1000.), 500);
             frame(&mut t, at(500)).size_frame.observe(at(500));
             let mid = frame(&mut t, at(1000));
-            assert_eq!(t.layers.frames[t.elements.ids[&2]].width, 77.5);
-            assert_eq!(t.layers.frames[t.elements.ids[&3]].width, 522.5);
+            assert_eq!(t.frame_by_id(2).width, 77.5);
+            assert_eq!(t.frame_by_id(3).width, 522.5);
             assert_eq!(
                 mid.hits
                     .target_at(mid.viewport, 78., 2.)
@@ -354,7 +354,7 @@ fn a_shared_width_policy_keeps_separate_presentations_across_workspace_growth() 
     frame(&mut t, at(50)).size_frame.observe(at(50));
     let _s = frame(&mut t, at(75));
     for (id, w) in [(2, 50.), (3, 30.)] {
-        assert_eq!(t.layers.frames[t.elements.ids[&id]].width, w);
+        assert_eq!(t.frame_by_id(id).width, w);
     }
 }
 
@@ -1302,7 +1302,7 @@ fn finite_regular_siblings_hold_the_joint_goal_while_passive_fill_keeps_its_rese
                         }
                         let mut edge = 0.;
                         for (&id, v) in ids.iter().zip(sizes) {
-                            let f = t.layers.frames[t.elements.ids[&id]];
+                            let f = t.frame_by_id(id);
                             let (start, length) = if axis == 1 {
                                 (f.x, f.width)
                             } else {
@@ -1351,7 +1351,7 @@ fn finite_regular_siblings_hold_the_joint_goal_while_passive_fill_keeps_its_rese
                     d.upload(&doc(false)).unwrap();
                     d.refresh(w * scale, h * scale, scale).unwrap();
                     for (id, rect) in d.frames() {
-                        assert_eq!(t.layers.frames[t.elements.ids[&id]], rect);
+                        assert_eq!(t.frame_by_id(id), rect);
                     }
                     let end = frame(&mut t, 4.).rasterize().unwrap();
                     assert!(end == d.seal().unwrap().rasterize().unwrap());
@@ -1515,7 +1515,7 @@ fn a_completed_fill_child_follows_its_pixel_parent_through_wrap_without_a_new_cl
             t.sample_motion(now);
             t.refresh(w, h, 1.).unwrap();
             let s = t.seal().unwrap();
-            let f = t.layers.frames[t.elements.ids[&3]];
+            let f = t.frame_by_id(3);
             assert_eq!(xy(f.x, f.y).0, child);
             assert_eq!(xy(f.width, f.height).0, room - child);
             let (x, y) = xy(child + 1., 2.);
@@ -1656,7 +1656,7 @@ fn a_sparse_passive_cap_edit_reprices_both_joint_keys_at_the_installed_phase() {
         t.refresh(600., 8., 1.).unwrap();
         let s = t.seal().unwrap();
         for (i, w) in [2, 3].into_iter().zip(widths) {
-            assert_eq!(t.layers.frames[t.elements.ids[&i]].width, w);
+            assert_eq!(t.frame_by_id(i).width, w);
         }
         t.motion_endpoints().observe(ms(n));
         s
@@ -1996,7 +1996,7 @@ fn timing_and_selected_ink_preserve_the_width_source_but_selected_metrics_move_t
     draw(&mut t, 100);
     let baseline = draw(&mut t, 350);
     let before = t.layers.text.shapes;
-    let edge = |t: &Tree| t.layers.frames[t.elements.ids[&4]].x;
+    let edge = |t: &Tree| t.frame_by_id(4).x;
     let old = edge(&t);
     // Both alpha and underline were present at admission. Toggle the ink
     // within that budget, without conflating workspace growth with layout.

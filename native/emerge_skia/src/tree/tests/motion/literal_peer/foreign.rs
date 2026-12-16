@@ -94,7 +94,7 @@ fn a_foreign_literal_loop_consumes_its_current_charge_and_never_extends_the_dead
                     t.motion_endpoints().observe(now);
                     assert!(t.motion_active());
                     let widths = [2, 3].map(|id| {
-                        let f = t.layers.frames[t.elements.ids[&id]];
+                        let f = t.frame_by_id(id);
                         xy(f.width, f.height).0 / scale
                     });
                     assert!(
@@ -154,7 +154,7 @@ fn sparse_peer_edits_preserve_the_finite_curve_and_wait_for_the_new_loop_start()
             if ack {
                 t.motion_endpoints().observe(now);
             }
-            let ws = [2, 3].map(|id| t.layers.frames[t.elements.ids[&id]].width);
+            let ws = [2, 3].map(|id| t.frame_by_id(id).width);
             assert!(
                 (ws[0] - a).abs() < 0.002 && (ws[1] - b).abs() < 0.002,
                 "{edit}/{n}: {ws:?}, {a}/{b}"
@@ -247,7 +247,7 @@ fn a_foreign_wrap_keeps_only_the_remaining_easing() {
             let s = t.seal().unwrap();
             t.motion_endpoints().observe(now);
             let target = if resize { reoffered } else { ordinary };
-            let widths = [2, 3].map(|id| t.layers.frames[t.elements.ids[&id]].width);
+            let widths = [2, 3].map(|id| t.frame_by_id(id).width);
             assert!(
                 (widths[0] - target).abs() < 0.002 && (widths[1] - b).abs() < 0.002,
                 "{resize}/{n}: {widths:?}"
@@ -300,7 +300,7 @@ fn a_late_opportunity_skips_four_pixel_intervals_in_the_padded_pool() {
             let s = t.seal().unwrap();
             t.motion_endpoints().observe(now);
             let charge = |id| {
-                let f = t.layers.frames[t.elements.ids[&id]];
+                let f = t.frame_by_id(id);
                 xy(f.width, f.height).0
             };
             assert!((charge(2) - a).abs() < 0.002 && (charge(3) - b).abs() < 0.002);

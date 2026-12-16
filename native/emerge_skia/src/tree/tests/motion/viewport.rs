@@ -42,7 +42,7 @@ fn a_viewport_root_samples_fill_and_pixel_keys_before_its_child_allocates() {
                 let (w, h) = dim(offer * scale, 12. * scale);
                 t.refresh(w, h, scale).unwrap();
                 let s = t.seal().unwrap();
-                let get = |id| t.layers.frames[t.elements.ids[&id]];
+                let get = |id| t.frame_by_id(id);
                 assert_eq!(dim(get(1).width, get(1).height).0, room * scale);
                 assert_eq!(dim(get(2).width, get(2).height).0, a * scale);
                 assert_eq!(dim(get(3).x, get(3).y).0, a * scale);
@@ -144,7 +144,7 @@ fn a_later_pixel_root_segment_preserves_the_child_curve_at_each_rate_and_scale()
                         t.refresh(w, h, scale).unwrap();
                         let s = t.seal().unwrap();
                         for (id, expected) in [(1, room), (2, a), (3, room - a)] {
-                            let f = t.layers.frames[t.elements.ids[&id]];
+                            let f = t.frame_by_id(id);
                             assert!(
                                 (dim(f.width, f.height).0 - expected as f32 * scale).abs() < 0.001,
                                 "{axis}/{scale}/{hz} {curve} {us}"
@@ -204,7 +204,7 @@ fn a_sparse_viewport_key_replacement_waits_for_its_own_display_and_cannot_move_b
         t.sample_motion(ms(n));
         t.refresh(80., 8., 1.).unwrap();
         let s = t.seal().unwrap();
-        assert_eq!(t.layers.frames[t.elements.ids[&1]].width, width);
+        assert_eq!(t.frame_by_id(1).width, width);
         assert_eq!(s.hits.target_at(s.viewport, width - 1., 2.).unwrap().1, 2);
         assert!(s.hits.target_at(s.viewport, width + 1., 2.).is_none());
         s
@@ -312,7 +312,7 @@ fn a_cross_offered_row_reads_the_columns_padded_width_not_the_viewport() {
         t.sample_motion(ms(n));
         t.refresh(800., 12., 1.).unwrap();
         let s = t.seal().unwrap();
-        let f = |i| t.layers.frames[t.elements.ids[&i]];
+        let f = |i| t.frame_by_id(i);
         assert_eq!((f(2).width, f(3).width, f(4).x), (room, a, 10. + a));
         let x = 10. + a + 2.;
         let (_, id, local, _) = s.hits.target_at(s.viewport, x, 3.).unwrap();
@@ -393,7 +393,7 @@ fn independent_cross_axis_loops_do_not_restart_a_finite_child() {
                     let s = t.seal().unwrap();
                     let pixels = s.rasterize().unwrap();
                     for (id, len) in [(2, room), (3, a), (4, room - a), (5, other)] {
-                        let f = t.layers.frames[t.elements.ids[&id]];
+                        let f = t.frame_by_id(id);
                         assert!(
                             (xy(f.width, f.height).0 / scale - len).abs() < 0.001,
                             "{axis} at {n} for {id}: {f:?} expected {len}"
@@ -483,7 +483,7 @@ fn independent_cross_axis_loops_do_not_restart_a_finite_child() {
                             assert!(r.draw(w, h, scale).unwrap() == expected);
                             assert_eq!(picks(r), targets);
                             for id in 2..=5 {
-                                assert_eq!(bounds(r, id), t.layers.frames[t.elements.ids[&id]]);
+                                assert_eq!(bounds(r, id), t.frame_by_id(id));
                             }
                             r.tree.motion_endpoints().observe(ms(n));
                         }
@@ -575,7 +575,7 @@ fn a_viewport_resize_at_the_deadline_releases_to_the_new_ordinary_split() {
             d.refresh(800., 800., scale).unwrap();
             assert!(ready.rasterize().unwrap() == d.seal().unwrap().rasterize().unwrap());
             let lengths = [2, 3].map(|id| {
-                let f = t.layers.frames[t.elements.ids[&id]];
+                let f = t.frame_by_id(id);
                 dim(f.width, f.height).0
             });
             assert_eq!(lengths, [600., 200.]);
@@ -623,7 +623,7 @@ fn detached_content_parent_remeasures_row_zero_after_a_sparse_child_edit() {
     let frame = |t: &mut Tree, device_width| {
         t.refresh(160., 16., 2.).unwrap();
         let scene = t.seal().unwrap();
-        assert_eq!(t.layers.frames[t.elements.ids[&1]].width, device_width);
+        assert_eq!(t.frame_by_id(1).width, device_width);
         assert_eq!(
             scene
                 .hits
@@ -723,7 +723,7 @@ fn a_parent_and_image_swap_at_regular_completion_reflow_the_cross_axis_before_re
     t.motion_endpoints().observe(start);
     let old = sample(&mut t, end - Duration::from_micros(1), 600.);
     let pixels = old.rasterize().unwrap();
-    let before = t.layers.frames[t.elements.ids[&3]];
+    let before = t.frame_by_id(3);
     assert!((before.width - 300.).abs() < 0.001 && (before.height - 180.).abs() < 0.001);
     p.apply(&set(1, 1, parent(800.)), 1.)
         .unwrap()
@@ -740,7 +740,7 @@ fn a_parent_and_image_swap_at_regular_completion_reflow_the_cross_axis_before_re
     for ms in [0, 1, 2] {
         let now = end + Duration::from_millis(ms);
         let s = sample(&mut t, now, 800.);
-        let after = t.layers.frames[t.elements.ids[&3]];
+        let after = t.frame_by_id(3);
         assert_eq!((after.width, after.height), (400., 200.));
         assert!(s.rasterize().unwrap() == expected);
         for (x, id) in [(399., 3), (401., 4)] {
@@ -801,7 +801,7 @@ fn cancelling_the_last_size_track_uses_the_bound_image_even_during_cleanup() {
         t.sample_motion(mid);
         let old = scene(&mut t);
         let before = old.rasterize().unwrap();
-        let image = |t: &Tree| t.layers.frames[t.elements.ids[&2]];
+        let image = |t: &Tree| t.frame_by_id(2);
         assert_eq!((image(&t).width, image(&t).height), (320., 192.));
         p.apply(&set(2, 9, art(WIDE)), 1.)
             .unwrap()
@@ -1047,7 +1047,7 @@ fn a_continuous_parent_offer_preserves_the_child_curve_through_a_lost_release() 
                     t.refresh(w, h, 1.).unwrap();
                     installed = t.seal().unwrap();
                     for (id, len) in [(1, room), (2, a), (3, room - a)] {
-                        let f = t.layers.frames[t.elements.ids[&id]];
+                        let f = t.frame_by_id(id);
                         assert!(
                             (xy(f.width, f.height).0 - len as f32).abs() < 0.001,
                             "{axis}/{hz} {curve} {us}: {f:?} expected {len}"

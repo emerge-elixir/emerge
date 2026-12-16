@@ -282,7 +282,7 @@ fn malformed_or_unfunded_pixel_rows_never_replace_the_accepted_run() {
     }
     t.sample_motion(start + Duration::from_millis(500));
     t.refresh(800., 240., 4.).unwrap();
-    assert_eq!(t.layers.frames[t.elements.ids[&2]].width, 240.);
+    assert_eq!(t.frame_by_id(2).width, 240.);
 }
 
 #[test]
@@ -531,15 +531,9 @@ fn layout_scale_reads_same_frame_pixel_width_and_turn_before_sibling_allocation(
                 d.refresh(w, h, display).unwrap();
                 t.sample_motion(at + Duration::from_millis(ms));
                 t.refresh(w, h, display).unwrap();
-                assert_eq!(
-                    t.layers.frames[t.elements.ids[&3]],
-                    d.layers.frames[d.elements.ids[&3]]
-                );
+                assert_eq!(t.frame_by_id(3), d.frame_by_id(3));
                 if !turn && ms == 50 {
-                    assert_eq!(
-                        t.layers.frames[t.elements.ids[&2]].width,
-                        45. * display * host as f32
-                    );
+                    assert_eq!(t.frame_by_id(2).width, 45. * display * host as f32);
                 }
                 let s = t.seal().unwrap();
                 let want = d.seal().unwrap();
@@ -669,7 +663,7 @@ fn a_wrapped_label_card_reserves_its_sampled_bounds_and_scales_its_displayed_lab
             let d = f32::to_radians(angle);
             let ww = factor * scale * (160. * d.cos().abs() + 64. * d.sin().abs());
             let hh = factor * scale * (64. * d.cos().abs() + 160. * d.sin().abs());
-            let frame = |id| t.layers.frames[t.elements.ids[&id]];
+            let frame = |id| t.frame_by_id(id);
             let owner = frame(3);
             assert!(
                 (owner.width - ww).abs() < 0.001 && (owner.height - hh).abs() < 0.001,
@@ -782,7 +776,7 @@ fn fixed_container_transforms_preserve_ordinary_boxes_ink_and_inverse_picks() {
                     "kind {kind} tag {tag} ms {ms}: first unequal byte {:?}",
                     got.iter().zip(want).position(|(g, w)| *g != w)
                 );
-                let frame = |tree: &Tree, id| tree.layers.frames[tree.elements.ids[&id]];
+                let frame = |tree: &Tree, id| tree.frame_by_id(id);
                 assert_eq!(frame(&t, 4), frame(&ordinary, 4));
                 for y in 0..(60. * scale) as usize {
                     for x in 0..(110. * scale) as usize {
@@ -855,7 +849,7 @@ fn a_sparse_edit_revalidates_the_metric_source_inside_a_running_box() {
         .install_at(&mut t, now);
     t.sample_motion(now);
     t.refresh(200., 60., 1.).unwrap();
-    assert_eq!(t.layers.frames[t.elements.ids[&2]].width, 90.);
+    assert_eq!(t.frame_by_id(2).width, 90.);
     assert_eq!(t.layers.runs[t.elements.ids[&4]].metrics.size, 18.);
     t.seal().unwrap();
 }
@@ -917,7 +911,7 @@ fn a_dropped_terminal_width_cannot_rewind_hover_metrics_or_new_scroll_input() {
     t.sample_motion(end - Duration::from_micros(1));
     let before = seal(&mut t);
     let saved = before.rasterize().unwrap();
-    let prior = t.layers.frames[text_key].width;
+    let prior = t.frame(text_key).width;
     let key = before.hits.target_at(before.viewport, 52., 3.).unwrap().0;
     let inbox = Inbox::default();
     let mut hover = Selection::default();
@@ -935,14 +929,14 @@ fn a_dropped_terminal_width_cannot_rewind_hover_metrics_or_new_scroll_input() {
         plain.upload(&doc(px(1, 900.), offset, 20.)).unwrap();
         let expected = seal(&mut plain);
         assert!(s.rasterize().unwrap() == expected.rasterize().unwrap());
-        assert!(t.layers.frames[text_key].width > prior);
+        assert!(t.frame(text_key).width > prior);
         assert_eq!(t.layers.runs[text_key].metrics.size, 20.);
         assert_eq!(t.layers.scroll.view(port).offset(), [offset as f32, 0.]);
         assert_eq!(
             s.hits.target_at(s.viewport, 202. - offset as f32, 3.),
             Some((key, 5, 2., 3.))
         );
-        let x = plain.layers.frames[plain.elements.ids[&6]].x - offset as f32 + 2.;
+        let x = plain.frame_by_id(6).x - offset as f32 + 2.;
         let (_, id, u, v) = s.hits.target_at(s.viewport, x, 3.).unwrap();
         assert_eq!((id, u, v), (6, 2., 3.));
         if retry {

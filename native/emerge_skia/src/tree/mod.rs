@@ -1164,11 +1164,12 @@ impl Tree {
         }
     }
     pub fn frames(&self) -> impl Iterator<Item = (u64, Rect)> + '_ {
+        self.resolve_frames();
         self.elements
             .slots
             .iter()
             .filter(|(_, n)| n.detached.is_none() && !n.private())
-            .filter_map(|(k, n)| Some((n.id, *self.layers.frames.get(k)?)))
+            .filter_map(|(k, n)| Some((n.id, self.layers.frames.get(k)?.get())))
     }
     pub(crate) fn layout_entries(&self) -> [usize; 3] {
         [
@@ -1192,6 +1193,11 @@ impl Tree {
         self.layers.layout_time = std::time::Duration::ZERO;
         self.layout(width, height, 1.)?;
         Ok(self.layers.layout_time)
+    }
+    /// Separate end-to-end control for the native comparison (no sealing or raster).
+    #[cfg(feature = "layout-timing")]
+    pub fn bench_collect(&mut self, width: f32, height: f32) -> Result<(), String> {
+        self.refresh(width, height, 1.)
     }
     pub(crate) fn layout_with_work(
         &mut self,

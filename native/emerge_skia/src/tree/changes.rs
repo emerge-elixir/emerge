@@ -227,6 +227,24 @@ impl Layers {
             self.exits.visual_changed(k);
             out.prepare_material(e, k);
             let depth = e.depth(k);
+            if self.has_deferred_paint
+                && (e.slots[k].stats.draw.needs_world() || e.slots[k].stats.mounts != 0)
+            {
+                // A draw-only edit can be the first world reader below an
+                // unpainted branch. Reopen its highest deferred boundary, even
+                // when the edit itself would only have scheduled Compose.
+                let mut ancestor = Some(k);
+                let mut wake = None;
+                while let Some(p) = ancestor {
+                    if self.paint.get(p).is_some_and(|ctx| ctx.deferred_children) {
+                        wake = Some(p);
+                    }
+                    ancestor = e.slots[p].parent;
+                }
+                if let Some(p) = wake {
+                    self.enqueue(Pass::PaintContext, p, e);
+                }
+            }
             if e.slots[k].change.wrap_operand != WrapFit::Clean {
                 self.enqueue(Pass::Measure, k, e);
             }

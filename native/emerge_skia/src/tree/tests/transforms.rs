@@ -128,8 +128,8 @@ fn five_readers_keep_the_composed_turn_and_zoom_but_share_the_layout_slot() {
                     inbox.collect(&mut t, true);
                 }
                 t.refresh(96., 64., 1.).unwrap();
-                assert_eq!(t.layers.frames[k], rect(0., 0., 24., 48.));
-                assert_eq!(t.layers.frames[t.elements.ids[&3]].x, 24.);
+                assert_eq!(t.frame(k), rect(0., 0., 24., 48.));
+                assert_eq!(t.frame_by_id(3).x, 24.);
                 assert_eq!(
                     t.elements.attrs[k].pose.degrees().rem_euclid(360.),
                     90. + angle as f32
@@ -192,12 +192,12 @@ fn root_offers_swap_on_quarter_turns_and_descendants_keep_the_local_box_on_resiz
         t.patch(&set(1, 4, root(d))).unwrap();
         t.refresh(w, h, z).unwrap();
         let k = t.elements.ids[&1];
-        assert_eq!(t.layers.frames[k], rect(0., 0., w, h));
+        assert_eq!(t.frame(k), rect(0., 0., w, h));
         let (rw, rh) = if d == 0. { (w, h) } else { (h, w) };
         let (dx, dy) = ((w - rw) * 0.5, (h - rh) * 0.5);
         assert_eq!(t.layers.paint[k].frame, rect(dx, dy, rw, rh));
         assert_eq!(
-            t.layers.frames[t.elements.ids[&2]],
+            t.frame_by_id(2),
             rect(dx + rw - 30. * z, dy + rh - 10. * z, 30. * z, 10. * z)
         );
     }

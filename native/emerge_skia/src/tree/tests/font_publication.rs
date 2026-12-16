@@ -307,7 +307,7 @@ fn a_moved_label_selects_its_new_parents_200_or_400_face_unless_overridden() {
             ]),
         );
         let pixels = frame(&mut t).rasterize().unwrap();
-        (pixels, t.layers.frames[t.elements.ids[&4]])
+        (pixels, t.frame_by_id(4))
     });
     assert!(light.0 != regular.0);
     assert_ne!(light.1.width, regular.1.width);
@@ -346,7 +346,7 @@ fn a_moved_label_selects_its_new_parents_200_or_400_face_unless_overridden() {
             t.layers.runs[t.elements.ids[&4]].metrics.face.weight,
             weight
         );
-        assert_eq!(t.layers.frames[t.elements.ids[&4]], expected.1);
+        assert_eq!(t.frame_by_id(4), expected.1);
         assert!(s.rasterize().unwrap() == expected.0);
         let x = expected.1.width - 1.;
         assert_eq!(
@@ -411,7 +411,7 @@ fn a_synthetic_italic_run_pays_for_ink_beyond_the_advance() {
         assert!(width > advance);
         assert_eq!(run.metrics.left, left);
         assert_eq!(run.metrics.width, width);
-        assert_eq!(t.layers.frames[k].width, width);
+        assert_eq!(t.frame(k).width, width);
         let hit = |x| {
             s.hits
                 .target_at(s.viewport, x, 5.)
@@ -507,8 +507,8 @@ fn a_late_face_and_turn_use_the_current_visual_run_not_the_last_occupied_box() {
             overhang |= width > advance;
             let (sin, cos) = (angle as f32).to_radians().sin_cos();
             let (x, y) = (width * cos + height * sin, width * sin + height * cos);
-            let occupied = t.layers.frames[key];
-            let fill = t.layers.frames[t.elements.ids[&3]];
+            let occupied = t.frame(key);
+            let fill = t.frame_by_id(3);
             assert!(
                 (occupied.width - x).abs() < 0.001 && (occupied.height - y).abs() < 0.001,
                 "{occupied:?} vs {x},{y}"
@@ -532,7 +532,7 @@ fn a_late_face_and_turn_use_the_current_visual_run_not_the_last_occupied_box() {
             let pixels = scene.rasterize().unwrap();
             assert!(pixels == seal(&mut plain).rasterize().unwrap());
             for (id, rect) in plain.frames() {
-                assert_eq!(t.layers.frames[t.elements.ids[&id]], rect);
+                assert_eq!(t.frame_by_id(id), rect);
             }
             let (pinned, expected) = old.get_or_insert((scene, pixels));
             assert!(pinned.rasterize().unwrap() == *expected);

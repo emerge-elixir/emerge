@@ -162,13 +162,10 @@ fn check_lines(axis: u8, kind: u8, even: bool) {
             cold.upload(&line_tree(&case, axis, kind)).unwrap();
             case.settle(&mut cold).unwrap();
             for (id, f) in cold.frames() {
-                assert_eq!(
-                    live.layers.frames[live.elements.ids[&id]], f,
-                    "seed {seed} step {step} id {id}"
-                );
+                assert_eq!(live.frame_by_id(id), f, "seed {seed} step {step} id {id}");
             }
             for (k, (x, y, w)) in case.kids.iter().zip(expected(&case)) {
-                let f = live.layers.frames[live.elements.ids[&k.id]];
+                let f = live.frame_by_id(k.id);
                 let actual = if axis == 1 {
                     [f.x, f.y, f.width]
                 } else {

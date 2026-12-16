@@ -80,7 +80,7 @@ fn withdrawing_a_held_weight_releases_470_to_the_passive_peer() {
                 plain.refresh(w * scale, h * scale, scale).unwrap();
                 let d = plain.seal().unwrap();
                 for (i, expected) in sizes.into_iter().enumerate() {
-                    let f = t.layers.frames[t.elements.ids[&(2 + i as u64)]];
+                    let f = t.frame_by_id(2 + i as u64);
                     let v = if axis == 1 { f.width } else { f.height };
                     assert!(
                         (f64::from(v / scale) - expected).abs() < 0.001,

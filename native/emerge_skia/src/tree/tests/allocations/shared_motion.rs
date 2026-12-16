@@ -342,7 +342,7 @@ fn run(c: Counter) {
         t.refresh(1024., 1024., 1.).unwrap();
         drop(t.seal().unwrap());
         assert_eq!(
-            t.layers.frames[t.elements.ids[&4]].width,
+            t.frame_by_id(4).width,
             (if coupled { 1020. } else { 1024. }) / owners as f32
         );
         assert!(!t.motion_active());
@@ -378,8 +378,8 @@ fn run(c: Counter) {
         t.sample_motion(when);
         t.refresh(1024., 1024., 1.).unwrap();
         drop(t.seal().unwrap());
-        assert_eq!(t.layers.frames[t.elements.ids[&2]].width, 1024.);
-        assert_eq!(t.layers.frames[t.elements.ids[&4]].width, 4.);
+        assert_eq!(t.frame_by_id(2).width, 1024.);
+        assert_eq!(t.frame_by_id(4).width, 4.);
         assert!(!t.motion_active());
         measure_active_retarget(&c, &mut p, &mut t, nodes, owners, when, true);
     }
@@ -501,7 +501,7 @@ fn measure_active_retarget(
         let s = t.seal().unwrap();
         t.motion_endpoints().observe(at(ts));
         for (id, w) in [2, 4, changed].into_iter().zip(expected) {
-            assert!((t.layers.frames[t.elements.ids[&id]].width - w).abs() < 0.002);
+            assert!((t.frame_by_id(id).width - w).abs() < 0.002);
         }
         s
     };
@@ -547,7 +547,7 @@ fn measure_retarget(
         t.refresh(1024., 1024., 1.).unwrap();
         let s = t.seal().unwrap();
         t.motion_endpoints().observe(ts);
-        let width = |id| t.layers.frames[t.elements.ids[&id]].width;
+        let width = |id| t.frame_by_id(id).width;
         assert!(
             (width(n) - loop_width).abs() < 0.002
                 && (width(4) - (1024. - loop_width) / owners as f32).abs() < 0.002,
@@ -603,8 +603,8 @@ fn assert_plain(n: u64, owners: u64, kind: &str, u: f64, s: &Scene, t: &Tree) {
         .chain(4..4 + owners)
         .chain(matches!(kind, "independent" | "coupled" | "upward").then_some(n))
     {
-        let actual = t.layers.frames[t.elements.ids[&id]];
-        let expected = d.layers.frames[d.elements.ids[&id]];
+        let actual = t.frame_by_id(id);
+        let expected = d.frame_by_id(id);
         if matches!(kind, "coupled" | "upward") {
             assert!(
                 (actual.x - expected.x).abs() < 0.002
