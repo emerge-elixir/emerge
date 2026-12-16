@@ -162,6 +162,15 @@ Each credit owns its DMA-BUF and optional fence until the last holder retires.
 An exhausted producer coalesces pending edits rather than overwriting leased ink.
 The producer API does not select or qualify a receiving video reader.
 
+The native release callback can return a credit before `LeaseOwner` has
+removed the releasing lease from its capacity count. If the relay receives
+an export in this interval and reservation returns `{:caller_owned,
+:capacity}`, it keeps that single unissued export on its existing native
+credit. Only a successful retirement notification from this owner wakes
+issuance. New arrivals while waiting follow `:drop_new`; disconnect or
+shutdown releases the unissued token. A transferred token is never retried
+or released by the relay.
+
 ## Emerge-to-Emerge transport
 
 Use Membrane rather than an application mailbox bridge:

@@ -131,13 +131,26 @@ defmodule EmergeSkia.HeadlessPrimeSession do
   end
 
   @impl true
-  def handle_info({@internal_frame_message, frame}, %{mode: :open} = state) when is_list(frame) do
+  def handle_info(
+        {@internal_frame_message, frame},
+        %{mode: :open, awaiting_retirement: nil} = state
+      )
+      when is_list(frame) do
     {:noreply, forward_frame(frame, state)}
   end
 
   def handle_info({@internal_frame_message, frame}, state) when is_list(frame) do
+    # Preserve drop_new if another credit returns before the waiting frame issues.
     release_unissued_frame(frame)
     {:noreply, state}
+  end
+
+  def handle_info(
+        {:video_interop_lease_released, owner, _, _, _},
+        %{lease_owner: owner, mode: :open, awaiting_retirement: frame} = state
+      )
+      when is_list(frame) do
+    {:noreply, forward_frame(frame, %{state | awaiting_retirement: nil})}
   end
 
   def handle_info(
@@ -171,7 +184,7 @@ defmodule EmergeSkia.HeadlessPrimeSession do
   def handle_info({:EXIT, owner, :normal}, %{lease_owner: owner} = state), do: {:noreply, state}
 
   def handle_info({:EXIT, owner, reason}, %{lease_owner: owner} = state) do
-    finish_shutdown(state, {:lease_owner_exit, reason})
+    finish_shutdown(close_destination(state), {:lease_owner_exit, reason})
   end
 
   def handle_info(
@@ -220,7 +233,7 @@ defmodule EmergeSkia.HeadlessPrimeSession do
         abandonment_guard_factory: {__MODULE__, :new_abandonment_guard, [release_dispatcher]},
         max_active: max_active,
         notify: self(),
-        notify_releases: false
+        notify_releases: true
       )
 
     case lease_owner_result do
@@ -238,6 +251,7 @@ defmodule EmergeSkia.HeadlessPrimeSession do
                renderer: renderer,
                completion: :atomics.new(1, signed: false),
                lease_owner: lease_owner,
+               awaiting_retirement: nil,
                release_dispatcher: release_dispatcher,
                destination: destination,
                destination_monitor: destination_monitor,
@@ -371,6 +385,12 @@ defmodule EmergeSkia.HeadlessPrimeSession do
 
         deliver_issued_frame(frame, video_frame, state)
 
+      {:error, {:caller_owned, :capacity}} ->
+        # The release executor can return native credit before LeaseOwner
+        # retires its entry. Keep this unissued export on its existing credit
+        # until the owner reports retirement. Never retry a transferred token.
+        %{state | awaiting_retirement: frame}
+
       {:error, {:caller_owned, _reason}} ->
         release_backend_token(backend_token)
         state
@@ -416,7 +436,8 @@ defmodule EmergeSkia.HeadlessPrimeSession do
 
   defp close_destination(%{destination: {:external, _pid}} = state) do
     if state.destination_monitor, do: Process.demonitor(state.destination_monitor, [:flush])
-    %{state | destination: :disconnected, destination_monitor: nil}
+    if state.awaiting_retirement, do: release_unissued_frame(state.awaiting_retirement)
+    %{state | destination: :disconnected, destination_monitor: nil, awaiting_retirement: nil}
   end
 
   defp close_destination(state), do: state

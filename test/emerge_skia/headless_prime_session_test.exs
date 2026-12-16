@@ -62,6 +62,73 @@ defmodule EmergeSkia.HeadlessPrimeSessionTest do
     refute HeadlessPrimeSession.running?(session)
   end
 
+  test "a native frame arriving during final release waits for lease retirement" do
+    alias VideoInterop.{DMABuf, LeaseOwner}
+    target = self()
+    first = make_ref()
+    second = make_ref()
+
+    release = fn token ->
+      send(target, {:credit_returned, token, self()})
+
+      receive do
+        :finish_release -> :ok
+      after
+        5_000 -> {:error, :stalled}
+      end
+    end
+
+    {:ok, owner} = LeaseOwner.start_link(max_active: 1, release: release, notify: target)
+    {:ok, old} = LeaseOwner.issue(owner, first)
+    :ok = VideoInterop.release(old)
+    assert_receive {:credit_returned, ^first, executor}, 1_000
+    assert %{active_leases: 1, active_holders: 0} = LeaseOwner.stats(owner)
+
+    state = %{
+      mode: :open,
+      destination: {:external, target},
+      frame_message: "emerge_skia_frame",
+      lease_owner: owner,
+      awaiting_retirement: nil
+    }
+
+    descriptor = %DMABuf.Descriptor{
+      objects: [%DMABuf.Object{fd: 0, size: 4096, modifier: 0}],
+      layers: []
+    }
+
+    frame = [
+      {"width", 2},
+      {"height", 2},
+      {"sequence", 2},
+      {"descriptor", descriptor},
+      {"acquire_sync", :implicit},
+      {"backend_token", second}
+    ]
+
+    assert {:noreply, waiting} =
+             HeadlessPrimeSession.handle_info({"emerge_skia_internal_prime_frame", frame}, state)
+
+    assert waiting.awaiting_retirement == frame
+    refute_received {:emerge_skia_frame, _}
+    assert %{active_leases: 1, active_holders: 0} = LeaseOwner.stats(owner)
+    unrelated = {:video_interop_lease_released, self(), make_ref(), nil, %{}}
+    assert {:noreply, ^waiting} = HeadlessPrimeSession.handle_info(unrelated, waiting)
+
+    send(executor, :finish_release)
+    assert_receive {:video_interop_lease_released, ^owner, _, _, _} = retired, 1_000
+    assert {:noreply, ^state} = HeadlessPrimeSession.handle_info(retired, waiting)
+    assert_receive {:emerge_skia_frame, %VideoInterop.Frame{storage: ^descriptor} = delivered}
+    assert {:noreply, ^state} = HeadlessPrimeSession.handle_info(retired, state)
+    refute_received {:emerge_skia_frame, _}
+    assert %{active_leases: 1, active_holders: 1} = LeaseOwner.stats(owner)
+    :ok = VideoInterop.release(delivered)
+    assert_receive {:credit_returned, ^second, ^executor}, 1_000
+    send(executor, :finish_release)
+    assert_receive {:video_interop_lease_released, ^owner, _, %{sequence: 2}, _}, 1_000
+    assert :ok = LeaseOwner.close(owner)
+  end
+
   test "a dead session without proven completion never reports successful cleanup" do
     pid = spawn(fn -> :ok end)
     monitor = Process.monitor(pid)
