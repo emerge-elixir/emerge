@@ -2461,6 +2461,8 @@ fn local_point(x: f32, y: f32, origin: [f32; 2], scale: f32) -> [f64; 2] {
 pub(crate) struct Scene {
     #[cfg(feature = "bench-diagnostics")]
     pub(super) layer: Option<layer_probe::Layer>,
+    #[cfg(feature = "bench-diagnostics")]
+    pub(super) draw_turn: u64,
     pub(crate) has_video: bool,
     pub(crate) video: Option<Arc<crate::video_frames::Pose>>,
     pub(crate) size_frame: motion::size::Frame,
@@ -2476,6 +2478,15 @@ pub(crate) struct Scene {
     pub navigation: Option<Navigation>,
 }
 impl Scene {
+    #[cfg(any(
+        feature = "bench-diagnostics",
+        all(target_os = "linux", any(feature = "opengl", feature = "vulkan"))
+    ))]
+    fn replay(&self) -> recording::Replay<'_> {
+        recording::Replay::root(self.hits.tables())
+            .values(self.exit_frame.values.as_deref())
+            .video(self.video.as_deref())
+    }
     #[cfg(test)]
     pub(super) fn shares_order(&self, b: &Self, k: Key, side: usize) -> bool {
         self.hits
@@ -2725,6 +2736,8 @@ impl Tree {
         let scene = Scene {
             #[cfg(feature = "bench-diagnostics")]
             layer,
+            #[cfg(feature = "bench-diagnostics")]
+            draw_turn: o.probe.draw_turn,
             has_video: self
                 .root
                 .is_some_and(|k| self.elements.slots[k].stats.draw.has_video()),

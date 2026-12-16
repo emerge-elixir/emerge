@@ -77,7 +77,7 @@ pub(in crate::tree::paint) struct Tables {
     used: [usize; 2],
     pub picture: u64,
     version: u64,
-    session: Option<Arc<()>>,
+    pub(in crate::tree::paint) session: Option<Arc<()>>,
 }
 impl Tables {
     pub fn same_picture(&self, b: &Self) -> bool {

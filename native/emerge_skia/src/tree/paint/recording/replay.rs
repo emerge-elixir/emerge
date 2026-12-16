@@ -14,6 +14,10 @@ pub(in crate::tree::paint) struct Replay<'a> {
     pub children: Option<Children<'a>>,
     outer: Option<&'a Boundary<'a>>,
     pub limit: Option<pose::Aperture>,
+    #[cfg(feature = "bench-diagnostics")]
+    pub visible: Option<&'a std::cell::RefCell<layer_probe::visible::Trace>>,
+    #[cfg(feature = "bench-diagnostics")]
+    pub selected: u8,
 }
 struct Boundary<'a> {
     parent: Option<&'a Boundary<'a>>,
@@ -61,8 +65,27 @@ impl<'a> Replay<'a> {
             video: None,
             values: None,
             pass: Pass::Color,
+            #[cfg(feature = "bench-diagnostics")]
+            visible: None,
+            #[cfg(feature = "bench-diagnostics")]
+            selected: 0,
             outer: None,
             limit: None,
+        }
+    }
+    #[cfg(feature = "bench-diagnostics")]
+    pub(super) fn observer(self) -> Option<&'a std::cell::RefCell<layer_probe::visible::Trace>> {
+        if self.outer.is_some() {
+            None
+        } else {
+            self.visible
+        }
+    }
+    #[cfg(feature = "bench-diagnostics")]
+    pub(super) fn covered(self, selected: u8) -> Self {
+        Self {
+            selected: self.selected | selected,
+            ..self
         }
     }
     pub(super) fn translated(self, delta: [f32; 2]) -> Self {

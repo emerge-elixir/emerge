@@ -1,7 +1,8 @@
-//! Forced-boundary experiment. Only built with bench-diagnostics. Track one
+//! Replay experiments. Only built with bench-diagnostics. Track one
 //! ordinary child of a plain root, not every slot in the document. The flat
 //! command comparison is a conservative experimental oracle, not the policy
 //! or the incremental versioning scheme for production.
+pub(in crate::tree) mod visible;
 use super::*;
 use skia_safe::{Canvas, Color, Image};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -84,6 +85,9 @@ pub(in crate::tree) struct Layer {
 #[derive(Default)]
 pub(in crate::tree) struct Probe {
     pub ordinal: Option<usize>,
+    pub(super) draw_turn: u64,
+    picture: u64,
+    ticket: u32,
     target: Option<Attachment>,
     open: Option<(usize, Cursor)>,
     pending: Option<Body>,
@@ -91,6 +95,14 @@ pub(in crate::tree) struct Probe {
     watch: Option<Box<[Watch; 3]>>,
 }
 impl Probe {
+    pub(super) fn issue(&mut self) -> u32 {
+        // A spent workspace stops nominating, never recycles a live ticket.
+        let Some(next) = self.ticket.checked_add(1) else {
+            return 0;
+        };
+        self.ticket = next;
+        next
+    }
     #[cfg(test)]
     pub(in crate::tree) fn watch(&mut self, keys: [Attachment; 3]) {
         self.watch = Some(Box::new(keys.map(|key| Watch {
@@ -167,6 +179,11 @@ impl Probe {
         if let Some(watch) = &mut self.watch {
             watch.iter_mut().for_each(Watch::commit);
         }
+        // A warm pan can change only bindings, not a single flat command.
+        if dirty || self.picture != picture {
+            self.draw_turn = self.draw_turn.saturating_add(1);
+            self.picture = picture;
+        }
         let old = self.installed;
         self.installed = if dirty {
             self.pending
@@ -191,7 +208,7 @@ impl Probe {
             Layer {
                 body,
                 version,
-                draw_turn: old.map_or(0, |l| l.draw_turn.saturating_add(u64::from(dirty))),
+                draw_turn: self.draw_turn,
                 picture,
                 scale,
             }
@@ -223,6 +240,7 @@ struct Entry {
 #[derive(Default)]
 pub(crate) struct LayerCache {
     entry: Option<Entry>,
+    pub(in crate::tree) visible: Option<Box<std::cell::RefCell<visible::Trace>>>,
     pub(in crate::tree) stats: Stats,
     trace_only: bool,
     verify: bool,
@@ -231,6 +249,12 @@ pub(crate) struct LayerCache {
     pub(crate) disjoint_prefix: bool,
 }
 impl LayerCache {
+    pub(in crate::tree) fn visible() -> Self {
+        Self {
+            visible: Some(Box::default()),
+            ..Self::default()
+        }
+    }
     #[cfg(test)]
     pub(in crate::tree) fn trace() -> Self {
         Self {
@@ -240,6 +264,9 @@ impl LayerCache {
     }
     #[cfg(all(target_os = "linux", any(feature = "opengl", feature = "vulkan")))]
     pub(crate) fn prime() -> Option<Self> {
+        if std::env::var_os("EMERGE_BENCH_VISIBLE").is_some() {
+            return Some(Self::visible());
+        }
         std::env::var_os("EMERGE_BENCH_LAYER")?;
         Some(Self {
             trace_only: std::env::var_os("EMERGE_BENCH_TRACE_ONLY").is_some(),
@@ -250,28 +277,37 @@ impl LayerCache {
     }
     #[cfg(all(target_os = "linux", any(feature = "opengl", feature = "vulkan")))]
     pub(crate) fn report(&self) {
-        eprintln!("layer probe {:?}", self.stats);
+        if let Some(trace) = &self.visible {
+            eprintln!("visible locals {:?}", trace.borrow().totals);
+        } else {
+            eprintln!("layer probe {:?}", self.stats);
+        }
     }
     pub(in crate::tree) fn raster(&mut self, scene: &Scene) -> Result<Vec<u8>, String> {
-        let replay = recording::Replay::root(scene.hits.tables())
-            .values(scene.exit_frame.values.as_deref())
-            .video(scene.video.as_deref());
         raster_target(scene.viewport, |canvas| {
-            self.paint(canvas, scene, false, |c, r| {
+            self.paint(canvas, scene, false, |c, replay, r| {
                 raster_range(c, &scene.drawing, replay, scene.fonts.as_ref(), r)
             })
         })
     }
     // Only called on a fresh clear, by one owner on one context. Wait for
     // actual reuse before storing. A changing body never allocates a surface.
-    pub(in crate::tree) fn paint(
+    pub(super) fn paint(
         &mut self,
         canvas: &Canvas,
         scene: &Scene,
         gpu: bool,
-        mut draw: impl FnMut(&Canvas, Range<usize>) -> Result<(), String>,
+        mut replay_range: impl FnMut(&Canvas, recording::Replay<'_>, Range<usize>) -> Result<(), String>,
     ) -> Result<(), String> {
         let end = scene.drawing.commands.len();
+        let mut replay = scene.replay();
+        if let Some(trace) = self.visible.as_deref() {
+            if trace.borrow_mut().begin(scene, canvas) {
+                replay.visible = Some(trace);
+            }
+            return replay_range(canvas, replay, 0..end);
+        }
+        let mut draw = |c: &Canvas, range| replay_range(c, replay, range);
         let Some(layer) = scene.layer.filter(|l| {
             !scene.has_video
                 && scene.video.is_none()

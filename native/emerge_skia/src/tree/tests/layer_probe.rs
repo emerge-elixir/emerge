@@ -1,5 +1,6 @@
 use super::*;
 use paint::layer_probe::{Counts, LayerCache};
+mod visible;
 
 fn fixture() -> Tree {
     let mut t = Tree::for_session(0);
@@ -89,6 +90,7 @@ fn changed_clock_clean_panel_and_equal_compose_stop() {
     );
 }
 
+#[cfg(all(target_os = "linux", any(feature = "vulkan", feature = "opengl")))]
 #[test]
 fn gpu_prefix_without_verified_disjoint_ink_stays_direct() {
     let mut t = fixture();
@@ -98,11 +100,8 @@ fn gpu_prefix_without_verified_disjoint_ink_stays_direct() {
         t.patch(&set(3, 5, text(value))).unwrap();
         let scene = frame(&mut t);
         assert!(scene.layer.is_some());
-        cache
-            .paint(target.canvas(), &scene, true, |_, range| {
-                assert_eq!(range.start, 0);
-                Ok(())
-            })
+        GeometryPainter::default()
+            .record_probe(target.canvas(), &scene, &mut cache)
             .unwrap();
     }
     assert_eq!((cache.stats.direct, cache.stats.opportunities), (3, 0));

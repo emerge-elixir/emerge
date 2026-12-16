@@ -232,6 +232,10 @@ impl Body {
 pub(in crate::tree) struct Local {
     pub(in crate::tree::paint) key: Option<Attachment>,
     pub(super) stamp: u64,
+    // The publication of this complete program, not the port invalidation
+    // revision. Zero for open shells that borrow a window or another binding.
+    #[cfg(feature = "bench-diagnostics")]
+    closed: u32,
     pub(super) origin: [f32; 2],
     body: Body,
     span: Option<SpanInput>,
@@ -483,7 +487,32 @@ impl Children<'_> {
         glyphs: &mut impl FnMut(&skia_safe::Canvas, GlyphPaintRun, &Paint) -> Result<(), String>,
         replay: Replay<'_>,
     ) -> Result<(), String> {
+        #[cfg(feature = "bench-diagnostics")]
+        let observer = replay.observer().and_then(|trace| {
+            layer_probe::visible::View::at(canvas, replay.limit).map(|view| (trace, view))
+        });
         self.find(false, |r| {
+            #[cfg(feature = "bench-diagnostics")]
+            let replay = if r.closed != 0
+                && let Some((trace, view)) = &observer
+                && let Body::Ink(d, extent) = &r.body
+            {
+                let selected = trace.borrow_mut().observe(
+                    view,
+                    replay.selected,
+                    layer_probe::visible::Program {
+                        attachment: r.key.expect("sealed local"),
+                        offset: r.origin,
+                        version: r.closed,
+                        own: r.own.expect("recorded ink").0,
+                        bounds: extent.resolved(d, r.child_bounds),
+                        counts: r.counts,
+                    },
+                );
+                replay.covered(selected)
+            } else {
+                replay
+            };
             r.draw_with(canvas, glyphs, replay.with_children(r.children()))
                 .err()
         })
@@ -667,6 +696,21 @@ impl Cache {
                     }
                 }
                 if s == 0 {
+                    #[cfg(feature = "bench-diagnostics")]
+                    {
+                        // Fresh ticket even when own ink survived but the child
+                        // order was replaced. Copies in the frozen order keep it.
+                        let p = l.parts.at(k);
+                        row.closed = if p.separate_body
+                            && !p.coupled
+                            && !p.defer_clips
+                            && !p.media_subtree
+                        {
+                            out.probe.issue()
+                        } else {
+                            0
+                        };
+                    }
                     l.projected[k].drawing = row;
                 } else {
                     l.hit_locals.insert(k, row);
