@@ -11,8 +11,14 @@ const MAX: usize = 64;
 #[derive(Clone, Copy, Debug)]
 pub(in crate::tree) enum Mode {
     Rows,
-    Strips,
-    Overlap,
+    Strips(Transfer),
+    Overlap(Transfer),
+}
+#[derive(Clone, Copy, Debug)]
+pub(in crate::tree) enum Transfer {
+    Blend,
+    Src,
+    Copy,
 }
 #[derive(Default, Debug, Clone, Copy)]
 pub(in crate::tree) struct Stats {
@@ -28,12 +34,32 @@ struct Entry {
     image: Image,
 }
 impl Entry {
-    fn draw(&self, canvas: &Canvas) {
-        canvas.draw_image(
-            &self.image,
-            (self.rect.left as f32, self.rect.top as f32),
-            None,
-        );
+    fn draw(&self, canvas: &Canvas, mode: Mode, overlap: IRect) {
+        let at = (self.rect.left as f32, self.rect.top as f32);
+        match mode {
+            Mode::Rows | Mode::Overlap(Transfer::Blend) | Mode::Strips(Transfer::Blend) => {
+                canvas.draw_image(&self.image, at, None);
+            }
+            Mode::Overlap(Transfer::Src) | Mode::Strips(Transfer::Src) => {
+                let mut paint = Paint::default();
+                paint.set_blend_mode(skia_safe::BlendMode::Src);
+                canvas.draw_image(&self.image, at, Some(&paint));
+            }
+            Mode::Overlap(Transfer::Copy) | Mode::Strips(Transfer::Copy) => {
+                // write_pixels ignores the CTM and clip. Only copy the exact
+                // intersection, in device coordinates, on this raster target.
+                let pixels = self.image.peek_pixels().unwrap();
+                let src = overlap.with_offset((-self.rect.left, -self.rect.top));
+                let piece = pixels.extract_subset(src).unwrap();
+                let top = overlap.top + canvas.local_to_device_as_3x3().translate_y() as i32;
+                assert!(canvas.write_pixels(
+                    piece.info(),
+                    piece.bytes().unwrap(),
+                    piece.row_bytes(),
+                    (overlap.left, top)
+                ));
+            }
+        }
     }
     fn bytes(&self) -> usize {
         4 * self.image.width() as usize * self.image.height() as usize
@@ -104,7 +130,7 @@ impl State {
         };
         let hit = self.entries.iter().find_map(|e| {
             let overlap = IRect::intersect(&area, &e.rect)?;
-            if (e.rect != area && !matches!(self.mode, Mode::Overlap))
+            if (e.rect != area && !matches!(self.mode, Mode::Overlap(_)))
                 || overlap.width() != area.width()
                 || overlap.height() * 2 < area.height()
             {
@@ -120,7 +146,7 @@ impl State {
         if let Some((e, overlap)) = hit {
             self.stats.hits += 1;
             self.stats.reused += pixels(overlap);
-            e.draw(canvas);
+            e.draw(canvas, self.mode, overlap);
             if overlap.top > area.top {
                 direct(
                     canvas,
@@ -147,7 +173,7 @@ impl State {
             self.stats.direct += pixels(area);
             return direct(canvas, area);
         }
-        if matches!(self.mode, Mode::Overlap) {
+        if matches!(self.mode, Mode::Overlap(_)) {
             self.entries.clear();
             self.bytes = 0;
         }
@@ -174,7 +200,7 @@ impl State {
             image: surface.image_snapshot(),
         };
         if matches!(self.mode, Mode::Rows) {
-            entry.draw(canvas);
+            entry.draw(canvas, self.mode, area);
         }
         self.entries.push(entry);
         self.bytes += bytes;
@@ -237,7 +263,7 @@ impl Probe<'_> {
         }
         let mut draw = |c: &Canvas, r: &Local| r.draw(c, glyphs, replay);
         match state.mode {
-            Mode::Strips => {
+            Mode::Strips(_) => {
                 let mut top = port.top;
                 while top < port.bottom {
                     let bottom = (top.div_euclid(64) * 64 + 64).min(port.bottom);
@@ -260,7 +286,7 @@ impl Probe<'_> {
                 }
                 Ok(())
             }
-            Mode::Overlap => state.region(canvas, port, &rows, draw),
+            Mode::Overlap(_) => state.region(canvas, port, &rows, draw),
             Mode::Rows => rows.iter().try_for_each(|row| {
                 let Some(area) = IRect::intersect(&row.1, &port) else {
                     return Ok(());

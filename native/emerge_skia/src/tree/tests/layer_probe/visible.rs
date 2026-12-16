@@ -1,7 +1,7 @@
 use super::*;
 use paint::{
     layer_probe::visible::Counts,
-    scroll_probe::{Cache, Mode},
+    scroll_probe::{Cache, Mode, Transfer},
 };
 use scrolling::{recordings::move_to, set_input, visibility::list};
 
@@ -50,6 +50,14 @@ fn cards_visible_work() {
     }
 }
 
+const MODES: [Mode; 6] = [
+    Mode::Overlap(Transfer::Blend),
+    Mode::Strips(Transfer::Blend),
+    Mode::Overlap(Transfer::Src),
+    Mode::Strips(Transfer::Src),
+    Mode::Overlap(Transfer::Copy),
+    Mode::Strips(Transfer::Copy),
+];
 fn verify_scroll(t: &Tree, s: &Scene, caches: &[Cache], dy: f64) {
     let direct = s.rasterize().unwrap();
     for (i, c) in caches.iter().enumerate() {
@@ -85,10 +93,7 @@ fn cards_overlap() {
         (0..128).map(|i| offset(false, i)).collect(),
         (0..128).map(|i| offset(true, i)).collect(),
     ] {
-        let caches = [
-            Cache::new(Mode::Overlap, true),
-            Cache::new(Mode::Strips, true),
-        ];
+        let caches = MODES.map(|m| Cache::new(m, true));
         if serial != 0 {
             drop(scroll_cards(&mut t, 0., serial));
             serial += 1;
@@ -99,7 +104,7 @@ fn cards_overlap() {
             serial += 1;
             verify_scroll(&t, &s, &caches, dy);
         }
-        for (cache, height) in caches.iter().zip([398, 64]) {
+        for (cache, height) in caches.iter().zip([398, 64].into_iter().cycle()) {
             let stats = cache.stats();
             assert!(stats.hits > 0 && stats.stores > 0);
             assert_eq!(
@@ -118,9 +123,11 @@ fn cards_scroll_cost() {
     let mut t = cards();
     let mut serial = 0;
     for moving in [false, true] {
-        let mut modes = [None, Some(Mode::Overlap), Some(Mode::Strips)];
+        let mut modes = std::iter::once(None)
+            .chain(MODES.map(Some))
+            .collect::<Vec<_>>();
         for round in 0..=31 {
-            for mode in modes {
+            for &mode in &modes {
                 drop(scroll_cards(&mut t, 0., serial));
                 let cache = mode.map(|m| Cache::new(m, false));
                 let mut ns: [u128; 128] = std::array::from_fn(|i| {
@@ -165,11 +172,10 @@ fn cards_scroll_cost() {
 #[test]
 fn scroll_rows_and_overlap_match_the_selected_list() {
     let mut t = document(100, false, false);
-    let caches = [
-        Cache::new(Mode::Rows, true),
-        Cache::new(Mode::Overlap, true),
-        Cache::new(Mode::Strips, true),
-    ];
+    let caches = std::iter::once(Mode::Rows)
+        .chain(MODES)
+        .map(|m| Cache::new(m, true))
+        .collect::<Vec<_>>();
     let s = install(&mut t, false);
     verify_scroll(&t, &s, &caches, 0.);
     for (i, dy) in [30., 31., 180., 181., 30.].into_iter().enumerate() {
@@ -197,8 +203,8 @@ fn scroll_storage_sweep() {
     let mut t = document(20_000, false, false);
     let caches = [
         Cache::new(Mode::Rows, true),
-        Cache::new(Mode::Overlap, true),
-        Cache::new(Mode::Strips, true),
+        Cache::new(Mode::Overlap(Transfer::Copy), true),
+        Cache::new(Mode::Strips(Transfer::Copy), true),
     ];
     let mut plateau = None;
     for i in 0..5000 {
