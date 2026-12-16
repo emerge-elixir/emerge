@@ -228,6 +228,14 @@ sweep (median / p95). Sweep still falls short in both series.
 This remains opt-in diagnostics for simple vertical windows. Keep unknown
 backdrops, unsupported scopes and uncertain sampling direct.
 
+[GPU port checkpoint][gpu-port]: capture a strict Ganesh subset before
+chrome, without borrowing an export between frames. All 18 reuse cases
+on Cards and a new invoice ledger cleared 20% at both percentiles on
+GL, tiled Vulkan and linear Vulkan PRIME. Both devices passed 6,192
+post-handoff frame comparisons in total. Tiled Cards jumps still showed
+an unresolved p95 cost without any stores. Keep selection diagnostic only;
+isolate that tail and qualify GPU pricing and residency before rollout.
+
 - [ ] Hook [Window and selected segments][window] after existing projection.
       Compare direct replay, whole local rows, then fixed content-space strips
       or tiles spanning rows under **equal byte caps**. Keep the port clip,
@@ -444,6 +452,7 @@ public policy knobs.
 [trace]: ../native/emerge_skia/src/tree/tests/layer_probe.rs
 [visible]: checkpoints/performance/visible-scroll.md
 [auto-port]: checkpoints/performance/automatic-port.md
+[gpu-port]: checkpoints/performance/port-gpu.md
 [layers]: ../native/emerge_skia/src/tree/layers.rs
 [paint]: ../native/emerge_skia/src/tree/paint.rs
 [scroll]: retained-scroll-composition.md#measured-work-cards--view-source
