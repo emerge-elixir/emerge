@@ -96,6 +96,98 @@ fn two_sites_in_a_recording_rebind_and_pin_independently() {
 }
 
 #[test]
+fn fitted_bitmap_tiles_keep_the_intrinsic_period_at_reduced_paint_scale() {
+    // GRID has 10 x 6 source pixels. At half scale a cold fit decodes 5 x 3
+    // pixels and each tile must still occupy exactly 5 x 3 device pixels.
+    let decode = |tree: &mut Tree, l: &mut Loader, w: f32, h: f32| {
+        load(tree, l);
+        tree.refresh(w, h, 1.).unwrap();
+        fit(tree, l, (5, 3));
+        tree.refresh(w, h, 1.).unwrap();
+        tree.seal().unwrap()
+    };
+    let mut tile = Tree::default();
+    tile.upload(&upload(&[node(
+        1,
+        9,
+        block(&[path(GRID), px(1, 5.), px(2, 3.)]),
+        &[],
+    )]))
+    .unwrap();
+    let bytes = decode(&mut tile, &mut image_loader(true, 0), 5., 3.)
+        .rasterize()
+        .unwrap();
+    for mode in [2, 3, 4] {
+        let attrs = |zoom| {
+            block(&[
+                px(1, 40.),
+                px(2, 24.),
+                number(34, zoom),
+                file(GRID, mode),
+                vec![40, 1],
+            ])
+        };
+        let wire = upload(&[
+            node(2, 3, block(&[px(1, 40.), px(2, 24.), vec![7, 1]]), &[1]),
+            node(1, 4, attrs(0.5), &[]),
+        ]);
+        let mut eager = Tree::default();
+        eager.upload(&wire).unwrap();
+        load(&mut eager, &mut loader());
+        eager.refresh(40., 24., 1.).unwrap();
+        let full = eager.seal().unwrap().rasterize().unwrap();
+        for headroom in [0, 80] {
+            let mut live = Tree::for_session(headroom);
+            let mut detached = Tree::with_headroom(headroom);
+            let mut p = Publisher::new(headroom);
+            p.apply(&wire, 1.).unwrap().install(&mut live);
+            detached.upload(&wire).unwrap();
+            for (installed, tree) in [(true, &mut live), (false, &mut detached)] {
+                let mut loader = image_loader(true, 0);
+                let scene = decode(tree, &mut loader, 40., 24.);
+                let image = scene.rasterize().unwrap();
+                for y in 0..12 {
+                    for x in 0..20 {
+                        let offset = 4 * ((y + 6) * 40 + x + 10);
+                        let texel = 4 * ((y % 3) * 5 + x % 5);
+                        let expected = if mode == 3 && y >= 3 || mode == 4 && x >= 5 {
+                            &[0; 4][..]
+                        } else {
+                            &bytes[texel..texel + 4]
+                        };
+                        assert_eq!(
+                            &image[offset..offset + 4],
+                            expected,
+                            "mode {mode} at {x},{y}"
+                        );
+                    }
+                }
+                assert_eq!(scene.hits.target_at(scene.viewport, 12., 8.).unwrap().1, 1);
+                assert!(scene.hits.target_at(scene.viewport, 9., 8.).is_none());
+                if !installed {
+                    continue; // detached export needs only one reader
+                }
+                // A larger shared decode changes the filter input, not the
+                // period or the already sealed reader's pixels.
+                let mut patch_zoom = |t: &mut Tree, zoom| {
+                    p.apply(&set(1, 4, attrs(zoom)), 1.).unwrap().install(t);
+                    t.refresh(40., 24., 1.).unwrap();
+                };
+                patch_zoom(tree, 1.);
+                fit(tree, &mut loader, (10, 6));
+                tree.refresh(40., 24., 1.).unwrap();
+                let large = tree.seal().unwrap();
+                patch_zoom(tree, 0.5);
+                assert!(!tree.waiting_for_pixels());
+                assert!(tree.seal().unwrap().rasterize().unwrap() == full);
+                assert!(scene.rasterize().unwrap() == image);
+                drop(large);
+            }
+        }
+    }
+}
+
+#[test]
 fn same_file_shares_a_decode_but_a_different_file_does_not_share_failure() {
     let mut t = Tree::with_headroom(0);
     let mut l = image_loader(true, 2);

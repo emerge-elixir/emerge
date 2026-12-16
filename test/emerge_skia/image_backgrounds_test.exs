@@ -579,6 +579,47 @@ defmodule EmergeSkia.ImageBackgroundsTest do
              frame(box.("missing.svg", :repeat), 20, 20)
   end
 
+  defp scaled_tiles(tile, fit) do
+    # Scale around the box center, then repeat the independently decoded
+    # 5 by 3 bitmap. A nonrepeating axis stops after its first tile.
+    for y <- -6..17, x <- -18..29, into: <<>> do
+      if x not in 0..19 or y not in 0..11 or (fit == :repeat_x and y >= 3) or
+           (fit == :repeat_y and x >= 5),
+         do: <<0, 0, 0, 0>>,
+         else: px(tile, 5, rem(x, 5), rem(y, 3))
+    end
+  end
+
+  for fit <- [:repeat, :repeat_x, :repeat_y] do
+    test "#{fit} preserves the 10 by 6 tile period before a half-scale paint transform" do
+      source = "test_assets/alpha_grid.png"
+      fit = unquote(fit)
+      tile = frame(image([width(px(5)), height(px(3))], source), 5, 3)
+
+      scene = fn ->
+        row([width(px(48)), height(px(24))], [
+          el([width(px(8))], none()),
+          el(
+            [
+              width(px(40)),
+              height(px(24)),
+              Transform.scale(0.5),
+              Background.image(source, fit: fit),
+              Event.on_click(:tile)
+            ],
+            none()
+          )
+        ])
+      end
+
+      expected = scaled_tiles(tile, fit)
+      assert frame(scene.(), 48, 24) == expected
+      {_, r} = Headless.mount({48, 24}, scene, [:pointer_button], decode_at_size: true)
+      Headless.pixels_matching(&(&1 == expected))
+      BoxAssertions.click(r, {20.0, 8.0}, :tile, {4.0, 4.0})
+    end
+  end
+
   test "tile modes repeat only their declared axes and leave no internal seams at fractional display scale" do
     for {src, tw, th} <- [{"sample_assets/tile_quad.svg", 2, 2}, {"test_assets/media.bmp", 9, 8}],
         scale <- [1, 1.5],

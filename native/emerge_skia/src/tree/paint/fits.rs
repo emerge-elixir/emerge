@@ -33,6 +33,7 @@ struct Draft {
     record: Record,
     size: ISize,
     src: Rect,
+    fit: ImageFit,
     slot: Slot,
 }
 
@@ -87,7 +88,14 @@ impl Fits {
     pub(super) fn new_drafts(&self) -> bool {
         self.submitted != self.drafts.len()
     }
-    pub(super) fn sample(&mut self, k: Site, r: &Record, size: ISize, src: Rect) -> Option<Slot> {
+    pub(super) fn sample(
+        &mut self,
+        k: Site,
+        r: &Record,
+        size: ISize,
+        src: Rect,
+        fit: ImageFit,
+    ) -> Option<Slot> {
         if self.recording.is_some() {
             let slot = self.slots.put(OnceLock::new());
             self.drafts.push(Draft {
@@ -95,6 +103,7 @@ impl Fits {
                 record: r.clone(),
                 size,
                 src,
+                fit,
                 slot: slot.clone(),
             });
             Some(slot)
@@ -259,7 +268,7 @@ impl Fits {
                 .expect("all fits ready");
             d.slot
                 .set(Bound {
-                    src: image::bound_crop(d.src, b, d.record.size()),
+                    src: image::bound_crop(d.src, b, d.record.size(), d.fit),
                     source: Source::Ready(b.clone()),
                 })
                 .expect("bind each recording once");
@@ -271,7 +280,7 @@ impl Fits {
             {
                 let e = &self.entries[self.index[&r.id()]];
                 let bitmap = e.pixels.as_ref().expect("all fitted inputs settled");
-                b.src = image::bound_crop(b.src, bitmap, r.size());
+                b.src = image::bound_crop(b.src, bitmap, r.size(), sample.fit);
                 b.source = Source::Ready(bitmap.clone());
             }
         }

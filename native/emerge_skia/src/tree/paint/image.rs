@@ -243,7 +243,7 @@ impl Sample {
             return None;
         }
         let pixels =
-            if let Some(slot) = target.and_then(|(r, size)| fits.sample(site, r, size, src)) {
+            if let Some(slot) = target.and_then(|(r, size)| fits.sample(site, r, size, src, fit)) {
                 Pixels::Fitted(slot)
             } else if let Source::Picture(art) = source {
                 let fits = if fit.tiled() {
@@ -502,11 +502,20 @@ impl Sample {
             ImageFit::RepeatY => (Decal, Repeat),
             _ => return false,
         };
-        let matrix = Matrix::translate((self.dst.left, self.dst.top));
+        let mut matrix = Matrix::translate((self.dst.left, self.dst.top));
         let shader = match source {
             Source::Ready(b) => {
-                b.image()
-                    .to_shader(modes, SamplingOptions::from(FilterMode::Linear), &matrix)
+                // The fitted bitmap can be smaller than the tile, or a larger
+                // cached decode may be reused. Neither changes its period.
+                let image = b.image();
+                matrix.pre_scale(
+                    (
+                        src.width / image.width() as f32,
+                        src.height / image.height() as f32,
+                    ),
+                    None,
+                );
+                image.to_shader(modes, SamplingOptions::from(FilterMode::Linear), &matrix)
             }
             Source::Picture(art) => {
                 Some(
@@ -536,7 +545,15 @@ impl Sample {
         true
     }
 }
-pub(super) fn bound_crop(src: Rect, bitmap: &BitmapRef, intrinsic: skia_safe::ISize) -> Rect {
+pub(super) fn bound_crop(
+    src: Rect,
+    bitmap: &BitmapRef,
+    intrinsic: skia_safe::ISize,
+    fit: ImageFit,
+) -> Rect {
+    if fit.tiled() {
+        return src; // intrinsic period, not a crop in bitmap texels
+    }
     let actual = bitmap.image().dimensions();
     let (sx, sy) = (
         actual.width as f32 / intrinsic.width as f32,
