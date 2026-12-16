@@ -166,8 +166,9 @@ still batches eligible warm glyphs. Check zero candidates and charges.
 The [glyph batch comparison][glyph-batch] rotates three release
 builds to measure it against both earlier automatic implementations.
 For [denied renewals][renewal], set `EMERGE_BENCH_PORT_BYTES=917504`
-in both VMs for Cards or ledger. Repeat with that variable unset to
-measure the default budget separately.
+in both VMs for Cards or ledger. At this limit GL now uses a
+[private refresh surface][private] while Vulkan still exercises denial.
+Repeat with that variable unset to measure the default budget separately.
 See the [CPU checkpoint][auto-port] for raster byte checks and synthetic
 churn controls. For `API=opengl` or `API=vulkan`,
 use the [GPU checkpoint][gpu-port] for modifier selection, DMA-BUF checks
@@ -186,6 +187,7 @@ prepared, consumed and failed targets, not snapshot captures. Record a
 frame timeout as a failed VM separately from completed timings.
 
 [ahead]: ../plans/checkpoints/performance/port-ahead.md
+[private]: ../plans/checkpoints/performance/port-private.md
 [edges]: ../plans/checkpoints/performance/port-edges.md
 [input]: ../plans/checkpoints/performance/port-input.md
 [renewal]: ../plans/checkpoints/performance/port-renewal.md

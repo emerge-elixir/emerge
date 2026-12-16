@@ -291,6 +291,13 @@ holding the release callback after native credit returned. `77e1dc8e`
 keeps one unissued frame charged until lease retirement. No incremental
 speedup. Keep the fix and recover its cost against `d6ddb844`.
 
+[Private GL refresh][private]: `ff07ab40` refreshes a single charged
+texture in place when a second generation cannot fit. In 31 rotating
+trios it beat both `77e1dc8e` and `d6ddb844` on Cards and ledger advance
+and sweep at both percentiles. Use it as the new one-image GL reference.
+Reversal and jumps were mixed. Repeat with the older references and
+measure default-budget controls; default-budget recovery is still open.
+
 **Block rollout on delivery reliability.** Two GL sessions and a tiled
 Vulkan session timed out before issue tracing. The reproduced race can
 cause this symptom but is not proven to explain those three failures.
@@ -527,6 +534,7 @@ public policy knobs.
 [ahead]: checkpoints/performance/port-ahead.md
 [retest]: checkpoints/performance/port-quiet.md
 [relay]: checkpoints/performance/port-relay.md
+[private]: checkpoints/performance/port-private.md
 [layers]: ../native/emerge_skia/src/tree/layers.rs
 [paint]: ../native/emerge_skia/src/tree/paint.rs
 [scroll]: retained-scroll-composition.md#measured-work-cards--view-source
