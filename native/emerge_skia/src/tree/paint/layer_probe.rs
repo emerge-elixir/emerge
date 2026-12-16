@@ -378,9 +378,25 @@ impl LayerCache {
                     .zip(direct.chunks_exact(4))
                     .filter(|(x, y)| x != y)
                     .count();
-                return Err(format!(
-                    "layer comparison failed: {differences} different pixels"
-                ));
+                let i = cached
+                    .iter()
+                    .zip(&direct)
+                    .position(|(a, b)| a != b)
+                    .unwrap()
+                    & !3;
+                canvas.clear(Color::TRANSPARENT);
+                draw(canvas, 0..end)?;
+                let again = read()?;
+                let msg = format!(
+                    "layer comparison failed: {differences} different pixels; first at ({}, {}): {:?} vs {:?}, direct repeat identical: {}",
+                    (i % info.min_row_bytes()) / 4,
+                    i / info.min_row_bytes(),
+                    &cached[i..i + 4],
+                    &direct[i..i + 4],
+                    again == direct
+                );
+                eprintln!("{msg}");
+                return Err(msg);
             }
             self.stats.verified += 1;
         }

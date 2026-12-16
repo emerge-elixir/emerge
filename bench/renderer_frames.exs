@@ -89,8 +89,11 @@ defmodule RendererFrames do
         t = System.monotonic_time(:nanosecond)
         :ok = VideoInterop.release(frame)
         t
+
+      {:emerge_skia_log, :error, source, message} ->
+        raise "#{source}: #{message}"
     after
-      5000 -> raise "no frame for changed patch"
+      5000 -> raise "no frame for changed patch: #{inspect(EmergeSkia.renderer_status(renderer))}"
     end
   end
 end
