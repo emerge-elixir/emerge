@@ -1,0 +1,10 @@
+series,attempt,layout,fixture,round,arm,trace,status,mean_ns,p50_ns,p95_ns,late,cycle_mean_ns,cycle_p50_ns,cycle_p95_ns,cycle_late,prepared,used,failed,candidates,stores,hits,reused_pixels,peak_bytes,peak_charged,peak_texture,denied,capture_failed,trims
+tight,failed-1,tiled,ledger,2,gated,reverse,timeout_5s,,,,,,,,,,,,40,1,38,8458800,891520,917504,891520,0,0,0
+tight,failed-1,tiled,ledger,2,new,reverse,completed,165395,150219,173018,0,168098,150479,173278,0,117,116,0,129,1,127,28269920,891520,917504,891520,0,0,0
+tight,failed-1,tiled,ledger,2,new,advance,completed,186327,173519,333347,0,186644,173799,333627,0,88,87,0,129,7,121,24892000,891520,917504,891520,6,0,0
+tight,failed-1,tiled,ledger,2,new,sweep,completed,216902,196958,350348,0,217259,197248,350798,0,65,65,0,129,11,117,21532560,891520,917504,891520,10,0,0
+tight,failed-1,tiled,ledger,2,new,jumps,completed,326346,320418,355007,0,326731,320748,355437,0,0,0,0,129,0,0,0,0,0,0,0,0,0
+tight,failed-1,tiled,ledger,2,prev,reverse,completed,159703,147719,175699,0,162459,148009,175979,0,,,,129,1,127,28269920,891520,917504,891520,0,0,0
+tight,failed-1,tiled,ledger,2,prev,advance,completed,202325,185339,338588,0,202646,185659,338888,0,,,,129,7,121,24892000,891520,917504,891520,6,0,0
+tight,failed-1,tiled,ledger,2,prev,sweep,completed,220871,205199,347168,0,221226,205499,347468,0,,,,129,11,117,21532560,891520,917504,891520,10,0,0
+tight,failed-1,tiled,ledger,2,prev,jumps,completed,328169,315617,359837,0,328520,315957,360457,0,,,,129,0,0,0,0,0,0,0,0,0

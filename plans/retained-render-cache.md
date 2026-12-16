@@ -281,10 +281,16 @@ budget. No Vulkan preparation: inconsistent tails. No preparation with
 one-image credit: pending retirement can trigger costly cold bypass.
 Use `d6ddb844` for GL reuse and keep earlier references wherever faster.
 
-**Block rollout on delivery reliability.** Two GL sessions timed out,
-one in the retained configuration. Trace issue refusal versus native
-credit return and lease retirement before expanding admission. Test real
-pressure, cold denials and live document churn.
+[Vulkan and one-image retest][retest]: seven of eight default Vulkan
+advance and sweep cases had lower median and p95 summaries twice against
+`04620f5e`. Tiled ledger sweep still split, several paired results were
+weak and constrained tails remained inconsistent. No policy change.
+
+**Block rollout on delivery reliability.** Two GL sessions and a tiled
+Vulkan session timed out. The Vulkan failure was on `d6ddb844` without
+early allocation. Trace issue refusal versus native credit return and
+lease retirement before expanding admission. Test real pressure, cold
+denials and live document churn.
 
 - [ ] Hook [Window and selected segments][window] after existing projection.
       Compare direct replay, whole local rows, then fixed content-space strips
@@ -515,6 +521,7 @@ public policy knobs.
 [input]: checkpoints/performance/port-input.md
 [edges]: checkpoints/performance/port-edges.md
 [ahead]: checkpoints/performance/port-ahead.md
+[retest]: checkpoints/performance/port-quiet.md
 [layers]: ../native/emerge_skia/src/tree/layers.rs
 [paint]: ../native/emerge_skia/src/tree/paint.rs
 [scroll]: retained-scroll-composition.md#measured-work-cards--view-source
