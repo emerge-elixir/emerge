@@ -178,6 +178,14 @@ isolates 512 disjoint jumps instead of four 128-event traces. For PRIME,
 compare selection and direct replay within one session. See the
 [residency checkpoint][residency] for controls and accounting boundaries.
 
+On PRIME, `cycle_` lines report the interval between returns from lease
+release in addition to the usual wheel-to-receipt sample. Release can be
+asynchronous. [Early GL allocation][ahead] uses a returned credit only
+in a burst of hits with capacity for two snapshots. `PRIME ahead` counts
+prepared, consumed and failed targets, not snapshot captures. Record a
+frame timeout as a failed VM separately from completed timings.
+
+[ahead]: ../plans/checkpoints/performance/port-ahead.md
 [edges]: ../plans/checkpoints/performance/port-edges.md
 [input]: ../plans/checkpoints/performance/port-input.md
 [renewal]: ../plans/checkpoints/performance/port-renewal.md

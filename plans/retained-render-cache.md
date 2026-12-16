@@ -272,9 +272,19 @@ adds a same-build batched control without snapshots. Earlier renewal and
 faster glyph lookup help 3 px advance, especially on ledger. Tiled Cards
 advance p95 is uncertain. **No general 11 px sweep win:** ledger sweep
 stores nearly doubled. Keep `c0628b53` where faster alongside the new
-`04620f5e` baseline. Reduce fast-pan copies and investigate tail outliers
-before expanding admission. Test real pressure, cold denials and live
-document churn before rollout.
+`04620f5e` baseline. Reducing fast-pan copies alone did not reliably help.
+
+[Early GL outputs][ahead] prepare one fresh charged target after credit
+return during a burst of overlap hits. `d6ddb844` improves completed GL
+sweep and advance median and p95 against both references at default
+budget. No Vulkan preparation: inconsistent tails. No preparation with
+one-image credit: pending retirement can trigger costly cold bypass.
+Use `d6ddb844` for GL reuse and keep earlier references wherever faster.
+
+**Block rollout on delivery reliability.** Two GL sessions timed out,
+one in the retained configuration. Trace issue refusal versus native
+credit return and lease retirement before expanding admission. Test real
+pressure, cold denials and live document churn.
 
 - [ ] Hook [Window and selected segments][window] after existing projection.
       Compare direct replay, whole local rows, then fixed content-space strips
@@ -504,6 +514,7 @@ public policy knobs.
 [renewal]: checkpoints/performance/port-renewal.md
 [input]: checkpoints/performance/port-input.md
 [edges]: checkpoints/performance/port-edges.md
+[ahead]: checkpoints/performance/port-ahead.md
 [layers]: ../native/emerge_skia/src/tree/layers.rs
 [paint]: ../native/emerge_skia/src/tree/paint.rs
 [scroll]: retained-scroll-composition.md#measured-work-cards--view-source
