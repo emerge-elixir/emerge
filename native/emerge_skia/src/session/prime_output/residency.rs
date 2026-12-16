@@ -2,8 +2,8 @@
 //! across all devices (even different APIs on the same GPU). No driver calls
 //! under the shared lock, no wait for room and no reference to a leased frame.
 use super::{Producer, export::Export};
-use crate::tree::{GeometryPainter, PortCache, Scene};
-use skia_safe::{IRect, Image, Surface};
+use crate::tree::{GeometryPainter, PortCache, PortCapture, Scene};
+use skia_safe::{IRect, Surface};
 use std::{
     cell::RefCell,
     sync::{LazyLock, Mutex},
@@ -20,6 +20,7 @@ const MIB: usize = 1 << 20;
 const SHARED: usize = 16 * MIB;
 const OWNERS: usize = 16;
 const GRANULE: usize = 64 << 10;
+const RETRY: u8 = 8;
 
 // A GL producer can finish before its last draw. Retain the charge until
 // the existing sync file signals, independently of the consumer's lifetime.
@@ -93,6 +94,9 @@ struct Account {
     last: Completion,
     retiring: Completion,
     backoff: u8,
+    // Defer only stores after a denied renewal. Unlike pressure or a
+    // failed transfer, this doesn't invalidate the current snapshot.
+    defer_store: u8,
     stats: Stats,
 }
 impl Drop for Account {
@@ -135,28 +139,44 @@ impl Account {
         self.stats.peak_charged = self.stats.peak_charged.max(self.charged);
         true
     }
-    fn capture(&mut self, surface: &mut Surface, rect: IRect) -> Option<Image> {
+    fn capture(&mut self, surface: &mut Surface, rect: IRect, renewal: bool) -> PortCapture {
         // Strict, exact-fit, non-mipmapped RGBA8 copy. Credits include
         // rounding, not a claim about physical device allocation size.
         let bytes = (rect.width() as usize * rect.height() as usize * 4).next_multiple_of(GRANULE);
+        if self.defer_store != 0 {
+            // If two generations can *never* fit and we're still moving
+            // away, retire after this hit. The next frame can capture its
+            // direct result only if completion has actually freed the slot.
+            let single = bytes > self.limit.saturating_sub(self.resident);
+            return if !renewal || (single && self.defer_store == 1) {
+                PortCapture::Discard
+            } else {
+                PortCapture::Keep
+            };
+        }
         if !self.reserve(bytes) {
             self.stats.denied += 1;
-            self.backoff = 8;
-            return None;
+            if renewal {
+                self.defer_store = RETRY;
+                return PortCapture::Keep;
+            }
+            self.backoff = RETRY;
+            return PortCapture::Discard;
         }
         let image = surface.image_snapshot_with_bounds(rect).filter(|image| {
             image.is_texture_backed()
                 && image.dimensions() == rect.size()
                 && (1..=bytes).contains(&image.texture_size())
         });
-        if let Some(image) = &image {
+        if let Some(image) = image {
             self.stats.peak_texture = self.stats.peak_texture.max(image.texture_size());
             self.resident = bytes;
+            PortCapture::Replace(image)
         } else {
             self.stats.failed += 1;
             self.backoff = 120;
+            PortCapture::Discard
         }
-        image
     }
     fn finish(&mut self, resident: bool, completion: impl Fn() -> Completion) {
         if self.charged == 0 {
@@ -246,6 +266,7 @@ impl Port {
         };
         #[cfg(not(feature = "vulkan"))]
         let pressured = false;
+        let deferred = a.defer_store > 0;
         let bypass = pressured || a.backoff > 0 || a.limit == 0;
         a.backoff = a.backoff.saturating_sub(1);
         if bypass {
@@ -259,12 +280,15 @@ impl Port {
                 return painter.record(s.canvas(), scene);
             }
             let target = RefCell::new((s.clone(), &mut *a));
-            painter.record_port(s.canvas(), scene, &mut self.cache, &|rect| {
+            painter.record_port(s.canvas(), scene, &mut self.cache, &|rect, renewal| {
                 let mut target = target.borrow_mut();
                 let (surface, account) = &mut *target;
-                account.capture(surface, rect)
+                account.capture(surface, rect, renewal)
             })
         });
+        if deferred {
+            a.defer_store -= 1;
+        }
         a.finish(self.cache.resident(), || match &result {
             Err(_) => Completion::Unknown,
             Ok(_export) => match device {

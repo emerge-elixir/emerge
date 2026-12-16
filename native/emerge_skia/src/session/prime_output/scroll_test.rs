@@ -62,18 +62,23 @@ pub(in crate::session) fn verify(
                 pinned = Some((export, expected));
             }
         };
-        for (trace, reuse, frames) in port_frames() {
-            let mut port = Port::new(&producer, SIZE, usize::MAX);
-            for (i, scene) in frames.enumerate() {
-                check(&mut producer, &mut port, &trace, i, scene);
-            }
-            eprintln!("{api} {layout:#x} trace={trace:?}");
-            port.report();
-            let stats = port.cache.stats();
-            if reuse {
-                assert!(stats.hits > 100 && stats.stores > 0);
-            } else {
-                assert_eq!((stats.hits, stats.stores), (0, 0));
+        for limit in [usize::MAX, 917_504] {
+            for (trace, reuse, frames) in port_frames() {
+                let mut port = Port::new(&producer, SIZE, limit);
+                for (i, scene) in frames.enumerate() {
+                    check(&mut producer, &mut port, &trace, i, scene);
+                }
+                eprintln!("{api} {layout:#x} trace={trace:?} limit={limit}");
+                port.report();
+                let stats = port.cache.stats();
+                if reuse {
+                    assert!(stats.hits > 100 && stats.stores > 0);
+                    if limit != usize::MAX {
+                        port.check_single(limit);
+                    }
+                } else {
+                    assert_eq!((stats.hits, stats.stores), (0, 0));
+                }
             }
         }
         // Zero, one byte short, exactly one image (but not a replacement),

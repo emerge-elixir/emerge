@@ -143,7 +143,7 @@ impl GeometryPainter {
         canvas: &Canvas,
         scene: &Scene,
         cache: &mut PortCache,
-        capture: &dyn Fn(skia_safe::IRect) -> Option<skia_safe::Image>,
+        capture: &dyn Fn(skia_safe::IRect, bool) -> recording::port::Capture,
     ) -> Result<(), String> {
         if !cache.begin(scene) {
             return self.record(canvas, scene);

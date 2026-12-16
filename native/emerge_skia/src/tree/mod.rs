@@ -20,7 +20,7 @@ pub(crate) use paint::PortCache;
     target_os = "linux",
     any(feature = "opengl", feature = "vulkan")
 ))]
-pub(crate) use paint::layer_probe::LayerCache;
+pub(crate) use paint::{PortCapture, layer_probe::LayerCache};
 #[cfg(feature = "bench-diagnostics")]
 pub mod renderer_bench;
 pub(crate) mod slider;

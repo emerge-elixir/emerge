@@ -20,6 +20,12 @@ use pages::Buffer;
 use recording::Tables;
 #[cfg(feature = "bench-diagnostics")]
 pub(crate) use recording::port::Cache as PortCache;
+#[cfg(all(
+    feature = "bench-diagnostics",
+    target_os = "linux",
+    any(feature = "vulkan", feature = "opengl")
+))]
+pub(crate) use recording::port::Capture as PortCapture;
 #[cfg(all(test, feature = "bench-diagnostics"))]
 pub(super) use recording::scroll_probe;
 pub(super) use recording::{DrawRoom, Local, Sites, Window, charge as recording_charge};

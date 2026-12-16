@@ -119,11 +119,23 @@ struct Stored {
     // this image; drop it before overwriting the same allocation.
     surface: Option<skia_safe::Surface>,
 }
+// Only a denied renewal can leave the verified image in place. A failed
+// transfer releases the old image, never its completion proof.
+#[cfg_attr(
+    not(all(target_os = "linux", any(feature = "vulkan", feature = "opengl"))),
+    allow(dead_code) // No GPU capture callback in a raster-only build.
+)]
+pub(crate) enum Capture {
+    Replace(Image),
+    Keep,
+    Discard,
+}
+
 // Borrow the target only for this replay. A GPU store must use a strict
 // subset snapshot, never a full image which could alias a leased export.
 pub(in crate::tree::paint) struct Run<'a> {
     pub cache: &'a Cache,
-    pub capture: Option<&'a dyn Fn(IRect) -> Option<Image>>,
+    pub capture: Option<&'a dyn Fn(IRect, bool) -> Capture>,
 }
 #[derive(Default)]
 struct State {
@@ -319,7 +331,7 @@ impl Run<'_> {
                 .filter(|last| last.content != content)
                 .and_then(|last| last.overlap(now))
         };
-        if let Some(entry) = &state.stored
+        let renewal = if let Some(entry) = &state.stored
             && let Some(band) = entry.sample.overlap(now)
             && let saved = skipped(band)
             && saved > composite
@@ -376,21 +388,28 @@ impl Run<'_> {
             if !roll {
                 return Ok(true);
             }
+            true
         } else {
             if recent().is_none_or(|next| 3 * skipped(next) <= 3 * composite + transfer) {
                 return Ok(false);
             }
             w.draw(canvas, glyphs, replay)?;
-        }
-        // Capture the completed result (including any freshly painted edge)
-        // before chrome. Evict before allocating replacement storage. Failure
-        // still leaves a complete result on the target, not a second replay.
-        let previous = state.stored.take();
+            false
+        };
+        // Capture before chrome. On a deferred renewal keep the *original*
+        // sample and its pixels together. The next draw must still prove its
+        // own band against them. Never replay a finished frame a second time.
         let capture = if let Some(snapshot) = self.capture {
-            drop(previous);
-            snapshot(device).map(|image| (image, None))
+            match snapshot(device, renewal) {
+                Capture::Replace(image) => Some((image, None)),
+                Capture::Keep if renewal => return Ok(true),
+                Capture::Keep | Capture::Discard => {
+                    state.stored = None;
+                    return Ok(true);
+                }
+            }
         } else {
-            capture_raster(canvas, device, previous)
+            capture_raster(canvas, device, state.stored.take())
         };
         if let Some((image, surface)) = capture {
             let sample = state.previous.take().unwrap();
