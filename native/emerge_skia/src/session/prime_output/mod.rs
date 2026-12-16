@@ -95,7 +95,7 @@ impl Sink {
         let holders = Arc::new(AtomicUsize::new(0));
         let mut painter = crate::tree::GeometryPainter::default();
         #[cfg(feature = "bench-diagnostics")]
-        let mut layer = crate::tree::LayerCache::prime();
+        let mut layer = crate::tree::LayerCache::prime(owner.api == "opengl");
         let mut env = OwnedEnv::new();
         let result = tree_actor::run(owner, &wake, None, || {
             ready

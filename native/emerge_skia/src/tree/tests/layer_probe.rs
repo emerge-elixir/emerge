@@ -90,6 +90,25 @@ fn changed_clock_clean_panel_and_equal_compose_stop() {
 }
 
 #[test]
+fn gpu_prefix_without_verified_disjoint_ink_stays_direct() {
+    let mut t = fixture();
+    let mut cache = LayerCache::default();
+    let mut target = skia_safe::surfaces::raster_n32_premul((240, 80)).unwrap();
+    for value in ["01", "02", "03"] {
+        t.patch(&set(3, 5, text(value))).unwrap();
+        let scene = frame(&mut t);
+        assert!(scene.layer.is_some());
+        cache
+            .paint(target.canvas(), &scene, true, |_, range| {
+                assert_eq!(range.start, 0);
+                Ok(())
+            })
+            .unwrap();
+    }
+    assert_eq!((cache.stats.direct, cache.stats.opportunities), (3, 0));
+}
+
+#[test]
 fn cold_store_hit_nested_change_and_pinned_old_frame_match_direct() {
     let mut t = fixture();
     let mut cache = LayerCache::default();

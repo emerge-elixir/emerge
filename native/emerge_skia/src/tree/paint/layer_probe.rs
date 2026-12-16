@@ -239,12 +239,15 @@ impl LayerCache {
         }
     }
     #[cfg(all(target_os = "linux", any(feature = "opengl", feature = "vulkan")))]
-    pub(crate) fn prime() -> Option<Self> {
+    pub(crate) fn prime(explicit_gl: bool) -> Option<Self> {
         std::env::var_os("EMERGE_BENCH_LAYER")?;
         Some(Self {
             trace_only: std::env::var_os("EMERGE_BENCH_TRACE_ONLY").is_some(),
             verify: std::env::var_os("EMERGE_BENCH_VERIFY").is_some(),
-            disjoint_prefix: std::env::var_os("EMERGE_BENCH_DISJOINT_PREFIX").is_some(),
+            // The disjoint counter failed byte comparison on Vulkan. Keep
+            // even auto-selected devices on the command-zero path.
+            disjoint_prefix: explicit_gl
+                && std::env::var_os("EMERGE_BENCH_DISJOINT_PREFIX").is_some(),
             ..Self::default()
         })
     }
