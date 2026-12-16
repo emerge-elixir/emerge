@@ -154,8 +154,11 @@ receipt. For a [slice comparison][delta], run the previous and candidate
 release NIFs with `bench-diagnostics` and `EMERGE_BENCH_PORT=1` on **both**.
 Use separate VMs, the same harness, `CARDS_WIRE` upload and output layout.
 Alternate order within matched rounds. Omit `EMERGE_BENCH_PORT` only for
-the separate direct control. See the [CPU checkpoint][auto-port] for raster byte
-checks and synthetic churn controls. For `API=opengl` or `API=vulkan`,
+the separate direct control. GPU port replay also batches eligible warm
+text runs. The [glyph batch comparison][glyph-batch] rotates three release
+builds to measure it against both earlier automatic implementations.
+See the [CPU checkpoint][auto-port] for raster byte checks and synthetic
+churn controls. For `API=opengl` or `API=vulkan`,
 use the [GPU checkpoint][gpu-port] for modifier selection, DMA-BUF checks
 and the independent `bench/scroll_ledger.exs` fixture. `SCROLL_JUMPS=1`
 isolates 512 disjoint jumps instead of four 128-event traces. For PRIME,
@@ -164,6 +167,7 @@ isolates 512 disjoint jumps instead of four 128-event traces. For PRIME,
 compare selection and direct replay within one session. See the
 [residency checkpoint][residency] for controls and accounting boundaries.
 
+[glyph-batch]: ../plans/checkpoints/performance/port-glyph-batch.md
 [delta]: ../plans/checkpoints/performance/port-slice-delta.md
 [residency]: ../plans/checkpoints/performance/port-residency.md
 [gpu-port]: ../plans/checkpoints/performance/port-gpu.md
