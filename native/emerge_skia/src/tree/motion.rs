@@ -763,7 +763,7 @@ impl Motion {
         let visual = root.block.styled(root.frozen_style);
         let spec = Spec::from_exit(&source.attrs, &source.raw, from.swatch_bytes().is_some());
         let mut pose = visual.clone();
-        pose.pose_declared |= source.attrs.exit_geometry.pose();
+        pose.transforms.reserve(source.attrs.exit_geometry.pose());
         pose.largest_length_px = pose.largest_length_px.max(branch.geometry_bound());
         if source.attrs.exit_inks.has(wire::regular::Material::Shadows) {
             pose.decor.max_shadow = pose.decor.max_shadow.max(source.attrs.decor.max_shadow);

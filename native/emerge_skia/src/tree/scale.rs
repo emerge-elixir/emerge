@@ -143,12 +143,27 @@ fn factor(parent: f32, local: f64, nested: bool) -> f32 {
         pixels(local, parent)
     }
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct FixedMetrics(u8);
+impl FixedMetrics {
+    pub fn new(fixed: [bool; 3]) -> Self {
+        Self(
+            fixed
+                .into_iter()
+                .enumerate()
+                .fold(0, |mask, (i, yes)| mask | (u8::from(yes) << i)),
+        )
+    }
+    pub fn has(self, i: usize) -> bool {
+        self.0 & (1 << i) != 0
+    }
+}
 impl Attrs {
     // Inherited size, letter and word spacing are frozen in installed root
     // units. Compose their original factor, not a ratio of two authored
     // factors: either device scale may have hit the nested EPSILON floor.
     pub(super) fn metric_scale(&self, i: usize, local: f32, parent: impl FnOnce() -> f32) -> f32 {
-        if self.motion_effect.fixed_metrics()[i] {
+        if self.motion_effect.fixed_metrics().has(i) {
             factor(parent(), f64::from(self.motion_scale_range[0]), true)
         } else {
             local
@@ -383,7 +398,7 @@ impl Inputs {
         }
         if let MotionEffect::Frozen { fixed_metrics, .. } = a.motion_effect {
             for (i, gap) in a.font_spacing.into_iter().enumerate() {
-                if fixed_metrics[i + 1]
+                if fixed_metrics.has(i + 1)
                     && let Some(v) = gap
                     && !pixels(pen_extent(v), a.metric_scale(i + 1, upper, || parent_max))
                         .is_finite()

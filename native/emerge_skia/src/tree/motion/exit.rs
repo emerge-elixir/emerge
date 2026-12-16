@@ -46,7 +46,8 @@ impl Attrs {
         &self,
         geometry: wire::regular::ExitGeometry,
     ) -> bool {
-        geometry.turn() && self.layout_turn || geometry.zoom() && self.layout_scale.is_some()
+        geometry.turn() && self.transforms.has(Transforms::LAYOUT_TURN)
+            || geometry.zoom() && self.layout_scale.is_some()
     }
 }
 
@@ -179,6 +180,11 @@ impl Pose {
                 Ink::Background(installed.background.unwrap_or(0))
             };
         }
+        // The installed frame measures the rotated footprint, not its local
+        // axes. Retain the two frozen pixel operands without converting it.
+        if a.exit_geometry.layout_turn() {
+            return Ok(Self { held: 0, ..self });
+        }
         let regular = if a.animation.follows() {
             Spec::from_attrs(a, &b.raw).cut_axes(&b.raw)
         } else {
@@ -307,10 +313,11 @@ pub(in crate::tree) struct Sources<'a> {
     ink: Option<&'a Inherited>,
     metrics: Option<(&'a Installed, wire::regular::ExitGeometry)>,
     scale_upper: f32,
+    layout_turn: bool,
 }
 impl Sources<'_> {
     pub fn needed(&self) -> bool {
-        self.ink.is_some() || self.metrics.is_some()
+        self.ink.is_some() || self.metrics.is_some() || self.layout_turn
     }
 }
 #[derive(Default, Clone)]
@@ -335,6 +342,7 @@ impl Frame {
         let geometry = policy.exit_geometry;
         Sources {
             scale_upper: policy.exit_scale,
+            layout_turn: geometry.layout_turn(),
             ink: installed
                 .inherited
                 .as_ref()

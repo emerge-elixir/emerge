@@ -8,6 +8,7 @@ mod fonts;
 mod gradients;
 mod identity;
 mod layout_scale;
+mod layout_turn;
 mod list_row;
 mod moves;
 mod policy;

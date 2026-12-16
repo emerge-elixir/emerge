@@ -624,7 +624,7 @@ fn decode_funded(
                 }
                 paint_angle |= tag == 33;
                 paint_scale |= tag == 34;
-                r.decorative(tag, raw, shape, &mut a, None)?;
+                r.decorative(tag, raw, shape, &mut a, false)?;
             }
             tag @ (46 | 59 | 60) => states.record(tag, raw, &mut r)?,
             // These legacy flags have no geometry or strike consumer on main.
@@ -804,7 +804,7 @@ fn decode_funded(
             }
             79 => {
                 layout_angle = true;
-                (states.layout_degrees, a.rotation) = Rotation::degrees(r.signed()?);
+                a.set_layout_angle(r.signed()?);
             }
             tag @ (16 | 18..=20) => r.font_attr(tag, &mut a, catalog)?,
             77 => a.clip_nearby = r.flag()?,
@@ -830,11 +830,10 @@ fn decode_funded(
         return Err("Svg.color/1 requires svg/2 in animations".into());
     }
     a.exit_inks.check_sources(&a, raw)?;
-    // A static layout turn reserves space independently of the paint turn.
-    // Compose only after reading both tags, in either wire order. A sampled
-    // transform still owns its channel exclusively across lifecycle tables.
-    if layout_angle {
-        a.pose.set_angle(f64::from(states.turn(a.pose.degrees())));
+    // Retain the authored axes, before regular row zero can replace them.
+    let fixed_box = pixel_axes == [true, true];
+    if a.exit_geometry.layout_turn() && !fixed_box {
+        return Err("layout rotation exit requires fixed pixel axes".into());
     }
     let animated = |layout, paint| {
         regular
@@ -845,10 +844,14 @@ fn decode_funded(
                 .is_some_and(|(_, _, r)| r.has(layout) || r.has(paint))
     };
     let animated_turn = animated(79, 33);
-    let change_zoom = matches!(
-        declared_change,
-        Some((_, MotionEffect::ChangeGroup(mask, _))) if mask & Field::Zoom.bit() != 0
-    );
+    let changes = |field: Field| {
+        matches!(
+            declared_change,
+            Some((_, MotionEffect::ChangeGroup(mask, _))) if mask & field.bit() != 0
+        )
+    };
+    let change_turn = changes(Field::Turn);
+    let change_zoom = changes(Field::Zoom);
     let animated_zoom = animated(78, 34) || change_zoom;
     if content_enter.is_some() || a.content_exit() {
         if !literal_content_height
@@ -1775,10 +1778,16 @@ fn decode_funded(
             }
         }
     }
-    a.layout_turn = layout_angle;
-    a.pose_declared = layout_angle || paint_angle || paint_scale;
-    a.paint_zoom = paint_scale || change_zoom;
-    if a.exit_geometry.layout_scale() && (a.paint_zoom || a.exit_geometry.zoom())
+    a.transforms = Transforms::new(
+        layout_angle,
+        paint_angle || change_turn,
+        paint_scale || change_zoom,
+        fixed_box,
+    );
+    if a.exit_geometry.layout_scale()
+        && (a.transforms.has(Transforms::PAINT_ZOOM) || a.exit_geometry.zoom())
+        || a.exit_geometry.layout_turn()
+            && (a.transforms.has(Transforms::PAINT_TURN) || a.exit_geometry.turn())
         || a.layout_conflicts_with(a.exit_geometry)
         || animated_turn && layout_angle && paint_angle
         || animated_zoom && a.layout_scale.is_some() && paint_scale

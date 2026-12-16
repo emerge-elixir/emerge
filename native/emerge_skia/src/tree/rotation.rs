@@ -967,28 +967,27 @@ impl Default for Rotation {
     }
 }
 impl Rotation {
-    pub fn degrees(angle: f64) -> (f32, Self) {
+    pub fn snapped(angle: f64) -> f32 {
         let d = (angle % 360.) as f32;
-        let quarter = (d / 90.).round();
-        if (d - quarter * 90.).abs() <= 0.0001 {
-            let swaps = (quarter as i32) % 2 != 0;
-            (
-                quarter * 90. % 360.,
-                if swaps {
-                    Self { cos: 0., sin: 1. }
-                } else {
-                    Self::default()
-                },
-            )
+        let nearest = (d / 90.).round() * 90.;
+        if (d - nearest).abs() <= 0.0001 {
+            nearest % 360.
+        } else {
+            d
+        }
+    }
+    pub fn degrees(angle: f64) -> Self {
+        let d = Self::snapped(angle);
+        if d % 180. == 0. {
+            Self::default()
+        } else if d % 90. == 0. {
+            Self { cos: 0., sin: 1. }
         } else {
             let (s, c) = d.to_radians().sin_cos();
-            (
-                d,
-                Self {
-                    cos: c.abs(),
-                    sin: s.abs(),
-                },
-            )
+            Self {
+                cos: c.abs(),
+                sin: s.abs(),
+            }
         }
     }
     pub fn mixes_axes(self) -> bool {

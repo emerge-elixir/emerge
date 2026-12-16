@@ -190,7 +190,7 @@ impl Attrs {
             || self.states.group
     }
     pub fn priced_pose(&self) -> bool {
-        self.pose_declared || self.states.pose
+        self.transforms.plane() || self.states.pose
     }
     pub fn declared_font_sizes(&self) -> impl Iterator<Item = f64> {
         self.font_size

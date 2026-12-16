@@ -1608,7 +1608,7 @@ defmodule EmergeSkia.FeatureProjection do
   defp exit_axes(%{keyframes: [first | _] = rows} = spec, attrs, kind) do
     # Metrics and normalized geometry have fixed sizes. Only ink can vary.
     metrics = Enum.filter(@metrics, &Map.has_key?(first, &1))
-    scale = if Map.has_key?(first, :layout_scale), do: [:layout_scale], else: []
+    transforms = Enum.filter([:layout_scale, :layout_rotate], &Map.has_key?(first, &1))
     inks = Enum.filter([:box_shadow | @inks], &Map.has_key?(first, &1))
 
     fields =
@@ -1617,14 +1617,19 @@ defmodule EmergeSkia.FeatureProjection do
         &Map.has_key?(first, &1)
       ) ++ inks
 
-    if (metrics == [] or kind in @typography_owners) and
+    if (:layout_rotate not in transforms or fixed_turn_exit?(first, attrs)) and
+         (metrics == [] or kind in @typography_owners) and
          (fields == [] or kind in @paint_boxes or fields == [:font_color]) and
          (:svg_color not in inks or (kind == :image and attrs[:svg_expected] == true)) and
          (inks == [] or (paint_rows?(rows, inks, :exit) and exit_source?(attrs, inks))) do
-      fields = scale ++ metrics ++ fields
+      fields = transforms ++ metrics ++ fields
       keys = if fields == [], do: rows, else: Enum.map(rows, &Map.drop(&1, fields))
       exit_lengths(%{spec | keyframes: keys}, attrs)
     end
+  end
+
+  defp fixed_turn_exit?(first, attrs) do
+    Enum.all?([:width, :height], &(match?({:px, _}, attrs[&1]) and not Map.has_key?(first, &1)))
   end
 
   defp exit_lengths(%{keyframes: [first | _] = rows} = spec, attrs) do

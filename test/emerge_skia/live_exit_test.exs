@@ -224,6 +224,65 @@ defmodule EmergeSkia.LiveExitTest do
       end)
     end
 
+    test "#{policy} a layout turn exit reserves the rotated footprint from the displayed angle" do
+      scene = fn fields ->
+        strip_with([
+          el([key(:card), width(px(16)), height(px(8)), Background.color(:red) | fields], none())
+        ])
+      end
+
+      exit = Animation.animate_exit([[rotate(18)], [rotate(450)], [rotate(450)]], 600, :linear)
+      tree = scene.([rotate(360), exit])
+      start = detached(scene.([]))
+      last = detached(scene.([rotate(90)]))
+      assert detached(tree) == start
+      assert ink(start, 12) == <<255, 0, 0, 255>>
+      assert ink(last, 12) == <<0, 0, 255, 255>>
+
+      {pid, _} =
+        Headless.mount({80, 16}, fn -> tree end, [], unsupported_features: unquote(policy))
+
+      assert Headless.pixels() == start
+      send(pid, {:scene, fn -> strip_with([]) end})
+      assert Headless.pixels() == start
+      Headless.pixels_matching(&(&1 == last))
+      Headless.pixels_matching(&(ink(&1, 0) == <<0, 0, 255, 255>>))
+    end
+
+    test "#{policy} a rejected layout turn patch preserves the combined scale and color exit" do
+      scene = fn color ->
+        target = fn ink -> [rotate(-90), scale(2), Background.color(ink)] end
+        rows = List.duplicate(target.(:green), 32) ++ [target.(color)]
+        exit = Animation.animate_exit(rows, 600, :linear)
+
+        strip_with([
+          el([key(:card), width(px(8)), height(px(6)), Background.color(:red), exit], none())
+        ])
+      end
+
+      first = exit_after_rejected_patch(unquote(policy), scene, :green)
+      assert ink(first, 10) == <<0, 0, 255, 255>>
+
+      target =
+        detached(
+          strip_with([
+            el(
+              [
+                key(:card),
+                width(px(8)),
+                height(px(6)),
+                rotate(-90),
+                scale(2),
+                Background.color(:green)
+              ],
+              none()
+            )
+          ])
+        )
+
+      Headless.pixels_matching(&(&1 == target))
+    end
+
     test "#{policy} layout scale exits move the fill peer from the installed scale" do
       scene = fn fields ->
         strip_with([

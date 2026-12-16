@@ -23,7 +23,6 @@ impl std::ops::Deref for Handle {
     fn deref(&self) -> &States {
         const EMPTY: States = States {
             at: [0; 3],
-            layout_degrees: 0.,
             mask: 0,
             inks: [0; 4],
             lifecycle_ink: false,
@@ -93,9 +92,6 @@ impl Handle {
 #[derive(Clone, Copy, Debug, Default)]
 pub(in crate::tree) struct States {
     at: [u32; 3],
-    // Rotation's unsigned layout coefficients cannot recover the signed turn
-    // when an interaction replaces just the paint angle.
-    pub(super) layout_degrees: f32,
     pub(in crate::tree) pose: bool,
     mask: u8,
     inks: [u8; 4],
@@ -197,9 +193,6 @@ impl States {
         }
         Ok(true)
     }
-    pub(super) fn turn(&self, paint: f32) -> f32 {
-        (self.layout_degrees + paint) % 360.
-    }
     pub(in crate::tree) fn variants(
         self,
         a: &Attrs,
@@ -258,7 +251,7 @@ impl States {
                             }
                             30 => next.text_align = Some(r.alignment("text alignment")?),
                             13..=15 | 17 | 31..=35 | 47..=52 => {
-                                r.decorative(tag, raw, shape, &mut next, Some(&self))?
+                                r.decorative(tag, raw, shape, &mut next, true)?
                             }
                             _ => {
                                 return Err(format!(
@@ -284,7 +277,7 @@ impl Reader<'_> {
         raw: &[u8],
         shape: Shape,
         a: &mut Attrs,
-        state: Option<&States>,
+        replacing: bool,
     ) -> Result<()> {
         match tag {
             13 => {
@@ -298,7 +291,7 @@ impl Reader<'_> {
             15 => (a.decor.border_color, a.decor.border_gradient) = self.ink(raw)?,
             49 | 50 => {
                 let slot = &mut a.font_spacing[(tag - 49) as usize];
-                if state.is_none() && slot.is_some() {
+                if !replacing && slot.is_some() {
                     return Err("duplicate font spacing".into());
                 }
                 *slot = Some(self.signed()?);
@@ -312,12 +305,7 @@ impl Reader<'_> {
             }
             52 => (a.decor.shadows, a.decor.max_shadow) = self.shadows(raw)?,
             33 => {
-                let paint = self.signed()?;
-                let turn = match state {
-                    Some(s) if a.layout_turn => f64::from(s.turn((paint % 360.) as f32)),
-                    _ => paint,
-                };
-                a.pose.set_angle(turn);
+                a.pose.set_angle(self.signed()?);
             }
             34 => {
                 a.pose.zoom = self.signed()? as f32;

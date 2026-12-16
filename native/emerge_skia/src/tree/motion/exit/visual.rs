@@ -296,7 +296,7 @@ impl Visual {
             }
             for (i, (gap, v)) in a.font_spacing.iter_mut().zip(shown.spacing).enumerate() {
                 let gap = gap.get_or_insert_with(|| f64::from(v) / f64::from(shown.pose.scale));
-                if !fixed_metrics[i + 1] {
+                if !fixed_metrics.has(i + 1) {
                     a.largest_length_px = a.largest_length_px.max(scale::pen_extent(*gap));
                 }
             }
@@ -319,11 +319,25 @@ impl Visual {
             }
         }
         // After dropping state tables the frozen pose pays for its own plane.
-        a.pose_declared |= a.posed();
+        a.transforms.reserve(a.posed());
         a.states = Default::default();
         a.animation = Default::default();
+        if inherited.layout_turn {
+            if a.transforms.has(Transforms::PAINT_TURN) {
+                return Err("exit layout rotation conflicts with installed paint rotation".into());
+            }
+            let (Length::Px(w), Length::Px(h), true) = (
+                a.sizing.width,
+                a.sizing.height,
+                a.transforms.has(Transforms::FIXED),
+            ) else {
+                return Err("layout rotation exit requires installed fixed pixel axes".into());
+            };
+            // Every projected axis is at most the unrotated diagonal.
+            a.largest_length_px = a.largest_length_px.max(w.hypot(h));
+        }
         if inherited.scale_upper != 0. {
-            if a.paint_zoom {
+            if a.transforms.has(Transforms::PAINT_ZOOM) {
                 return Err("exit layout scale conflicts with installed paint scale".into());
             }
             a.check_scale_source()?;

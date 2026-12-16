@@ -313,9 +313,10 @@ impl ImageFit {
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Pose {
-    // Keep complete turns for interruption. Native bytes avoid f64 alignment
-    // padding here so the signed angle fits in the existing Attrs budget.
+    // Compose only for geometry. Keep both signed angles for interruption,
+    // using native bytes to avoid f64 alignment padding in Attrs.
     turn: [u8; 8],
+    layout: [u8; 8],
     zoom: f32,
 }
 impl Pose {
@@ -327,12 +328,21 @@ impl Pose {
     fn angle(self) -> f64 {
         f64::from_ne_bytes(self.turn)
     }
+    fn layout_angle(self) -> f64 {
+        f64::from_ne_bytes(self.layout)
+    }
     fn degrees(self) -> f32 {
         let angle = self.angle();
-        if angle.abs() < 360. {
+        let paint = if angle.abs() < 360. {
             angle as f32
         } else {
             (angle % 360.) as f32
+        };
+        let layout = self.layout_angle();
+        if layout == 0. {
+            paint
+        } else {
+            (Rotation::snapped(layout) + paint) % 360.
         }
     }
 }
@@ -340,7 +350,38 @@ impl Default for Pose {
     fn default() -> Self {
         Self {
             turn: [0; 8],
+            layout: [0; 8],
             zoom: 1.,
+        }
+    }
+}
+// Ownership survives identity samples. Interaction paint is a selected
+// constant, not another animation clock.
+#[derive(Clone, Copy, Debug, Default)]
+struct Transforms(u8);
+impl Transforms {
+    const LAYOUT_TURN: u8 = 1;
+    const PAINT_TURN: u8 = 2;
+    const PAINT_ZOOM: u8 = 4;
+    const PLANE: u8 = 8;
+    const FIXED: u8 = 16;
+    fn new(layout: bool, turn: bool, zoom: bool, fixed: bool) -> Self {
+        Self(
+            (u8::from(layout) * Self::LAYOUT_TURN)
+                | (u8::from(turn) * Self::PAINT_TURN)
+                | (u8::from(zoom) * Self::PAINT_ZOOM)
+                | (u8::from(fixed) * Self::FIXED),
+        )
+    }
+    fn has(self, field: u8) -> bool {
+        self.0 & field != 0
+    }
+    fn plane(self) -> bool {
+        self.0 & !Self::FIXED != 0
+    }
+    fn reserve(&mut self, needed: bool) {
+        if needed {
+            self.0 |= Self::PLANE;
         }
     }
 }
@@ -404,7 +445,7 @@ enum MotionEffect {
     Frozen {
         reveal: bool,
         font_size: bool,
-        fixed_metrics: [bool; 3],
+        fixed_metrics: scale::FixedMetrics,
     },
     // Literal main-axis regular track on the allocating Row or Column itself.
     MainPixels,
@@ -496,10 +537,10 @@ impl Attrs {
 }
 const RESET_POOL_LIMIT: usize = 8;
 impl MotionEffect {
-    fn fixed_metrics(self) -> [bool; 3] {
+    fn fixed_metrics(self) -> scale::FixedMetrics {
         match self {
             Self::Frozen { fixed_metrics, .. } => fixed_metrics,
-            _ => [false; 3],
+            _ => Default::default(),
         }
     }
     fn samples_font_size(self) -> bool {
@@ -654,7 +695,6 @@ struct Attrs {
     motion_scale_range: [f32; 2],
     // Dormant until the cut. Never widen a concurrent regular clock.
     exit_scale: f32,
-    paint_zoom: bool,
     color: Option<u32>,
     background: Option<u32>,
     backdrop: decoration::Bytes,
@@ -667,9 +707,8 @@ struct Attrs {
     svg_gradient: decoration::Bytes,
     image_fit: ImageFit,
     declared_axes: [DeclaredAxis; 2],
-    pose: Pose,          // same signed paint and hit transform for both angle tags
-    pose_declared: bool, // reserve a scope even at an authored identity endpoint
-    layout_turn: bool,
+    pose: Pose, // same signed paint and hit transform for both angle tags
+    transforms: Transforms,
     exit_geometry: wire::regular::ExitGeometry,
     rotation: Rotation,
     image_host_clip: bool,
@@ -770,6 +809,10 @@ impl Attrs {
         } else {
             0
         }
+    }
+    fn set_layout_angle(&mut self, angle: f64) {
+        self.pose.layout = angle.to_ne_bytes();
+        self.rotation = Rotation::degrees(angle);
     }
     fn posed(&self) -> bool {
         self.pose.zoom != 1. || self.pose.degrees() != 0.

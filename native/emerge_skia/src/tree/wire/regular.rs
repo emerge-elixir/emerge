@@ -15,6 +15,7 @@ const ZOOM: u8 = 34;
 const ALPHA: u8 = 35;
 const PAINT_FIELDS: &[u8] = &[12, 15, 17, 31, 32, PAINT_TURN, ZOOM, ALPHA];
 const EXIT_INKS: [u8; 5] = [12, 15, 17, 52, 63];
+const EXIT_GEOMETRY: [u8; 10] = [3, 4, 36, 13, 14, 16, 49, 50, 78, LAYOUT_TURN];
 const FIELDS: usize = 29;
 const RADIUS: u8 = 134;
 const BORDER: u8 = 138;
@@ -198,7 +199,7 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
         let first = *stride.get_or_insert(row.len());
         if (mode == Mode::Run
             || exit
-                && [3, 4, 13, 14, 16, 49, 50, 78]
+                && EXIT_GEOMETRY
                     .into_iter()
                     .chain(EXIT_INKS)
                     .any(|tag| reach.has(tag)))
@@ -259,10 +260,8 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
                 return Err("unsupported symbolic keyframe composition".into());
             }
             if exit
-                && !matches!(
-                    tag,
-                    1..=4 | 13 | 14 | 16 | 31 | 32 | PAINT_TURN | ZOOM | ALPHA | 36 | 49 | 50 | 78
-                )
+                && !matches!(tag, 1 | 2 | 31 | 32 | PAINT_TURN | ZOOM | ALPHA)
+                && !EXIT_GEOMETRY.contains(&tag)
                 && !EXIT_INKS.contains(&tag)
             {
                 return Err("unsupported exit keyframe field".into());
@@ -467,6 +466,7 @@ impl ExitGeometry {
     const LETTER: u16 = 128;
     const WORD: u16 = 256;
     const SCALE: u16 = 512;
+    const LAYOUT_TURN: u16 = 1024;
 
     fn of(reach: &Reach) -> Self {
         let flag = |tag, bit| if reach.has(tag) { bit } else { 0 };
@@ -480,7 +480,8 @@ impl ExitGeometry {
                 | flag(16, Self::FONT_SIZE)
                 | flag(49, Self::LETTER)
                 | flag(50, Self::WORD)
-                | flag(78, Self::SCALE),
+                | flag(78, Self::SCALE)
+                | flag(LAYOUT_TURN, Self::LAYOUT_TURN),
         )
     }
     pub fn any(self) -> bool {
@@ -505,7 +506,7 @@ impl ExitGeometry {
         self.0 & Self::ZOOM != 0
     }
     pub fn pose(self) -> bool {
-        self.turn() || self.zoom()
+        self.turn() || self.zoom() || self.layout_turn()
     }
     pub fn font_size(self) -> bool {
         self.0 & Self::FONT_SIZE != 0
@@ -516,12 +517,15 @@ impl ExitGeometry {
     pub fn layout_scale(self) -> bool {
         self.0 & Self::SCALE != 0
     }
-    pub fn fixed_metrics(self, a: &Attrs) -> [bool; 3] {
-        [
+    pub fn layout_turn(self) -> bool {
+        self.0 & Self::LAYOUT_TURN != 0
+    }
+    pub fn fixed_metrics(self, a: &Attrs) -> scale::FixedMetrics {
+        scale::FixedMetrics::new([
             !self.font_size() && a.font_size == scale::FontSize::Inherit,
             self.0 & Self::LETTER == 0 && a.font_spacing[0].is_none(),
             self.0 & Self::WORD == 0 && a.font_spacing[1].is_none(),
-        ]
+        ])
     }
 }
 
@@ -543,6 +547,9 @@ pub(super) fn validate_exit(raw: &[u8], data: &[u8]) -> Result<Exit> {
     let (ms, _, cycles) = timing(&mut r, true)?;
     check_duration(ms, cycles)?;
     let axes = u8::from(reach.has(1)) | (u8::from(reach.has(2)) << 1);
+    if reach.has(LAYOUT_TURN) && axes != 0 {
+        return Err("layout rotation exit requires fixed pixel axes".into());
+    }
     if reach.wide_zoom {
         return Err("exit paint scale exceeds supported range".into());
     }
@@ -1474,6 +1481,7 @@ impl Spec {
                     PAINT_TURN => frozen.pose.angle(),
                     ZOOM => f64::from(frozen.pose.zoom),
                     78 => frozen.layout_scale.map_or(1., scale::Factor::value),
+                    LAYOUT_TURN => frozen.pose.layout_angle(),
                     35 => p.alpha(),
                     _ => x,
                 }
@@ -1595,11 +1603,7 @@ impl Spec {
                     changed |= a.layout_scale != next;
                     a.layout_scale = next;
                 }
-                LAYOUT_TURN => {
-                    let (degrees, rotation) = Rotation::degrees(value);
-                    a.pose.set_angle(f64::from(degrees));
-                    a.rotation = rotation;
-                }
+                LAYOUT_TURN => a.set_layout_angle(value),
                 ZOOM => a.pose.zoom = value as f32,
                 ALPHA => a.opacity = decoration::opacity(value),
                 _ => unreachable!(),

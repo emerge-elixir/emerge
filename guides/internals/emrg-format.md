@@ -263,6 +263,12 @@ and the historical rollout. No extension or family bits are exchanged.
   scale for ordinary layout. Size and gaps inherited from above retain their
   original basis unless animated. Check the entire frozen branch and fund
   sampled text readers at removal, not when declaring the exit.
+  Layout rotation (`79`, finite signed f64 degrees) exits require literal
+  pixel width and height on both the policy and the installed element.
+  Reject simultaneous dimension keys and competing paint rotation (`33`).
+  Start at the installed layout angle or zero. Preserve whole turns, apply
+  any sampled `78` first and project the local box at each angle. Bound
+  both occupied axes by the scaled diagonal before accepting removal.
   Border color does not supply width or alter the installed geometry.
   A separate corner radius field (`13`) on painted boxes interpolates the
   four installed radii (zero if absent) to each destination. Allow both existing variants:

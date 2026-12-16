@@ -44,7 +44,7 @@ impl DrawTopology {
             && !a.has_art()
             && !a.material()
             && a.opacity.is_none()
-            && !a.pose_declared
+            && !a.transforms.plane()
             && a.rotation == rotation::Rotation::default()
             && !a.clip_nearby
             && a.layout_scale.is_none()

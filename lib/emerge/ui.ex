@@ -625,7 +625,12 @@ defmodule Emerge.UI do
   Use `Transform.rotate/1` to turn a phrase and its hit regions without
   changing the space it contributes to layout. Its ink can overlap a sibling.
   On the same element, the two angles add: `rotate(90)` and
-  `Transform.rotate(-90)` paint upright in the quarter-turned slot.
+  `Transform.rotate(-90)` paint upright in the quarter-turned slot. Use
+  only one of these two attributes when either is animated.
+
+  For a layout rotation exit, declare fixed pixel width and height. The
+  exit starts at the displayed layout angle, or 0° if absent. Siblings
+  follow the rotated bounds as the angle changes.
   """
   @spec rotate(number()) :: layout_rotate_attr()
   def rotate(value) when is_number(value), do: {:layout_rotate, value}

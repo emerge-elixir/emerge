@@ -62,7 +62,7 @@ impl HitTopology {
             && !a.animation.sampled()
             && !a.states.any()
             && a.layout_scale.is_none()
-            && !a.pose_declared
+            && !a.transforms.plane()
             && a.rotation == rotation::Rotation::default()
             && a.offset == [0.; 2];
         let fixed = match a.sizing.height {
@@ -94,7 +94,7 @@ impl HitTopology {
             || self.complex_children
             || a.animation.sampled()
             || a.states.any()
-            || a.pose_declared
+            || a.transforms.plane()
             || a.material()
             || shape.has_prose_sites()
             || a.scroll.tracked();
