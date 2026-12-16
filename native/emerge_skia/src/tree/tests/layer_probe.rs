@@ -1,6 +1,6 @@
 use super::*;
 use paint::layer_probe::{Counts, LayerCache};
-mod port;
+pub(super) mod port;
 mod visible;
 
 fn fixture() -> Tree {

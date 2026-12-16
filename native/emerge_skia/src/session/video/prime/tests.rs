@@ -42,7 +42,7 @@ fn vulkan_prime_counter_matches_direct_after_export() {
     let mut painter = GeometryPainter::default();
     let pinned = frames.each_ref().map(|frame| {
         device
-            .draw(false, |canvas| painter.record(canvas, &frame.0))
+            .draw(false, |s| painter.record(s.canvas(), &frame.0))
             .unwrap()
     });
     let reference = pinned.each_ref().map(read);
@@ -52,8 +52,8 @@ fn vulkan_prime_counter_matches_direct_after_export() {
     for i in 0..512 {
         let index = i % 2;
         let export = device
-            .draw(false, |canvas| {
-                painter.record_probe(canvas, &frames[index].0, &mut cache.0)
+            .draw(false, |s| {
+                painter.record_probe(s.canvas(), &frames[index].0, &mut cache.0)
             })
             .unwrap();
         assert!(

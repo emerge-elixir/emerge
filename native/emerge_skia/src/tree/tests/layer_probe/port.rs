@@ -1,7 +1,7 @@
 use super::visible::{cards, scroll_cards};
 use super::*;
 use scrolling::recordings::move_to;
-mod measurements;
+pub(in crate::tree::tests) mod measurements;
 
 #[cfg(target_pointer_width = "64")]
 #[test]

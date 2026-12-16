@@ -1129,6 +1129,13 @@ impl Tree {
 }
 #[cfg(test)]
 mod tests;
+#[cfg(all(
+    test,
+    feature = "wayland",
+    feature = "vulkan",
+    feature = "bench-diagnostics"
+))]
+pub(crate) use tests::port_frames;
 #[cfg(test)]
 pub(crate) use tests::{background_fixture, image_fixture};
 #[cfg(all(

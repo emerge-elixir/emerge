@@ -157,20 +157,27 @@ fn tiled_prime_counter_after_handoff() {
     let load = |name: &str| std::fs::read(format!("../../bench/renderer/{name}")).unwrap();
     let frames = Frame::sequence([&load("panel.emrg"), &load("counter.patch")]);
     let mut painter = GeometryPainter::default();
-    let reference = frames
-        .each_ref()
-        .map(|f| read(&linear.draw(false, |c| painter.record(c, &f.0)).unwrap(), 0));
+    let reference = frames.each_ref().map(|f| {
+        read(
+            &linear
+                .draw(false, |s| painter.record(s.canvas(), &f.0))
+                .unwrap(),
+            0,
+        )
+    });
     assert!(reference[0] != reference[1]);
-    let pinned = frames
-        .each_ref()
-        .map(|f| native.draw(false, |c| painter.record(c, &f.0)).unwrap());
+    let pinned = frames.each_ref().map(|f| {
+        native
+            .draw(false, |s| painter.record(s.canvas(), &f.0))
+            .unwrap()
+    });
     let mut cache = CachedReplay::default();
     cache.0.disjoint_prefix = true;
     for i in 0..512 {
         let index = i % 2;
         let export = native
-            .draw(false, |c| {
-                painter.record_probe(c, &frames[index].0, &mut cache.0)
+            .draw(false, |s| {
+                painter.record_probe(s.canvas(), &frames[index].0, &mut cache.0)
             })
             .unwrap();
         assert!(
@@ -184,4 +191,36 @@ fn tiled_prime_counter_after_handoff() {
     for (export, expected) in pinned.iter().zip(reference) {
         assert!(read(export, modifier) == expected);
     }
+}
+
+#[cfg(all(test, feature = "bench-diagnostics"))]
+#[test]
+#[ignore = "requires CARDS_WIRE and an explicit Vulkan render node with tiled AB24"]
+fn prime_port_after_handoff() {
+    use crate::{
+        session::prime_output::{export::Export, scroll_test},
+        vk_window::ganesh::GaneshContext,
+    };
+    let dev = consumer();
+    let node = dev.identity().render_node.unwrap();
+    let mut ganesh = GaneshContext::new(&dev).unwrap();
+    let ctx = ganesh.direct_context_mut().unwrap();
+    let modifier = packed::probe(node, true, |p| {
+        probe(&dev, ctx, p).map(|(_, pixels)| pixels)
+    })
+    .unwrap();
+    assert_ne!(modifier, 0);
+    let path = std::env::var("EMERGE_DRM_TEST_RENDER_NODE").unwrap();
+    let size = scroll_test::SIZE;
+    scroll_test::verify(&path, modifier, |export: &Export, expected| {
+        let rect = video_interop::Rect {
+            x: 0,
+            y: 0,
+            width: size.0,
+            height: size.1,
+        };
+        let p = packed::acquire(export, size, rect).unwrap();
+        assert_eq!(p.modifier, expected);
+        probe(&dev, ctx, p).unwrap().1
+    });
 }

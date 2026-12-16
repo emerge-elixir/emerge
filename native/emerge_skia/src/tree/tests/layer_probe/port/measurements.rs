@@ -63,8 +63,8 @@ impl Trace {
             _ => cards(),
         }
     }
-    fn step(self, t: &mut Tree, serial: u64, i: usize) -> Scene {
-        let dy = if i == 0 {
+    fn offset(self, i: usize) -> usize {
+        if i == 0 {
             0
         } else {
             match self {
@@ -74,7 +74,10 @@ impl Trace {
                 Self::Jumps => 15 + 600 * (i % 2),
                 Self::Cheap | Self::Churn => 5 + (i % 2),
             }
-        } as f64;
+        }
+    }
+    fn step(self, t: &mut Tree, serial: u64, i: usize) -> Scene {
+        let dy = self.offset(i) as f64;
         match self {
             Self::Churn => {
                 let label = if i.is_multiple_of(2) {
@@ -93,6 +96,27 @@ impl Trace {
         matches!(self, Self::Reverse | Self::Advance | Self::Sweep)
     }
 }
+// Use the same input offsets on the hardware producer, including mount.
+#[cfg(all(feature = "wayland", feature = "vulkan"))]
+pub(crate) fn port_frames()
+-> impl Iterator<Item = (impl std::fmt::Debug, bool, impl Iterator<Item = Scene>)> {
+    let port = std::env::var("PORT_ID").map_or(17, |id| id.parse().unwrap());
+    [Trace::Reverse, Trace::Advance, Trace::Sweep, Trace::Jumps]
+        .into_iter()
+        .map(move |trace| {
+            let mut t = cards();
+            let frames = (0..=128).map(move |i| {
+                if i > 0 {
+                    move_to(&mut t, port, trace.offset(i) as f64, i as u64);
+                }
+                t.layout(584., 506., 1.).unwrap();
+                assert!(t.collect_if_available());
+                t.seal().unwrap()
+            });
+            (trace, trace.expects_hits(), frames)
+        })
+}
+
 #[test]
 #[ignore = "set CARDS_WIRE to a Cards source view full upload"]
 fn cards_port_sequences() {

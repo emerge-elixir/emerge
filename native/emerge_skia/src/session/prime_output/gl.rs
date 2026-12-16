@@ -1,16 +1,14 @@
 //! Draw into a fresh linear GBM allocation. The EGLImage sibling is the
 //! render target, not a copy of the framebuffer. No GPU objects cross threads.
-use super::{
-    Owner,
-    export::{AB24, Export},
-};
+use super::export::{AB24, Export};
 use crate::session::egl::{
     Gl,
     image::{Images, Plane},
 };
+use crate::session::stats::Collector;
 use gbm::{BufferObjectFlags as Flags, Format, Modifier};
 use glutin::display::{GetDisplayExtensions, GlDisplay};
-use skia_safe::{Canvas, Color, ColorType, Surface, gpu};
+use skia_safe::{Color, ColorType, Surface, gpu};
 use std::{
     ffi::CString,
     os::fd::{AsFd, AsRawFd, OwnedFd},
@@ -97,13 +95,13 @@ pub(super) struct Producer {
 }
 impl Producer {
     pub fn new(
-        owner: &Owner,
+        stats: &Collector,
         path: &str,
         size: (u32, u32),
         force_implicit: bool,
     ) -> Result<Self, String> {
-        let mut gl = Gl::open(path, &owner.stats)?
-            .ok_or("no available hardware headless OpenGL PRIME renderer")?;
+        let mut gl =
+            Gl::open(path, stats)?.ok_or("no available hardware headless OpenGL PRIME renderer")?;
         let display = gl.display();
         let images = Images::new(display)?;
         let ext = display
@@ -159,7 +157,7 @@ impl Producer {
     pub fn draw(
         &mut self,
         single: bool,
-        paint: impl FnOnce(&Canvas) -> Result<(), String>,
+        paint: impl FnOnce(&mut Surface) -> Result<(), String>,
     ) -> Result<Export, String> {
         let mut t = match self.first.take() {
             Some(t) => t,
@@ -169,7 +167,7 @@ impl Producer {
             return Err("GL PRIME allocation size changed".into());
         }
         t.surface.canvas().clear(Color::TRANSPARENT);
-        paint(t.surface.canvas())?;
+        paint(&mut t.surface)?;
         let ctx = &mut self.gl.ctx;
         self.gl
             .timer

@@ -1,4 +1,4 @@
-# Live Cards benchmark: one wheel event outstanding, fresh session per trace.
+# Live scroll benchmark: one wheel event outstanding, fresh session per trace.
 # Use a fresh VM for each arm. PORT_REFERENCE selects untimed byte comparisons.
 defmodule ScrollFrames do
   alias Emerge.Config
@@ -24,9 +24,29 @@ defmodule ScrollFrames do
   end
 
   defp traces(wire, reference) do
+    api =
+      case System.get_env("API", "raster") do
+        "raster" -> :raster
+        "vulkan" -> :vulkan
+        "opengl" -> :opengl
+      end
+
+    frames =
+      if api == :raster do
+        %Config.BinaryFrames{}
+      else
+        nil = reference
+
+        %Config.PrimeFrames{
+          device: System.fetch_env!("EMERGE_DRM_TEST_RENDER_NODE"),
+          max_in_flight: 1,
+          modifiers: [String.to_integer(System.get_env("PRIME_MODIFIER", "0"), 16)]
+        }
+      end
+
     config = %Config{
-      output: %Config.Headless{target: self(), size: {584, 506}},
-      renderer: %Config.Renderer{api: :raster, target_fps: 100_000},
+      output: %Config.Headless{target: self(), size: {584, 506}, frames: frames},
+      renderer: %Config.Renderer{api: api, target_fps: 100_000},
       assets: [otp_app: :emerge]
     }
 
@@ -34,18 +54,20 @@ defmodule ScrollFrames do
       {:ok, r} = EmergeSkia.start(config)
 
       try do
-        :ok = EmergeSkia.Native.renderer_upload(r, wire)
-        check(reference, frame(), trace, 0)
+        {:ok, %{rendering_api: %{selected: ^api}}} = EmergeSkia.renderer_info(r)
+        native = if api == :raster, do: r, else: r.renderer
+        :ok = EmergeSkia.Native.renderer_upload(native, wire)
+        check(frames, reference, frame(), trace, 0)
 
         {ns, _} =
           Enum.map_reduce(1..128, 0, fn i, previous ->
             offset = offset(trace, i)
             event = {:pointer_scroll, {{0, previous - offset}, {200, 200}}}
             start = System.monotonic_time(:nanosecond)
-            :ok = EmergeSkia.send_input(r, event)
-            bytes = frame()
+            :ok = EmergeSkia.send_input(native, event)
+            received = frame()
             elapsed = System.monotonic_time(:nanosecond) - start
-            check(reference, bytes, trace, i)
+            check(frames, reference, received, trace, i)
             {elapsed, offset}
           end)
 
@@ -61,7 +83,7 @@ defmodule ScrollFrames do
           )
         end
       after
-        :ok = EmergeSkia.stop(r, timeout: 5000)
+        :ok = EmergeSkia.stop(r)
       end
     end
   end
@@ -73,19 +95,43 @@ defmodule ScrollFrames do
 
   defp frame do
     receive do
-      {:emerge_skia_frame, %{storage: %VideoInterop.Binary{data: data}}}
-      when byte_size(data) == @bytes ->
-        data
+      {:emerge_skia_frame, %VideoInterop.Frame{} = f} -> f
+      {:emerge_skia_log, :error, source, message} -> raise "#{source}: #{message}"
     after
       5000 -> raise "no 584x506 RGBA frame"
     end
   end
 
-  defp check(nil, _, _, _), do: :ok
-  defp check({file, false}, bytes, _, _), do: :ok = IO.binwrite(file, bytes)
+  defp check(%Config.PrimeFrames{modifiers: [modifier]}, nil, frame, _, _) do
+    try do
+      %{coded_width: 584, coded_height: 506, storage: %{objects: [%{modifier: ^modifier}]}} =
+        frame
 
-  defp check({file, true}, bytes, trace, i) do
-    unless IO.binread(file, @bytes) == bytes, do: raise("different pixels at #{trace} frame #{i}")
+      ^modifier = frame.format.storage.modifier
+    after
+      :ok = VideoInterop.release(frame)
+    end
+  end
+
+  defp check(
+         %Config.BinaryFrames{},
+         reference,
+         %{storage: %VideoInterop.Binary{data: bytes}},
+         trace,
+         i
+       )
+       when byte_size(bytes) == @bytes do
+    case reference do
+      nil ->
+        :ok
+
+      {file, false} ->
+        :ok = IO.binwrite(file, bytes)
+
+      {file, true} ->
+        unless IO.binread(file, @bytes) == bytes,
+          do: raise("different pixels at #{trace} frame #{i}")
+    end
   end
 end
 

@@ -23,7 +23,7 @@ use crate::{
 };
 use ash::vk;
 use skia_safe::{
-    AlphaType, BlendMode, Canvas, Color, ColorType, ImageInfo, Paint, SamplingOptions, Surface, gpu,
+    AlphaType, BlendMode, Color, ColorType, ImageInfo, Paint, SamplingOptions, Surface, gpu,
 };
 use std::{os::fd::BorrowedFd, sync::Arc};
 struct Context {
@@ -152,7 +152,7 @@ impl Device {
     pub fn draw(
         &mut self,
         single: bool,
-        paint: impl FnOnce(&Canvas) -> Result<(), String>,
+        paint: impl FnOnce(&mut Surface) -> Result<(), String>,
     ) -> Result<Export, String> {
         let image = match self.first.take() {
             Some(i) => i,
@@ -181,13 +181,15 @@ impl Device {
             // on Ganesh's render target. Src must replace even transparent
             // pixels; the exported allocation has undefined prior contents.
             {
-                let canvas = match &mut gpu.composition {
-                    Some((surface, _)) => surface.canvas(),
-                    None => s.canvas(),
+                let surface = match &mut gpu.composition {
+                    Some((surface, _)) => surface,
+                    None => &mut *s,
                 };
-                let _scope = skia_safe::AutoCanvasRestore::guard(canvas, true);
-                canvas.clear(Color::TRANSPARENT);
-                paint(canvas)?;
+                let count = surface.canvas().save();
+                surface.canvas().clear(Color::TRANSPARENT);
+                let result = paint(surface);
+                surface.canvas().restore_to_count(count);
+                result?;
             }
             if let Some((composition, _)) = &mut gpu.composition {
                 let mut copy = Paint::default();

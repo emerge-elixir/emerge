@@ -26,7 +26,8 @@ pub(super) fn probe(
     if d.dev.identity().render_node != Some(node) {
         return Err("PRIME import probe opened a different GPU".into());
     }
-    let export = d.draw(false, |c| {
+    let export = d.draw(false, |surface| {
+        let c = surface.canvas();
         c.clear(skia_safe::Color::BLUE);
         let mut p = skia_safe::Paint::default();
         p.set_blend_mode(skia_safe::BlendMode::Src)

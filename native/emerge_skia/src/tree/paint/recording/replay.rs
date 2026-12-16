@@ -19,7 +19,7 @@ pub(in crate::tree::paint) struct Replay<'a> {
     #[cfg(feature = "bench-diagnostics")]
     pub selected: u8,
     #[cfg(feature = "bench-diagnostics")]
-    pub port: Option<&'a port::Cache>,
+    pub port: Option<&'a port::Run<'a>>,
     #[cfg(all(test, feature = "bench-diagnostics"))]
     pub scroll: Option<&'a scroll_probe::Probe<'a>>,
 }

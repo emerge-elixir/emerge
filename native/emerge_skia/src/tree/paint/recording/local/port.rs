@@ -1,5 +1,5 @@
-//! Opt-in CPU scroll experiment. One owner, one ordinary vertical window,
-//! one captured image. Only the raster target below supplies a cache to replay.
+//! Opt-in scroll experiment. One owner, one ordinary vertical window, one
+//! captured image. A PRIME owner is tied to one Ganesh context and layout.
 //! No callbacks into the writer and no references to recordings between draws.
 use super::*;
 use arrayvec::ArrayVec;
@@ -71,7 +71,7 @@ pub(in crate::tree::paint) fn backdrop(
 }
 
 #[derive(Default, Debug, Clone, Copy)]
-pub(in crate::tree) struct Stats {
+pub(crate) struct Stats {
     pub candidates: u64,
     pub stores: u64,
     pub hits: u64,
@@ -117,7 +117,13 @@ struct Stored {
     image: Image,
     // Raster snapshots share the surface's pixels. No other reader gets
     // this image; drop it before overwriting the same allocation.
-    surface: skia_safe::Surface,
+    surface: Option<skia_safe::Surface>,
+}
+// Borrow the target only for this replay. A GPU store must use a strict
+// subset snapshot, never a full image which could alias a leased export.
+pub(in crate::tree::paint) struct Run<'a> {
+    pub cache: &'a Cache,
+    pub target: Option<RefCell<skia_safe::Surface>>,
 }
 #[derive(Default)]
 struct State {
@@ -138,20 +144,20 @@ impl Cache {
     pub(crate) fn report(&self) {
         eprintln!("CPU port {:?}", self.stats());
     }
-    pub(in crate::tree) fn stats(&self) -> Stats {
+    pub(crate) fn stats(&self) -> Stats {
         self.state.borrow().stats
     }
     #[cfg(test)]
     pub(in crate::tree) fn snapshot_address(&mut self) -> *const std::ffi::c_void {
         let entry = self.state.get_mut().stored.as_mut().unwrap();
-        let pixels = entry.surface.peek_pixels().unwrap();
+        let pixels = entry.surface.as_mut().unwrap().peek_pixels().unwrap();
         assert_eq!(pixels.addr(), entry.image.peek_pixels().unwrap().addr());
         assert_eq!(pixels.row_bytes(), pixels.width() as usize * 4);
         pixels.addr()
     }
-    pub(crate) fn raster(&mut self, scene: &Scene) -> Result<Vec<u8>, String> {
+    pub(in crate::tree::paint) fn begin(&mut self, scene: &Scene) -> bool {
         let Some(token) = scene.hits.tables().session.as_ref() else {
-            return scene.rasterize();
+            return false;
         };
         let state = self.state.get_mut();
         if !self.session.as_ref().is_some_and(|s| Arc::ptr_eq(s, token))
@@ -164,7 +170,7 @@ impl Cache {
             state.stored = None;
         }
         if self.turn.is_some_and(|turn| turn >= scene.draw_turn) {
-            return scene.rasterize();
+            return false;
         }
         self.turn = Some(scene.draw_turn);
         if !state.used {
@@ -183,16 +189,27 @@ impl Cache {
                 .is_some_and(|f| f.base.catalog.custom())
             || scene.exit_frame.values.as_ref().is_some_and(|v| v.streamed)
         {
+            return false;
+        }
+        true
+    }
+    pub(crate) fn raster(&mut self, scene: &Scene) -> Result<Vec<u8>, String> {
+        if !self.begin(scene) {
             return scene.rasterize();
         }
         // raster_target fixes format, alpha, colour space and surface props.
+        let run = Run {
+            cache: self,
+            target: None,
+        };
         let mut replay = scene.replay();
-        replay.port = Some(self);
+        replay.port = Some(&run);
         raster_target(scene.viewport, |c| {
             raster_replay(c, &scene.drawing, replay, scene.fonts.as_ref())
         })
     }
-
+}
+impl Run<'_> {
     pub(in crate::tree::paint) fn draw(
         &self,
         w: &Window,
@@ -201,7 +218,7 @@ impl Cache {
         replay: Replay<'_>,
         background: u32,
     ) -> Result<bool, String> {
-        let mut state = self.state.borrow_mut();
+        let mut state = self.cache.state.borrow_mut();
         // At most one composite and one store per frame. Skip cheap windows.
         if state.used
             || w.counts[1] < 64
@@ -227,7 +244,9 @@ impl Cache {
             return Ok(false);
         }
         let pixels = device.width() as usize * device.height() as usize;
-        if pixels > MAX_BYTES / 4 {
+        if pixels > MAX_BYTES / 4
+            || (self.target.is_some() && device == canvas.image_info().bounds())
+        {
             return Ok(false);
         }
         let content = device.with_offset((0, -w.shift[1] as i32));
@@ -264,6 +283,8 @@ impl Cache {
         // Only count work we can skip entirely. Rows touching an exposed
         // edge must still run their full program. Prices in ns are initial
         // CPU estimates from the Cards direct, copy and cold-store controls.
+        // Hold the selector fixed for cross-backend experiments, not as a
+        // prediction of GPU time.
         let transfer = pixels as u64 * 14 / 100;
         let composite = 4_000 + transfer;
         let skipped = |band: IRect| -> u64 {
@@ -354,26 +375,18 @@ impl Cache {
         // Capture the completed result (including any freshly painted edge)
         // before chrome. Evict before allocating replacement storage. Failure
         // still leaves a complete result on the target, not a second replay.
-        let info = canvas.image_info().with_dimensions(device.size());
-        let buffer = state.stored.take().and_then(|entry| {
-            let Stored {
-                sample,
-                image,
-                mut surface,
-            } = entry;
-            drop(image);
-            if sample.port.device.size() != device.size() {
-                return None;
-            }
-            surface.notify_content_will_change(skia_safe::surface::ContentChangeMode::Discard);
-            Some(surface)
-        });
-        if let Some(mut surface) =
-            buffer.or_else(|| surfaces::raster(&info, None, Some(&canvas.base_props())))
-            && let Some(mut dst) = surface.peek_pixels()
-            && canvas.read_pixels_to_pixmap(&mut dst, (device.left, device.top))
-            && let Some(image) = surface.image_snapshot_with_bounds(info.bounds())
-        {
+        let previous = state.stored.take();
+        let capture = if let Some(target) = &self.target {
+            drop(previous);
+            target
+                .borrow_mut()
+                .image_snapshot_with_bounds(device)
+                .filter(|image| image.is_texture_backed() && image.dimensions() == device.size())
+                .map(|image| (image, None))
+        } else {
+            capture_raster(canvas, device, previous)
+        };
+        if let Some((image, surface)) = capture {
             let sample = state.previous.take().unwrap();
             state.stored = Some(Stored {
                 sample,
@@ -385,5 +398,37 @@ impl Cache {
             state.stats.peak = state.stats.peak.max(pixels * 4);
         }
         Ok(true)
+    }
+}
+
+fn capture_raster(
+    canvas: &Canvas,
+    device: IRect,
+    previous: Option<Stored>,
+) -> Option<(Image, Option<skia_safe::Surface>)> {
+    let info = canvas.image_info().with_dimensions(device.size());
+    let buffer = previous.and_then(|entry| {
+        let Stored {
+            sample,
+            image,
+            surface,
+        } = entry;
+        let mut surface = surface?;
+        drop(image);
+        if sample.port.device.size() != device.size() {
+            return None;
+        }
+        surface.notify_content_will_change(skia_safe::surface::ContentChangeMode::Discard);
+        Some(surface)
+    });
+    if let Some(mut surface) =
+        buffer.or_else(|| surfaces::raster(&info, None, Some(&canvas.base_props())))
+        && let Some(mut dst) = surface.peek_pixels()
+        && canvas.read_pixels_to_pixmap(&mut dst, (device.left, device.top))
+        && let Some(image) = surface.image_snapshot_with_bounds(info.bounds())
+    {
+        Some((image, Some(surface)))
+    } else {
+        None
     }
 }

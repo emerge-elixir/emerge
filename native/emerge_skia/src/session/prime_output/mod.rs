@@ -7,6 +7,13 @@ pub(in crate::session) mod device;
 pub(in crate::session) mod export;
 #[cfg(feature = "opengl")]
 mod gl;
+#[cfg(all(
+    test,
+    feature = "bench-diagnostics",
+    feature = "wayland",
+    feature = "vulkan"
+))]
+pub(in crate::session) mod scroll_test;
 use super::*;
 use rustler::Encoder;
 use std::sync::atomic::AtomicUsize;
@@ -113,6 +120,9 @@ impl Sink {
         let mut painter = crate::tree::GeometryPainter::default();
         #[cfg(feature = "bench-diagnostics")]
         let mut layer = crate::tree::LayerCache::prime();
+        #[cfg(feature = "bench-diagnostics")]
+        let mut port =
+            std::env::var_os("EMERGE_BENCH_PORT").map(|_| crate::tree::PortCache::default());
         let mut env = OwnedEnv::new();
         let result = tree_actor::run(owner, &wake, None, || {
             ready
@@ -144,7 +154,12 @@ impl Sink {
                     let export = times.time(
                         |t| &mut t.draw,
                         || {
-                            device.draw(self.opts.max_in_flight == 1, |canvas| {
+                            device.draw(self.opts.max_in_flight == 1, |surface| {
+                                #[cfg(feature = "bench-diagnostics")]
+                                if let Some(cache) = &mut port {
+                                    return painter.record_port(surface, &b.scene, cache);
+                                }
+                                let canvas = surface.canvas();
                                 #[cfg(feature = "bench-diagnostics")]
                                 if let Some(cache) = &mut layer {
                                     return painter.record_probe(canvas, &b.scene, cache);
@@ -207,6 +222,10 @@ impl Sink {
         if let Some(cache) = layer.take() {
             cache.report();
         }
+        #[cfg(feature = "bench-diagnostics")]
+        if let Some(cache) = port.take() {
+            eprintln!("PRIME port {:?}", cache.stats());
+        }
         if device.quarantined() {
             owner
                 .lifecycle
@@ -247,7 +266,7 @@ impl Producer {
             if !opts.modifiers.0.contains(&0) {
                 return Err("no compatible OpenGL PRIME AB24 modifier".into());
             }
-            let gl = gl::Producer::new(owner, &path, size, opts.force_implicit_sync)?;
+            let gl = gl::Producer::new(&owner.stats, &path, size, opts.force_implicit_sync)?;
             return Ok((Self::Gl(Box::new(gl)), Selected::Gl));
         }
         Err(format!("no available headless {api} PRIME producer"))
@@ -271,7 +290,7 @@ impl Producer {
     fn draw(
         &mut self,
         single: bool,
-        paint: impl FnOnce(&skia_safe::Canvas) -> Result<(), String>,
+        paint: impl FnOnce(&mut skia_safe::Surface) -> Result<(), String>,
     ) -> Result<export::Export, String> {
         match self {
             #[cfg(feature = "vulkan")]
