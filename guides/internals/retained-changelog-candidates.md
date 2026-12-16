@@ -98,6 +98,7 @@ branch stays in [API parity](../../plans/api-parity.md).
 - [D93](retained-decisions.md#d93-allow-single-regular-materials-on-painted-boxes): Standalone regular gradients and shadows work on layout containers, media and controls without a second animated property. [Slider step and sparse edits](../../native/emerge_skia/src/tree/tests/motion/materials.rs) · [Media and editor checks](../../test/emerge_skia/block_paint_animation_test.exs).
 - [D94](retained-decisions.md#d94-sample-material-paint-with-control-transforms): Video, text editors and Slider can animate gradients and shadows together with paint transforms and opacity. [Transformed input, state overrides and Slider travel](../../native/emerge_skia/src/tree/tests/motion/transforms.rs).
 - [D95](retained-decisions.md#d95-keep-interaction-ink-during-padding-changes): Padding changes can run alongside solid hover, focus and press colors and opacity. [Scroll ports and retargeting from displayed insets](../../native/emerge_skia/src/tree/tests/motion/sidebar/insets.rs).
+- [D96](retained-decisions.md#d96-keep-interaction-ink-during-linear-cross-axis-changes): Solid interaction colors and opacity can accompany pixel width changes on a fill-height Column and pixel height changes on a fill-width Row. [Both axes and input on the adjacent fill sibling](../../native/emerge_skia/src/tree/tests/motion/sidebar/insets.rs).
 
 ## Verified fix candidates
 

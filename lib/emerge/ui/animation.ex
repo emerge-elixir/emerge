@@ -440,9 +440,10 @@ defmodule Emerge.UI.Animation do
   removes only its change policy.
 
   A Column with `height(fill())` can change its pixel width, and a Row with
-  `width(fill())` can change its pixel height. For a collapsible sidebar,
-  put the width change on the outer Column and the padding change on the
-  inner scroll port:
+  `width(fill())` can change its pixel height. Hover, focus and press can
+  set solid colors and opacity without interrupting either change. For a
+  collapsible sidebar, put the width change on the outer Column and the
+  padding change on the inner scroll port:
 
       column([Animation.change([width(px(w))], 180, :ease_in_out), height(fill())], [
         column([

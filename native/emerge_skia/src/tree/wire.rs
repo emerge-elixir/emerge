@@ -1377,7 +1377,6 @@ fn decode_funded(
         let linear_cross = matches!((shape, axis), (Shape::Column, 0) | (Shape::Row, 1))
             && pixel_axes[axis]
             && a.sizing.axis(1 - axis) == Length::Fill
-            && !states.any()
             && !a.animation.has_exit()
             && a.layout_scale.is_none()
             && !disjoint;

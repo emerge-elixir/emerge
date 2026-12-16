@@ -1274,18 +1274,17 @@ defmodule EmergeSkia.FeatureProjection do
        when map_size(fields) == 1 and kind in [:el, :row, :column] do
     plain? =
       is_nil(attrs[:animate]) and is_nil(attrs[:animate_enter]) and is_nil(attrs[:animate_exit]) and
-        is_nil(attrs[:layout_rotate]) and is_nil(attrs[:layout_scale])
+        is_nil(attrs[:layout_rotate]) and is_nil(attrs[:layout_scale]) and
+        size_styles?(attrs, true, true)
 
     case fields do
       %{padding: _} ->
-        plain? and size_styles?(attrs, true, true) and zero_edges?(attrs[:border_width]) and
-          bounded_padding?(attrs[:padding])
+        plain? and zero_edges?(attrs[:border_width]) and bounded_padding?(attrs[:padding])
 
       _ ->
         {cross, main} = if kind == :column, do: {:width, :height}, else: {:height, :width}
 
-        kind != :el and plain? and no_overrides?(attrs) and Map.has_key?(fields, cross) and
-          pixel_operand?(attrs[cross]) and
+        kind != :el and plain? and Map.has_key?(fields, cross) and pixel_operand?(attrs[cross]) and
           attrs[main] == :fill and attrs[:scrollbar_x] != true and attrs[:scrollbar_y] != true
     end
   end

@@ -85,11 +85,25 @@ defmodule EmergeSkia.InteractionStylesTest do
         3000
       )
 
-  for policy <- [:reject, :warn_and_skip], kind <- [:el, :row, :column] do
-    test "#{policy} keeps #{kind} padding changes through hover, focus and press" do
+  for policy <- [:reject, :warn_and_skip],
+      {kind, field} <- [
+        el: :padding,
+        row: :padding,
+        column: :padding,
+        row: :height,
+        column: :width
+      ] do
+    test "#{policy} keeps #{kind} #{field} changes through hover, focus and press" do
+      {fixed, operand} =
+        case unquote(field) do
+          :padding -> {[width(px(80)), height(px(48))], &padding/1}
+          :height -> {[width(fill()), padding(10)], fn n -> height(px(36 + n)) end}
+          :width -> {[height(fill()), padding(10)], fn n -> width(px(48 + n)) end}
+        end
+
       build = fn attrs ->
         child = el([width(fill()), height(px(24)), Event.on_click(:inner)], text("Ink"))
-        attrs = [width(px(80)), height(px(48)) | attrs]
+        attrs = fixed ++ attrs
 
         case unquote(kind) do
           :el -> el(attrs, child)
@@ -100,7 +114,7 @@ defmodule EmergeSkia.InteractionStylesTest do
 
       scene = fn n ->
         build.([
-          Animation.change([padding(n)], 400, :linear),
+          Animation.change([operand.(n)], 400, :linear),
           Background.color(:blue),
           Font.color(:white),
           Event.on_focus(:focused),
@@ -112,7 +126,7 @@ defmodule EmergeSkia.InteractionStylesTest do
 
       still = fn n, bg, font, alpha ->
         raster(
-          build.([padding(n), Background.color(bg), Font.color(font), Transform.alpha(alpha)]),
+          build.([operand.(n), Background.color(bg), Font.color(font), Transform.alpha(alpha)]),
           96,
           64
         )

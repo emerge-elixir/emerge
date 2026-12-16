@@ -980,3 +980,9 @@ Preserve existing container and image combinations. No extra size, padding, spac
 Restore solid background, font and border color and bounded opacity overrides during a padding change on an unbordered El, Row or Column, including a scroll port. The override does not own the insets or their clock. A border color alone still adds no border. Use ordinary layout at the sampled insets, including the scroll clip and local input coordinates. Retarget all four sides from the installed presentation, not a discarded frame. Detached rendering uses the target.
 
 This does not allow an interaction transform, a border width, a layout transform or another animation on the padding owner. [State changes, rejected edits and five retained frames](../../native/emerge_skia/src/tree/tests/motion/sidebar/insets.rs) · [Both policies and clicks inside the changed box](../../test/emerge_skia/interaction_styles_test.exs).
+
+### D96. Keep interaction ink during linear cross-axis changes
+
+A fill-height Column changing pixel width and a fill-width Row changing pixel height accept the same solid background, font and border colors and opacity as an ordinary pixel change on El. Use the existing pixel change clock and ordinary sibling allocation. Hover, focus and press do not restart the clock or change the sibling’s share. A retarget starts from the installed size, not the most recent prepared frame.
+
+This does not extend the policy to animated fill weights, measured targets, interaction transforms, scroll ports or a second animation on the same owner. [Sibling geometry and local hits](../../native/emerge_skia/src/tree/tests/motion/sidebar/insets.rs) · [Detached and live state changes](../../test/emerge_skia/interaction_styles_test.exs).

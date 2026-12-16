@@ -355,7 +355,9 @@ and the historical rollout. No extension or family bits are exchanged.
   Each changed field retains its own timing and installed value. Check against
   the original entrance capture even if tag `66` was withdrawn. Padding
   (`3`) changes on an unbordered El, Row or Column keep their single timing
-  policy under solid interaction colors and opacity.
+  policy under solid interaction colors and opacity. The same overrides
+  can accompany a literal pixel width change on a fill-height Column or
+  height change on a fill-width Row.
 - **Interaction (`46`, `59`, `60`).** On supported scalar tracks, apply solid
   background, font and border colors and opacity over the current sample, in
   hover, focus, pressed order. These overrides do not own clocks. They mask
