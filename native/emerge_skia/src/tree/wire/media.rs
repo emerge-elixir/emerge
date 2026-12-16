@@ -58,7 +58,7 @@ impl<'a> Staged<'a> {
                 let raw = r.block()?;
                 if kind == Shape::Image as u8 {
                     let a = attrs(raw, Shape::Image)?;
-                    let src = a.image_src.get(raw);
+                    let src = a.leaf.image().get(raw);
                     if src[0] == 3 {
                         let id: Digest = src[1..33].try_into().unwrap();
                         let payload = &src[37..];
@@ -116,7 +116,13 @@ pub(super) struct Changes {
     pub(super) extent: usize,
 }
 fn key<'a>(attrs: &Attrs, raw: &'a [u8]) -> Option<&'a Digest> {
-    attrs.image_src.get(raw).strip_prefix(&[4])?.try_into().ok()
+    attrs
+        .leaf
+        .image()
+        .get(raw)
+        .strip_prefix(&[4])?
+        .try_into()
+        .ok()
 }
 impl Staged<'_> {
     pub(super) fn changes(&self, e: &Elements, b: &batch::Batch) -> Result<Changes> {
@@ -222,7 +228,7 @@ impl Declarations {
             && seen.insert(*id)
         {
             let payload = self.get(id).bytes();
-            let at = attrs.image_src.start as usize;
+            let at = attrs.leaf.image().start as usize;
             out.extend(((raw.len() + 4 + payload.len()) as u32).to_be_bytes());
             out.extend_from_slice(&raw[..at]);
             out.push(3);

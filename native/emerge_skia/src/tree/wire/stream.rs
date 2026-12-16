@@ -391,7 +391,7 @@ impl Rows {
             let mut parsed =
                 decode_funded(raw, shape, Some(&mut self.document), &b.catalog, b.live)?;
             if shape == Shape::Image {
-                let src = parsed.0.image_src.get(raw);
+                let src = parsed.0.leaf.image().get(raw);
                 if src[0] == 3 {
                     let id: Digest = src[1..33].try_into().unwrap();
                     let data = &src[37..];

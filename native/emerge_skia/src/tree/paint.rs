@@ -311,7 +311,7 @@ impl Rect {
 }
 impl OwnPaint {
     pub fn background(a: &Attrs, ctx: &PaintContext) -> Self {
-        let clip = if a.image_src.len != 0 {
+        let clip = if a.leaf.image().len != 0 {
             ctx.box_clip(Shape::Image)
         } else {
             ctx.clip.paint_clip(ctx.transformed)

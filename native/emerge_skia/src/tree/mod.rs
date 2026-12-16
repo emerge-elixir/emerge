@@ -716,8 +716,7 @@ struct Attrs {
     // The mask belongs to the mount declaration, not to the scalar wire offsets.
     enter_geometry: u32,
     // Change groups use slots zero and three for unrounded opacity and zoom.
-    // Paired El changes store material growth in slot two, standalone tables
-    // in zero. Slider always keeps its value and step in slots one and two.
+    // Regular material growth always uses slot two, including paired changes.
     shape_at: [u32; 4],
     secondary_policy_at: u32, // exit spec + flags, or the change table for an exit-free paired group
     exit_inks: wire::regular::Materials,
@@ -740,7 +739,6 @@ struct Attrs {
     backdrop_fit: ImageFit,
     // Color's share of a file/solid crossfade. Zero leaves the file alone.
     backdrop_mix: u8,
-    image_src: decoration::Bytes,
     svg_expected: bool,
     svg_color: Option<u32>,
     svg_gradient: decoration::Bytes,
@@ -764,8 +762,6 @@ struct Attrs {
     autofocus: bool,
     // Relative to the pooled wire block. No retained String or second copy of UTF-8.
     leaf: shapes::LeafRefs,
-    glyph_count: u16,
-    words: u16,
     multiline: bool,
 }
 #[derive(Clone, Copy, PartialEq)]
@@ -787,7 +783,7 @@ impl Attrs {
         self.has_art() || self.states.art
     }
     fn has_art(&self) -> bool {
-        self.image_src.len != 0 || self.backdrop.len != 0
+        self.leaf.image().len != 0 || self.backdrop.len != 0
     }
     fn shows_backdrop(&self) -> bool {
         self.backdrop.len != 0 && self.backdrop_mix != 255
@@ -796,7 +792,7 @@ impl Attrs {
         self.backdrop.len != 0 || self.states.art
     }
     fn image_sites(&self, shape: Shape) -> usize {
-        usize::from(self.image_src.len != 0 || shape == Shape::Video)
+        usize::from(self.leaf.image().len != 0 || shape == Shape::Video)
             + usize::from(self.possible_backdrop())
     }
     // A block is at most 64 MiB, so every field offset fits below bit 26.

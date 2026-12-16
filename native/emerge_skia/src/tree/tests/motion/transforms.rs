@@ -51,39 +51,49 @@ fn a_slider_value_edit_during_entrance_preserves_the_capture_and_installed_hando
 
 #[test]
 fn control_paint_changes_preserve_slider_operands_and_installed_local_picks() {
-    painted_controls(ControlPaint::Change { paired: false });
+    painted_controls(ControlPaint::Change);
 }
 
 #[test]
 fn changing_a_control_pose_does_not_restart_the_regular_ink_clock() {
-    painted_controls(ControlPaint::Change { paired: true });
+    painted_controls(ControlPaint::Paired);
+}
+
+#[test]
+fn a_paired_gradient_can_grow_without_replacing_the_slider_step() {
+    painted_controls(ControlPaint::PairedGradient);
 }
 
 enum ControlPaint {
     Solid,
     Entrance,
     Material,
-    Change { paired: bool },
+    Change,
+    Paired,
+    PairedGradient,
 }
 
 fn painted_controls(mode: ControlPaint) {
     use interaction::styles;
     let enter = matches!(mode, ControlPaint::Entrance);
-    let change = matches!(mode, ControlPaint::Change { .. });
-    let paired = matches!(mode, ControlPaint::Change { paired: true });
+    let paired = matches!(mode, ControlPaint::Paired | ControlPaint::PairedGradient);
+    let change = paired || matches!(mode, ControlPaint::Change);
     let fields = |step: u8, mask| {
         let u = f64::from(step) / 4.;
         let material = matches!(mode, ControlPaint::Material);
         let ink = match mode {
-            ControlPaint::Change { paired: false } => 80,
+            ControlPaint::Change => 80,
             // Regular ink finishes halfway through the pose change.
-            ControlPaint::Change { paired: true } => 80 * step.min(2),
+            ControlPaint::Paired | ControlPaint::PairedGradient => 80 * step.min(2),
             _ => 40 * step,
         };
         let bg = if mask & 4 != 0 {
             color([0, 0, 200])
         } else if mask & 1 != 0 {
             color([200, 80, 0])
+        } else if matches!(mode, ControlPaint::PairedGradient) && step > 0 {
+            let ramp = materials::gradient(&[[ink, 0, 200, 255], [0, ink, 200, 255]], 90.);
+            [&[12, 0][..], &ramp[1..]].concat()
         } else if material {
             let mut ramp = materials::gradient(&[[ink, 0, 200, 255], [0, 200, ink, 255]], 90. * u);
             ramp[0] = 12;
@@ -292,7 +302,9 @@ fn painted_controls(mode: ControlPaint) {
                     number(35, 0.5),
                     sidebar::policy("alpha", 100., "linear"),
                     keyframes(
-                        &[0., 4.].map(|x| block(&[materials::shadow(x, 2., [0, 0, 0, 120])])),
+                        &[0., 4.].map(|x| {
+                            block(&[materials::shadow(x, 2., [0, 0, 0, 120]), number(4, x)])
+                        }),
                         100.,
                         "linear",
                         &[0],

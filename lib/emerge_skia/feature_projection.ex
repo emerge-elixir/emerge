@@ -1559,7 +1559,7 @@ defmodule EmergeSkia.FeatureProjection do
       no_overrides?(attrs) or
         (size_styles?(attrs, true, true) and (is_nil(axis) or match?({:px, _}, attrs[axis])))
 
-    styles? and (kind == :el or not material_table?(spec)) and
+    styles? and
       Enum.all?(
         [
           :animate_exit,
@@ -1587,10 +1587,11 @@ defmodule EmergeSkia.FeatureProjection do
                 :background,
                 :border_color,
                 :font_color,
+                :svg_color,
                 :box_shadow
               ] == [] and
             not match?({:image, _, _}, first[:background]) and
-            extended_regular?(:el, attrs, spec)))
+            extended_regular?(kind, attrs, spec)))
   end
 
   defp content_lifecycle?(:column, %{width: :fill, height: :content} = a, spec, direction) do

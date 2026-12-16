@@ -412,7 +412,7 @@ pub(super) fn project<'a>(
                             .and_then(|k| map.get(&k).or_else(|| public(k)))
                             .is_some_and(|p| p.shape == Shape::Paragraph)))
             {
-                t.words += usize::from(a.words.max(1));
+                t.words += usize::from(a.leaf.words().max(1));
             }
             let inputs = parent.inputs.ordinary(r.slot.is_none()).child(
                 a,

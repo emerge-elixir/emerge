@@ -308,7 +308,7 @@ impl Measuring<'_> {
         let len = if self.e.slots[k].shape.editor() {
             text.chars().count()
         } else {
-            usize::from(self.e.attrs[k].glyph_count)
+            usize::from(self.e.attrs[k].leaf.glyph_count())
         };
         let run = l.runs.entry(k).unwrap().or_default();
         let font_size = ctx.font_size();

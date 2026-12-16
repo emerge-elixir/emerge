@@ -35,7 +35,7 @@ impl DrawTopology {
     }
     pub(in crate::tree) fn owner(&mut self, shape: Shape, a: &Attrs, enter: bool) {
         if shape == Shape::Text {
-            self.glyphs = a.glyph_count as u32;
+            self.glyphs = a.leaf.glyph_count() as u32;
         }
         let plain = !enter
             && !a.animation.has_exit()

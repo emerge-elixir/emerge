@@ -367,8 +367,7 @@ pub(super) fn change_timing(data: &[u8]) -> Result<ChangeTiming> {
     Ok(axes)
 }
 impl MotionEffect {
-    // El change policies reserve slot zero for timing or exact opacity.
-    // Other entrances leave slot one free for the Slider value.
+    // Change policies reserve slot zero for timing or exact opacity.
     fn entrance_slot(self) -> usize {
         usize::from(matches!(
             self,
@@ -501,7 +500,14 @@ fn decode_funded(
     let mut states = states::States::default();
     let mut key_lists = key_bindings::Offsets::default();
     let mut r = Reader(raw);
-    let mut a = Attrs::default();
+    let mut a = Attrs {
+        leaf: match shape {
+            Shape::Slider => shapes::LeafRefs::Slider([0; 4]),
+            Shape::Video => shapes::LeafRefs::Video { target: 0, hint: 0 },
+            _ => shapes::LeafRefs::Empty,
+        },
+        ..Default::default()
+    };
     let mut largest_px = [0f64; 2];
     let mut pixel_axes = [false; 2];
     let mut literal_fill = [false; 2];
@@ -598,7 +604,10 @@ fn decode_funded(
                 a.actions.set(tag, true);
             }
             tag @ 80..=83 if shape == Shape::Slider => {
-                let slot = a.slider_param_mut(tag);
+                let shapes::LeafRefs::Slider(offsets) = &mut a.leaf else {
+                    return Err("expected slider payload".into());
+                };
+                let slot = &mut offsets[usize::from(tag - 80)];
                 if *slot != 0 {
                     return Err("duplicate slider parameter".into());
                 }
@@ -1300,14 +1309,7 @@ fn decode_funded(
         }
         largest_px[0] = largest_px[0].max(ENTER_OFFSET_LIMIT);
     } else if let MotionEffect::ChangeGroup(mask, _) = a.motion_effect {
-        // A non-El paint change may share a pose with disjoint scalar ink.
-        // Paired material growth still needs the El-only free step slot.
-        let box_paint = shape.paints_box()
-            && mask & 3 == 0
-            && !a.animation.has_exit()
-            && regular
-                .as_ref()
-                .is_none_or(|(spec, _)| spec.material.is_none());
+        let box_paint = shape.paints_box() && mask & 3 == 0 && !a.animation.has_exit();
         if !(shape == Shape::El || box_paint)
             || a.scroll.port()
             || layout_angle
@@ -1637,10 +1639,9 @@ fn decode_funded(
                 alpha: reach.has(35),
                 font_size: live && reach.has(16),
             };
-            // Regular materials cannot follow a captured entrance. Store growth
-            // in its free slot, never over the Slider's value or step offsets.
+            // Regular materials cannot follow a captured entrance.
             debug_assert!(a.enter_geometry == 0);
-            a.shape_at[0] = if live {
+            a.shape_at[2] = if live {
                 reach.max_material.saturating_sub(base) as u32
             } else {
                 0
@@ -1776,10 +1777,6 @@ fn decode_funded(
     if live && disjoint {
         let (at, change) = declared_change.unwrap();
         let demand = a.motion_effect.paint_demand();
-        // Paired El changes need slot zero for timing or exact opacity.
-        if a.motion_effect.material() {
-            a.shape_at[2] = a.shape_at[0];
-        }
         if let MotionEffect::ChangeGroup(mask, _) = change {
             // No exit can coexist here. Preserve the exact authored
             // scalar offsets and the largest intermediate material charge.
@@ -1835,7 +1832,7 @@ fn decode_funded(
         a.check_scale_source()?;
     }
     if shape == Shape::Video {
-        if a.leaf.0[0] == 0 {
+        if !matches!(a.leaf, shapes::LeafRefs::Video { target: 1.., .. }) {
             return Err("video requires a nonempty target".into());
         }
         largest_px[0] = a
@@ -1845,7 +1842,7 @@ fn decode_funded(
             .fold(largest_px[0], f64::max);
     }
     if shape == Shape::Image {
-        if a.image_src.len == 0 {
+        if a.leaf.image().len == 0 {
             return Err("image requires a source".into());
         }
         if !a.svg_expected && (a.svg_color.is_some() || a.svg_gradient.len != 0) {

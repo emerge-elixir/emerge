@@ -125,7 +125,7 @@ defmodule EmergeSkia.BlockPaintAnimationTest do
 
   for policy <- [:reject, :warn_and_skip],
       group <- [:containers, :controls],
-      mode <- [:standalone, :paired] do
+      mode <- [:standalone, :paired, :material] do
     test "#{policy} changes #{mode} paint on #{group} without resizing the boxes" do
       {build, target} =
         if unquote(group) == :controls, do: {&scene/1, :photo}, else: {&containers/1, :row}
@@ -134,20 +134,35 @@ defmodule EmergeSkia.BlockPaintAnimationTest do
       finish = end_pose()
       ink = [Background.color(:blue), Font.color(:white)]
 
-      {paint, last_ink} =
+      {initial, last_ink} =
         case unquote(mode) do
           :standalone ->
             {ink, ink}
 
           :paired ->
-            final = [Background.color(:yellow), Font.color(:green)]
-            {[Animation.animate([ink, final], 700, :linear)], final}
+            {ink, [Background.color(:yellow), Font.color(:green)]}
+
+          :material ->
+            initial = [Border.shadow(color: :black) | ink]
+
+            final = [
+              Border.shadow(color: gradient([:red, :green])),
+              Background.color(gradient([:red, :yellow])),
+              Font.color(gradient([:white, :cyan]))
+            ]
+
+            {initial, final}
         end
 
+      paint =
+        if unquote(mode == :standalone),
+          do: initial,
+          else: [Animation.animate([initial, last_ink], 700, :linear)]
+
       change = fn fields -> [Animation.change(fields, 400, :linear) | paint] end
-      a = pixels(start ++ ink, build)
+      a = pixels(start ++ initial, build)
       b = pixels(finish ++ last_ink, build)
-      assert pixels(change.(finish), build) == pixels(finish ++ ink, build)
+      assert pixels(change.(finish), build) == pixels(finish ++ initial, build)
 
       {pid, r} =
         Headless.mount({80, 240}, fn -> build.(change.(start)) end, [:pointer_button],
@@ -157,7 +172,7 @@ defmodule EmergeSkia.BlockPaintAnimationTest do
       assert Enum.all?(
                Headless.accepted_state(pid, 1).vdom.children,
                &(Map.has_key?(&1.attrs, :animate_change) and
-                   Map.has_key?(&1.attrs, :animate) == unquote(mode == :paired))
+                   Map.has_key?(&1.attrs, :animate) == unquote(mode != :standalone))
              )
 
       Headless.pixels_matching(&(&1 == a))
@@ -165,6 +180,39 @@ defmodule EmergeSkia.BlockPaintAnimationTest do
       Headless.pixels_matching(&(&1 != a and &1 != b))
       Headless.pixels_matching(&(&1 == b))
       BoxAssertions.click(r, {40.0, 12.0}, target, {24.0, 20.0})
+    end
+  end
+
+  for policy <- [:reject, :warn_and_skip], compound <- [false, true] do
+    test "#{policy} keeps a regular SVG tint beside a paint change (compound: #{compound})" do
+      build = fn attrs ->
+        svg([width(px(72)), height(px(40)), Event.on_click(:icon) | attrs], @svg)
+      end
+
+      tint = fn color ->
+        if unquote(compound),
+          do: [Svg.color(color), Background.color(:white)],
+          else: [Svg.color(color)]
+      end
+
+      first = tint.(:red)
+      last = tint.(gradient([:blue, :green]))
+      run = Animation.animate([first, last], 500, :linear)
+      change = fn x -> [run, Animation.change([Transform.move_x(x)], 300, :linear)] end
+      start = pixels(first, build)
+      finish = pixels([Transform.move_x(8) | last], build)
+      assert pixels(change.(8), build) == pixels([Transform.move_x(8) | first], build)
+
+      {pid, r} =
+        Headless.mount({80, 240}, fn -> build.(change.(0)) end, [:pointer_button],
+          unsupported_features: unquote(policy)
+        )
+
+      assert %{animate: _, animate_change: _} = Headless.accepted_state(pid, 1).vdom.attrs
+      Headless.pixels_matching(&(&1 == start))
+      send(pid, {:scene, fn -> build.(change.(8)) end})
+      Headless.pixels_matching(&(&1 == finish))
+      BoxAssertions.click(r, {40.0, 12.0}, :icon, {32.0, 12.0})
     end
   end
 

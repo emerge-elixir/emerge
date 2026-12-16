@@ -361,14 +361,16 @@ and the historical rollout. No extension or family bits are exchanged.
   turn, zoom and opacity (`31`–`35`) are valid on painted boxes without
   a scroll port or layout rotation. Retain the exact authored turn and
   unrounded zoom and opacity targets independently of Slider parameters.
-  These changes may also accompany a regular scalar paint table on different
-  fields, without layout transforms, scroll tracking, entrance or exit.
+  These changes may also accompany a regular paint table on different
+  fields, including gradients, shadows and SVG tint on an SVG foreground,
+  without layout transforms, scroll tracking, entrance or exit. Store Slider
+  operands (`80`–`83`) together, separately from material growth.
 - **Interaction (`46`, `59`, `60`).** On supported scalar tracks, apply solid
   background, font and border colors and opacity over the current sample, in
   hover, focus, pressed order. These overrides do not own clocks. They mask
   only the selected fields, including during entrance and release. A regular
-  El table of gradients, shadows and scalar paint paired with a disjoint
-  pixel or scalar paint change accepts the same solid overrides. Neither
+  paint table paired with a disjoint paint change or eligible El pixel
+  change accepts the same solid overrides. Neither
   clock pauses. Price inherited font brushes and opacity independently,
   including where the first key is fully opaque.
 

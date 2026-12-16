@@ -27,7 +27,7 @@ impl Site {
     fn source(self, a: &Attrs) -> (decoration::Bytes, bool) {
         match self {
             Self::Background(_) => (a.backdrop, false),
-            Self::Foreground(_) => (a.image_src, a.svg_expected),
+            Self::Foreground(_) => (a.leaf.image(), a.svg_expected),
         }
     }
     pub(super) fn present(self, a: &Attrs) -> bool {
@@ -58,9 +58,10 @@ pub(super) struct Requests {
 impl Requests {
     pub fn between(old: Option<(&Attrs, &[u8])>, a: &Attrs, raw: &[u8]) -> Self {
         Self {
-            foreground: a.image_src.len != 0
+            foreground: a.leaf.image().len != 0
                 && old.is_none_or(|(b, prev)| {
-                    b.svg_expected != a.svg_expected || b.image_src.differs(prev, a.image_src, raw)
+                    b.svg_expected != a.svg_expected
+                        || b.leaf.image().differs(prev, a.leaf.image(), raw)
                 }),
             background: if a.backdrop.len == 0
                 || old.is_some_and(|(b, prev)| !b.backdrop.differs(prev, a.backdrop, raw))

@@ -108,7 +108,7 @@ impl Totals {
         count(&mut self.editors, usize::from(shape.editor()));
         count(&mut self.multiline, usize::from(shape == Shape::Multiline));
         if !shape.editor() {
-            count(&mut self.glyphs, usize::from(a.glyph_count));
+            count(&mut self.glyphs, usize::from(a.leaf.glyph_count()));
         }
         count(&mut self.texts, usize::from(shape.uses_glyphs()));
         count(&mut self.images, a.image_sites(shape));
@@ -973,7 +973,8 @@ impl Publisher {
                     let raw = rows.take(&d.range);
                     let attrs = std::mem::take(&mut d.attrs);
                     let media = attrs
-                        .image_src
+                        .leaf
+                        .image()
                         .get(&raw)
                         .strip_prefix(&[4])
                         .and_then(|v| v.try_into().ok())

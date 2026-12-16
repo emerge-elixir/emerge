@@ -3,15 +3,21 @@
 use super::*;
 impl LeafRefs {
     pub(in crate::tree) fn video_target(self, raw: &[u8]) -> &str {
-        wire::Reader(&raw[self.0[0] as usize..])
+        let Self::Video { target, .. } = self else {
+            unreachable!("validated video")
+        };
+        wire::Reader(&raw[target as usize..])
             .string()
             .expect("validated target")
     }
     pub(in crate::tree) fn video_hint(self, raw: &[u8]) -> [f64; 2] {
-        if self.0[1] == 0 {
+        let Self::Video { hint, .. } = self else {
+            return [0.; 2];
+        };
+        if hint == 0 {
             return [0.; 2];
         }
-        let mut r = wire::Reader(&raw[self.0[1] as usize..]);
+        let mut r = wire::Reader(&raw[hint as usize..]);
         std::array::from_fn(|_| r.number().expect("validated hint"))
     }
 }
@@ -29,17 +35,20 @@ impl Payload for Video {
     }
     fn decode(tag: u8, r: &mut wire::Reader<'_>, raw: &[u8], a: &mut Attrs) -> Result<(), String> {
         let at = wire::range(raw, r.0).start as u32;
+        let LeafRefs::Video { target, hint } = &mut a.leaf else {
+            return Err("expected video payload".into());
+        };
         match tag {
             62 => {
                 if r.string()?.is_empty() {
                     return Err("empty video target".into());
                 }
-                a.leaf.0[0] = at;
+                *target = at;
             }
             55 => {
                 r.number()?;
                 r.number()?;
-                a.leaf.0[1] = at;
+                *hint = at;
             }
             _ => return Err(format!("unsupported video attribute {tag}")),
         };

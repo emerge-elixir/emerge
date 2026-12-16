@@ -59,7 +59,7 @@ impl Look {
             slider_role: None,
             fraction: e.sliders.get(&k).map(|v| v.fraction),
             // An exit replays only the displayed paint, not a file hidden by motion.
-            image: (e.attrs[k].image_src.len != 0).then(|| e.images.source(k).clone()),
+            image: (e.attrs[k].leaf.image().len != 0).then(|| e.images.source(k).clone()),
             backdrop: (e.attrs[k].backdrop.len != 0)
                 .then(|| e.images.source_at(images::Site::Background(k)).clone()),
             port: e.attrs[k].scroll.tracked().then(|| s.view(k)),
@@ -303,11 +303,14 @@ impl Visual {
             }
         }
         if let Some(v) = value {
-            a.leaf = decoration::Bytes {
-                start: raw.len() as u32,
-                len: v.len() as u32,
-            }
-            .into();
+            a.leaf = shapes::LeafRefs::Text {
+                span: decoration::Bytes {
+                    start: raw.len() as u32,
+                    len: v.len() as u32,
+                },
+                words: a.leaf.words(),
+                glyphs: a.leaf.glyph_count(),
+            };
             raw.extend_from_slice(v);
         }
         if let Some((axis, px)) = self.resolved {

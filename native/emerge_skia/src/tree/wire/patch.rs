@@ -175,7 +175,7 @@ impl Tree {
                 d.live -= 1;
                 d.live_bytes -= e.raw(k).len();
                 if e.slots[k].shape == Shape::Multiline {
-                    d.multiline_glyphs -= usize::from(e.attrs[k].glyph_count);
+                    d.multiline_glyphs -= usize::from(e.attrs[k].leaf.glyph_count());
                 }
                 d.texts -= usize::from(e.slots[k].shape.uses_glyphs());
                 d.prose_hosts -= usize::from(e.slots[k].shape.has_prose_sites());
@@ -244,7 +244,7 @@ impl Tree {
             d.live += 1;
             d.live_bytes += len;
             if s.shape == Shape::Multiline {
-                d.multiline_glyphs += usize::from(a.glyph_count);
+                d.multiline_glyphs += usize::from(a.leaf.glyph_count());
             }
             d.texts += usize::from(s.shape.uses_glyphs());
             d.prose_hosts += usize::from(s.shape.has_prose_sites());
@@ -295,7 +295,7 @@ impl Tree {
                         &mut b.undo,
                         m.index,
                         old_glyphs,
-                        usize::from(a.glyph_count),
+                        usize::from(a.leaf.glyph_count()),
                         true,
                     );
                 }
@@ -305,7 +305,7 @@ impl Tree {
                 let order = b.orders.get(s.order.unwrap());
                 d.edges += order.keys.len();
                 d.tags += order.tags.len();
-                d.new_glyphs += usize::from(a.glyph_count);
+                d.new_glyphs += usize::from(a.leaf.glyph_count());
             }
         }
         let tree = b.root_stats(e);
@@ -348,7 +348,7 @@ impl Tree {
                 .iter()
                 .filter_map(|s| {
                     s.attrs
-                        .map(|i| usize::from(b.definitions[i].attrs.glyph_count))
+                        .map(|i| usize::from(b.definitions[i].attrs.leaf.glyph_count()))
                 })
                 .max()
                 .unwrap_or(0);
@@ -531,7 +531,7 @@ impl Tree {
                 self.layers.bounds.set(
                     index,
                     0,
-                    usize::from(b.definitions[s.attrs.unwrap()].attrs.glyph_count),
+                    usize::from(b.definitions[s.attrs.unwrap()].attrs.leaf.glyph_count()),
                     true,
                 );
                 k

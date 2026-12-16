@@ -131,7 +131,9 @@ impl Reach {
     }
     pub fn only_paint_and_metrics(&self) -> bool {
         self.backdrop.is_none()
-            && self.only(&[12, 15, 16, 17, 31, 32, PAINT_TURN, ZOOM, ALPHA, 49, 50, 52])
+            && self.only(&[
+                12, 15, 16, 17, 31, 32, PAINT_TURN, ZOOM, ALPHA, 49, 50, 52, 63,
+            ])
     }
     pub fn entrance_fields(&self) -> u8 {
         Field::ALL

@@ -41,19 +41,48 @@ impl Payload for NoData {
     }
 }
 
-// Shape-discriminated wire data: text has a byte span, Video has offsets to
-// the length-prefixed target and optional size hint, Slider to its range bounds.
+// Keep all shape-local wire references separate from animation operands.
+// A Slider has children but its four numbers are still one payload.
 #[derive(Clone, Copy, Debug, Default)]
-pub(in crate::tree) struct LeafRefs(pub [u32; 2]);
-impl LeafRefs {
-    pub(in crate::tree) fn text(self) -> decoration::Bytes {
-        let [start, len] = self.0;
-        decoration::Bytes { start, len }
-    }
+pub(in crate::tree) enum LeafRefs {
+    #[default]
+    Empty,
+    Text {
+        span: decoration::Bytes,
+        glyphs: u16,
+        words: u16,
+    },
+    Image(decoration::Bytes),
+    Video {
+        target: u32,
+        hint: u32,
+    },
+    Slider([u32; 4]),
 }
-impl From<decoration::Bytes> for LeafRefs {
-    fn from(b: decoration::Bytes) -> Self {
-        Self([b.start, b.len])
+impl LeafRefs {
+    pub(in crate::tree) fn text(&self) -> decoration::Bytes {
+        match self {
+            Self::Text { span, .. } => *span,
+            _ => decoration::Bytes::default(),
+        }
+    }
+    pub(in crate::tree) fn glyph_count(&self) -> u16 {
+        match self {
+            Self::Text { glyphs, .. } => *glyphs,
+            _ => 0,
+        }
+    }
+    pub(in crate::tree) fn words(&self) -> u16 {
+        match self {
+            Self::Text { words, .. } => *words,
+            _ => 0,
+        }
+    }
+    pub(in crate::tree) fn image(&self) -> decoration::Bytes {
+        match self {
+            Self::Image(span) => *span,
+            _ => decoration::Bytes::default(),
+        }
     }
 }
 pub(super) struct Utf8;
@@ -70,9 +99,11 @@ impl Payload for Utf8 {
         }
         let s = r.string()?;
         a.multiline = s.contains(['\r', '\n']);
-        a.words = s.split_whitespace().count().max(1) as u16;
-        a.leaf = decoration::Bytes::of(raw, s.as_bytes()).into();
-        a.glyph_count = s.chars().count() as u16;
+        a.leaf = LeafRefs::Text {
+            span: decoration::Bytes::of(raw, s.as_bytes()),
+            words: s.split_whitespace().count().max(1) as u16,
+            glyphs: s.chars().count() as u16,
+        };
         Ok(())
     }
 }

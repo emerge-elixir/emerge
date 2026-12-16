@@ -401,7 +401,7 @@ impl Layers {
             if !change.cold && change.backdrop_changed {
                 self.invalidate_composition(k, depth, Outputs::Draw);
             }
-            if !change.cold && e.attrs[k].image_src.len != 0 {
+            if !change.cold && e.attrs[k].leaf.image().len != 0 {
                 let source = e.images.source(k);
                 if e.slots[k].shape == Shape::Image
                     && (change.reattached

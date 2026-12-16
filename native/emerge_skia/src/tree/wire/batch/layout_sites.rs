@@ -56,14 +56,16 @@ impl Batch {
     pub(in crate::tree::wire) fn paragraph_words(&self, e: &Elements, old: usize) -> usize {
         let (removed, added) = self.entries.iter().fold((0, 0), |(removed, added), s| {
             let before = e.live(s.id).map_or(0, |k| match e.slots[k].shape {
-                Shape::Text if e.inline_host(k).is_some() => usize::from(e.attrs[k].words.max(1)),
+                Shape::Text if e.inline_host(k).is_some() => {
+                    usize::from(e.attrs[k].leaf.words().max(1))
+                }
                 Shape::El if e.inline_host(k).is_some() => e
                     .children(k)
                     .first()
                     .filter(|&&c| {
                         e.slots[c].shape == Shape::Text && self.get(e.slots[c].id).is_none()
                     })
-                    .map_or(0, |c| usize::from(e.attrs[*c].words.max(1))),
+                    .map_or(0, |c| usize::from(e.attrs[*c].leaf.words().max(1))),
                 _ => 0,
             });
             let next = if !s.attached {
@@ -71,7 +73,7 @@ impl Batch {
             } else {
                 match s.shape {
                     Shape::Text if self.inline_text(e, s.id) => {
-                        usize::from(self.declaration(e, s.id).1.words.max(1))
+                        usize::from(self.declaration(e, s.id).1.leaf.words().max(1))
                     }
                     Shape::El => self
                         .layout_children(e, s.id)
@@ -80,7 +82,7 @@ impl Batch {
                                 && e.slots[e.ids[c]].shape == Shape::Text
                                 && self.inline_text(e, *c)
                         })
-                        .map(|c| usize::from(e.attrs[e.ids[&c]].words.max(1)))
+                        .map(|c| usize::from(e.attrs[e.ids[&c]].leaf.words().max(1)))
                         .sum(),
                     _ => 0,
                 }
