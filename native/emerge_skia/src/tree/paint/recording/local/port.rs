@@ -10,6 +10,31 @@ const MAX_ROWS: usize = 64;
 const MAX_BYTES: usize = 2 << 20;
 const STALE: u64 = 120;
 
+// A closed program can still have a shader, nested pose or borrowed clip.
+// Prove the simpler solid, untransformed command subset at publication;
+// combine child results during the existing order fold, not during replay.
+pub(super) fn plain(body: &Body) -> bool {
+    let Body::Ink(d, _) = body else {
+        return matches!(body, Body::Empty);
+    };
+    d.commands.iter().all(|(scope, cmd)| {
+        scope.plane == 0
+            && scope.mask == OPEN
+            && matches!(
+                cmd,
+                Command::Glyphs {
+                    color: Brush::Solid(_),
+                    ..
+                } | Command::Order {
+                    call: Call::Children,
+                    defer_clips: false,
+                    ..
+                } | Command::Fill(_, Brush::Solid(_))
+                    | Command::LocalRule(_, Brush::Solid(_), _)
+            )
+    })
+}
+
 pub(super) fn coverage(reach: scroll::Reach, commands: usize) -> Option<IRect> {
     match (reach.ink, reach.shadow) {
         (scroll::Extent::Box(b), scroll::Extent::Empty) if b.is_finite() => {
@@ -73,9 +98,6 @@ impl Sample {
             return None;
         }
         let band = IRect::intersect(&self.content, &new.content)?;
-        if band.height() * 2 < self.content.height() {
-            return None;
-        }
         let intersects = |(_, r): &&(u32, IRect)| IRect::intersects(r, &band);
         self.rows
             .iter()
@@ -126,10 +148,12 @@ impl Cache {
             return scene.rasterize();
         }
         self.turn = Some(scene.draw_turn);
-        state.age = state.age.saturating_add(1);
-        state.used = false;
-        if state.age > STALE {
+        if !state.used {
             state.previous = None;
+        }
+        state.used = false;
+        state.age = state.age.saturating_add(1);
+        if state.age > STALE {
             state.stored = None;
         }
         if scene.has_video
@@ -191,8 +215,11 @@ impl Cache {
         let mut rows = ArrayVec::<&Local, MAX_ROWS>::new();
         if w.children(0)
             .find(false, |r| {
-                (r.closed == 0 || r.input.reach().is_none() || rows.try_push(r).is_err())
-                    .then_some(())
+                (r.closed == 0
+                    || !r.plain
+                    || r.input.reach().is_none()
+                    || rows.try_push(r).is_err())
+                .then_some(())
             })
             .is_some()
         {
@@ -212,7 +239,6 @@ impl Cache {
                 .collect(),
         };
         state.used = true;
-        state.age = 0;
         state.stats.candidates += 1;
         let previous = state.previous.replace(now);
         let now = state.previous.as_ref().unwrap();
@@ -220,7 +246,7 @@ impl Cache {
         // edge must still run their full program. Prices in ns are initial
         // CPU estimates from the Cards direct, copy and cold-store controls.
         let saves = |band: IRect, build: bool| {
-            let glyphs: usize = rows
+            let skipped_ns: u64 = rows
                 .iter()
                 .zip(&now.rows)
                 .filter(|(_, (_, b))| {
@@ -228,11 +254,17 @@ impl Cache {
                         && (band.top == content.top || b.top >= band.top)
                         && (band.bottom == content.bottom || b.bottom <= band.bottom)
                 })
-                .map(|(r, _)| r.counts[1])
+                .map(|(r, _)| {
+                    let [commands, glyphs, _] = r.counts;
+                    // Price dispatch as well as glyphs, but never reward
+                    // batches of cheap fills just for having many commands.
+                    glyphs as u64 * 125 + commands.min(glyphs) as u64 * 650
+                })
                 .sum();
-            let hit = 5_000 + pixels / 5;
-            let store = if build { pixels * 2 / 5 } else { 0 };
-            3 * glyphs * 250 > 3 * hit + store
+            let transfer = pixels as u64 * 14 / 100;
+            let hit = 4_000 + transfer;
+            let store = if build { transfer } else { 0 };
+            3 * skipped_ns > 3 * hit + store
         };
         if let Some(entry) = &state.stored
             && let Some(band) = entry.sample.overlap(now)
@@ -268,6 +300,7 @@ impl Cache {
                     }
                 }
             }
+            state.age = 0;
             state.stats.hits += 1;
             state.stats.reused += band.width() as u64 * band.height() as u64;
             return Ok(true);
@@ -291,6 +324,7 @@ impl Cache {
         {
             let sample = state.previous.take().unwrap();
             state.stored = Some(Stored { sample, image });
+            state.age = 0;
             state.stats.stores += 1;
             state.stats.peak = state.stats.peak.max(pixels * 4);
         }

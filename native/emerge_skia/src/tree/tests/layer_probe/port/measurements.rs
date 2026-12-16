@@ -77,7 +77,7 @@ impl Trace {
         } as f64;
         match self {
             Self::Churn => {
-                let label = if i % 2 == 0 {
+                let label = if i.is_multiple_of(2) {
                     "changing row abcdefghij"
                 } else {
                     "changing row 0123456789"
@@ -113,6 +113,29 @@ fn cards_port_sequences() {
         assert_eq!(trace.expects_hits(), c.stats().stores > 0);
     }
 }
+#[test]
+#[ignore = "set CARDS_WIRE to a Cards source view full upload"]
+fn cards_port_pixel_sweep() {
+    let mut t = cards();
+    let mut c = PortCache::default();
+    drop(scroll_cards(&mut t, 0., 0));
+    let max = t.layers.scroll.view(t.elements.ids[&17]).range[1].floor() as u64;
+    for i in 1..=max {
+        let s = scroll_cards(&mut t, i as f64, i);
+        let p = c.raster(&s).unwrap();
+        let direct = s.rasterize().unwrap();
+        if let Some(j) = p.iter().zip(&direct).position(|(a, b)| a != b) {
+            panic!(
+                "offset={i} xy={:?} {:?}",
+                (j / 4 % 584, j / 4 / 584),
+                c.stats()
+            );
+        }
+    }
+    eprintln!("sweep {max} {:?}", c.stats());
+    assert!(c.stats().hits > 0);
+}
+
 #[test]
 #[ignore = "set CARDS_WIRE and run with the exclusive performance lock"]
 fn cards_port_cost() {

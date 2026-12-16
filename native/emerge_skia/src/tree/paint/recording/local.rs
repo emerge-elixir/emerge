@@ -274,6 +274,8 @@ pub(in crate::tree) struct Local {
     // revision. Zero for open shells that borrow a window or another binding.
     #[cfg(feature = "bench-diagnostics")]
     closed: u32,
+    #[cfg(feature = "bench-diagnostics")]
+    plain: bool,
     pub(super) origin: [f32; 2],
     body: Body,
     input: Input,
@@ -589,6 +591,7 @@ fn order(
     window_draw: bool,
     origin: [f32; 2],
     stock: &Stock<Node<Local>>,
+    #[cfg(feature = "bench-diagnostics")] plain: &mut bool,
 ) -> (Root<Local>, [usize; 3], skia_safe::Rect) {
     if kids.is_empty() {
         return (None, [0; 3], Default::default());
@@ -598,8 +601,30 @@ fn order(
     let mut row = recorded(l, k, side, window_draw);
     row.origin[0] -= origin[0];
     row.origin[1] -= origin[1];
-    let (a, left, mut bounds) = order(&kids[..mid], l, side, window_draw, origin, stock);
-    let (b, right, other) = order(&kids[mid + 1..], l, side, window_draw, origin, stock);
+    #[cfg(feature = "bench-diagnostics")]
+    {
+        *plain &= row.plain || row.counts[0] == 0;
+    }
+    let (a, left, mut bounds) = order(
+        &kids[..mid],
+        l,
+        side,
+        window_draw,
+        origin,
+        stock,
+        #[cfg(feature = "bench-diagnostics")]
+        plain,
+    );
+    let (b, right, other) = order(
+        &kids[mid + 1..],
+        l,
+        side,
+        window_draw,
+        origin,
+        stock,
+        #[cfg(feature = "bench-diagnostics")]
+        plain,
+    );
     bounds.join(row.placed_bounds());
     bounds.join(other);
     let counts = std::array::from_fn(|i| left[i] + row.counts[i] + right[i]);
@@ -729,8 +754,21 @@ impl Cache {
                 };
                 self.shell(out, e, l, k, s, split, &mut row, &mut geometry);
                 row.n = if split { kids.len() } else { 0 };
+                #[cfg(feature = "bench-diagnostics")]
+                let mut children_plain = true;
+                #[cfg(feature = "bench-diagnostics")]
+                let plain = &mut children_plain;
                 let (root, counts, bounds) = if split {
-                    order(kids, l, s, window_draw, origin, &self.nodes)
+                    order(
+                        kids,
+                        l,
+                        s,
+                        window_draw,
+                        origin,
+                        &self.nodes,
+                        #[cfg(feature = "bench-diagnostics")]
+                        plain,
+                    )
                 } else {
                     (None, [0; 3], Default::default())
                 };
@@ -747,6 +785,7 @@ impl Cache {
                     {
                         // Fresh ticket even when own ink survived but the child
                         // order was replaced. Copies in the frozen order keep it.
+                        row.plain = children_plain && port::plain(&row.body);
                         if let Input::Ordinary { reach } = &mut row.input {
                             *reach = port::coverage(p.reach(), row.counts[0]);
                         }
