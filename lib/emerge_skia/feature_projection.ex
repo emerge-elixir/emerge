@@ -1429,9 +1429,14 @@ defmodule EmergeSkia.FeatureProjection do
                 end
               end)
 
+          box_paint? =
+            kind in @paint_boxes and supported_fields? and not Map.has_key?(fields, :width) and
+              not Map.has_key?(fields, :height) and is_nil(attrs[:animate]) and
+              is_nil(attrs[:animate_enter]) and is_nil(attrs[:animate_exit])
+
           qualified? =
             (content_column?(element, site, fields) or
-               content_row?(element, site, fields) or
+               content_row?(element, site, fields) or box_paint? or
                (kind == :el and (supported_axis? or supported_fields?))) and
               (is_nil(attrs[:animate]) or paired_paint?(attrs, fields)) and
               not Map.has_key?(attrs, :layout_rotate) and

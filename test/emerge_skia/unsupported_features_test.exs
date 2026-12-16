@@ -1807,6 +1807,32 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     assert Enum.map(kept.children, & &1.attrs) == Enum.map(owner.children, & &1.attrs)
   end
 
+  test "a Row with a regular clock skips only the unsupported paint change" do
+    tree =
+      row(
+        [
+          width(px(60)),
+          height(px(24)),
+          Event.on_click(:row),
+          Interactive.mouse_over([Background.color(:red)]),
+          Animation.animate([[Transform.move_x(0)], [Transform.move_x(8)]], 400, :linear),
+          Animation.change([Transform.alpha(0.5)], 300, :linear)
+        ],
+        [text("Ink")]
+      )
+
+    strict = start(config(:reject))
+
+    assert_raise RuntimeError, ~r/unsupported change policy owner/, fn ->
+      EmergeSkia.upload_tree(strict, tree)
+    end
+
+    {_, kept} = upload_skipping(start(config(:warn_and_skip)), tree, :change)
+
+    assert Map.delete(kept.attrs, :__attrs_hash) ==
+             Map.drop(tree.attrs, [:__attrs_hash, :animate_change])
+  end
+
   test "an alpha override preserves an independent width change and opacity or translation clock" do
     change = Animation.change([width(px(24))], 400, :linear)
     state = Interactive.focused([Transform.alpha(0.25)])

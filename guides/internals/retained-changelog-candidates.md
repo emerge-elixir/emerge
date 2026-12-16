@@ -99,6 +99,7 @@ branch stays in [API parity](../../plans/api-parity.md).
 - [D94](retained-decisions.md#d94-sample-material-paint-with-control-transforms): Video, text editors and Slider can animate gradients and shadows together with paint transforms and opacity. [Transformed input, state overrides and Slider travel](../../native/emerge_skia/src/tree/tests/motion/transforms.rs).
 - [D95](retained-decisions.md#d95-keep-interaction-ink-during-padding-changes): Padding changes can run alongside solid hover, focus and press colors and opacity. [Scroll ports and retargeting from displayed insets](../../native/emerge_skia/src/tree/tests/motion/sidebar/insets.rs).
 - [D96](retained-decisions.md#d96-keep-interaction-ink-during-linear-cross-axis-changes): Solid interaction colors and opacity can accompany pixel width changes on a fill-height Column and pixel height changes on a fill-width Row. [Both axes and input on the adjacent fill sibling](../../native/emerge_skia/src/tree/tests/motion/sidebar/insets.rs).
+- [D97](retained-decisions.md#d97-change-paint-transforms-and-opacity-on-painted-boxes): Standalone changes can move, turn, scale and fade layout containers, media and controls. [Detached targets, live transitions and local clicks](../../test/emerge_skia/block_paint_animation_test.exs).
 
 ## Verified fix candidates
 

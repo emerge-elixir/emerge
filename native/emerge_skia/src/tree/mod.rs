@@ -710,9 +710,9 @@ struct Attrs {
     space_evenly: bool,
     // The mask belongs to the mount declaration, not to the scalar wire offsets.
     enter_geometry: u32,
-    // A change group binds only the raw operands it reads (Field::raw_slot).
-    // Regular material growth uses slot zero, also free in a paired group.
-    // Only PaintSize moves growth to slot two to make room for change timing.
+    // Change groups use slots zero and three for unrounded opacity and zoom.
+    // Paired El changes store material growth in slot two, standalone tables
+    // in zero. Slider always keeps its value and step in slots one and two.
     shape_at: [u32; 4],
     secondary_policy_at: u32, // exit spec + flags, or the change table for an exit-free paired group
     exit_inks: wire::regular::Materials,

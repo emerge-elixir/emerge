@@ -357,7 +357,10 @@ and the historical rollout. No extension or family bits are exchanged.
   (`3`) changes on an unbordered El, Row or Column keep their single timing
   policy under solid interaction colors and opacity. The same overrides
   can accompany a literal pixel width change on a fill-height Column or
-  height change on a fill-width Row.
+  height change on a fill-width Row. Standalone changes to paint translation,
+  turn, zoom and opacity (`31`–`35`) are valid on painted boxes without
+  a scroll port or layout rotation. Retain the exact authored turn and
+  unrounded zoom and opacity targets independently of Slider parameters.
 - **Interaction (`46`, `59`, `60`).** On supported scalar tracks, apply solid
   background, font and border colors and opacity over the current sample, in
   hover, focus, pressed order. These overrides do not own clocks. They mask

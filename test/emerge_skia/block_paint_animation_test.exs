@@ -6,10 +6,10 @@ defmodule EmergeSkia.BlockPaintAnimationTest do
   @svg "test_assets/single_axis_wide.svg"
   @png "test_assets/alpha_grid.png"
 
-  defp first do
+  defp first, do: [Background.color(:blue), Font.color(:white) | start_pose()]
+
+  defp start_pose do
     [
-      Background.color(:blue),
-      Font.color(:white),
       Transform.move_x(0),
       Transform.move_y(0),
       Transform.alpha(1),
@@ -20,15 +20,15 @@ defmodule EmergeSkia.BlockPaintAnimationTest do
 
   defp last, do: last(:green, :yellow)
 
-  defp last(font, background) do
+  defp last(font, background), do: end_pose() ++ [Font.color(font), Background.color(background)]
+
+  defp end_pose do
     [
       Transform.scale(0.5),
       Transform.rotate(90),
       Transform.alpha(0.75),
       Transform.move_y(-2),
-      Transform.move_x(4),
-      Font.color(font),
-      Background.color(background)
+      Transform.move_x(4)
     ]
   end
 
@@ -45,9 +45,22 @@ defmodule EmergeSkia.BlockPaintAnimationTest do
     ])
   end
 
-  defp pixels(fields) do
+  defp containers(fields) do
+    attrs = [width(px(72)), height(px(40)), padding(4) | fields]
+
+    column([width(fill()), height(fill())], [
+      row([Event.on_click(:row) | attrs], [text("Row")]),
+      column(attrs, [text("Column")]),
+      wrapped_row(attrs, [text("Wrap")]),
+      wrapped_column(attrs, [text("Wrap")]),
+      paragraph(attrs, [text("Text")]),
+      text_column(attrs, [paragraph([], [text("Text")])])
+    ])
+  end
+
+  defp pixels(fields, build \\ &scene/1) do
     EmergeSkia.TreeRenderer.render_to_pixels(
-      scene(fields),
+      build.(fields),
       [width: 80, height: 240, otp_app: :emerge],
       5000
     )
@@ -107,6 +120,37 @@ defmodule EmergeSkia.BlockPaintAnimationTest do
       Headless.pixels_matching(&(&1 != start and &1 != finish))
       Headless.pixels_matching(&(&1 == finish))
       BoxAssertions.click(r, {40.0, 12.0}, :photo, {40.0, 12.0})
+    end
+  end
+
+  for policy <- [:reject, :warn_and_skip], group <- [:containers, :controls] do
+    test "#{policy} changes paint on #{group} without resizing the boxes" do
+      {build, target} =
+        if unquote(group) == :controls, do: {&scene/1, :photo}, else: {&containers/1, :row}
+
+      start = start_pose()
+      finish = end_pose()
+      ink = [Background.color(:blue), Font.color(:white)]
+      change = fn fields -> [Animation.change(fields, 400, :linear) | ink] end
+      a = pixels(start ++ ink, build)
+      b = pixels(finish ++ ink, build)
+      assert pixels(change.(finish), build) == b
+
+      {pid, r} =
+        Headless.mount({80, 240}, fn -> build.(change.(start)) end, [:pointer_button],
+          unsupported_features: unquote(policy)
+        )
+
+      assert Enum.all?(
+               Headless.accepted_state(pid, 1).vdom.children,
+               &Map.has_key?(&1.attrs, :animate_change)
+             )
+
+      Headless.pixels_matching(&(&1 == a))
+      send(pid, {:scene, fn -> build.(change.(finish)) end})
+      Headless.pixels_matching(&(&1 != a and &1 != b))
+      Headless.pixels_matching(&(&1 == b))
+      BoxAssertions.click(r, {40.0, 12.0}, target, {24.0, 20.0})
     end
   end
 

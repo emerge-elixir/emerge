@@ -49,19 +49,26 @@ fn a_slider_value_edit_during_entrance_preserves_the_capture_and_installed_hando
     painted_controls(ControlPaint::Entrance);
 }
 
+#[test]
+fn control_paint_changes_preserve_slider_operands_and_installed_local_picks() {
+    painted_controls(ControlPaint::Change);
+}
+
 enum ControlPaint {
     Solid,
     Entrance,
     Material,
+    Change,
 }
 
 fn painted_controls(mode: ControlPaint) {
     use interaction::styles;
     let enter = matches!(mode, ControlPaint::Entrance);
+    let change = matches!(mode, ControlPaint::Change);
     let fields = |step: u8, mask| {
         let u = f64::from(step) / 4.;
         let material = matches!(mode, ControlPaint::Material);
-        let ink = 40 * step;
+        let ink = if change { 80 } else { 40 * step };
         let bg = if mask & 4 != 0 {
             color([0, 0, 200])
         } else if mask & 1 != 0 {
@@ -90,7 +97,14 @@ fn painted_controls(mode: ControlPaint) {
             number(32, 4. * u),
             number(33, 90. * u),
             number(34, 1. - 0.5 * u),
-            number(35, 1. - 0.5 * u),
+            number(
+                35,
+                if change && mask & 4 != 0 {
+                    0.25
+                } else {
+                    1. - 0.5 * u
+                },
+            ),
         ]
         .into_iter()
         .chain(material.then(|| materials::shadow(4. * u, 2., [0, 0, 0, 120])))
@@ -105,9 +119,25 @@ fn painted_controls(mode: ControlPaint) {
         ),
         state(46, &[color([200, 80, 0])]),
         state(59, &[vec![17, 0, 30, 220, 0]]),
-        state(60, &[color([0, 0, 200])]),
+        if change {
+            state(60, &[color([0, 0, 200]), number(35, 0.25)])
+        } else {
+            state(60, &[color([0, 0, 200])])
+        },
     ];
-    let mounted = if enter {
+    let changed = |step| {
+        let timing = sidebar::policies(&[
+            ("move_x", 100., "linear"),
+            ("move_y", 100., "linear"),
+            ("rotate", 100., "linear"),
+            ("scale", 100., "linear"),
+            ("alpha", 100., "linear"),
+        ]);
+        [&fields(step, 0)[..], &animated[1..], &[timing]].concat()
+    };
+    let mounted = if change {
+        changed(0)
+    } else if enter {
         let mut capture = keyframes(
             &[block(&fields(4, 0)), block(&fields(0, 0))],
             100.,
@@ -152,10 +182,20 @@ fn painted_controls(mode: ControlPaint) {
     for headroom in [0, 80] {
         let mut p = Publisher::new(headroom);
         let mut t = Tree::for_session(headroom);
-        p.apply(&doc(25., &mounted, &mounted), 1.)
+        p.apply(&doc(24., &mounted, &mounted), 1.)
             .unwrap()
             .install_at(&mut t, at);
-        present_initial(&mut t, at, 100., 100., 1.);
+        if change {
+            t.refresh(100., 100., 1.).unwrap();
+            t.seal().unwrap().size_frame.observe(at);
+            t.motion_endpoints().observe(at);
+            let goal = changed(4);
+            p.apply(&super::at(doc(24., &goal, &goal), 1), 1.)
+                .unwrap()
+                .install_at(&mut t, at);
+        } else {
+            present_initial(&mut t, at, 100., 100., 1.);
+        }
         let [editor, slider_key] = [2, 3].map(|id| {
             let k = t.elements.ids[&id];
             Attachment(k, t.elements.slots[k].attachment)
@@ -172,7 +212,12 @@ fn painted_controls(mode: ControlPaint) {
             let time = at + Duration::from_millis(ms);
             let value = if ms < 50 { 25. } else { 75. };
             if ms == 50 {
-                p.apply(&set(3, 13, slider(value, &animated)), 1.)
+                let goal = if change {
+                    changed(4)
+                } else {
+                    animated.to_vec()
+                };
+                p.apply(&set(3, 13, slider(74., &goal)), 1.)
                     .unwrap()
                     .install_at(&mut t, time);
             }
@@ -194,6 +239,10 @@ fn painted_controls(mode: ControlPaint) {
                 .install(&mut plain);
             plain.refresh(100., 100., 1.).unwrap();
             let frame = t.seal().unwrap();
+            if change {
+                frame.size_frame.observe(time);
+                t.motion_endpoints().observe(time);
+            }
             if enter && ms == 100 {
                 t.motion_endpoints()
                     .observe(at + Duration::from_millis(150));
@@ -201,6 +250,27 @@ fn painted_controls(mode: ControlPaint) {
             }
             (frame, plain.seal().unwrap())
         });
+        if change {
+            assert!(!t.motion_active());
+            for invalid in [
+                vec![
+                    number(31, 65_537.),
+                    sidebar::policy("move_x", 100., "linear"),
+                ],
+                vec![
+                    number(35, 0.5),
+                    sidebar::policies(&[("width", 100., "linear"), ("alpha", 100., "linear")]),
+                ],
+                vec![
+                    number(33, 90.),
+                    sidebar::policy("rotate", 100., "linear"),
+                    animated[0].clone(),
+                ],
+            ] {
+                assert!(p.apply(&set(3, 13, slider(75., &invalid)), 1.).is_err());
+                assert!(Tree::default().upload(&doc(75., &[], &invalid)).is_err());
+            }
+        }
         if matches!(mode, ControlPaint::Material) {
             // Paint admission is not permission to resize a Slider, assign it
             // glyph metrics or exceed the control's transform envelope.

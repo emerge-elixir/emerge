@@ -439,6 +439,15 @@ defmodule Emerge.UI.Animation do
   Interruption starts from the current native presentation. A later plain attribute
   removes only its change policy.
 
+  Layout containers, images, SVGs, videos, text inputs and sliders can change
+  paint translation, rotation, scale and opacity together. These transforms
+  move the drawing and its click targets without moving siblings. For example:
+
+      row([Animation.change([Transform.move_x(x), Transform.alpha(a)], 200, :linear)], items)
+
+  Use this paint change on its own, without a scroll port or layout rotation.
+  Hover, focus and press can still set solid colors and opacity.
+
   A Column with `height(fill())` can change its pixel width, and a Row with
   `width(fill())` can change its pixel height. Hover, focus and press can
   set solid colors and opacity without interrupting either change. For a

@@ -48,8 +48,7 @@ impl Field {
     // Keep exact authored scalars even when the displayed pose is quantized.
     pub(in crate::tree) fn raw_slot(self) -> Option<usize> {
         match self {
-            Self::Turn => Some(1),
-            Self::Alpha => Some(2),
+            Self::Alpha => Some(0),
             Self::Zoom => Some(3),
             _ => None,
         }
@@ -61,7 +60,8 @@ impl Field {
                 _ => unreachable!(),
             },
             Self::X | Self::Y => a.offset[self as usize - 2],
-            _ => {
+            Self::Turn => a.pose.angle(),
+            Self::Alpha | Self::Zoom => {
                 let at = a.shape_at[self.raw_slot().unwrap()] as usize;
                 f64::from_be_bytes(raw[at..at + 8].try_into().unwrap())
             }

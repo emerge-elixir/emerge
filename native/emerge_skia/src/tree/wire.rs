@@ -367,12 +367,12 @@ pub(super) fn change_timing(data: &[u8]) -> Result<ChangeTiming> {
     Ok(axes)
 }
 impl MotionEffect {
-    // A single changed axis may need slot 0 for timing. Otherwise keep
-    // slot 1 free for the slider value or a change group's exact turn.
+    // El change policies reserve slot zero for timing or exact opacity.
+    // Other entrances leave slot one free for the Slider value.
     fn entrance_slot(self) -> usize {
         usize::from(matches!(
             self,
-            Self::ChangeWidth | Self::ChangeHeight | Self::PaintSize(..)
+            Self::ChangeWidth | Self::ChangeHeight | Self::PaintSize(..) | Self::ChangeGroup(..)
         ))
     }
     fn handoff_mask(self) -> Option<u8> {
@@ -997,12 +997,12 @@ fn decode_funded(
                 "a fill/opacity handoff requires matching entrance and regular keys".into(),
             );
         };
-        let change = declared_change.is_some_and(|(_, effect)| {
-            matches!(effect, MotionEffect::ChangeGroup(mask, None) if mask == Field::ALPHA | (1 << axis))
+        let change = declared_change.map(|(_, effect)| effect).filter(|effect| {
+            matches!(*effect, MotionEffect::ChangeGroup(mask, None) if mask == Field::ALPHA | (1 << axis))
         });
         let pixel = pixel_axes[axis] && largest_px[axis] <= CHANGE_WIDTH_LIMIT;
         if !(a.sizing.axis(axis) == Length::Fill && declared_change.is_none()
-            || pixel && fade_return.is_none() && (declared_change.is_none() || change))
+            || pixel && fade_return.is_none() && (declared_change.is_none() || change.is_some()))
             || a.animation.has_exit()
             || states.any()
             || layout_angle
@@ -1021,10 +1021,9 @@ fn decode_funded(
             a.shape_at[a.motion_effect.entrance_slot()] = offset as u32;
             a.shape_at[2] = FILL_TO_PIXEL;
             a.shape_at[3] = 2;
-        } else if change {
-            // Slot zero is the captured table. The change policy supplies its
-            // own timing and alpha operand, not a second regular animation.
-            a.shape_at[0] = offset as u32;
+        } else if let Some(effect) = change {
+            // The change policy supplies its own timing and alpha operand.
+            a.shape_at[effect.entrance_slot()] = offset as u32;
             a.shape_at[3] = 1;
         } else {
             a.animation.set_offset(offset);
@@ -1301,7 +1300,8 @@ fn decode_funded(
         }
         largest_px[0] = largest_px[0].max(ENTER_OFFSET_LIMIT);
     } else if let MotionEffect::ChangeGroup(mask, _) = a.motion_effect {
-        if shape != Shape::El
+        let box_paint = shape.paints_box() && mask & 3 == 0 && !disjoint && !a.animation.has_exit();
+        if !(shape == Shape::El || box_paint)
             || a.scroll.port()
             || layout_angle
             || states.any()
@@ -1774,6 +1774,10 @@ fn decode_funded(
             MotionEffect::Alpha | MotionEffect::PaintOnly(true) => PaintDemand::Alpha,
             _ => PaintDemand::Scalar,
         };
+        // Paired El changes need slot zero for timing or exact opacity.
+        if a.motion_effect.material() {
+            a.shape_at[2] = a.shape_at[0];
+        }
         if let MotionEffect::ChangeGroup(mask, _) = change {
             // No exit can coexist here. Preserve the exact authored
             // scalar offsets and the largest intermediate material charge.
@@ -1781,11 +1785,6 @@ fn decode_funded(
             a.set_change_offsets(mask, &paint_offsets);
             a.motion_effect = MotionEffect::ChangeGroup(mask, Some(demand));
         } else {
-            // A paired size change needs slot zero for timing. Only El can
-            // pair this way; slot two is free for material growth there.
-            if a.motion_effect.material() {
-                a.shape_at[2] = a.shape_at[0];
-            }
             a.shape_at[0] = at as u32;
             a.motion_effect =
                 MotionEffect::PaintSize(u8::from(change == MotionEffect::ChangeHeight), demand);
