@@ -68,7 +68,7 @@ impl Heights {
         }
     }
 }
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct Fit {
     size: Size,  // unallotted occupied extents for the parent
     local: Size, // resolved on the authored axes before rotation
@@ -143,7 +143,7 @@ pub(super) struct Demand {
     pub min_w: f32,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct WidthOffer {
     axis: Constraint,
     break_before: bool,
@@ -160,7 +160,7 @@ struct Width {
 
 /// Input on an axis, in device pixels. An available extent is not a cap;
 /// an assigned extent already includes the child's main-axis policy.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Constraint {
     Natural,
     Available(f32),
@@ -189,7 +189,7 @@ impl Constraint {
 
 /// The offset is relative to the incoming coordinate system. A zero
 /// constraint is an actual size, distinct from using natural fit.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Placement {
     Box {
         offset: [f32; 2],
@@ -229,8 +229,19 @@ impl LayoutContext {
     }
 }
 
+#[cfg(test)]
+#[derive(Default)]
+pub(super) struct WidthWork {
+    pub line_reads: Cell<usize>,
+    pub width_reads: Cell<usize>,
+    pub assignments: usize,
+    pub splits: usize,
+}
+
 #[derive(Default)]
 pub(super) struct Layers {
+    #[cfg(feature = "layout-timing")]
+    pub(super) layout_time: std::time::Duration,
     pub(super) exits: motion::exit::Bank,
     pub(super) frame_port: Option<Subtree>,
     jobs: [WorkSet; Project as usize],
@@ -287,6 +298,10 @@ pub(super) struct Layers {
     pub invalidation_passes: usize,
     #[cfg(test)]
     pub content_operand_edges: usize,
+    #[cfg(test)]
+    pub width_work: WidthWork,
+    #[cfg(test)]
+    pub force_general_wrap: bool,
 }
 // Pass views expose only settled inputs and keyed writers. A shape cannot run
 // a child early or install geometry, paint or hits on its own.
@@ -398,7 +413,28 @@ pub(super) struct FlowCx<'a> {
     basis: Basis,
 }
 impl FlowCx<'_> {
+    // Independent measurement can recursively fit a child while offering it
+    // width. Only stream the ordinary pass, which publishes settled edges.
+    pub fn can_stream_wrap(&self, children: &[Key]) -> bool {
+        #[cfg(test)]
+        if self.layers.force_general_wrap {
+            return false;
+        }
+        self.basis == Basis::Offered
+            && children
+                .iter()
+                .all(|&c| self.e.attrs[c].sizing.width.weight().is_none())
+    }
+    #[cfg(test)]
+    pub fn count_split(&mut self) {
+        self.layers.width_work.splits += 1;
+    }
     pub fn measured_width(&self, c: Key) -> f32 {
+        #[cfg(test)]
+        {
+            let reads = &self.layers.width_work.width_reads;
+            reads.set(reads.get() + 1);
+        }
         if self.e.attrs[c].sizing.width.weight().is_some() {
             // The fill's content operand is local, not the occupied extent.
             self.heights.for_child(self.layers, self.e, c).map_or_else(
@@ -412,6 +448,11 @@ impl FlowCx<'_> {
         }
     }
     pub fn line_measure(&self, c: Key) -> f32 {
+        #[cfg(test)]
+        {
+            let reads = &self.layers.width_work.line_reads;
+            reads.set(reads.get() + 1);
+        }
         if self.e.attrs[c].sizing.width.weight().is_some() {
             self.layers.measures[c].local.min_w
         } else if self.e.slots[c].shape.requests_fill_width(self.e, c) {
@@ -440,6 +481,10 @@ impl FlowCx<'_> {
         self.offer(c, Constraint::Available(width), false);
     }
     pub fn assign_width(&mut self, c: Key, width: f32, break_before: bool) {
+        #[cfg(test)]
+        {
+            self.layers.width_work.assignments += 1;
+        }
         self.offer(c, Constraint::Assigned(width), break_before);
     }
 }
@@ -533,6 +578,18 @@ impl PlaceCx<'_> {
     }
     pub fn local_child(&self, k: Key) -> Size {
         self.layers.fit[k].local
+    }
+    // A definite width rules out both late image sizing and column packing.
+    // Without a turn or a height share a WrappedRow uses the natural fit as-is.
+    pub fn settled_wrap_slot(&self, k: Key) -> bool {
+        #[cfg(test)]
+        if self.layers.force_general_wrap {
+            return false;
+        }
+        let a = &self.e.attrs[k];
+        a.sizing.width.definite()
+            && !a.rotation.projects_box()
+            && a.sizing.height.weight().is_none()
     }
     pub fn intrinsic_turn_height(&self, k: Key) -> Option<f32> {
         let a = &self.e.attrs[k];
@@ -956,6 +1013,7 @@ impl Layers {
         #[cfg(test)]
         {
             self.trace.clear();
+            self.width_work = WidthWork::default();
             self.paragraphs.frame += 1;
             out.reset_work();
         }
@@ -969,6 +1027,8 @@ impl Layers {
             self.viewport = vp;
             return self.text.samples.prepare(&self.text.strikes, e);
         };
+        #[cfg(feature = "layout-timing")]
+        let started = std::time::Instant::now();
         // Only a previously bound result that survives every rank is a hit.
         if let Some(w) = &mut work {
             w.reused_measure = self.measures.get(root).is_some();
@@ -1031,6 +1091,10 @@ impl Layers {
                     }
                 }
             }
+        }
+        #[cfg(feature = "layout-timing")]
+        {
+            self.layout_time = started.elapsed();
         }
         self.drain(e, PaintContext, out, None);
         self.compose_and_project(e, out);
@@ -2491,6 +2555,12 @@ impl Layers {
 
 #[cfg(test)]
 impl Layers {
+    pub(super) fn assert_same_layout(&self, k: Key, other: &Self, peer: Key) {
+        assert_eq!(self.offers[k], other.offers[peer]);
+        assert_eq!(self.fit[k], other.fit[peer]);
+        assert_eq!(self.placement.get(k), other.placement.get(peer));
+        assert_eq!(self.frames[k], other.frames[peer]);
+    }
     pub(super) fn profile_measurements(&self) {
         self.measures.profile();
         self.intrinsic.profile();

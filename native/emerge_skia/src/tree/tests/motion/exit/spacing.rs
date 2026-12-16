@@ -97,10 +97,16 @@ fn wrapped_lines_and_prose_use_each_sampled_axis_and_ordinary_even_distribution(
         p.apply_with_frame(&patch(2, 0, &[]), 1., None, shown.exit_frame.clone())
             .unwrap()
             .install_at(&mut t, at);
-        same(&draw(&mut t, at), &expected[0]);
+        let departing = |frame: paint::Scene, image: &[u8]| {
+            same(&frame, image);
+            // Repacking the ghost must not restore the host or any cell's
+            // listener. Only its live sibling still accepts input.
+            assert!(frame.hits.ids().eq([3]));
+        };
+        departing(draw(&mut t, at), &expected[0]);
         t.motion_endpoints().observe(at);
         for (m, image) in [25, 50, 75, 100].into_iter().zip(&expected[1..]) {
-            same(&draw(&mut t, ms(m)), image);
+            departing(draw(&mut t, ms(m)), image);
         }
         same(&shown, &expected[0]);
     }

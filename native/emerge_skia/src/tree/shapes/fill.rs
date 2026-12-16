@@ -84,13 +84,19 @@ impl<'a> Slot<'a> {
 }
 
 impl<'e> Mounted<'e, Children> {
-    pub(super) fn width_slot(&self, cx: &FlowCx<'_>, c: Key) -> Slot<'e> {
-        Slot::new(
-            self.elements,
-            c,
-            self.elements.attrs[c].sizing.width,
-            cx.measured_width(c),
-        )
+    pub(super) fn width_slot<const WRAP: bool>(&self, cx: &FlowCx<'_>, c: Key) -> Slot<'e> {
+        let width = self.elements.attrs[c].sizing.width;
+        let slot = |content| Slot::new(self.elements, c, width, content);
+        if !WRAP {
+            return slot(cx.measured_width(c));
+        }
+        // Only a fill needs preferred content in addition to its line minimum.
+        let basis = cx.line_measure(c);
+        if width.weight().is_some() {
+            slot(cx.measured_width(c)).with_basis(basis)
+        } else {
+            slot(basis)
+        }
     }
 }
 
@@ -104,6 +110,10 @@ impl FlowCx<'_> {
         break_before: bool,
         slot: impl Fn(&Self, Key) -> Slot<'e>,
     ) {
+        #[cfg(test)]
+        if available.is_some() {
+            self.count_split();
+        }
         let split = FillShares::group(available, charge, children, |c| slot(self, c));
         for (i, &c) in children.iter().enumerate() {
             let s = slot(self, c);

@@ -1,5 +1,27 @@
 use super::*;
 
+mod stream;
+
+// Same padding, widths and signed spacing units as the layout-only benchmark.
+pub(super) fn chips(count: u64) -> Bytes {
+    let host = block(&[
+        vec![1, 0],
+        vec![2, 1],
+        [vec![3, 0], 8f64.to_be_bytes().to_vec()].concat(),
+        number(4, 6.),
+    ]);
+    let ids: Vec<_> = (2..2 + count).collect();
+    let children = ids.iter().enumerate().map(|(i, &id)| {
+        let width = 60. + (i % 7) as f64 * 12.;
+        node(id, 4, block(&[px(1, width), px(2, 24.)]), &[])
+    });
+    upload(
+        &std::iter::once(node(1, 2, host, &ids))
+            .chain(children)
+            .collect::<Vec<_>>(),
+    )
+}
+
 pub(super) fn chip(w: f64) -> Bytes {
     block(&[px(1, w), px(2, 12.)])
 }

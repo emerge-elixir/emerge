@@ -1,0 +1,178 @@
+use super::*;
+
+fn compare(actual: &Tree, reference: &Tree) {
+    assert_eq!(actual.frames().count(), reference.frames().count());
+    for (id, _) in actual.frames() {
+        actual.layers.assert_same_layout(
+            actual.elements.ids[&id],
+            &reference.layers,
+            reference.elements.ids[&id],
+        );
+    }
+}
+
+fn jobs(t: &Tree, pass: layers::Pass) -> usize {
+    t.layers.trace.iter().filter(|(p, _, _)| *p == pass).count()
+}
+
+#[test]
+fn unweighted_widths_are_read_and_assigned_once_even_when_a_break_moves() {
+    let wire = chips(1000);
+    let mut actual = Tree::default();
+    let mut reference = Tree::default();
+    reference.layers.force_general_wrap = true;
+    actual.upload(&wire).unwrap();
+    reference.upload(&wire).unwrap();
+    for (width, lines, placed) in [
+        (960., 115, 1001),
+        (961., 115, 1),
+        (1280., 86, 991),
+        (960., 115, 991),
+    ] {
+        actual.layout(width, 4000., 1.).unwrap();
+        reference.layout(width, 4000., 1.).unwrap();
+        compare(&actual, &reference);
+        let w = &actual.layers.width_work;
+        assert_eq!((w.line_reads.get(), w.width_reads.get()), (1000, 1000));
+        assert_eq!((w.assignments, w.splits), (1000, 0));
+        assert_eq!(reference.layers.width_work.splits, lines);
+        assert_eq!(jobs(&actual, Place), placed);
+        if placed != 1001 {
+            assert_eq!([Measure, Flow, Reflow].map(|p| jobs(&actual, p)), [0, 1, 1]);
+        }
+    }
+    // Growing past the line maximum moves all later lines. Shrinking below
+    // it changes just the child. Neither transition should revisit widths.
+    for (height, placed) in [(40., 992), (24., 992), (16., 2), (24., 2)] {
+        let edit = set(2, 4, block(&[px(1, 60.), px(2, height)]));
+        for tree in [&mut actual, &mut reference] {
+            tree.patch(&edit).unwrap();
+            tree.layout(960., 4000., 1.).unwrap();
+        }
+        compare(&actual, &reference);
+        assert_eq!([Flow, Place].map(|p| jobs(&actual, p)), [0, placed]);
+    }
+}
+
+#[test]
+fn one_fill_at_either_end_keeps_the_split_without_duplicate_nonfill_reads() {
+    let mut t = Tree::default();
+    t.upload(&chips(8)).unwrap();
+    t.layout(960., 200., 1.).unwrap();
+    for id in [2, 9] {
+        t.patch(&set(id, 4, block(&[vec![1, 0], px(2, 24.)])))
+            .unwrap();
+        t.layout(960., 200., 1.).unwrap();
+        let w = &t.layers.width_work;
+        assert_eq!((w.assignments, w.splits), (8, 1));
+        // Seven non-fills to choose the line; eight content reads each for
+        // summing the slots and publishing them. The fill has a zero minimum.
+        assert_eq!(w.width_reads.get(), 7 + 8 + 8);
+        t.patch(&set(id, 4, block(&[px(1, 60.), px(2, 24.)])))
+            .unwrap();
+        t.layout(960., 200., 1.).unwrap();
+        assert_eq!(t.layers.width_work.splits, 0);
+    }
+}
+
+#[test]
+fn an_oversized_first_chip_pays_the_signed_gap_before_adding_the_next_width() {
+    // In f32, (big - big) + 0.5 is 0.5 but big + (-big + 0.5) is zero.
+    let big = 16_777_216.;
+    let gaps = [number(36, -big), 4f64.to_be_bytes().to_vec()].concat();
+    let mut t = Tree::default();
+    t.upload(&upload(&[
+        node(1, 2, block(&[vec![1, 0], gaps]), &[2, 3]),
+        node(2, 4, chip(big), &[]),
+        node(3, 4, chip(0.5), &[]),
+    ]))
+    .unwrap();
+    for (width, y) in [(0.5, 0.), (0., 16.), (0.5, 0.)] {
+        t.layout(width, 80., 1.).unwrap();
+        assert_eq!(t.layers.frames[t.elements.ids[&2]].y, 0.);
+        assert_eq!(t.layers.frames[t.elements.ids[&3]].y, y);
+    }
+}
+
+#[test]
+fn the_same_size_row_installs_changed_breaks_and_hits_only_on_handoff() {
+    let tile = |id: u8, w| block(&[px(1, w), px(2, 12.), color([id * 60, 0, 0]), vec![40, 1]]);
+    let mut r = Raster::default();
+    r.tree
+        .upload(&upload(&[
+            node(1, 2, block(&[px(1, 44.), number(4, 4.)]), &[2, 3, 4]),
+            node(2, 4, tile(2, 20.), &[]),
+            node(3, 4, tile(3, 20.), &[]),
+            node(4, 4, tile(4, 20.), &[]),
+        ]))
+        .unwrap();
+    let original = draw(&mut r).to_vec();
+    let host = bounds(&r, 1);
+    assert_eq!(r.hit_at(1., 17.), Some((4, 1., 1.)));
+    // [20, 20 | 20] -> [21 | 20, 20], both exactly two lines.
+    r.tree.patch(&set(2, 4, tile(2, 21.))).unwrap();
+    r.prepare(180., 170., 1.)
+        .unwrap()
+        .submit(|_, _| Err("refused".into()))
+        .unwrap_err();
+    assert_eq!(bounds(&r, 1), host);
+    assert_eq!((bounds(&r, 3).x, bounds(&r, 4).x), (0., 24.));
+    assert_eq!(r.pixels(), original);
+    assert_eq!(r.hit_at(1., 17.), Some((4, 1., 1.)));
+    assert_ne!(draw(&mut r), original);
+    check_fresh(&r);
+    assert_eq!(r.hit_at(1., 17.), Some((3, 1., 1.)));
+    assert_eq!(r.hit_at(25., 17.), Some((4, 1., 1.)));
+    assert_eq!(r.hit_at(25., 1.), None);
+    r.tree.patch(&set(2, 4, tile(2, 20.))).unwrap();
+    assert_eq!(draw(&mut r), original);
+    check_fresh(&r);
+    assert_eq!(r.hit_at(1., 17.), Some((4, 1., 1.)));
+}
+
+#[test]
+fn streamed_and_split_offers_match_fresh_general_layout_through_edits_and_reorders() {
+    let host = |gap, even| block(&[vec![1, 0], px(2, 32.), number(4, gap), vec![37, even]]);
+    let fill = || block(&[vec![1, 0], px(2, 12.)]);
+    let mut r = Raster::default();
+    r.tree
+        .upload(&upload(&[
+            node(1, 2, host(4., 0), &[2, 3, 4, 5, 6]),
+            node(2, 4, chip(20.), &[]),
+            node(3, 4, chip(0.), &[]),
+            node(4, 3, block(&[]), &[7]), // auto Column claims the available line
+            node(7, 4, fill(), &[]),
+            node(5, 4, block(&[px(1, 10.), vec![2, 0], number(79, 90.)]), &[]),
+            node(6, 4, chip(20.), &[]),
+        ]))
+        .unwrap();
+    let check = |r: &mut Raster, width, scale, split| {
+        r.draw(width, 128., scale).unwrap();
+        let mut reference = Raster::default();
+        reference.tree.layers.force_general_wrap = true;
+        reference.tree.upload(&r.tree.encode()).unwrap();
+        assert_eq!(reference.draw(width, 128., scale).unwrap(), r.pixels());
+        compare(&r.tree, &reference.tree);
+        assert_eq!(r.tree.layers.width_work.splits > 0, split);
+    };
+    check(&mut r, 44., 1., false);
+    for id in [2, 6] {
+        r.tree.patch(&set(id, 4, fill())).unwrap();
+        check(&mut r, 44., 1., true);
+        r.tree.patch(&set(id, 4, chip(20.))).unwrap();
+        check(&mut r, 44., 1., false);
+    }
+    for (gap, even, width, scale) in [
+        (4., 1, 24., 1.),
+        (-4., 0, 16., 1.),
+        (-0.5, 0, 61., 1.5),
+        (4., 0, 44., 1.),
+    ] {
+        r.tree.patch(&set(1, 2, host(gap, even))).unwrap();
+        check(&mut r, width, scale, false);
+    }
+    for ids in [[5, 3, 6, 2, 4], [2, 3, 4, 5, 6]] {
+        r.tree.patch(&order(1, 2, &ids)).unwrap();
+        check(&mut r, 44., 1., false);
+    }
+}

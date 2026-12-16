@@ -13,6 +13,28 @@ impl<const M: usize, const W: bool, const T: u8> ShapeMeta for Linear<M, W, T> {
     type Paint = ClippedBoxPaint;
 }
 
+/// A failed fit starts the next group with that same item. The first
+/// item is unconditional; signed gaps and the f32 addition order matter.
+struct Greedy {
+    inner: f32,
+    gap: f32,
+    used: Option<f32>,
+}
+impl Greedy {
+    fn break_before(&mut self, size: f32) -> bool {
+        let Some(used) = self.used.replace(size) else {
+            return false;
+        };
+        let next = used + self.gap + size;
+        if next <= self.inner {
+            self.used = Some(next);
+            false
+        } else {
+            true
+        }
+    }
+}
+
 /// Borrow contiguous groups from the only child order. In a measurement pass
 /// the first item always fits, even when oversized. In a packing pass use
 /// the saved breaks: do not infer them again from allocated child sizes.
@@ -35,13 +57,14 @@ impl<'a> Groups<'a> {
             if !wrap {
                 return rest.len();
             }
-            let mut used = size(first);
+            let mut group = Greedy {
+                inner,
+                gap,
+                used: Some(size(first)),
+            };
             rest.iter()
-                .take_while(|&&c| {
-                    used = used + gap + size(c);
-                    used <= inner
-                })
-                .count()
+                .position(|&c| group.break_before(size(c)))
+                .unwrap_or(rest.len())
         })
     }
     fn settled(&mut self, wrap: bool, starts: impl Fn(Key) -> bool) -> Option<&'a [Key]> {
@@ -273,17 +296,27 @@ impl<const M: usize, const W: bool, const T: u8> LayoutBehaviour for Linear<M, W
         let attrs = node.attrs();
         let available = (W || attrs.sizing.width.definite()).then_some(cx.inner);
         let break_gap = scale::pixels(attrs.sizing.spacing[M], cx.scale);
+        let children = node.data();
+        // Without weights the break measurement is also the final charge.
+        // Publish each edge once, including false for a former line start.
+        if W && cx.can_stream_wrap(children) {
+            let mut line = Greedy {
+                inner: cx.inner,
+                gap: break_gap,
+                used: None,
+            };
+            for &c in children {
+                let width = cx.line_measure(c);
+                cx.assign_width(c, width, line.break_before(width));
+            }
+            return;
+        }
         let charge = scale::pixels(attrs.main_spacing(M).charge(), cx.scale);
-        let mut groups = Groups(node.data());
+        let mut groups = Groups(children);
         let mut after_first = false;
         while let Some(line) = groups.measured(W, cx.inner, break_gap, |c| cx.line_measure(c)) {
             cx.assign_group(line, available, charge, after_first, |cx, c| {
-                let slot = node.width_slot(cx, c);
-                if W {
-                    slot.with_basis(cx.line_measure(c))
-                } else {
-                    slot
-                }
+                node.width_slot::<W>(cx, c)
             });
             after_first = true;
         }
@@ -400,6 +433,14 @@ impl<const M: usize, const W: bool, const T: u8> LayoutBehaviour for Linear<M, W
             };
             let resolved = |c: Key, cx: &PlaceCx<'_>| {
                 let fit = cx.child(c);
+                if M == X && W && cx.settled_wrap_slot(c) {
+                    return ResolvedSlot {
+                        charge: fit.w,
+                        advance: fit.w,
+                        cross: fit.h,
+                        height: Constraint::Natural,
+                    };
+                }
                 let height = e.attrs[c].sizing.height;
                 let (h, edge) = if M == Y {
                     let allotted = split

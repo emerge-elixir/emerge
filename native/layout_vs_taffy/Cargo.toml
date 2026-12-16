@@ -1,0 +1,10 @@
+[package]
+name = "layout_vs_taffy"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Standalone so building Emerge itself never requires a sibling checkout.
+[dependencies]
+emerge_skia = { path = "../emerge_skia", features = ["layout-timing"] }
+taffy = { path = "../../../taffy" }

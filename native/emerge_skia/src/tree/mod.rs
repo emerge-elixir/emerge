@@ -1185,6 +1185,14 @@ impl Tree {
     pub(crate) fn layout(&mut self, width: f32, height: f32, scale: f32) -> Result<(), String> {
         self.layout_with_work(width, height, scale, None)
     }
+    /// Time viewport offers through the last Place pass, not invalidation or paint.
+    /// Finish the remaining passes normally so the next layout sees real retained state.
+    #[cfg(feature = "layout-timing")]
+    pub fn timed_layout(&mut self, width: f32, height: f32) -> Result<std::time::Duration, String> {
+        self.layers.layout_time = std::time::Duration::ZERO;
+        self.layout(width, height, 1.)?;
+        Ok(self.layers.layout_time)
+    }
     pub(crate) fn layout_with_work(
         &mut self,
         width: f32,

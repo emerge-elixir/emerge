@@ -1108,6 +1108,16 @@ fn independent_row_heights(c: &Counter) {
 }
 
 fn wrapped_widths(c: &Counter) {
+    let mut fixed = Tree::default();
+    fixed.upload(&wrapped_width::chips(1000)).unwrap();
+    c.zero(
+        "first unweighted wrap and repeated reoffers after reservation",
+        || {
+            for width in [960., 1280., 960., 961., 960.] {
+                fixed.layout(width, 4000., 1.).unwrap();
+            }
+        },
+    );
     let mut r = Raster::default();
     r.tree.upload(&wrapped_width::nested(20., 20.)).unwrap();
     c.zero("first wrapped line split after reservation", || {
