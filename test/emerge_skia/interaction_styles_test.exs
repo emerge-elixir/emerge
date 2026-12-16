@@ -85,6 +85,71 @@ defmodule EmergeSkia.InteractionStylesTest do
         3000
       )
 
+  for policy <- [:reject, :warn_and_skip], kind <- [:el, :row, :column] do
+    test "#{policy} keeps #{kind} padding changes through hover, focus and press" do
+      build = fn attrs ->
+        child = el([width(fill()), height(px(24)), Event.on_click(:inner)], text("Ink"))
+        attrs = [width(px(80)), height(px(48)) | attrs]
+
+        case unquote(kind) do
+          :el -> el(attrs, child)
+          :row -> row(attrs, [child])
+          :column -> column(attrs, [child])
+        end
+      end
+
+      scene = fn n ->
+        build.([
+          Animation.change([padding(n)], 400, :linear),
+          Background.color(:blue),
+          Font.color(:white),
+          Event.on_focus(:focused),
+          Interactive.mouse_over([Background.color(:red)]),
+          Interactive.focused([Transform.alpha(0.5)]),
+          Interactive.mouse_down([Font.color(:green), Border.color(:yellow)])
+        ])
+      end
+
+      still = fn n, bg, font, alpha ->
+        raster(
+          build.([padding(n), Background.color(bg), Font.color(font), Transform.alpha(alpha)]),
+          96,
+          64
+        )
+      end
+
+      initial = still.(2, :blue, :white, 1)
+      assert raster(scene.(2), 96, 64) == initial
+
+      {pid, r} =
+        Headless.mount({96, 64}, fn -> scene.(2) end, [], unsupported_features: unquote(policy))
+
+      assert Headless.accepted_state(pid, 1).vdom.attrs.animate_change
+      Headless.pixels_matching(&(&1 == initial))
+      :ok = Headless.move(r, 14, 14)
+      over = still.(2, :red, :white, 1)
+      Headless.pixels_matching(&(&1 == over))
+      :ok = tab(r)
+      assert_receive {:application, :focused}
+      focused = still.(2, :red, :white, 0.5)
+      Headless.pixels_matching(&(&1 == focused))
+      # The padded edge belongs to the styled parent, not the clickable child.
+      :ok = Headless.move(r, 1, 14)
+      :ok = Headless.button(r, :press, 1, 14)
+      pressed = still.(2, :red, :green, 0.5)
+      Headless.pixels_matching(&(&1 == pressed))
+      finish = still.(10, :red, :green, 0.5)
+      send(pid, {:scene, fn -> scene.(10) end})
+      Headless.pixels_matching(&(&1 != pressed and &1 != finish))
+      Headless.pixels_matching(&(&1 == finish))
+      :ok = Headless.button(r, :release, 1, 14)
+      released = still.(10, :red, :white, 0.5)
+      Headless.pixels_matching(&(&1 == released))
+      for phase <- [:press, :release], do: Headless.button(r, phase, 14, 14)
+      assert_receive {:application, {:inner, %{x: 4.0, y: 4.0}}}
+    end
+  end
+
   for policy <- [:reject, :warn_and_skip] do
     test "#{policy} keeps state priority through an entrance, its successor and a hovered patch" do
       scene = fn fields ->

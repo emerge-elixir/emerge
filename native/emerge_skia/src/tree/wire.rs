@@ -1282,7 +1282,7 @@ fn decode_funded(
     } else if a.motion_effect == MotionEffect::ChangePadding {
         if !matches!(shape, Shape::El | Shape::Row | Shape::Column)
             || a.decor.padding_at == 0
-            || states.any()
+            || !ink_only
             || a.animation.has_exit()
             || entrance.is_some()
             || layout_angle
@@ -1295,7 +1295,7 @@ fn decode_funded(
                 .all(|v| (0. ..=ENTER_OFFSET_LIMIT).contains(v))
         {
             return Err(
-                "a padding change requires bounded insets on a plain unbordered El, Row or Column"
+                "a padding change requires bounded insets on an unbordered El, Row or Column with only solid color or opacity overrides"
                     .into(),
             );
         }

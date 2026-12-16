@@ -102,6 +102,116 @@ fn a_linear_sidebar_and_its_scrolling_insets_interrupt_from_installed_geometry()
 }
 
 #[test]
+fn padding_retargets_from_installed_edges_while_state_colors_change_independently() {
+    use interaction::styles::{Inbox, Selection};
+    let at = Instant::now();
+    let time = |ms| at + Duration::from_millis(ms);
+    let attrs = |pad: f64, mask: u8, extra: &[Bytes]| {
+        let inset = [3, 0].into_iter().chain(pad.to_be_bytes()).collect();
+        let fields = [
+            px(1, 80.),
+            px(2, 48.),
+            vec![7, 1],
+            vec![40, 1],
+            inset,
+            color(if mask & 1 == 0 {
+                [0, 0, 180]
+            } else {
+                [160, 0, 0]
+            }),
+            number(35, if mask & 2 == 0 { 1. } else { 0.5 }),
+            if mask & 4 == 0 {
+                vec![17, 0, 255, 255, 255]
+            } else {
+                vec![17, 0, 0, 240, 40]
+            },
+        ];
+        block(&[&fields[..], extra].concat())
+    };
+    let target = |pad| {
+        attrs(
+            pad,
+            0,
+            &[
+                policy("padding", 100., "linear"),
+                state(46, &[color([160, 0, 0])]),
+                state(59, &[number(35, 0.5)]),
+                state(60, &[vec![17, 0, 0, 240, 40], vec![15, 0, 255, 0, 0]]),
+            ],
+        )
+    };
+    for shape in [1, 3, 4] {
+        let doc = |root| {
+            upload(&[
+                node(1, shape, root, &[2]),
+                node(2, 4, block(&[vec![1, 0], px(2, 54.), vec![40, 1]]), &[3]),
+                node(3, 5, text("Ink"), &[]),
+            ])
+        };
+        for headroom in [0, 80] {
+            let mut t = Tree::for_session(headroom);
+            let mut p = Publisher::new(headroom);
+            p.apply(&doc(target(2.)), 1.)
+                .unwrap()
+                .install_at(&mut t, at);
+            let k = t.elements.ids[&1];
+            let owner = Attachment(k, t.elements.slots[k].attachment);
+            let inbox = Inbox::default();
+            let pose = |t: &mut Tree, ms, pad, mask: u8, shown| {
+                let mut selected = Selection::default();
+                if mask & 1 != 0 {
+                    selected.over.push(owner);
+                }
+                selected.focus = (mask & 2 != 0).then_some(owner);
+                selected.down = (mask & 4 != 0).then_some(owner);
+                inbox.post(&selected);
+                inbox.collect(t, true);
+                let s =
+                    disjoint::ordinary_pose(t, time(ms), doc(attrs(pad, mask, &[])), [96., 64.]);
+                let (_, id, x, y) = s
+                    .hits
+                    .target_at(s.viewport, pad as f32 + 2., pad as f32 + 3.)
+                    .unwrap();
+                assert_eq!((id, x, y), (2, 2., 3.));
+                if shown {
+                    s.size_frame.observe(time(ms));
+                    t.motion_endpoints().observe(time(ms));
+                }
+                let bytes = s.rasterize().unwrap();
+                (s, bytes)
+            };
+            pose(&mut t, 0, 2., 1, true);
+            p.apply(&set(1, shape, target(10.)), 1.)
+                .unwrap()
+                .install_at(&mut t, at);
+            pose(&mut t, 0, 2., 1, true);
+            let focused = pose(&mut t, 25, 4., 3, true);
+            let pressed = pose(&mut t, 50, 6., 7, true);
+            let discarded = pose(&mut t, 75, 8., 1, false);
+            p.apply(&set(1, shape, target(2.)), 1.)
+                .unwrap()
+                .install_at(&mut t, time(80));
+            let retarget = pose(&mut t, 80, 6., 1, true);
+            let cleared = pose(&mut t, 130, 4., 0, true);
+            let invalid = attrs(
+                2.,
+                0,
+                &[
+                    policy("padding", 100., "linear"),
+                    state(46, &[number(31, 2.)]),
+                ],
+            );
+            assert!(p.apply(&set(1, shape, invalid), 1.).is_err());
+            for (s, bytes) in [focused, pressed, discarded, retarget, cleared] {
+                assert!(s.rasterize().unwrap() == bytes);
+            }
+            pose(&mut t, 180, 2., 0, true);
+            assert!(!t.motion_active());
+        }
+    }
+}
+
+#[test]
 fn a_fill_width_row_changes_height_while_an_inner_box_changes_uniform_padding() {
     let doc = |h, pad, animate: bool| {
         let owner = |fields: [Bytes; 2], name| {

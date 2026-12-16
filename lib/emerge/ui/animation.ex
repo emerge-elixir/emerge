@@ -453,8 +453,9 @@ defmodule Emerge.UI.Animation do
 
   Padding can change on an unbordered El, Row or Column, including a scroll
   port. Keep it as the only animation on that element, without layout
-  transforms or interaction styles. Use the same padding form at both ends,
-  with each inset between 0 and 65,536. All sides share one timing policy.
+  transforms. Hover, focus and press can still set solid colors and opacity.
+  Use the same padding form at both ends, with each inset between 0 and
+  65,536. All sides share one timing policy.
 
   A child El can change its fill weight in a fixed-width Row or a viewport-root
   Row with `width(fill())`. The same applies to height in a Column. For example,

@@ -353,7 +353,9 @@ and the historical rollout. No extension or family bits are exchanged.
 - **Change (`84`).** A supported paint table can coexist with disjoint literal
   dimension and scalar changes. Compare authored alpha before byte rounding.
   Each changed field retains its own timing and installed value. Check against
-  the original entrance capture even if tag `66` was withdrawn.
+  the original entrance capture even if tag `66` was withdrawn. Padding
+  (`3`) changes on an unbordered El, Row or Column keep their single timing
+  policy under solid interaction colors and opacity.
 - **Interaction (`46`, `59`, `60`).** On supported scalar tracks, apply solid
   background, font and border colors and opacity over the current sample, in
   hover, focus, pressed order. These overrides do not own clocks. They mask
