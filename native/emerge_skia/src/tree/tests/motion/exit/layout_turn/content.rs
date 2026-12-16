@@ -323,6 +323,57 @@ fn pack_reference(parent: u8, attrs: Bytes) -> paint::Scene {
 }
 
 #[test]
+fn filled_height_repacks_a_natural_width_before_rotation_and_the_row_split() {
+    let at = Instant::now();
+    let key = |u: f64| [number(79, 180. * u), number(4, 4. * u), number(78, 1. + u)];
+    for headroom in [0, 80] {
+        for explicit in [false, true] {
+            let panel = |fields: &[Bytes]| {
+                let size = if explicit {
+                    vec![vec![1, 1], vec![2, 0]]
+                } else {
+                    vec![vec![2, 0]]
+                };
+                block(&[size.as_slice(), fields].concat())
+            };
+            let policy = exit(keyframes(
+                &[block(&key(0.75)), block(&key(1.))],
+                100.,
+                "linear",
+                &[0],
+            ));
+            let start = packed(1, panel(&[policy]));
+            let mut t = Tree::for_session(headroom);
+            let mut p = Publisher::new(headroom);
+            let mut d = Tree::default();
+            d.upload(&start).unwrap();
+            p.apply(&start, 1.).unwrap().install_at(&mut t, at);
+            let shown = draw(&mut t, at);
+            same(&shown, &draw(&mut d, at).rasterize().unwrap());
+            p.apply_with_frame(&patch(2, 0, &[]), 1., None, shown.exit_frame.clone())
+                .unwrap()
+                .install_at(&mut t, at);
+            same(&draw(&mut t, at), &shown.rasterize().unwrap());
+            t.motion_endpoints().observe(at);
+            let frames = [25, 50, 75, 100].map(|ms| draw(&mut t, at + Duration::from_millis(ms)));
+            for (i, s) in frames.iter().enumerate() {
+                let u = (i + 1) as f64 / 4.;
+                let expected = pack_reference(1, panel(&key(u)));
+                same(s, &expected.rasterize().unwrap());
+                assert_eq!(edge(s), edge(&expected));
+                assert!(s.hits.target_at(s.viewport, 40., 2.).is_none());
+            }
+            // Single 12 px column initially, a 48 px cross offer at 90°,
+            // then two 24 px columns separated by an 8 px gap at 180°.
+            assert_eq!(
+                [edge(&shown), edge(&frames[1]), edge(&frames[3])],
+                [46, 64, 68]
+            );
+        }
+    }
+}
+
+#[test]
 fn content_width_packs_at_each_local_height_before_the_turn_and_the_fill_split() {
     let at = Instant::now();
     for headroom in [0, 80] {
@@ -504,7 +555,63 @@ fn an_implicit_column_fill_is_not_a_content_width_on_the_policy_or_installed_bra
 }
 
 #[test]
-fn a_natural_width_cannot_supply_width_keys_or_combine_with_fill() {
+fn an_unshown_fixed_box_cannot_replace_the_installed_cross_offer_and_packing_rule() {
+    let at = Instant::now();
+    let mut t = Tree::for_session(80);
+    let mut p = Publisher::new(80);
+    let panel = |field| block(&[vec![1, 1], vec![2, 0], field]);
+    let start = packed(1, panel(fade()));
+    p.apply(&start, 1.).unwrap().install_at(&mut t, at);
+    let shown = draw(&mut t, at);
+    let policy = |field| set(2, 14, block(&[px(1, 12.), px(2, 10.), field]));
+    let remove = patch(2, 0, &[]);
+    for axis in [1, 2] {
+        let key = |n| block(&[px(axis, n), number(79, 90.)]);
+        let resize = exit(keyframes(&[key(5.), key(10.)], 100., "linear", &[0]));
+        p.apply(&policy(resize), 1.).unwrap().install_at(&mut t, at);
+        assert!(
+            p.apply_with_frame(&remove, 1., None, shown.exit_frame.clone())
+                .err()
+                .unwrap()
+                .contains("installed pixel axes")
+        );
+    }
+    p.apply(&policy(turn(180.)), 1.)
+        .unwrap()
+        .install_at(&mut t, at);
+    p.apply_with_frame(&remove, 1., None, shown.exit_frame.clone())
+        .unwrap()
+        .install_at(&mut t, at);
+    same(&draw(&mut t, at), &shown.rasterize().unwrap());
+    t.motion_endpoints().observe(at);
+    for (ms, height, scale) in [
+        (25, 48., 1.),
+        (25, 20., 1.),
+        (50, 20., 1.25),
+        (100, 32., 1.),
+    ] {
+        let now = at + Duration::from_millis(ms);
+        let resize = set(1, 1, block(&[px(1, 80.), px(2, height)]));
+        p.apply(&resize, scale).unwrap().install_at(&mut t, now);
+        t.sample_motion(now);
+        t.refresh(80., 48., scale).unwrap();
+        let sample = t.seal().unwrap();
+        let mut reference = Tree::default();
+        reference
+            .upload_scaled(&packed(1, panel(number(79, ms as f64 * 1.8))), scale)
+            .unwrap();
+        reference.patch(&resize).unwrap();
+        reference.refresh(80., 48., scale).unwrap();
+        same(&sample, &reference.seal().unwrap().rasterize().unwrap());
+    }
+    same(
+        &shown,
+        &pack_reference(1, panel(fade())).rasterize().unwrap(),
+    );
+}
+
+#[test]
+fn a_natural_width_cannot_supply_width_keys_or_hide_a_bounded_expression() {
     let at = Instant::now();
     let mut t = Tree::for_session(0);
     let mut p = Publisher::new(0);
@@ -517,7 +624,9 @@ fn a_natural_width_cannot_supply_width_keys_or_combine_with_fill() {
         block(&[shrink()]),
         block(&[vec![1, 1], vec![2, 1], shrink()]),
         block(&[vec![1, 4, 1, 1], vec![2, 1], turn(90.)]),
-        block(&[vec![1, 1], vec![2, 0], turn(90.)]),
+        block(&[vec![1, 1], vec![2, 0], shrink()]),
+        block(&[vec![1, 4, 1, 1], vec![2, 0], turn(90.)]),
+        block(&[vec![1, 1], vec![2, 4, 0, 0], turn(90.)]),
         block(&[vec![1, 0], vec![2, 0], turn(90.)]),
         block(&[vec![1, 4, 1, 1], px(2, 30.), turn(90.)]),
         block(&[px(2, 30.), shrink()]),

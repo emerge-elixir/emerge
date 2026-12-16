@@ -358,56 +358,65 @@ impl Default for Pose {
 // Ownership survives identity samples. Interaction paint is a selected
 // constant, not another animation clock.
 #[derive(Clone, Copy, Debug, Default)]
-struct Transforms(u8);
+struct Transforms {
+    flags: u8,
+    basis: TurnBasis,
+}
+#[derive(Clone, Copy, Debug, Default)]
+enum TurnBasis {
+    #[default]
+    Invalid,
+    Local,
+    FillWidth,
+    FillHeight,
+}
 impl Transforms {
     const LAYOUT_TURN: u8 = 1;
     const PAINT_TURN: u8 = 2;
     const PAINT_ZOOM: u8 = 4;
     const PLANE: u8 = 8;
-    // Bits 4–5 mirror exit_axes. With LOCAL, other axes are content.
-    // Without LOCAL, a single pixel axis requires a cross fill opposite it.
-    // Zero is ineligible (including bounds folded to a pixel or content).
-    const PIXELS: u8 = 3 << 4;
-    const LOCAL: u8 = 1 << 6;
-    const REFLOW_TURN: u8 = 1 << 7;
+    const REFLOW_TURN: u8 = 16;
+    // Bits 6–7 mirror exit_axes. Only literal pixels may supply a size key.
+    const PIXELS: u8 = 3 << 6;
     fn basis(pixel: [bool; 2], natural: [bool; 2], sizing: BoxStyle) -> Self {
-        let axes = u8::from(pixel[0]) | (u8::from(pixel[1]) << 1);
-        if (0..2).all(|i| pixel[i] || natural[i]) {
-            Self(Self::LOCAL | (axes << 4))
-        } else if (0..2).any(|i| pixel[1 - i] && sizing.axis(i) == Length::Fill) {
-            Self(axes << 4)
-        } else {
-            Self::default()
+        let local = |i: usize| pixel[i] || natural[i];
+        let basis = match (local(0), local(1)) {
+            (true, true) => TurnBasis::Local,
+            (false, true) if sizing.width == Length::Fill => TurnBasis::FillWidth,
+            (true, false) if sizing.height == Length::Fill => TurnBasis::FillHeight,
+            _ => TurnBasis::Invalid,
+        };
+        let pixels = u8::from(pixel[0]) | (u8::from(pixel[1]) << 1);
+        Self {
+            flags: pixels << 6,
+            basis,
         }
     }
     fn turn_fill(self) -> Option<usize> {
-        match (self.0 & (Self::LOCAL | Self::PIXELS)) >> 4 {
-            1 => Some(1),
-            2 => Some(0),
+        match self.basis {
+            TurnBasis::FillWidth => Some(0),
+            TurnBasis::FillHeight => Some(1),
             _ => None,
         }
     }
     fn supports_turn(self, axes: u8) -> bool {
-        let pixels = (self.0 & Self::PIXELS) >> 4;
-        (self.has(Self::LOCAL) || pixels != 0) && axes & !pixels == 0
+        !matches!(self.basis, TurnBasis::Invalid) && axes & !(self.flags >> 6) == 0
     }
-    fn with_owners(self, layout: bool, turn: bool, zoom: bool) -> Self {
-        Self(
-            self.0
-                | (u8::from(layout) * Self::LAYOUT_TURN)
-                | (u8::from(turn) * Self::PAINT_TURN)
-                | (u8::from(zoom) * Self::PAINT_ZOOM),
-        )
+    fn with_owners(mut self, layout: bool, turn: bool, zoom: bool) -> Self {
+        self.flags |= (u8::from(layout) * Self::LAYOUT_TURN)
+            | (u8::from(turn) * Self::PAINT_TURN)
+            | (u8::from(zoom) * Self::PAINT_ZOOM);
+        self
     }
     fn has(self, field: u8) -> bool {
-        self.0 & field != 0
+        self.flags & field != 0
     }
     fn plane(self) -> bool {
-        self.0 & !(Self::LOCAL | Self::PIXELS) != 0
+        self.flags & !Self::PIXELS != 0
     }
     fn reserve(&mut self, needed: bool) {
         if needed {
-            self.0 |= Self::PLANE;
+            self.flags |= Self::PLANE;
         }
     }
 }

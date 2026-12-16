@@ -268,8 +268,10 @@ and the historical rollout. No extension or family bits are exchanged.
   a Column or TextColumn with a direct child requesting fill width. Each
   keyed dimension must be literal pixels on both the policy and the
   installed element. With no dimension keys, both axes can follow content.
-  A direct Row child may pair pixel width with unkeyed fill height; a
-  direct Column child may pair pixel height with unkeyed fill width. Require
+  A direct Row child may use unkeyed fill height; a direct Column child
+  may use unkeyed fill width. The opposite axis can use literal pixels or
+  follow content at the current offer. In the latter case neither axis
+  can be keyed, even if a newer policy specifies pixel dimensions. Require
   an independent cross-axis offer on the installed and current paths. A
   pixel dimension or the viewport supplies it through matching unary or
   cross-axis fills, never a main-axis split or a Nearby edge. Use the

@@ -1650,18 +1650,18 @@ defmodule EmergeSkia.FeatureProjection do
 
   defp pixel_box?(attrs), do: match?(%{width: {:px, _}, height: {:px, _}}, attrs)
 
-  defp turn_box?(%{attrs: %{width: {:px, _}, height: :fill}}, first, {:row, incoming}),
-    do: (incoming &&& @turn_height) != 0 and not Map.has_key?(first, :height)
-
-  defp turn_box?(%{attrs: %{height: {:px, _}, width: :fill}}, first, {:column, incoming}),
-    do: (incoming &&& @turn_width) != 0 and not Map.has_key?(first, :width)
-
-  defp turn_box?(%{attrs: attrs} = element, first, _site) do
+  defp turn_box?(%{attrs: attrs} = element, first, site) do
     Enum.all?([:width, :height], fn axis ->
       match?({:px, _}, attrs[axis]) or
-        (attrs[axis] in [nil, :content] and not Map.has_key?(first, axis))
+        (not Map.has_key?(first, axis) and
+           (attrs[axis] in [nil, :content] or
+              (attrs[axis] == :fill and cross_offer?(axis, site))))
     end) and not (is_nil(attrs[:width]) and auto_fill_column?(element))
   end
+
+  defp cross_offer?(:height, {:row, incoming}), do: (incoming &&& @turn_height) != 0
+  defp cross_offer?(:width, {:column, incoming}), do: (incoming &&& @turn_width) != 0
+  defp cross_offer?(_, _), do: false
 
   defp auto_fill_column?(%{type: type, children: children}) when type in [:column, :text_column],
     do: Enum.any?(children, &contains_fill?(&1.attrs[:width]))

@@ -17,15 +17,15 @@ fn panel(main: u8, size: f64, fields: &[Bytes]) -> Bytes {
         .concat(),
     )
 }
+fn peer(id: u64, c: [u8; 3]) -> Bytes {
+    node(
+        id,
+        4,
+        block(&[vec![1, 0], vec![2, 0], color(c), vec![40, 1]]),
+        &[],
+    )
+}
 fn lane(main: u8, size: Bytes, attrs: Bytes) -> Bytes {
-    let peer = |id, c| {
-        node(
-            id,
-            4,
-            block(&[vec![1, 0], vec![2, 0], color(c), vec![40, 1]]),
-            &[],
-        )
-    };
     upload(&[
         node(1, if main == 1 { 1 } else { 3 }, size, &[5, 2, 3]),
         peer(5, [0, 180, 0]),
@@ -43,6 +43,71 @@ fn ordinary(wire: &[u8]) -> paint::Scene {
     let mut t = Tree::default();
     t.upload(wire).unwrap();
     draw(&mut t, Instant::now())
+}
+
+fn prose(width: f64, fields: &[Bytes]) -> Bytes {
+    upload(&[
+        node(1, 3, host(2, px(1, width)), &[5, 2, 3]),
+        peer(5, [0, 180, 0]),
+        node(
+            2,
+            7,
+            block(&[&[vec![1, 0], color([255, 0, 0]), vec![40, 1]][..], fields].concat()),
+            &[4],
+        ),
+        node(4, 5, text("Hi Hi Hi Hi"), &[]),
+        peer(3, [0, 0, 255]),
+    ])
+}
+
+#[test]
+fn a_filled_paragraph_wraps_at_the_current_column_width_before_projecting_its_height() {
+    let at = Instant::now();
+    let key = |u: f64| {
+        [
+            number(79, -180. * u),
+            number(16, 6. + 2. * u),
+            [vec![3, 0], (2. * u).to_be_bytes().to_vec()].concat(),
+        ]
+    };
+    for headroom in [0, 80] {
+        let policy = exit(keyframes(
+            &[block(&key(0.75)), block(&key(1.))],
+            100.,
+            "linear",
+            &[0],
+        ));
+        let start = prose(36., &[number(16, 6.), policy]);
+        let mut t = Tree::for_session(headroom);
+        let mut p = Publisher::new(headroom);
+        let initial = ordinary(&start);
+        p.apply(&start, 1.).unwrap().install_at(&mut t, at);
+        let shown = draw(&mut t, at);
+        same(&shown, &initial.rasterize().unwrap());
+        p.apply_with_frame(&patch(2, 0, &[]), 1., None, shown.exit_frame.clone())
+            .unwrap()
+            .install_at(&mut t, at);
+        same(&draw(&mut t, at), &shown.rasterize().unwrap());
+        t.motion_endpoints().observe(at);
+        for (ms, width) in [(25, 36.), (25, 24.), (50, 24.), (75, 24.), (100, 30.)] {
+            let now = at + Duration::from_millis(ms);
+            p.apply(&set(1, 3, host(2, px(1, width))), 1.)
+                .unwrap()
+                .install_at(&mut t, now);
+            let sample = draw(&mut t, now);
+            let expected = ordinary(&prose(width, &key(ms as f64 / 100.)));
+            same(&sample, &expected.rasterize().unwrap());
+            for y in 0..48 {
+                let hit = |s: &paint::Scene| {
+                    s.hits
+                        .target_at(s.viewport, 2., y as f32 + 0.25)
+                        .map(|r| r.1)
+                };
+                assert_eq!(hit(&sample), hit(&expected).filter(|id| *id != 2));
+            }
+        }
+        same(&shown, &initial.rasterize().unwrap());
+    }
 }
 
 #[test]

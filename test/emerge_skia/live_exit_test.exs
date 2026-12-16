@@ -224,6 +224,59 @@ defmodule EmergeSkia.LiveExitTest do
       end)
     end
 
+    test "#{policy} a turning paragraph fills its column and measures its own height" do
+      scene = fn cards ->
+        column(
+          [width(px(40)), height(px(80))],
+          cards ++
+            [el([key(:peer), width(fill()), height(fill()), Background.color(:blue)], none())]
+        )
+      end
+
+      panel = fn fields ->
+        scene.([
+          paragraph(
+            [key(:card), width(fill()), height(content()), Background.color(:red) | fields],
+            [text("Hi Hi Hi Hi")]
+          )
+        ])
+      end
+
+      render = fn tree ->
+        EmergeSkia.TreeRenderer.render_to_pixels(
+          tree,
+          [otp_app: :emerge, width: 40, height: 80],
+          5000
+        )
+      end
+
+      target = [rotate(90), Font.size(10), padding(2)]
+
+      exit =
+        Animation.animate_exit(
+          [[rotate(45), Font.size(9), padding(1)], target, target],
+          600,
+          :linear
+        )
+
+      tree = panel.([Font.size(8), exit])
+      first = render.(panel.([Font.size(8)]))
+      last = render.(panel.(target))
+      assert render.(tree) == first
+      assert ink(first, 39 * 40) == <<0, 0, 255, 255>>
+      refute ink(last, 39 * 40) == <<0, 0, 255, 255>>
+      assert ink(last, 40 * 40) == <<0, 0, 255, 255>>
+
+      {pid, _} =
+        Headless.mount({40, 80}, fn -> tree end, [], unsupported_features: unquote(policy))
+
+      assert Headless.pixels() == first
+      send(pid, {:scene, fn -> scene.([]) end})
+      assert Headless.pixels() == first
+      Headless.pixels_matching(&(&1 == last))
+      Headless.pixels_matching(&(ink(&1, 0) == <<0, 0, 255, 255>>))
+    end
+
     test "#{policy} a turning row child fills the row height without scaling it twice" do
       scene = fn w, fields ->
         strip_with([

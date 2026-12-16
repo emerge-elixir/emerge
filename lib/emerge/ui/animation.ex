@@ -160,14 +160,20 @@ defmodule Emerge.UI.Animation do
   omit the width unless that would request fill, as it does on a column
   or text column with a direct child requesting fill width.
 
-  A row can supply `height(fill())` when its child has a pixel width. A
-  column can supply `width(fill())` when its child has a pixel height.
+  A row can supply `height(fill())` and a column can supply `width(fill())`.
+  The other dimension can be in pixels or follow content.
   The parent must know that dimension independently, for example from a
   pixel height on the row or a viewport width passed through `width(fill())`.
   Keep the fill out of the keyframes. The child follows the parent's current
   inner size, even if it changes during the exit. A 20 px wide child filling
   a 40 px high row occupies 40×20 at 90°. Scaling the child to 2× then gives
   40×40 because the filled height already comes from the parent.
+
+  To turn a paragraph with `width(fill())` and `height(content())` in a
+  column, leave both dimensions out of the keyframes. The paragraph rewraps
+  at the current column width before turning. If it measures 120×36, it
+  occupies 36×120 at 90°. Likewise, a wrapped column filling a row's height
+  repacks at that height before turning.
 
   Halfway through a linear exit from 20×10 at 0° to 40×10
   at 90°, children lay out inside a 30×10 box. At 45° it occupies about

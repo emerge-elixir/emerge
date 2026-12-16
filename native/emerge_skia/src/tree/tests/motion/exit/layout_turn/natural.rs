@@ -44,7 +44,7 @@ fn a_turn_without_size_keys_still_checks_the_installed_basis_before_cutting() {
     let valid = set(2, 4, block(&[turn(90.)]));
     let remove = patch(2, 0, &[]);
     // min(content, content) folds to Content, but isn't a literal content axis.
-    for axis in [vec![1, 0], vec![2, 0], vec![1, 4, 1, 1]] {
+    for axis in [vec![1, 0], vec![2, 4, 1, 1], vec![1, 4, 1, 1]] {
         p.apply(&set(2, 4, block(&[axis, fade()])), 1.)
             .unwrap()
             .install_at(&mut t, at);

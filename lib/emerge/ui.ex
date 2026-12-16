@@ -635,9 +635,10 @@ defmodule Emerge.UI do
   width and wrapped columns repack at the current height before rotation.
   Siblings follow the rotated bounds.
 
-  A child with a pixel width can use `height(fill())` in a row with a
-  definite height. A child with a pixel height can use `width(fill())`
-  in a column with a definite width. Leave the fill out of the exit keys.
+  A child can use `height(fill())` in a row with a definite height or
+  `width(fill())` in a column with a definite width. The other dimension
+  can follow content or use pixels. Leave fill and content out of the
+  exit keys.
   """
   @spec rotate(number()) :: layout_rotate_attr()
   def rotate(value) when is_number(value), do: {:layout_rotate, value}

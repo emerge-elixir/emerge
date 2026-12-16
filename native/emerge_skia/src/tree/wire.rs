@@ -840,7 +840,7 @@ fn decode_funded(
     if a.exit_geometry.layout_turn() || size_under_turn {
         if !basis.supports_turn(a.exit_axes()) {
             return Err(
-                "layout rotation exit requires pixels, content or a cross fill opposite a pixel axis; size keys require pixels"
+                "layout rotation exit requires pixels, content or one cross fill; each size key needs a pixel axis"
                     .into(),
             );
         }

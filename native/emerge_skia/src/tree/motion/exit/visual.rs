@@ -347,7 +347,7 @@ impl Visual {
             let extent = match (bound(0)?, bound(1)?) {
                 (Some(w), Some(h)) => w.hypot(h),
                 (w, h) => {
-                    a.transforms.0 |= Transforms::REFLOW_TURN;
+                    a.transforms.flags |= Transforms::REFLOW_TURN;
                     w.or(h).unwrap_or(0.)
                 }
             };
