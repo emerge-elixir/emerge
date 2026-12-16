@@ -49,6 +49,9 @@ defmodule Emerge.UI.Animation do
   - compatible gradients and shadows can share a regular spec with padding,
     border widths, rounded corners, spacing, paint transforms and opacity.
     An SVG tint can move, turn, scale and fade with its artwork
+  - hover, focus and press can change opacity or a separate solid color
+    during a regular material animation, such as a border color while
+    the background gradient changes
   - a regular animation can move, turn, scale or fade a box with a file
     background. Keep the same source and fit across keyframes. Only exits
     can mix that file with solid colors and gradients

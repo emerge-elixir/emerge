@@ -1061,6 +1061,37 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     end
   end
 
+  test "skipping an incompatible size clock preserves independent material and interaction ink" do
+    run =
+      Animation.animate(
+        [[Background.color(:red)], [Background.color(gradient([:red, :blue]))]],
+        400,
+        :linear
+      )
+
+    tree =
+      el(
+        [
+          Animation.change([width(px(40))], 400, :linear),
+          height(px(24)),
+          run,
+          Interactive.mouse_over([Border.color(:cyan)]),
+          Border.width(2),
+          Event.on_click(:ink)
+        ],
+        none()
+      )
+
+    assert_raise RuntimeError, ~r/renderer_upload failed:/, fn ->
+      EmergeSkia.upload_tree(start(config(:reject)), tree)
+    end
+
+    {_, assigned} = upload_skipping(start(config(:warn_and_skip)), tree, :change)
+    refute Map.has_key?(assigned.attrs, :animate_change)
+    assert assigned.attrs.animate == tree.attrs.animate
+    assert %{width: {:px, 40}, on_click: _, mouse_over: _} = assigned.attrs
+  end
+
   test "unqualified material tables are rejected or skipped without changing the base ink" do
     rgb = color_rgb(40, 100, 200)
     source = "test_assets/gradient_mask.svg"

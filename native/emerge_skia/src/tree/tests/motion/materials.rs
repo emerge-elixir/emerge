@@ -718,6 +718,107 @@ fn background_border_and_inherited_font_gradients_match_each_plain_three_stop_fr
 }
 
 #[test]
+fn standalone_materials_keep_their_phase_under_independent_state_ink() {
+    use interaction::styles::{Inbox, Selection};
+    let at = Instant::now();
+    for tag in [12, 15, 17, 52] {
+        let material = |x: u8| {
+            if tag == 52 {
+                return shadow(f64::from(x) / 16., 2., [0, 0, 180, 255]);
+            }
+            let mut field = gradient(&[[x, 0, 0, 255], [0, x, 0, 255]], 90.);
+            field[0] = tag;
+            if tag == 12 {
+                field.insert(1, 0);
+            }
+            field
+        };
+        let solid = |tag, v| {
+            if tag == 12 {
+                color([v, 0, 255])
+            } else {
+                vec![tag, 0, v, 0, 255]
+            }
+        };
+        let ink = |v| solid(if tag == 12 { 17 } else { 12 }, v);
+        let attrs = |fields: Vec<Bytes>| {
+            block(
+                &[
+                    vec![
+                        px(1, 48.),
+                        px(2, 24.),
+                        [vec![14, 0], 3f64.to_be_bytes().to_vec()].concat(),
+                        vec![40, 1],
+                    ],
+                    fields,
+                ]
+                .concat(),
+            )
+        };
+        let doc = |fields| {
+            upload(&[
+                node(1, 4, attrs(fields), &[2]),
+                node(2, 5, text("Ink"), &[]),
+            ])
+        };
+        let run = spec(&[material(0), material(160)], 100., &[0]);
+        let wire = doc(vec![
+            ink(40),
+            state(46, &[ink(80)]),
+            state(59, &[number(35, 0.5)]),
+            state(60, &[ink(200)]),
+            run.clone(),
+        ]);
+        for headroom in [0, 80] {
+            let mut t = Tree::for_session(headroom);
+            let mut p = Publisher::new(headroom);
+            p.apply(&wire, 1.).unwrap().install_at(&mut t, at);
+            present_initial(&mut t, at, 64., 36., 1.);
+            let first = frame(&mut t, at, 64., 36.);
+            let id = first.hits.target_at(first.viewport, 5., 5.).unwrap().0;
+            let inbox = Inbox::default();
+            if tag != 52 {
+                let clash = attrs(vec![run.clone(), state(60, &[solid(tag, 100)])]);
+                assert!(p.apply(&set(1, 4, clash), 1.).is_err());
+            }
+            let pins =
+                [(25, 1, 80), (50, 3, 80), (75, 7, 200), (75, 0, 40)].map(|(ms, mask, v)| {
+                    let mut selected = Selection::default();
+                    if mask & 1 != 0 {
+                        selected.over.push(id);
+                    }
+                    if mask & 2 != 0 {
+                        selected.focus = Some(id);
+                    }
+                    if mask & 4 != 0 {
+                        selected.down = Some(id);
+                    }
+                    inbox.post(&selected);
+                    assert!(inbox.collect(&mut t, false));
+                    let mut d = Tree::with_headroom(headroom);
+                    d.upload(&doc(vec![
+                        material((ms * 8 / 5) as u8),
+                        ink(v),
+                        number(35, if mask & 2 != 0 { 0.5 } else { 1. }),
+                    ]))
+                    .unwrap();
+                    (
+                        frame(&mut t, at + Duration::from_millis(ms), 64., 36.),
+                        frame(&mut d, at, 64., 36.).rasterize().unwrap(),
+                    )
+                });
+            for (scene, want) in pins {
+                assert!(scene.rasterize().unwrap() == want, "tag {tag}");
+                assert_eq!(scene.hits.target_at(scene.viewport, 5., 5.).unwrap().0, id);
+            }
+            let mut d = Tree::with_headroom(headroom);
+            d.upload(&wire).unwrap();
+            assert!(first.rasterize().unwrap() == frame(&mut d, at, 64., 36.).rasterize().unwrap());
+        }
+    }
+}
+
+#[test]
 fn interaction_owns_only_selected_ink_and_reveals_the_current_regular_phase() {
     use crate::tree::interaction::styles;
     let at = Instant::now();

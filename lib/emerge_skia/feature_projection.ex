@@ -1553,7 +1553,7 @@ defmodule EmergeSkia.FeatureProjection do
       no_overrides?(attrs) or
         (size_styles?(attrs, true, true) and (is_nil(axis) or match?({:px, _}, attrs[axis])))
 
-    not compound_table?(spec) and styles? and
+    (not material_table?(spec) or (map_size(first) == 1 and no_overrides?(attrs))) and styles? and
       Enum.all?(
         [
           :animate_exit,
@@ -1938,21 +1938,27 @@ defmodule EmergeSkia.FeatureProjection do
 
   # Material inks must be disjoint; opacity is sampled as ordinary scalar paint.
   @box_keys [:padding, :spacing, :spacing_xy, :border_width, :border_radius]
-  defp compound_table?(%{keyframes: [first | _] = rows}) do
-    map_size(first) >= 2 and
-      (Map.has_key?(first, :box_shadow) or Map.has_key?(first, :svg_color) or
-         Enum.any?(rows, fn row -> Enum.any?(@inks, &match?({:color_gradient, _, _}, row[&1])) end))
+  defp compound_table?(%{keyframes: [first | _]} = spec),
+    do: map_size(first) >= 2 and material_table?(spec)
+
+  defp material_table?(%{keyframes: [first | _] = rows}) do
+    Map.has_key?(first, :box_shadow) or Map.has_key?(first, :svg_color) or
+      Enum.any?(rows, fn row -> Enum.any?(@inks, &match?({:color_gradient, _, _}, row[&1])) end)
+  end
+
+  defp material_styles?(attrs, first) do
+    size_styles?(attrs, true, true) and
+      Enum.all?(@states, fn key ->
+        Enum.all?(Map.get(attrs, key, %{}), fn {f, _} ->
+          f == :alpha or not Map.has_key?(first, f)
+        end)
+      end)
   end
 
   defp compound_material?(kind, attrs, %{keyframes: [first | _] = rows} = spec) do
     compound_table?(spec) and (kind in @containers or kind == :image) and
       (not Map.has_key?(first, :svg_color) or (kind == :image and attrs[:svg_expected] == true)) and
-      size_styles?(attrs, true, true) and
-      Enum.all?(@states, fn key ->
-        Enum.all?(Map.get(attrs, key, %{}), fn {f, _} ->
-          f == :alpha or not Map.has_key?(first, f)
-        end)
-      end) and
+      material_styles?(attrs, first) and
       Enum.all?(rows, fn row ->
         Enum.all?(row, fn
           {field, n} when field in [:move_x, :move_y, :rotate, :scale, :alpha] ->
@@ -1983,6 +1989,16 @@ defmodule EmergeSkia.FeatureProjection do
       not scaled? and compound_table?(spec) ->
         compound_material?(kind, attrs, spec)
 
+      not scaled? and kind == :el and fields == [:box_shadow] ->
+        material_styles?(attrs, first) and Enum.all?(spec.keyframes, &shadow_inks?(&1.box_shadow))
+
+      not scaled? and fields in [[:background], [:font_color], [:border_color], [:svg_color]] and
+          gradient_table?(spec.keyframes, hd(fields)) ->
+        material_styles?(attrs, first) and
+          if fields == [:svg_color],
+            do: kind == :image and attrs[:svg_expected] == true,
+            else: kind == :el
+
       kind in @paint_boxes and match?({:image, _, _}, first[:background]) ->
         keys = Enum.filter([:font_color, :border_color], &Map.has_key?(first, &1))
 
@@ -2007,16 +2023,6 @@ defmodule EmergeSkia.FeatureProjection do
         kind in @typography_owners and
           (:font_color not in fields or solid_rows?(spec.keyframes, [:font_color])) ->
         true
-
-      not scaled? and kind == :el and fields == [:box_shadow] ->
-        no_overrides?(attrs) and Enum.all?(spec.keyframes, &shadow_inks?(&1.box_shadow))
-
-      not scaled? and fields in [[:background], [:font_color], [:border_color], [:svg_color]] and
-          gradient_table?(spec.keyframes, hd(fields)) ->
-        no_overrides?(attrs) and
-          if fields == [:svg_color],
-            do: kind == :image and attrs[:svg_expected] == true,
-            else: kind == :el
 
       kind == :el ->
         direct = [:border_radius, :border_width | gaps]

@@ -147,6 +147,62 @@ defmodule EmergeSkia.RegularMaterialsTest do
     if kind == :border, do: [final, g, rgb], else: [rgb, g, final]
   end
 
+  defp state_box(kind, fields) when kind in [:background, :shadow],
+    do: moving_box(kind, [Border.width(2) | fields])
+
+  defp state_box(kind, fields), do: moving_box(kind, fields)
+
+  defp state_ink(kind) when kind in [:background, :shadow], do: Border.color(:cyan)
+  defp state_ink(_), do: Background.color(:cyan)
+
+  for policy <- [:reject, :warn_and_skip], kind <- [:background, :border, :font, :shadow, :svg] do
+    test "#{policy} keeps independent interaction ink over standalone #{kind} animation" do
+      kind = unquote(kind)
+      a = single_ink(kind, gradient([:red, :blue]))
+      b = single_ink(kind, gradient([:black, :green], 90))
+      hover = state_ink(kind)
+      first = pixels(state_box(kind, [a]))
+      last = pixels(state_box(kind, [b]))
+      assert first != last
+
+      scene = fn ->
+        state_box(kind, [
+          Animation.animate([[a], [b]], 350, :linear),
+          Interactive.mouse_over([hover, Transform.alpha(0.5)]),
+          Interactive.focused([Transform.alpha(0.75)]),
+          Interactive.mouse_down([Transform.alpha(1)]),
+          Event.on_focus(:focus),
+          Event.on_click(:ink)
+        ])
+      end
+
+      assert pixels(scene.()) == first
+      {pid, r} = Headless.mount({80, 40}, scene, [], unsupported_features: unquote(policy))
+      assert Headless.accepted_state(pid, 1).vdom.attrs.animate
+      Headless.pixels_matching(&(&1 == first))
+      Headless.pixels_matching(&(&1 == last))
+
+      check = fn alpha ->
+        expected = pixels(state_box(kind, [b, hover, Transform.alpha(alpha)]))
+        assert expected != last
+        Headless.pixels_matching(&(&1 == expected))
+      end
+
+      :ok = Headless.move(r, 12, 10)
+      check.(0.5)
+      :ok = EmergeSkia.send_input(r, {:key, {:tab, :press, []}})
+      assert_receive {:application, :focus}
+      check.(0.75)
+      :ok = Headless.button(r, :press, 12, 10)
+      check.(1)
+      :ok = Headless.button(r, :release, 12, 10)
+      assert_receive {:application, {:ink, %{x: 12.0, y: 10.0}}}
+      :ok = Headless.move(r, 70, 34)
+      :ok = EmergeSkia.send_input(r, {:focus, false})
+      Headless.pixels_matching(&(&1 == last))
+    end
+  end
+
   for policy <- [:reject, :warn_and_skip], kind <- [:background, :border, :font, :shadow, :svg] do
     test "#{policy} keeps a long standalone #{kind} table across changes in wire size" do
       kind = unquote(kind)

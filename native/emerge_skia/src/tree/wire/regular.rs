@@ -129,11 +129,19 @@ impl Reach {
             .filter(|f| self.has(f.tag()))
             .fold(0, |mask, f| mask | f.bit())
     }
-    pub fn ink_mask(&self) -> u8 {
+    pub(super) fn ink_mask(&self, spec: Spec) -> u8 {
+        // A standalone material has no scalar field mask. Its own color
+        // channel is still occupied, just as in a compound row.
         [12, 17, 35, 15]
             .into_iter()
             .enumerate()
-            .fold(0, |mask, (i, tag)| mask | (u8::from(self.has(tag)) << i))
+            .fold(0, |mask, (i, tag)| {
+                let owns = self.has(tag)
+                    || spec.material.is_some_and(|table| {
+                        Material::for_tag(tag).is_some_and(|kind| table.has(kind))
+                    });
+                mask | (u8::from(owns) << i)
+            })
     }
     fn paint_scalar(&mut self, tag: u8, value: f64) -> Result<()> {
         match tag {
