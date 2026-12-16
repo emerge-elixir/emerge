@@ -378,14 +378,31 @@ fn draw_shadows(
         return;
     }
     let mut s = Reader(raw);
-    for _ in 0..s.byte().unwrap() {
+    // A validated ordinary stack is exactly its count and records. Private
+    // exit stacks use zero plus self-delimiting records with a coverage byte.
+    let sampled = s.byte().unwrap() == 0;
+    while !s.0.is_empty() {
         let [ox, oy, blur, size] =
             std::array::from_fn(|_| scale::pixels(s.signed().unwrap(), scale));
-        let (v, g) = s.ink(raw).unwrap();
-        if (s.byte().unwrap() != 0) != inset {
+        let (v, g) = if sampled && s.0[0] == crate::tree::decoration::CROSSFADE {
+            let start = s.0;
+            s.take(2).unwrap();
+            s.ink(raw).unwrap();
+            s.ink(raw).unwrap();
+            (None, Bytes::of(raw, &start[..start.len() - s.0.len()]))
+        } else {
+            s.ink(raw).unwrap()
+        };
+        let inner = s.byte().unwrap() != 0;
+        let coverage = if sampled { s.byte().unwrap() } else { 255 };
+        if inner != inset {
             continue;
         }
         let mut p = pass.paint(ink(v, g, raw, r), Ink::Picture);
+        if coverage != 255 {
+            let alpha = (u16::from(p.alpha()) * u16::from(coverage) + 127) / 255;
+            p.set_alpha(alpha as u8);
+        }
         if blur > 0. {
             p.set_mask_filter(MaskFilter::blur(BlurStyle::Normal, blur * 0.5, false));
         }

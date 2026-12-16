@@ -742,3 +742,13 @@ Read the starting angle and zoom from the frozen visual, not a previous tick or 
 On x86-64 the paint pose grows from 8 to 12 bytes. The exact signed angle and ownership flags fit existing padding in `Attrs` (608 bytes). Declaration blocks (680), motion tracks (984) and installed exit receipts (72) stay the same size. No new EMRG version or quota increase.
 
 [Full turns, selections, pinned frames, nested removal and retry](../../native/emerge_skia/src/tree/tests/motion/exit/transforms.rs) · [Live and detached transformed gradients under both policies](../../test/emerge_skia/live_exit_test.exs).
+
+### D63. Pair outer and inner shadows separately on exit
+
+Start from the displayed stack, including interaction styles and interrupted motion, or no shadows if absent. Pair outer shadows and glows in declaration order. Pair inset shadows independently. Interpolate offset, blur, spread and color for each match, using [D57](#d57-crossfade-exit-gradients-with-different-stop-counts) for gradients. Keep unmatched geometry and ink fixed and fade only that shadow. An outer shadow changing to an inner shadow therefore fades out as the inner one fades in. Shadows do not move siblings, create hits or change the box’s opacity.
+
+v0.5.1 required equal authored counts and zipped the installed and target lists, losing unmatched shadows on interruption. Allow differing counts and gradient stops on exit only. Validate each stack against its existing one-byte count and each exit gradient against the 256-stop limit. Preserve layer order around the box background. Fund both endpoints before accepting removal. Recheck blur, offset and spread bounds at the frozen root’s scale, since an unshown replacement can supply the destination at a different scale. A private sample can contain 510 records when two 255-shadow stacks have no matches. Stream both lists once per paint phase without allocating a pairing table.
+
+Retained-only repair: an enclosing cut could remove a child’s exit track before invalidation read it. Keep the prior branch for that comparison, while painting the child frozen at its installed sample, not the most recently prepared tick. On x86-64 the exit pose grows from 36 to 40 bytes. Installed receipts (72), mounts (408), declaration blocks (680) and tracks (984) are unchanged. No quota or EMRG change.
+
+[Installed stacks, full counts, nested cuts and retry](../../native/emerge_skia/src/tree/tests/motion/exit/shadows.rs) · [Live and detached stacks](../../test/emerge_skia/live_exit_test.exs) · [Compatibility and codec](../../test/emerge/gradient_test.exs).

@@ -17,17 +17,18 @@ impl Bytes {
     const BORDER: u32 = u32::MAX - 1;
     const FONT: u32 = u32::MAX - 2;
     const SVG: u32 = u32::MAX - 3;
-    pub fn exit_swatch(kind: wire::regular::Material, len: u16) -> Self {
+    const SHADOWS: u32 = u32::MAX - 4;
+    pub fn exit_swatch(kind: wire::regular::Material, len: impl Into<u32>) -> Self {
         let start = match kind {
             wire::regular::Material::Background => Self::BACKGROUND,
             wire::regular::Material::Border => Self::BORDER,
             wire::regular::Material::Font => Self::FONT,
             wire::regular::Material::Svg => Self::SVG,
-            _ => unreachable!("validated exit ink"),
+            wire::regular::Material::Shadows => Self::SHADOWS,
         };
         Self {
             start,
-            len: u32::from(len),
+            len: len.into(),
         }
     }
     pub fn exit_kind(self) -> Option<wire::regular::Material> {
@@ -36,6 +37,7 @@ impl Bytes {
             Self::BORDER => Some(wire::regular::Material::Border),
             Self::FONT => Some(wire::regular::Material::Font),
             Self::SVG => Some(wire::regular::Material::Svg),
+            Self::SHADOWS => Some(wire::regular::Material::Shadows),
             _ => None,
         }
     }
@@ -78,7 +80,11 @@ pub(super) struct Decor {
 }
 impl Decor {
     pub fn active(self) -> bool {
-        self != Self::default()
+        // An exit-only extent reserves no visible decoration while mounted.
+        Self {
+            max_shadow: 0.,
+            ..self
+        } != Self::default()
     }
     pub fn differs(self, raw: &[u8], other: Self, next: &[u8]) -> bool {
         self != other

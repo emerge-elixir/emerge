@@ -11,6 +11,7 @@ pub(super) enum Prior {
     None,
     Local(declaration::LocalKey),
     Sample(motion::Sample, std::sync::Arc<declaration::Block>),
+    Cut(motion::Sample, std::sync::Arc<declaration::DepartingBranch>),
     Fields(std::sync::Arc<motion::fields::Snapshot>),
     PaintSize(f64, f64),
     Length(u8, f64),
@@ -523,6 +524,28 @@ impl Layers {
                     _ => unreachable!(),
                 }
                 self.invalidate_attrs(e, k, &old, &base.raw);
+            }
+            if let Prior::Cut(old, branch) = &change.prior {
+                // The enclosing cut removed the clock and may have frozen a
+                // different (installed) sample. Rebuild the previous layout's
+                // pose from the old branch, not the new frozen declaration.
+                let root = &branch.members[0].1;
+                let mut prior = root.block.styled(root.frozen_style).clone();
+                let policy = &branch.policy;
+                let from = branch.from;
+                let spec = wire::regular::Spec::from_exit(
+                    &policy.attrs,
+                    &policy.raw,
+                    from.swatch_bytes().is_some(),
+                );
+                from.apply(&mut prior);
+                let pose = prior.pose;
+                spec.apply_exit(policy, old.value().unwrap(), &mut prior, from, pose);
+                if policy.attrs.exit_inks.has(wire::regular::Material::Font) {
+                    e.slots[k].ink_revision += 1;
+                    self.enqueue(Pass::PaintContext, k, e);
+                }
+                self.invalidate_attrs(e, k, &prior, &root.block.raw);
             }
             if let Prior::Sample(old, source) = &change.prior {
                 if source.attrs.motion_effect.font_material()

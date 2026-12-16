@@ -14,7 +14,7 @@ const PAINT_TURN: u8 = 33;
 const ZOOM: u8 = 34;
 const ALPHA: u8 = 35;
 const PAINT_FIELDS: &[u8] = &[12, 15, 17, 31, 32, PAINT_TURN, ZOOM, ALPHA];
-const EXIT_INKS: [u8; 4] = [12, 15, 17, 63];
+const EXIT_INKS: [u8; 5] = [12, 15, 17, 52, 63];
 const FIELDS: usize = 29;
 const RADIUS: u8 = 134;
 const BORDER: u8 = 138;
@@ -253,7 +253,7 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
             {
                 return Err("unsupported exit keyframe field".into());
             }
-            if tag == 52 || tag == 63 && !exit || tag >= PAD {
+            if matches!(tag, 52 | 63) && !exit || tag >= PAD {
                 return Err("unsupported animation keyframe field".into());
             }
             let bit = 1 << index(tag)?;
@@ -277,6 +277,11 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
                             "animated image background needs identical source and fit".into()
                         );
                     }
+                    continue;
+                }
+                52 => {
+                    let (_, extent) = k.shadow_stack(raw, true)?;
+                    reach.shadow_extent = reach.shadow_extent.max(extent);
                     continue;
                 }
                 12 | 15 | 17 | 63 => {
@@ -418,6 +423,7 @@ pub(super) fn content_height(data: &[u8], exit: bool) -> Option<f64> {
 pub(super) struct Exit {
     pub axes: Option<u8>,
     pub transforms: u8,
+    pub shadow_extent: f64,
     pub inks: Materials,
     pub gradient: bool,
     pub file: Option<(decoration::Bytes, ImageFit)>,
@@ -436,6 +442,7 @@ pub(super) fn validate_exit(raw: &[u8], data: &[u8]) -> Result<Exit> {
         && reach.max_px.iter().all(|n| *n <= ENTER_OFFSET_LIMIT);
     Ok(Exit {
         gradient: reach.exit_gradient,
+        shadow_extent: reach.shadow_extent,
         axes: bounded.then_some(axes),
         transforms: reach.entrance_fields() & (Field::Turn.bit() | Field::Zoom.bit()),
         inks: Materials::exit_inks(&reach),
@@ -927,7 +934,7 @@ impl Spec {
             let row = r.block()?;
             let stride = 4 + row.len();
             let stride = if compound.is_some()
-                || (kind.is_none() && frames <= 32)
+                || ((!check_compound || kind.is_none()) && frames <= 32)
                 || kind.is_some_and(|k| k.variable(usize::from(frames), row))
             {
                 // Bounded variable rows carry their own byte lengths. The long
@@ -1170,10 +1177,23 @@ impl Spec {
         policy: &declaration::Block,
         installed: &Attrs,
         raw: &[u8],
-    ) -> Result<[u16; 4]> {
+    ) -> Result<([u16; 4], u32)> {
         let a = &policy.attrs;
+        let shadows = a.exit_inks.has(Material::Shadows);
+        let row = if a.gradient_exit() || shadows {
+            Self::max_exit_row(policy)
+        } else {
+            0
+        };
+        let shadow_bytes = if shadows {
+            material::exit_shadow_bytes(installed.decor.shadows.get(raw), row)?
+        } else {
+            0
+        };
         let stops = if a.gradient_exit() {
-            Self::exit_stop_bound(policy)
+            // Count, tag and gradient header/angle use at least 16 bytes.
+            // Even a named stop has a tag and a two-byte string length.
+            ((row - 16) / 3).clamp(2, decoration::INLINE_STOPS)
         } else {
             0
         };
@@ -1194,20 +1214,23 @@ impl Spec {
                 && installed.svg_gradient.len == 0;
             Ok((bytes + 2 * usize::from(original)) as u16)
         };
-        Ok([
-            bound(Material::Background)?,
-            bound(Material::Border)?,
-            bound(Material::Font)?,
-            bound(Material::Svg)?,
-        ])
+        Ok((
+            [
+                bound(Material::Background)?,
+                bound(Material::Border)?,
+                bound(Material::Font)?,
+                bound(Material::Svg)?,
+            ],
+            shadow_bytes,
+        ))
     }
     // Bound each canonical ramp by the number of stops that fit its
     // framed row. Only short tables may require walking row headers.
-    fn exit_stop_bound(policy: &declaration::Block) -> usize {
+    fn max_exit_row(policy: &declaration::Block) -> usize {
         let raw = &policy.raw;
         let spec = Self::from_exit(&policy.attrs, raw, true);
         let last = usize::from(spec.frames) - 1;
-        let max_row = if spec.stride == 0 {
+        if spec.stride == 0 {
             let mut rows = Reader(&spec.bytes.get(raw)[2..]);
             (0..=last)
                 .map(|_| rows.block().unwrap().len())
@@ -1215,10 +1238,7 @@ impl Spec {
                 .unwrap()
         } else {
             (spec.stride - 4).max(spec.row(raw, last).len())
-        };
-        // Count, tag and gradient header/angle use at least 16 bytes.
-        // Even a named stop has a tag and a two-byte string length.
-        ((max_row - 16) / 3).clamp(2, decoration::INLINE_STOPS)
+        }
     }
     pub fn visit_exit_ink(
         self,
@@ -1229,6 +1249,12 @@ impl Spec {
         mut emit: impl FnMut(&[u8]),
     ) {
         let mut blend = self.blend(policy, pos, kind);
+        if kind == Material::Shadows {
+            if self.segment_index(pos) == 0 {
+                blend.from = installed.decor.shadows.get(raw);
+            }
+            return blend.visit_exit_shadows(emit);
+        }
         let solid;
         if self.segment_index(pos) == 0 {
             let span = kind.source_span(installed);

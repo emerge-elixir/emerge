@@ -11,6 +11,7 @@ mod list_row;
 mod moves;
 mod policy;
 mod retry;
+mod shadows;
 mod shares;
 mod tints;
 mod transforms;

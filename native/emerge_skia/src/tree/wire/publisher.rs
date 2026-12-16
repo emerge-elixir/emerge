@@ -1579,7 +1579,13 @@ impl Publication {
                 {
                     if e.slots.contains_key(k) {
                         e.privatize(k);
-                        e.attrs.motion.withdraw(k, &mut e.slots[k].change);
+                        let change = &mut e.slots[k].change;
+                        e.attrs.motion.withdraw(k, change);
+                        if change.exit_before
+                            && let changes::Prior::Sample(old, _) = change.prior
+                        {
+                            change.prior = changes::Prior::Cut(old, b.clone());
+                        }
                     } else {
                         e.attrs.motion.remove(k);
                     }

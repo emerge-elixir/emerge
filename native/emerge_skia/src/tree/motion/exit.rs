@@ -21,6 +21,7 @@ enum Ink {
     Background(u32),
     Swatches {
         bytes: [u16; 4],
+        shadows: u32,
         starts_on_file: bool,
     },
 }
@@ -93,7 +94,9 @@ impl Pose {
     }
     pub fn swatch_bytes(self) -> Option<usize> {
         match self.ink {
-            Ink::Swatches { bytes, .. } => Some(bytes.into_iter().map(usize::from).sum()),
+            Ink::Swatches { bytes, shadows, .. } => {
+                Some(bytes.into_iter().map(usize::from).sum::<usize>() + shadows as usize)
+            }
             _ => None,
         }
     }
@@ -125,11 +128,14 @@ impl Pose {
             self.ink = if a.exit_inks.has(Material::Border)
                 || a.exit_inks.has(Material::Font)
                 || a.exit_inks.has(Material::Svg)
+                || a.exit_inks.has(Material::Shadows)
                 || a.gradient_exit()
                 || installed.decor.background_gradient.len != 0
             {
+                let (bytes, shadows) = Spec::exit_ink_bytes(b, installed, &root.block.raw)?;
                 Ink::Swatches {
-                    bytes: Spec::exit_ink_bytes(b, installed, &root.block.raw)?,
+                    bytes,
+                    shadows,
                     starts_on_file: installed.shows_backdrop(),
                 }
             } else if installed.shows_backdrop() {
@@ -180,6 +186,7 @@ impl Pose {
         match self.ink {
             Ink::Swatches {
                 bytes: [background, border, font, svg],
+                shadows,
                 ..
             } => {
                 if background != 0 {
@@ -195,6 +202,9 @@ impl Pose {
                 if font != 0 {
                     a.color = None;
                     a.font_gradient = decoration::Bytes::exit_swatch(Material::Font, font);
+                }
+                if shadows != 0 {
+                    a.decor.shadows = decoration::Bytes::exit_swatch(Material::Shadows, shadows);
                 }
                 if svg != 0 {
                     a.svg_color = None;

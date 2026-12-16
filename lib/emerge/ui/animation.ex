@@ -47,8 +47,8 @@ defmodule Emerge.UI.Animation do
     border widths, rounded corners and spacing
   - image backgrounds must keep the same source and fit across keyframes;
     exits can mix that file with solid colors and gradients
-  - `Border.shadow/1` and `Border.glow/2` must keep the same shadow count in
-    each keyframe
+  - keep the same number of shadows and glows in each keyframe except
+    with `animate_exit/4`, which fades unmatched shadows in or out
 
   ## Animate
 
@@ -145,6 +145,13 @@ defmodule Emerge.UI.Animation do
   A border color exit keeps the displayed border widths, style and corners.
   Set a width on the element to make the border visible. Changing its color
   alone never creates a border or changes the space available to children.
+
+  Shadow exits start with the displayed shadows, or none. Emerge pairs
+  outer shadows (including glows) in declaration order, then pairs inner
+  shadows the same way. Each pair changes offset, blur, size and color
+  together. Extra shadows fade in or out without fading the box. For
+  example, changing a single outer shadow to an inner shadow fades the
+  outer one out while the inner one appears.
 
   `Font.color/1` exits start from the displayed text color or gradient, even
   when inherited. With no color anywhere in the parent chain, text starts

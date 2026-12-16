@@ -101,6 +101,13 @@ pub(super) struct DepartingBranch {
     pub members: Box<[(Key, Arc<Record>)]>,
     pub _grant: storage::Grant,
 }
+impl std::fmt::Debug for DepartingBranch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DepartingBranch")
+            .field("root", &self.root())
+            .finish_non_exhaustive()
+    }
+}
 impl DepartingBranch {
     pub fn keys(&self) -> impl Iterator<Item = Key> + '_ {
         self.owned

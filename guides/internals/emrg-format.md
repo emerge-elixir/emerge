@@ -257,6 +257,12 @@ and the historical rollout. No extension or family bits are exchanged.
   Without an installed tint, crossfade the original composited artwork into
   the first destination tint. Its coverage is private, not a wire color tag.
   Tint gradients span the content box, independently of background paint.
+  Painted boxes can include shadow stacks (`52`, u8 count) of different
+  lengths. Start from the installed stack or none. Pair outer and inner
+  shadows separately in declaration order. Interpolate each pair’s offset,
+  blur, spread and ink. Fade unmatched shadows at their own geometry. The
+  private swatch holds per-shadow coverage and up to 510 records when every
+  shadow changes phase. It does not change the wire count or color tags.
   All background files share one source and fit. Preload a live file
   destination through the background site. Neither detached output nor a
   nominal first key opens an exit-only file. Blend image pixels with the

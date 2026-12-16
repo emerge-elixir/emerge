@@ -189,8 +189,7 @@ defmodule Emerge.GradientTest do
           ] do
         build = fn -> svg([animate.(frames, 200, :linear)], "test_assets/gradient_mask.svg") end
 
-        if color in [&Background.color/1, &Border.color/1, &Font.color/1, &Svg.color/1] and
-             animate == (&Animation.animate_exit/3) do
+        if animate == (&Animation.animate_exit/3) do
           attrs = Emerge.Engine.Tree.Attrs.strip_runtime_attrs(build.().attrs)
           assert attrs |> AttrCodec.encode_attrs() |> AttrCodec.decode_attrs() == attrs
         else
@@ -198,6 +197,29 @@ defmodule Emerge.GradientTest do
         end
       end
     end
+  end
+
+  test "only exits can change stack length, within the wire count" do
+    frames = [[Border.shadow()], [Border.inner_shadow(), Border.glow(:red, 3)]]
+
+    for animate <- [&Animation.animate/3, &Animation.animate_enter/3] do
+      assert_raise ArgumentError, ~r/box_shadow list length/, fn ->
+        el([animate.(frames, 200, :linear)], none())
+      end
+    end
+
+    encode = fn count ->
+      stack = List.duplicate(Border.shadow(), count)
+
+      el([Animation.animate_exit([[{:box_shadow, []}], stack], 200, :linear)], none()).attrs
+      |> AttrCodec.encode_attrs()
+    end
+
+    assert %{animate_exit: %{keyframes: [%{box_shadow: []}, %{box_shadow: shadows}]}} =
+             AttrCodec.decode_attrs(encode.(255))
+
+    assert length(shadows) == 255
+    assert_raise ArgumentError, ~r/at most 255 shadows/, fn -> encode.(256) end
   end
 
   test "full declarations and sparse attribute replacements use the same version" do

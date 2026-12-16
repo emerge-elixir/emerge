@@ -243,7 +243,80 @@ pub(in crate::tree) struct Blend<'a> {
     pub(super) to: &'a [u8],
     pub(super) u: f64,
 }
+pub(super) fn check_exit_shadows(data: &[u8]) -> Result<()> {
+    if !data.is_empty() {
+        Reader(data).shadow_stack(data, true)?;
+    }
+    Ok(())
+}
+
+pub(super) fn exit_shadow_bytes(installed: &[u8], row: usize) -> Result<u32> {
+    check_exit_shadows(installed)?;
+    // Each endpoint pays for its own geometry, optional coverage and ink.
+    // Even the shortest named stop (3 bytes) expands to at most 5. Two
+    // endpoints cover both unmatched slots and paired gradient crossfades.
+    let bound = |n: usize| (2 * n).min(255 * (35 + 13 + 5 * decoration::INLINE_STOPS));
+    let key = bound(row);
+    Ok((1 + key + key.max(bound(installed.len()))) as u32)
+}
+
+#[derive(Clone, Copy)]
+struct Shadow<'a> {
+    geometry: [f64; 4],
+    ink: &'a [u8],
+}
+// Two sequential passes per endpoint keep ordinary declaration order within
+// each paint phase. No slot array, rescanning for the nth match, or heap work.
+fn phase(data: &[u8], inset: bool) -> impl Iterator<Item = Shadow<'_>> {
+    let mut r = Reader(data);
+    let n = if data.is_empty() {
+        0
+    } else {
+        r.byte().unwrap()
+    };
+    (0..n).filter_map(move |_| {
+        let geometry = std::array::from_fn(|_| r.signed().unwrap());
+        let start = r.0;
+        r.ink(data).unwrap();
+        let ink = &start[..start.len() - r.0.len()];
+        (r.flag().unwrap() == inset).then_some(Shadow { geometry, ink })
+    })
+}
+
 impl Blend<'_> {
+    pub(super) fn visit_exit_shadows(self, mut emit: impl FnMut(&[u8])) {
+        // A zero count followed by records is private to the swatch bank.
+        // An outer-to-inset change may need more than 255 simultaneous slots.
+        emit(&[0]);
+        for inset in [false, true] {
+            let mut left = phase(self.from, inset);
+            let mut right = phase(self.to, inset);
+            loop {
+                let (a, b, share) = match (left.next(), right.next()) {
+                    (Some(a), Some(b)) => (a, b, 1.),
+                    (Some(a), None) => (a, a, 1. - self.u),
+                    (None, Some(b)) => (b, b, self.u),
+                    (None, None) => break,
+                };
+                let coverage = (share * 255.).round() as u8;
+                if coverage == 0 {
+                    continue;
+                }
+                for (x, y) in a.geometry.into_iter().zip(b.geometry) {
+                    let v = if self.u == 1. { y } else { lerp(x, y, self.u) };
+                    emit(&v.to_be_bytes());
+                }
+                Blend {
+                    kind: Kind::Shadows,
+                    from: a.ink,
+                    to: b.ink,
+                    u: self.u,
+                }
+                .visit_exit(&mut emit);
+                emit(&[u8::from(inset), coverage]);
+            }
+        }
+    }
     // Freeze a sampled regular ramp within the canonical stop budget, even
     // when an exact endpoint uses longer named colors on the wire.
     pub(in crate::tree) fn visit_ramp(self, mut emit: impl FnMut(&[u8])) {

@@ -20,7 +20,12 @@ impl Materials {
             return Ok(());
         }
         for kind in self.kinds() {
-            kind.source_span(a).check_exit_stops(raw)?;
+            let span = kind.source_span(a);
+            if kind == Material::Shadows {
+                material::check_exit_shadows(span.get(raw))?;
+            } else {
+                span.check_exit_stops(raw)?;
+            }
         }
         Ok(())
     }

@@ -764,6 +764,11 @@ impl Motion {
         let spec = Spec::from_exit(&source.attrs, &source.raw, from.swatch_bytes().is_some());
         let mut pose = visual.clone();
         pose.pose_declared |= source.attrs.exit_transforms != 0;
+        if source.attrs.exit_inks.has(wire::regular::Material::Shadows) {
+            pose.decor.max_shadow = pose.decor.max_shadow.max(source.attrs.decor.max_shadow);
+            // Carry the bound through display rebases and enclosing cuts.
+            pose.largest_length_px = pose.largest_length_px.max(4. * pose.decor.max_shadow);
+        }
         from.apply(&mut pose);
         self.insert(
             k,

@@ -240,6 +240,9 @@ impl<'a> Reader<'a> {
         ))
     }
     fn shadows(&mut self, raw: &[u8]) -> Result<(decoration::Bytes, f64)> {
+        self.shadow_stack(raw, false)
+    }
+    fn shadow_stack(&mut self, raw: &[u8], exit: bool) -> Result<(decoration::Bytes, f64)> {
         let start = self.0;
         let mut largest = 0f64;
         for _ in 0..self.byte()? {
@@ -251,7 +254,10 @@ impl<'a> Reader<'a> {
             ] {
                 largest = largest.max(n.abs());
             }
-            self.ink(raw)?;
+            let (_, gradient) = self.ink(raw)?;
+            if exit {
+                gradient.check_exit_stops(raw)?;
+            }
             self.flag()?;
         }
         Ok((
@@ -498,6 +504,7 @@ fn decode_funded(
     let (mut still_regular, mut still_enter) = (None, None);
     let mut regular = None;
     let mut exit_file = None;
+    let mut exit_shadow_extent = 0.;
     let mut declared_change = None;
     let mut entrance = None;
     let mut content_enter = None;
@@ -640,10 +647,15 @@ fn decode_funded(
                     axes,
                     inks,
                     transforms,
+                    shadow_extent,
                     gradient,
                     file,
                 } = regular::validate_exit(raw, data)?;
+                exit_shadow_extent = shadow_extent;
                 a.exit_transforms = transforms;
+                if inks.has(regular::Material::Shadows) && !shape.paints_box() {
+                    return Err("a shadow exit requires a painted box".into());
+                }
                 exit_file = file;
                 a.exit_inks = inks;
                 if inks.has(regular::Material::Border) && !shape.paints_box() {
@@ -1783,7 +1795,12 @@ fn decode_funded(
             a.check_exit_file(raw, file, fit)?;
         }
     }
-    a.largest_length_px = largest_px[0].max(largest_px[1]).max(pen_extent(&a));
+    // A shadow destination can extend beyond every currently painted edge.
+    a.decor.max_shadow = a.decor.max_shadow.max(exit_shadow_extent);
+    a.largest_length_px = largest_px[0]
+        .max(largest_px[1])
+        .max(pen_extent(&a))
+        .max(4. * exit_shadow_extent);
     if states.any() {
         let source = a.clone();
         for v in states.variants(&source, raw, shape, catalog) {

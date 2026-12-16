@@ -420,8 +420,22 @@ pub(super) fn project<'a>(
                 t.scales != 0,
                 &r.stats,
             )?;
-            if *k == b.root() && !scale::pixels(ENTER_OFFSET_LIMIT, inputs.scale).is_finite() {
-                return Err("exit translation exceeds device range".into());
+            if *k == b.root() {
+                if !scale::pixels(ENTER_OFFSET_LIMIT, inputs.scale).is_finite() {
+                    return Err("exit translation exceeds device range".into());
+                }
+                // The latest shadow destination may never have been admitted
+                // at the scale of the frozen root or its new ancestor path.
+                let policy = &b.policy.attrs;
+                if policy.exit_inks.has(regular::Material::Shadows)
+                    && !scale::pixels(
+                        4. * policy.decor.max_shadow.max(a.decor.max_shadow),
+                        inputs.upper_scale.max(inputs.scale),
+                    )
+                    .is_finite()
+                {
+                    return Err("exit shadow exceeds device range".into());
+                }
             }
             if a.states.fonts.any() {
                 fonts.update(a.states.fonts.at(inputs.scale), true)?;

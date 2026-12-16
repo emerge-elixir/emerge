@@ -1605,8 +1605,9 @@ defmodule EmergeSkia.FeatureProjection do
   @inks [:background, :border_color, :font_color, :svg_color]
   defp exit_axes(%{keyframes: [first | _] = rows} = spec, attrs, kind)
        when is_map_key(first, :background) or is_map_key(first, :border_color) or
-              is_map_key(first, :font_color) or is_map_key(first, :svg_color) do
-    inks = Enum.filter(@inks, &Map.has_key?(first, &1))
+              is_map_key(first, :font_color) or is_map_key(first, :svg_color) or
+              is_map_key(first, :box_shadow) do
+    inks = Enum.filter([:box_shadow | @inks], &Map.has_key?(first, &1))
 
     if (kind in @paint_boxes or inks == [:font_color]) and
          (:svg_color not in inks or (kind == :image and attrs[:svg_expected] == true)) and
@@ -1646,8 +1647,14 @@ defmodule EmergeSkia.FeatureProjection do
     supported? = fn row ->
       Enum.all?(inks, fn key ->
         case row[key] do
-          {:color_gradient, _, _} = g -> inline_gradient?(g)
-          _ -> true
+          shadows when key == :box_shadow and is_list(shadows) ->
+            Enum.all?(shadows, &(inline_solid?(&1.color) or inline_gradient?(&1.color)))
+
+          {:color_gradient, _, _} = g ->
+            inline_gradient?(g)
+
+          _ ->
+            true
         end
       end)
     end
@@ -1813,6 +1820,12 @@ defmodule EmergeSkia.FeatureProjection do
       Enum.map(rows, fn row ->
         Enum.reduce_while(keys, 0, fn key, n ->
           case row[key] do
+            shadows when mode == :exit and key == :box_shadow ->
+              case shadow_bytes(shadows) do
+                :unsupported -> {:halt, :unsupported}
+                bytes -> {:cont, n + bytes}
+              end
+
             {:image, src, _} when mode == :exit and key == :background ->
               {:cont, n + 4 + file_name_bytes(src)}
 
@@ -1831,6 +1844,22 @@ defmodule EmergeSkia.FeatureProjection do
 
     :unsupported not in widths and
       (length(rows) <= 32 or length(Enum.uniq(Enum.drop(widths, -1))) == 1)
+  end
+
+  defp shadow_bytes(shadows) do
+    Enum.reduce_while(shadows, 1, fn %{color: color}, n ->
+      cond do
+        inline_solid?(color) ->
+          {:cont, n + 33 + solid_bytes(color)}
+
+        inline_gradient?(color) ->
+          {:color_gradient, stops, _} = color
+          {:cont, n + 33 + 13 + Enum.sum_by(stops, &solid_bytes/1)}
+
+        true ->
+          {:halt, :unsupported}
+      end
+    end)
   end
 
   defp solid_bytes({:color_rgb, _}), do: 4

@@ -49,6 +49,11 @@ defmodule Emerge.UI.Border do
 
   `inner_shadow/1` renders inside the element and does not bleed outside it.
 
+  `Emerge.UI.Animation.animate_exit/4` pairs displayed and destination shadows
+  in declaration order, keeping inner shadows separate from outer shadows and
+  glows. Unmatched shadows fade in or out at their own offset, blur and size.
+  A stack can contain up to 255 shadows and glows in total.
+
   ## Inline paragraph wrappers
 
   All border styles, independent edge widths/corner radii, shadows and glow work

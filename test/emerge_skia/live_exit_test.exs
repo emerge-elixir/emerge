@@ -141,6 +141,83 @@ defmodule EmergeSkia.LiveExitTest do
   end
 
   for policy <- [:reject, :warn_and_skip] do
+    test "#{policy} fades in missing outer and inner shadows without fading the box" do
+      outer = Border.shadow(offset: {16, 0}, blur: 0, color: :red)
+      inner = Border.inner_shadow(offset: {4, 0}, blur: 0, color: :blue)
+
+      exit =
+        Animation.animate_exit(
+          [[Border.glow(:white, 3)], [inner, outer], [inner, outer]],
+          600,
+          :linear
+        )
+
+      scene = fn fields ->
+        card =
+          el(
+            [key(:card), width(px(24)), height(px(16)), Background.color(:green) | fields],
+            none()
+          )
+
+        row([width(fill()), height(fill())], [card])
+      end
+
+      first = detached(scene.([]))
+      last = detached(scene.([outer, inner]))
+      assert detached(scene.([exit])) == first
+
+      {pid, _} =
+        Headless.mount({80, 16}, fn -> scene.([exit]) end, [],
+          unsupported_features: unquote(policy)
+        )
+
+      Headless.pixels_matching(&(&1 == first))
+      send(pid, {:scene, fn -> row([width(fill()), height(fill())], []) end})
+      assert Headless.pixels() == first
+
+      mid =
+        Headless.pixels_matching(fn p ->
+          case ink(p, 30) do
+            <<r, 0, 0, r>> when r in 40..210 -> true
+            _ -> false
+          end
+        end)
+
+      assert ink(mid, 10) == <<0, 255, 0, 255>>
+      assert <<0, g, b, 255>> = ink(mid, 1)
+      assert (g + b) in 254..256 and b in 40..210
+      Headless.pixels_matching(&(&1 == last))
+      Headless.pixels_matching(&(&1 == :binary.copy(<<0>>, 80 * 16 * 4)))
+    end
+
+    test "#{policy} validates later shadow colors and retries from the installed gradient" do
+      tree = fn color ->
+        start = Border.inner_shadow(offset: {8, 0}, blur: 0, color: gradient([:red, :red]))
+
+        target =
+          Border.inner_shadow(offset: {8, 0}, blur: 0, color: gradient([:blue, color, :blue]))
+
+        exit =
+          Animation.animate_exit(
+            [[Border.glow(:white, 2)], [target, Border.shadow()]],
+            600,
+            :linear
+          )
+
+        strip_with([el([key(:card), width(px(24)), height(fill()), start, exit], none())])
+      end
+
+      first = exit_after_rejected_patch(unquote(policy), tree, :blue)
+      assert ink(first, 1) == <<255, 0, 0, 255>>
+
+      Headless.pixels_matching(fn p ->
+        case ink(p, 1) do
+          <<r, 0, b, 255>> when b in 40..210 -> (r + b) in 254..256
+          _ -> false
+        end
+      end)
+    end
+
     test "#{policy} turns and scales a departing card around its center without moving its peer" do
       fields = fn turn, zoom ->
         [

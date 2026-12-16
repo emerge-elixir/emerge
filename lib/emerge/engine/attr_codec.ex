@@ -787,6 +787,7 @@ defmodule Emerge.Engine.AttrCodec do
   defp encode_box_shadow(shadows) do
     shadows = AttrValidation.normalize_decorative_value!("box_shadow", :box_shadow, shadows)
     count = length(shadows)
+    if count > 255, do: raise(ArgumentError, "box_shadow supports at most 255 shadows per stack")
 
     encoded =
       Enum.map(shadows, fn %{

@@ -252,7 +252,10 @@ defmodule Emerge.Engine.AttrValidation do
       keyframes
       |> Enum.with_index(1)
       |> Enum.map(fn {keyframe, index} ->
-        normalize_animation_keyframe!(owner_name, keyframe, index)
+        case normalize_animation_keyframe!(owner_name, keyframe, index) do
+          %{box_shadow: reversed} = row -> %{row | box_shadow: Enum.reverse(reversed)}
+          row -> row
+        end
       end)
       |> normalize_spacing_track()
 
@@ -302,7 +305,8 @@ defmodule Emerge.Engine.AttrValidation do
       |> Enum.reduce(%{}, fn {attrs, index}, counts ->
         attrs =
           if owner_name == "animate_exit",
-            do: Map.drop(attrs, [:background, :border_color, :font_color, :svg_color]),
+            do:
+              Map.drop(attrs, [:background, :border_color, :font_color, :svg_color, :box_shadow]),
             else: attrs
 
         attrs
@@ -452,8 +456,7 @@ defmodule Emerge.Engine.AttrValidation do
   end
 
   defp put_animation_attr(acc, :box_shadow, value) do
-    existing = Map.get(acc, :box_shadow, [])
-    Map.put(acc, :box_shadow, existing ++ value)
+    Map.put(acc, :box_shadow, Enum.reverse(value, Map.get(acc, :box_shadow, [])))
   end
 
   defp put_animation_attr(acc, key, value) do
@@ -561,6 +564,8 @@ defmodule Emerge.Engine.AttrValidation do
             "#{owner} keyframe #{index} must keep #{inspect(key)} gradient stop counts compatible"
     end
   end
+
+  defp validate_animation_compatibility!("animate_exit", :box_shadow, _, _, _), do: :ok
 
   defp validate_animation_compatibility!(owner_name, :box_shadow, first, other, index) do
     if length(first) != length(other) or
