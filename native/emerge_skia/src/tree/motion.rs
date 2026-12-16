@@ -763,8 +763,8 @@ impl Motion {
         let visual = root.block.styled(root.frozen_style);
         let spec = Spec::from_exit(&source.attrs, &source.raw, from.swatch_bytes().is_some());
         let mut pose = visual.clone();
-        pose.pose_declared |= source.attrs.exit_transforms != 0;
-        pose.largest_length_px = pose.largest_length_px.max(branch.outline_bound());
+        pose.pose_declared |= source.attrs.exit_geometry.pose();
+        pose.largest_length_px = pose.largest_length_px.max(branch.geometry_bound());
         if source.attrs.exit_inks.has(wire::regular::Material::Shadows) {
             pose.decor.max_shadow = pose.decor.max_shadow.max(source.attrs.decor.max_shadow);
             // Carry the bound through display rebases and enclosing cuts.
@@ -1181,11 +1181,10 @@ impl Tree {
                     // Read the frozen declaration, never the previous tick. An
                     // unshown replacement policy may supply different targets.
                     let a = &t.source.attrs;
-                    let installed = (a.exit_transforms != 0
-                        || a.radius_exit()
-                        || a.decor.width_exit()
-                        || a.decor.padding_exit())
-                    .then(|| e.attrs.version.as_ref().unwrap().get(k).unwrap().as_ref());
+                    let installed = a
+                        .exit_geometry
+                        .any()
+                        .then(|| e.attrs.version.as_ref().unwrap().get(k).unwrap().as_ref());
                     spec.apply_exit(&t.source, v.value().unwrap(), &mut t.pose, *from, installed)
                 }
                 Property::Enter(spec, captured, _) if opening && !done => {

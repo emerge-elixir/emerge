@@ -218,6 +218,42 @@ defmodule EmergeSkia.LiveExitTest do
       end)
     end
 
+    test "#{policy} a rejected final key preserves the signed spacing exit and its peer" do
+      scene = fn name ->
+        first = [spacing(3), Background.color(:red)]
+        last = [spacing_xy(-4, 6), Background.color(:red)]
+
+        rows =
+          List.duplicate(first, 16) ++
+            List.duplicate(last, 16) ++ [[Background.color(name), spacing(-4)]]
+
+        strip_with([
+          row(
+            [
+              key(:group),
+              height(fill()),
+              spacing_xy(2, 6),
+              Background.color(:red),
+              Animation.animate_exit(rows, 640, :linear)
+            ],
+            [
+              el([width(px(10)), height(fill()), Background.color(:green)], none()),
+              el([width(px(10)), height(fill()), Background.color(:yellow)], none())
+            ]
+          )
+        ])
+      end
+
+      first = exit_after_rejected_patch(unquote(policy), scene, :red)
+      assert ink(first, 10) == <<255, 0, 0, 255>>
+      assert ink(first, 21) == <<255, 255, 0, 255>>
+
+      Headless.pixels_matching(fn p ->
+        ink(p, 6) == <<255, 255, 0, 255>> and ink(p, 15) == <<255, 255, 0, 255>> and
+          ink(p, 16) == <<0, 0, 255, 255>>
+      end)
+    end
+
     test "#{policy} padding and border exits reflow the child and its fill peer together" do
       scene = fn fields ->
         strip_with([

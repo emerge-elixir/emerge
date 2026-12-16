@@ -190,15 +190,15 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
         };
         let variable = material.is_some_and(|k| k.variable(frames, row));
         let small_gradient = variable && material != Some(Material::Shadows);
-        // Ink, inset and outline exits use the regular row reader. Detached symbolic
+        // Variable-width exit keys use the regular row reader. Detached symbolic
         // lengths alone still need no direct row lookup.
         let first = *stride.get_or_insert(row.len());
         if (mode == Mode::Run
             || exit
-                && (reach.has(3)
-                    || reach.has(13)
-                    || reach.has(14)
-                    || EXIT_INKS.into_iter().any(|tag| reach.has(tag))))
+                && [3, 4, 13, 14]
+                    .into_iter()
+                    .chain(EXIT_INKS)
+                    .any(|tag| reach.has(tag)))
             && !variable
             && !(material.is_none() && frames <= 32)
             && i + 1 < frames
@@ -256,7 +256,10 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
                 return Err("unsupported symbolic keyframe composition".into());
             }
             if exit
-                && !matches!(tag, 1..=3 | 13 | 14 | 31 | 32 | PAINT_TURN | ZOOM | ALPHA)
+                && !matches!(
+                    tag,
+                    1..=4 | 13 | 14 | 31 | 32 | PAINT_TURN | ZOOM | ALPHA | 36
+                )
                 && !EXIT_INKS.contains(&tag)
             {
                 return Err("unsupported exit keyframe field".into());
@@ -341,7 +344,9 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
                     continue;
                 }
                 4 | 36 => {
-                    format[1] = Some(tag);
+                    if !exit {
+                        format[1] = Some(tag);
+                    }
                     for gap in k.spacing(tag)? {
                         reach.max_spacing = reach.max_spacing.max(gap.abs());
                     }
@@ -444,21 +449,65 @@ pub(super) fn content_height(data: &[u8], exit: bool) -> Option<f64> {
     check_duration(ms, cycles).ok()?;
     (px <= ENTER_OFFSET_LIMIT).then_some(px)
 }
+// Geometry channels that sample the frozen declaration rather than the
+// previous tick. Both spacing encodings have the same Reach bit.
+#[derive(Clone, Copy, Debug, Default)]
+pub(in crate::tree) struct ExitGeometry(u8);
+impl ExitGeometry {
+    const PADDING: u8 = 1;
+    const SPACING: u8 = 2;
+    const RADIUS: u8 = 4;
+    const BORDER: u8 = 8;
+    const TURN: u8 = 16;
+    const ZOOM: u8 = 32;
+
+    fn of(reach: &Reach) -> Self {
+        let flag = |tag, bit| if reach.has(tag) { bit } else { 0 };
+        Self(
+            flag(3, Self::PADDING)
+                | flag(4, Self::SPACING)
+                | flag(13, Self::RADIUS)
+                | flag(14, Self::BORDER)
+                | flag(PAINT_TURN, Self::TURN)
+                | flag(ZOOM, Self::ZOOM),
+        )
+    }
+    pub fn any(self) -> bool {
+        self.0 != 0
+    }
+    pub fn padding(self) -> bool {
+        self.0 & Self::PADDING != 0
+    }
+    pub fn spacing(self) -> bool {
+        self.0 & Self::SPACING != 0
+    }
+    pub fn radius(self) -> bool {
+        self.0 & Self::RADIUS != 0
+    }
+    pub fn border(self) -> bool {
+        self.0 & Self::BORDER != 0
+    }
+    pub fn turn(self) -> bool {
+        self.0 & Self::TURN != 0
+    }
+    pub fn zoom(self) -> bool {
+        self.0 & Self::ZOOM != 0
+    }
+    pub fn pose(self) -> bool {
+        self.turn() || self.zoom()
+    }
+}
+
 pub(super) struct Exit {
     pub axes: Option<u8>,
-    pub transforms: u8,
-    pub radius: Option<f64>,
-    pub insets: ExitInsets,
+    pub geometry: ExitGeometry,
+    pub length: f64,
+    pub inset_at: u32,
+    pub max_inset: f64,
     pub shadow_extent: f64,
     pub inks: Materials,
     pub gradient: bool,
     pub file: Option<(decoration::Bytes, ImageFit)>,
-}
-pub(super) struct ExitInsets {
-    pub padding: bool,
-    pub width: bool,
-    pub max: f64,
-    pub operand_at: u32,
 }
 pub(super) fn validate_exit(raw: &[u8], data: &[u8]) -> Result<Exit> {
     let mut r = Reader(data);
@@ -474,21 +523,17 @@ pub(super) fn validate_exit(raw: &[u8], data: &[u8]) -> Result<Exit> {
         && reach.max_px.iter().all(|n| *n <= ENTER_OFFSET_LIMIT);
     Ok(Exit {
         gradient: reach.exit_gradient,
-        radius: reach.has(13).then_some(reach.max_radius),
-        insets: ExitInsets {
-            padding: reach.has(3),
-            width: reach.has(14),
-            max: reach.max_inset,
-            // A joint maximum is a sum, not a single readable operand.
-            operand_at: if reach.has(3) && reach.has(14) {
-                0
-            } else {
-                reach.inset_at
-            },
+        geometry: ExitGeometry::of(&reach),
+        length: reach.max_radius.max(reach.max_spacing),
+        max_inset: reach.max_inset,
+        // A joint maximum is a sum, not a single readable operand.
+        inset_at: if reach.has(3) && reach.has(14) {
+            0
+        } else {
+            reach.inset_at
         },
         shadow_extent: reach.shadow_extent,
         axes: bounded.then_some(axes),
-        transforms: reach.entrance_fields() & (Field::Turn.bit() | Field::Zoom.bit()),
         inks: Materials::exit_inks(&reach),
         file: reach.backdrop.filter(|_| reach.file_destination),
     })
@@ -1382,6 +1427,7 @@ impl Spec {
                     1 | 2 => p.length(usize::from(tag - 1)),
                     RADIUS..=137 => frozen.decor.radius[usize::from(tag - RADIUS)],
                     BORDER..=141 => frozen.decor.border[usize::from(tag - BORDER)],
+                    GAP..=133 => frozen.sizing.spacing[usize::from(tag - GAP)],
                     PAD..=131 => installed_padding.get_or_insert_with(|| {
                         frozen.authored_padding(&root.expect("installed padding source").block.raw)
                     })[usize::from(tag - PAD)],

@@ -1603,25 +1603,25 @@ defmodule EmergeSkia.FeatureProjection do
   defp content_keys?(_, _), do: false
 
   @inks [:background, :border_color, :font_color, :svg_color]
-  defp exit_axes(%{keyframes: [first | _] = rows} = spec, attrs, kind)
-       when is_map_key(first, :background) or is_map_key(first, :border_color) or
-              is_map_key(first, :font_color) or is_map_key(first, :svg_color) or
-              is_map_key(first, :box_shadow) or is_map_key(first, :border_radius) or
-              is_map_key(first, :border_width) or is_map_key(first, :padding) do
-    # Normalized sides and corners have fixed sizes. Only ink can vary.
+  defp exit_axes(%{keyframes: [first | _] = rows} = spec, attrs, kind) do
+    # Normalized gaps, sides and corners have fixed sizes. Only ink can vary.
     inks = Enum.filter([:box_shadow | @inks], &Map.has_key?(first, &1))
 
     fields =
-      Enum.filter([:border_radius, :border_width, :padding], &Map.has_key?(first, &1)) ++ inks
+      Enum.filter(
+        [:border_radius, :border_width, :padding, :spacing, :spacing_xy],
+        &Map.has_key?(first, &1)
+      ) ++ inks
 
-    if (kind in @paint_boxes or fields == [:font_color]) and
+    if (fields == [] or kind in @paint_boxes or fields == [:font_color]) and
          (:svg_color not in inks or (kind == :image and attrs[:svg_expected] == true)) and
          (inks == [] or (paint_rows?(rows, inks, :exit) and exit_source?(attrs, inks))) do
-      exit_axes(%{spec | keyframes: Enum.map(rows, &Map.drop(&1, fields))}, attrs, kind)
+      keys = if fields == [], do: rows, else: Enum.map(rows, &Map.drop(&1, fields))
+      exit_lengths(%{spec | keyframes: keys}, attrs)
     end
   end
 
-  defp exit_axes(%{keyframes: [first | _] = rows} = spec, attrs, _kind) do
+  defp exit_lengths(%{keyframes: [first | _] = rows} = spec, attrs) do
     axes = Enum.filter([:width, :height], &Map.has_key?(first, &1))
 
     cond do

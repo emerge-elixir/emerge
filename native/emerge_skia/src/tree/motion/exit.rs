@@ -9,9 +9,10 @@ use receipts::{Receipts, Table};
 pub(in crate::tree) use visual::{Frozen, Inherited, Look, Visual};
 
 impl declaration::DepartingBranch {
-    pub(in crate::tree) fn outline_bound(&self) -> f64 {
+    pub(in crate::tree) fn geometry_bound(&self) -> f64 {
         let policy = &self.policy.attrs;
-        let radius = if policy.radius_exit() {
+        let geometry = policy.exit_geometry;
+        let length = if geometry.radius() || geometry.spacing() {
             policy.largest_length_px
         } else {
             0.
@@ -20,20 +21,22 @@ impl declaration::DepartingBranch {
         // declaration, not necessarily the block that supplied the policy.
         let root = &self.members[0].1;
         let installed = || root.block.styled(root.frozen_style);
-        let peer = match (policy.decor.padding_exit(), policy.decor.width_exit()) {
+        let peer = match (geometry.padding(), geometry.border()) {
             (true, true) => return policy.largest_length_px,
-            (false, false) => return radius,
+            (false, false) => return length,
             (false, true) => installed().authored_padding(&root.block.raw),
             (true, false) => installed().decor.border,
         };
-        radius.max(policy.decor.exit_inset(&self.policy.raw) + peer.into_iter().fold(0., f64::max))
+        length.max(policy.decor.exit_inset(&self.policy.raw) + peer.into_iter().fold(0., f64::max))
     }
 }
 
 impl Attrs {
-    pub(in crate::tree) fn layout_conflicts_with(&self, paint_fields: u8) -> bool {
-        paint_fields & fields::Field::Turn.bit() != 0 && self.layout_turn
-            || paint_fields & fields::Field::Zoom.bit() != 0 && self.layout_scale.is_some()
+    pub(in crate::tree) fn layout_conflicts_with(
+        &self,
+        geometry: wire::regular::ExitGeometry,
+    ) -> bool {
+        geometry.turn() && self.layout_turn || geometry.zoom() && self.layout_scale.is_some()
     }
 }
 
@@ -132,7 +135,7 @@ impl Pose {
         // A new policy can arrive before its base is displayed. The frozen
         // root includes the installed interaction mask and any sampled pose.
         let installed = root.block.styled(root.frozen_style);
-        if installed.layout_conflicts_with(a.exit_transforms) {
+        if installed.layout_conflicts_with(a.exit_geometry) {
             return Err("exit paint transform conflicts with installed layout transform".into());
         }
         if a.exit_inks.compound() {

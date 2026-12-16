@@ -647,7 +647,7 @@ struct Attrs {
     pose: Pose,          // same signed paint and hit transform for both angle tags
     pose_declared: bool, // reserve a scope even at an authored identity endpoint
     layout_turn: bool,
-    exit_transforms: u8,
+    exit_geometry: wire::regular::ExitGeometry,
     rotation: Rotation,
     image_host_clip: bool,
     clip_nearby: bool,
@@ -701,11 +701,7 @@ impl Attrs {
     // A block is at most 64 MiB, so every field offset fits below bit 26.
     const GRADIENT_EXIT: u32 = 1 << 26;
     const FILE_EXIT: u32 = 1 << 27;
-    const RADIUS_EXIT: u32 = 1 << 28;
     const CONTENT_EXIT: u32 = 1 << 29;
-    fn radius_exit(&self) -> bool {
-        self.secondary_policy_at & Self::RADIUS_EXIT != 0
-    }
     fn gradient_exit(&self) -> bool {
         self.secondary_policy_at & Self::GRADIENT_EXIT != 0
     }

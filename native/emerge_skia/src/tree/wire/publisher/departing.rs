@@ -379,13 +379,14 @@ pub(super) fn project<'a>(
         }
         // The current policy may introduce a transform not present in the
         // installed declaration. Reserve its private plane even at identity.
-        if b.policy.attrs.exit_transforms != 0 && !b.members[0].1.block.attrs.priced_pose() {
+        let geometry = b.policy.attrs.exit_geometry;
+        if geometry.pose() && !b.members[0].1.block.attrs.priced_pose() {
             t.poses += 1;
         }
         // A square, solid root may need a material for its first rounded
         // sample, even without any swatches. Price the shared slot only once.
         let swatches = b.from.swatch_bytes();
-        if b.policy.attrs.radius_exit() || b.policy.attrs.decor.width_exit() || swatches.is_some() {
+        if geometry.radius() || geometry.border() || swatches.is_some() {
             t.materials += usize::from(!b.members[0].1.block.attrs.priced_material());
             t.material_bytes += swatches.unwrap_or_default();
         }
@@ -429,8 +430,8 @@ pub(super) fn project<'a>(
                 // scale of the frozen root or its new ancestor path.
                 let policy = &b.policy.attrs;
                 let upper = inputs.upper_scale.max(inputs.scale);
-                if !scale::pixels(b.outline_bound(), upper).is_finite() {
-                    return Err("exit outline exceeds device range".into());
+                if !scale::pixels(b.geometry_bound(), upper).is_finite() {
+                    return Err("exit geometry exceeds device range".into());
                 }
                 if policy.exit_inks.has(regular::Material::Shadows)
                     && !scale::pixels(4. * policy.decor.max_shadow.max(a.decor.max_shadow), upper)

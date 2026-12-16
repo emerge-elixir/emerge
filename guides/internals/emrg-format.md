@@ -263,7 +263,11 @@ and the historical rollout. No extension or family bits are exchanged.
   When both animate, interpolate them independently before adding each
   width to the padding on its side. A channel omitted from the table keeps
   its displayed values. Insets affect layout even without a border color.
-  Regular tables still require a consistent variant. SVG tint (`63`) requires
+  Signed gaps (`4` for both axes or `36` for X and Y) form one exit field.
+  Reject both tags in one wire row. Start from the installed pair or zero,
+  interpolate separately and use ordinary wrapping and even distribution.
+  Elixir normalizes mixed tables to `36`. Regular wire tables still require
+  a consistent variant. SVG tint (`63`) requires
   kind `9` with `64` true on both the policy and the installed foreground.
   Without an installed tint, crossfade the original composited artwork into
   the first destination tint. Its coverage is private, not a wire color tag.
@@ -282,7 +286,7 @@ and the historical rollout. No extension or family bits are exchanged.
   Pair equal counts and interpolate angles, or repeat a solid across its peer’s
   stops. Unequal counts crossfade the two rendered gradients instead. The
   paired swatch exists only in private paint storage, never on the wire.
-  Above 32 rows, nonterminal rows with padding, radii, edge widths or any
+  Above 32 rows, nonterminal rows with gaps, padding, radii, edge widths or any
   of these inks require a common stride.
   Size exits require a non-root layout container and
   independently bounded literal pixel operands. A detached tree validates but

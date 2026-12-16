@@ -780,3 +780,13 @@ A padding exit alone preserves the displayed border. When both animate, interpol
 Reuse [D65’s installed padding](#d65-add-exiting-border-widths-to-displayed-padding). For a single animated channel, check the largest operand against the other channel, including selected or sampled borders, and recheck the actual installed peer and scale before removal. For two channels on the same clock, bound the sum on each side at each key rather than adding unrelated maxima. The existing outline metadata covers both cases without growing retained records or changing quotas or EMRG.
 
 [Installed frames, interruptions and bounds](../../native/emerge_skia/src/tree/tests/motion/exit/widths.rs) · [Live layout and retry](../../test/emerge_skia/live_exit_test.exs) · [Bitmap clips](../../test/emerge_skia/image_backgrounds_test.exs) · [Key normalization](../../test/emerge/animation_change_test.exs).
+
+### D67. Interpolate installed signed gaps on exit
+
+Apply [D41](#d41-allow-signed-layout-gaps) and [D44](#d44-resolve-keyframe-spacing-in-declaration-order) to removal. `spacing(n)` means `spacing_xy(n, n)`. Replace the nominal first key with the installed pair, including interrupted motion, or zero when absent. Interpolate the two axes separately. Unlike v0.5.1, which retargeted scalar, X and Y fields separately, changing spelling cannot bypass the displayed source.
+
+Use the same gaps as ordinary layout, not the measured distances between children. Signed gaps can make children overlap or advance backwards without changing paint order. Content-sized boxes move their live siblings and their hit targets. Wrapped layouts use the sampled gaps when choosing breaks; active `space_evenly/0` still distributes the room on each line. Spacing adds no new gaps where the layout consumes none. An enclosing removal freezes the displayed arrangement and the ghost takes no input.
+
+Validate both magnitudes and recheck device range at the installed scale. Keep one slot for both spellings and reject duplicate wire fields. Elixir normalizes a mixed table before the long-row stride check. One byte now identifies the frozen geometry channels: padding, spacing, radius, border width, paint turn and paint scale. Only the last two need a transform plane. No extra retained fields, quotas or EMRG changes.
+
+[Installed frames, nested removal, bounds and retry](../../native/emerge_skia/src/tree/tests/motion/exit/spacing.rs) · [Even distribution and wrapping](../../test/emerge_skia/signed_spacing_test.exs) · [Long tables and patch retry](../../test/emerge_skia/live_exit_test.exs).

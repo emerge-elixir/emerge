@@ -511,7 +511,7 @@ fn decode_funded(
     let mut regular = None;
     let mut exit_file = None;
     let mut exit_shadow_extent = 0.;
-    let mut exit_radius = 0.;
+    let mut exit_length = 0.;
     let mut max_padding = 0f64;
     let mut max_border = 0f64;
     let mut exit_inset = 0f64;
@@ -656,25 +656,32 @@ fn decode_funded(
                 let regular::Exit {
                     axes,
                     inks,
-                    transforms,
-                    radius,
-                    insets,
+                    geometry,
+                    length,
+                    inset_at,
+                    max_inset,
                     shadow_extent,
                     gradient,
                     file,
                 } = regular::validate_exit(raw, data)?;
                 exit_shadow_extent = shadow_extent;
-                a.exit_transforms = transforms;
-                if inks.has(regular::Material::Shadows) && !shape.paints_box() {
-                    return Err("a shadow exit requires a painted box".into());
-                }
+                a.exit_geometry = geometry;
                 exit_file = file;
                 a.exit_inks = inks;
-                if inks.has(regular::Material::Border) && !shape.paints_box() {
-                    return Err("a border color exit requires a painted box".into());
-                }
-                if inks.has(regular::Material::Background) && !shape.paints_box() {
-                    return Err("a background exit requires a painted box".into());
+                if !shape.paints_box() {
+                    for (active, field) in [
+                        (inks.has(regular::Material::Shadows), "shadow"),
+                        (inks.has(regular::Material::Border), "border color"),
+                        (inks.has(regular::Material::Background), "background"),
+                        (geometry.padding(), "padding"),
+                        (geometry.border(), "border width"),
+                        (geometry.radius(), "corner radius"),
+                        (geometry.spacing(), "spacing"),
+                    ] {
+                        if active {
+                            return Err(format!("a {field} exit requires a painted box"));
+                        }
+                    }
                 }
                 if live
                     && axes.is_none()
@@ -690,26 +697,9 @@ fn decode_funded(
                 if let Some(axes) = axes {
                     a.secondary_policy_at = offset | (u32::from(axes) << 30);
                 }
-                if insets.padding || insets.width {
-                    if !shape.paints_box() {
-                        let field = if insets.padding {
-                            "padding"
-                        } else {
-                            "border width"
-                        };
-                        return Err(format!("a {field} exit requires a painted box"));
-                    }
-                    a.decor
-                        .set_inset_exit(insets.operand_at, insets.padding, insets.width);
-                    exit_inset = insets.max;
-                }
-                if let Some(max) = radius {
-                    if !shape.paints_box() {
-                        return Err("a corner radius exit requires a painted box".into());
-                    }
-                    a.secondary_policy_at |= Attrs::RADIUS_EXIT;
-                    exit_radius = max;
-                }
+                a.decor.set_inset_exit(inset_at);
+                exit_inset = max_inset;
+                exit_length = length;
                 if gradient {
                     a.secondary_policy_at |= Attrs::GRADIENT_EXIT;
                 }
@@ -1786,7 +1776,7 @@ fn decode_funded(
     }
     a.layout_turn = layout_angle;
     a.pose_declared = layout_angle || paint_angle || paint_scale;
-    if a.layout_conflicts_with(a.exit_transforms)
+    if a.layout_conflicts_with(a.exit_geometry)
         || animated_turn && layout_angle && paint_angle
         || animated_zoom && a.layout_scale.is_some() && paint_scale
     {
@@ -1830,7 +1820,7 @@ fn decode_funded(
     }
     // A shadow destination can extend beyond every currently painted edge.
     a.decor.max_shadow = a.decor.max_shadow.max(exit_shadow_extent);
-    let inset_peer = match (a.decor.padding_exit(), a.decor.width_exit()) {
+    let inset_peer = match (a.exit_geometry.padding(), a.exit_geometry.border()) {
         (false, true) => a
             .authored_padding(raw)
             .into_iter()
@@ -1841,7 +1831,7 @@ fn decode_funded(
     a.largest_length_px = largest_px[0]
         .max(largest_px[1])
         .max(pen_extent(&a))
-        .max(exit_radius)
+        .max(exit_length)
         .max(exit_inset + inset_peer)
         .max(4. * exit_shadow_extent);
     if states.any() {
@@ -1860,7 +1850,7 @@ fn decode_funded(
             states.group |= v.opacity.is_some();
             states.rules |= v.has_rules();
             states.pose |= v.posed();
-            if a.decor.padding_exit() && !a.decor.width_exit() {
+            if a.exit_geometry.padding() && !a.exit_geometry.border() {
                 a.largest_length_px = a
                     .largest_length_px
                     .max(exit_inset + v.decor.border.into_iter().fold(0., f64::max));

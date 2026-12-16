@@ -37,6 +37,10 @@ defmodule Emerge.UI.Space do
 
   `spacing/1` applies the same gap everywhere the layout kind consumes spacing.
   `spacing_xy/2` lets layouts consume horizontal and vertical gaps separately.
+  In `Emerge.UI.Animation.animate_exit/4`, both forms start at the displayed
+  gaps, or zero if absent. For example, halfway through a linear exit from
+  `spacing_xy(8, 2)` to `spacing(-4)`, the horizontal gap is 2 and the
+  vertical gap is −1. The layout still decides which gaps to use.
 
   ## Layout Behavior
 

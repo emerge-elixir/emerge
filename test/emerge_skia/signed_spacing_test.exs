@@ -92,6 +92,37 @@ defmodule EmergeSkia.SignedSpacingTest do
   end
 
   for policy <- [:reject, :warn_and_skip] do
+    test "#{policy}: mixed exit gaps change line breaks before even placement" do
+      scene = fn fields ->
+        fn ->
+          column([width(fill()), height(fill())], [
+            wrapped_row([key(:group), width(px(50)), space_evenly() | fields], [
+              box(:red),
+              box(:blue),
+              box(:black)
+            ])
+          ])
+        end
+      end
+
+      target = [spacing_xy(-4, -6)]
+      keys = [[spacing_xy(9, 8), spacing(0)], [spacing(3) | target], target]
+      build = scene.([spacing(12), Animation.animate_exit(keys, 600, :linear)])
+
+      start =
+        frame(@size, [{0, 0, 20, 20, @red}, {0, 32, 20, 20, @blue}, {0, 64, 20, 20, @black}])
+
+      last = frame(@size, [{0, 0, 20, 20, @red}, {30, 0, 20, 20, @blue}, {0, 14, 20, 20, @black}])
+      assert detached(build) == start
+      assert detached(scene.(target)) == last
+      {pid, _} = Headless.mount(@size, build, [], unsupported_features: unquote(policy))
+      Headless.pixels_matching(&(&1 == start))
+      send(pid, {:scene, fn -> column([width(fill()), height(fill())], []) end})
+      assert Headless.pixels() == start
+      Headless.pixels_matching(&(&1 == last))
+      Headless.pixels_matching(&(&1 == frame(@size, [])))
+    end
+
     test "#{policy}: animation uses the winning gap in each row on mount and patch" do
       scene = fn rows ->
         fn ->

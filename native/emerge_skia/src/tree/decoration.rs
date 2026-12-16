@@ -84,9 +84,7 @@ pub(super) struct Decor {
 impl Decor {
     const STYLE: u32 = 3;
     const SAMPLED_PAD: u32 = 4;
-    const WIDTH_EXIT: u32 = 8;
-    const PAD_EXIT: u32 = 16;
-    const INSET_SHIFT: u32 = 5;
+    const INSET_SHIFT: u32 = 3;
     pub fn style(&self) -> u8 {
         (self.outline & Self::STYLE) as u8
     }
@@ -103,19 +101,11 @@ impl Decor {
     // A single animated inset needs the largest operand's offset so it can
     // be combined with a different installed peer at removal. When both
     // animate, the policy already bounds the sum at each key.
-    pub fn set_inset_exit(&mut self, at: u32, padding: bool, width: bool) {
+    pub fn set_inset_exit(&mut self, at: u32) {
         const {
             assert!(wire::MAX_BYTES <= (u32::MAX >> Decor::INSET_SHIFT) as usize);
         }
-        self.outline |= (at << Self::INSET_SHIFT)
-            | (u32::from(padding) * Self::PAD_EXIT)
-            | (u32::from(width) * Self::WIDTH_EXIT);
-    }
-    pub fn width_exit(&self) -> bool {
-        self.outline & Self::WIDTH_EXIT != 0
-    }
-    pub fn padding_exit(&self) -> bool {
-        self.outline & Self::PAD_EXIT != 0
+        self.outline |= at << Self::INSET_SHIFT;
     }
     pub fn exit_inset(&self, raw: &[u8]) -> f64 {
         let at = (self.outline >> Self::INSET_SHIFT) as usize;
