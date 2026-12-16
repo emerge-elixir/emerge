@@ -926,12 +926,15 @@ fn decode_funded(
         }
         largest_px[i] = ENTER_OFFSET_LIMIT;
         largest_px[1 - i] = CHANGE_WIDTH_LIMIT;
+        // The parent needs the driver's axis to validate its own change,
+        // even when a detached render only lays out the first pixel key.
+        if policy.is_none() {
+            a.motion_effect = MotionEffect::ReflowDriver(i as u8);
+        }
         if live {
             if let Some(at) = policy {
                 a.motion_effect = MotionEffect::PaintSize((1 - i) as u8, PaintDemand::Reflow);
                 a.shape_at[0] = at as u32;
-            } else {
-                a.motion_effect = MotionEffect::ReflowDriver(i as u8);
             }
             a.shape_at[3] = mask;
         } else {

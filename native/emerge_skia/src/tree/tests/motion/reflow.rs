@@ -497,6 +497,68 @@ fn a_four_key_repeat_interrupts_from_the_last_install_and_retries_with_no_time_s
 }
 
 #[test]
+fn detached_reflow_keeps_the_parent_change_and_renders_the_childs_first_pixel_key() {
+    for (kind, axis) in [
+        (2, 1),
+        (2, 2),
+        (3, 1),
+        (7, 1),
+        (7, 2),
+        (8, 1),
+        (8, 2),
+        (13, 1),
+        (13, 2),
+    ] {
+        let history = History {
+            kind,
+            axis,
+            cross: true,
+            curve: "linear",
+            looping: true,
+            scale: 1.,
+        };
+        let goal = || vec![3 - axis, 1];
+        let wire = history.doc(goal(), 500., None);
+        let ordinary = history.doc(goal(), 0., Some(px(axis, 80.)));
+        let at = Instant::now();
+        let mut p = Publisher::new(80);
+        let mut live = Tree::for_session(80);
+        p.apply(&wire, 1.).unwrap().install_at(&mut live, at);
+        live.sample_motion(at);
+        live.refresh(600., 600., 1.).unwrap();
+        let shown = live.seal().unwrap();
+        let mut reference = Tree::default();
+        reference.upload(&ordinary).unwrap();
+        reference.refresh(600., 600., 1.).unwrap();
+        let expected = reference.seal().unwrap().rasterize().unwrap();
+        assert!(shown.rasterize().unwrap() == expected);
+        let mut d = Tree::default();
+        d.upload(&wire)
+            .unwrap_or_else(|e| panic!("{history:?}: {e}"));
+        d.refresh(600., 600., 1.).unwrap();
+        assert_eq!(d.encode(), wire);
+        assert!(!d.motion_active());
+        assert!(d.seal().unwrap().rasterize().unwrap() == expected);
+        // An invalid edit to a grandchild must invalidate the parent's proof.
+        let bad_cell = set(3, 4, block(&[vec![2, 0]]));
+        assert!(d.patch(&bad_cell).is_err());
+        assert_eq!(d.encode(), wire);
+        let (row, child) = history.lanes(goal(), 500., None);
+        d.patch(&set(1, 1, row)).unwrap();
+        d.patch(&set(2, kind, child)).unwrap();
+        d.refresh(600., 600., 1.).unwrap();
+        assert!(d.seal().unwrap().rasterize().unwrap() == expected);
+        // The same first key is also usable without a parent clock.
+        let (plain, _) = history.lanes(goal(), 0., None);
+        d.patch(&set(1, 1, plain)).unwrap();
+        assert_eq!(d.encode(), history.doc(goal(), 0., None));
+        d.refresh(600., 600., 1.).unwrap();
+        assert!(d.seal().unwrap().rasterize().unwrap() == expected);
+        assert!(shown.rasterize().unwrap() == expected);
+    }
+}
+
+#[test]
 fn a_sparse_edit_cannot_strand_a_reflow_driver_or_change_its_offer_axis() {
     for axis in [1, 2] {
         let history = History {

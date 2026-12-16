@@ -341,6 +341,11 @@ Nearby edges do not charge the natural extent. A replacement image request keeps
 the bound picture; a changed fitted extent invalidates the target, but changing
 only the pixels does not restart the clock.
 
+When a Row owns a cross-axis change (`84`) and its sole child alternates
+pixels and fill (`65`), detached decoding keeps the child's axis for parent
+validation. Lay out the first pixel key normally without starting either clock.
+A standalone snapshot does not require the parent change.
+
 For supported linear and wrapped pools, fit pixel endpoints from the inner offer,
 passive charges, minima, caps and gaps. Partition wrapped goals with ordinary wrap
 rules and divide only within a goal line. A sole looping pixel-to-fill owner can

@@ -81,6 +81,7 @@ branch stays in [API parity](../../plans/api-parity.md).
 - [D71](retained-decisions.md#d71-resize-the-local-box-before-rotating-it-on-exit): Restored pixel-size exits during layout turns. A fade interrupting a simultaneous resize and turn no longer mistakes the rotated footprint for the local box. [Installed frames](../../native/emerge_skia/src/tree/tests/motion/exit/layout_turn.rs) · [Both policies](../../test/emerge_skia/layout_card_test.exs).
 - [D75](retained-decisions.md#d75-fill-the-independent-cross-axis-before-rotating-an-exit): A parent patch arriving on the same tick as a turn no longer leaves siblings at the previous angle's positions. [Fixed and filling exits](../../native/emerge_skia/src/tree/tests/motion/exit/layout_turn/cross.rs).
 - [D72](retained-decisions.md#d72-remeasure-content-height-before-projecting-an-exit): A Row with fill siblings on both sides uses the departing paragraph’s current wrapped height when sharing space, even if the exit started upright. [Ordinary-layout comparisons](../../native/emerge_skia/src/tree/tests/motion/exit/layout_turn/content.rs).
+- [D79](retained-decisions.md#d79-keep-the-reflow-axis-when-exporting-the-first-key): Detached RGBA and PNG exports now match the first live frame when a Row changes to content size and its child loops between pixels and fill on the other axis. Exporting the child without the parent change still works. [Export comparisons](../../test/emerge_skia/live_feedback_group_test.exs).
 
 ## Verified fix candidates
 

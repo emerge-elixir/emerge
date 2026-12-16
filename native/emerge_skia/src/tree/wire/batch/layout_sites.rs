@@ -153,7 +153,7 @@ impl Batch {
     fn check_content_site(&self, e: &Elements, id: u64) -> Result<()> {
         self.check_exit_site(e, id)?;
         let (shape, owner) = self.declaration(e, id);
-        if (owner.reflow_driver().is_some()
+        if (owner.animation.sampled() && owner.reflow_driver().is_some()
             || shape != Shape::Row && owner.reflow_change().is_some())
             && !self
                 .site_parent(e, id)
@@ -356,7 +356,8 @@ impl Batch {
     fn check_reflow_lane(&self, e: &Elements, id: u64, stats: &Subtree) -> Result<()> {
         let (_, host) = self.declaration(e, id);
         let parent = matches!(host.motion_effect, MotionEffect::ReflowParent(_));
-        if !parent && !stats.children.reflow_driver {
+        let driver = stats.children.drives_reflow(host);
+        if !parent && !driver {
             return Ok(());
         }
         let invalid = "a reflow change needs an independent pixel Row";
@@ -365,7 +366,7 @@ impl Batch {
         if stats.direct != 1 {
             return Err(invalid.into());
         }
-        let Some(axis) = card.reflow_driver() else {
+        let Some(axis) = card.reflow_driver().filter(|_| driver) else {
             let i = host.reflow_change().ok_or(invalid)?;
             if kind.reflow_card(1 - i)
                 && matches!(host.sizing.axis(i), Length::Px(_))

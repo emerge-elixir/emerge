@@ -4,6 +4,36 @@ defmodule EmergeSkia.LiveFeedbackGroupTest do
   alias Emerge.TestSupport.Headless
   alias EmergeSkia.TreeRenderer
 
+  for {kind, axis} <- [wrapped_row: :width, wrapped_row: :height, column: :width] do
+    test "detached export keeps the first #{axis} of a #{kind} loop when its row changes content size" do
+      build = if unquote(kind) == :wrapped_row, do: &wrapped_row/2, else: &column/2
+
+      {dim, cross} =
+        if unquote(axis) == :width, do: {&width/1, &height/1}, else: {&height/1, &width/1}
+
+      scene = fn driver, goal ->
+        card =
+          build.([driver, cross.(content()), Background.color(:red)], [
+            el([width(px(5)), height(px(4)), Background.color(:green)], none())
+          ])
+
+        row([dim.(px(40)), goal, Background.color(:blue)], [card])
+      end
+
+      driver = Animation.animate([[dim.(px(12))], [dim.(fill())]], 1200, :linear, :loop)
+      tree = scene.(driver, Animation.change([cross.(content())], 500, :linear))
+      unpaired = scene.(driver, cross.(content()))
+      first = scene.(dim.(px(12)), cross.(content()))
+      opts = [otp_app: :emerge, width: 48, height: 48]
+
+      for render <- [&TreeRenderer.render_to_pixels/3, &TreeRenderer.render_to_png/3] do
+        expected = render.(first, opts, 5000)
+        assert render.(tree, opts, 5000) == expected
+        assert render.(unpaired, opts, 5000) == expected
+      end
+    end
+  end
+
   for policy <- [:reject, :warn_and_skip], kind <- [:wrapped_row, :column] do
     test "#{policy} reflows the changing height without pausing a #{kind} width loop" do
       build = if unquote(kind) == :wrapped_row, do: &wrapped_row/2, else: &column/2

@@ -4,11 +4,21 @@ use super::*;
 mod operands;
 use operands::Operands;
 
+// A first-key snapshot can qualify a parent's reflow declaration, but
+// unlike a running curve it does not require that parent to own a clock.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+enum Driver {
+    #[default]
+    None,
+    Snapshot,
+    Live,
+}
+
 /// Declaration-only facts on the edge. A natural paragraph height needs its
 /// local width first; that width need not depend on its parent's split.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Dependencies {
-    pub reflow_driver: bool,
+    driver: Driver,
     weighted: bool,
     weighted_loop: bool,
     pub projected_pair: bool,
@@ -29,6 +39,17 @@ pub(super) struct Dependencies {
     cell: u8, // constraint path, fixed inner leaf and non-natural-fill edges
 }
 impl Dependencies {
+    pub fn drives_reflow(self, parent: &Attrs) -> bool {
+        match self.driver {
+            Driver::None => false,
+            Driver::Live => true,
+            Driver::Snapshot => {
+                matches!(parent.motion_effect, MotionEffect::ReflowParent(_))
+                    || parent.motion_effect == MotionEffect::ContentWidth
+                        && !self.operands.measures_at_height()
+            }
+        }
+    }
     pub fn width_sensitive_fit(self) -> bool {
         self.operands.width_sensitive()
     }
@@ -129,7 +150,7 @@ impl Dependencies {
 
     pub fn union(self, child: Self) -> Self {
         Self {
-            reflow_driver: self.reflow_driver || child.reflow_driver,
+            driver: self.driver.max(child.driver),
             weighted: self.weighted || child.weighted,
             projected_pair: self.projected_pair || child.projected_pair,
             weighted_loop: self.weighted_loop || child.weighted_loop,
@@ -357,7 +378,7 @@ impl Subtree {
         let kids = self.children;
         if shape == Shape::Row
             && a.motion_effect == MotionEffect::ContentWidth
-            && !kids.reflow_driver
+            && !kids.drives_reflow(a)
             && !kids.operands.measures_at_height()
         {
             return Err("content width Row requires independent measured children".into());
@@ -430,14 +451,20 @@ impl Subtree {
             && !a.scroll.port()
             && a.rotation == Rotation::default()
             && a.layout_scale.is_none();
-        if (a.reflow_driver().is_some() || a.reflow_change().is_some() && shape != Shape::Row)
-            && (self.mounts != 0
-                || kids.roles(1) != 4
-                || shape != Shape::Slider && kids.roles(0) != 4)
+        let fixed_cells = self.mounts == 0
+            && kids.roles(1) == 4
+            && (shape == Shape::Slider || kids.roles(0) == 4);
+        let driver = match a.reflow_driver() {
+            Some(_) if a.animation.sampled() => Driver::Live,
+            Some(_) if fixed_cells => Driver::Snapshot,
+            _ => Driver::None,
+        };
+        if !fixed_cells
+            && (driver == Driver::Live || a.reflow_change().is_some() && shape != Shape::Row)
         {
             return Err("a reflow change requires fixed pixel cells".into());
         }
-        if kids.reflow_driver && (shape != Shape::Row || self.direct != 1) {
+        if kids.driver == Driver::Live && (shape != Shape::Row || self.direct != 1) {
             return Err("a reflow change needs an independent pixel Row".into());
         }
 
@@ -837,7 +864,7 @@ impl Subtree {
                 && matches!(a.shape_at[2], LOOP_FORWARD | PIXEL_TO_WEIGHT);
         self.own = Dependencies {
             projected_pair: projected,
-            reflow_driver: a.reflow_driver().is_some(),
+            driver,
             weighted: a.weighted_parent(),
             weighted_loop: a.motion_effect.keyframe_axis().is_some()
                 && a.shape_at[2] == WEIGHTED_LOOP,
