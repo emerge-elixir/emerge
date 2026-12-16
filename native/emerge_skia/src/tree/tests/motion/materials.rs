@@ -1583,6 +1583,83 @@ fn a_late_compound_segment_keeps_its_opacity_phase_across_selection_and_failed_e
 }
 
 #[test]
+fn long_single_material_rows_sample_the_indexed_segment_and_validate_the_last_key() {
+    let at = Instant::now();
+    for tag in [12, 15, 17] {
+        let prefix = if tag == 12 { vec![12, 0] } else { vec![tag] };
+        let solid = [prefix.clone(), vec![0, 0, 0, 0]].concat();
+        let ramp = |v: u8| {
+            [
+                prefix.clone(),
+                vec![3, 0, 0, 0, 2, 1, v, 0, 0, 255, 1, 0, 0, v, 255],
+                90f64.to_be_bytes().to_vec(),
+            ]
+            .concat()
+        };
+        let (mid, last) = (ramp(64), ramp(128));
+        let attrs = |f| {
+            block(&[
+                px(1, 48.),
+                px(2, 24.),
+                vec![40, 1],
+                number(16, 16.),
+                [vec![14, 0], 3f64.to_be_bytes().to_vec()].concat(),
+                f,
+            ])
+        };
+        let doc = |f| upload(&[node(1, 4, attrs(f), &[2]), node(2, 5, text("Ink"), &[])]);
+        let keys = |end: Bytes| {
+            (0..64)
+                .map(|i| {
+                    if i == 1 || i == 62 {
+                        last.clone()
+                    } else {
+                        solid.clone()
+                    }
+                })
+                .chain([end])
+                .collect::<Vec<_>>()
+        };
+        let wire = doc(spec(&keys(last.clone()), 640., &[0]));
+        for headroom in [0, 80] {
+            let mut p = Publisher::new(headroom);
+            let mut t = Tree::for_session(headroom);
+            p.apply(&wire, 1.).unwrap().install_at(&mut t, at);
+            present_initial(&mut t, at, 48., 24., 1.);
+            let mut detached = Tree::with_headroom(headroom);
+            detached.upload(&wire).unwrap();
+            let first = frame(&mut detached, at, 48., 24.).rasterize().unwrap();
+            let pins = [
+                (0, &solid),
+                (620, &last),
+                (630, &solid),
+                (635, &mid),
+                (640, &last),
+            ]
+            .map(|(ms, f)| {
+                let scene = frame(&mut t, at + Duration::from_millis(ms), 48., 24.);
+                let mut d = Tree::default();
+                d.upload(&doc(f.clone())).unwrap();
+                (scene, frame(&mut d, at, 48., 24.).rasterize().unwrap())
+            });
+            assert!(first == pins[0].1 && first != pins[3].1 && pins[3].1 != pins[4].1);
+            let accepted = t.encode();
+            let mut invalid = last.clone();
+            invalid.truncate(invalid.len() - 8);
+            invalid.extend(f64::NAN.to_be_bytes());
+            let bad = spec(&keys(invalid), 640., &[0]);
+            assert!(p.apply(&set(1, 4, attrs(bad.clone())), 1.).is_err());
+            assert!(Tree::default().upload(&doc(bad)).is_err());
+            assert!(accepted == t.encode());
+            for (scene, want) in pins {
+                assert!(scene.rasterize().unwrap() == want, "tag {tag}");
+                assert_eq!(scene.hits.target_at(scene.viewport, 12., 6.).unwrap().1, 1);
+            }
+        }
+    }
+}
+
+#[test]
 fn a_variable_material_directory_is_shared_but_larger_blends_still_need_room() {
     let at = Instant::now();
     let attrs = |n| {

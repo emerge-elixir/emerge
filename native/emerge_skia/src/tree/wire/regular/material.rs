@@ -16,6 +16,10 @@ pub(super) struct ShadowRows {
     stops: [usize; 8],
 }
 impl ShadowRows {
+    pub(super) fn accepts(&self, data: &[u8]) -> bool {
+        data.first()
+            .is_some_and(|&n| usize::from(n) <= self.stops.len())
+    }
     pub(super) fn check(&mut self, data: &[u8]) -> Result<(usize, usize, f64)> {
         let mut r = Reader(data);
         let n = usize::from(r.byte()?);
@@ -57,10 +61,6 @@ impl ShadowRows {
     }
 }
 impl Kind {
-    pub(super) fn variable(self, frames: usize, row: &[u8]) -> bool {
-        frames <= 32 && (self != Self::Shadows || matches!(row.get(3), Some(0..=8)))
-    }
-
     pub(super) fn of(row: &[u8]) -> Option<Self> {
         match row {
             [0, 1, 52, ..] => Some(Self::Shadows),
@@ -78,9 +78,7 @@ impl Kind {
         if let Some(k) = Self::of(first) {
             return Ok(Some(k));
         }
-        if frames <= 32
-            && let Some(kind) = Self::field(first)
-        {
+        if let Some(kind) = Self::field(first) {
             for _ in 1..frames {
                 if Self::of(r.block()?) == Some(kind) {
                     return Ok(Some(kind));

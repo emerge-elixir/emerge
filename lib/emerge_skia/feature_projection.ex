@@ -2002,8 +2002,7 @@ defmodule EmergeSkia.FeatureProjection do
           (:font_color not in fields or solid_rows?(spec.keyframes, [:font_color])) ->
         true
 
-      kind == :el and fields == [:box_shadow] and
-        length(spec.keyframes) <= 32 and length(first.box_shadow) <= 8 ->
+      not scaled? and kind == :el and fields == [:box_shadow] and length(first.box_shadow) <= 8 ->
         no_overrides?(attrs) and
           Enum.all?(spec.keyframes, fn row ->
             Enum.all?(row.box_shadow, fn shadow ->
@@ -2011,17 +2010,12 @@ defmodule EmergeSkia.FeatureProjection do
             end)
           end)
 
-      fields in [[:background], [:font_color], [:border_color], [:svg_color]] and
-        length(spec.keyframes) <= 32 and
+      not scaled? and fields in [[:background], [:font_color], [:border_color], [:svg_color]] and
           gradient_table?(spec.keyframes, hd(fields)) ->
         no_overrides?(attrs) and
           if fields == [:svg_color],
             do: kind == :image and attrs[:svg_expected] == true,
             else: kind == :el
-
-      kind == :el and fields in [[:background], [:font_color], [:border_color]] and
-          match?({:color_gradient, _, _}, first[hd(fields)]) ->
-        no_overrides?(attrs) and uniform_colors?(spec.keyframes, hd(fields))
 
       kind == :el ->
         direct = [:border_radius, :border_width | gaps]
@@ -2052,12 +2046,8 @@ defmodule EmergeSkia.FeatureProjection do
 
   defp regular?(kind, attrs, %{keyframes: [first | _] = rows} = spec) do
     case {kind, Map.keys(first)} do
-      {:image, [:svg_color]} ->
-        attrs[:svg_expected] == true and no_overrides?(attrs) and
-          uniform_colors?(rows, :svg_color)
-
       {:el, [:box_shadow]} ->
-        no_overrides?(attrs) and uniform_colors?(rows, :box_shadow)
+        no_overrides?(attrs) and uniform_shadows?(rows)
 
       {:el, _} ->
         no_overrides?(attrs) and pixel_policy?(attrs, spec, :pixels)
@@ -2083,8 +2073,8 @@ defmodule EmergeSkia.FeatureProjection do
       pixel_rows?(sizes, scope, attrs, rows)
   end
 
-  # The native sampler addresses equal-size rows directly. Do not retain a
-  # partial track when the wire format or stop count changes between rows.
+  # A single material uses the same indexed rows as a compound table.
+  # Solid-only background, border and font fields stay on the scalar path.
   defp gradient_table?(rows, key) do
     lifted =
       key == :svg_color or Enum.any?(rows, &match?({:color_gradient, _, _}, &1[key]))
@@ -2103,39 +2093,15 @@ defmodule EmergeSkia.FeatureProjection do
   # invalid name is a declaration error, not a feature to skip.
   defp inline_solid?(name), do: is_atom(name)
 
-  defp uniform_colors?(rows, key) do
-    [first | _] = rows
-
-    colors = fn row ->
-      case row[key] do
-        {:color_gradient, stops, _}
-        when key in [:svg_color, :font_color, :border_color, :background] and length(stops) <= 256 ->
-          stops
-
-        shadows when key == :box_shadow ->
-          Enum.map(shadows, & &1.color)
-
-        _ ->
-          :unsupported
-      end
-    end
-
-    case colors.(first) do
-      [{format, _} | _] when format in [:color_rgba, :color_rgb] ->
-        Enum.all?(rows, fn row ->
-          case colors.(row) do
-            values when is_list(values) -> Enum.all?(values, &match?({^format, _}, &1))
-            _ -> false
-          end
-        end)
-
-      [] when key == :box_shadow ->
-        Enum.all?(rows, &(&1[key] == []))
-
-      _ ->
-        false
-    end
+  # Uniform solid shadow stacks do not need the eight-slot mixed schema.
+  defp uniform_shadows?([%{box_shadow: [%{color: {format, _}} | _]} | _] = rows)
+       when format in [:color_rgba, :color_rgb] do
+    Enum.all?(rows, fn row ->
+      Enum.all?(row.box_shadow, &match?({^format, _}, &1.color))
+    end)
   end
+
+  defp uniform_shadows?(_), do: false
 
   defp size_styles?(attrs, allow_alpha \\ false, allow_border \\ false) do
     Enum.all?(@states, fn key ->

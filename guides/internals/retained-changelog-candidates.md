@@ -87,6 +87,7 @@ branch stays in [API parity](../../plans/api-parity.md).
 - [D82](retained-decisions.md#d82-sample-material-ink-with-paint-transforms-and-opacity): Restored regular gradients, shadows and SVG tint alongside translation, rotation, scale and opacity. Click coordinates follow the displayed transform, and interaction opacity reveals the current sample on release. [Material and hit comparisons](../../test/emerge_skia/regular_materials_test.exs).
 - [D83](retained-decisions.md#d83-bind-a-constant-file-once-for-regular-paint): Restored regular paint animation with a constant file background, including interaction colors and eligible container size exits. An SVG foreground stays separate from its background. [Installed file and interaction checks](../../test/emerge_skia/animated_background_test.exs).
 - [D84](retained-decisions.md#d84-keep-bitmap-tile-periods-independent-of-decode-size): Fixed double scaling of tiled backgrounds when a reduced bitmap was decoded for a smaller paint transform. [Repeat, repeat-x and repeat-y](../../test/emerge_skia/image_backgrounds_test.exs).
+- [D85](retained-decisions.md#d85-index-long-regular-material-tables-regardless-of-color-encoding): Restored regular gradients, SVG tint and shadow stacks beyond 32 keys with named, RGB and RGBA colors. [Forty-key material comparisons](../../test/emerge_skia/regular_materials_test.exs).
 
 ## Verified fix candidates
 

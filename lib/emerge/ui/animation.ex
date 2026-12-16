@@ -41,6 +41,8 @@ defmodule Emerge.UI.Animation do
   - background, border, font and SVG tint gradients with matching stop counts
     interpolate colors and angles. `animate_exit/4` also supports different
     stop counts by crossfading the gradients
+  - regular gradients, SVG tints and shadow colors can mix named, RGB and
+    RGBA colors even in animations with more than 32 keyframes
   - `animate/4` can change font size, letter and word spacing, and solid font
     color together. Inherited text rewraps and editor carets follow the sampled
     metrics. A supported interaction color temporarily replaces only the ink

@@ -164,7 +164,8 @@ fn backdrop_mix(from_file: bool, to_file: bool, u: f64) -> u8 {
     (weight * 255.).round() as u8
 }
 
-// Both readers validate each framed row; only tracks that can run need a fixed stride.
+// Validate every framed row. Material tables can index variable rows;
+// long scalar tracks still require a common nonterminal stride.
 #[derive(PartialEq, Eq, Clone, Copy)]
 enum Mode {
     Run,
@@ -204,8 +205,6 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
         } else {
             Material::of(row)
         };
-        let variable = material.is_some_and(|k| k.variable(frames, row));
-        let small_gradient = variable && material != Some(Material::Shadows);
         // Variable-width exit keys use the regular row reader. Detached symbolic
         // lengths alone still need no direct row lookup.
         let first = *stride.get_or_insert(row.len());
@@ -215,8 +214,8 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
                     .into_iter()
                     .chain(EXIT_INKS)
                     .any(|tag| reach.has(tag)))
-            && !variable
-            && !(material.is_none() && frames <= 32)
+            && material.is_none()
+            && frames > 32
             && i + 1 < frames
             && row.len() != first
         {
@@ -226,14 +225,15 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
             if mode != Mode::Run {
                 return Err("unsupported exit keyframe field".into());
             }
-            let (n, format, extent) = if variable && kind == Material::Shadows {
+            let ink = kind != Material::Shadows;
+            let (n, format, extent) = if !ink && shadows.accepts(&row[3..]) {
                 let (n, size, extent) = shadows.check(&row[3..])?;
                 reach.max_material = reach.max_material.max(size);
                 (n, 2, extent)
             } else {
-                kind.check(&row[3..], small_gradient)?
+                kind.check(&row[3..], ink)?
             };
-            if small_gradient {
+            if ink {
                 if n > 0 && stops > 0 && stops != n {
                     return Err("inconsistent material keyframes".into());
                 }
@@ -244,11 +244,7 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
                     .max(kind.payload(&row[3..]).len())
                     .max(13 + stops.max(2) * widest);
             }
-            let signature = if small_gradient {
-                (kind, 0, 2)
-            } else {
-                (kind, n, format)
-            };
+            let signature = if ink { (kind, 0, 2) } else { (kind, n, format) };
             if reach.fields != 0 || schema.replace(signature).is_some_and(|s| s != signature) {
                 return Err("inconsistent material keyframes".into());
             }
@@ -1064,19 +1060,16 @@ impl Spec {
             } else {
                 None
             };
-            let kind = if compound.is_none() {
+            let kind = if check_compound && compound.is_none() {
                 Material::table(Reader(r.0), usize::from(frames))?
             } else {
                 None
             };
             let row = r.block()?;
             let stride = 4 + row.len();
-            let stride = if compound.is_some()
-                || ((!check_compound || kind.is_none()) && frames <= 32)
-                || kind.is_some_and(|k| k.variable(usize::from(frames), row))
-            {
-                // Bounded variable rows carry their own byte lengths. The long
-                // Showcase table still jumps straight to either endpoint.
+            let stride = if compound.is_some() || kind.is_some() || frames <= 32 {
+                // A variable material table gets a shared directory at admission.
+                // Long scalar tables still jump straight to either endpoint.
                 let mut same = true;
                 for _ in 1..last {
                     same &= 4 + r.block()?.len() == stride;

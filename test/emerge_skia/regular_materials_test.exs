@@ -97,6 +97,39 @@ defmodule EmergeSkia.RegularMaterialsTest do
     end
   end
 
+  defp single_ink(:background, c), do: Background.color(c)
+  defp single_ink(:border, c), do: Border.color(c)
+  defp single_ink(:font, c), do: Font.color(c)
+  defp single_ink(:svg, c), do: Svg.color(c)
+  defp single_ink(:shadow, c), do: Border.shadow(offset: {3, 3}, size: 2, blur: 4, color: c)
+
+  defp long_inks(:svg), do: [:red, :transparent, :blue]
+
+  defp long_inks(kind) do
+    rgb = color_rgb(240, 40, 100)
+    g = gradient([:red, color_rgba(80, 120, 40, 0.5)])
+    final = gradient([rgb, color_rgb(10, 20, 200)], 90)
+    if kind == :border, do: [final, g, rgb], else: [rgb, g, final]
+  end
+
+  for policy <- [:reject, :warn_and_skip], kind <- [:background, :border, :font, :shadow, :svg] do
+    test "#{policy} keeps a long standalone #{kind} table across changes in wire size" do
+      kind = unquote(kind)
+      [a, b, c] = Enum.map(long_inks(kind), &[single_ink(kind, &1)])
+      keys = List.duplicate(a, 10) ++ List.duplicate(b, 20) ++ List.duplicate(c, 10)
+      [first, middle, last] = Enum.map([a, b, c], &pixels(moving_box(kind, &1)))
+      assert first != middle and middle != last and first != last
+      run = Animation.animate(keys, 400, :linear)
+      scene = fn -> moving_box(kind, [run]) end
+      assert pixels(scene.()) == first
+      {pid, _} = Headless.mount({80, 40}, scene, [], unsupported_features: unquote(policy))
+      assert length(Headless.accepted_state(pid, 1).vdom.attrs.animate.keyframes) == 40
+      Headless.pixels_matching(&(&1 == first))
+      Headless.pixels_matching(&(&1 == middle))
+      Headless.pixels_matching(&(&1 == last))
+    end
+  end
+
   for policy <- [:reject, :warn_and_skip], kind <- [:background, :border, :font, :shadow, :svg] do
     test "#{policy} samples #{kind} ink with paint transforms and opacity" do
       kind = unquote(kind)
