@@ -1,5 +1,5 @@
 use criterion::{Criterion, criterion_group, criterion_main};
-use emerge_skia::tree::renderer_bench::Frame;
+use emerge_skia::tree::renderer_bench::{CachedReplay, Frame};
 use std::{hint::black_box, time::Duration};
 
 fn renderer(c: &mut Criterion) {
@@ -23,9 +23,17 @@ fn renderer(c: &mut Criterion) {
         } else {
             "panel.emrg"
         };
-        let frames = Frame::pair(&load(base), &load(&format!("{case}.patch")));
-        let [a, b] = &frames;
         let skip = matches!(case, "unchanged" | "callback");
+        let full = load(base);
+        let patch = load(&format!("{case}.patch"));
+        let frames = if skip {
+            Frame::sequence([&full, &patch])
+        } else {
+            let [a, b, reset] = Frame::sequence([&full, &patch, &load(&format!("{case}.undo"))]);
+            assert!(reset.pixels() == a.pixels(), "inverse patch: {case}");
+            [a, b]
+        };
+        let [a, b] = &frames;
         let changed = a
             .pixels()
             .chunks_exact(4)
@@ -41,14 +49,23 @@ fn renderer(c: &mut Criterion) {
             });
             continue;
         }
-        let mut cached = emerge_skia::tree::renderer_bench::cached_replay();
+        let mut cached = CachedReplay::default();
         for frame in frames.iter().cycle().take(6) {
-            assert!(cached(frame) == frame.pixels(), "layer pixels: {case}");
+            assert!(
+                cached.pixels(frame) == frame.pixels(),
+                "layer pixels: {case}"
+            );
         }
+        let expected = if matches!(case, "counter" | "rectangle") {
+            4
+        } else {
+            0
+        };
+        assert_eq!(cached.hits(), expected, "layer hits: {case}");
         group.bench_function(format!("layer_pair/{case}"), |bench| {
             bench.iter(|| {
                 for frame in &frames {
-                    black_box(cached(frame));
+                    black_box(cached.pixels(frame));
                 }
             })
         });

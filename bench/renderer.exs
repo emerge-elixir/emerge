@@ -15,8 +15,13 @@ defmodule Emerge.Bench.Renderer do
       File.write!(Path.join(root, "#{base}.emrg"), full)
 
       for change <- cases do
-        {patch, _, _} = DiffState.diff_and_encode(diff, scene(base, change))
+        {patch, updated, _} = DiffState.diff_and_encode(diff, scene(base, change))
         File.write!(Path.join(root, "#{change}.patch"), patch)
+
+        unless change in [:unchanged, :callback] do
+          {undo, _, _} = DiffState.diff_and_encode(updated, scene(base, :initial))
+          File.write!(Path.join(root, "#{change}.undo"), undo)
+        end
       end
     end
   end

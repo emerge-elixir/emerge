@@ -226,6 +226,9 @@ pub(crate) struct LayerCache {
     pub(in crate::tree) stats: Stats,
     trace_only: bool,
     verify: bool,
+    // Opt in only for fixtures whose earlier ink is disjoint. SrcOver on
+    // arbitrary earlier ink need not round like direct replay.
+    disjoint_prefix: bool,
 }
 impl LayerCache {
     #[cfg(test)]
@@ -241,6 +244,7 @@ impl LayerCache {
         Some(Self {
             trace_only: std::env::var_os("EMERGE_BENCH_TRACE_ONLY").is_some(),
             verify: std::env::var_os("EMERGE_BENCH_VERIFY").is_some(),
+            disjoint_prefix: std::env::var_os("EMERGE_BENCH_DISJOINT_PREFIX").is_some(),
             ..Self::default()
         })
     }
@@ -272,7 +276,7 @@ impl LayerCache {
             !scene.has_video
                 && scene.video.is_none()
                 && !scene.exit_frame.values.as_ref().is_some_and(|v| v.streamed)
-                && (!gpu || l.body.start.commands == 0)
+                && (!gpu || self.disjoint_prefix || l.body.start.commands == 0)
         }) else {
             self.entry = None;
             self.stats.direct += 1;
