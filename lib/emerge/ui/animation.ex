@@ -139,10 +139,16 @@ defmodule Emerge.UI.Animation do
   `Transform.scale/1` on the same element.
 
   `Emerge.UI.rotate/1` exits from the displayed layout angle, or 0° if
-  absent. Use fixed pixel width and height and keep both dimensions out of
-  the exit keyframes. A turn from 360° to 720° makes one full revolution.
-  The parent reserves the rotated bounds at each step. You can animate
-  `Emerge.UI.scale/1` in the same keyframes, but not `Transform.rotate/1`.
+  absent. A turn from 360° to 720° makes one full revolution. Declare both
+  width and height in pixels. On a container, you can animate either or
+  both dimensions (0–65,536 px) and `Emerge.UI.scale/1` in the same exit
+  keyframes, but not `Transform.rotate/1`.
+
+  For example, halfway through a linear exit from 20×10 at 0° to 40×10
+  at 90°, children lay out inside a 30×10 box. At 45° it occupies about
+  28.3×28.3 pixels in the parent. A row sibling can move right and then
+  left even as the local width keeps growing. If the exit changes size
+  without specifying an angle, it keeps the last displayed angle.
 
   `Transform.rotate/1` and `Transform.scale/1` exit from the last displayed
   angle and scale, or from 0 degrees and 1 if absent. Rotation preserves

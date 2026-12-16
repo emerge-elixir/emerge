@@ -123,7 +123,7 @@ impl Departure {
                     .parent
                     .filter(|&p| e.slots[p].shape == Shape::Slider && e.slots[root].slot.is_none())
                     .map(|_| usize::from(sequence));
-                let inherited = frame.sources(root, &r.block.attrs);
+                let inherited = frame.sources(root, &r.block.attrs, &shown.record.block.attrs);
                 capture.branch(root, role, inherited)?;
                 let from = from.for_cut(&r.block, r.stats.enter_axes(), &capture.entries[0].1)?;
                 let loans = capture.loans.into_boxed_slice();

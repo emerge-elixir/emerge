@@ -33,6 +33,11 @@ impl declaration::DepartingBranch {
 }
 
 impl Attrs {
+    // A turn may be the exit itself, a stationary declaration, or an
+    // interrupted clock absent from the newer, not-yet-displayed policy.
+    fn turns_on_exit(&self, installed: &Attrs) -> bool {
+        self.exit_geometry.layout_turn() || installed.transforms.has(Transforms::LAYOUT_TURN)
+    }
     pub(in crate::tree) fn check_scale_source(&self) -> Result<(), String> {
         if self
             .layout_scale
@@ -72,6 +77,12 @@ pub(in crate::tree) struct Pose {
     ink: Ink,
 }
 impl Pose {
+    // Ordinary held axes use the displayed allocation. A rotating box reads
+    // exact local pixel operands from the frozen declaration instead.
+    const LOCAL_BOX: u8 = 4;
+    pub fn local_box(self) -> bool {
+        self.held == Self::LOCAL_BOX
+    }
     fn at(k: Key, e: &Elements, frames: &SecondaryMap<Key, Rect>) -> Self {
         let a = &e.attrs[k];
         let scale = e.layout_scale(k);
@@ -146,6 +157,9 @@ impl Pose {
         // A new policy can arrive before its base is displayed. The frozen
         // root includes the installed interaction mask and any sampled pose.
         let installed = root.block.styled(root.frozen_style);
+        if a.exit_geometry.layout_turn() && installed.transforms.has(Transforms::PAINT_TURN) {
+            return Err("exit layout rotation conflicts with installed paint rotation".into());
+        }
         if installed.layout_conflicts_with(a.exit_geometry) {
             return Err("exit paint transform conflicts with installed layout transform".into());
         }
@@ -182,8 +196,18 @@ impl Pose {
         }
         // The installed frame measures the rotated footprint, not its local
         // axes. Retain the two frozen pixel operands without converting it.
-        if a.exit_geometry.layout_turn() {
-            return Ok(Self { held: 0, ..self });
+        if a.turns_on_exit(installed) {
+            if a.content_exit() {
+                return Err("content height exit cannot use an installed layout turn".into());
+            }
+            // Even a fade can interrupt a regular resize and turn. With no
+            // dimension keys the frozen visual already holds both operands.
+            self.held = if a.exit_axes() == 0 {
+                0
+            } else {
+                Self::LOCAL_BOX
+            };
+            return Ok(self);
         }
         let regular = if a.animation.follows() {
             Spec::from_attrs(a, &b.raw).cut_axes(&b.raw)
@@ -209,7 +233,7 @@ impl Pose {
         Ok(Self { held: axes, ..self })
     }
     pub fn apply(self, a: &mut Attrs) {
-        if self.held != 0 {
+        if self.held != 0 && !self.local_box() {
             a.motion_effect = MotionEffect::Frozen {
                 reveal: self.reveal,
                 font_size: a.motion_effect.samples_font_size(),
@@ -313,11 +337,11 @@ pub(in crate::tree) struct Sources<'a> {
     ink: Option<&'a Inherited>,
     metrics: Option<(&'a Installed, wire::regular::ExitGeometry)>,
     scale_upper: f32,
-    layout_turn: bool,
+    turn_axes: Option<u8>,
 }
 impl Sources<'_> {
     pub fn needed(&self) -> bool {
-        self.ink.is_some() || self.metrics.is_some() || self.layout_turn
+        self.ink.is_some() || self.metrics.is_some() || self.turn_axes.is_some()
     }
 }
 #[derive(Default, Clone)]
@@ -337,12 +361,14 @@ impl Frame {
     pub(in crate::tree) fn get(&self, k: Key) -> Option<Pose> {
         self.poses.get(k).map(|p| p.pose)
     }
-    pub(in crate::tree) fn sources(&self, k: Key, policy: &Attrs) -> Sources<'_> {
+    pub(in crate::tree) fn sources(&self, k: Key, policy: &Attrs, shown: &Attrs) -> Sources<'_> {
         let installed = self.poses.get(k).expect("installed exit root");
         let geometry = policy.exit_geometry;
         Sources {
             scale_upper: policy.exit_scale,
-            layout_turn: geometry.layout_turn(),
+            turn_axes: (policy.turns_on_exit(shown)
+                && (geometry.layout_turn() || policy.exit_axes() != 0 && !policy.content_exit()))
+            .then_some(policy.exit_axes()),
             ink: installed
                 .inherited
                 .as_ref()

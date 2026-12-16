@@ -303,8 +303,8 @@ defmodule EmergeSkia.LayoutCardTest do
     end
   end
 
-  test "an unsupported size-exit operand does not strip an independent regular policy or listener" do
-    tree =
+  test "a pixel exit keeps the regular layout turn and listener under both policies" do
+    scene = fn target ->
       row([], [
         el(
           [
@@ -312,11 +312,12 @@ defmodule EmergeSkia.LayoutCardTest do
             height(px(24)),
             Event.on_click(:box),
             Animation.animate([[rotate(0)], [rotate(45)]], 300, :linear),
-            Animation.animate_exit([[width(px(40))], [width(px(0))]], 200, :linear)
+            Animation.animate_exit([[width(px(40))], [width(px(target))]], 200, :linear)
           ],
           none()
         )
       ])
+    end
 
     for policy <- [:reject, :warn_and_skip] do
       {:ok, r} =
@@ -327,19 +328,27 @@ defmodule EmergeSkia.LayoutCardTest do
         })
 
       try do
-        if policy == :reject do
-          assert_raise RuntimeError, ~r/size-changing exit/, fn ->
-            EmergeSkia.upload_tree(r, tree)
-          end
-        else
-          {{_, %{children: [box]}}, log} =
-            ExUnit.CaptureLog.with_log(fn -> EmergeSkia.upload_tree(r, tree) end)
+        {_, %{children: [box]}} =
+          if policy == :reject do
+            assert_raise RuntimeError, ~r/unsupported live exit/, fn ->
+              EmergeSkia.upload_tree(r, scene.(65_537))
+            end
 
-          assert log =~ "skipping unsupported Animation.animate_exit/4"
-          assert Map.has_key?(box.attrs, :animate)
-          refute Map.has_key?(box.attrs, :animate_exit)
-          assert box.attrs.on_click == {self(), :box}
-        end
+            EmergeSkia.upload_tree(r, scene.(0))
+          else
+            {{state, %{children: [box]}}, log} =
+              ExUnit.CaptureLog.with_log(fn -> EmergeSkia.upload_tree(r, scene.(65_537)) end)
+
+            assert log =~ "skipping unsupported Animation.animate_exit/4"
+            assert Map.has_key?(box.attrs, :animate)
+            refute Map.has_key?(box.attrs, :animate_exit)
+            assert box.attrs.on_click == {self(), :box}
+            EmergeSkia.patch_tree(r, state, scene.(0))
+          end
+
+        assert Map.has_key?(box.attrs, :animate)
+        assert Map.has_key?(box.attrs, :animate_exit)
+        assert box.attrs.on_click == {self(), :box}
       after
         EmergeSkia.stop(r)
       end

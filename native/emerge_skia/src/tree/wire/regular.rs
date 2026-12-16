@@ -547,15 +547,15 @@ pub(super) fn validate_exit(raw: &[u8], data: &[u8]) -> Result<Exit> {
     let (ms, _, cycles) = timing(&mut r, true)?;
     check_duration(ms, cycles)?;
     let axes = u8::from(reach.has(1)) | (u8::from(reach.has(2)) << 1);
-    if reach.has(LAYOUT_TURN) && axes != 0 {
-        return Err("layout rotation exit requires fixed pixel axes".into());
-    }
     if reach.wide_zoom {
         return Err("exit paint scale exceeds supported range".into());
     }
     let bounded = !reach.symbolic
         && reach.max_offset <= ENTER_OFFSET_LIMIT
         && reach.max_px.iter().all(|n| *n <= ENTER_OFFSET_LIMIT);
+    if reach.has(LAYOUT_TURN) && axes != 0 && !bounded {
+        return Err("layout rotation exit requires bounded pixel keys".into());
+    }
     Ok(Exit {
         gradient: reach.exit_gradient,
         geometry: ExitGeometry::of(&reach),
@@ -1465,6 +1465,12 @@ impl Spec {
             start[index(tag).unwrap()] = if let Some((p, _)) = from.filter(|_| i == 0) {
                 let frozen = frozen.unwrap_or(a);
                 match tag {
+                    1 | 2 if p.local_box() => {
+                        let Length::Px(px) = frozen.sizing.axis(usize::from(tag - 1)) else {
+                            unreachable!("validated local exit axis")
+                        };
+                        px
+                    }
                     1 | 2 => p.length(usize::from(tag - 1)),
                     RADIUS..=137 => frozen.decor.radius[usize::from(tag - RADIUS)],
                     BORDER..=141 => frozen.decor.border[usize::from(tag - BORDER)],

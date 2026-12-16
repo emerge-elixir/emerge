@@ -224,6 +224,39 @@ defmodule EmergeSkia.LiveExitTest do
       end)
     end
 
+    test "#{policy} layout rotation and local pixel dimensions share a scaled exit" do
+      scene = fn w, h, fields ->
+        strip_with([
+          el([key(:card), width(px(w)), height(px(h)), Background.color(:red) | fields], none())
+        ])
+      end
+
+      target = [rotate(90), width(px(8)), height(px(12)), scale(2)]
+
+      exit =
+        Animation.animate_exit(
+          [[width(px(4)), height(px(2)), scale(1), rotate(0)], target, target],
+          600,
+          :linear
+        )
+
+      tree = scene.(12, 6, [rotate(45), exit])
+      first = detached(scene.(12, 6, [rotate(45)]))
+      last = detached(scene.(8, 12, [rotate(90), scale(2)]))
+      assert detached(tree) == first
+      assert ink(first, 20) == <<0, 0, 255, 255>>
+      assert ink(last, 20) == <<255, 0, 0, 255>>
+
+      {pid, _} =
+        Headless.mount({80, 16}, fn -> tree end, [], unsupported_features: unquote(policy))
+
+      assert Headless.pixels() == first
+      send(pid, {:scene, fn -> strip_with([]) end})
+      assert Headless.pixels() == first
+      Headless.pixels_matching(&(&1 == last))
+      Headless.pixels_matching(&(ink(&1, 0) == <<0, 0, 255, 255>>))
+    end
+
     test "#{policy} a layout turn exit reserves the rotated footprint from the displayed angle" do
       scene = fn fields ->
         strip_with([

@@ -144,7 +144,6 @@ impl Batch {
             && a.animation.has_exit()
             && (a.exit_offset() == 0
                 || !a.content_exit() && !a.bounded_pixel_axes(a.exit_axes())
-                || a.exit_axes() != 0 && a.rotation != Rotation::default()
                 || a.offset.iter().any(|x| x.abs() > ENTER_OFFSET_LIMIT))
         {
             return Err("unsupported live exit: expected bounded translation/alpha or independent pixel dimensions".into());

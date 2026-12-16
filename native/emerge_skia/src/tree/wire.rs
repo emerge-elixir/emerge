@@ -832,8 +832,15 @@ fn decode_funded(
     a.exit_inks.check_sources(&a, raw)?;
     // Retain the authored axes, before regular row zero can replace them.
     let fixed_box = pixel_axes == [true, true];
-    if a.exit_geometry.layout_turn() && !fixed_box {
-        return Err("layout rotation exit requires fixed pixel axes".into());
+    let size_under_turn =
+        a.exit_axes() != 0 && (layout_angle || regular.as_ref().is_some_and(|(_, r)| r.has(79)));
+    if a.exit_geometry.layout_turn() || size_under_turn {
+        if !fixed_box {
+            return Err("layout rotation exit requires fixed pixel axes".into());
+        }
+        if (0..2).any(|i| a.exit_axes() & (1 << i) != 0 && largest_px[i] > ENTER_OFFSET_LIMIT) {
+            return Err("layout rotation exit requires bounded pixel axes".into());
+        }
     }
     let animated = |layout, paint| {
         regular
@@ -878,7 +885,8 @@ fn decode_funded(
             }
         }
     }
-    // A container exit takes the installed ordinary extent on its captured axes.
+    // Size exits need literal pixel axes. A turn reads the frozen local
+    // operands; otherwise the installed allocation supplies the extent.
     for (i, pixel) in pixel_axes.into_iter().enumerate() {
         if a.exit_axes() & (1 << i) != 0 && pixel {
             a.declared_axes[i] = DeclaredAxis::Pixel;
@@ -1670,11 +1678,6 @@ fn decode_funded(
             pixel_axes[i] |= reach.has((1 + i) as u8);
         }
         layout_angle |= reach.has(79);
-        if live && reach.has(79) && a.exit_axes() != 0 {
-            // The installed frame is an occupied box, not an independent
-            // local pixel operand when a size-changing exit cuts a turn.
-            return Err("size-changing exit cannot use a sampled layout turn".into());
-        }
         if reach.has(79) && pixel_axes != [true, true] {
             return Err("animated layout rotation requires fixed axes".into());
         }

@@ -628,9 +628,10 @@ defmodule Emerge.UI do
   `Transform.rotate(-90)` paint upright in the quarter-turned slot. Use
   only one of these two attributes when either is animated.
 
-  For a layout rotation exit, declare fixed pixel width and height. The
-  exit starts at the displayed layout angle, or 0° if absent. Siblings
-  follow the rotated bounds as the angle changes.
+  For a layout rotation exit, declare width and height in pixels. The
+  exit starts at the displayed layout angle, or 0° if absent. A container
+  can change its pixel width and height in the same exit. Children use
+  the current unrotated size; siblings follow the rotated bounds.
   """
   @spec rotate(number()) :: layout_rotate_attr()
   def rotate(value) when is_number(value), do: {:layout_rotate, value}

@@ -322,10 +322,7 @@ impl Visual {
         a.transforms.reserve(a.posed());
         a.states = Default::default();
         a.animation = Default::default();
-        if inherited.layout_turn {
-            if a.transforms.has(Transforms::PAINT_TURN) {
-                return Err("exit layout rotation conflicts with installed paint rotation".into());
-            }
+        if let Some(axes) = inherited.turn_axes {
             let (Length::Px(w), Length::Px(h), true) = (
                 a.sizing.width,
                 a.sizing.height,
@@ -333,8 +330,15 @@ impl Visual {
             ) else {
                 return Err("layout rotation exit requires installed fixed pixel axes".into());
             };
-            // Every projected axis is at most the unrotated diagonal.
-            a.largest_length_px = a.largest_length_px.max(w.hypot(h));
+            // A projected axis can exceed both local sides. Price the whole
+            // admitted pixel range only on axes which can actually change.
+            let limit = wire::ENTER_OFFSET_LIMIT;
+            if axes & 1 != 0 && w > limit || axes & 2 != 0 && h > limit {
+                return Err("installed exit extent exceeds pixel range".into());
+            }
+            let width = if axes & 1 != 0 { limit } else { w };
+            let height = if axes & 2 != 0 { limit } else { h };
+            a.largest_length_px = a.largest_length_px.max(width.hypot(height));
         }
         if inherited.scale_upper != 0. {
             if a.transforms.has(Transforms::PAINT_ZOOM) {

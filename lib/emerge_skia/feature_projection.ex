@@ -1433,15 +1433,7 @@ defmodule EmergeSkia.FeatureProjection do
               do: [:height],
               else: exit_axes(spec, attrs, kind)
 
-          turning? =
-            is_list(axes) and axes != [] and
-              not is_nil(attrs[:animate]) and
-              Map.has_key?(
-                hd(Emerge.Engine.AttrValidation.normalize_animation!(attrs.animate).keyframes),
-                :layout_rotate
-              )
-
-          if not turning? and spec.repeat == :once and not is_nil(axes) and
+          if spec.repeat == :once and not is_nil(axes) and
                (axes == [] or kind in @containers),
              do: {kept, mask},
              else: {Map.delete(kept, :animate_exit), mask ||| @bits.animate_exit}
@@ -1617,7 +1609,7 @@ defmodule EmergeSkia.FeatureProjection do
         &Map.has_key?(first, &1)
       ) ++ inks
 
-    if (:layout_rotate not in transforms or fixed_turn_exit?(first, attrs)) and
+    if (:layout_rotate not in transforms or pixel_box?(attrs)) and
          (metrics == [] or kind in @typography_owners) and
          (fields == [] or kind in @paint_boxes or fields == [:font_color]) and
          (:svg_color not in inks or (kind == :image and attrs[:svg_expected] == true)) and
@@ -1628,8 +1620,15 @@ defmodule EmergeSkia.FeatureProjection do
     end
   end
 
-  defp fixed_turn_exit?(first, attrs) do
-    Enum.all?([:width, :height], &(match?({:px, _}, attrs[&1]) and not Map.has_key?(first, &1)))
+  defp pixel_box?(attrs), do: match?(%{width: {:px, _}, height: {:px, _}}, attrs)
+
+  defp turning?(attrs) do
+    not is_nil(attrs[:layout_rotate]) or
+      (not is_nil(attrs[:animate]) and
+         Map.has_key?(
+           hd(Emerge.Engine.AttrValidation.normalize_animation!(attrs.animate).keyframes),
+           :layout_rotate
+         ))
   end
 
   defp exit_lengths(%{keyframes: [first | _] = rows} = spec, attrs) do
@@ -1639,7 +1638,7 @@ defmodule EmergeSkia.FeatureProjection do
       axes == [] and lifecycle_paint?(spec) ->
         []
 
-      axes != [] and is_nil(attrs[:layout_rotate]) and
+      axes != [] and (pixel_box?(attrs) or not turning?(attrs)) and
         Enum.all?(axes, &match?({:px, v} when v <= 65_536, attrs[&1])) and
         Enum.all?(rows, fn row -> Enum.all?(axes, &match?({:px, v} when v <= 65_536, row[&1])) end) and
           lifecycle_paint?(%{spec | keyframes: Enum.map(rows, &Map.drop(&1, axes))}) ->
@@ -1917,7 +1916,7 @@ defmodule EmergeSkia.FeatureProjection do
   defp sampled_transform?(%{attrs: a}, %{keyframes: [first | _] = rows}) do
     Map.keys(first) -- [:layout_scale, :layout_rotate] == [] and size_styles?(a) and
       (not Map.has_key?(first, :layout_rotate) or
-         (match?({:px, _}, a[:width]) and match?({:px, _}, a[:height]) and is_nil(a[:rotate]))) and
+         (pixel_box?(a) and is_nil(a[:rotate]))) and
       (not Map.has_key?(first, :layout_scale) or
          (is_nil(a[:scale]) and
             Enum.all?(rows, &(&1.layout_scale >= 1 / 65_536 and &1.layout_scale <= 65_536))))
