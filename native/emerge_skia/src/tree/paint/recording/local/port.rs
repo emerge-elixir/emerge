@@ -135,6 +135,7 @@ pub(crate) enum Capture {
 // subset snapshot, never a full image which could alias a leased export.
 pub(in crate::tree::paint) struct Run<'a> {
     pub cache: &'a Cache,
+    pub can_replace: bool,
     pub capture: Option<&'a dyn Fn(IRect, bool) -> Capture>,
 }
 #[derive(Default)]
@@ -222,6 +223,7 @@ impl Cache {
         // raster_target fixes format, alpha, colour space and surface props.
         let run = Run {
             cache: self,
+            can_replace: false,
             capture: None,
         };
         let mut replay = scene.replay();
@@ -231,6 +233,46 @@ impl Cache {
         })
     }
 }
+// Project one equal step. Only price rows a fresh image would cover fully
+// within that view, but the verified old band would still have to replay.
+// This is a cost estimate only; the next hit still needs its own proof.
+fn newly_covered(row: &IRect, band: IRect, content: IRect, step: i32) -> bool {
+    if row.right <= content.left || row.left >= content.right {
+        return false;
+    }
+    if step > 0 {
+        row.bottom > band.bottom
+            && row.bottom <= content.bottom
+            && row.bottom > content.top.saturating_add(step)
+    } else {
+        row.top < band.top
+            && row.top >= content.top
+            && row.top < content.bottom.saturating_add(step)
+    }
+}
+
+#[test]
+fn renewal_prices_only_newly_skippable_rows_in_the_predicted_view() {
+    let content = IRect::new(0, 100, 200, 200);
+    let band = IRect::new(0, 120, 200, 180);
+    let price =
+        |top, bottom, step| newly_covered(&IRect::new(10, top, 90, bottom), band, content, step);
+    assert!(price(170, 200, 10));
+    assert!(!price(170, 201, 10)); // still needed at the exposed edge
+    assert!(!price(170, 180, 10)); // already covered
+    assert!(!price(170, 190, 90)); // leaves the viewport
+    assert!(price(100, 130, -10));
+    assert!(!price(99, 130, -10));
+    assert!(!price(120, 130, -10));
+    assert!(!price(110, 130, -90));
+    assert!(!newly_covered(
+        &IRect::new(201, 170, 250, 200),
+        band,
+        content,
+        10
+    ));
+}
+
 impl Run<'_> {
     pub(in crate::tree::paint) fn draw(
         &self,
@@ -305,8 +347,8 @@ impl Run<'_> {
         // Only count work we can skip entirely. Rows touching an exposed
         // edge must still run their full program. Prices in ns are initial
         // CPU estimates from the Cards direct, copy and cold-store controls.
-        // Hold the selector fixed for cross-backend experiments, not as a
-        // prediction of GPU time.
+        // Keep initial admission and hit thresholds fixed. Only replacement
+        // on a two-generation GPU owner uses batched edge prices below.
         let transfer = pixels as u64 * 14 / 100;
         let composite = 4_000 + transfer;
         let skipped = |band: IRect| -> u64 {
@@ -379,8 +421,27 @@ impl Run<'_> {
                 let a = source.top;
                 let b = last.content.top;
                 let c = content.top;
-                ((a < b && b < c) || (a > b && b > c))
-                    && recent().is_some_and(|next| 3 * skipped(next) > 3 * saved + transfer)
+                if !((a < b && b < c) || (a > b && b > c)) {
+                    return false;
+                }
+                let Some(next) = recent() else {
+                    return false;
+                };
+                if !self.can_replace {
+                    return 3 * skipped(next) > 3 * saved + transfer;
+                }
+                // Experimental GPU prices in ns. Don't wait for the back
+                // edge of the previous view to pass a complete row again.
+                let extra: u64 = rows
+                    .iter()
+                    .zip(&now.rows)
+                    .filter(|(_, (_, r))| newly_covered(r, band, content, c - b))
+                    .map(|(r, _)| {
+                        let [commands, glyphs, _] = r.counts;
+                        glyphs as u64 * 100 + commands.min(glyphs) as u64 * 650
+                    })
+                    .sum();
+                3 * extra > pixels as u64 * 7 / 100
             });
             state.age = 0;
             state.stats.hits += 1;

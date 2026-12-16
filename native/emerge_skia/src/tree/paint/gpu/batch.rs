@@ -5,6 +5,43 @@ use super::*;
 use arrayvec::ArrayVec;
 use skia_safe::AutoCanvasRestore;
 
+// Most glyphs in a batch share a strike. Try one slot before hashing the
+// full key, but never trust just the glyph id. The slots share both buffers
+// with the FIFO and lose their references on eviction. Allocate only for
+// batching painters, never on a direct frame or for each individual strike.
+type Slot = Option<(MeshKey, Option<Outline>)>;
+#[derive(Default)]
+pub(super) struct Hot(Option<Box<[Slot; 256]>>);
+impl Hot {
+    fn index(key: MeshKey) -> usize {
+        (key.2 & 255) as usize
+    }
+    fn get(&self, key: MeshKey) -> Option<&Option<Outline>> {
+        let (stored, entry) = self.0.as_ref()?[Self::index(key)].as_ref()?;
+        (*stored == key).then_some(entry)
+    }
+    pub fn fill(&mut self, key: MeshKey, outline: &Option<Outline>) {
+        if matches!(outline, Some(Outline::Batch(..))) {
+            let slots = self
+                .0
+                .get_or_insert_with(|| Box::new([const { None }; 256]));
+            slots[Self::index(key)] = Some((key, outline.clone()));
+        } else if outline.is_none()
+            && let Some(slots) = &mut self.0
+        {
+            slots[Self::index(key)] = Some((key, None));
+        }
+    }
+    pub fn remove(&mut self, key: MeshKey) {
+        if let Some(slots) = &mut self.0 {
+            let slot = &mut slots[Self::index(key)];
+            if matches!(slot, Some((old, _)) if *old == key) {
+                *slot = None;
+            }
+        }
+    }
+}
+
 pub(super) struct Triangles {
     points: Box<[Point]>,
     indices: Box<[u16]>,
@@ -48,7 +85,7 @@ impl GeometryPainter {
         let (mut n, mut m) = (0, 0);
         for (&id, p) in run.ids.iter().zip(run.positions) {
             let key = (run.face, run.size.to_bits(), id);
-            let Some(entry) = self.meshes.get(&key) else {
+            let Some(entry) = self.hot.get(key).or_else(|| self.meshes.get(&key)) else {
                 return false;
             };
             let Some(outline) = entry else {
@@ -118,6 +155,38 @@ impl GeometryPainter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hot_collisions_fall_back_without_extending_fifo_residency() {
+        let face = text::Face::from(Family::Sans);
+        let id = FontRef::new(face.bytes())
+            .unwrap()
+            .charmap()
+            .map('M')
+            .unwrap()
+            .to_u32() as u16;
+        let a = (face, 16f32.to_bits(), id);
+        let b = (face, 18f32.to_bits(), id);
+        let space = (face, a.1, id.wrapping_add(256));
+        let mut painter = GeometryPainter::default();
+        let ink = mesh(face, 16., id, true).unwrap();
+        painter.remember(a, &ink, OUTLINE_BYTES);
+        let bytes = painter.bytes;
+        assert!(painter.hot.get(a).unwrap().is_some());
+        assert!(painter.hot.get(b).is_none());
+        assert!(painter.hot.get(space).is_none());
+        painter.remember(space, &None, bytes);
+        assert!(painter.hot.get(a).is_none());
+        assert!(painter.meshes[&a].is_some());
+        assert!(painter.hot.get(space).unwrap().is_none());
+        painter.remember(b, &mesh(face, 18., id, true).unwrap(), OUTLINE_BYTES);
+        assert!(painter.hot.get(b).unwrap().is_some());
+        // Force both nonempty entries out without touching their hot slot.
+        painter.remember((face, a.1, id + 1), &ink, bytes);
+        assert!(painter.hot.get(b).is_none());
+        assert!(!painter.meshes.contains_key(&b));
+        assert_eq!(painter.bytes, bytes);
+    }
 
     #[test]
     fn warm_batches_charge_both_forms_and_fall_back_before_drawing() {

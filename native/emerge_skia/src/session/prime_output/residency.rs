@@ -253,7 +253,7 @@ impl Port {
     ) -> Result<Export, String> {
         if self.batch_only {
             return device.draw(single, |s| {
-                painter.record_port(s.canvas(), scene, &mut self.cache, None)
+                painter.record_port(s.canvas(), scene, &mut self.cache, false, None)
             });
         }
         if let Some((first, index)) = &mut self.paired {
@@ -286,11 +286,15 @@ impl Port {
             if bypass {
                 return painter.record(s.canvas(), scene);
             }
+            // Price an earlier roll only if both generations fit locally.
+            // Actual capture still has to claim the bytes and prove retirement.
+            let can_replace = a.resident != 0 && a.resident <= a.limit / 2;
             let target = RefCell::new((s.clone(), &mut *a));
             painter.record_port(
                 s.canvas(),
                 scene,
                 &mut self.cache,
+                can_replace,
                 Some(&|rect, renewal| {
                     let mut target = target.borrow_mut();
                     let (surface, account) = &mut *target;

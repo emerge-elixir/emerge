@@ -101,6 +101,8 @@ pub(crate) struct GeometryPainter {
     meshes: HashMap<MeshKey, Option<Outline>>,
     fifo: VecDeque<(MeshKey, usize)>,
     bytes: usize,
+    #[cfg(feature = "bench-diagnostics")]
+    hot: batch::Hot,
     #[cfg(all(test, feature = "bench-diagnostics"))]
     pub(crate) combined: usize,
 }
@@ -121,10 +123,14 @@ impl GeometryPainter {
         while self.fifo.len() >= MAX_OUTLINES || self.bytes > budget - bytes {
             let (old, charge) = self.fifo.pop_front().expect("resident outline");
             self.meshes.remove(&old);
+            #[cfg(feature = "bench-diagnostics")]
+            self.hot.remove(old);
             self.bytes -= charge;
         }
         self.fifo.push_back((key, bytes));
         self.bytes += bytes;
+        #[cfg(feature = "bench-diagnostics")]
+        self.hot.fill(key, outline);
         self.meshes.insert(key, outline.clone());
     }
 
@@ -144,6 +150,7 @@ impl GeometryPainter {
         canvas: &Canvas,
         scene: &Scene,
         cache: &mut PortCache,
+        can_replace: bool,
         capture: Option<&dyn Fn(skia_safe::IRect, bool) -> recording::port::Capture>,
     ) -> Result<(), String> {
         if !cache.begin(scene) {
@@ -151,7 +158,11 @@ impl GeometryPainter {
         }
         // The batch-only control uses the same scene eligibility and glyph
         // painter but never enters port selection, compositing or capture.
-        let run = recording::port::Run { cache, capture };
+        let run = recording::port::Run {
+            cache,
+            capture,
+            can_replace,
+        };
         let mut replay = scene.replay();
         replay.port = capture.map(|_| &run);
         self.record_range(canvas, scene, replay, 0..scene.drawing.commands.len(), true)
@@ -174,7 +185,7 @@ impl GeometryPainter {
         scene: &Scene,
         replay: recording::Replay<'_>,
         range: Range<usize>,
-        _batch: bool,
+        batching: bool,
     ) -> Result<(), String> {
         replay_range(
             canvas,
@@ -182,15 +193,19 @@ impl GeometryPainter {
             replay,
             range,
             &mut |canvas, run, paint| {
+                if batching && canvas.is_clip_empty() {
+                    return Ok(());
+                }
+                // PortCache::begin excludes custom catalogs for both GPU arms.
                 let strike = scene
                     .fonts
                     .as_ref()
+                    .filter(|_| !batching)
                     .map(|f| f.get(text::StrikeKey::new(run.face, run.size)));
                 let custom = strike.and_then(|s| s.outlines());
                 let sampled = strike.and_then(|s| s.sampled_custom_font());
                 #[cfg(feature = "bench-diagnostics")]
-                let batch =
-                    _batch && sampled.is_none() && custom.is_none() && !run.face.synthetic();
+                let batch = batching && !run.face.synthetic();
                 #[cfg(not(feature = "bench-diagnostics"))]
                 let batch = false;
                 #[cfg(feature = "bench-diagnostics")]
