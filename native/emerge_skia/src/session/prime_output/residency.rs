@@ -203,6 +203,7 @@ pub(super) struct Port {
     pub cache: PortCache,
     account: Account,
     paired: Option<(bool, usize)>,
+    batch_only: bool,
     #[cfg(feature = "vulkan")]
     pressure: Option<pressure::Monitor>,
 }
@@ -227,7 +228,8 @@ impl Port {
     }
     // A selector-only control for disjoint jumps. Exclude mount, then
     // alternate blocks of 16 frames in ABBA or BAAB order on one context.
-    pub fn interleave(&mut self, arm: Option<&str>) {
+    pub fn select_arm(&mut self, arm: Option<&str>) {
+        self.batch_only = arm == Some("batch");
         self.paired = match arm {
             Some("abba") => Some((true, 0)),
             Some("baab") => Some((false, 0)),
@@ -249,6 +251,11 @@ impl Port {
         painter: &mut GeometryPainter,
         scene: &Scene,
     ) -> Result<Export, String> {
+        if self.batch_only {
+            return device.draw(single, |s| {
+                painter.record_port(s.canvas(), scene, &mut self.cache, None)
+            });
+        }
         if let Some((first, index)) = &mut self.paired {
             let i = *index;
             *index = index.wrapping_add(1);
@@ -280,11 +287,16 @@ impl Port {
                 return painter.record(s.canvas(), scene);
             }
             let target = RefCell::new((s.clone(), &mut *a));
-            painter.record_port(s.canvas(), scene, &mut self.cache, &|rect, renewal| {
-                let mut target = target.borrow_mut();
-                let (surface, account) = &mut *target;
-                account.capture(surface, rect, renewal)
-            })
+            painter.record_port(
+                s.canvas(),
+                scene,
+                &mut self.cache,
+                Some(&|rect, renewal| {
+                    let mut target = target.borrow_mut();
+                    let (surface, account) = &mut *target;
+                    account.capture(surface, rect, renewal)
+                }),
+            )
         });
         if deferred {
             a.defer_store -= 1;

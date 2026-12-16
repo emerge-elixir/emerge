@@ -134,6 +134,7 @@ impl GeometryPainter {
             scene,
             scene.replay(),
             0..scene.drawing.commands.len(),
+            false,
         )
     }
 
@@ -143,18 +144,17 @@ impl GeometryPainter {
         canvas: &Canvas,
         scene: &Scene,
         cache: &mut PortCache,
-        capture: &dyn Fn(skia_safe::IRect, bool) -> recording::port::Capture,
+        capture: Option<&dyn Fn(skia_safe::IRect, bool) -> recording::port::Capture>,
     ) -> Result<(), String> {
         if !cache.begin(scene) {
             return self.record(canvas, scene);
         }
-        let run = recording::port::Run {
-            cache,
-            capture: Some(capture),
-        };
+        // The batch-only control uses the same scene eligibility and glyph
+        // painter but never enters port selection, compositing or capture.
+        let run = recording::port::Run { cache, capture };
         let mut replay = scene.replay();
-        replay.port = Some(&run);
-        self.record_range(canvas, scene, replay, 0..scene.drawing.commands.len())
+        replay.port = capture.map(|_| &run);
+        self.record_range(canvas, scene, replay, 0..scene.drawing.commands.len(), true)
     }
 
     #[cfg(feature = "bench-diagnostics")]
@@ -165,7 +165,7 @@ impl GeometryPainter {
         cache: &mut layer_probe::LayerCache,
     ) -> Result<(), String> {
         cache.paint(canvas, scene, true, |c, replay, r| {
-            self.record_range(c, scene, replay, r)
+            self.record_range(c, scene, replay, r, false)
         })
     }
     fn record_range(
@@ -174,6 +174,7 @@ impl GeometryPainter {
         scene: &Scene,
         replay: recording::Replay<'_>,
         range: Range<usize>,
+        _batch: bool,
     ) -> Result<(), String> {
         replay_range(
             canvas,
@@ -188,10 +189,8 @@ impl GeometryPainter {
                 let custom = strike.and_then(|s| s.outlines());
                 let sampled = strike.and_then(|s| s.sampled_custom_font());
                 #[cfg(feature = "bench-diagnostics")]
-                let batch = replay.port.is_some()
-                    && sampled.is_none()
-                    && custom.is_none()
-                    && !run.face.synthetic();
+                let batch =
+                    _batch && sampled.is_none() && custom.is_none() && !run.face.synthetic();
                 #[cfg(not(feature = "bench-diagnostics"))]
                 let batch = false;
                 #[cfg(feature = "bench-diagnostics")]

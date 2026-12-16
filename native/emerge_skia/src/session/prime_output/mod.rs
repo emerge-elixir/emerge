@@ -127,7 +127,7 @@ impl Sink {
             let limit = std::env::var("EMERGE_BENCH_PORT_BYTES")
                 .map_or(usize::MAX, |v| v.parse().unwrap_or(0));
             let mut port = residency::Port::new(&device, self.size, limit);
-            port.interleave(arm.to_str());
+            port.select_arm(arm.to_str());
             port
         });
         let mut env = OwnedEnv::new();

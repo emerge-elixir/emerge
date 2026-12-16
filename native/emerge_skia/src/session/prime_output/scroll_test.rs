@@ -37,13 +37,14 @@ pub(in crate::session) fn verify(
         let mut pinned = None;
         let mut check = |producer: &mut Producer,
                          port: &mut Port,
+                         painter: &mut GeometryPainter,
                          trace: &dyn std::fmt::Debug,
                          i: usize,
                          scene: Scene| {
             let reference = producer
                 .draw(false, |s| direct.record(s.canvas(), &scene))
                 .unwrap();
-            let export = port.draw(producer, false, &mut painter, &scene).unwrap();
+            let export = port.draw(producer, false, painter, &scene).unwrap();
             let expected = read(&reference, layout);
             let actual = read(&export, layout);
             assert_eq!(expected.len(), SIZE.0 as usize * SIZE.1 as usize * 4);
@@ -62,11 +63,27 @@ pub(in crate::session) fn verify(
                 pinned = Some((export, expected));
             }
         };
+        let mut batch = GeometryPainter::default();
+        for (trace, _, frames) in port_frames() {
+            let mut port = Port::new(&producer, SIZE, usize::MAX);
+            port.select_arm(Some("batch"));
+            for (i, scene) in frames.enumerate() {
+                check(&mut producer, &mut port, &mut batch, &trace, i, scene);
+            }
+            let stats = port.cache.stats();
+            assert_eq!((stats.candidates, stats.hits, stats.stores), (0, 0, 0));
+        }
+        assert!(batch.combined > 0);
+        eprintln!(
+            "{api} {layout:#x} batch-only combined runs {}",
+            batch.combined
+        );
+        drop(batch);
         for limit in [usize::MAX, 917_504] {
             for (trace, reuse, frames) in port_frames() {
                 let mut port = Port::new(&producer, SIZE, limit);
                 for (i, scene) in frames.enumerate() {
-                    check(&mut producer, &mut port, &trace, i, scene);
+                    check(&mut producer, &mut port, &mut painter, &trace, i, scene);
                 }
                 eprintln!("{api} {layout:#x} trace={trace:?} limit={limit}");
                 port.report();
@@ -91,7 +108,7 @@ pub(in crate::session) fn verify(
                     assert!(hits > 0);
                     port.pause();
                 }
-                check(&mut producer, &mut port, &limit, i, scene);
+                check(&mut producer, &mut port, &mut painter, &limit, i, scene);
                 if limit == 327_680 && i == 5 {
                     // A reversal can reuse the original anchor during the
                     // delay, but the edit on the very next frame cannot.
