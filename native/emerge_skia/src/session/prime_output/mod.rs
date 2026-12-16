@@ -95,7 +95,7 @@ impl Sink {
         let holders = Arc::new(AtomicUsize::new(0));
         let mut painter = crate::tree::GeometryPainter::default();
         #[cfg(feature = "bench-diagnostics")]
-        let mut layer = crate::tree::LayerCache::prime(owner.api == "opengl");
+        let mut layer = crate::tree::LayerCache::prime();
         let mut env = OwnedEnv::new();
         let result = tree_actor::run(owner, &wake, None, || {
             ready
@@ -214,7 +214,12 @@ impl Producer {
         };
         #[cfg(feature = "vulkan")]
         if matches!(api, "auto" | "vulkan")
-            && let Some((mut d, report)) = device::Device::probe(Some(&path), size, api == "auto")?
+            && let Some((mut d, report)) = device::Device::probe(
+                Some(&path),
+                size,
+                api == "auto",
+                Some(owner.admission.media_quota()),
+            )?
         {
             d.timer = stats::gpu::VkTimer::primary(&owner.stats, &d.dev);
             return Ok((Self::Vk(Box::new(d)), Selected::Vk(report)));

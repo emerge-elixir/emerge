@@ -23,21 +23,34 @@ pub(super) fn probe(
         c.draw_rect(skia_safe::Rect::from_xywh(1., 2., 1., 1.), &p);
         Ok(())
     })?;
+    let crop = Rect {
+        x: 1,
+        y: 2,
+        width: 2,
+        height: 1,
+    };
+    let px = read(acquire(&export, (4, 4), crop)?)?;
+    if px != [17, 59, 101, 128, 0, 0, 255, 255] {
+        return Err(format!("Vulkan PRIME crop mismatch: {px:?}"));
+    }
+    Ok(())
+}
+
+pub(super) fn acquire(
+    export: &crate::session::prime_output::export::Export,
+    (width, height): (u32, u32),
+    visible_rect: Rect,
+) -> Result<Acquired, String> {
     let descriptor = FrameDescriptor {
-        coded_width: 4,
-        coded_height: 4,
-        visible_rect: Rect {
-            x: 1,
-            y: 2,
-            width: 2,
-            height: 1,
-        },
+        coded_width: width,
+        coded_height: height,
+        visible_rect,
         acquire_sync: export.acquire.clone(),
         storage: Storage::DmaBuf(export.descriptor.clone()),
     };
     let fmt = Format {
-        width: 4,
-        height: 4,
+        width,
+        height,
         storage: StorageFormat::DmaBuf(DmaBufFormat {
             fourcc: AB24,
             modifier: ModifierPolicy::Explicit(0),
@@ -54,9 +67,5 @@ pub(super) fn probe(
         Some(fmt),
         false,
     )?;
-    let px = read(p.acquire()?)?;
-    if px != [17, 59, 101, 128, 0, 0, 255, 255] {
-        return Err(format!("Vulkan PRIME crop mismatch: {px:?}"));
-    }
-    Ok(())
+    p.acquire()
 }

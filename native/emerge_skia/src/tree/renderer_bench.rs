@@ -1,7 +1,7 @@
 //! Keep the sealed scene and the painter private to the renderer.
 use super::{Scene, Tree};
 
-pub struct Frame(Scene);
+pub struct Frame(pub(crate) Scene);
 
 impl Frame {
     pub fn sequence<const N: usize>(updates: [&[u8]; N]) -> [Self; N] {
@@ -25,7 +25,7 @@ impl Frame {
 
 /// Forced panel experiment, including the same fresh target as Frame::pixels.
 #[derive(Default)]
-pub struct CachedReplay(super::paint::layer_probe::LayerCache);
+pub struct CachedReplay(pub(crate) super::paint::layer_probe::LayerCache);
 
 impl CachedReplay {
     pub fn pixels(&mut self, frame: &Frame) -> Vec<u8> {

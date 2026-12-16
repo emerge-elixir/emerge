@@ -1,24 +1,35 @@
-//! Render directly to a linear Vulkan image, release to EXTERNAL and export
-//! its sync file. Each exported allocation is immutable: no producer reuse
-//! can race a late holder. Only file descriptors leave the device thread.
+//! Compose on a private GPU surface, then overwrite a fresh linear image,
+//! release to EXTERNAL and export its sync file. Reuse only the private
+//! surface. No producer reuse can race a late holder of an exported image.
 use super::export::Export;
 use crate::session::stats::gpu::VkTimer;
 use crate::vk_window::selection_node::open_selection_node;
 use crate::{
     session::{DeviceReport, DrmReport},
+    tree::storage::{Grant, Quota},
     vk_window::{
         device::{ExactDeviceRequirements, VulkanDevice},
         export::ExportableSyncFdSemaphore,
         external_image::{EXPORTED_PRIME_IMAGE_USAGE, ExportedDmaBufImage},
-        ganesh::{GaneshContext, TargetImageState, VulkanTargetFormat, VulkanTargetSurface},
+        ganesh::{
+            GaneshContext, TargetImageState, VulkanTargetFormat, VulkanTargetSurface,
+            text_surface_props,
+        },
         instance::VulkanInstance,
         raw,
     },
 };
 use ash::vk;
-use skia_safe::{Canvas, gpu};
+use skia_safe::{
+    AlphaType, BlendMode, Canvas, Color, ColorType, ImageInfo, Paint, SamplingOptions, Surface, gpu,
+};
 use std::{os::fd::BorrowedFd, sync::Arc};
 struct Context {
+    // Drop the surface before shutting down its Ganesh context.
+    composition: Surface,
+    _composition_grant: Option<Grant>,
+    #[cfg(feature = "bench-diagnostics")]
+    verify: bool,
     ctx: GaneshContext,
     signal: ExportableSyncFdSemaphore,
 }
@@ -33,12 +44,15 @@ pub(in crate::session) struct Device {
 impl Device {
     #[cfg(feature = "wayland")]
     pub fn new(path: Option<&str>, size: (u32, u32)) -> Result<(Self, DeviceReport), String> {
-        Self::probe(path, size, false)?.ok_or_else(|| "no compatible Vulkan PRIME producer".into())
+        // Standalone import qualification has no session or media quota.
+        Self::probe(path, size, false, None)?
+            .ok_or_else(|| "no compatible Vulkan PRIME producer".into())
     }
     pub fn probe(
         path: Option<&str>,
         size: (u32, u32),
         optional: bool,
+        quota: Option<&Quota>,
     ) -> Result<Option<(Self, DeviceReport)>, String> {
         let (_fd, path, node) = open_selection_node(path)?;
         let Some(instance) = VulkanInstance::probe(&[], optional)? else {
@@ -86,12 +100,40 @@ impl Device {
             .fd_allocation_size()
             .try_into()
             .map_err(|_| "PRIME allocation exceeds usize")?;
-        let ctx = GaneshContext::new(&dev)?;
+        let mut ctx = GaneshContext::new(&dev)?;
+        let info = ImageInfo::new(
+            (size.0 as i32, size.1 as i32),
+            ColorType::RGBA8888,
+            AlphaType::Premul,
+            None,
+        );
+        // One surface per producer, independent of exported reader credits.
+        let grant = quota
+            .map(|q| q.reserve_reader(info.compute_min_byte_size()))
+            .transpose()?;
+        let composition = gpu::surfaces::render_target(
+            ctx.direct_context_mut()?,
+            gpu::Budgeted::Yes,
+            &info,
+            None,
+            gpu::SurfaceOrigin::TopLeft,
+            Some(&text_surface_props()),
+            false,
+            false,
+        )
+        .ok_or("cannot allocate Vulkan PRIME composition surface")?;
         let signal = ExportableSyncFdSemaphore::new(dev.clone())?;
         Ok(Some((
             Self {
                 timer: VkTimer::disabled(),
-                gpu: Some(Box::new(Context { ctx, signal })),
+                gpu: Some(Box::new(Context {
+                    composition,
+                    _composition_grant: grant,
+                    ctx,
+                    signal,
+                    #[cfg(feature = "bench-diagnostics")]
+                    verify: std::env::var_os("EMERGE_BENCH_VERIFY").is_some(),
+                })),
                 first: Some(first),
                 bytes,
                 dev,
@@ -129,9 +171,30 @@ impl Device {
             gpu::vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT,
         )?;
         let s = target.surface_mut();
-        s.canvas().clear(skia_safe::Color::TRANSPARENT);
         let result = (|| {
-            paint(s.canvas())?;
+            // Multi-draw rendering on a linear DMA-BUF intermittently lost
+            // pixel pairs on RADV, even on direct replay. Do all blending
+            // on Ganesh's render target. Src must replace even transparent
+            // pixels; the exported allocation has undefined prior contents.
+            let composition = &mut gpu.composition;
+            {
+                let canvas = composition.canvas();
+                let _scope = skia_safe::AutoCanvasRestore::guard(canvas, true);
+                canvas.clear(Color::TRANSPARENT);
+                paint(canvas)?;
+            }
+            let mut copy = Paint::default();
+            copy.set_blend_mode(BlendMode::Src);
+            composition.draw(
+                s.canvas(),
+                (0., 0.),
+                SamplingOptions::default(),
+                Some(&copy),
+            );
+            #[cfg(feature = "bench-diagnostics")]
+            if gpu.verify {
+                verify_copy(composition, s)?;
+            }
             let state = gpu::vk::mutable_texture_states::new_vulkan(
                 gpu::vk::ImageLayout::GENERAL,
                 video_interop::vulkan::DMA_BUF_EXTERNAL_QUEUE_FAMILY,
@@ -184,4 +247,19 @@ impl Device {
         }
         result
     }
+}
+
+#[cfg(feature = "bench-diagnostics")]
+fn verify_copy(source: &mut Surface, export: &mut Surface) -> Result<(), String> {
+    let info = source.image_info();
+    let read = |s: &mut Surface| {
+        let mut pixels = vec![0; info.compute_min_byte_size()];
+        s.read_pixels(&info, &mut pixels, info.min_row_bytes(), (0, 0))
+            .then_some(pixels)
+            .ok_or("Vulkan PRIME readback failed")
+    };
+    if read(source)? != read(export)? {
+        return Err("Vulkan PRIME export differs from composition".into());
+    }
+    Ok(())
 }

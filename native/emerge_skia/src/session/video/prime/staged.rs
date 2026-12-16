@@ -18,7 +18,13 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use video_interop::{Format, OwnedFrame};
-#[cfg(all(feature = "drm", feature = "vulkan"))]
+#[cfg(all(
+    feature = "vulkan",
+    any(
+        feature = "drm",
+        all(test, feature = "wayland", feature = "bench-diagnostics")
+    )
+))]
 #[path = "vulkan.rs"]
 mod vulkan;
 use layout::{Acquired, Input};

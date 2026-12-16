@@ -1,4 +1,76 @@
 use super::*;
+
+// Check the actual DMA-BUF after fence handoff, without a Skia readback
+// flushing or otherwise changing the producer's draw sequence.
+#[cfg(all(feature = "wayland", feature = "vulkan", feature = "bench-diagnostics"))]
+#[test]
+#[ignore = "requires an explicit Vulkan render node with mappable PRIME buffers"]
+fn vulkan_prime_counter_matches_direct_after_export() {
+    use crate::{
+        session::{
+            prime_output::{device::Device, export::Export},
+            video::prime::packed,
+        },
+        tree::{
+            GeometryPainter,
+            renderer_bench::{CachedReplay, Frame},
+        },
+    };
+    let node = std::env::var("EMERGE_DRM_TEST_RENDER_NODE").unwrap();
+    let size = (1200, 960);
+    let bytes = 1200 * 960 * 4;
+    let quota = crate::tree::storage::Storage::with_limits(0, 0, bytes).media;
+    let (mut device, _) = Device::probe(Some(&node), size, false, Some(&quota))
+        .unwrap()
+        .unwrap();
+    assert_eq!(quota.bytes(), (bytes, bytes));
+    let dev = device.dev.clone();
+    let read = |export: &Export| {
+        let rect = video_interop::Rect {
+            x: 0,
+            y: 0,
+            width: size.0,
+            height: size.1,
+        };
+        let acquired = packed::acquire(export, size, rect).unwrap();
+        vulkan::read(&dev, acquired).unwrap()
+    };
+    let load = |name: &str| std::fs::read(format!("../../bench/renderer/{name}")).unwrap();
+    let frames = Frame::sequence([&load("panel.emrg"), &load("counter.patch")]);
+    let mut painter = GeometryPainter::default();
+    let pinned = frames.each_ref().map(|frame| {
+        device
+            .draw(false, |canvas| painter.record(canvas, &frame.0))
+            .unwrap()
+    });
+    let reference = pinned.each_ref().map(read);
+    assert!(reference[0] != reference[1]);
+    let mut cache = CachedReplay::default();
+    cache.0.disjoint_prefix = true;
+    for i in 0..512 {
+        let index = i % 2;
+        let export = device
+            .draw(false, |canvas| {
+                painter.record_probe(canvas, &frames[index].0, &mut cache.0)
+            })
+            .unwrap();
+        assert!(
+            read(&export) == reference[index],
+            "different Vulkan PRIME pixels at frame {i}"
+        );
+    }
+    assert_eq!(cache.hits(), 510);
+    drop(cache);
+    drop(device);
+    assert_eq!(quota.bytes(), (0, bytes));
+    for (export, expected) in pinned.iter().zip(reference) {
+        assert!(
+            read(export) == expected,
+            "a later draw modified a leased export"
+        );
+    }
+}
+
 #[cfg(all(feature = "drm", feature = "vulkan"))]
 impl Port {
     pub(in crate::session) fn check_on(&self, node: &str) -> Image {

@@ -228,7 +228,7 @@ pub(crate) struct LayerCache {
     verify: bool,
     // Opt in only for fixtures whose earlier ink is disjoint. SrcOver on
     // arbitrary earlier ink need not round like direct replay.
-    disjoint_prefix: bool,
+    pub(crate) disjoint_prefix: bool,
 }
 impl LayerCache {
     #[cfg(test)]
@@ -239,15 +239,12 @@ impl LayerCache {
         }
     }
     #[cfg(all(target_os = "linux", any(feature = "opengl", feature = "vulkan")))]
-    pub(crate) fn prime(explicit_gl: bool) -> Option<Self> {
+    pub(crate) fn prime() -> Option<Self> {
         std::env::var_os("EMERGE_BENCH_LAYER")?;
         Some(Self {
             trace_only: std::env::var_os("EMERGE_BENCH_TRACE_ONLY").is_some(),
             verify: std::env::var_os("EMERGE_BENCH_VERIFY").is_some(),
-            // The disjoint counter failed byte comparison on Vulkan. Keep
-            // even auto-selected devices on the command-zero path.
-            disjoint_prefix: explicit_gl
-                && std::env::var_os("EMERGE_BENCH_DISJOINT_PREFIX").is_some(),
+            disjoint_prefix: std::env::var_os("EMERGE_BENCH_DISJOINT_PREFIX").is_some(),
             ..Self::default()
         })
     }
@@ -361,8 +358,8 @@ impl LayerCache {
         if b != end {
             draw(canvas, b..end)?;
         }
-        // Validation runs only. Read the actual export target both times,
-        // not an approximate CPU rendering or a differently configured FBO.
+        // Read both results from the same GPU target. Vulkan additionally
+        // checks its final source copy into the linear export image.
         if self.verify {
             let read = || {
                 let mut pixels = vec![0; bytes];

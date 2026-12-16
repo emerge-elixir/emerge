@@ -276,7 +276,13 @@ impl Chroma {
     }
 }
 impl Input {
-    #[cfg(all(feature = "drm", feature = "vulkan"))]
+    #[cfg(all(
+        feature = "vulkan",
+        any(
+            feature = "drm",
+            all(test, feature = "wayland", feature = "bench-diagnostics")
+        )
+    ))]
     pub fn finish_rgb(&self, bytes: &mut [u8], bgra: bool) {
         if !bgra && self.alpha == AlphaMode::Premultiplied {
             return;

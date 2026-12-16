@@ -6,7 +6,7 @@ use skia_safe::{
     gpu::{self, SurfaceOrigin, backend_render_targets, direct_contexts, surfaces, vk as sk_vk},
 };
 
-fn text_surface_props() -> skia_safe::SurfaceProps {
+pub(crate) fn text_surface_props() -> skia_safe::SurfaceProps {
     skia_safe::SurfaceProps::new(
         skia_safe::SurfacePropsFlags::default(),
         skia_safe::PixelGeometry::RGBH,
