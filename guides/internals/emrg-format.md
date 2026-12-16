@@ -258,7 +258,9 @@ and the historical rollout. No extension or family bits are exchanged.
   the same channel’s sampled gradient. Detached output uses key zero.
   A file background repeated with identical source and fit across regular rows
   binds once to the box. Tags `15` and `17` (solid) and `31`–`35` may share
-  those rows. This does not make the file a foreground or an entrance key.
+  those rows, including alongside disjoint paint or eligible El pixel changes.
+  A file-only table needs no pulse; keep the change timing when folding it.
+  This does not make the file a foreground or an entrance key.
 - **Entrance (`66`).** Only a new live attachment captures an entrance; later
   edits cannot replay it. Bounded paint entrances can run on layout containers,
   images, SVGs, videos, text editors and sliders. On an eligible El, a change

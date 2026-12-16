@@ -1590,7 +1590,6 @@ defmodule EmergeSkia.FeatureProjection do
                 :svg_color,
                 :box_shadow
               ] == [] and
-            not match?({:image, _, _}, first[:background]) and
             extended_regular?(kind, attrs, spec)))
   end
 

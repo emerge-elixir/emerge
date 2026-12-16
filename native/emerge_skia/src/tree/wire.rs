@@ -1777,7 +1777,11 @@ fn decode_funded(
     if live && disjoint {
         let (at, change) = declared_change.unwrap();
         let demand = a.motion_effect.paint_demand();
-        if let MotionEffect::ChangeGroup(mask, _) = change {
+        if !a.animation.sampled() {
+            // Folding a constant file-only table leaves just the change clock.
+            a.animation.set_offset(at);
+            a.motion_effect = change;
+        } else if let MotionEffect::ChangeGroup(mask, _) = change {
             // No exit can coexist here. Preserve the exact authored
             // scalar offsets and the largest intermediate material charge.
             a.secondary_policy_at = at as u32;

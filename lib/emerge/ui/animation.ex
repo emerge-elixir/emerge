@@ -447,7 +447,8 @@ defmodule Emerge.UI.Animation do
 
   On the same box, regular keyframes can animate solid colors, gradients,
   shadows, paint transforms and opacity, or the tint of an SVG. The two
-  animations must control different fields. Keep this combination separate
+  animations must control different fields. The regular keyframes can also
+  repeat the same background file and fit. Keep this combination separate
   from scroll ports, layout transforms, entrances and exits. Hover, focus
   and press can still set solid colors and opacity.
 

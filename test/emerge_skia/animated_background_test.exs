@@ -11,7 +11,7 @@ defmodule EmergeSkia.AnimatedBackgroundTest do
 
   defp scene(kind, attrs, w \\ 20) do
     column([width(px(80)), height(px(48))], [
-      owner(kind, [width(px(w)), height(px(24)) | attrs])
+      owner(kind, [if(w, do: width(px(w))), height(px(24)) | attrs])
     ])
   end
 
@@ -97,6 +97,62 @@ defmodule EmergeSkia.AnimatedBackgroundTest do
       :ok = Headless.move(r, 70, 42)
       :ok = EmergeSkia.send_input(r, {:focus, false})
       Headless.pixels_matching(&(&1 == last))
+    end
+  end
+
+  for kind <- [:el, :row, :svg], policy <- [:reject, :warn_and_skip], fade <- [false, true] do
+    test "#{policy} keeps #{kind} file keys with a paint change (fade: #{fade})" do
+      art = Background.tiled("test_assets/alpha_grid.png")
+      ink = fn a -> if unquote(fade), do: [art, Transform.alpha(a)], else: [art] end
+      run = Animation.animate([ink.(1), ink.(0.5)], 500, :linear)
+      w = if unquote(kind != :el), do: 40
+      build = fn attrs -> scene(unquote(kind), attrs, w) end
+
+      target = fn dx ->
+        if unquote(kind == :el), do: width(px(40 + dx)), else: Transform.move_x(dx)
+      end
+
+      transition = fn x ->
+        build.([
+          run,
+          Animation.change([target.(x)], 300, :linear),
+          Interactive.mouse_over([Background.color(:cyan)]),
+          Event.on_click(:art)
+        ])
+      end
+
+      render = fn attrs -> still(build.(attrs), assets: [decode_at_size: false]) end
+      start = render.([target.(0) | ink.(1)])
+      finish = render.([target.(12) | ink.(0.5)])
+      assert finish != start
+
+      assert still(transition.(12), assets: [decode_at_size: false]) ==
+               render.([target.(12) | ink.(1)])
+
+      {pid, r} =
+        Headless.mount({80, 48}, fn -> transition.(0) end, [],
+          unsupported_features: unquote(policy)
+        )
+
+      [box] = Headless.accepted_state(pid, 1).vdom.children
+      assert %{animate: _, animate_change: _} = box.attrs
+      Headless.pixels_matching(&(&1 == start))
+      send(pid, {:scene, fn -> transition.(12) end})
+      Headless.pixels_matching(&(&1 != start and &1 != finish))
+      Headless.pixels_matching(&(&1 == finish))
+      :ok = Headless.move(r, 32, 12)
+
+      covered =
+        render.([
+          target.(12),
+          Background.color(:cyan),
+          Transform.alpha(if(unquote(fade), do: 0.5, else: 1))
+        ])
+
+      assert covered != finish
+      Headless.pixels_matching(&(&1 == covered))
+      :ok = Headless.move(r, 70, 42)
+      Headless.pixels_matching(&(&1 == finish))
     end
   end
 

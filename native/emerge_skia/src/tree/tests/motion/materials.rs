@@ -1476,6 +1476,96 @@ fn a_constant_file_backdrop_uses_ordinary_artwork_while_alpha_changes() {
 }
 
 #[test]
+fn a_constant_file_with_or_without_regular_ink_keeps_the_installed_change_clock() {
+    use super::super::images::{GRID, load, loader, path};
+    let art = |fit| [vec![12, 2], path(GRID)[1..].to_vec(), vec![fit]].concat();
+    let at = Instant::now();
+    let mut l = loader();
+    for (kind, field, headroom) in [(4, "width", 0), (1, "move_x", 80)] {
+        let attrs = |dx: f64, fields: &[Bytes]| {
+            let (w, x) = if kind == 4 { (40. + dx, 0.) } else { (40., dx) };
+            block(
+                &[
+                    &[px(1, w), px(2, 24.), number(31, x), vec![40, 1]][..],
+                    fields,
+                ]
+                .concat(),
+            )
+        };
+        let doc = |a| {
+            upload(&[
+                node(1, 1, block(&[px(1, 96.), px(2, 32.)]), &[2]),
+                node(2, kind, a, &[]),
+            ])
+        };
+        for fade in [true, false] {
+            let policy = |fit| {
+                let rows = if fade {
+                    [
+                        block(&[art(2), number(35, 1.)]),
+                        block(&[number(35, 0.5), art(fit)]),
+                    ]
+                } else {
+                    [block(&[art(2)]), block(&[art(fit)])]
+                };
+                vec![
+                    keyframes(&rows, 100., "linear", if fade { &[0] } else { &[1] }),
+                    sidebar::policy(field, 100., "linear"),
+                ]
+            };
+            let mut p = Publisher::new(headroom);
+            let mut t = Tree::for_session(headroom);
+            p.apply(&doc(attrs(0., &policy(2))), 1.)
+                .unwrap()
+                .install_at(&mut t, at);
+            load(&mut t, &mut l);
+            frame(&mut t, at, 96., 32.).size_frame.observe(at);
+            t.motion_endpoints().observe(at);
+            assert_eq!(t.motion_active(), fade, "unchanging artwork needs no pulse");
+            // Retarget a quarter of the way through regular ink, not at key zero.
+            let start = at + Duration::from_millis(25);
+            let goal = attrs(32., &policy(2));
+            p.apply(&set(2, kind, goal.clone()), 1.)
+                .unwrap()
+                .install_at(&mut t, start);
+            let mut ordinary = |a| {
+                let mut d = Tree::default();
+                d.upload(&doc(a)).unwrap();
+                load(&mut d, &mut l);
+                frame(&mut d, at, 96., 32.).rasterize().unwrap()
+            };
+            assert!(ordinary(goal) == ordinary(attrs(32., &[art(2)])));
+            let pins = [0, 25, 50, 75, 100].map(|ms| {
+                let time = start + Duration::from_millis(ms);
+                let s = frame(&mut t, time, 96., 32.);
+                s.size_frame.observe(time);
+                t.motion_endpoints().observe(time);
+                let dx = 32. * ms as f64 / 100.;
+                let alpha = if fade {
+                    1. - 0.5 * (25 + ms).min(100) as f64 / 100.
+                } else {
+                    1.
+                };
+                let plain = ordinary(attrs(dx, &[art(2), number(35, alpha)]));
+                (s, plain, dx as f32)
+            });
+            assert!(!t.motion_active());
+            let bad = attrs(32., &policy(0));
+            assert!(p.apply(&set(2, kind, bad.clone()), 1.).is_err());
+            assert!(Tree::default().upload(&doc(bad)).is_err());
+            for (s, plain, dx) in pins {
+                assert!(s.rasterize().unwrap() == plain, "{field} {fade} {dx}");
+                let (_, id, x, y) = s.hits.target_at(s.viewport, dx + 4., 3.).unwrap();
+                assert_eq!(
+                    (id, x, y),
+                    (2, if kind == 4 { f64::from(dx) + 4. } else { 4. }, 3.)
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn a_file_table_turns_with_its_host_and_freezes_at_the_installed_resize_cut() {
     use super::super::images::{GRID, load, loader, path};
     let art = [vec![12, 2], path(GRID)[1..].to_vec(), vec![2]].concat();

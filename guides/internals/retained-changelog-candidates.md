@@ -104,6 +104,7 @@ branch stays in [API parity](../../plans/api-parity.md).
 - [D99](retained-decisions.md#d99-pair-compound-paint-with-independent-changes): El can combine gradients, shadows, paint transforms and opacity in one regular animation while independently changing other paint properties or pixel dimensions. [Both policies and transformed clicks](../../test/emerge_skia/regular_materials_test.exs).
 - [D100](retained-decisions.md#d100-pair-independent-scalar-paint-clocks-on-painted-boxes): Regular solid colors, paint transforms and opacity can accompany changes to other paint properties on layout containers, media and controls. [Retained editor and Slider input](../../native/emerge_skia/src/tree/tests/motion/transforms.rs).
 - [D101](retained-decisions.md#d101-pair-gradients-and-shadows-with-paint-changes-on-painted-boxes): Regular gradients, shadows and SVG tint can run alongside changes to other paint properties on layout containers, media and controls. [Both policies and SVG tint ownership](../../test/emerge_skia/block_paint_animation_test.exs).
+- [D102](retained-decisions.md#d102-keep-a-constant-file-background-beside-an-independent-change): A regular animation that repeats the same background file and fit can accompany changes to other paint properties or eligible El pixel dimensions. [Tiled images, independent timing and interaction](../../test/emerge_skia/animated_background_test.exs).
 
 ## Verified fix candidates
 

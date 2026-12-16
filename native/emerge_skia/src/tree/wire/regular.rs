@@ -1019,7 +1019,9 @@ impl Spec {
     // These rows read no layout operand. The regular writer and a literal
     // dimension change can therefore share a pose without sharing a clock.
     pub(super) fn independent_paint(self, r: &Reach) -> bool {
-        self.material.is_some_and(|t| !t.compound()) || r.only_paint_and_metrics() && !r.metrics()
+        self.material.is_some_and(|t| !t.compound())
+            || r.only_paint_and_metrics() && !r.metrics()
+            || r.backdrop.is_some() && r.only(PAINT_FIELDS)
     }
     // On introduction of a second clock the old declaration may not carry
     // a paired effect. Inspect its validated regular row, not its current pose.
