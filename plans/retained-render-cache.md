@@ -210,6 +210,19 @@ payload. Keep only the simplest winning representation per measured backend.
 
 ### Scroll containers
 
+[Forced CPU scrolls][visible] compared rows, one captured port and 64 px
+strips. On Cards, replacing the overlap with `Src` cut median / p95 by
+54.6% / 53.8% on reversal and 43.2% / 35.2% while advancing. Blending the
+same strips instead regressed reversal by over 5%. The full visibility
+observer also costs over 5% here. Don't ship either as the default policy.
+
+Next, test one port-level decision. Seal reach with the recording, prove
+an unchanged uniform backdrop without scanning the target, and measure
+selection and invalidation under churn. Keep transparent text, unknown
+backdrops and uncertain sampling direct. The forced probe uses the current
+writer, a separately verified backdrop and static content. It does not
+qualify installed readers, GPU paths or automatic caching.
+
 - [ ] Hook [Window and selected segments][window] after existing projection.
       Compare direct replay, whole local rows, then fixed content-space strips
       or tiles spanning rows under **equal byte caps**. Keep the port clip,
