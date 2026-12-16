@@ -554,7 +554,6 @@ impl MotionEffect {
 struct AnimationDecl(u32);
 impl AnimationDecl {
     const EXIT: u32 = 1 << 31;
-    const BORDER_EXIT: u32 = 1 << 26;
     const SCALE: u32 = 1 << 27;
     const BORDER: u32 = 1 << 28;
     const WIDE_GAP: u32 = 1 << 29;
@@ -566,14 +565,14 @@ impl AnimationDecl {
         self.offset() != 0
     }
     fn offset(self) -> usize {
-        (self.0 & (Self::BORDER_EXIT - 1)) as usize
+        (self.0 & (Self::SCALE - 1)) as usize
     }
     fn set_offset(&mut self, offset: usize) {
         const {
-            assert!(wire::MAX_BYTES <= AnimationDecl::BORDER_EXIT as usize);
+            assert!(wire::MAX_BYTES < AnimationDecl::SCALE as usize);
         }
         debug_assert!(offset > 0 && offset < wire::MAX_BYTES);
-        self.0 = (self.0 & (Self::EXIT | Self::BORDER_EXIT)) | offset as u32;
+        self.0 = (self.0 & Self::EXIT) | offset as u32;
     }
     fn declare_exit(&mut self) {
         self.0 |= Self::EXIT;
@@ -601,6 +600,7 @@ struct Attrs {
     // a regular material table cannot follow a captured entrance.
     shape_at: [u32; 4],
     secondary_policy_at: u32, // exit spec + flags, or the change table for an exit-free paired group
+    exit_inks: wire::regular::Materials,
 
     // Admission also checks operands masked by a tighter bound. This is not a layout input.
     largest_length_px: f64,
@@ -679,19 +679,12 @@ impl Attrs {
     // A block is at most 64 MiB, so every field offset fits below bit 26.
     const GRADIENT_EXIT: u32 = 1 << 26;
     const FILE_EXIT: u32 = 1 << 27;
-    const BACKGROUND_EXIT: u32 = 1 << 28;
     const CONTENT_EXIT: u32 = 1 << 29;
-    fn border_exit(&self) -> bool {
-        self.animation.0 & AnimationDecl::BORDER_EXIT != 0
-    }
     fn gradient_exit(&self) -> bool {
         self.secondary_policy_at & Self::GRADIENT_EXIT != 0
     }
     fn file_exit(&self) -> bool {
         self.secondary_policy_at & Self::FILE_EXIT != 0
-    }
-    fn background_exit(&self) -> bool {
-        self.secondary_policy_at & Self::BACKGROUND_EXIT != 0
     }
     fn content_exit(&self) -> bool {
         self.secondary_policy_at & Self::CONTENT_EXIT != 0

@@ -2386,6 +2386,9 @@ impl Layers {
             .is_none_or(|p| p.frame != f || p.clip != clip || p.boundary != outer)
             || (a.posed() && child_clip_changed);
         let color_changed = old.is_none_or(|p| p.color != color || p.gradient != gradient);
+        if color_changed && a.animation.has_exit() {
+            self.exits.changed(k);
+        }
         let space_changed =
             old.is_none_or(|p| p.transformed != next.transformed || p.zoom != next.zoom);
         let inputs_changed =

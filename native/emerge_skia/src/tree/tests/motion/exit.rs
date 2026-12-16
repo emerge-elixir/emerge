@@ -4,6 +4,7 @@ use super::*;
 mod backgrounds;
 mod cohorts;
 mod disclosure;
+mod fonts;
 mod gradients;
 mod identity;
 mod list_row;

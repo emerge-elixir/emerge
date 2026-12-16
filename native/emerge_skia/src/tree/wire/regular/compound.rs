@@ -2,14 +2,27 @@
 //! offsets or copies are kept on passive mounts or accumulated across frames.
 use super::*;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub(in crate::tree) struct Materials(u8);
 const COMPOUND: u8 = 128;
 impl Materials {
-    pub(super) fn exit_inks(a: &Attrs) -> Self {
-        let background = u8::from(a.background_exit()) << Material::Background as u8;
-        let border = u8::from(a.border_exit()) << Material::Border as u8;
-        Self(COMPOUND | background | border)
+    pub(super) fn exit_inks(reach: &Reach) -> Self {
+        [12, 15, 17]
+            .into_iter()
+            .filter(|&tag| reach.has(tag))
+            .fold(Self::default(), |mask, tag| {
+                let kind = Material::for_tag(tag).unwrap();
+                Self(COMPOUND | mask.0 | Self::from(kind).0)
+            })
+    }
+    pub fn check_sources(self, a: &Attrs, raw: &[u8]) -> Result<()> {
+        if self.0 == 0 {
+            return Ok(());
+        }
+        for kind in self.kinds() {
+            kind.source_span(a).check_exit_stops(raw)?;
+        }
+        Ok(())
     }
     pub fn compound(self) -> bool {
         self.0 & COMPOUND != 0

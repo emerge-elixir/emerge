@@ -141,6 +141,57 @@ defmodule EmergeSkia.LiveExitTest do
   end
 
   for policy <- [:reject, :warn_and_skip] do
+    test "#{policy} exits from the inherited hover gradient rather than a new parent color" do
+      source = Font.color(gradient([:red, :yellow, :red], 0))
+      target = Font.color(gradient([:blue, :cyan], 90))
+      exit = Animation.animate_exit([[Font.color(:green)], [target]], 500, :linear)
+
+      scene = fn parent, fields ->
+        kids = if fields, do: [el([key(:card) | fields], text("Hello"))], else: []
+        row([width(fill()), height(fill()) | parent], kids)
+      end
+
+      attrs = [Font.color(:black), Interactive.mouse_over([source])]
+      first = detached(scene.([source], []))
+
+      {pid, r} =
+        Headless.mount({80, 16}, fn -> scene.(attrs, [exit]) end, [],
+          unsupported_features: unquote(policy)
+        )
+
+      assert Headless.pixels() == detached(scene.(attrs, [exit]))
+      Headless.move(r, 10, 5)
+      Headless.pixels_matching(&(&1 == first))
+      send(pid, {:scene, fn -> scene.([Font.color(:white)], nil) end})
+      assert Headless.pixels() == first
+
+      Headless.pixels_matching(fn pixels ->
+        Enum.any?(for(<<r, _, b, 255 <- pixels>>, do: {r, b}), fn {r, b} ->
+          b in 40..210 and (r + b) in 254..256
+        end)
+      end)
+
+      Headless.pixels_matching(&(&1 == :binary.copy(<<0>>, 80 * 16 * 4)))
+    end
+
+    test "#{policy} validates later font stops and retains the accepted revision for retry" do
+      scene = fn name ->
+        exit =
+          Animation.animate_exit(
+            [[Font.color(:green)], [Font.color(gradient([name, :cyan], 90))]],
+            450,
+            :linear
+          )
+
+        strip_with([
+          el([key(:card), width(px(24)), height(fill()), Font.color(:red), exit], text("Hi"))
+        ])
+      end
+
+      exit_after_rejected_patch(unquote(policy), scene, :blue)
+      Headless.pixels_matching(&(ink(&1, 0) == <<0, 0, 255, 255>>))
+    end
+
     test "#{policy} starts a border exit from clear and does not change the inset" do
       scene = fn name ->
         exit = Animation.animate_exit([[Border.color(:red)], [Border.color(name)]], 450, :linear)

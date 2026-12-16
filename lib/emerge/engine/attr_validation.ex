@@ -302,7 +302,7 @@ defmodule Emerge.Engine.AttrValidation do
       |> Enum.reduce(%{}, fn {attrs, index}, counts ->
         attrs =
           if owner_name == "animate_exit",
-            do: Map.drop(attrs, [:background, :border_color]),
+            do: Map.drop(attrs, [:background, :border_color, :font_color]),
             else: attrs
 
         attrs
@@ -544,7 +544,7 @@ defmodule Emerge.Engine.AttrValidation do
          {:color_gradient, _, _},
          _index
        )
-       when key in [:background, :border_color],
+       when key in [:background, :border_color, :font_color],
        do: :ok
 
   defp validate_animation_compatibility!(owner_name, :background, first, other, index) do

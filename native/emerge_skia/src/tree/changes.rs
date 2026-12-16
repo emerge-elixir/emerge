@@ -527,6 +527,8 @@ impl Layers {
             if let Prior::Sample(old, source) = &change.prior {
                 if source.attrs.motion_effect.font_material()
                     || e.attrs[k].motion_effect.font_material()
+                    || change.exit_before
+                        && source.attrs.exit_inks.has(wire::regular::Material::Font)
                 {
                     e.slots[k].ink_revision += 1;
                     self.enqueue(Pass::PaintContext, k, e);

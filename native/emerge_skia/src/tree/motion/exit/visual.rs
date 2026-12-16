@@ -66,7 +66,83 @@ impl Look {
         }
     }
 }
+// A parent outside the cut can change between installation and removal. Pin
+// only its ink declaration and sampled phase, never its subtree or clock.
 #[derive(Clone)]
+pub(in crate::tree) enum Inherited {
+    Solid(u32),
+    Gradient(Arc<declaration::Block>, decoration::Bytes, Option<f64>),
+}
+impl PartialEq for Inherited {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Solid(a), Self::Solid(b)) => a == b,
+            (Self::Gradient(a, x, p), Self::Gradient(b, y, q)) => {
+                Arc::ptr_eq(a, b) && x == y && p == q
+            }
+            _ => false,
+        }
+    }
+}
+impl Inherited {
+    pub(super) fn at(
+        k: Key,
+        e: &Elements,
+        paint: &SecondaryMap<Key, paint::PaintContext>,
+    ) -> Option<Self> {
+        let a = &e.attrs[k];
+        if !a.animation.has_exit() || a.color.is_some() || a.font_gradient.len != 0 {
+            return None;
+        }
+        let ctx = paint.get(k)?;
+        let Some((owner, _)) = ctx.gradient else {
+            return Some(Self::Solid(ctx.color));
+        };
+        let block = &e.attrs.version.as_ref()?.get(owner)?.block;
+        let position = e.attrs.motion.tracks.get(&owner).and_then(|t| {
+            let table = t.property.spec()?.material?;
+            t.current.value().filter(|_| table.has(Material::Font))
+        });
+        Some(Self::Gradient(
+            block.clone(),
+            e.attrs[owner].font_gradient,
+            position,
+        ))
+    }
+    fn bytes(&self) -> Result<usize, String> {
+        match self {
+            Self::Solid(_) => Ok(0),
+            Self::Gradient(_, _, Some(_)) => Ok(13 + 5 * decoration::INLINE_STOPS),
+            Self::Gradient(b, span, None) => {
+                span.check_exit_stops(&b.raw)?;
+                Ok(span.len as usize)
+            }
+        }
+    }
+    fn freeze(&self, a: &mut Attrs, raw: &mut declaration::Raw) {
+        match self {
+            Self::Solid(c) => a.color = Some(*c),
+            Self::Gradient(b, span, position) => {
+                let start = raw.len();
+                if let Some(pos) = position {
+                    let (spec, pos) = b
+                        .raw
+                        .window(None, *pos)
+                        .unwrap_or_else(|| (Spec::from_attrs(&b.attrs, &b.raw), *pos));
+                    spec.blend(&b.raw, pos, Material::Font)
+                        .visit_ramp(|part| raw.extend_from_slice(part));
+                } else {
+                    raw.extend_from_slice(span.get(&b.raw));
+                }
+                a.font_gradient = decoration::Bytes {
+                    start: start as u32,
+                    len: (raw.len() - start) as u32,
+                };
+            }
+        }
+    }
+}
+#[derive(Clone, Default)]
 pub(in crate::tree) struct Visual {
     pub look: Look,
     pub value: Option<Arc<str>>,
@@ -144,16 +220,19 @@ impl Visual {
         mask: u8,
         single: Option<&str>,
         child_policy: Option<&declaration::Block>,
+        inherited: Option<&Inherited>,
         q: &mut storage::Allowance,
     ) -> Result<Arc<declaration::Block>, String> {
         let b = &r.block;
         let value = single.or(self.value.as_deref()).map(str::as_bytes);
-        if self.pose.is_none() && value.is_none() && self.resolved.is_none() {
+        if self.pose.is_none() && value.is_none() && self.resolved.is_none() && inherited.is_none()
+        {
             return Ok(b.clone());
         }
         let mut a = self.pose.clone().unwrap_or_else(|| b.styled(mask).clone());
 
         let bound = b.raw.len()
+            + inherited.map_or(Ok(0), Inherited::bytes)?
             + value.map_or(0, <[u8]>::len)
             + if self.material.is_some() {
                 a.material_bytes()
@@ -186,6 +265,9 @@ impl Visual {
                     };
                 }
             }
+        }
+        if let Some(font) = inherited {
+            font.freeze(&mut a, &mut raw);
         }
         if let Some(v) = value {
             a.leaf = decoration::Bytes {

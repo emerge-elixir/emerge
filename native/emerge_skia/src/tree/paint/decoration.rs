@@ -124,7 +124,7 @@ impl Materials {
             }
             Brush::Font(i, r) => {
                 let (m, raw) = self.parts(i);
-                ink(None, m.font, raw, r)
+                ink(sampled_color(None, m.font, raw), m.font, raw, r)
             }
         }
     }

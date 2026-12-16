@@ -1603,10 +1603,12 @@ defmodule EmergeSkia.FeatureProjection do
   defp content_keys?(_, _), do: false
 
   defp exit_axes(%{keyframes: [first | _] = rows} = spec, attrs, kind)
-       when is_map_key(first, :background) or is_map_key(first, :border_color) do
-    inks = Enum.filter([:background, :border_color], &Map.has_key?(first, &1))
+       when is_map_key(first, :background) or is_map_key(first, :border_color) or
+              is_map_key(first, :font_color) do
+    inks = Enum.filter([:background, :border_color, :font_color], &Map.has_key?(first, &1))
 
-    if kind in @paint_boxes and paint_rows?(rows, inks, :exit) and exit_source?(attrs, inks) do
+    if (kind in @paint_boxes or inks == [:font_color]) and paint_rows?(rows, inks, :exit) and
+         exit_source?(attrs, inks) do
       exit_axes(%{spec | keyframes: Enum.map(rows, &Map.drop(&1, inks))}, attrs, kind)
     end
   end

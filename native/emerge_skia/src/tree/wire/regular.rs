@@ -5,7 +5,7 @@ use super::*;
 mod compound;
 mod material;
 pub(in crate::tree) use compound::Code;
-use compound::Materials;
+pub(in crate::tree) use compound::Materials;
 pub(in crate::tree) use material::{Blend, Kind as Material};
 use std::time::{Duration, Instant};
 
@@ -190,7 +190,7 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
         // Color exits use the regular row reader. Detached symbolic lengths
         // without color still need no direct row lookup.
         let first = *stride.get_or_insert(row.len());
-        if (mode == Mode::Run || exit && (reach.has(12) || reach.has(15)))
+        if (mode == Mode::Run || exit && (reach.has(12) || reach.has(15) || reach.has(17)))
             && !variable
             && !(material.is_none() && frames <= 32)
             && i + 1 < frames
@@ -246,7 +246,7 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
             if mode == Mode::StillLengths && !matches!(tag, 1 | 2) {
                 return Err("unsupported symbolic keyframe composition".into());
             }
-            if exit && !matches!(tag, 1 | 2 | 12 | 15 | 31 | 32 | ALPHA) {
+            if exit && !matches!(tag, 1 | 2 | 12 | 15 | 17 | 31 | 32 | ALPHA) {
                 return Err("unsupported exit keyframe field".into());
             }
             if matches!(tag, 52 | 63) || tag >= PAD {
@@ -413,8 +413,7 @@ pub(super) fn content_height(data: &[u8], exit: bool) -> Option<f64> {
 }
 pub(super) struct Exit {
     pub axes: Option<u8>,
-    pub background: bool,
-    pub border: bool,
+    pub inks: Materials,
     pub gradient: bool,
     pub file: Option<(decoration::Bytes, ImageFit)>,
 }
@@ -430,8 +429,7 @@ pub(super) fn validate_exit(raw: &[u8], data: &[u8]) -> Result<Exit> {
     Ok(Exit {
         gradient: reach.exit_gradient,
         axes: bounded.then_some(axes),
-        background: reach.has(12),
-        border: reach.has(15),
+        inks: Materials::exit_inks(&reach),
         file: reach.backdrop.filter(|_| reach.file_destination),
     })
 }
@@ -801,7 +799,7 @@ impl Spec {
         let mut spec = Self::read_rows(raw, data, None, false).expect("validated exit");
         // The installed source can turn even a solid table into a material
         // table. Leave geometry and opacity on the same scalar clock.
-        spec.material = swatches.then(|| Materials::exit_inks(a));
+        spec.material = swatches.then_some(a.exit_inks);
         spec
     }
     pub fn final_operand(self, raw: &[u8], field: Field) -> f64 {
@@ -1168,18 +1166,18 @@ impl Spec {
         policy: &declaration::Block,
         installed: &Attrs,
         raw: &[u8],
-    ) -> Result<[u16; 2]> {
+    ) -> Result<[u16; 3]> {
         let a = &policy.attrs;
         let stops = if a.gradient_exit() {
             Self::exit_stop_bound(policy)
         } else {
             0
         };
-        let bound = |active: bool, span: decoration::Bytes| -> Result<u16> {
-            if !active {
+        let bound = |kind: Material| -> Result<u16> {
+            if !a.exit_inks.has(kind) {
                 return Ok(0);
             }
-            let source = span.check_exit_stops(raw)?;
+            let source = kind.source_span(installed).check_exit_stops(raw)?;
             // Canonical RGBA solid, one lifted gradient, or two weighted ramps.
             Ok(match (stops, source) {
                 (0, 0) => 5,
@@ -1188,8 +1186,9 @@ impl Spec {
             } as u16)
         };
         Ok([
-            bound(a.background_exit(), installed.decor.background_gradient)?,
-            bound(a.border_exit(), installed.decor.border_gradient)?,
+            bound(Material::Background)?,
+            bound(Material::Border)?,
+            bound(Material::Font)?,
         ])
     }
     // Bound each canonical ramp by the number of stops that fit its
@@ -1229,6 +1228,7 @@ impl Spec {
                 let color = match kind {
                     Material::Background => installed.background,
                     Material::Border => installed.decor.border_color,
+                    Material::Font => Some(installed.color.unwrap_or(0xff)),
                     _ => unreachable!("validated exit ink"),
                 };
                 let [r, g, b, a] = color.unwrap_or(0).to_be_bytes();

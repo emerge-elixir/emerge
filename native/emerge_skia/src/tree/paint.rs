@@ -2682,6 +2682,7 @@ impl Tree {
             &self.elements,
             &self.layers.frames,
             &self.layers.local_frames,
+            &self.layers.paint,
             &self.layers.scroll,
             self.workspace.clone(),
         )?;

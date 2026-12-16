@@ -712,3 +712,13 @@ Apply [D54](#d54-start-background-exits-from-displayed-ink) and [D57](#d57-cross
 Border and background can share timing but never a paint sample. Pair matching stops and angles, lift solids or crossfade unequal ramps independently before applying each mask. Keep separate private swatch identities even when their byte bounds are equal. Fund both at removal, recheck the installed sources, and freeze both when an enclosing removal interrupts the exit. No new wire field or quota change.
 
 [Installed colors, paired gradients, nested exits and admission](../../native/emerge_skia/src/tree/tests/motion/exit/gradients.rs) · [Public hover, inset and retry](../../test/emerge_skia/live_exit_test.exs).
+
+### D60. Start font color exits from displayed text ink
+
+`Font.color/1` exits use the last displayed local or inherited color or gradient. Text with neither starts at its ordinary opaque black, **not** the transparent default for absent box paint. v0.5.1 could show the nominal first key when the owner had no local color. If a red parent turns white while its label exits toward blue, the label starts red. Descendants with their own font color keep it.
+
+Use [D57](#d57-crossfade-exit-gradients-with-different-stop-counts) for font gradients, evaluated in each text run’s usual bounds. Font, background and border can share timing but sample independently. Retain the inherited solid or the gradient owner’s immutable declaration, selected span and sampled phase in the installed reader. A newer policy may request font color even when the displayed policy did not. Freeze only the needed ink on removal, not a parent subtree or live clock. Validate the installed source against the 256-stop bound before accepting removal. An enclosing removal freezes an already departing child’s displayed blend.
+
+On x86-64, the funded [pose receipt](../../native/emerge_skia/src/tree/motion/exit.rs) payload grows from 40 to 72 bytes per registered exit or fill handoff per reader. The shared exit-ink mask fits existing padding. `Attrs` (608 bytes), `Track` (984 bytes) and the motion `Pose` (40 bytes) did not grow. No larger quotas or new EMRG version.
+
+[Inherited ink, discarded samples, independent overrides and nested removal](../../native/emerge_skia/src/tree/tests/motion/exit/fonts.rs) · [Mounted hover, detached validation and retry](../../test/emerge_skia/live_exit_test.exs).

@@ -123,7 +123,10 @@ impl Departure {
                     .parent
                     .filter(|&p| e.slots[p].shape == Shape::Slider && e.slots[root].slot.is_none())
                     .map(|_| usize::from(sequence));
-                capture.branch(root, role)?;
+                let inherited = frame
+                    .inherited(root)
+                    .filter(|_| r.block.attrs.exit_inks.has(regular::Material::Font));
+                capture.branch(root, role, inherited)?;
                 let from = from.for_cut(&r.block, r.stats.enter_axes(), &capture.entries[0].1)?;
                 let loans = capture.loans.into_boxed_slice();
                 let entries = capture.entries.into_boxed_slice();
@@ -187,7 +190,12 @@ impl Capture<'_> {
             })
         })
     }
-    fn branch(&mut self, k: Key, slider_role: Option<usize>) -> Result<Subtree> {
+    fn branch(
+        &mut self,
+        k: Key,
+        slider_role: Option<usize>,
+        inherited: Option<&motion::exit::Inherited>,
+    ) -> Result<Subtree> {
         let m = self.frame.member(k).unwrap();
         let r = &m.record;
         let i = self.entries.len();
@@ -238,19 +246,28 @@ impl Capture<'_> {
                                 .count()
                         })
                 });
-                self.branch(c, role).map(|child| s.including(slot, child))
+                self.branch(c, role, None)
+                    .map(|child| s.including(slot, child))
             })?;
         let loan = m
             .loan
             .as_ref()
             .map(|loan| loan.upgrade().expect("resident private branch"));
-        let visual = self.frame.visual(k);
+        let plain;
+        let visual = match self.frame.visual(k) {
+            None if inherited.is_some() => {
+                plain = motion::exit::Visual::default();
+                Some(&plain)
+            }
+            v => v,
+        };
         let block = if let Some(v) = visual {
             v.freeze(
                 r,
                 m.mask,
                 self.frame.values.as_ref().and_then(|values| values.get(k)),
                 loan.as_ref().map(|branch| branch.policy.as_ref()),
+                inherited,
                 self.quota,
             )?
         } else {

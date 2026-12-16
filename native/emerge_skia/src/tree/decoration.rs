@@ -14,10 +14,12 @@ impl Bytes {
     // two pinned blocks, emitting at most two canonical ramps and a weight.
     const BACKGROUND: u32 = u32::MAX;
     const BORDER: u32 = u32::MAX - 1;
+    const FONT: u32 = u32::MAX - 2;
     pub fn exit_swatch(kind: wire::regular::Material, len: u16) -> Self {
         let start = match kind {
             wire::regular::Material::Background => Self::BACKGROUND,
             wire::regular::Material::Border => Self::BORDER,
+            wire::regular::Material::Font => Self::FONT,
             _ => unreachable!("validated exit ink"),
         };
         Self {
@@ -29,6 +31,7 @@ impl Bytes {
         match self.start {
             Self::BACKGROUND => Some(wire::regular::Material::Background),
             Self::BORDER => Some(wire::regular::Material::Border),
+            Self::FONT => Some(wire::regular::Material::Font),
             _ => None,
         }
     }
@@ -53,7 +56,9 @@ impl Bytes {
         &raw[self.start as usize..self.start as usize + self.len as usize]
     }
     pub fn differs(self, raw: &[u8], other: Self, next: &[u8]) -> bool {
-        self.get(raw) != other.get(next)
+        self.exit_kind().is_some()
+            || other.exit_kind().is_some()
+            || self.get(raw) != other.get(next)
     }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -73,8 +78,6 @@ impl Decor {
     }
     pub fn differs(self, raw: &[u8], other: Self, next: &[u8]) -> bool {
         self != other
-            || self.background_gradient.exit_kind().is_some()
-            || self.border_gradient.exit_kind().is_some()
             || self.shadows.differs(raw, other.shadows, next)
             || self
                 .border_gradient

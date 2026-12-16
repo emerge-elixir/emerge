@@ -2,17 +2,18 @@
 //! unchanged bank is constant time to seal. Between membership changes, each
 //! writable bank catches up only the occurrences changed since it was sealed.
 use super::*;
+use wire::regular::Material;
 mod receipts;
 mod visual;
 use receipts::{Receipts, Table};
-pub(in crate::tree) use visual::{Frozen, Look, Visual};
+pub(in crate::tree) use visual::{Frozen, Inherited, Look, Visual};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Ink {
     Keep,
     Background(u32),
     Swatches {
-        bytes: [u16; 2],
+        bytes: [u16; 3],
         starts_on_file: bool,
     },
 }
@@ -101,7 +102,7 @@ impl Pose {
         root: &declaration::Record,
     ) -> Result<Self, String> {
         let a = &b.attrs;
-        if a.background_exit() || a.border_exit() {
+        if a.exit_inks.compound() {
             // A new policy can arrive before its base is displayed. The frozen
             // root includes the installed interaction mask and any sampled ink.
             let installed = root.block.styled(root.frozen_style);
@@ -113,7 +114,11 @@ impl Pose {
             {
                 return Err("exit image destination is not in the installed frame".into());
             }
-            self.ink = if a.border_exit()
+            if a.exit_inks.has(Material::Font) {
+                self.font = None; // The frozen font swatch owns the entire exit.
+            }
+            self.ink = if a.exit_inks.has(Material::Border)
+                || a.exit_inks.has(Material::Font)
                 || a.gradient_exit()
                 || installed.decor.background_gradient.len != 0
             {
@@ -168,10 +173,9 @@ impl Pose {
         }
         match self.ink {
             Ink::Swatches {
-                bytes: [background, border],
+                bytes: [background, border, font],
                 ..
             } => {
-                use wire::regular::Material;
                 if background != 0 {
                     a.background = None;
                     a.decor.background_gradient =
@@ -181,6 +185,10 @@ impl Pose {
                     a.decor.border_color = None;
                     a.decor.border_gradient =
                         decoration::Bytes::exit_swatch(Material::Border, border);
+                }
+                if font != 0 {
+                    a.color = None;
+                    a.font_gradient = decoration::Bytes::exit_swatch(Material::Font, font);
                 }
             }
             Ink::Background(bg) => {
@@ -216,9 +224,15 @@ impl PartialEq for Member {
             && Arc::ptr_eq(&self.record, &other.record)
     }
 }
+// Keep inherited sources in the funded installed reader, not on motion tracks.
+#[derive(Clone, PartialEq)]
+struct Installed {
+    pose: Pose,
+    inherited: Option<Inherited>,
+}
 #[derive(Default, Clone)]
 pub(crate) struct Frame {
-    poses: Table<Pose>,
+    poses: Table<Installed>,
     members: Table<Member>,
     visuals: Table<Visual>,
     pub(in crate::tree) values: Option<Arc<paint::values::Values>>,
@@ -231,7 +245,10 @@ impl Frame {
         self.get(k).map(|p| p.length(0))
     }
     pub(in crate::tree) fn get(&self, k: Key) -> Option<Pose> {
-        self.poses.get(k).copied()
+        self.poses.get(k).map(|p| p.pose)
+    }
+    pub(in crate::tree) fn inherited(&self, k: Key) -> Option<&Inherited> {
+        self.poses.get(k)?.inherited.as_ref()
     }
     pub(in crate::tree) fn visual(&self, k: Key) -> Option<&Visual> {
         self.visuals.get(k)
@@ -242,7 +259,7 @@ impl Frame {
 }
 #[derive(Default)]
 pub(in crate::tree) struct Bank {
-    poses: Receipts<Pose>,
+    poses: Receipts<Installed>,
     members: Receipts<Member>,
     visuals: Receipts<Visual>,
     roots: std::collections::HashSet<Key>,
@@ -254,7 +271,7 @@ impl Bank {
             + (SESSION_READERS + 1) as u128
                 * editors.min(resources) as u128
                 * base_price::allocation::<true>((editor::LIMIT + 32) as u128)
-            + Receipts::<Pose>::credit(exits)
+            + Receipts::<Installed>::credit(exits)
             + Receipts::<Member>::credit(rows)
             + base_price::hash::<true, Key, ()>(2 * exits as u128)
     }
@@ -307,7 +324,7 @@ impl Bank {
         }
     }
     pub fn restyle(&mut self, k: Key) {
-        self.visuals.changed(k);
+        self.changed(k);
         self.members.changed(k)
     }
     pub fn frame(
@@ -315,6 +332,7 @@ impl Bank {
         e: &Elements,
         frames: &SecondaryMap<Key, Rect>,
         local: &SecondaryMap<Key, Rect>,
+        paint: &SecondaryMap<Key, paint::PaintContext>,
         ports: &scroll::Ports,
         workspace: Option<Arc<std::sync::Mutex<storage::Grant>>>,
     ) -> Option<Frame> {
@@ -352,7 +370,10 @@ impl Bank {
         Some(Frame {
             values: None,
             visuals: self.visuals.frame(|k| Visual::at(k, e, ports, local))?,
-            poses: self.poses.frame(|k| Pose::at(k, e, frames))?,
+            poses: self.poses.frame(|k| Installed {
+                pose: Pose::at(k, e, frames),
+                inherited: Inherited::at(k, e, paint),
+            })?,
             members: self.members.frame(|k| {
                 let v = e.attrs.version.as_ref().unwrap();
                 let r = v.get(k).unwrap();

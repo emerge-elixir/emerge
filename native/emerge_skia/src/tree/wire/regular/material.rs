@@ -244,6 +244,13 @@ pub(in crate::tree) struct Blend<'a> {
     pub(super) u: f64,
 }
 impl Blend<'_> {
+    // Freeze a sampled regular ramp within the canonical stop budget, even
+    // when an exact endpoint uses longer named colors on the wire.
+    pub(in crate::tree) fn visit_ramp(self, mut emit: impl FnMut(&[u8])) {
+        let Self { from, to, u, .. } = self;
+        let from = if u == 1. && to[0] == 3 { to } else { from };
+        emit_ink(&mut Reader(from), &mut Reader(to), u, true, &mut emit);
+    }
     pub(super) fn visit_exit(self, mut emit: impl FnMut(&[u8])) {
         let Self { from, to, u, .. } = self;
         // A file has no ink payload. Keep its peer at full strength here;
@@ -286,10 +293,10 @@ impl Blend<'_> {
         {
             return emit(bytes);
         }
-        let (mut a, mut b) = (Reader(from), Reader(to));
         if gradient {
-            return emit_ink(&mut a, &mut b, u, true, &mut emit);
+            return self.visit_ramp(emit);
         }
+        let (mut a, mut b) = (Reader(from), Reader(to));
         let count = a.byte().unwrap();
         b.byte().unwrap();
         emit(&[count]);
