@@ -33,7 +33,12 @@ without a new tree pass or reduced input limits.
 
 [demand]: retained-workspace-demand.md
 
-**Rendering cost (proposed):** [Cache rendered subtrees where draw changes stop](retained-render-cache.md). Measure unchanged work inside changed frames, then compare Skia pictures and CPU/GPU layers for whole subtrees, scrolling and shared row backgrounds.
+**Rendering cost (in progress):** [Cache rendered subtrees][cache-plan] to
+reduce changed-frame time against optimized direct rendering. See the
+[forced layer measurements][forced-layer] and rejected cases.
+
+[cache-plan]: retained-render-cache.md
+[forced-layer]: checkpoints/performance/forced-layer.md
 
 **Editable tables:** [Single-line editor storage](editor-allocation.md) supports the tested 200-row editable tables under the default limits, with installed input and pinned scene ownership preserved.
 

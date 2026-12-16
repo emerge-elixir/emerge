@@ -1,12 +1,20 @@
 # Cache rendered subtrees where draw changes stop
 
-**Proposed · base `4ef55fe0`.** When a clock changes next to a static panel,
+**In progress · base `4ef55fe0`.** When a clock changes next to a static panel,
 draw the clock and composite the panel once, not every glyph inside it. When
 the panel itself fades, reuse its pixels and change only the group alpha.
 When its title changes, never show the old title.
 
-The first deliverable is a **direct-render baseline and a trace of these
-boundaries**, not a cache enabled by default.
+**Goal: significantly reduce end-to-end frame time on changed frames.**
+Compare with the optimized direct renderer, not the old glyph table. Report
+milliseconds saved and percent reduction. Passing 240 FPS, reducing workspace
+credits or getting cache hits does not qualify the cache.
+
+For rollout, target at least **20% lower median and p95** on representative
+reuse-heavy edits and scroll traces, including selection, stores and churn.
+Require repeatable paired wins, investigate control regressions above 5%
+and check missed deadlines separately. Faster warm hits alone do not count.
+Keep the path off by default until the correctness and budget gates pass.
 
 [Retained recordings][recordings] already avoid rebuilding commands.
 [Whole-target reuse][worker] can skip identical drawings. This work targets
@@ -29,7 +37,11 @@ EMRG.
 Improving the existing glyph table removed a direct replay bottleneck;
 this is not evidence for subtree caching.
 
-- [ ] Replay deterministic sequences of sealed scenes on a fresh or cleared
+[Forced layer checkpoint][forced]: the matched live counter and 4K marker
+show large savings, but one cheap rectangle loses and a Vulkan substitution
+failed byte comparison. These are forced experiments, not rollout evidence.
+
+- [x] Replay deterministic sequences of sealed scenes on a fresh or cleared
       target, and separately drive the same updates through a live viewport
       to successful delivery. Change real ink outside the candidate so
       whole-target reuse cannot fake a win. Keep unchanged and callback-only
@@ -95,9 +107,10 @@ reuse opportunities with storage disabled. A title edit resets only affected
 bodies; a hit-only patch changes no draw evidence. Force a draw request that
 composes equal: one `stop`, no parent wake or manufactured reuse.
 
-Start with a bounded trace; carry useful hints on the next ordinary seal,
-outside `Scene::same_drawing`. Don't enlarge every document slot just to
-count.
+[Bounded trace tests][trace] pass the clock, panel, hit-only and forced
+stop gate with storage disabled. They watch three attachments and one
+visible range, not general scroll, exposure or cause tracking. Keep hints
+outside `Scene::same_drawing`. Don't enlarge every slot just to count.
 
 ## 2. Make one whole-subtree substitution correct
 
@@ -399,6 +412,8 @@ public policy knobs.
 [cargo]: ../native/emerge_skia/Cargo.toml
 [bench]: ../bench/README.md
 [showcase]: checkpoints/performance/showcase-4k.md
+[forced]: checkpoints/performance/forced-layer.md
+[trace]: ../native/emerge_skia/src/tree/tests/layer_probe.rs
 [layers]: ../native/emerge_skia/src/tree/layers.rs
 [paint]: ../native/emerge_skia/src/tree/paint.rs
 [scroll]: retained-scroll-composition.md#measured-work-cards--view-source
