@@ -116,17 +116,57 @@ Check for Cargo, rustc, native tests and Mix builds/tests before groups
 and after each VM. Set aside [11 interrupted trios][busy] and rerun each
 whole trio. Boundary checks cannot guarantee an idle machine.
 
-The first measured [older-reference trio][older] was interrupted too
-(prev `04620f5e`, prior `c0628b53`, new `ff07ab40`). Paused that series
-without counting it. Still due: those references, the default-budget
-control and an independent repeat. Keep the default-budget recovery goal
-against `d6ddb844` open. Narrow GL state resets and glyph matrix shortcuts
-had mixed exploratory results and were reverted.
+## Independent repeat and controls
+
+Resumed the [older comparison][older], then ran a [default control][full]
+and an independent [one-image repeat][repeat]. Same immutable builds,
+harness, limits and stopping rule. Rotate prev/prior/new for older and
+gated/fixed/new for the other two. Preserve and repeat four [older][ob],
+five [default][fb] and one [repeat][rb] interrupted trios, including the
+initial interruption before resuming. No failed VMs or late receipts in
+285,696 measured inputs across these nine arms. Two late release intervals
+on new default Cards reversal (rounds 6 and 11), none elsewhere.
+
+Against `77e1dc8e` the repeat won **124/124** advance and sweep pairs at
+both percentiles, including the release interval. Savings in µs and %:
+
+| Trace   | Scene  |    P50 |   P50 % |    P95 |   P95 % |
+| ------- | ------ | -----: | ------: | -----: | ------: |
+| Sweep   | Ledger |   25.8 |   11.5% |  209.4 |   46.7% |
+| Sweep   | Cards  |   29.3 |   11.6% |   79.8 |   21.2% |
+| Advance | Ledger |   20.3 |   10.0% |  214.2 |   49.4% |
+| Advance | Cards  |   14.3 |    6.3% |   74.2 |   21.1% |
+
+Against gated `d6ddb844`, prev `04620f5e` and prior `c0628b53` the tight
+runs won 121, 122 and 121 medians respectively and all 124 tails each.
+Same wins on release intervals. Median savings were 11.1–26.5 µs
+(4.9–11.7%), 11.7–29.0 µs (5.1–12.7%) and 10.0–35.8 µs (4.4–15.3%);
+p95 savings 66.6–219.9 µs (19.4–50.1%), 68.5–216.7 µs (19.9–49.2%) and
+70.9–240.8 µs (20.5–51.8%). Reversals and jumps remained mixed; ledger
+jump p95 rose 10.6 µs (2.1%) against fixed in the repeat.
+
+Both tight series reproduced 23,622 hits, 3,782 stores and no denial
+at 917,504 B. References: 22,660–22,739 hits, 1,008–1,019 stores and
+839–841 denials. No tight arm prepared outputs early.
+
+**No default recovery.** New won 68 medians, 60 tails and 42 jointly
+against fixed, 46/65/33 against gated; release intervals 68/62/43 and
+45/65/32. Ledger sweep lost 2.1/0.6 µs (1.1/0.2%) against fixed and
+0.4/4.0 µs (0.2/1.7%) against gated. All default arms had 23,622 hits
+and 1,835,008 B peak. Gated/fixed/new stores 3,746/3,731/3,754, denials
+13/13/9, early outputs used 22,832/22,807/22,802 with 185 unused each.
+No capture or preparation failures or trims. Narrow GL state resets
+and glyph matrix shortcuts had mixed exploratory results and were reverted.
 
 [setup]: port-ahead.md#reproduction
 [raw]: port-private-tight.csv
 [busy]: port-private-tight-busy.csv
-[older]: port-private-older-busy.csv
+[older]: port-private-tight-older.csv
+[ob]: port-private-tight-older-busy.csv
+[full]: port-private-default.csv
+[fb]: port-private-default-busy.csv
+[repeat]: port-private-tight-repeat.csv
+[rb]: port-private-tight-repeat-busy.csv
 
 ## What changed
 

@@ -295,8 +295,9 @@ speedup. Keep the fix and recover its cost against `d6ddb844`.
 texture in place when a second generation cannot fit. In 31 rotating
 trios it beat both `77e1dc8e` and `d6ddb844` on Cards and ledger advance
 and sweep at both percentiles. Use it as the new one-image GL reference.
-Reversal and jumps were mixed. Repeat with the older references and
-measure default-budget controls; default-budget recovery is still open.
+Independent repeat: all 124 median and tail pairs beat `77e1dc8e`.
+Older references also lost on both targets. Reversal and jumps were
+mixed. The default control did not recover the retirement overhead.
 
 **Block rollout on delivery reliability.** Two GL sessions and a tiled
 Vulkan session timed out before issue tracing. The reproduced race can
