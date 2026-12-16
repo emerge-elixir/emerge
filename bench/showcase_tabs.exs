@@ -185,7 +185,7 @@ defmodule ShowcaseTabs do
   end
 
   defp frames(state, config, switches) do
-    {:ok, viewport} = EmergeDemo.start_link(config: config)
+    {:ok, viewport} = EmergeDemo.start_link(output: config.output, renderer: config.renderer)
 
     try do
       renderer = Emerge.renderer(viewport)

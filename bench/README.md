@@ -16,7 +16,7 @@ Select the actual render node, not just the first card. For example:
 scripts/performance-lock.sh shared env MIX_ENV=test mix compile
 scripts/performance-lock.sh exclusive env MIX_ENV=test \
   ERL_LIBS="$PWD/../emerge_demo/_build/dev/lib" \
-  EMERGE_DRM_TEST_RENDER_NODE=/dev/dri/renderD128 HEADROOM=0 FRAMES=960 \
+  EMERGE_DRM_TEST_RENDER_NODE=/dev/dri/renderD128 FRAMES=960 \
   elixir -pa _build/test/lib/emerge/ebin bench/showcase_frames.exs
 ```
 
@@ -27,9 +27,9 @@ After 48 warmup frames, measure `FRAMES` delivery intervals (default 240).
 `CAP=240` for pacing. Over-budget counts use 1000/240 ms, not the cap.
 `API=opengl` or `API=vulkan` must be available in the build. `HEADROOM`
 overrides the demo's spare tree percentage, not its workspace byte limit.
-The [4K run](../plans/checkpoints/performance/showcase-4k.md) used 0% because
-Interaction exceeded the limit with the demo's default 80%. Omit `HEADROOM`
-and set `SHOWCASE_MODE=mount` to check unmodified uploads and first frames.
+Omit `HEADROOM` for the default 80%. Use `HEADROOM=0` to reproduce the
+[earlier comparison](../plans/checkpoints/performance/showcase-4k.md).
+Set `SHOWCASE_MODE=mount` to check unmodified uploads and first frames.
 A failed tab fails the run after reporting the other tabs.
 
 This measures delivery of exported frames, **not** Wayland presentation.
