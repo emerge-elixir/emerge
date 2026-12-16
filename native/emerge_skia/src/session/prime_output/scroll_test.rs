@@ -35,6 +35,7 @@ pub(in crate::session) fn verify(
         let mut painter = GeometryPainter::default();
         let mut direct = GeometryPainter::default();
         let mut pinned = None;
+        let quota = crate::tree::storage::Quota::detached_inline();
         let mut check = |producer: &mut Producer,
                          port: &mut Port,
                          painter: &mut GeometryPainter,
@@ -44,6 +45,9 @@ pub(in crate::session) fn verify(
             let reference = producer
                 .draw(false, |s| direct.record(s.canvas(), &scene))
                 .unwrap();
+            // Reference consumed the startup slot. Exercise a fresh target
+            // on alternate frames, including a discard before direct allocation.
+            let grant = super::ahead::exercise(producer, &quota, i.is_multiple_of(2));
             let export = port.draw(producer, false, painter, &scene).unwrap();
             let expected = read(&reference, layout);
             let actual = read(&export, layout);
@@ -60,7 +64,10 @@ pub(in crate::session) fn verify(
                 );
             }
             if pinned.is_none() && port.cache.stats().hits > 0 {
-                pinned = Some((export, expected));
+                pinned = Some((export, expected, grant));
+            } else {
+                drop(export);
+                drop(grant);
             }
         };
         let mut batch = GeometryPainter::default();
@@ -125,7 +132,9 @@ pub(in crate::session) fn verify(
         assert!(painter.combined > 0);
         eprintln!("{api} {layout:#x} combined runs {}", painter.combined);
         drop(producer);
-        let (export, expected) = pinned.unwrap();
+        let (export, expected, grant) = pinned.unwrap();
         assert!(read(&export, layout) == expected);
+        drop((export, grant));
+        assert_eq!(quota.bytes().0, 0);
     }
 }

@@ -70,8 +70,12 @@ defmodule ScrollFrames do
         :ok = EmergeSkia.Native.renderer_upload(native, wire)
         check(frames, reference, frame(), trace, 0)
 
-        {ns, _} =
-          Enum.map_reduce(1..count, 0, fn i, previous ->
+        # Also time consecutive release calls, including any work shifted
+        # outside the event-to-receipt boundary. Release can be asynchronous.
+        first = System.monotonic_time(:nanosecond)
+
+        {samples, _} =
+          Enum.map_reduce(1..count, {0, first}, fn i, {previous, released} ->
             offset = offset(trace, i)
             event = {:pointer_scroll, {{0, previous - offset}, {200, 200}}}
             start = System.monotonic_time(:nanosecond)
@@ -79,10 +83,13 @@ defmodule ScrollFrames do
             received = frame()
             elapsed = System.monotonic_time(:nanosecond) - start
             check(frames, reference, received, trace, i)
-            {elapsed, offset}
+            done = System.monotonic_time(:nanosecond)
+            {{elapsed, done - released}, {offset, done}}
           end)
 
         unless reference do
+          {ns, cycles} = Enum.unzip(samples)
+          if api != :raster, do: report("cycle_#{trace}", cycles)
           report(trace, ns)
 
           if jumps_only do

@@ -71,6 +71,24 @@ impl Quota {
             n,
         })
     }
+    // Optional PRIME preparation must leave room for a maximum-sized
+    // transaction and must never arm or replace the writer's retry.
+    #[cfg(all(
+        feature = "bench-diagnostics",
+        target_os = "linux",
+        any(feature = "opengl", feature = "vulkan")
+    ))]
+    pub(crate) fn spare_reader(&self, n: usize) -> Option<Grant> {
+        if self.pressured() {
+            return None;
+        }
+        let old = try_claim(&self.0.used, n, self.single_limit()).ok()?;
+        self.0.peak.fetch_max(old + n, Relaxed);
+        Some(Grant {
+            quota: self.clone(),
+            n,
+        })
+    }
     // Detached staging has no version writer or credit protocol.
     pub fn reserve_inline(&self, n: usize) -> Result<Grant, String> {
         self.take(n, n)
@@ -257,6 +275,27 @@ mod tests {
         assert!(q.available());
         assert!(q.reserve(cap).is_ok());
         assert!(Storage::new(cap + 1, || {}).is_err());
+    }
+    #[cfg(all(
+        feature = "bench-diagnostics",
+        target_os = "linux",
+        any(feature = "opengl", feature = "vulkan")
+    ))]
+    #[test]
+    fn spare_reader_leaves_a_transaction_and_honours_armed_retries() {
+        let q = Quota::new(100, Arc::new(|| {}));
+        let grant = q.spare_reader(50).unwrap();
+        assert!(q.spare_reader(1).is_none());
+        assert!(!q.pressured());
+        let pin = q.reserve(50).unwrap();
+        assert_eq!(q.reserve(25).unwrap_err(), BUSY);
+        drop((pin, grant));
+        assert!(q.available() && q.pressured());
+        assert!(q.spare_reader(1).is_none());
+        assert!(q.pressured());
+        drop(q.reserve(25).unwrap());
+        assert!(q.spare_reader(50).is_some());
+        assert_eq!(q.bytes(), (0, 100));
     }
     #[test]
     fn display_growth_preserves_writer_pressure_and_workspace_limits() {

@@ -131,6 +131,20 @@ impl Producer {
             bytes,
         })
     }
+    #[cfg(feature = "bench-diagnostics")]
+    pub(super) fn prepare(&mut self) -> Result<(), String> {
+        assert!(self.first.is_none());
+        let target = Target::new(&mut self.gl, &self.images, self.size)?;
+        if target.bytes != self.bytes {
+            return Err("GL PRIME allocation size changed".into());
+        }
+        self.first = Some(target);
+        Ok(())
+    }
+    #[cfg(feature = "bench-diagnostics")]
+    pub(super) fn discard(&mut self) {
+        self.first = None;
+    }
     fn fence(&self) -> Result<Option<OwnedFd>, String> {
         // SAFETY: the display and context remain current through submission
         // and teardown. No implicit frame escapes without completion proof.

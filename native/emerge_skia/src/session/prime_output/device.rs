@@ -146,6 +146,20 @@ impl Device {
             report,
         )))
     }
+    #[cfg(feature = "bench-diagnostics")]
+    pub(super) fn prepare(&mut self) -> Result<(), String> {
+        assert!(self.first.is_none());
+        let image = ExportedDmaBufImage::new_rgba(self.dev.clone(), self.layout)?;
+        if image.fd_allocation_size() != self.bytes as u64 {
+            return Err("PRIME allocation changed size".into());
+        }
+        self.first = Some(image);
+        Ok(())
+    }
+    #[cfg(feature = "bench-diagnostics")]
+    pub(super) fn discard(&mut self) {
+        self.first = None;
+    }
     pub fn quarantined(&self) -> bool {
         self.gpu.is_none()
     }

@@ -1,5 +1,7 @@
 //! Headless GPU output. Render only when a holder credit is available;
 //! pending edits coalesce in the normal retained pipeline while backpressured.
+#[cfg(feature = "bench-diagnostics")]
+mod ahead;
 #[cfg(any(feature = "wayland", all(feature = "drm", feature = "opengl")))]
 pub(in crate::session) mod credit_hint;
 #[cfg(feature = "vulkan")]
@@ -130,6 +132,8 @@ impl Sink {
             port.select_arm(arm.to_str());
             port
         });
+        #[cfg(feature = "bench-diagnostics")]
+        let mut ahead = ahead::Ahead::default();
         let mut env = OwnedEnv::new();
         let result = tree_actor::run(owner, &wake, None, || {
             ready
@@ -186,6 +190,12 @@ impl Sink {
                     let sync = export.acquire.clone();
                     let token = ResourceArc::new(Token(Mutex::new(Some((export, grant, credit)))));
                     let at = Instant::now();
+                    #[cfg(feature = "bench-diagnostics")]
+                    if self.opts.max_in_flight == 1
+                        && let Some(cache) = &port
+                    {
+                        ahead.drawn(at, cache.cache.stats().hits, cache.cache.resident());
+                    }
                     let mut reg = owner.videos.membership(&b, display.installed.as_ref());
                     env.send_and_clear(&self.output, |e| {
                         (
@@ -215,6 +225,11 @@ impl Sink {
                     )?;
                     continue;
                 }
+                #[cfg(feature = "bench-diagnostics")]
+                let deadline = deadline
+                    .into_iter()
+                    .chain(ahead.idle(&holders, quota, &mut device, &mut first_grant))
+                    .min();
                 match deadline.into_iter().chain(control).min() {
                     Some(d) => {
                         let _ = rx.recv_deadline(d);
@@ -232,6 +247,7 @@ impl Sink {
         }
         #[cfg(feature = "bench-diagnostics")]
         if let Some(cache) = port.take() {
+            ahead.finish(&mut device);
             cache.report();
         }
         if device.quarantined() {
