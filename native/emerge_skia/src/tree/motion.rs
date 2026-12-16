@@ -1079,9 +1079,15 @@ impl Tree {
                 let paint =
                     spec.map(|s| (s, s.position(t.elapsed(at))))
                         .map(|(spec, (p, done, _))| {
-                            let ink = t.current != Sample::Value(p)
-                                && spec.apply_selected(&t.source.raw, p, &mut t.pose, None, masked);
-                            (Sample::Value(p), done, ink)
+                            let sample = Sample::Value(p);
+                            let ink = t.current != sample
+                                && sample.apply_selected(
+                                    &mut t.pose,
+                                    &t.source,
+                                    Some(spec),
+                                    masked,
+                                );
+                            (sample, done, ink)
                         });
                 let (extent, samples) = g.samples(at, &mut t.pose, masked);
                 let dirty = extent || paint.is_some_and(|(_, _, ink)| ink);

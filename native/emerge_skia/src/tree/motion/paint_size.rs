@@ -103,7 +103,7 @@ impl Motion {
         let spec = current
             .and_then(|t| t.property.spec())
             .unwrap_or_else(|| Spec::from_attrs(&base.attrs, &base.raw));
-        spec.apply_selected(&base.raw, pos, prior, None, masked);
+        Sample::Value(pos).apply_selected(prior, base, Some(spec), masked);
         current.is_none_or(|t| t.current != Sample::Value(pos))
     }
     pub(super) fn paired_changes(&self, k: Key, source: &declaration::Block) -> Option<Paired> {

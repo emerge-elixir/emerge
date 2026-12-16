@@ -209,6 +209,50 @@ defmodule EmergeSkia.RegularMaterialsTest do
       Headless.pixels_matching(&(&1 == final))
     end
 
+    test "#{policy} retains all forty named solid keys and validates an unseen last color" do
+      scene = fn last ->
+        colors = List.duplicate([:red, :blue], 19) |> List.flatten([:red, last])
+        keys = Enum.map(colors, &[Background.color(&1)])
+
+        moving_box(:background, [
+          Animation.animate(keys, 600, :linear),
+          Interactive.mouse_over([Background.color(:green)]),
+          Event.on_click(:solid)
+        ])
+      end
+
+      first = pixels(moving_box(:background, [Background.color(:red)]))
+      last = pixels(moving_box(:background, [Background.color(:blue)]))
+      hover = pixels(moving_box(:background, [Background.color(:green)]))
+      assert pixels(scene.(:blue)) == first
+
+      assert_raise RuntimeError, ~r/unsupported named color unknown/, fn ->
+        pixels(scene.(:unknown))
+      end
+
+      {:ok, renderer} =
+        EmergeSkia.start(%Emerge.Config{
+          output: %Emerge.Config.Headless{target: self(), size: {80, 40}},
+          renderer: [api: :raster, unsupported_features: unquote(policy)],
+          assets: [otp_app: :emerge]
+        })
+
+      on_exit(fn -> EmergeSkia.stop(renderer) end)
+      {state, accepted} = EmergeSkia.upload_tree(renderer, scene.(:blue))
+      assert length(accepted.attrs.animate.keyframes) == 40
+      Headless.pixels_matching(&(&1 == first))
+      Headless.pixels_matching(&(&1 != first and &1 != last))
+      Headless.move(renderer, 8, 8)
+      Headless.pixels_matching(&(&1 == hover))
+
+      assert_raise RuntimeError, ~r/unsupported named color unknown/, fn ->
+        EmergeSkia.patch_tree(renderer, state, scene.(:unknown))
+      end
+
+      Headless.move(renderer, 65, 35)
+      Headless.pixels_matching(&(&1 == last))
+    end
+
     test "#{policy} follows a named, RGB and RGBA solid table through both segments" do
       first = [Background.color(:red), Transform.move_x(0)]
       mid = [Transform.move_x(4), Background.color(color_rgb(0, 0, 255))]

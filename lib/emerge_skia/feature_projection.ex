@@ -1467,6 +1467,7 @@ defmodule EmergeSkia.FeatureProjection do
                       is_nil(attrs[:animate_change]) and entrance?(spec) and
                       successor?(attrs[:animate]))) and
                   enter_styles?(attrs, spec) and
+                  entrance_rows?(spec) and
                   enter_successor?(attrs) and
                   (is_nil(attrs[:animate_change]) or
                      change_entrance?(%{element | attrs: attrs}, spec)) and
@@ -1826,8 +1827,12 @@ defmodule EmergeSkia.FeatureProjection do
     end)
   end
 
-  # Direct row lookup needs a common stride up to (but not including) the
-  # last row. The terminal color may therefore use a different wire format.
+  # Captured entrances do not use the regular table's row directory.
+  defp entrance_rows?(%{keyframes: [first | _] = rows}) do
+    keys = Enum.filter([:background, :font_color, :border_color], &Map.has_key?(first, &1))
+    keys == [] or length(rows) <= 32 or paint_rows?(rows, keys, :solid)
+  end
+
   defp solid_policy?(%{keyframes: [first | _] = rows} = spec, supported?) do
     keys = Enum.filter([:background, :font_color, :border_color], &Map.has_key?(first, &1))
 
@@ -1835,7 +1840,9 @@ defmodule EmergeSkia.FeatureProjection do
       supported?.(%{spec | keyframes: Enum.map(rows, &Map.drop(&1, keys))})
   end
 
-  defp solid_rows?(rows, keys), do: paint_rows?(rows, keys, :solid)
+  defp solid_rows?(rows, keys) do
+    Enum.all?(rows, fn row -> Enum.all?(keys, &inline_solid?(row[&1])) end)
+  end
 
   defp paint_rows?(rows, keys, mode) do
     widths =

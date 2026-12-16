@@ -569,9 +569,24 @@ fn a_variable_material_keeps_its_phase_and_funds_its_intermediate_during_a_heigh
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 #[test]
 fn a_paired_tick_uses_no_heap_or_visits_in_an_independent_branch() {
-    for grouped in [false, true] {
+    for (grouped, indexed) in [(false, false), (true, false), (false, true), (true, true)] {
         heap_test(|c| {
             let at = Instant::now();
+            let paint = if indexed {
+                let rows = (0..=1000)
+                    .map(|i| {
+                        let ink = if i % 2 == 0 {
+                            color([0, 0, 255])
+                        } else {
+                            vec![12, 0, 2, 0, 3, b'r', b'e', b'd']
+                        };
+                        block(&[number(31, f64::from(i) * 16. / 1000.), ink])
+                    })
+                    .collect::<Vec<_>>();
+                keyframes(&rows, 1000., "linear", &[0])
+            } else {
+                scalar_spec(31, &[0., 16.], 1000., "linear", &[0])
+            };
             let attrs = |size| {
                 if grouped {
                     return block(&[
@@ -579,17 +594,11 @@ fn a_paired_tick_uses_no_heap_or_visits_in_an_independent_branch() {
                         px(2, 8.),
                         number(35, 0.5),
                         state(46, &[color([0, 255, 0])]),
-                        scalar_spec(31, &[0., 16.], 1000., "linear", &[0]),
+                        paint.clone(),
                         sidebar::policies(&[("width", 800., "linear"), ("alpha", 400., "linear")]),
                     ]);
                 }
-                owner(
-                    1,
-                    size,
-                    Some(scalar_spec(31, &[0., 16.], 1000., "linear", &[0])),
-                    true,
-                    false,
-                )
+                owner(1, size, Some(paint.clone()), true, false)
             };
             let ids = (10..522).collect::<Vec<_>>();
             let wire = upload(
@@ -639,6 +648,12 @@ fn a_paired_tick_uses_no_heap_or_visits_in_an_independent_branch() {
             let k = t.elements.ids[&3];
             assert_eq!(t.layers.frames[k].width, 40.);
             assert_eq!(t.elements.attrs[k].offset[0], 6.4);
+            if indexed {
+                assert_eq!(
+                    t.elements.attrs[k].background,
+                    Some(if grouped { 0x00ff00ff } else { 0x0000ffff })
+                );
+            }
         });
     }
 }

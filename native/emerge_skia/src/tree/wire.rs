@@ -784,6 +784,9 @@ fn decode_funded(
                     }
                     Err(e) => return Err(e),
                 };
+                if spec.indexed_scalar() {
+                    return Err("inconsistent animation row stride".into());
+                }
                 if !live && reach.has(16) && !reach.has(17) && shape == Shape::El {
                     // Validate all metrics and timing without creating a transient clock
                     // or applying its first strike to the ordinary one-shot layout.
@@ -1504,6 +1507,9 @@ fn decode_funded(
     }
     let sampled_padding = regular.as_ref().is_some_and(|(_, r)| r.has(3) || r.has(14));
     if let Some((spec, reach)) = regular {
+        if spec.indexed_scalar() {
+            a.animation.0 |= AnimationDecl::INDEXED;
+        }
         if live && reach.has(16) {
             // Spec::decode verified the metric table. A solid color on the
             // same clock still needs sampled strikes for the entire subtree.

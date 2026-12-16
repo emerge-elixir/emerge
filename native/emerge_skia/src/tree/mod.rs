@@ -658,6 +658,7 @@ impl MotionEffect {
 struct AnimationDecl(u32);
 impl AnimationDecl {
     const EXIT: u32 = 1 << 31;
+    const INDEXED: u32 = 1 << 26;
     const SCALE: u32 = 1 << 27;
     const BORDER: u32 = 1 << 28;
     const WIDE_GAP: u32 = 1 << 29;
@@ -668,12 +669,15 @@ impl AnimationDecl {
     fn sampled(self) -> bool {
         self.offset() != 0
     }
+    fn indexed(self) -> bool {
+        self.0 & Self::INDEXED != 0
+    }
     fn offset(self) -> usize {
-        (self.0 & (Self::SCALE - 1)) as usize
+        (self.0 & (Self::INDEXED - 1)) as usize
     }
     fn set_offset(&mut self, offset: usize) {
         const {
-            assert!(wire::MAX_BYTES < AnimationDecl::SCALE as usize);
+            assert!(wire::MAX_BYTES <= AnimationDecl::INDEXED as usize);
         }
         debug_assert!(offset > 0 && offset < wire::MAX_BYTES);
         self.0 = (self.0 & Self::EXIT) | offset as u32;

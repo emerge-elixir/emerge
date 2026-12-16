@@ -1252,20 +1252,56 @@ fn unequal_solid_rows_keep_their_ink_and_translation_at_each_segment() {
             &[],
         )])
     };
-    let mut keys = rows.iter().cycle().take(32).cloned().collect::<Vec<_>>();
-    let mut p = Publisher::new(0);
-    let mut t = Tree::for_session(0);
-    let wire = |keys: &[Bytes]| doc(&[keyframes(keys, 310., "linear", &[0])]);
-    p.apply(&wire(&keys), 1.).unwrap().install_at(&mut t, at);
-    present_initial(&mut t, at, 40., 8., 1.);
-    let late = frame(&mut t, at + Duration::from_millis(305), 40., 8.);
-    let mut plain = Tree::default();
-    plain
-        .upload(&doc(&[number(31, 4.), color([128, 0, 128])]))
-        .unwrap();
-    assert!(late.rasterize().unwrap() == frame(&mut plain, at, 40., 8.).rasterize().unwrap());
-    keys.push(rows[2].clone());
-    assert!(p.apply(&wire(&keys), 1.).is_err());
+    for headroom in [0, 80] {
+        for count in [32, 33, 40, 65] {
+            let mut keys = rows
+                .iter()
+                .cycle()
+                .take(count - 2)
+                .chain(&rows[..2])
+                .cloned()
+                .collect::<Vec<_>>();
+            let mut p = Publisher::new(headroom);
+            let mut t = Tree::for_session(headroom);
+            let duration = 20 * (count - 1) as u64;
+            let run = |keys: &[Bytes]| keyframes(keys, duration as f64, "linear", &[0]);
+            let edit = |keys: &[Bytes]| {
+                set(
+                    1,
+                    4,
+                    block(&[px(1, 20.), px(2, 8.), vec![40, 1], run(keys)]),
+                )
+            };
+            let tree = doc(&[run(&keys)]);
+            p.apply(&tree, 1.).unwrap().install_at(&mut t, at);
+            present_initial(&mut t, at, 40., 8., 1.);
+            let mut detached = Tree::with_headroom(headroom);
+            detached.upload(&tree).unwrap();
+            let first = frame(&mut detached, at, 40., 8.).rasterize().unwrap();
+            let pin = frame(&mut t, at, 40., 8.);
+            // Reordering a late key must not restart the clock or lose the
+            // adjacent row offsets. Use integral half-segments below.
+            keys[count - 1] = block(&[b.clone(), number(31, 8.)]);
+            p.apply(&edit(&keys), 1.)
+                .unwrap()
+                .install_at(&mut t, at + Duration::from_millis(400));
+            let delta = Duration::from_millis(duration - 10);
+            let late = frame(&mut t, at + delta, 40., 8.);
+            let mut plain = Tree::default();
+            plain
+                .upload(&doc(&[number(31, 4.), color([128, 0, 128])]))
+                .unwrap();
+            assert!(
+                late.rasterize().unwrap() == frame(&mut plain, at, 40., 8.).rasterize().unwrap(),
+                "{count} keys"
+            );
+            assert_eq!(late.hits.target_at(late.viewport, 7., 4.).unwrap().2, 3.);
+            assert!(pin.rasterize().unwrap() == first);
+            keys[count - 1] = block(&[vec![12, 0, 2, 0, 3, b'b', b'a', b'd'], number(31, 8.)]);
+            assert!(p.apply(&edit(&keys), 1.).is_err());
+            assert!(Tree::default().upload(&doc(&[run(&keys)])).is_err());
+        }
+    }
     for tag in [65, 66] {
         let mut run = keyframes(&rows, 100., "linear", &[0]);
         run[0] = tag;

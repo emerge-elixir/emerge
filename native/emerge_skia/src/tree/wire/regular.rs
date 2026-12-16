@@ -1,5 +1,5 @@
-//! Regular keyframes share one clock. Equal field sets give rows a
-//! common stride in ordinary tracks; single-length pools index mixed row widths by bitmap.
+//! Regular keyframes share one clock. Look up rows by stride, a shared directory
+//! for long variable rows, or a bitmap for single-length pools.
 //! Field *order* is not part of the declaration contract.
 use super::*;
 mod compound;
@@ -164,8 +164,7 @@ fn backdrop_mix(from_file: bool, to_file: bool, u: f64) -> u8 {
     (weight * 255.).round() as u8
 }
 
-// Validate every framed row. Material tables can index variable rows;
-// long scalar tracks still require a common nonterminal stride.
+// Validate every framed row, including those a detached export will not draw.
 #[derive(PartialEq, Eq, Clone, Copy)]
 enum Mode {
     Run,
@@ -205,17 +204,14 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
         } else {
             Material::of(row)
         };
-        // Variable-width exit keys use the regular row reader. Detached symbolic
-        // lengths alone still need no direct row lookup.
+        // Exits read the captured policy, not the regular row directory.
         let first = *stride.get_or_insert(row.len());
-        if (mode == Mode::Run
-            || exit
-                && EXIT_GEOMETRY
-                    .into_iter()
-                    .chain(EXIT_INKS)
-                    .any(|tag| reach.has(tag)))
-            && material.is_none()
+        if exit
             && frames > 32
+            && EXIT_GEOMETRY
+                .into_iter()
+                .chain(EXIT_INKS)
+                .any(|tag| reach.has(tag))
             && i + 1 < frames
             && row.len() != first
         {
@@ -882,6 +878,9 @@ impl Spec {
         check_duration(spec.ms, spec.cycles)?;
         Ok((spec, reach))
     }
+    pub(super) fn indexed_scalar(self) -> bool {
+        self.material.is_none() && self.stride == 0 && self.frames > 32
+    }
     pub(super) fn literal_pair(self, r: &Reach) -> Option<u8> {
         (self.frames == 2 && (self.cycles == Some(1) || self.cycles.is_none()))
             .then(|| {
@@ -1028,7 +1027,7 @@ impl Spec {
             data,
             (a.motion_effect.length_table() || a.mixed_fill_axis().is_some())
                 .then_some(a.shape_at[3]),
-            a.motion_effect.material(),
+            a.motion_effect.material() || a.animation.indexed(),
         )
         .expect("validated regular spec");
         if matches!(a.motion_effect, MotionEffect::BoxKeys(_)) || a.cross_keys() {
@@ -1039,7 +1038,7 @@ impl Spec {
     fn read(raw: &[u8], data: &[u8]) -> Result<Self> {
         Self::read_rows(raw, data, None, true)
     }
-    fn read_rows(raw: &[u8], data: &[u8], pool: Option<u32>, check_compound: bool) -> Result<Self> {
+    fn read_rows(raw: &[u8], data: &[u8], pool: Option<u32>, inspect_rows: bool) -> Result<Self> {
         let mut r = Reader(data);
         let frames = r.count()? as u16;
         if frames < 2 {
@@ -1055,21 +1054,21 @@ impl Spec {
             }
             (None, 0)
         } else {
-            let compound = if check_compound {
+            let compound = if inspect_rows {
                 compound::detect(Reader(r.0), usize::from(frames))
             } else {
                 None
             };
-            let kind = if check_compound && compound.is_none() {
+            let kind = if inspect_rows && compound.is_none() {
                 Material::table(Reader(r.0), usize::from(frames))?
             } else {
                 None
             };
             let row = r.block()?;
             let stride = 4 + row.len();
-            let stride = if compound.is_some() || kind.is_some() || frames <= 32 {
-                // A variable material table gets a shared directory at admission.
-                // Long scalar tables still jump straight to either endpoint.
+            let stride = if inspect_rows || frames <= 32 {
+                // Walk the framing at admission. Fixed-width tracks still
+                // jump directly to their endpoints on reconstruction.
                 let mut same = true;
                 for _ in 1..last {
                     same &= 4 + r.block()?.len() == stride;
@@ -1108,20 +1107,19 @@ impl Spec {
         if self.frames != other.frames || self.stride != other.stride {
             return false;
         }
-        let tail = |data: &[u8]| {
-            let n = 2 + (usize::from(self.frames) - 1) * self.stride;
-            n + 4 + u32::from_be_bytes(data[n..n + 4].try_into().unwrap()) as usize
+        // Compare validated rows in one pass. A variable stride cannot locate
+        // the timing suffix, and seeking each row from zero would be quadratic.
+        let (mut a, mut b) = (Reader(&a[2..]), Reader(&b[2..]));
+        let values = |spec: Self, row: &[u8]| {
+            let mut values = [None; FIELDS];
+            for (tag, x) in spec.row_fields(row) {
+                values[index(tag).unwrap()] = Some(x);
+            }
+            values
         };
-        a[tail(a)..] == b[tail(b)..]
-            && (0..usize::from(self.frames)).all(|i| {
-                let mut values = [None; FIELDS];
-                for (tag, x) in self.fields(raw, i) {
-                    values[index(tag).unwrap()] = Some(x);
-                }
-                other
-                    .fields(next, i)
-                    .all(|(tag, x)| values[index(tag).unwrap()] == Some(x))
-            })
+        (0..self.frames)
+            .all(|_| values(self, a.block().unwrap()) == values(other, b.block().unwrap()))
+            && a.0 == b.0
     }
     pub(in crate::tree) fn first_scale(self, raw: &[u8]) -> f32 {
         let (78, value) = self.fields(raw, 0).next().unwrap() else {
@@ -1206,7 +1204,10 @@ impl Spec {
         r.block().unwrap()
     }
     fn fields(self, raw: &[u8], i: usize) -> impl Iterator<Item = (u8, f64)> + '_ {
-        let mut data = &self.row(raw, i)[2..];
+        self.row_fields(self.row(raw, i))
+    }
+    fn row_fields(self, row: &[u8]) -> impl Iterator<Item = (u8, f64)> + '_ {
+        let mut data = &row[2..];
         if self.fill_scalar {
             data = if matches!(data[0], ALPHA | 78) {
                 &data[..9]

@@ -244,7 +244,7 @@ pub(super) fn payload(mut r: Reader<'_>, k: Material) -> &[u8] {
 
 // The accepted bytes stay intact (including their original field order).
 // Share immutable program metadata across occurrences and pinned versions;
-// only a variable-length material table needs a directory of row starts.
+// only a variable-length table needs a directory of row starts.
 #[derive(Debug)]
 pub(in crate::tree) enum Code {
     Plain(declaration::Raw),
@@ -267,10 +267,9 @@ impl std::ops::Deref for Code {
 }
 impl Code {
     fn program(a: &Attrs, raw: &[u8]) -> Option<Spec> {
-        a.motion_effect
-            .material()
+        (a.motion_effect.material() || a.animation.indexed())
             .then(|| Spec::from_attrs(a, raw))
-            .filter(|s| s.material.is_some_and(|t| t.compound() || s.stride == 0))
+            .filter(|s| s.stride == 0 || s.material.is_some_and(Materials::compound))
     }
     pub fn credit(a: &Attrs, raw: &[u8]) -> usize {
         Self::program(a, raw).map_or(0, Self::extra)
