@@ -188,10 +188,11 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
         };
         let variable = material.is_some_and(|k| k.variable(frames, row));
         let small_gradient = variable && material != Some(Material::Shadows);
-        // Color exits use the regular row reader. Detached symbolic lengths
-        // without color still need no direct row lookup.
+        // Ink and corner exits use the regular row reader. Detached symbolic
+        // lengths alone still need no direct row lookup.
         let first = *stride.get_or_insert(row.len());
-        if (mode == Mode::Run || exit && EXIT_INKS.into_iter().any(|tag| reach.has(tag)))
+        if (mode == Mode::Run
+            || exit && (reach.has(13) || EXIT_INKS.into_iter().any(|tag| reach.has(tag))))
             && !variable
             && !(material.is_none() && frames <= 32)
             && i + 1 < frames
@@ -248,7 +249,7 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
                 return Err("unsupported symbolic keyframe composition".into());
             }
             if exit
-                && !matches!(tag, 1 | 2 | 31 | 32 | PAINT_TURN | ZOOM | ALPHA)
+                && !matches!(tag, 1 | 2 | 13 | 31 | 32 | PAINT_TURN | ZOOM | ALPHA)
                 && !EXIT_INKS.contains(&tag)
             {
                 return Err("unsupported exit keyframe field".into());
@@ -302,7 +303,9 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
                     continue;
                 }
                 13 | 14 => {
-                    format[2 + usize::from(tag - 13)] = k.0.first().copied();
+                    if !exit {
+                        format[2 + usize::from(tag - 13)] = k.0.first().copied();
+                    }
                     let max = if tag == 13 {
                         &mut reach.max_radius
                     } else {
@@ -423,6 +426,7 @@ pub(super) fn content_height(data: &[u8], exit: bool) -> Option<f64> {
 pub(super) struct Exit {
     pub axes: Option<u8>,
     pub transforms: u8,
+    pub radius: Option<f64>,
     pub shadow_extent: f64,
     pub inks: Materials,
     pub gradient: bool,
@@ -442,6 +446,7 @@ pub(super) fn validate_exit(raw: &[u8], data: &[u8]) -> Result<Exit> {
         && reach.max_px.iter().all(|n| *n <= ENTER_OFFSET_LIMIT);
     Ok(Exit {
         gradient: reach.exit_gradient,
+        radius: reach.has(13).then_some(reach.max_radius),
         shadow_extent: reach.shadow_extent,
         axes: bounded.then_some(axes),
         transforms: reach.entrance_fields() & (Field::Turn.bit() | Field::Zoom.bit()),
@@ -1295,7 +1300,7 @@ impl Spec {
         pos: f64,
         a: &mut Attrs,
         from: motion::exit::Pose,
-        installed: Pose,
+        installed: Option<&Attrs>,
     ) -> bool {
         if source.attrs.content_exit() {
             let (_, end) = self.fields(&source.raw, 1).next().unwrap();
@@ -1319,7 +1324,7 @@ impl Spec {
         raw: &[u8],
         pos: f64,
         a: &mut Attrs,
-        from: Option<(motion::exit::Pose, Pose)>,
+        from: Option<(motion::exit::Pose, Option<&Attrs>)>,
         masked: u8,
     ) -> bool {
         // Material values are copied at the sampled phase directly into the scene.
@@ -1330,12 +1335,16 @@ impl Spec {
         let mut start = [0.; FIELDS];
         for (tag, x) in self.fields(raw, i) {
             start[index(tag).unwrap()] = if let Some((p, installed)) = from.filter(|_| i == 0) {
+                // Prior-frame reconstruction starts with a fresh clone of
+                // the installed attrs. A running track passes them separately.
+                let frozen = installed.unwrap_or(a);
                 match tag {
                     1 | 2 => p.length(usize::from(tag - 1)),
+                    RADIUS..=137 => frozen.decor.radius[usize::from(tag - RADIUS)],
                     12 => p.background().map_or(FILE, f64::from),
                     31 | 32 => p.offset()[(tag - 31) as usize],
-                    PAINT_TURN => installed.angle(),
-                    ZOOM => f64::from(installed.zoom),
+                    PAINT_TURN => frozen.pose.angle(),
+                    ZOOM => f64::from(frozen.pose.zoom),
                     35 => p.alpha(),
                     _ => x,
                 }

@@ -505,6 +505,7 @@ fn decode_funded(
     let mut regular = None;
     let mut exit_file = None;
     let mut exit_shadow_extent = 0.;
+    let mut exit_radius = 0.;
     let mut declared_change = None;
     let mut entrance = None;
     let mut content_enter = None;
@@ -647,6 +648,7 @@ fn decode_funded(
                     axes,
                     inks,
                     transforms,
+                    radius,
                     shadow_extent,
                     gradient,
                     file,
@@ -677,6 +679,13 @@ fn decode_funded(
                 }
                 if let Some(axes) = axes {
                     a.secondary_policy_at = offset | (u32::from(axes) << 30);
+                }
+                if let Some(max) = radius {
+                    if !shape.paints_box() {
+                        return Err("a corner radius exit requires a painted box".into());
+                    }
+                    a.secondary_policy_at |= Attrs::RADIUS_EXIT;
+                    exit_radius = max;
                 }
                 if gradient {
                     a.secondary_policy_at |= Attrs::GRADIENT_EXIT;
@@ -1800,6 +1809,7 @@ fn decode_funded(
     a.largest_length_px = largest_px[0]
         .max(largest_px[1])
         .max(pen_extent(&a))
+        .max(exit_radius)
         .max(4. * exit_shadow_extent);
     if states.any() {
         let source = a.clone();

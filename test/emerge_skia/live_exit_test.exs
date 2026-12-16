@@ -218,6 +218,65 @@ defmodule EmergeSkia.LiveExitTest do
       end)
     end
 
+    test "#{policy} pairs displayed corners independently without moving the peer" do
+      scene = fn fields ->
+        strip_with([
+          el(
+            [
+              key(:card),
+              width(px(24)),
+              height(px(16)),
+              Background.color(:red),
+              Border.width_each(1, 2, 3, 1),
+              Border.color(:yellow),
+              Border.glow(:green, 2) | fields
+            ],
+            none()
+          )
+        ])
+      end
+
+      source = Border.rounded_each(0, 7, 0, 7)
+      target = Border.rounded_each(7, 0, 7, 0)
+      exit = Animation.animate_exit([[Border.rounded(3)], [target], [target]], 500, :linear)
+      tree = scene.([exit, Interactive.mouse_over([source])])
+      first = detached(scene.([]))
+      shown = detached(scene.([source]))
+      last = detached(scene.([target]))
+      assert detached(tree) == first
+
+      {pid, renderer} =
+        Headless.mount({80, 16}, fn -> tree end, [], unsupported_features: unquote(policy))
+
+      Headless.pixels_matching(&(&1 == first))
+      Headless.move(renderer, 10, 8)
+      Headless.pixels_matching(&(&1 == shown))
+      send(pid, {:scene, fn -> strip_with([]) end})
+      assert Headless.pixels() == shown
+      Headless.pixels_matching(&(&1 == last))
+      gone = detached(strip_with([]))
+      Headless.pixels_matching(&(&1 == gone))
+    end
+
+    test "#{policy} validates later corner exits before replacing an installed square" do
+      tree = fn name ->
+        keys = [Border.rounded(8), Border.color(:red)]
+        target = [Border.color(name), Border.rounded_each(8, 0, 0, 8)]
+        exit = Animation.animate_exit(List.duplicate(keys, 32) ++ [target], 600, :linear)
+
+        strip_with([
+          el([key(:card), width(px(24)), height(fill()), Background.color(:green), exit], none())
+        ])
+      end
+
+      first = exit_after_rejected_patch(unquote(policy), tree, :red)
+      assert ink(first, 0) == <<0, 255, 0, 255>>
+
+      Headless.pixels_matching(fn p ->
+        ink(p, 0) == <<0, 0, 0, 0>> and ink(p, 10) == <<0, 255, 0, 255>>
+      end)
+    end
+
     test "#{policy} turns and scales a departing card around its center without moving its peer" do
       fields = fn turn, zoom ->
         [

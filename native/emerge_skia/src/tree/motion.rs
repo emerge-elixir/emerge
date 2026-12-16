@@ -764,6 +764,9 @@ impl Motion {
         let spec = Spec::from_exit(&source.attrs, &source.raw, from.swatch_bytes().is_some());
         let mut pose = visual.clone();
         pose.pose_declared |= source.attrs.exit_transforms != 0;
+        if source.attrs.radius_exit() {
+            pose.largest_length_px = pose.largest_length_px.max(source.attrs.largest_length_px);
+        }
         if source.attrs.exit_inks.has(wire::regular::Material::Shadows) {
             pose.decor.max_shadow = pose.decor.max_shadow.max(source.attrs.decor.max_shadow);
             // Carry the bound through display rebases and enclosing cuts.
@@ -800,7 +803,7 @@ impl Motion {
             unreachable!()
         };
         from.apply(a);
-        spec.apply_exit(&t.source, s.value().unwrap(), a, from, a.pose);
+        spec.apply_exit(&t.source, s.value().unwrap(), a, from, None);
     }
     // A borrowed width/height must not keep the old declaration's other
     // fields (notably image offsets) visible between publication and layout.
@@ -1179,12 +1182,11 @@ impl Tree {
                 Property::Exit(spec, from) => {
                     // Read the frozen declaration, never the previous tick. An
                     // unshown replacement policy may supply different targets.
-                    let installed = if t.source.attrs.exit_transforms != 0 {
+                    let a = &t.source.attrs;
+                    let installed = (a.exit_transforms != 0 || a.radius_exit()).then(|| {
                         let r = e.attrs.version.as_ref().unwrap().get(k).unwrap();
-                        r.block.styled(r.frozen_style).pose
-                    } else {
-                        Pose::default()
-                    };
+                        r.block.styled(r.frozen_style)
+                    });
                     spec.apply_exit(&t.source, v.value().unwrap(), &mut t.pose, *from, installed)
                 }
                 Property::Enter(spec, captured, _) if opening && !done => {

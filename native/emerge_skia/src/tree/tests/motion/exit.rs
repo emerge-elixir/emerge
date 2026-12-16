@@ -10,6 +10,7 @@ mod identity;
 mod list_row;
 mod moves;
 mod policy;
+mod radii;
 mod retry;
 mod shadows;
 mod shares;

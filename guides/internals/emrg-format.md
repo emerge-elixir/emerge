@@ -252,7 +252,12 @@ and the historical rollout. No extension or family bits are exchanged.
   Missing border and background colors start transparent. Font color starts
   from the installed local or inherited ink, defaulting to opaque black.
   Explicit descendant font colors still override it. Border color does not
-  supply width or alter the installed border geometry. SVG tint (`63`) requires
+  supply width or alter the installed border geometry. A separate corner
+  radius field (`13`) on painted boxes interpolates the four installed
+  radii (zero if absent) to each destination. Allow both existing variants:
+  one radius applies to all four corners, or supply TL, TR, BR, BL. Elixir
+  expands uniform values in mixed exit tables so the field has constant
+  width. Regular tables still require a consistent variant. SVG tint (`63`) requires
   kind `9` with `64` true on both the policy and the installed foreground.
   Without an installed tint, crossfade the original composited artwork into
   the first destination tint. Its coverage is private, not a wire color tag.
@@ -271,7 +276,8 @@ and the historical rollout. No extension or family bits are exchanged.
   Pair equal counts and interpolate angles, or repeat a solid across its peer’s
   stops. Unequal counts crossfade the two rendered gradients instead. The
   paired swatch exists only in private paint storage, never on the wire.
-  Above 32 rows, nonterminal rows with any of these inks require a common stride.
+  Above 32 rows, nonterminal rows with corner radii or any of these inks
+  require a common stride.
   Size exits require a non-root layout container and
   independently bounded literal pixel operands. A detached tree validates but
   never plays an exit; it can still display regular key zero.

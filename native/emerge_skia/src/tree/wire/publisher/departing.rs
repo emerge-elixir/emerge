@@ -382,11 +382,12 @@ pub(super) fn project<'a>(
         if b.policy.attrs.exit_transforms != 0 && !b.members[0].1.block.attrs.priced_pose() {
             t.poses += 1;
         }
-        if let Some(bytes) = b.from.swatch_bytes() {
-            // The installed root may have had only solid paint. Fund both
-            // rendered endpoints before accepting its private replacement.
+        // A square, solid root may need a material for its first rounded
+        // sample, even without any swatches. Price the shared slot only once.
+        let swatches = b.from.swatch_bytes();
+        if b.policy.attrs.radius_exit() || swatches.is_some() {
             t.materials += usize::from(!b.members[0].1.block.attrs.priced_material());
-            t.material_bytes += bytes;
+            t.material_bytes += swatches.unwrap_or_default();
         }
         for (k, r) in &b.members {
             let a = &r.block.attrs;
@@ -424,15 +425,18 @@ pub(super) fn project<'a>(
                 if !scale::pixels(ENTER_OFFSET_LIMIT, inputs.scale).is_finite() {
                     return Err("exit translation exceeds device range".into());
                 }
-                // The latest shadow destination may never have been admitted
-                // at the scale of the frozen root or its new ancestor path.
+                // A new destination may never have been admitted at the
+                // scale of the frozen root or its new ancestor path.
                 let policy = &b.policy.attrs;
+                let upper = inputs.upper_scale.max(inputs.scale);
+                if policy.radius_exit()
+                    && !scale::pixels(policy.largest_length_px, upper).is_finite()
+                {
+                    return Err("exit corner radius exceeds device range".into());
+                }
                 if policy.exit_inks.has(regular::Material::Shadows)
-                    && !scale::pixels(
-                        4. * policy.decor.max_shadow.max(a.decor.max_shadow),
-                        inputs.upper_scale.max(inputs.scale),
-                    )
-                    .is_finite()
+                    && !scale::pixels(4. * policy.decor.max_shadow.max(a.decor.max_shadow), upper)
+                        .is_finite()
                 {
                     return Err("exit shadow exceeds device range".into());
                 }

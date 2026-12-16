@@ -24,6 +24,42 @@ defmodule Emerge.AnimationChangeTest do
     end
   end
 
+  test "only exits normalize mixed corner variants, leaving uniform tables compact" do
+    uniform = [Border.rounded(3)]
+    corners = [Border.rounded_each(1, 2, 3, 4)]
+    rows = List.duplicate(uniform, 31) ++ [corners, uniform]
+
+    for animate <- [&Animation.animate/3, &Animation.animate_enter/3] do
+      assert_raise ArgumentError, ~r/border_radius in the same variant/, fn ->
+        el([animate.(rows, 300, :linear)], none())
+      end
+    end
+
+    for frames <- [rows, Enum.reverse(rows), [corners, uniform], [uniform, uniform]] do
+      attrs = el([Animation.animate_exit(frames, 300, :linear)], none()).attrs
+      first = hd(attrs.animate_exit.keyframes)
+      expected = if frames == [uniform, uniform], do: 3, else: {3, 3, 3, 3}
+      assert first.border_radius == if(hd(frames) == corners, do: {1, 2, 3, 4}, else: expected)
+      assert List.last(attrs.animate_exit.keyframes).border_radius == expected
+
+      assert AttrCodec.decode_attrs(AttrCodec.encode_attrs(attrs)) ==
+               Emerge.Engine.Tree.Attrs.strip_runtime_attrs(attrs)
+    end
+
+    assert_raise ArgumentError, ~r/border_width in the same variant/, fn ->
+      el(
+        [
+          Animation.animate_exit(
+            [[Border.width(1)], [Border.width_each(1, 2, 3, 1)]],
+            100,
+            :linear
+          )
+        ],
+        none()
+      )
+    end
+  end
+
   test "a transform change policy still excludes the opposite static transform" do
     for {layout, paint} <- [{scale(2), Transform.scale(0.5)}, {rotate(90), Transform.rotate(-90)}],
         [target, other] <- [[layout, paint], [paint, layout]] do

@@ -99,6 +99,42 @@ defmodule EmergeSkia.ImageBackgroundsTest do
     )
   end
 
+  for policy <- [:reject, :warn_and_skip] do
+    test "#{policy} clips a file and a direct image child to the same departing corners" do
+      scene = fn fields ->
+        axes = [width(px(40)), height(px(40))]
+        art = "test_assets/single_axis_wide.svg"
+
+        row([], [
+          el([Background.image(art) | axes ++ fields], none()),
+          el(axes ++ fields, image([image_fit(:cover) | axes], art))
+        ])
+      end
+
+      end_key = [Border.rounded_each(12, 0, 8, 0)]
+      exit = Animation.animate_exit([[Border.rounded(1)], end_key, end_key], 600, :linear)
+      start = frame(scene.([]), 80, 40)
+      last = frame(scene.(end_key), 80, 40)
+      assert frame(scene.([exit]), 80, 40) == start
+
+      for x <- [0, 40] do
+        assert px(start, 80, x, 0) != <<0, 0, 0, 0>>
+        assert px(last, 80, x, 0) == <<0, 0, 0, 0>>
+      end
+
+      {pid, _} =
+        Headless.mount({80, 40}, fn -> scene.([exit]) end, [],
+          unsupported_features: unquote(policy)
+        )
+
+      Headless.pixels_matching(&(&1 == start))
+      send(pid, {:scene, fn -> row([], []) end})
+      assert Headless.pixels() == start
+      Headless.pixels_matching(&(&1 == last))
+      Headless.pixels_matching(&(&1 == :binary.copy(<<0>>, 80 * 40 * 4)))
+    end
+  end
+
   for policy <- [:reject, :warn_and_skip], source <- [:base, :hover, :regular] do
     test "#{policy} blends the installed #{source} image into a color without fading the border or child" do
       art = Background.uncropped("test_assets/single_axis_wide.svg")

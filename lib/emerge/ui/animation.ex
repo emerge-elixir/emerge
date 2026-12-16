@@ -142,9 +142,16 @@ defmodule Emerge.UI.Animation do
   interrupted animation, or from transparent if absent. Include each field
   in the first key, but only the later keys supply destinations.
 
-  A border color exit keeps the displayed border widths, style and corners.
-  Set a width on the element to make the border visible. Changing its color
-  alone never creates a border or changes the space available to children.
+  A border color exit alone keeps the displayed border widths, style and
+  corners. Set a width on the element to make the border visible. Changing
+  its color alone never creates a border or changes the space available to
+  children.
+
+  Corner exits start from the displayed radii, or square corners if absent.
+  You can mix `Border.rounded/1` and `Border.rounded_each/4` on exit. Each
+  corner changes independently, in top-left, top-right, bottom-right and
+  bottom-left order. Backgrounds, borders, shadows and rounded image clips
+  follow the corners without changing the box's layout.
 
   Shadow exits start with the displayed shadows, or none. Emerge pairs
   outer shadows (including glows) in declaration order, then pairs inner

@@ -539,8 +539,7 @@ impl Layers {
                     from.swatch_bytes().is_some(),
                 );
                 from.apply(&mut prior);
-                let pose = prior.pose;
-                spec.apply_exit(policy, old.value().unwrap(), &mut prior, from, pose);
+                spec.apply_exit(policy, old.value().unwrap(), &mut prior, from, None);
                 if policy.attrs.exit_inks.has(wire::regular::Material::Font) {
                     e.slots[k].ink_revision += 1;
                     self.enqueue(Pass::PaintContext, k, e);

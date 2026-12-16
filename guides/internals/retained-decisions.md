@@ -752,3 +752,11 @@ v0.5.1 required equal authored counts and zipped the installed and target lists,
 Retained-only repair: an enclosing cut could remove a child’s exit track before invalidation read it. Keep the prior branch for that comparison, while painting the child frozen at its installed sample, not the most recently prepared tick. On x86-64 the exit pose grows from 36 to 40 bytes. Installed receipts (72), mounts (408), declaration blocks (680) and tracks (984) are unchanged. No quota or EMRG change.
 
 [Installed stacks, full counts, nested cuts and retry](../../native/emerge_skia/src/tree/tests/motion/exit/shadows.rs) · [Live and detached stacks](../../test/emerge_skia/live_exit_test.exs) · [Compatibility and codec](../../test/emerge/gradient_test.exs).
+
+### D64. Interpolate each displayed corner on exit
+
+Start from the installed top-left, top-right, bottom-right and bottom-left radii, including interaction styles or an interrupted regular animation. Missing rounding means square corners. Replace only the nominal first key. A uniform value sets all four corners. Interpolate each corner independently and apply ordinary rounding and clipping to the sampled box. Backgrounds, borders, shadows and clipped media follow that shape. Changing the radii does not supply border width, alter insets, move siblings or restore input.
+
+v0.5.1 required matching authored variants and could hold the source when its installed variant differed. Allow `Border.rounded/1` and `Border.rounded_each/4` together on exit only. Elixir expands uniform keys in mixed tables, keeping uniform-only tables compact. The native reader also accepts either existing encoding, subject to the common nonterminal stride above 32 rows. Validate all radii as finite, nonnegative sizes and recheck device bounds at removal. Price one material for a previously square box, shared with any exit ink. Read the frozen declaration for the first segment rather than copying four values into each receipt. No new EMRG version, storage fields or quota increase.
+
+[Installed masks, interruptions, pinned frames and retry](../../native/emerge_skia/src/tree/tests/motion/exit/radii.rs) · [Media clips](../../test/emerge_skia/image_backgrounds_test.exs) · [Hover, glow and border](../../test/emerge_skia/live_exit_test.exs) · [Variant and codec checks](../../test/emerge/animation_change_test.exs).

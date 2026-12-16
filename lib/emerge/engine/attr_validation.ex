@@ -258,6 +258,7 @@ defmodule Emerge.Engine.AttrValidation do
         end
       end)
       |> normalize_spacing_track()
+      |> normalize_exit_corners(owner_name)
 
     if length(normalized) < 2 do
       raise ArgumentError, "#{owner_name} expects at least 2 keyframes"
@@ -348,6 +349,21 @@ defmodule Emerge.Engine.AttrValidation do
   end
 
   defp normalize_spacing_track(rows), do: rows
+
+  # Mixed exits need four independently sampled corners. Keep uniform tables
+  # compact, and give long mixed tables one constant-width radius field.
+  defp normalize_exit_corners([%{border_radius: first} | rest] = rows, "animate_exit") do
+    if Enum.any?(rest, &(is_number(&1[:border_radius]) != is_number(first))) do
+      Enum.map(rows, fn
+        %{border_radius: r} = row when is_number(r) -> %{row | border_radius: {r, r, r, r}}
+        row -> row
+      end)
+    else
+      rows
+    end
+  end
+
+  defp normalize_exit_corners(rows, _owner), do: rows
 
   defp gradient_stop_counts({key, {:color_gradient, colors, _}}), do: [{key, length(colors)}]
 

@@ -123,7 +123,14 @@ defmodule Emerge.UI.Border do
   @spec rounded(radius()) :: {:border_radius, radius()}
   def rounded(r), do: {:border_radius, r}
 
-  @doc "Round each element corner individually. This does not draw a visible border unless width and color are also set."
+  @doc """
+  Round the top-left, top-right, bottom-right and bottom-left corners.
+  This does not draw a visible border unless width and color are also set.
+
+  `Emerge.UI.Animation.animate_exit/4` can mix `rounded/1` and `rounded_each/4`.
+  Each corner starts at its displayed radius, or zero when absent. Rounding
+  affects paint and clipping, not the space available to children.
+  """
   @spec rounded_each(number(), number(), number(), number()) :: {:border_radius, radius()}
   def rounded_each(tl, tr, br, bl), do: {:border_radius, {tl, tr, br, bl}}
 
