@@ -99,6 +99,27 @@ defmodule EmergeSkia.LiveAdmissionTest do
     assert :ok = Native.send_input(r, {:pointer_button, {:left, :release, [], {0, 0}}})
   end
 
+  test "bounded input is validated and dispatched before its acknowledgement", %{r: r} do
+    :ok = Native.set_input_target(r, self())
+    :ok = Native.set_input_mask(r, 0x12)
+
+    for event <- [
+          {:pointer_scroll, {{0, 1.0e300}, {1, 2}}},
+          {:text_commit, {<<255>>, []}},
+          {:text_commit, {"a", [:ctrl, :ctrl]}}
+        ] do
+      assert {:error, "invalid or unsupported raw input"} = Native.send_input(r, event)
+    end
+
+    refute_received {:emerge_skia_event, _}
+    text = :binary.copy("猫!", 16_384)
+    assert :ok = Native.send_input(r, {:text_commit, {text, []}})
+    assert_received {:emerge_skia_event, {:text_commit, {^text, []}}}
+    assert :ok = Native.send_input(r, {:pointer_scroll, {{4, -3}, {1, 2}}})
+    assert_received {:emerge_skia_event, {:cursor_scroll, {{4.0, -3.0}, {1.0, 2.0}}}}
+    refute_received {:emerge_skia_reply, _, _}
+  end
+
   test "an inline reference may precede its definition in this publication, never in a later one",
        %{r: r} do
     png = File.read!(Application.app_dir(:emerge, "priv/test_assets/alpha_grid.png"))

@@ -586,9 +586,11 @@ defmodule EmergeSkia.Native do
   @doc false
   def send_input(renderer, event) do
     if bounded_input?(event),
-      do: control(renderer, :input, event),
+      do: await(5000, "renderer control timed out", &renderer_input_nif(renderer, event, &1)),
       else: {:error, "invalid or unsupported raw input"}
   end
+
+  defp renderer_input_nif(_renderer, _event, _id), do: :erlang.nif_error(:nif_not_loaded)
 
   # Preflight the envelope before copying it to the disposable reply process.
   # Native still validates button/key names, actions and finite coordinates.

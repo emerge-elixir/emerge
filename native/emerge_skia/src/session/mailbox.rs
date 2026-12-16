@@ -5,7 +5,6 @@ use rustler::Encoder;
 
 #[derive(Clone, Copy, rustler::NifUnitEnum)]
 enum Op {
-    Input,
     Mask,
     InputTarget,
     LogTarget,
@@ -174,6 +173,33 @@ impl Session {
         Ok(atoms::ok())
     }
 }
+// Raw input has its own bounded entry: fixed tuples, at most four
+// modifiers and 64 KiB of text. Only decode, try the mailbox and wake
+// the headless actor. Dispatch and the acknowledgement stay on the owner.
+// Other controls include detached stats locks and unbounded config strings.
+#[rustler::nif]
+fn renderer_input_nif(
+    env: Env,
+    renderer: ResourceArc<Session>,
+    payload: Term,
+    id: u64,
+) -> NifResult<Atom> {
+    if renderer.owner.controls.1.is_full() {
+        return Err(rustler::Error::Term(Box::new(control::busy())));
+    }
+    if renderer.owner.backend != "headless" {
+        return Err(rustler::Error::Term(Box::new(
+            "send_input is only available for binary headless output",
+        )));
+    }
+    let event = dispatch::decode(payload)
+        .map_err(|_| rustler::Error::Term(Box::new("invalid or unsupported raw input")))?;
+    renderer.enqueue(Envelope {
+        reply: Some((env.pid(), id)),
+        cmd: Command::Input(event, Instant::now()),
+    })
+}
+
 #[rustler::nif(schedule = "DirtyCpu")]
 fn renderer_control_nif(
     env: Env,
@@ -203,19 +229,6 @@ fn renderer_control_nif(
         }
     };
     let cmd = match op {
-        Op::Input => {
-            if r.owner.backend != "headless" {
-                return Err(rustler::Error::Term(Box::new(
-                    "send_input is only available for binary headless output",
-                )));
-            }
-            Command::Input(
-                dispatch::decode(payload).map_err(|_| {
-                    rustler::Error::Term(Box::new("invalid or unsupported raw input"))
-                })?,
-                Instant::now(),
-            )
-        }
         Op::Mask => Command::Mask(mask(payload.decode()?)?),
         Op::InputTarget => Command::InputTarget(payload.decode()?),
         Op::LogTarget => Command::LogTarget(payload.decode()?),
