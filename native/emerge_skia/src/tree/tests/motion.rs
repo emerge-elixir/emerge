@@ -311,7 +311,7 @@ fn regular_turn_frames_follow_segment_curves_cycles_and_terminal_phase() {
             let at = start + Duration::from_millis(ms);
             t.sample_motion(at);
             assert!(
-                (f64::from(t.elements.attrs[k].pose.degrees) - angle).abs() < 0.0001,
+                (f64::from(t.elements.attrs[k].pose.degrees()) - angle).abs() < 0.0001,
                 "{ms}ms"
             );
             t.motion_endpoints().observe(at);
@@ -409,11 +409,11 @@ fn refused_turn_edits_leave_the_accepted_run_and_one_shot_pose_alone() {
         }
     }
     t.sample_motion(start + Duration::from_millis(50));
-    assert_eq!(t.elements.attrs[t.elements.ids[&2]].pose.degrees, 45.);
+    assert_eq!(t.elements.attrs[t.elements.ids[&2]].pose.degrees(), 45.);
     assert_eq!(
         detached.elements.attrs[detached.elements.ids[&2]]
             .pose
-            .degrees,
+            .degrees(),
         0.
     );
 }
@@ -467,7 +467,7 @@ fn five_rotation_scenes_keep_their_own_hit_geometry_through_blocked_completion_a
     assert!(t.motion_active());
     t.sample_motion(end + Duration::from_millis(50));
     t.refresh(300., 300., 1.).unwrap();
-    assert_eq!(t.elements.attrs[t.elements.ids[&2]].pose.degrees, 45.);
+    assert_eq!(t.elements.attrs[t.elements.ids[&2]].pose.degrees(), 45.);
     assert_eq!(hit(&retired), None);
 }
 
@@ -510,7 +510,7 @@ fn sharing_a_turn_definition_does_not_share_the_mount_clock_on_workspace_growth(
         t.sample_motion(at(ms));
         t.refresh(300., 300., 1.).unwrap();
         assert_eq!(
-            [2, 3].map(|id| t.elements.attrs[t.elements.ids[&id]].pose.degrees),
+            [2, 3].map(|id| t.elements.attrs[t.elements.ids[&id]].pose.degrees()),
             angles
         );
         t.motion_endpoints().observe(at(ms));

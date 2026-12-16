@@ -13,6 +13,7 @@ mod policy;
 mod retry;
 mod shares;
 mod tints;
+mod transforms;
 
 fn exit(mut spec: Bytes) -> Bytes {
     spec[0] = 67;

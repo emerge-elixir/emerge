@@ -155,6 +155,8 @@ defmodule Emerge.UI.Transform do
   Rotate the subtree and its hit targets in degrees around the element's center.
 
   The parent reserves the same layout slot before and after rotation.
+  An exit starts at the displayed angle (0 if absent) and preserves full
+  turns. For example, 360 to 720 degrees makes one complete turn.
 
   ## Example
 
@@ -169,7 +171,8 @@ defmodule Emerge.UI.Transform do
   Scale the subtree and its hit targets uniformly around the element's center.
 
   `1.0` keeps the original size, values above `1.0` enlarge, and values between
-  `0.0` and `1.0` shrink.
+  `0.0` and `1.0` shrink. An exit starts at the displayed scale, or `1.0`
+  if no scale was set.
 
   ## Example
 

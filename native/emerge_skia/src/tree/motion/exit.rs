@@ -8,6 +8,13 @@ mod visual;
 use receipts::{Receipts, Table};
 pub(in crate::tree) use visual::{Frozen, Inherited, Look, Visual};
 
+impl Attrs {
+    pub(in crate::tree) fn layout_conflicts_with(&self, paint_fields: u8) -> bool {
+        paint_fields & fields::Field::Turn.bit() != 0 && self.layout_turn
+            || paint_fields & fields::Field::Zoom.bit() != 0 && self.layout_scale.is_some()
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Ink {
     Keep,
@@ -97,10 +104,13 @@ impl Pose {
         root: &declaration::Record,
     ) -> Result<Self, String> {
         let a = &b.attrs;
+        // A new policy can arrive before its base is displayed. The frozen
+        // root includes the installed interaction mask and any sampled pose.
+        let installed = root.block.styled(root.frozen_style);
+        if installed.layout_conflicts_with(a.exit_transforms) {
+            return Err("exit paint transform conflicts with installed layout transform".into());
+        }
         if a.exit_inks.compound() {
-            // A new policy can arrive before its base is displayed. The frozen
-            // root includes the installed interaction mask and any sampled ink.
-            let installed = root.block.styled(root.frozen_style);
             if a.exit_inks.has(Material::Svg) && !installed.svg_expected {
                 return Err("Svg.color/1 requires svg/2 in the installed frame".into());
             }

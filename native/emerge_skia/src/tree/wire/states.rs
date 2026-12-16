@@ -317,8 +317,12 @@ impl Reader<'_> {
             }
             52 => (a.decor.shadows, a.decor.max_shadow) = self.shadows(raw)?,
             33 => {
-                let paint = (self.signed()? % 360.) as f32;
-                a.pose.degrees = state.map_or(paint, |s| s.turn(paint));
+                let paint = self.signed()?;
+                let turn = match state {
+                    Some(s) if a.layout_turn => f64::from(s.turn((paint % 360.) as f32)),
+                    _ => paint,
+                };
+                a.pose.set_angle(turn);
             }
             34 => {
                 a.pose.zoom = self.signed()? as f32;

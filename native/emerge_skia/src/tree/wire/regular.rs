@@ -247,7 +247,10 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
             if mode == Mode::StillLengths && !matches!(tag, 1 | 2) {
                 return Err("unsupported symbolic keyframe composition".into());
             }
-            if exit && !matches!(tag, 1 | 2 | 31 | 32 | ALPHA) && !EXIT_INKS.contains(&tag) {
+            if exit
+                && !matches!(tag, 1 | 2 | 31 | 32 | PAINT_TURN | ZOOM | ALPHA)
+                && !EXIT_INKS.contains(&tag)
+            {
                 return Err("unsupported exit keyframe field".into());
             }
             if tag == 52 || tag == 63 && !exit || tag >= PAD {
@@ -414,6 +417,7 @@ pub(super) fn content_height(data: &[u8], exit: bool) -> Option<f64> {
 }
 pub(super) struct Exit {
     pub axes: Option<u8>,
+    pub transforms: u8,
     pub inks: Materials,
     pub gradient: bool,
     pub file: Option<(decoration::Bytes, ImageFit)>,
@@ -424,12 +428,16 @@ pub(super) fn validate_exit(raw: &[u8], data: &[u8]) -> Result<Exit> {
     let (ms, _, cycles) = timing(&mut r, true)?;
     check_duration(ms, cycles)?;
     let axes = u8::from(reach.has(1)) | (u8::from(reach.has(2)) << 1);
+    if reach.wide_zoom {
+        return Err("exit paint scale exceeds supported range".into());
+    }
     let bounded = !reach.symbolic
         && reach.max_offset <= ENTER_OFFSET_LIMIT
         && reach.max_px.iter().all(|n| *n <= ENTER_OFFSET_LIMIT);
     Ok(Exit {
         gradient: reach.exit_gradient,
         axes: bounded.then_some(axes),
+        transforms: reach.entrance_fields() & (Field::Turn.bit() | Field::Zoom.bit()),
         inks: Materials::exit_inks(&reach),
         file: reach.backdrop.filter(|_| reach.file_destination),
     })
@@ -1261,6 +1269,7 @@ impl Spec {
         pos: f64,
         a: &mut Attrs,
         from: motion::exit::Pose,
+        installed: Pose,
     ) -> bool {
         if source.attrs.content_exit() {
             let (_, end) = self.fields(&source.raw, 1).next().unwrap();
@@ -1277,14 +1286,14 @@ impl Spec {
             };
             a.backdrop_mix = backdrop_mix(file, pair.to.is_empty(), pair.u);
         }
-        self.apply_selected(&source.raw, pos, a, Some(from), 0)
+        self.apply_selected(&source.raw, pos, a, Some((from, installed)), 0)
     }
     pub fn apply_selected(
         self,
         raw: &[u8],
         pos: f64,
         a: &mut Attrs,
-        from: Option<motion::exit::Pose>,
+        from: Option<(motion::exit::Pose, Pose)>,
         masked: u8,
     ) -> bool {
         // Material values are copied at the sampled phase directly into the scene.
@@ -1294,11 +1303,13 @@ impl Spec {
         let (i, u) = self.segment(pos);
         let mut start = [0.; FIELDS];
         for (tag, x) in self.fields(raw, i) {
-            start[index(tag).unwrap()] = if let Some(p) = from.filter(|_| i == 0) {
+            start[index(tag).unwrap()] = if let Some((p, installed)) = from.filter(|_| i == 0) {
                 match tag {
                     1 | 2 => p.length(usize::from(tag - 1)),
                     12 => p.background().map_or(FILE, f64::from),
                     31 | 32 => p.offset()[(tag - 31) as usize],
+                    PAINT_TURN => installed.angle(),
+                    ZOOM => f64::from(installed.zoom),
                     35 => p.alpha(),
                     _ => x,
                 }
@@ -1406,13 +1417,19 @@ impl Spec {
                     changed |= *gap != Some(value);
                     *gap = Some(value);
                 }
-                PAINT_TURN => a.pose.degrees = (value % 360.) as f32,
+                PAINT_TURN => {
+                    a.pose.set_angle(value);
+                }
                 78 => {
                     let next = Some(scale::Factor::from_positive(value));
                     changed |= a.layout_scale != next;
                     a.layout_scale = next;
                 }
-                LAYOUT_TURN => (a.pose.degrees, a.rotation) = Rotation::degrees(value),
+                LAYOUT_TURN => {
+                    let (degrees, rotation) = Rotation::degrees(value);
+                    a.pose.set_angle(f64::from(degrees));
+                    a.rotation = rotation;
+                }
                 ZOOM => a.pose.zoom = value as f32,
                 ALPHA => a.opacity = decoration::opacity(value),
                 _ => unreachable!(),

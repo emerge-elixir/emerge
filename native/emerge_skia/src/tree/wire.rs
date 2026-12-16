@@ -639,9 +639,11 @@ fn decode_funded(
                 let regular::Exit {
                     axes,
                     inks,
+                    transforms,
                     gradient,
                     file,
                 } = regular::validate_exit(raw, data)?;
+                a.exit_transforms = transforms;
                 exit_file = file;
                 a.exit_inks = inks;
                 if inks.has(regular::Material::Border) && !shape.paints_box() {
@@ -792,7 +794,7 @@ fn decode_funded(
     // Compose only after reading both tags, in either wire order. A sampled
     // transform still owns its channel exclusively across lifecycle tables.
     if layout_angle {
-        a.pose.degrees = states.turn(a.pose.degrees);
+        a.pose.set_angle(f64::from(states.turn(a.pose.degrees())));
     }
     let animated = |layout, paint| {
         regular
@@ -1737,8 +1739,10 @@ fn decode_funded(
             }
         }
     }
+    a.layout_turn = layout_angle;
     a.pose_declared = layout_angle || paint_angle || paint_scale;
-    if animated_turn && layout_angle && paint_angle
+    if a.layout_conflicts_with(a.exit_transforms)
+        || animated_turn && layout_angle && paint_angle
         || animated_zoom && a.layout_scale.is_some() && paint_scale
     {
         return Err("conflicting layout and paint transforms".into());

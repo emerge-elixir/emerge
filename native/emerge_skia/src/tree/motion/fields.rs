@@ -78,7 +78,7 @@ impl Field {
             Self::Height => set(&mut a.sizing.height, Length::Px(v)),
             Self::X | Self::Y => set(&mut a.offset[self as usize - 2], v),
             Self::Alpha => set(&mut a.opacity, decoration::opacity(v)),
-            Self::Turn => set(&mut a.pose.degrees, (v % 360.) as f32),
+            Self::Turn => a.pose.set_angle(v),
             Self::Zoom => set(&mut a.pose.zoom, v as f32),
         }
     }

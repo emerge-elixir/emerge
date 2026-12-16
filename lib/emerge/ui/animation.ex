@@ -130,6 +130,13 @@ defmodule Emerge.UI.Animation do
   on exit; siblings follow its sampled extent without restoring its input. A
   retained child moved elsewhere remains live at its new site.
 
+  `Transform.rotate/1` and `Transform.scale/1` exit from the last displayed
+  angle and scale, or from 0 degrees and 1 if absent. Rotation preserves
+  direction and full turns: 360 to 720 degrees makes one complete turn.
+  Both transform the subtree around the center of its current box without
+  changing its layout slot. Don't combine a paint rotation exit with layout
+  rotation, or a paint scale exit with layout scale.
+
   `Background.color/1` and `Border.color/1` can exit separately or together.
   Each starts from its last displayed paint, including a hover color or an
   interrupted animation, or from transparent if absent. Include each field

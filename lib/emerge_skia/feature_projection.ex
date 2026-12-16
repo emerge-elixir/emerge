@@ -1619,13 +1619,13 @@ defmodule EmergeSkia.FeatureProjection do
     axes = Enum.filter([:width, :height], &Map.has_key?(first, &1))
 
     cond do
-      axes == [] and enter_paint?(spec) ->
+      axes == [] and lifecycle_paint?(spec) ->
         []
 
       axes != [] and is_nil(attrs[:layout_rotate]) and
         Enum.all?(axes, &match?({:px, v} when v <= 65_536, attrs[&1])) and
         Enum.all?(rows, fn row -> Enum.all?(axes, &match?({:px, v} when v <= 65_536, row[&1])) end) and
-          enter_paint?(%{spec | keyframes: Enum.map(rows, &Map.drop(&1, axes))}) ->
+          lifecycle_paint?(%{spec | keyframes: Enum.map(rows, &Map.drop(&1, axes))}) ->
         axes
 
       true ->
@@ -1782,17 +1782,16 @@ defmodule EmergeSkia.FeatureProjection do
   end
 
   defp entrance?(spec) do
-    paint? = &enter_paint?(&1, true)
-    paint?.(spec) or solid_policy?(spec, paint?)
+    lifecycle_paint?(spec) or solid_policy?(spec, &lifecycle_paint?/1)
   end
 
-  defp enter_paint?(%{keyframes: rows}, transforms? \\ false) do
+  defp lifecycle_paint?(%{keyframes: rows}) do
     Enum.all?(rows, fn row ->
       Enum.all?(row, fn
         {:alpha, _} -> true
         {axis, v} when axis in [:move_x, :move_y] -> abs(v) <= 65_536
-        {:rotate, _} -> transforms?
-        {:scale, v} -> transforms? and abs(v) <= 65_536
+        {:rotate, _} -> true
+        {:scale, v} -> abs(v) <= 65_536
         _ -> false
       end)
     end)

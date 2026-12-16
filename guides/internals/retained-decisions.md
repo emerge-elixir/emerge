@@ -732,3 +732,13 @@ Apply the tint once to the composited picture, not to individual paths. Use the 
 Fund a fourth swatch and two private coverage bytes for an untinted start. The installed visual already freezes sampled paint, so the pose need not also copy background and font samples. On x86-64 the pose shrank from 40 to 36 bytes; the aligned installed receipt stayed 72 bytes, `Attrs` 608, declaration block 680 and track 984. No quota or wire change.
 
 [Installed artwork, nested cuts, retained readers and bounds](../../native/emerge_skia/src/tree/tests/motion/exit/tints.rs) · [Mounted hover and independent backgrounds](../../test/emerge_skia/svg_pictures_test.exs) · [Owner checks and malformed stops](../../test/emerge_skia/attribute_owners_test.exs).
+
+### D62. Preserve signed turns and zoom on paint exits
+
+`Transform.rotate/1` and `Transform.scale/1` exits start from the last displayed paint transform, including hover, focus, press and interrupted motion. Use 0° and 1 when absent. v0.5.1 could instead jump to the authored first key. Keep the signed angle, not just its orientation: 360° to 720° makes one full turn, and 360° to 0° reverses it. Apply both transforms around the center of the current box. Only an independently animated layout dimension can change its slot. A departing subtree never takes input.
+
+Read the starting angle and zoom from the frozen visual, not a previous tick or an unshown replacement. Reduce angles only for drawing and hit geometry. Check [D40](#d40-compose-layout-and-paint-transforms) against both the declared and installed owners: a paint exit cannot take its matching layout channel. As with paint entrances, exit scale keys are bounded to magnitude 65,536. Fund a transform plane before accepting removal even when the displayed declaration had none. An enclosing removal freezes the departing child’s sampled transform.
+
+On x86-64 the paint pose grows from 8 to 12 bytes. The exact signed angle and ownership flags fit existing padding in `Attrs` (608 bytes). Declaration blocks (680), motion tracks (984) and installed exit receipts (72) stay the same size. No new EMRG version or quota increase.
+
+[Full turns, selections, pinned frames, nested removal and retry](../../native/emerge_skia/src/tree/tests/motion/exit/transforms.rs) · [Live and detached transformed gradients under both policies](../../test/emerge_skia/live_exit_test.exs).

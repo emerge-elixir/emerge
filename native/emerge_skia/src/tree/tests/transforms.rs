@@ -131,7 +131,7 @@ fn five_readers_keep_the_composed_turn_and_zoom_but_share_the_layout_slot() {
                 assert_eq!(t.layers.frames[k], rect(0., 0., 24., 48.));
                 assert_eq!(t.layers.frames[t.elements.ids[&3]].x, 24.);
                 assert_eq!(
-                    t.elements.attrs[k].pose.degrees.rem_euclid(360.),
+                    t.elements.attrs[k].pose.degrees().rem_euclid(360.),
                     90. + angle as f32
                 );
                 if (1..=3).contains(&i) {

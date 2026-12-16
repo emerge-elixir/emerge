@@ -50,7 +50,7 @@ pub(super) struct Plane {
 impl Pose {
     pub(in crate::tree) fn matrix(self, frame: Rect) -> Matrix {
         let center = sk(frame).center();
-        let mut m = Matrix::rotate_deg_pivot(self.degrees, center);
+        let mut m = Matrix::rotate_deg_pivot(self.degrees(), center);
         if self.zoom != 1. {
             m.pre_scale((self.zoom, self.zoom), center);
         }

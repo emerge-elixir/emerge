@@ -313,13 +313,33 @@ impl ImageFit {
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Pose {
-    degrees: f32,
+    // Keep complete turns for interruption. Native bytes avoid f64 alignment
+    // padding here so the signed angle fits in the existing Attrs budget.
+    turn: [u8; 8],
     zoom: f32,
+}
+impl Pose {
+    fn set_angle(&mut self, angle: f64) -> bool {
+        let changed = self.angle() != angle;
+        self.turn = angle.to_ne_bytes();
+        changed
+    }
+    fn angle(self) -> f64 {
+        f64::from_ne_bytes(self.turn)
+    }
+    fn degrees(self) -> f32 {
+        let angle = self.angle();
+        if angle.abs() < 360. {
+            angle as f32
+        } else {
+            (angle % 360.) as f32
+        }
+    }
 }
 impl Default for Pose {
     fn default() -> Self {
         Self {
-            degrees: 0.,
+            turn: [0; 8],
             zoom: 1.,
         }
     }
@@ -626,6 +646,8 @@ struct Attrs {
     declared_axes: [DeclaredAxis; 2],
     pose: Pose,          // same signed paint and hit transform for both angle tags
     pose_declared: bool, // reserve a scope even at an authored identity endpoint
+    layout_turn: bool,
+    exit_transforms: u8,
     rotation: Rotation,
     image_host_clip: bool,
     clip_nearby: bool,
@@ -724,7 +746,7 @@ impl Attrs {
         }
     }
     fn posed(&self) -> bool {
-        self.pose != Pose::default()
+        self.pose.zoom != 1. || self.pose.degrees() != 0.
     }
     fn float_side(&self) -> Option<Alignment> {
         self.align[0].filter(|a| *a != Alignment::Center)

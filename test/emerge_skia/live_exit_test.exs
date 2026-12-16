@@ -141,6 +141,44 @@ defmodule EmergeSkia.LiveExitTest do
   end
 
   for policy <- [:reject, :warn_and_skip] do
+    test "#{policy} turns and scales a departing card around its center without moving its peer" do
+      fields = fn turn, zoom ->
+        [
+          Transform.rotate(turn),
+          Transform.scale(zoom),
+          Background.color(gradient([:red, :yellow]))
+        ]
+      end
+
+      card = fn attrs ->
+        el([key(:card), width(px(24)), height(px(16)), Event.on_click(:card) | attrs], none())
+      end
+
+      still = fn turn, zoom -> detached(strip_with([card.(fields.(turn, zoom))])) end
+      dest = fields.(450, 0.5)
+      exit = Animation.animate_exit([fields.(-80, 2), dest, dest], 500, :linear)
+
+      scene =
+        strip_with([card.([exit, Interactive.mouse_over(fields.(360, 1)) | fields.(0, 0.75)])])
+
+      first = still.(0, 0.75)
+      shown = still.(360, 1)
+      last = still.(450, 0.5)
+      assert detached(scene) == first
+
+      {pid, renderer} =
+        Headless.mount({80, 16}, fn -> scene end, [], unsupported_features: unquote(policy))
+
+      Headless.pixels_matching(&(&1 == first))
+      Headless.move(renderer, 10, 8)
+      Headless.pixels_matching(&(&1 == shown))
+      send(pid, {:scene, fn -> strip_with([]) end})
+      assert Headless.pixels() == shown
+      Headless.pixels_matching(&(&1 == last))
+      gone = detached(strip_with([]))
+      Headless.pixels_matching(&(&1 == gone))
+    end
+
     test "#{policy} exits from the inherited hover gradient rather than a new parent color" do
       source = Font.color(gradient([:red, :yellow, :red], 0))
       target = Font.color(gradient([:blue, :cyan], 90))

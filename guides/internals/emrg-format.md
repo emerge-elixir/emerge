@@ -238,8 +238,12 @@ and the historical rollout. No extension or family bits are exchanged.
   rotation, scale or alpha. Each successor starts at its installed source with
   its own timing. Only installation of the release frame starts pending runs.
   A withdrawn field returns to its authored value. Detached output ignores the clock.
-- **Exit (`67`).** Once-only translation and/or alpha can apply to any non-root
-  subtree. Removal freezes installed visual records, including ordinary and
+- **Exit (`67`).** Once-only translation, paint rotation (`33`), paint scale
+  (`34`) and alpha can apply to a non-root subtree. Start from the installed
+  signed angle and zoom, defaulting to 0° and 1. Preserve whole turns. Exit
+  scale keys have magnitude at most 65,536. A paint transform cannot animate
+  over its matching layout transform (`79` or `78`). Check the declared and
+  installed owners. Removal freezes installed visual records, including ordinary and
   Nearby edges, without input. Only installation of the terminal exit frame
   permits reclamation. Painted boxes can mix solid, gradient and file
   background (`12`) keys and independently animate solid or gradient border

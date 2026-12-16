@@ -207,11 +207,11 @@ pub(super) fn validate(r: &mut Reader, frames: usize, table: Materials) -> Resul
     Ok(reach)
 }
 // Unlike regular compound tables, validated exits may include pixel
-// dimensions, translation, opacity and one independently bound file.
+// dimensions, paint transforms, opacity and one independently bound file.
 pub(super) fn sample<'a>(tag: u8, r: &mut Reader<'a>) -> &'a [u8] {
     match (tag, r.0) {
         (1 | 2, _) => r.take(9).unwrap(),
-        (31 | 32 | ALPHA, _) => r.take(8).unwrap(),
+        (31 | 32 | PAINT_TURN | ZOOM | ALPHA, _) => r.take(8).unwrap(),
         (12, [2, _, hi, lo, ..]) => r
             .take(5 + usize::from(u16::from_be_bytes([*hi, *lo])))
             .unwrap(),

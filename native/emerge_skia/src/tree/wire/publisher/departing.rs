@@ -377,6 +377,11 @@ pub(super) fn project<'a>(
         for (i, p) in ancestors[mark..].iter_mut().rev().enumerate() {
             p.0 = i;
         }
+        // The current policy may introduce a transform not present in the
+        // installed declaration. Reserve its private plane even at identity.
+        if b.policy.attrs.exit_transforms != 0 && !b.members[0].1.block.attrs.priced_pose() {
+            t.poses += 1;
+        }
         if let Some(bytes) = b.from.swatch_bytes() {
             // The installed root may have had only solid paint. Fund both
             // rendered endpoints before accepting its private replacement.

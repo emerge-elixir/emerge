@@ -290,6 +290,8 @@ impl Visual {
                 a.height_floor = None;
             }
         }
+        // After dropping state tables the frozen pose pays for its own plane.
+        a.pose_declared |= a.posed();
         a.states = Default::default();
         a.animation = Default::default();
         if b.attrs.animation.has_exit() {

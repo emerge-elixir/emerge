@@ -763,6 +763,7 @@ impl Motion {
         let (source, visual) = source;
         let spec = Spec::from_exit(&source.attrs, &source.raw, from.swatch_bytes().is_some());
         let mut pose = visual.clone();
+        pose.pose_declared |= source.attrs.exit_transforms != 0;
         from.apply(&mut pose);
         self.insert(
             k,
@@ -794,7 +795,7 @@ impl Motion {
             unreachable!()
         };
         from.apply(a);
-        spec.apply_exit(&t.source, s.value().unwrap(), a, from);
+        spec.apply_exit(&t.source, s.value().unwrap(), a, from, a.pose);
     }
     // A borrowed width/height must not keep the old declaration's other
     // fields (notably image offsets) visible between publication and layout.
@@ -1171,7 +1172,15 @@ impl Tree {
             }
             let dirty = match &t.property {
                 Property::Exit(spec, from) => {
-                    spec.apply_exit(&t.source, v.value().unwrap(), &mut t.pose, *from)
+                    // Read the frozen declaration, never the previous tick. An
+                    // unshown replacement policy may supply different targets.
+                    let installed = if t.source.attrs.exit_transforms != 0 {
+                        let r = e.attrs.version.as_ref().unwrap().get(k).unwrap();
+                        r.block.styled(r.frozen_style).pose
+                    } else {
+                        Pose::default()
+                    };
+                    spec.apply_exit(&t.source, v.value().unwrap(), &mut t.pose, *from, installed)
                 }
                 Property::Enter(spec, captured, _) if opening && !done => {
                     spec.open_height(
