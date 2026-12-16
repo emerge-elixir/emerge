@@ -19,7 +19,8 @@ fn vulkan_prime_counter_matches_direct_after_export() {
     let node = std::env::var("EMERGE_DRM_TEST_RENDER_NODE").unwrap();
     let size = (1200, 960);
     let bytes = 1200 * 960 * 4;
-    let quota = crate::tree::storage::Storage::with_limits(0, 0, bytes).media;
+    // A single media reader can use at most half the account.
+    let quota = crate::tree::storage::Storage::with_limits(0, 0, 2 * bytes).media;
     let (mut device, _) = Device::probe(Some(&node), size, false, Some(&quota))
         .unwrap()
         .unwrap();
