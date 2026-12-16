@@ -656,9 +656,11 @@ impl Subtree {
                 Shape::Image => b.height_from_width(),
                 Shape::Video | Shape::TextInput | Shape::Text | Shape::Empty => false,
             };
-        // A private branch is admitted once. Even an upright first frame
-        // can need the wrapped height to split a Row on a later tick.
-        let mixes = a.rotation.mixes_axes() || a.transforms.has(Transforms::REFLOW_TURN);
+        // A private branch is admitted once. An upright first frame can
+        // need a wrapped or parent-offered height to split a Row later.
+        let reflow_turn = a.transforms.has(Transforms::REFLOW_TURN);
+        let mixes = a.rotation.mixes_axes() || reflow_turn;
+        let projects_height = shape.projects_height(a) || reflow_turn && b.height == Length::Fill;
         let late_turn = mixes && local_reflows && !b.height.independent_fill();
         let pack = shape.measures_packed_width(b.width) && b.height.limits_column_height();
         // Multiple cards can change columns. One card can change packed width
@@ -676,11 +678,7 @@ impl Subtree {
             && kids.row_widths & Dependencies::FILL != 0;
         // Unlike explicit content width, omission can request a parent
         // offer. Check both the declaration and any installed exit source.
-        if auto_fill
-            && (a.transforms.has(Transforms::REFLOW_TURN)
-                || a.exit_geometry.layout_turn()
-                || a.exit_axes() != 0 && a.transforms.has(Transforms::LAYOUT_TURN))
-        {
+        if auto_fill && a.needs_turn_basis() {
             return Err("layout rotation exit cannot use automatic fill; declare width(content()) or pixel width".into());
         }
         let reads_width =
@@ -717,7 +715,7 @@ impl Subtree {
         let share = b.height.weight().is_some() && variable(b.height);
         let passes_height = shape.passes_cross_height() || shape.allots_height();
         let projects_offer = share
-            && (shape.projects_height(a)
+            && (projects_height
                 || packed_share
                 || (passes_height && !matches!(b.width, Length::Px(_)) && kids.projects_offer()));
         // E.g. the Image consumes some of a Row's width; its filling prose
@@ -925,7 +923,7 @@ impl Subtree {
                 ) << 4)
                 | (u8::from(!b.height.independent_fill() && width_sensitive_fit) << 7)
                 | (u8::from(!bare) << 6),
-            height_reader: kids.height_reader || shape.projects_height(a) || packed_share,
+            height_reader: kids.height_reader || projects_height || packed_share,
         };
         self.reads_anchor_height = self.own.height_reader && share;
         Ok(self)

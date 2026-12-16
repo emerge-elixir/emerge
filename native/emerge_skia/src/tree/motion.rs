@@ -266,10 +266,13 @@ impl Track {
     fn remember(&mut self, change: &mut changes::Change) {
         if change.cold
             || !change.prior.empty()
-            || change
-                .before
-                .as_ref()
-                .is_some_and(|r| !Arc::ptr_eq(&r.block, &self.source))
+            // An exit's policy is separate from its frozen visual. A patch
+            // can republish that visual on the same tick as a phase change.
+            || !matches!(self.property, Property::Exit(..))
+                && change
+                    .before
+                    .as_ref()
+                    .is_some_and(|r| !Arc::ptr_eq(&r.block, &self.source))
         {
             return;
         }

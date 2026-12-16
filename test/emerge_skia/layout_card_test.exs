@@ -303,6 +303,65 @@ defmodule EmergeSkia.LayoutCardTest do
     end
   end
 
+  test "a turning column child needs a definite cross offer even after a parent edit" do
+    exit = Animation.animate_exit([[rotate(0)], [rotate(90)]], 200, :linear)
+
+    scene = fn size ->
+      el(
+        [width(size)],
+        column([width(fill()), height(px(48))], [
+          el([width(fill()), height(px(16)), exit, Event.on_click(:box)], none())
+        ])
+      )
+    end
+
+    options = [otp_app: :emerge, width: 80, height: 48]
+
+    assert_raise RuntimeError, ~r/independent cross offer/, fn ->
+      TreeRenderer.render_to_pixels(scene.(content()), options, 5000)
+    end
+
+    for policy <- [:reject, :warn_and_skip] do
+      {:ok, r} =
+        EmergeSkia.start(%Emerge.Config{
+          output: %Emerge.Config.Headless{target: self(), size: {80, 48}},
+          assets: [otp_app: :emerge],
+          renderer: [api: :raster, unsupported_features: policy]
+        })
+
+      try do
+        {state, %{children: [%{children: [box]}]}} = EmergeSkia.upload_tree(r, scene.(px(32)))
+        assert Map.has_key?(box.attrs, :animate_exit)
+
+        state =
+          if policy == :reject do
+            assert_raise RuntimeError, ~r/independent cross offer/, fn ->
+              EmergeSkia.patch_tree(r, state, scene.(content()))
+            end
+
+            state
+          else
+            {{next, %{children: [%{children: [box]}]}}, log} =
+              ExUnit.CaptureLog.with_log(fn ->
+                EmergeSkia.patch_tree(r, state, scene.(content()))
+              end)
+
+            assert log =~ "skipping unsupported Animation.animate_exit/4"
+            refute Map.has_key?(box.attrs, :animate_exit)
+            assert box.attrs.on_click == {self(), :box}
+            next
+          end
+
+        {_, %{children: [%{children: [box]}]}} =
+          EmergeSkia.patch_tree(r, state, scene.({:min, px(30), px(40)}))
+
+        assert Map.has_key?(box.attrs, :animate_exit)
+      after
+        EmergeSkia.stop(r)
+      end
+    end
+  end
+
   test "an omitted column width that requests fill needs explicit content width to turn on exit" do
     exit = Animation.animate_exit([[rotate(0)], [rotate(90)]], 200, :linear)
 

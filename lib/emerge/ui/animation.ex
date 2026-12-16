@@ -160,7 +160,16 @@ defmodule Emerge.UI.Animation do
   omit the width unless that would request fill, as it does on a column
   or text column with a direct child requesting fill width.
 
-  For example, halfway through a linear exit from 20×10 at 0° to 40×10
+  A row can supply `height(fill())` when its child has a pixel width. A
+  column can supply `width(fill())` when its child has a pixel height.
+  The parent must know that dimension independently, for example from a
+  pixel height on the row or a viewport width passed through `width(fill())`.
+  Keep the fill out of the keyframes. The child follows the parent's current
+  inner size, even if it changes during the exit. A 20 px wide child filling
+  a 40 px high row occupies 40×20 at 90°. Scaling the child to 2× then gives
+  40×40 because the filled height already comes from the parent.
+
+  Halfway through a linear exit from 20×10 at 0° to 40×10
   at 90°, children lay out inside a 30×10 box. At 45° it occupies about
   28.3×28.3 pixels in the parent. A row sibling can move right and then
   left even as the local width keeps growing. If the exit changes size

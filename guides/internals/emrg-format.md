@@ -268,6 +268,12 @@ and the historical rollout. No extension or family bits are exchanged.
   a Column or TextColumn with a direct child requesting fill width. Each
   keyed dimension must be literal pixels on both the policy and the
   installed element. With no dimension keys, both axes can follow content.
+  A direct Row child may pair pixel width with unkeyed fill height; a
+  direct Column child may pair pixel height with unkeyed fill width. Require
+  an independent cross-axis offer on the installed and current paths. A
+  pixel dimension or the viewport supplies it through matching unary or
+  cross-axis fills, never a main-axis split or a Nearby edge. Use the
+  current inner offer in device units without applying child scale again.
   Reject competing paint rotation (`33`). Start at the installed layout
   angle or zero, preserving whole turns. On containers, `1` and/or `2`
   may animate in the same rows. For a rotating size exit, check each

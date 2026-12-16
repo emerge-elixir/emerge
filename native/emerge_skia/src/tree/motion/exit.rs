@@ -197,6 +197,14 @@ impl Pose {
         // The installed frame measures the rotated footprint, not its local
         // axes. Keep local lengths so content can reflow at the sampled width.
         if a.turns_on_exit(installed) {
+            if installed.transforms.has(Transforms::REFLOW_TURN)
+                && installed.transforms.turn_fill().is_some()
+                && !root.inputs.cross_turn_site
+            {
+                return Err(
+                    "layout rotation exit requires an installed independent cross offer".into(),
+                );
+            }
             if a.content_exit() {
                 return Err("content height exit cannot use an installed layout turn".into());
             }

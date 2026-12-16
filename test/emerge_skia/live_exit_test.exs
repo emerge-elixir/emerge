@@ -224,6 +224,40 @@ defmodule EmergeSkia.LiveExitTest do
       end)
     end
 
+    test "#{policy} a turning row child fills the row height without scaling it twice" do
+      scene = fn w, fields ->
+        strip_with([
+          el([key(:card), width(px(w)), height(fill()), Background.color(:red) | fields], none())
+        ])
+      end
+
+      target = [rotate(90), width(px(6)), scale(2)]
+
+      exit =
+        Animation.animate_exit(
+          [[rotate(45), width(px(1)), scale(1)], target, target],
+          600,
+          :linear
+        )
+
+      tree = scene.(10, [exit])
+      first = detached(scene.(10, []))
+      last = detached(scene.(6, [rotate(90), scale(2)]))
+      assert detached(tree) == first
+      assert ink(first, 10) == <<0, 0, 255, 255>>
+      assert ink(last, 15) == <<255, 0, 0, 255>>
+      assert ink(last, 16) == <<0, 0, 255, 255>>
+
+      {pid, _} =
+        Headless.mount({80, 16}, fn -> tree end, [], unsupported_features: unquote(policy))
+
+      assert Headless.pixels() == first
+      send(pid, {:scene, fn -> strip_with([]) end})
+      assert Headless.pixels() == first
+      Headless.pixels_matching(&(&1 == last))
+      Headless.pixels_matching(&(ink(&1, 0) == <<0, 0, 255, 255>>))
+    end
+
     test "#{policy} a badge measures both content dimensions as its padding and angle change" do
       scene = fn fields ->
         strip_with([

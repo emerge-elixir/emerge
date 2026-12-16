@@ -518,7 +518,7 @@ fn a_natural_width_cannot_supply_width_keys_or_combine_with_fill() {
         block(&[vec![1, 1], vec![2, 1], shrink()]),
         block(&[vec![1, 4, 1, 1], vec![2, 1], turn(90.)]),
         block(&[vec![1, 1], vec![2, 0], turn(90.)]),
-        block(&[vec![1, 0], px(2, 30.), turn(90.)]),
+        block(&[vec![1, 0], vec![2, 0], turn(90.)]),
         block(&[vec![1, 4, 1, 1], px(2, 30.), turn(90.)]),
         block(&[px(2, 30.), shrink()]),
         block(&[vec![1, 1], px(2, 30.), shrink()]),
@@ -579,7 +579,7 @@ fn a_content_height_cannot_supply_a_pixel_height_key_on_either_declaration() {
     for attrs in [
         card(22., &[resize.clone(), vec![2, 1]]),
         card(22., std::slice::from_ref(&resize)),
-        card(22., &[vec![2, 0], turn(90.)]),
+        card(22., &[vec![2, 0], resize.clone()]),
         block(&[vec![1, 0], vec![2, 1], shrink()]),
     ] {
         let bad = set(2, 7, attrs);

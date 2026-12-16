@@ -833,13 +833,14 @@ fn decode_funded(
     let basis = Transforms::basis(
         pixel_axes,
         std::array::from_fn(|i| literal_content[i] || a.sizing.axis(i) == Length::Auto),
+        a.sizing,
     );
     let size_under_turn =
         a.exit_axes() != 0 && (layout_angle || regular.as_ref().is_some_and(|(_, r)| r.has(79)));
     if a.exit_geometry.layout_turn() || size_under_turn {
         if !basis.supports_turn(a.exit_axes()) {
             return Err(
-                "layout rotation exit requires pixels or content; each size key needs a pixel axis"
+                "layout rotation exit requires pixels, content or a cross fill opposite a pixel axis; size keys require pixels"
                     .into(),
             );
         }

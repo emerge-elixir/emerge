@@ -364,21 +364,32 @@ impl Transforms {
     const PAINT_TURN: u8 = 2;
     const PAINT_ZOOM: u8 = 4;
     const PLANE: u8 = 8;
-    // Bits 4–5 mirror exit_axes. An eligible box with no pixel axes
-    // measures both dimensions from content; fill and bounds have no basis.
+    // Bits 4–5 mirror exit_axes. With LOCAL, other axes are content.
+    // Without LOCAL, a single pixel axis requires a cross fill opposite it.
+    // Zero is ineligible (including bounds folded to a pixel or content).
     const PIXELS: u8 = 3 << 4;
-    const TURN_BASIS: u8 = 1 << 6;
+    const LOCAL: u8 = 1 << 6;
     const REFLOW_TURN: u8 = 1 << 7;
-    fn basis(pixel: [bool; 2], natural: [bool; 2]) -> Self {
-        if (0..2).any(|i| !pixel[i] && !natural[i]) {
-            return Self::default();
-        }
+    fn basis(pixel: [bool; 2], natural: [bool; 2], sizing: BoxStyle) -> Self {
         let axes = u8::from(pixel[0]) | (u8::from(pixel[1]) << 1);
-        Self(Self::TURN_BASIS | (axes << 4))
+        if (0..2).all(|i| pixel[i] || natural[i]) {
+            Self(Self::LOCAL | (axes << 4))
+        } else if (0..2).any(|i| pixel[1 - i] && sizing.axis(i) == Length::Fill) {
+            Self(axes << 4)
+        } else {
+            Self::default()
+        }
+    }
+    fn turn_fill(self) -> Option<usize> {
+        match (self.0 & (Self::LOCAL | Self::PIXELS)) >> 4 {
+            1 => Some(1),
+            2 => Some(0),
+            _ => None,
+        }
     }
     fn supports_turn(self, axes: u8) -> bool {
         let pixels = (self.0 & Self::PIXELS) >> 4;
-        self.has(Self::TURN_BASIS) && axes & !pixels == 0
+        (self.has(Self::LOCAL) || pixels != 0) && axes & !pixels == 0
     }
     fn with_owners(self, layout: bool, turn: bool, zoom: bool) -> Self {
         Self(
@@ -392,7 +403,7 @@ impl Transforms {
         self.0 & field != 0
     }
     fn plane(self) -> bool {
-        self.0 & !(Self::TURN_BASIS | Self::PIXELS) != 0
+        self.0 & !(Self::LOCAL | Self::PIXELS) != 0
     }
     fn reserve(&mut self, needed: bool) {
         if needed {
@@ -793,6 +804,11 @@ impl Attrs {
     }
     fn exit_axes(&self) -> u8 {
         (self.secondary_policy_at >> 30) as u8
+    }
+    fn needs_turn_basis(&self) -> bool {
+        self.transforms.has(Transforms::REFLOW_TURN)
+            || self.exit_geometry.layout_turn()
+            || self.exit_axes() != 0 && self.transforms.has(Transforms::LAYOUT_TURN)
     }
     fn reveals_size(&self) -> bool {
         matches!(
