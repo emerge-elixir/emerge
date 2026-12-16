@@ -1768,12 +1768,7 @@ fn decode_funded(
     }
     if live && disjoint {
         let (at, change) = declared_change.unwrap();
-        let demand = match a.motion_effect {
-            MotionEffect::Material { font: true, .. } => PaintDemand::FontMaterial,
-            MotionEffect::Material { .. } => PaintDemand::Material,
-            MotionEffect::Alpha | MotionEffect::PaintOnly(true) => PaintDemand::Alpha,
-            _ => PaintDemand::Scalar,
-        };
+        let demand = a.motion_effect.paint_demand();
         // Paired El changes need slot zero for timing or exact opacity.
         if a.motion_effect.material() {
             a.shape_at[2] = a.shape_at[0];

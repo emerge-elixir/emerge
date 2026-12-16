@@ -386,6 +386,49 @@ defmodule EmergeSkia.RegularMaterialsTest do
   end
 
   for policy <- [:reject, :warn_and_skip] do
+    test "#{policy} changes an El size alongside regular gradients, shadows and opacity" do
+      fields = fn n ->
+        [
+          single_ink(:font, gradient([:red, :green], 90 * n)),
+          sample(:shadow, n) | moving_ink(:background, n)
+        ]
+      end
+
+      box = fn attrs -> el([Border.width(2) | attrs], text("Ink")) end
+      size = fn w -> [width(px(w)), height(px(24))] end
+      run = Animation.animate([fields.(0), fields.(1)], 600, :linear)
+
+      scene = fn w ->
+        box.([
+          run,
+          Animation.change(size.(w), 300, :linear),
+          Interactive.mouse_over([Transform.alpha(1)]),
+          Event.on_click(:moving)
+        ])
+      end
+
+      first = pixels(box.(size.(40) ++ fields.(0)))
+      last = pixels(box.(size.(56) ++ fields.(1)))
+      assert pixels(scene.(40)) == first
+
+      {pid, r} =
+        Headless.mount({80, 40}, fn -> scene.(40) end, [], unsupported_features: unquote(policy))
+
+      attrs = Headless.accepted_state(pid, 1).vdom.attrs
+      assert attrs.animate && attrs.animate_change
+      Headless.pixels_matching(&(&1 == first))
+      send(pid, {:scene, fn -> scene.(56) end})
+      Headless.pixels_matching(&(&1 != first and &1 != last))
+      Headless.pixels_matching(&(&1 == last))
+      hover = pixels(box.(size.(56) ++ Keyword.put(fields.(1), :alpha, 1)))
+      :ok = Headless.move(r, 42, 18)
+      Headless.pixels_matching(&(&1 == hover))
+      for phase <- [:press, :release], do: Headless.button(r, phase, 42, 18)
+      assert_receive {:application, {:moving, %{x: x, y: y}}}
+      assert_in_delta x, 28, 0.001
+      assert_in_delta y, 12, 0.001
+    end
+
     test "#{policy} keeps animated palette stops and rejects unknown names without losing the last frame" do
       build = fn field -> el([width(px(80)), height(px(40)), field], none()) end
       panel = fn name -> Background.color(gradient([name, :cyan])) end

@@ -1091,6 +1091,39 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     assert %{width: {:px, 40}, scrollbar_y: true, on_click: _, mouse_over: _} = assigned.attrs
   end
 
+  test "a regular material with font metrics keeps its table but cannot take a second width clock" do
+    run =
+      Animation.animate(
+        [
+          [Font.color(gradient([:red, :green])), Font.size(12)],
+          [Font.color(gradient([:blue, :white])), Font.size(16)]
+        ],
+        400,
+        :linear
+      )
+
+    tree =
+      el(
+        [
+          Animation.change([width(px(40))], 400, :linear),
+          run,
+          Interactive.mouse_over([Font.color(:cyan)])
+        ],
+        text("Ink")
+      )
+
+    strict = start(config(:reject))
+
+    assert_raise RuntimeError, ~r/unsupported composition/, fn ->
+      EmergeSkia.upload_tree(strict, tree)
+    end
+
+    {_, kept} = upload_skipping(start(config(:warn_and_skip)), tree, :change)
+
+    assert Map.delete(kept.attrs, :__attrs_hash) ==
+             Map.drop(tree.attrs, [:__attrs_hash, :animate_change])
+  end
+
   test "unqualified material tables are rejected or skipped without changing the base ink" do
     rgb = color_rgb(40, 100, 200)
     source = "test_assets/gradient_mask.svg"

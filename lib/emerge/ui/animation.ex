@@ -497,11 +497,12 @@ defmodule Emerge.UI.Animation do
 
   On such a card, `Interactive.mouse_over/1`, `Interactive.focused/1` and
   `Interactive.mouse_down/1` may override solid background, border or font
-  colors, or opacity between 0 and 1. This also works when the regular
-  animation changes one gradient or shadow stack. A solid color can cover
-  a gradient temporarily. Clearing it reveals the gradient at its current
-  phase. Selection follows installed hit geometry; entering or leaving the
-  card does not restart its slide or resize.
+  colors, or opacity between 0 and 1. The regular animation can combine
+  gradients, shadows, solid colors, paint transforms and opacity, but not
+  layout or font metrics. A solid color can cover a gradient temporarily.
+  Clearing it reveals the gradient at its current phase. Selection follows
+  installed hit geometry; entering or leaving the card does not restart
+  its slide or resize.
 
   Content width and height also transition when text, children or intrinsic font/image
   measurements change, even if the declared length stays `content()`. Animation's own

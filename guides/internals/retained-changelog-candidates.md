@@ -101,6 +101,7 @@ branch stays in [API parity](../../plans/api-parity.md).
 - [D96](retained-decisions.md#d96-keep-interaction-ink-during-linear-cross-axis-changes): Solid interaction colors and opacity can accompany pixel width changes on a fill-height Column and pixel height changes on a fill-width Row. [Both axes and input on the adjacent fill sibling](../../native/emerge_skia/src/tree/tests/motion/sidebar/insets.rs).
 - [D97](retained-decisions.md#d97-change-paint-transforms-and-opacity-on-painted-boxes): Standalone changes can move, turn, scale and fade layout containers, media and controls. [Detached targets, live transitions and local clicks](../../test/emerge_skia/block_paint_animation_test.exs).
 - [D98](retained-decisions.md#d98-keep-interaction-ink-on-paired-material-and-change-clocks): Solid interaction colors and opacity no longer prevent a regular gradient or shadow stack from running alongside independent changes on El. [Resizing while pressed and revealing the current gradient](../../native/emerge_skia/src/tree/tests/motion/disjoint/priority.rs).
+- [D99](retained-decisions.md#d99-pair-compound-paint-with-independent-changes): El can combine gradients, shadows, paint transforms and opacity in one regular animation while independently changing other paint properties or pixel dimensions. [Both policies and transformed clicks](../../test/emerge_skia/regular_materials_test.exs).
 
 ## Verified fix candidates
 

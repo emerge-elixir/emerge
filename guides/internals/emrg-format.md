@@ -365,8 +365,10 @@ and the historical rollout. No extension or family bits are exchanged.
   background, font and border colors and opacity over the current sample, in
   hover, focus, pressed order. These overrides do not own clocks. They mask
   only the selected fields, including during entrance and release. A regular
-  El gradient or shadow stack paired with a disjoint pixel or scalar paint
-  change accepts the same solid overrides. Neither clock pauses.
+  El table of gradients, shadows and scalar paint paired with a disjoint
+  pixel or scalar paint change accepts the same solid overrides. Neither
+  clock pauses. Price inherited font brushes and opacity independently,
+  including where the first key is fully opaque.
 
 ### Measured dimensions and shared space
 

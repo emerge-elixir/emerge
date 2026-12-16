@@ -414,8 +414,10 @@ enum PaintDemand {
     #[default]
     Scalar,
     Alpha,
-    Material,
-    FontMaterial,
+    Material {
+        font: bool,
+        alpha: bool,
+    },
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum BoxGoal {
@@ -587,20 +589,23 @@ impl MotionEffect {
     fn paired_paint(self) -> bool {
         matches!(self, Self::PaintSize(..) | Self::ChangeGroup(_, Some(_)))
     }
+    fn paint_demand(self) -> PaintDemand {
+        match self {
+            Self::PaintSize(_, demand) | Self::ChangeGroup(_, Some(demand)) => demand,
+            Self::Material { font, alpha, .. } => PaintDemand::Material { font, alpha },
+            Self::Alpha | Self::PaintOnly(true) | Self::FontMetrics { alpha: true } => {
+                PaintDemand::Alpha
+            }
+            _ => PaintDemand::Scalar,
+        }
+    }
     fn material(self) -> bool {
-        matches!(
-            self,
-            Self::Material { .. }
-                | Self::PaintSize(_, PaintDemand::Material | PaintDemand::FontMaterial)
-                | Self::ChangeGroup(_, Some(PaintDemand::Material | PaintDemand::FontMaterial))
-        )
+        matches!(self.paint_demand(), PaintDemand::Material { .. })
     }
     fn font_material(self) -> bool {
         matches!(
-            self,
-            Self::Material { font: true, .. }
-                | Self::PaintSize(_, PaintDemand::FontMaterial)
-                | Self::ChangeGroup(_, Some(PaintDemand::FontMaterial))
+            self.paint_demand(),
+            PaintDemand::Material { font: true, .. }
         )
     }
     fn literal_axis(self) -> Option<usize> {

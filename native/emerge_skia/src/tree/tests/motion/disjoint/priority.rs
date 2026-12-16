@@ -257,6 +257,116 @@ fn a_state_can_cover_a_regular_material_during_an_installed_size_retarget() {
 }
 
 #[test]
+fn paired_compound_ink_keeps_its_opacity_group_and_inherited_brush_while_resizing() {
+    let at = Instant::now();
+    let row = |ms: u64, mask: u8| {
+        let u = ms as f64 / 100.;
+        let gradient = |tag| {
+            let mut field =
+                materials::gradient(&[[ms as u8, 0, 180, 255], [0, 160, ms as u8, 255]], 90. * u);
+            field[0] = tag;
+            if tag == 12 {
+                field.insert(1, 0);
+            }
+            field
+        };
+        vec![
+            if mask & 1 == 0 {
+                gradient(12)
+            } else {
+                color([220, 0, 0])
+            },
+            if mask & 2 == 0 {
+                gradient(17)
+            } else {
+                font(240)
+            },
+            if mask & 4 == 0 {
+                border(ms as u8)
+            } else {
+                border(200)
+            },
+            materials::shadow(4. * u, 2., [0, 0, 0, 120]),
+            number(31, 8. * u),
+            number(35, 1. - 0.5 * u),
+        ]
+    };
+    let run = keyframes(
+        &[block(&row(0, 0)), block(&row(100, 0))],
+        100.,
+        "linear",
+        &[0],
+    );
+    for (headroom, group) in [(0, false), (80, false), (0, true), (80, true)] {
+        let moving = |width, y| {
+            let policy = if group {
+                sidebar::policies(&[("width", 50., "linear"), ("move_y", 100., "linear")])
+            } else {
+                sidebar::policy("width", 50., "linear")
+            };
+            card(
+                width,
+                vec![
+                    run.clone(),
+                    policy,
+                    number(32, if group { y } else { 0. }),
+                    state(46, &[color([220, 0, 0])]),
+                    state(59, &[font(240)]),
+                    state(60, &[border(200)]),
+                ],
+            )
+        };
+        let (mut p, mut t) = (Publisher::new(headroom), Tree::for_session(headroom));
+        p.apply(&doc(moving(40., 0.)), 1.)
+            .unwrap()
+            .install_at(&mut t, at);
+        let authored = t.elements.attrs.authored(t.elements.ids[&1]);
+        assert!(authored.motion_effect.font_material());
+        assert!(authored.priced_group());
+        let first = ordinary_pose(&mut t, at, doc(card(40., row(0, 0))), [96., 48.]);
+        let id = first.hits.target_at(first.viewport, 4., 4.).unwrap().0;
+        present(&t, &first, at);
+        drop(first);
+        p.apply(&set(1, 4, moving(72., 8.)), 1.)
+            .unwrap()
+            .install_at(&mut t, at);
+        let pins = [
+            (0, 40., 0),
+            (25, 56., 1),
+            (50, 72., 3),
+            (75, 72., 7),
+            (100, 72., 0),
+        ]
+        .map(|(ms, w, mask)| {
+            let time = at + Duration::from_millis(ms);
+            if ms != 0 {
+                select(&mut t, id, mask);
+            }
+            let mut fields = row(ms, mask);
+            fields.push(number(32, if group { 8. * ms as f64 / 100. } else { 0. }));
+            let s = ordinary_pose(&mut t, time, doc(card(w, fields)), [96., 48.]);
+            present(&t, &s, time);
+            let saved = s.rasterize().unwrap();
+            (s, saved)
+        });
+        let conflict = card(
+            72.,
+            vec![
+                run.clone(),
+                number(35, 0.5),
+                sidebar::policy("alpha", 100., "linear"),
+                state(46, &[number(35, 1.)]),
+            ],
+        );
+        assert!(p.apply(&set(1, 4, conflict.clone()), 1.).is_err());
+        assert!(Tree::default().upload(&doc(conflict)).is_err());
+        for (s, saved) in pins {
+            assert!(s.rasterize().unwrap() == saved);
+        }
+    }
+}
+
+#[test]
 fn hidden_change_alpha_retargets_from_its_installed_sample_not_the_override() {
     let start = Instant::now();
     let at = |ms| start + Duration::from_millis(ms);
