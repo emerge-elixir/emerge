@@ -149,6 +149,11 @@ Set `EMERGE_BENCH_VISIBLE=1` instead of forcing a layer to count selected
 local replay opportunities on PRIME without storing pixels. See the
 [visible scroll checkpoint][visible] for scope, counters and CPU controls.
 
+`bench/input_receipt.exs` isolates headless input through acknowledgement
+with no installed tree. Run it in a fresh VM with the matching Elixir
+wrapper and NIF. It does not time rendering. See the [input comparison][input]
+for the separate wheel-to-frame results.
+
 `bench/scroll_frames.exs` measures wheel input through headless frame
 receipt. For a [slice comparison][delta], run the previous and candidate
 release NIFs with `bench-diagnostics` and `EMERGE_BENCH_PORT=1` on **both**.
@@ -170,6 +175,7 @@ isolates 512 disjoint jumps instead of four 128-event traces. For PRIME,
 compare selection and direct replay within one session. See the
 [residency checkpoint][residency] for controls and accounting boundaries.
 
+[input]: ../plans/checkpoints/performance/port-input.md
 [renewal]: ../plans/checkpoints/performance/port-renewal.md
 [glyph-batch]: ../plans/checkpoints/performance/port-glyph-batch.md
 [delta]: ../plans/checkpoints/performance/port-slice-delta.md

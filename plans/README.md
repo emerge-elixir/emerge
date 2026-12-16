@@ -35,10 +35,10 @@ without a new tree pass or reduced input limits.
 
 **Rendering cost (in progress):** [Cache rendered subtrees][cache-plan] to
 reduce changed-frame delivery time with each successive slice. See the
-[GPU scroll results under a one-image budget][renewal].
+[headless input and default-budget GPU scroll comparison][input].
 
 [cache-plan]: retained-render-cache.md
-[renewal]: checkpoints/performance/port-renewal.md
+[input]: checkpoints/performance/port-input.md
 
 **Editable tables:** [Single-line editor storage](editor-allocation.md) supports the tested 200-row editable tables under the default limits, with installed input and pinned scene ownership preserved.
 
