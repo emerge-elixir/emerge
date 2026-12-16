@@ -124,25 +124,21 @@ impl GeometryPainter {
     #[cfg(feature = "bench-diagnostics")]
     pub(crate) fn record_port(
         &mut self,
-        surface: &mut skia_safe::Surface,
+        canvas: &Canvas,
         scene: &Scene,
         cache: &mut PortCache,
+        capture: &dyn Fn(skia_safe::IRect) -> Option<skia_safe::Image>,
     ) -> Result<(), String> {
         if !cache.begin(scene) {
-            return self.record(surface.canvas(), scene);
+            return self.record(canvas, scene);
         }
         let run = recording::port::Run {
             cache,
-            target: Some(std::cell::RefCell::new(surface.clone())),
+            capture: Some(capture),
         };
         let mut replay = scene.replay();
         replay.port = Some(&run);
-        self.record_range(
-            surface.canvas(),
-            scene,
-            replay,
-            0..scene.drawing.commands.len(),
-        )
+        self.record_range(canvas, scene, replay, 0..scene.drawing.commands.len())
     }
 
     #[cfg(feature = "bench-diagnostics")]

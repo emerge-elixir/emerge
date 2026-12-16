@@ -1129,13 +1129,6 @@ impl Tree {
 }
 #[cfg(test)]
 mod tests;
-#[cfg(all(
-    test,
-    feature = "wayland",
-    feature = "vulkan",
-    feature = "bench-diagnostics"
-))]
-pub(crate) use tests::port_frames;
 #[cfg(test)]
 pub(crate) use tests::{background_fixture, image_fixture};
 #[cfg(all(
@@ -1145,3 +1138,10 @@ pub(crate) use tests::{background_fixture, image_fixture};
     any(feature = "opengl", feature = "vulkan")
 ))]
 pub(crate) use tests::{drm_scene, text_phase::check_text_phase};
+#[cfg(all(
+    test,
+    feature = "wayland",
+    feature = "vulkan",
+    feature = "bench-diagnostics"
+))]
+pub(crate) use tests::{port_edits, port_frames};

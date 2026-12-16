@@ -7,6 +7,8 @@ pub(in crate::session) mod device;
 pub(in crate::session) mod export;
 #[cfg(feature = "opengl")]
 mod gl;
+#[cfg(feature = "bench-diagnostics")]
+mod residency;
 #[cfg(all(
     test,
     feature = "bench-diagnostics",
@@ -121,8 +123,11 @@ impl Sink {
         #[cfg(feature = "bench-diagnostics")]
         let mut layer = crate::tree::LayerCache::prime();
         #[cfg(feature = "bench-diagnostics")]
-        let mut port =
-            std::env::var_os("EMERGE_BENCH_PORT").map(|_| crate::tree::PortCache::default());
+        let mut port = std::env::var_os("EMERGE_BENCH_PORT").map(|_| {
+            let limit = std::env::var("EMERGE_BENCH_PORT_BYTES")
+                .map_or(usize::MAX, |v| v.parse().unwrap_or(0));
+            residency::Port::new(&device, self.size, limit)
+        });
         let mut env = OwnedEnv::new();
         let result = tree_actor::run(owner, &wake, None, || {
             ready
@@ -154,11 +159,12 @@ impl Sink {
                     let export = times.time(
                         |t| &mut t.draw,
                         || {
-                            device.draw(self.opts.max_in_flight == 1, |surface| {
-                                #[cfg(feature = "bench-diagnostics")]
-                                if let Some(cache) = &mut port {
-                                    return painter.record_port(surface, &b.scene, cache);
-                                }
+                            let single = self.opts.max_in_flight == 1;
+                            #[cfg(feature = "bench-diagnostics")]
+                            if let Some(cache) = &mut port {
+                                return cache.draw(&mut device, single, &mut painter, &b.scene);
+                            }
+                            device.draw(single, |surface| {
                                 let canvas = surface.canvas();
                                 #[cfg(feature = "bench-diagnostics")]
                                 if let Some(cache) = &mut layer {
@@ -224,7 +230,7 @@ impl Sink {
         }
         #[cfg(feature = "bench-diagnostics")]
         if let Some(cache) = port.take() {
-            eprintln!("PRIME port {:?}", cache.stats());
+            cache.report();
         }
         if device.quarantined() {
             owner

@@ -123,7 +123,7 @@ struct Stored {
 // subset snapshot, never a full image which could alias a leased export.
 pub(in crate::tree::paint) struct Run<'a> {
     pub cache: &'a Cache,
-    pub target: Option<RefCell<skia_safe::Surface>>,
+    pub capture: Option<&'a dyn Fn(IRect) -> Option<Image>>,
 }
 #[derive(Default)]
 struct State {
@@ -146,6 +146,16 @@ impl Cache {
     }
     pub(crate) fn stats(&self) -> Stats {
         self.state.borrow().stats
+    }
+    #[cfg(all(target_os = "linux", any(feature = "vulkan", feature = "opengl")))]
+    pub(crate) fn resident(&self) -> bool {
+        self.state.borrow().stored.is_some()
+    }
+    #[cfg(all(target_os = "linux", any(feature = "vulkan", feature = "opengl")))]
+    pub(crate) fn trim(&mut self) {
+        let state = self.state.get_mut();
+        state.stored = None;
+        state.previous = None;
     }
     #[cfg(test)]
     pub(in crate::tree) fn snapshot_address(&mut self) -> *const std::ffi::c_void {
@@ -200,7 +210,7 @@ impl Cache {
         // raster_target fixes format, alpha, colour space and surface props.
         let run = Run {
             cache: self,
-            target: None,
+            capture: None,
         };
         let mut replay = scene.replay();
         replay.port = Some(&run);
@@ -245,7 +255,7 @@ impl Run<'_> {
         }
         let pixels = device.width() as usize * device.height() as usize;
         if pixels > MAX_BYTES / 4
-            || (self.target.is_some() && device == canvas.image_info().bounds())
+            || (self.capture.is_some() && device == canvas.image_info().bounds())
         {
             return Ok(false);
         }
@@ -376,13 +386,9 @@ impl Run<'_> {
         // before chrome. Evict before allocating replacement storage. Failure
         // still leaves a complete result on the target, not a second replay.
         let previous = state.stored.take();
-        let capture = if let Some(target) = &self.target {
+        let capture = if let Some(snapshot) = self.capture {
             drop(previous);
-            target
-                .borrow_mut()
-                .image_snapshot_with_bounds(device)
-                .filter(|image| image.is_texture_backed() && image.dimensions() == device.size())
-                .map(|image| (image, None))
+            snapshot(device).map(|image| (image, None))
         } else {
             capture_raster(canvas, device, previous)
         };

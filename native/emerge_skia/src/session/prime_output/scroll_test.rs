@@ -1,7 +1,8 @@
 //! Compare the actual exports after a separate device acquires them. No
 //! producer readbacks, intermediate flushes or assumptions about tiled rows.
+use super::residency::Port;
 use super::{Producer, device::Device, export::Export};
-use crate::tree::{GeometryPainter, PortCache, port_frames};
+use crate::tree::{GeometryPainter, Scene, port_edits, port_frames};
 
 pub(in crate::session) const SIZE: (u32, u32) = (584, 506);
 
@@ -33,40 +34,63 @@ pub(in crate::session) fn verify(
         };
         let mut painter = GeometryPainter::default();
         let mut pinned = None;
-        for (trace, reuse, frames) in port_frames() {
-            let mut cache = PortCache::default();
-            for (i, scene) in frames.enumerate() {
-                let reference = producer
-                    .draw(false, |s| painter.record(s.canvas(), &scene))
-                    .unwrap();
-                let export = producer
-                    .draw(false, |s| painter.record_port(s, &scene, &mut cache))
-                    .unwrap();
-                let expected = read(&reference, layout);
-                let actual = read(&export, layout);
-                assert_eq!(expected.len(), SIZE.0 as usize * SIZE.1 as usize * 4);
-                assert_eq!(actual.len(), expected.len());
-                if let Some(j) = expected.iter().zip(&actual).position(|(a, b)| a != b) {
-                    let k = j & !3;
-                    panic!(
-                        "{api} layout={layout:#x} trace={trace:?} frame={i} xy={:?} direct={:?} cache={:?} {:?}",
-                        (j / 4 % 584, j / 4 / 584),
-                        &expected[k..k + 4],
-                        &actual[k..k + 4],
-                        cache.stats()
-                    );
-                }
-                if pinned.is_none() && cache.stats().hits > 0 {
-                    pinned = Some((export, expected));
-                }
+        let mut check = |producer: &mut Producer,
+                         port: &mut Port,
+                         trace: &dyn std::fmt::Debug,
+                         i: usize,
+                         scene: Scene| {
+            let reference = producer
+                .draw(false, |s| painter.record(s.canvas(), &scene))
+                .unwrap();
+            let export = port.draw(producer, false, &mut painter, &scene).unwrap();
+            let expected = read(&reference, layout);
+            let actual = read(&export, layout);
+            assert_eq!(expected.len(), SIZE.0 as usize * SIZE.1 as usize * 4);
+            assert_eq!(actual.len(), expected.len());
+            if let Some(j) = expected.iter().zip(&actual).position(|(a, b)| a != b) {
+                let k = j & !3;
+                panic!(
+                    "{api} layout={layout:#x} trace={trace:?} frame={i} xy={:?} direct={:?} cache={:?} {:?}",
+                    (j / 4 % 584, j / 4 / 584),
+                    &expected[k..k + 4],
+                    &actual[k..k + 4],
+                    port.cache.stats()
+                );
             }
-            eprintln!("{api} {layout:#x} trace={trace:?} {:?}", cache.stats());
-            let stats = cache.stats();
+            if pinned.is_none() && port.cache.stats().hits > 0 {
+                pinned = Some((export, expected));
+            }
+        };
+        for (trace, reuse, frames) in port_frames() {
+            let mut port = Port::new(&producer, SIZE, usize::MAX);
+            for (i, scene) in frames.enumerate() {
+                check(&mut producer, &mut port, &trace, i, scene);
+            }
+            eprintln!("{api} {layout:#x} trace={trace:?}");
+            port.report();
+            let stats = port.cache.stats();
             if reuse {
                 assert!(stats.hits > 100 && stats.stores > 0);
             } else {
                 assert_eq!((stats.hits, stats.stores), (0, 0));
             }
+        }
+        // Zero, one byte short, exactly one image (but not a replacement),
+        // and full headroom including a forced pressure trim after a hit.
+        for limit in [0, 327_679, 327_680, usize::MAX] {
+            let mut port = Port::new(&producer, SIZE, limit);
+            for (i, scene) in port_edits().enumerate() {
+                let hits = port.cache.stats().hits;
+                if limit == usize::MAX && i == 4 {
+                    assert!(hits > 0);
+                    port.pause();
+                }
+                check(&mut producer, &mut port, &limit, i, scene);
+                if i % 6 == 0 || i == 4 && limit == usize::MAX {
+                    assert_eq!(hits, port.cache.stats().hits, "frame {i}");
+                }
+            }
+            port.check_edits(limit);
         }
         drop(producer);
         let (export, expected) = pinned.unwrap();

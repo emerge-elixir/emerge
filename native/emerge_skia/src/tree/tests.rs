@@ -26,7 +26,7 @@ mod inactive_even;
 #[cfg(feature = "bench-diagnostics")]
 mod layer_probe;
 #[cfg(all(feature = "wayland", feature = "vulkan", feature = "bench-diagnostics"))]
-pub(crate) use layer_probe::port::measurements::port_frames;
+pub(crate) use layer_probe::port::{measurements::port_frames, port_edits};
 mod layout_rules;
 mod linear_even;
 mod motion;

@@ -12,6 +12,10 @@ pub(in crate::session) struct Export {
     _fence: Option<OwnedFd>,
 }
 impl Export {
+    #[cfg(all(feature = "bench-diagnostics", feature = "opengl"))]
+    pub(super) fn fence(&self) -> Option<&OwnedFd> {
+        self._fence.as_ref()
+    }
     pub(super) fn new(
         memory: OwnedFd,
         size: u64,

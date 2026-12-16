@@ -61,6 +61,72 @@ fn compare(cache: &mut PortCache, s: &Scene) {
         );
     }
 }
+// Use a strict subset of the PRIME test target. Each six-frame block
+// starts with a visible change, then offers five ordinary one-pixel pans.
+pub(crate) fn port_edits() -> impl Iterator<Item = Scene> {
+    let mut t = listing(Some(BG), true);
+    let mut ids = (10..330).step_by(2).collect::<Vec<_>>();
+    (0..48).map(move |i| {
+        let edit = match i {
+            6 => Some(set(15, 5, text("Changed text: uppercase WIDE"))),
+            12 => Some(set(
+                14,
+                4,
+                block(&[px(1, 340.), px(2, 20.), number(16, 13.)]),
+            )),
+            18 => {
+                ids.insert(3, 400);
+                Some(patch(
+                    1,
+                    1,
+                    &[
+                        edges(1, 3, &ids),
+                        node(400, 4, block(&[px(1, 340.), px(2, 20.)]), &[401]),
+                        node(401, 5, text("newly inserted row"), &[]),
+                    ],
+                ))
+            }
+            24 => {
+                ids.remove(3);
+                Some(patch(400, 0, &[]))
+            }
+            30 => {
+                ids.swap(4, 6);
+                Some(order(1, 3, &ids))
+            }
+            36 => Some(set(1, 3, attrs(Some([90, 50, 20])))),
+            _ => None,
+        };
+        if let Some(edit) = edit {
+            t.patch(&edit).unwrap();
+        }
+        if i != 0 {
+            move_to(&mut t, 1, (i % 2 + 1) as f64, i);
+        }
+        t.layout(584., 506., if i < 42 { 1. } else { 1.25 })
+            .unwrap();
+        assert!(t.collect_if_available());
+        t.seal().unwrap()
+    })
+}
+
+#[test]
+fn visible_edits_inherited_size_topology_and_scale_break_reuse() {
+    let mut c = PortCache::default();
+    for (i, scene) in port_edits().enumerate() {
+        let hits = c.stats().hits;
+        assert!(
+            c.raster(&scene).unwrap() == scene.rasterize().unwrap(),
+            "frame {i}"
+        );
+        if i % 6 == 0 {
+            assert_eq!(hits, c.stats().hits, "changed frame {i}");
+        } else if i % 6 >= 3 && i < 42 {
+            assert_eq!(hits + 1, c.stats().hits, "warm frame {i}");
+        }
+    }
+}
+
 #[test]
 fn scroll_versions_and_background_belong_to_installed_readers() {
     let mut t = listing(Some(BG), true);

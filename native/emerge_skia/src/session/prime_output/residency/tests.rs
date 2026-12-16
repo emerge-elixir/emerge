@@ -1,0 +1,85 @@
+use super::*;
+use std::{io::Write, os::unix::net::UnixStream};
+
+#[cfg(all(feature = "wayland", feature = "vulkan"))]
+impl Port {
+    pub(in crate::session::prime_output) fn pause(&mut self) {
+        self.account.backoff = 2;
+    }
+    pub(in crate::session::prime_output) fn check_edits(&self, limit: usize) {
+        self.report();
+        let stats = self.cache.stats();
+        let charges = &self.account.stats;
+        assert_eq!(charges.failed, 0);
+        assert!(charges.peak_charged <= limit);
+        if limit < 327_680 {
+            assert_eq!((stats.hits, stats.stores), (0, 0));
+            assert_eq!(charges.denied == 0, limit == 0);
+        } else {
+            assert!(stats.hits > 0);
+            if limit == 327_680 {
+                assert!(charges.denied > 0);
+            } else {
+                assert_eq!(charges.trims, 1);
+                assert!(stats.hits >= 20);
+            }
+        }
+    }
+}
+
+#[test]
+fn unproven_teardown_cannot_reissue_the_same_credits() {
+    let mut pool = Pool::default();
+    let i = pool.claim(None, SHARED - GRANULE).unwrap();
+    let j = pool.claim(None, GRANULE).unwrap();
+    assert_ne!(i, j);
+    assert!(pool.claim(Some(i), 1).is_none());
+    pool.0[i].released = Some(Completion::Unknown);
+    let (read, mut write) = UnixStream::pair().unwrap();
+    pool.0[j].released = Some(Completion::Pending(read.into()));
+    assert!(pool.claim(None, 1).is_none());
+    write.write_all(b"done").unwrap();
+    assert_eq!(pool.claim(None, GRANULE), Some(j));
+    assert!(pool.claim(None, usize::MAX).is_none());
+    assert!(pool.claim(None, 1).is_none());
+}
+
+#[test]
+fn renewal_keeps_both_charges_until_its_own_fence_signals() {
+    let mut a = Account::default();
+    a.limit = 3 * GRANULE;
+    assert!(a.reserve(GRANULE));
+    a.resident = GRANULE;
+    a.finish(true, || Completion::Done);
+    assert!(a.reserve(GRANULE));
+    let (read, mut write) = UnixStream::pair().unwrap();
+    a.finish(true, || {
+        Completion::Pending(read.try_clone().unwrap().into())
+    });
+    assert_eq!(a.charged, 2 * GRANULE);
+    assert!(!a.reserve(GRANULE));
+    // A later hit is still pending. Don't let it postpone reclamation.
+    let (next, _held) = UnixStream::pair().unwrap();
+    a.finish(true, || {
+        Completion::Pending(next.try_clone().unwrap().into())
+    });
+    write.write_all(b"done").unwrap();
+    a.collect();
+    assert_eq!(a.charged, GRANULE);
+    assert!(!a.last.ready());
+    a.finish(false, || Completion::Done);
+    assert_eq!(a.charged, 0);
+}
+
+#[test]
+fn failed_capture_backs_off_without_retaining_a_non_texture() {
+    let mut a = Account::default();
+    a.limit = GRANULE;
+    let mut s = skia_safe::surfaces::raster_n32_premul((32, 32)).unwrap();
+    assert!(a.capture(&mut s, IRect::from_wh(16, 16)).is_none());
+    assert_eq!(a.stats.failed, 1);
+    assert_eq!(a.backoff, 120);
+    assert_eq!(a.charged, GRANULE);
+    a.finish(false, || Completion::Done);
+    assert_eq!(a.charged, 0);
+}
