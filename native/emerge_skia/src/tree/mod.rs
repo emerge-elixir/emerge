@@ -365,19 +365,31 @@ impl Transforms {
     const PAINT_ZOOM: u8 = 4;
     const PLANE: u8 = 8;
     const FIXED: u8 = 16;
-    fn new(layout: bool, turn: bool, zoom: bool, fixed: bool) -> Self {
+    const NATURAL_HEIGHT: u8 = 32;
+    const REFLOW_TURN: u8 = 64;
+    fn basis(pixel: [bool; 2], natural_height: bool) -> Self {
+        Self(match pixel {
+            [true, true] => Self::FIXED,
+            [true, false] if natural_height => Self::NATURAL_HEIGHT,
+            _ => 0,
+        })
+    }
+    fn supports_turn(self, axes: u8) -> bool {
+        self.has(Self::FIXED) || (self.has(Self::NATURAL_HEIGHT) && axes & 2 == 0)
+    }
+    fn with_owners(self, layout: bool, turn: bool, zoom: bool) -> Self {
         Self(
-            (u8::from(layout) * Self::LAYOUT_TURN)
+            self.0
+                | (u8::from(layout) * Self::LAYOUT_TURN)
                 | (u8::from(turn) * Self::PAINT_TURN)
-                | (u8::from(zoom) * Self::PAINT_ZOOM)
-                | (u8::from(fixed) * Self::FIXED),
+                | (u8::from(zoom) * Self::PAINT_ZOOM),
         )
     }
     fn has(self, field: u8) -> bool {
         self.0 & field != 0
     }
     fn plane(self) -> bool {
-        self.0 & !Self::FIXED != 0
+        self.0 & !(Self::FIXED | Self::NATURAL_HEIGHT) != 0
     }
     fn reserve(&mut self, needed: bool) {
         if needed {

@@ -1,4 +1,5 @@
 use super::*;
+mod content;
 
 fn turn(end: f64) -> Bytes {
     exit(scalar_spec(79, &[-71., end], 100., "linear", &[0]))
@@ -447,8 +448,8 @@ fn layout_turns_validate_every_key_both_owners_and_installed_fixed_axes_before_c
         exit(keyframes(&rows, 320., "linear", &[0]))
     };
     for (fields, reason) in [
-        (block(&[vec![1, 0], px(2, 10.), turn(90.)]), "fixed pixel"),
-        (block(&[px(1, 20.), turn(90.)]), "fixed pixel"),
+        (block(&[vec![1, 0], px(2, 10.), turn(90.)]), "pixel width"),
+        (block(&[px(1, 20.), vec![2, 0], turn(90.)]), "pixel width"),
         (bar(&[mixed]), "bounded pixel"),
         (bar(&[long(65537.)]), "bounded pixel"),
         (sized(65537., 10., &[long(36.)]), "bounded pixel"),
@@ -477,7 +478,7 @@ fn layout_turns_validate_every_key_both_owners_and_installed_fixed_axes_before_c
             .unwrap()
             .contains("installed paint rotation")
     );
-    p.apply(&set_bar(block(&[px(1, 20.), fade()])), 1.)
+    p.apply(&set_bar(block(&[px(2, 10.), fade()])), 1.)
         .unwrap()
         .install_at(&mut t, at);
     let auto = draw(&mut t, at);
@@ -486,7 +487,7 @@ fn layout_turns_validate_every_key_both_owners_and_installed_fixed_axes_before_c
         p.apply_with_frame(&remove, 1., None, auto.exit_frame.clone())
             .err()
             .unwrap()
-            .contains("installed fixed pixel")
+            .contains("installed pixel width")
     );
     let newer = draw(&mut t, at);
     p.apply_with_frame(&remove, 1., None, newer.exit_frame.clone())

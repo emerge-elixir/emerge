@@ -195,13 +195,13 @@ impl Pose {
             };
         }
         // The installed frame measures the rotated footprint, not its local
-        // axes. Retain the two frozen pixel operands without converting it.
+        // axes. Keep local lengths so content can reflow at the sampled width.
         if a.turns_on_exit(installed) {
             if a.content_exit() {
                 return Err("content height exit cannot use an installed layout turn".into());
             }
             // Even a fade can interrupt a regular resize and turn. With no
-            // dimension keys the frozen visual already holds both operands.
+            // dimension keys the frozen visual already holds the local box.
             self.held = if a.exit_axes() == 0 {
                 0
             } else {
@@ -337,11 +337,16 @@ pub(in crate::tree) struct Sources<'a> {
     ink: Option<&'a Inherited>,
     metrics: Option<(&'a Installed, wire::regular::ExitGeometry)>,
     scale_upper: f32,
-    turn_axes: Option<u8>,
+    turn_policy: Option<&'a Attrs>,
 }
 impl Sources<'_> {
-    pub fn needed(&self) -> bool {
-        self.ink.is_some() || self.metrics.is_some() || self.turn_axes.is_some()
+    fn turn_axes(&self, shown: &Attrs) -> Option<u8> {
+        self.turn_policy
+            .filter(|p| p.turns_on_exit(shown))
+            .map(Attrs::exit_axes)
+    }
+    pub fn needed(&self, shown: &Attrs) -> bool {
+        self.ink.is_some() || self.metrics.is_some() || self.turn_axes(shown).is_some()
     }
 }
 #[derive(Default, Clone)]
@@ -361,14 +366,14 @@ impl Frame {
     pub(in crate::tree) fn get(&self, k: Key) -> Option<Pose> {
         self.poses.get(k).map(|p| p.pose)
     }
-    pub(in crate::tree) fn sources(&self, k: Key, policy: &Attrs, shown: &Attrs) -> Sources<'_> {
+    pub(in crate::tree) fn sources<'a>(&'a self, k: Key, policy: &'a Attrs) -> Sources<'a> {
         let installed = self.poses.get(k).expect("installed exit root");
         let geometry = policy.exit_geometry;
         Sources {
             scale_upper: policy.exit_scale,
-            turn_axes: (policy.turns_on_exit(shown)
-                && (geometry.layout_turn() || policy.exit_axes() != 0 && !policy.content_exit()))
-            .then_some(policy.exit_axes()),
+            turn_policy: (geometry.layout_turn()
+                || policy.exit_axes() != 0 && !policy.content_exit())
+            .then_some(policy),
             ink: installed
                 .inherited
                 .as_ref()

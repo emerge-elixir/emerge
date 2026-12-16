@@ -264,15 +264,19 @@ and the historical rollout. No extension or family bits are exchanged.
   original basis unless animated. Check the entire frozen branch and fund
   sampled text readers at removal, not when declaring the exit.
   Layout rotation (`79`, finite signed f64 degrees) exits require literal
-  pixel width and height on both the policy and the installed element.
+  pixel width on both the policy and the installed element. Height may be
+  literal pixels, content or omitted. A height key requires literal pixel
+  height on both declarations.
   Reject competing paint rotation (`33`). Start at the installed layout
   angle or zero, preserving whole turns. On containers, `1` and/or `2`
   may animate in the same rows. For a rotating size exit, check each
   changing local axis (source and keys) against 0–65,536 px. Interpolate
   from the frozen local pixel lengths, not the projected rectangle. If
   `79` is absent, keep the installed angle. Apply sampled `78` once before
-  projection. Bound both occupied axes by the scaled diagonal at removal
-  and on display changes.
+  projection. For pixel boxes, bound both occupied axes by the scaled
+  diagonal at removal and on display changes. For a natural height, reflow
+  at the sampled width before projecting the box and assigning sibling
+  shares. Do not convert a measured height into a pixel key.
   Border color does not supply width or alter the installed geometry.
   A separate corner radius field (`13`) on painted boxes interpolates the
   four installed radii (zero if absent) to each destination. Allow both existing variants:

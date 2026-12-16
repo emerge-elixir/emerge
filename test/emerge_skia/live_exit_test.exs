@@ -224,6 +224,44 @@ defmodule EmergeSkia.LiveExitTest do
       end)
     end
 
+    test "#{policy} layout rotation measures the wrapped content height at the exiting width" do
+      leading =
+        el([key(:leading), width(fill()), height(fill()), Background.color(:green)], none())
+
+      scene = fn w, fields ->
+        strip_with([
+          leading,
+          paragraph(
+            [
+              key(:card),
+              width(px(w)),
+              height(content()),
+              Font.size(8),
+              Background.color(:red) | fields
+            ],
+            [text("Hi Hi Hi Hi")]
+          )
+        ])
+      end
+
+      target = [width(px(22)), rotate(90)]
+      exit = Animation.animate_exit([[width(px(8)), rotate(-45)], target, target], 600, :linear)
+      tree = scene.(46, [exit])
+      first = detached(scene.(46, []))
+      last = detached(scene.(22, [rotate(90)]))
+      assert detached(tree) == first
+      refute last == detached(scene.(46, [rotate(90)]))
+
+      {pid, _} =
+        Headless.mount({80, 16}, fn -> tree end, [], unsupported_features: unquote(policy))
+
+      assert Headless.pixels() == first
+      send(pid, {:scene, fn -> strip_with([leading]) end})
+      assert Headless.pixels() == first
+      Headless.pixels_matching(&(&1 == last))
+      Headless.pixels_matching(&(ink(&1, 41) == <<0, 0, 255, 255>>))
+    end
+
     test "#{policy} layout rotation and local pixel dimensions share a scaled exit" do
       scene = fn w, h, fields ->
         strip_with([

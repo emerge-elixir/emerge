@@ -831,12 +831,18 @@ fn decode_funded(
     }
     a.exit_inks.check_sources(&a, raw)?;
     // Retain the authored axes, before regular row zero can replace them.
-    let fixed_box = pixel_axes == [true, true];
+    let basis = Transforms::basis(
+        pixel_axes,
+        literal_content_height || a.sizing.height == Length::Auto,
+    );
     let size_under_turn =
         a.exit_axes() != 0 && (layout_angle || regular.as_ref().is_some_and(|(_, r)| r.has(79)));
     if a.exit_geometry.layout_turn() || size_under_turn {
-        if !fixed_box {
-            return Err("layout rotation exit requires fixed pixel axes".into());
+        if !basis.supports_turn(a.exit_axes()) {
+            return Err(
+                "layout rotation exit requires pixel width and pixel or unanimated content height"
+                    .into(),
+            );
         }
         if (0..2).any(|i| a.exit_axes() & (1 << i) != 0 && largest_px[i] > ENTER_OFFSET_LIMIT) {
             return Err("layout rotation exit requires bounded pixel axes".into());
@@ -1781,11 +1787,10 @@ fn decode_funded(
             }
         }
     }
-    a.transforms = Transforms::new(
+    a.transforms = basis.with_owners(
         layout_angle,
         paint_angle || change_turn,
         paint_scale || change_zoom,
-        fixed_box,
     );
     if a.exit_geometry.layout_scale()
         && (a.transforms.has(Transforms::PAINT_ZOOM) || a.exit_geometry.zoom())

@@ -225,7 +225,10 @@ impl Visual {
     ) -> Result<Arc<declaration::Block>, String> {
         let b = &r.block;
         let value = single.or(self.value.as_deref()).map(str::as_bytes);
-        if self.pose.is_none() && value.is_none() && self.resolved.is_none() && !inherited.needed()
+        if self.pose.is_none()
+            && value.is_none()
+            && self.resolved.is_none()
+            && !inherited.needed(&b.attrs)
         {
             return Ok(b.clone());
         }
@@ -322,23 +325,31 @@ impl Visual {
         a.transforms.reserve(a.posed());
         a.states = Default::default();
         a.animation = Default::default();
-        if let Some(axes) = inherited.turn_axes {
-            let (Length::Px(w), Length::Px(h), true) = (
-                a.sizing.width,
-                a.sizing.height,
-                a.transforms.has(Transforms::FIXED),
-            ) else {
-                return Err("layout rotation exit requires installed fixed pixel axes".into());
+        if let Some(axes) = inherited.turn_axes(&a) {
+            let (Length::Px(w), true) = (a.sizing.width, a.transforms.supports_turn(axes)) else {
+                return Err("layout rotation exit requires installed pixel width and pixel or unanimated content height".into());
             };
-            // A projected axis can exceed both local sides. Price the whole
-            // admitted pixel range only on axes which can actually change.
-            let limit = wire::ENTER_OFFSET_LIMIT;
-            if axes & 1 != 0 && w > limit || axes & 2 != 0 && h > limit {
-                return Err("installed exit extent exceeds pixel range".into());
-            }
-            let width = if axes & 1 != 0 { limit } else { w };
-            let height = if axes & 2 != 0 { limit } else { h };
-            a.largest_length_px = a.largest_length_px.max(width.hypot(height));
+            // Bound authored sides at every scale. A natural height is a
+            // reflow result in device units, not an installed pixel operand.
+            let bound = |px: f64, bit: u8| {
+                if axes & bit == 0 {
+                    Ok(px)
+                } else if px <= wire::ENTER_OFFSET_LIMIT {
+                    Ok(wire::ENTER_OFFSET_LIMIT)
+                } else {
+                    Err("installed exit extent exceeds pixel range")
+                }
+            };
+            let width = bound(w, 1)?;
+            let extent = match a.sizing.height {
+                Length::Px(h) => width.hypot(bound(h, 2)?),
+                Length::Auto | Length::Content if axes & 2 == 0 => {
+                    a.transforms.0 |= Transforms::REFLOW_TURN;
+                    width
+                }
+                _ => return Err("unsupported installed layout rotation height".into()),
+            };
+            a.largest_length_px = a.largest_length_px.max(extent);
         }
         if inherited.scale_upper != 0. {
             if a.transforms.has(Transforms::PAINT_ZOOM) {

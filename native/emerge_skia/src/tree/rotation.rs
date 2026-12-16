@@ -656,7 +656,9 @@ impl Subtree {
                 Shape::Image => b.height_from_width(),
                 Shape::Video | Shape::TextInput | Shape::Text | Shape::Empty => false,
             };
-        let mixes = a.rotation.mixes_axes();
+        // A private branch is admitted once. Even an upright first frame
+        // can need the wrapped height to split a Row on a later tick.
+        let mixes = a.rotation.mixes_axes() || a.transforms.has(Transforms::REFLOW_TURN);
         let late_turn = mixes && local_reflows && !b.height.independent_fill();
         let pack = shape.measures_packed_width(b.width) && b.height.limits_column_height();
         // Multiple cards can change columns. One card can change packed width

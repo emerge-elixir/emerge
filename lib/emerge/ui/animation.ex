@@ -139,10 +139,16 @@ defmodule Emerge.UI.Animation do
   `Transform.scale/1` on the same element.
 
   `Emerge.UI.rotate/1` exits from the displayed layout angle, or 0° if
-  absent. A turn from 360° to 720° makes one full revolution. Declare both
-  width and height in pixels. On a container, you can animate either or
-  both dimensions (0–65,536 px) and `Emerge.UI.scale/1` in the same exit
-  keyframes, but not `Transform.rotate/1`.
+  absent. A turn from 360° to 720° makes one full revolution. Declare a
+  pixel width. On a container, you can animate pixel dimensions (0–65,536 px)
+  and `Emerge.UI.scale/1` in the same exit keyframes, but not
+  `Transform.rotate/1`.
+
+  To let the height follow the contents, omit the height or use
+  `height(content())` and leave height out of the keyframes. A paragraph
+  that narrows while turning rewraps at each new width. At 90°, the space
+  it takes across a row is the height of those lines, including any insets.
+  To animate height explicitly, declare it in pixels.
 
   For example, halfway through a linear exit from 20×10 at 0° to 40×10
   at 90°, children lay out inside a 30×10 box. At 45° it occupies about
