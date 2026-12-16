@@ -6,8 +6,10 @@ use super::*;
 pub(in crate::tree) struct Materials(u8);
 const COMPOUND: u8 = 128;
 impl Materials {
-    pub(super) fn exit_background() -> Self {
-        Self(COMPOUND | Self::from(Material::Background).0)
+    pub(super) fn exit_inks(a: &Attrs) -> Self {
+        let background = u8::from(a.background_exit()) << Material::Background as u8;
+        let border = u8::from(a.border_exit()) << Material::Border as u8;
+        Self(COMPOUND | background | border)
     }
     pub fn compound(self) -> bool {
         self.0 & COMPOUND != 0

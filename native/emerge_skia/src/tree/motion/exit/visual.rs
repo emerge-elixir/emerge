@@ -163,28 +163,23 @@ impl Visual {
         let grant = q.reserve(size_of::<declaration::Block>() + bound + 96)?;
         let mut raw = declaration::Raw::with_capacity(bound);
         raw.extend_from_slice(&b.raw);
-        if let Some((spec, pos)) = self.material
-            && a.decor.background_gradient.is_exit_swatch()
-        {
-            // A parent was removed while this child was already departing.
-            // Freeze its displayed swatch, not the original gradient or clock.
-            let policy = child_policy.expect("installed child exit");
-            let start = raw.len();
-            spec.visit_exit_background(&policy.raw, pos, b.styled(mask), &b.raw, |bytes| {
-                raw.extend_from_slice(bytes)
-            });
-            a.decor.background_gradient = decoration::Bytes {
-                start: start as u32,
-                len: (raw.len() - start) as u32,
+        if let Some((spec, pos)) = self.material {
+            let (spec, pos) = if child_policy.is_some() {
+                (spec, pos)
+            } else {
+                b.raw.window(Some(spec), pos).unwrap()
             };
-        } else if let Some((spec, pos)) = self.material {
-            let (spec, pos) = b.raw.window(Some(spec), pos).unwrap();
             for kind in spec.material.unwrap().kinds() {
                 let dest = kind.span(&mut a);
                 if dest.len != 0 {
                     let start = raw.len();
-                    spec.blend(&b.raw, pos, kind)
-                        .visit(|bytes| raw.extend_from_slice(bytes));
+                    let emit = |bytes: &[u8]| raw.extend_from_slice(bytes);
+                    if let Some(policy) = child_policy {
+                        // Freeze every displayed swatch of a child already exiting.
+                        spec.visit_exit_ink(&policy.raw, pos, kind, (b.styled(mask), &b.raw), emit);
+                    } else {
+                        spec.blend(&b.raw, pos, kind).visit(emit);
+                    }
                     *dest = decoration::Bytes {
                         start: start as u32,
                         len: (raw.len() - start) as u32,

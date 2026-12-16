@@ -99,41 +99,125 @@ defmodule EmergeSkia.LiveExitTest do
     )
   end
 
+  defp exit_after_rejected_patch(policy, tree, color) do
+    first = detached(tree.(color))
+
+    assert_raise RuntimeError, ~r/unsupported named color unknown/, fn ->
+      detached(tree.(:unknown))
+    end
+
+    {:ok, renderer} =
+      EmergeSkia.start(%Emerge.Config{
+        output: %Emerge.Config.Headless{target: self(), size: {80, 16}},
+        renderer: [api: :raster, unsupported_features: policy],
+        assets: [otp_app: :emerge]
+      })
+
+    on_exit(fn -> EmergeSkia.stop(renderer) end)
+    {state, accepted} = EmergeSkia.upload_tree(renderer, tree.(color))
+    assert hd(accepted.children).attrs.animate_exit
+    assert Headless.pixels() == first
+
+    assert_raise RuntimeError, ~r/unsupported named color unknown/, fn ->
+      EmergeSkia.patch_tree(renderer, state, tree.(:unknown))
+    end
+
+    assert {:ok, ^first} = EmergeSkia.render_to_pixels(renderer)
+    EmergeSkia.patch_tree(renderer, state, strip(false, []))
+    assert Headless.pixels() == first
+    first
+  end
+
+  defp clear_to_green(policy, tree) do
+    first = exit_after_rejected_patch(policy, tree, :green)
+    assert ink(first, 0) == <<0, 0, 0, 0>>
+
+    Headless.pixels_matching(fn p ->
+      case ink(p, 0) do
+        <<0, g, 0, a>> when a in 50..220 -> abs(g - a * a / 255) <= 1
+        _ -> false
+      end
+    end)
+  end
+
   for policy <- [:reject, :warn_and_skip] do
-    test "#{policy} starts a background exit from clear, not its authored red key" do
-      first = detached(color_exit([]))
-      assert ink(first, 0) == <<0, 0, 0, 0>>
+    test "#{policy} starts a border exit from clear and does not change the inset" do
+      scene = fn name ->
+        exit = Animation.animate_exit([[Border.color(:red)], [Border.color(name)]], 450, :linear)
 
-      assert_raise RuntimeError, ~r/unsupported named color unknown/, fn ->
-        detached(color_exit([], :unknown))
+        card =
+          el(
+            [key(:card), width(px(24)), height(fill()), Border.width(2), exit],
+            el([width(fill()), height(fill()), Background.color(:white)], none())
+          )
+
+        strip_with([card])
       end
 
-      {:ok, renderer} =
-        EmergeSkia.start(%Emerge.Config{
-          output: %Emerge.Config.Headless{target: self(), size: {80, 16}},
-          renderer: [api: :raster, unsupported_features: unquote(policy)],
-          assets: [otp_app: :emerge]
-        })
+      mid = clear_to_green(unquote(policy), scene)
 
-      on_exit(fn -> EmergeSkia.stop(renderer) end)
-      {state, accepted} = EmergeSkia.upload_tree(renderer, color_exit([]))
-      assert hd(accepted.children).attrs.animate_exit
-      assert Headless.pixels() == first
+      assert ink(mid, 2 * 80 + 2) == <<255, 255, 255, 255>>
+      assert ink(mid, 24) == <<0, 0, 255, 255>>
+      Headless.pixels_matching(&(ink(&1, 0) == <<0, 0, 255, 255>>))
+    end
 
-      assert_raise RuntimeError, ~r/unsupported named color unknown/, fn ->
-        EmergeSkia.patch_tree(renderer, state, color_exit([], :unknown))
+    test "#{policy} crossfades the installed hover border while the background changes" do
+      ramp = Border.color(gradient([:red, :yellow, :red], 0))
+      target = Border.color(gradient([:blue, :cyan], 90))
+
+      exit =
+        Animation.animate_exit(
+          [[Border.color(:green), Background.color(:green)], [Background.color(:white), target]],
+          500,
+          :linear
+        )
+
+      fields = [Border.color(:black), Interactive.mouse_over([ramp]), exit]
+
+      scene = fn extra ->
+        strip_with([
+          el(
+            [
+              key(:card),
+              width(px(24)),
+              height(fill()),
+              Border.width(3),
+              Background.color(:black) | extra
+            ],
+            none()
+          )
+        ])
       end
 
-      assert {:ok, ^first} = EmergeSkia.render_to_pixels(renderer)
-      EmergeSkia.patch_tree(renderer, state, strip(false, []))
-      assert Headless.pixels() == first
+      shown = detached(scene.([ramp]))
+
+      {pid, r} =
+        Headless.mount({80, 16}, fn -> scene.(fields) end, [],
+          unsupported_features: unquote(policy)
+        )
+
+      assert Headless.pixels() == detached(scene.(fields))
+      Headless.move(r, 10, 5)
+      Headless.pixels_matching(&(&1 == shown))
+      send(pid, {:scene, fn -> strip(false, []) end})
+      assert Headless.pixels() == shown
 
       Headless.pixels_matching(fn p ->
-        case ink(p, 0) do
-          <<0, g, 0, a>> when a in 50..220 -> abs(g - a * a / 255) <= 1
-          _ -> false
+        case ink(p, 10) do
+          <<r, _, b, 255>> when b in 40..210 ->
+            <<x, x, x, 255>> = ink(p, 8 * 80 + 10)
+            (r + b) in 254..256 and abs(x - b) <= 1
+
+          _ ->
+            false
         end
       end)
+
+      Headless.pixels_matching(&(ink(&1, 0) == <<0, 0, 255, 255>>))
+    end
+
+    test "#{policy} starts a background exit from clear, not its authored red key" do
+      clear_to_green(unquote(policy), &color_exit([], &1))
 
       Headless.pixels_matching(&(ink(&1, 0) == <<0, 0, 255, 255>>))
     end
@@ -167,30 +251,8 @@ defmodule EmergeSkia.LiveExitTest do
     end
 
     test "#{policy} validates later gradient stops and keeps the accepted color for retry" do
-      {:ok, renderer} =
-        EmergeSkia.start(%Emerge.Config{
-          output: %Emerge.Config.Headless{target: self(), size: {80, 16}},
-          renderer: [api: :raster, unsupported_features: unquote(policy)],
-          assets: [otp_app: :emerge]
-        })
-
-      on_exit(fn -> EmergeSkia.stop(renderer) end)
       tree = fn name -> color_exit([Background.color(:blue)], gradient([name, :yellow], 0)) end
-      first = detached(tree.(:red))
-      {state, accepted} = EmergeSkia.upload_tree(renderer, tree.(:red))
-      assert hd(accepted.children).attrs.animate_exit
-      assert Headless.pixels() == first
-
-      assert_raise RuntimeError, ~r/unsupported named color unknown/, fn ->
-        detached(tree.(:unknown))
-      end
-
-      assert_raise RuntimeError, ~r/unsupported named color unknown/, fn ->
-        EmergeSkia.patch_tree(renderer, state, tree.(:unknown))
-      end
-
-      assert {:ok, ^first} = EmergeSkia.render_to_pixels(renderer)
-      EmergeSkia.patch_tree(renderer, state, strip(false, []))
+      exit_after_rejected_patch(unquote(policy), tree, :red)
 
       Headless.pixels_matching(fn p ->
         case ink(p, 8) do

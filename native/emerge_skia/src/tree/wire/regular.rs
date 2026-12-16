@@ -190,7 +190,7 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
         // Color exits use the regular row reader. Detached symbolic lengths
         // without color still need no direct row lookup.
         let first = *stride.get_or_insert(row.len());
-        if (mode == Mode::Run || exit && reach.has(12))
+        if (mode == Mode::Run || exit && (reach.has(12) || reach.has(15)))
             && !variable
             && !(material.is_none() && frames <= 32)
             && i + 1 < frames
@@ -246,7 +246,7 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
             if mode == Mode::StillLengths && !matches!(tag, 1 | 2) {
                 return Err("unsupported symbolic keyframe composition".into());
             }
-            if exit && !matches!(tag, 1 | 2 | 12 | 31 | 32 | ALPHA) {
+            if exit && !matches!(tag, 1 | 2 | 12 | 15 | 31 | 32 | ALPHA) {
                 return Err("unsupported exit keyframe field".into());
             }
             if matches!(tag, 52 | 63) || tag >= PAD {
@@ -258,13 +258,6 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
             }
             fields |= bit;
             match tag {
-                12 if exit && k.0.starts_with(&[0, 3]) => {
-                    k.byte()?;
-                    let (_, span) = k.ink(raw)?;
-                    span.check_exit_stops(raw)?;
-                    reach.exit_gradient = true;
-                    continue;
-                }
                 12 if k.0.first() == Some(&2) => {
                     k.byte()?;
                     let src = k.artwork(raw, false)?;
@@ -286,7 +279,13 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
                     if tag == 12 && (!exit && reach.backdrop.is_some() || k.byte()? != 0) {
                         return Err("expected a solid animated background".into());
                     }
-                    k.color()?;
+                    if exit && k.0.first() == Some(&3) {
+                        let (_, span) = k.ink(raw)?;
+                        span.check_exit_stops(raw)?;
+                        reach.exit_gradient = true;
+                    } else {
+                        k.color()?;
+                    }
                     continue;
                 }
                 16 => {
@@ -415,6 +414,7 @@ pub(super) fn content_height(data: &[u8], exit: bool) -> Option<f64> {
 pub(super) struct Exit {
     pub axes: Option<u8>,
     pub background: bool,
+    pub border: bool,
     pub gradient: bool,
     pub file: Option<(decoration::Bytes, ImageFit)>,
 }
@@ -431,6 +431,7 @@ pub(super) fn validate_exit(raw: &[u8], data: &[u8]) -> Result<Exit> {
         gradient: reach.exit_gradient,
         axes: bounded.then_some(axes),
         background: reach.has(12),
+        border: reach.has(15),
         file: reach.backdrop.filter(|_| reach.file_destination),
     })
 }
@@ -795,12 +796,12 @@ impl Spec {
             && s.cycles == Some(1)
             && matches!(s.pool_lengths(raw,1,0.),[Length::Px(v),Length::Fill] if v<=ENTER_OFFSET_LIMIT)
     }
-    pub fn from_exit(a: &Attrs, raw: &[u8], gradient: bool) -> Self {
+    pub fn from_exit(a: &Attrs, raw: &[u8], swatches: bool) -> Self {
         let data = Reader(&raw[a.exit_offset()..]).block().unwrap();
-        let mut spec = Self::read(raw, data).expect("validated exit");
+        let mut spec = Self::read_rows(raw, data, None, false).expect("validated exit");
         // The installed source can turn even a solid table into a material
         // table. Leave geometry and opacity on the same scalar clock.
-        spec.material = gradient.then(Materials::exit_background);
+        spec.material = swatches.then(|| Materials::exit_inks(a));
         spec
     }
     pub fn final_operand(self, raw: &[u8], field: Field) -> f64 {
@@ -1163,17 +1164,37 @@ impl Spec {
             u,
         }
     }
-    pub fn exit_background_bytes(policy: &declaration::Block, installed: &[u8]) -> u32 {
-        // Bound each canonical ramp by the number of stops that fit its
-        // framed row. Only short tables may require walking row headers.
-        let source = if installed.is_empty() {
-            0
+    pub fn exit_ink_bytes(
+        policy: &declaration::Block,
+        installed: &Attrs,
+        raw: &[u8],
+    ) -> Result<[u16; 2]> {
+        let a = &policy.attrs;
+        let stops = if a.gradient_exit() {
+            Self::exit_stop_bound(policy)
         } else {
-            Reader(&installed[1..]).long().unwrap()
+            0
         };
-        if !policy.attrs.gradient_exit() {
-            return (13 + 5 * source.max(2)) as u32;
-        }
+        let bound = |active: bool, span: decoration::Bytes| -> Result<u16> {
+            if !active {
+                return Ok(0);
+            }
+            let source = span.check_exit_stops(raw)?;
+            // Canonical RGBA solid, one lifted gradient, or two weighted ramps.
+            Ok(match (stops, source) {
+                (0, 0) => 5,
+                (0, n) => 13 + 5 * n,
+                _ => 2 + 2 * 13 + 5 * (stops + stops.max(source)),
+            } as u16)
+        };
+        Ok([
+            bound(a.background_exit(), installed.decor.background_gradient)?,
+            bound(a.border_exit(), installed.decor.border_gradient)?,
+        ])
+    }
+    // Bound each canonical ramp by the number of stops that fit its
+    // framed row. Only short tables may require walking row headers.
+    fn exit_stop_bound(policy: &declaration::Block) -> usize {
         let raw = &policy.raw;
         let spec = Self::from_exit(&policy.attrs, raw, true);
         let last = usize::from(spec.frames) - 1;
@@ -1186,27 +1207,31 @@ impl Spec {
         } else {
             (spec.stride - 4).max(spec.row(raw, last).len())
         };
-        // Count, tag, background variant and gradient header/angle use 17
-        // bytes. Even a named stop has a tag and a two-byte string length.
-        let stops = ((max_row - 17) / 3).clamp(2, decoration::INLINE_STOPS);
-        (2 + 2 * 13 + 5 * (stops + stops.max(source))) as u32
+        // Count, tag and gradient header/angle use at least 16 bytes.
+        // Even a named stop has a tag and a two-byte string length.
+        ((max_row - 16) / 3).clamp(2, decoration::INLINE_STOPS)
     }
-    pub fn visit_exit_background(
+    pub fn visit_exit_ink(
         self,
         policy: &[u8],
         pos: f64,
-        installed: &Attrs,
-        raw: &[u8],
+        kind: Material,
+        (installed, raw): (&Attrs, &[u8]),
         emit: impl FnMut(&[u8]),
     ) {
-        let mut blend = self.blend(policy, pos, Material::Background);
+        let mut blend = self.blend(policy, pos, kind);
         let solid;
         if self.segment_index(pos) == 0 {
-            let span = installed.decor.background_gradient;
-            blend.from = if installed.shows_backdrop() {
+            let span = kind.source_span(installed);
+            blend.from = if kind == Material::Background && installed.shows_backdrop() {
                 &[]
             } else if span.len == 0 {
-                let [r, g, b, a] = installed.background.unwrap_or(0).to_be_bytes();
+                let color = match kind {
+                    Material::Background => installed.background,
+                    Material::Border => installed.decor.border_color,
+                    _ => unreachable!("validated exit ink"),
+                };
+                let [r, g, b, a] = color.unwrap_or(0).to_be_bytes();
                 solid = [1, r, g, b, a];
                 &solid
             } else {
@@ -1235,7 +1260,7 @@ impl Spec {
             let height = Length::Px(start + (end - start) * self.eased(pos));
             return std::mem::replace(&mut a.sizing.height, height) != height;
         }
-        if self.material.is_some() && a.backdrop.len != 0 {
+        if self.material.is_some_and(|t| t.has(Material::Background)) && a.backdrop.len != 0 {
             let pair = self.blend(&source.raw, pos, Material::Background);
             let file = if self.segment_index(pos) == 0 {
                 from.starts_on_file()

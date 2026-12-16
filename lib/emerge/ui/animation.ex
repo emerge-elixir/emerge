@@ -37,9 +37,9 @@ defmodule Emerge.UI.Animation do
   - `min/2` and `max/2` remain static layout expressions and cannot be animation endpoints
   - `padding(8)` can animate to `padding(16)`, but not to `padding_each(8, 12, 8, 12)`
   - solid backgrounds can animate to other solid backgrounds
-  - `Background.color(gradient([...]))` can animate to another gradient background
-    with the same number of stops (colors and angle are interpolated).
-    `animate_exit/4` also supports different stop counts by crossfading the gradients
+  - background and border gradients with matching stop counts interpolate
+    colors and angles. `animate_exit/4` also supports different stop counts
+    by crossfading the gradients
   - `animate/4` can change font size, letter and word spacing, and solid font
     color together. Inherited text rewraps and editor carets follow the sampled
     metrics. A supported interaction color temporarily replaces only the ink
@@ -130,10 +130,14 @@ defmodule Emerge.UI.Animation do
   on exit; siblings follow its sampled extent without restoring its input. A
   retained child moved elsewhere remains live at its new site.
 
-  A background exit starts from the last displayed paint, including a hover
-  color or an interrupted animation. If the box had no background, it starts
-  transparent. The first key still needs a background, but only the later
-  keys supply destinations.
+  `Background.color/1` and `Border.color/1` can exit separately or together.
+  Each starts from its last displayed paint, including a hover color or an
+  interrupted animation, or from transparent if absent. Include each field
+  in the first key, but only the later keys supply destinations.
+
+  A border color exit keeps the displayed border widths, style and corners.
+  Set a width on the element to make the border visible. Changing its color
+  alone never creates a border or changes the space available to children.
 
   When exiting between gradients with matching stop counts, the colors and
   angle change together. With different counts, the two gradients crossfade

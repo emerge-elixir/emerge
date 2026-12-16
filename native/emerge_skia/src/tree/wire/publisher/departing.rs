@@ -360,11 +360,11 @@ pub(super) fn project<'a>(
         for (i, p) in ancestors[mark..].iter_mut().rev().enumerate() {
             p.0 = i;
         }
-        if let Some(bytes) = b.from.gradient_bytes() {
+        if let Some(bytes) = b.from.swatch_bytes() {
             // The installed root may have had only solid paint. Fund both
             // rendered endpoints before accepting its private replacement.
             t.materials += usize::from(!b.members[0].1.block.attrs.priced_material());
-            t.material_bytes += bytes as usize;
+            t.material_bytes += bytes;
         }
         for (k, r) in &b.members {
             let a = &r.block.attrs;

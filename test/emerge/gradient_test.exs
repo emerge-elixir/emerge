@@ -134,7 +134,7 @@ defmodule Emerge.GradientTest do
     end
   end
 
-  test "only background exits can change gradient stop counts" do
+  test "only exits can change background gradient stop counts" do
     first = Background.color(gradient([:red, :green, :blue]))
     last = Background.color(gradient([:black, :white, :red], 360))
 
@@ -189,7 +189,8 @@ defmodule Emerge.GradientTest do
           ] do
         build = fn -> svg([animate.(frames, 200, :linear)], "test_assets/gradient_mask.svg") end
 
-        if color == (&Background.color/1) and animate == (&Animation.animate_exit/3) do
+        if color in [&Background.color/1, &Border.color/1] and
+             animate == (&Animation.animate_exit/3) do
           attrs = Emerge.Engine.Tree.Attrs.strip_runtime_attrs(build.().attrs)
           assert attrs |> AttrCodec.encode_attrs() |> AttrCodec.decode_attrs() == attrs
         else

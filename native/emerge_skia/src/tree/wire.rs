@@ -498,6 +498,7 @@ fn decode_funded(
     let (mut still_regular, mut still_enter) = (None, None);
     let mut regular = None;
     let mut exit_file = None;
+    let mut exit_border = false;
     let mut declared_change = None;
     let mut entrance = None;
     let mut content_enter = None;
@@ -639,10 +640,15 @@ fn decode_funded(
                 let regular::Exit {
                     axes,
                     background,
+                    border,
                     gradient,
                     file,
                 } = regular::validate_exit(raw, data)?;
                 exit_file = file;
+                exit_border = border;
+                if border && !shape.paints_box() {
+                    return Err("a border color exit requires a painted box".into());
+                }
                 if background && !shape.paints_box() {
                     return Err("a background exit requires a painted box".into());
                 }
@@ -785,6 +791,9 @@ fn decode_funded(
     }
     if a.background_exit() {
         a.decor.background_gradient.check_exit_stops(raw)?;
+    }
+    if exit_border {
+        a.decor.border_gradient.check_exit_stops(raw)?;
     }
     // A static layout turn reserves space independently of the paint turn.
     // Compose only after reading both tags, in either wire order. A sampled
@@ -1770,6 +1779,10 @@ fn decode_funded(
             .map(|n| n.abs() * (4. * u16::MAX as f64))
             .fold(0., f64::max)
     };
+    // A constant regular file may have withdrawn its clock above.
+    if exit_border {
+        a.animation.0 |= AnimationDecl::BORDER_EXIT;
+    }
     if let Some((file, fit)) = exit_file {
         if live {
             a.bind_exit_file(raw, file, fit)?;
@@ -1782,6 +1795,9 @@ fn decode_funded(
         let source = a.clone();
         for v in states.variants(&source, raw, shape, catalog) {
             let (v, fonts) = v?;
+            if exit_border {
+                v.decor.border_gradient.check_exit_stops(raw)?;
+            }
             if a.background_exit() {
                 v.decor.background_gradient.check_exit_stops(raw)?;
                 if !live && let Some((file, fit)) = exit_file {

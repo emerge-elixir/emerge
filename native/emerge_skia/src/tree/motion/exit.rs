@@ -8,10 +8,13 @@ use receipts::{Receipts, Table};
 pub(in crate::tree) use visual::{Frozen, Look, Visual};
 
 #[derive(Clone, Copy, PartialEq)]
-enum Background {
+enum Ink {
     Keep,
-    Solid(u32),
-    Gradient { bytes: u32, starts_on_file: bool },
+    Background(u32),
+    Swatches {
+        bytes: [u16; 2],
+        starts_on_file: bool,
+    },
 }
 #[derive(Clone, Copy, PartialEq)]
 pub(in crate::tree) struct Pose {
@@ -21,7 +24,7 @@ pub(in crate::tree) struct Pose {
     extent: [f32; 2],
     held: u8,
     reveal: bool,
-    background: Background,
+    ink: Ink,
     font: Option<u32>,
 }
 impl Pose {
@@ -51,10 +54,10 @@ impl Pose {
             extent,
             held,
             reveal: a.reveals_size(),
-            background: a
+            ink: a
                 .background
                 .filter(|_| channels[0])
-                .map_or(Background::Keep, Background::Solid),
+                .map_or(Ink::Keep, Ink::Background),
             font: a.color.filter(|_| channels[1]),
             device: a.offset.map(|x| scale::pixels(x, scale)),
             scale,
@@ -71,23 +74,23 @@ impl Pose {
         f64::from(self.extent[i]) / f64::from(self.scale)
     }
     pub fn background(self) -> Option<u32> {
-        match self.background {
-            Background::Solid(color) => Some(color),
+        match self.ink {
+            Ink::Background(color) => Some(color),
             _ => None,
         }
     }
     pub fn starts_on_file(self) -> bool {
         matches!(
-            self.background,
-            Background::Gradient {
+            self.ink,
+            Ink::Swatches {
                 starts_on_file: true,
                 ..
             }
         )
     }
-    pub fn gradient_bytes(self) -> Option<u32> {
-        match self.background {
-            Background::Gradient { bytes, .. } => Some(bytes),
+    pub fn swatch_bytes(self) -> Option<usize> {
+        match self.ink {
+            Ink::Swatches { bytes, .. } => Some(bytes.into_iter().map(usize::from).sum()),
             _ => None,
         }
     }
@@ -98,14 +101,10 @@ impl Pose {
         root: &declaration::Record,
     ) -> Result<Self, String> {
         let a = &b.attrs;
-        if a.background_exit() {
+        if a.background_exit() || a.border_exit() {
             // A new policy can arrive before its base is displayed. The frozen
             // root includes the installed interaction mask and any sampled ink.
             let installed = root.block.styled(root.frozen_style);
-            installed
-                .decor
-                .background_gradient
-                .check_exit_stops(&root.block.raw)?;
             if a.file_exit()
                 && (installed.backdrop_fit != a.backdrop_fit
                     || installed
@@ -114,16 +113,18 @@ impl Pose {
             {
                 return Err("exit image destination is not in the installed frame".into());
             }
-            let span = installed.decor.background_gradient;
-            self.background = if a.gradient_exit() || span.len != 0 {
-                Background::Gradient {
-                    bytes: Spec::exit_background_bytes(b, span.get(&root.block.raw)),
+            self.ink = if a.border_exit()
+                || a.gradient_exit()
+                || installed.decor.background_gradient.len != 0
+            {
+                Ink::Swatches {
+                    bytes: Spec::exit_ink_bytes(b, installed, &root.block.raw)?,
                     starts_on_file: installed.shows_backdrop(),
                 }
             } else if installed.shows_backdrop() {
-                Background::Keep
+                Ink::Keep
             } else {
-                Background::Solid(installed.background.unwrap_or(0))
+                Ink::Background(installed.background.unwrap_or(0))
             };
         }
         let regular = if a.animation.follows() {
@@ -165,16 +166,28 @@ impl Pose {
             a.sizing.height = Length::Px(self.length(1));
             a.height_floor = None;
         }
-        match self.background {
-            Background::Gradient { bytes, .. } => {
-                a.background = None;
-                a.decor.background_gradient = decoration::Bytes::exit_swatch(bytes);
+        match self.ink {
+            Ink::Swatches {
+                bytes: [background, border],
+                ..
+            } => {
+                use wire::regular::Material;
+                if background != 0 {
+                    a.background = None;
+                    a.decor.background_gradient =
+                        decoration::Bytes::exit_swatch(Material::Background, background);
+                }
+                if border != 0 {
+                    a.decor.border_color = None;
+                    a.decor.border_gradient =
+                        decoration::Bytes::exit_swatch(Material::Border, border);
+                }
             }
-            Background::Solid(bg) => {
+            Ink::Background(bg) => {
                 a.background = Some(bg);
                 a.decor.background_gradient = Default::default();
             }
-            Background::Keep => (),
+            Ink::Keep => (),
         }
         if let Some(fg) = self.font {
             a.color = Some(fg);

@@ -242,17 +242,19 @@ and the historical rollout. No extension or family bits are exchanged.
   subtree. Removal freezes installed visual records, including ordinary and
   Nearby edges, without input. Only installation of the terminal exit frame
   permits reclamation. Painted boxes can mix solid, gradient and file
-  background (`12`) keys. Validate every key but start from the installed
-  background, or clear black if absent. All files share one source and fit.
-  Preload a live file
-  destination through the background site. Neither detached output nor a
+  background (`12`) keys and independently animate solid or gradient border
+  color (`15`) in the same rows. Validate every key but start each channel
+  from its installed paint, or clear black if absent. Border color does not
+  supply width or alter the installed border geometry. All background files
+  share one source and fit. Preload a live file destination through the
+  background site. Neither detached output nor a
   nominal first key opens an exit-only file. Blend image pixels with the
   full-box solid or gradient using complementary premultiplied weights.
   Gradient exits allow 2–256 stops.
   Pair equal counts and interpolate angles, or repeat a solid across its peer’s
   stops. Unequal counts crossfade the two rendered gradients instead. The
   paired swatch exists only in private paint storage, never on the wire.
-  Above 32 rows, nonterminal background rows require a common stride.
+  Above 32 rows, nonterminal rows with either ink require a common stride.
   Size exits require a non-root layout container and
   independently bounded literal pixel operands. A detached tree validates but
   never plays an exit; it can still display regular key zero.

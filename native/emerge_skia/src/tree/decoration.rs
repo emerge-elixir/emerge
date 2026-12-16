@@ -12,23 +12,36 @@ pub(super) struct Bytes {
 impl Bytes {
     // Private sample, not a byte offset. The swatch writer resolves it from
     // two pinned blocks, emitting at most two canonical ramps and a weight.
-    pub fn exit_swatch(len: u32) -> Self {
+    const BACKGROUND: u32 = u32::MAX;
+    const BORDER: u32 = u32::MAX - 1;
+    pub fn exit_swatch(kind: wire::regular::Material, len: u16) -> Self {
+        let start = match kind {
+            wire::regular::Material::Background => Self::BACKGROUND,
+            wire::regular::Material::Border => Self::BORDER,
+            _ => unreachable!("validated exit ink"),
+        };
         Self {
-            start: u32::MAX,
-            len,
+            start,
+            len: u32::from(len),
         }
     }
-    pub fn is_exit_swatch(self) -> bool {
-        self.start == u32::MAX
+    pub fn exit_kind(self) -> Option<wire::regular::Material> {
+        match self.start {
+            Self::BACKGROUND => Some(wire::regular::Material::Background),
+            Self::BORDER => Some(wire::regular::Material::Border),
+            _ => None,
+        }
     }
-    pub fn check_exit_stops(self, raw: &[u8]) -> Result<(), String> {
+    pub fn check_exit_stops(self, raw: &[u8]) -> Result<usize, String> {
         // A regular color-to-gradient table can reference a solid first key.
-        if let [3, rest @ ..] = self.get(raw)
-            && wire::Reader(rest).long()? > INLINE_STOPS
-        {
-            return Err("exit background gradient exceeds 256 stops".into());
+        let [3, rest @ ..] = self.get(raw) else {
+            return Ok(0);
+        };
+        let stops = wire::Reader(rest).long()?;
+        if stops > INLINE_STOPS {
+            return Err("exit gradient exceeds 256 stops".into());
         }
-        Ok(())
+        Ok(stops)
     }
     pub fn of(raw: &[u8], part: &[u8]) -> Self {
         Self {
@@ -60,7 +73,8 @@ impl Decor {
     }
     pub fn differs(self, raw: &[u8], other: Self, next: &[u8]) -> bool {
         self != other
-            || self.background_gradient.is_exit_swatch()
+            || self.background_gradient.exit_kind().is_some()
+            || self.border_gradient.exit_kind().is_some()
             || self.shadows.differs(raw, other.shadows, next)
             || self
                 .border_gradient

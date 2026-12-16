@@ -704,3 +704,11 @@ Extend [D55](#d55-crossfade-the-displayed-file-into-the-exit-color) and [D56](#d
 Use the installed picture or gradient, not a hidden preload or the nominal first key. Keep the gradient at its own angle across the full border box, not just the fitted image. Weight its premultiplied pixels once against the frozen file, including transparent pixels and uncovered margins. Reuse the image command and the funded gradient swatch. Apply the common rounded mask, leave shadows, border and child paint independent, and never apply foreground SVG tint to the background.
 
 [Both directions, retained readers, tiled PNG and fitted SVG](../../native/emerge_skia/src/tree/tests/motion/exit/gradients.rs) · [Installed frames, interrupted gradient and file identity](../../test/emerge_skia/image_backgrounds_test.exs).
+
+### D59. Start border color exits from displayed ink
+
+Apply [D54](#d54-start-background-exits-from-displayed-ink) and [D57](#d57-crossfade-exit-gradients-with-different-stop-counts) to `Border.color/1`. Start from the installed border color, including an interaction override or interrupted animation. When absent, start at transparent black instead of showing the nominal first color as v0.5.1 could. Preserve the displayed per-edge widths, style, corners and content inset. A color alone cannot create a border. A width without a color already reserves space, so its border can fade in without shifting content.
+
+Border and background can share timing but never a paint sample. Pair matching stops and angles, lift solids or crossfade unequal ramps independently before applying each mask. Keep separate private swatch identities even when their byte bounds are equal. Fund both at removal, recheck the installed sources, and freeze both when an enclosing removal interrupts the exit. No new wire field or quota change.
+
+[Installed colors, paired gradients, nested exits and admission](../../native/emerge_skia/src/tree/tests/motion/exit/gradients.rs) · [Public hover, inset and retry](../../test/emerge_skia/live_exit_test.exs).

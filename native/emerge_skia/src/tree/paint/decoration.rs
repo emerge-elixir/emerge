@@ -35,15 +35,14 @@ pub(super) struct Material {
     svg: Bytes,
     pub(super) scale: f32,
 }
-impl Material {
-    // A gradient exit may reach a solid endpoint or continue through a
-    // solid segment. Keep its ordinary dither policy.
-    fn background_color(self, raw: &[u8]) -> Option<u32> {
-        match self.decor.background_gradient.get(raw) {
-            bytes @ [0 | 1, ..] => Some(Reader(bytes).color().unwrap()),
-            _ => self.background,
-        }
+// Exit swatches can reach solid endpoints or continue through solid segments.
+fn sampled_color(value: Option<u32>, span: Bytes, raw: &[u8]) -> Option<u32> {
+    match span.get(raw) {
+        bytes @ [0 | 1, ..] => Some(Reader(bytes).color().unwrap()),
+        _ => value,
     }
+}
+impl Material {
     pub(super) fn from_owner(e: &Elements, k: Key, mut copy: impl FnMut(Bytes) -> Bytes) -> Self {
         let a = &e.attrs[k];
         Self {
@@ -112,7 +111,12 @@ impl Materials {
             Brush::Solid(c) => solid(c),
             Brush::Background(i, r) => {
                 let (m, raw) = self.parts(i);
-                ink(m.background_color(raw), m.decor.background_gradient, raw, r)
+                ink(
+                    sampled_color(m.background, m.decor.background_gradient, raw),
+                    m.decor.background_gradient,
+                    raw,
+                    r,
+                )
             }
             Brush::Svg(i, r) => {
                 let (m, raw) = self.parts(i);
@@ -167,7 +171,7 @@ impl Materials {
         canvas.clip_rect(sk(clip), ClipOp::Intersect, false);
         if phase != Phase::Border {
             if phase != Phase::Inset && (m.background.is_some() || d.background_gradient.len != 0) {
-                let color = m.background_color(raw);
+                let color = sampled_color(m.background, d.background_gradient, raw);
                 let p = pass.paint(
                     ink(color, d.background_gradient, raw, r),
                     Ink::Fill {
@@ -197,7 +201,12 @@ impl Materials {
                 d.border.map(|v| scale::pixels(v, m.scale)),
                 d.style,
                 pass.paint(
-                    ink(d.border_color, d.border_gradient, raw, r),
+                    ink(
+                        sampled_color(d.border_color, d.border_gradient, raw),
+                        d.border_gradient,
+                        raw,
+                        r,
+                    ),
                     Ink::Protected,
                 ),
             );
