@@ -364,7 +364,9 @@ and the historical rollout. No extension or family bits are exchanged.
 - **Interaction (`46`, `59`, `60`).** On supported scalar tracks, apply solid
   background, font and border colors and opacity over the current sample, in
   hover, focus, pressed order. These overrides do not own clocks. They mask
-  only the selected fields, including during entrance and release.
+  only the selected fields, including during entrance and release. A regular
+  El gradient or shadow stack paired with a disjoint pixel or scalar paint
+  change accepts the same solid overrides. Neither clock pauses.
 
 ### Measured dimensions and shared space
 

@@ -1559,7 +1559,7 @@ defmodule EmergeSkia.FeatureProjection do
       no_overrides?(attrs) or
         (size_styles?(attrs, true, true) and (is_nil(axis) or match?({:px, _}, attrs[axis])))
 
-    (not material_table?(spec) or (map_size(first) == 1 and no_overrides?(attrs))) and styles? and
+    not compound_table?(spec) and styles? and
       Enum.all?(
         [
           :animate_exit,

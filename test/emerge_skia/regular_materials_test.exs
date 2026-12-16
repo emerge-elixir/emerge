@@ -225,6 +225,55 @@ defmodule EmergeSkia.RegularMaterialsTest do
     end
   end
 
+  for policy <- [:reject, :warn_and_skip], kind <- [:background, :border, :font, :shadow] do
+    test "#{policy} keeps #{kind} paint and width clocks under interaction ink" do
+      kind = unquote(kind)
+      first = single_ink(kind, gradient([:red, :blue]))
+      last = single_ink(kind, gradient([:green, :black], 90))
+      cover = single_ink(unquote(if kind == :shadow, do: :background, else: kind), :cyan)
+      box = fn fields -> el([height(px(32)), Border.width(2) | fields], text("Ink")) end
+
+      scene = fn w ->
+        box.([
+          Animation.animate([[first], [last]], 600, :linear),
+          Animation.change([width(px(w))], 350, :linear),
+          Interactive.mouse_over([cover]),
+          Interactive.focused([Transform.alpha(0.5)]),
+          Interactive.mouse_down([Transform.alpha(0.25)]),
+          Event.on_focus(:focus),
+          Event.on_click(:ink)
+        ])
+      end
+
+      still = fn w, ink, alpha -> pixels(box.([width(px(w)), Transform.alpha(alpha) | ink])) end
+      initial = still.(40, [first], 1)
+      assert pixels(scene.(40)) == initial
+
+      {pid, r} =
+        Headless.mount({80, 40}, fn -> scene.(40) end, [], unsupported_features: unquote(policy))
+
+      attrs = Headless.accepted_state(pid, 1).vdom.attrs
+      assert attrs.animate && attrs.animate_change
+      Headless.pixels_matching(&(&1 == initial))
+      :ok = Headless.move(r, 12, 10)
+      :ok = EmergeSkia.send_input(r, {:key, {:tab, :press, []}})
+      assert_receive {:application, :focus}
+      :ok = Headless.button(r, :press, 12, 10)
+      send(pid, {:scene, fn -> scene.(64) end})
+      covered = if unquote(kind == :shadow), do: [last, cover], else: [cover]
+      pressed = still.(64, covered, 0.25)
+      Headless.pixels_matching(&(&1 == pressed))
+      :ok = Headless.button(r, :release, 12, 10)
+      assert_receive {:application, {:ink, %{x: 12.0, y: 10.0}}}
+      focused = still.(64, covered, 0.5)
+      Headless.pixels_matching(&(&1 == focused))
+      :ok = Headless.move(r, 78, 38)
+      :ok = EmergeSkia.send_input(r, {:focus, false})
+      final = still.(64, [last], 1)
+      Headless.pixels_matching(&(&1 == final))
+    end
+  end
+
   defp state_box(kind, fields) when kind in [:background, :shadow],
     do: moving_box(kind, [Border.width(2) | fields])
 

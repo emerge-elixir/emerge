@@ -1061,7 +1061,7 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     end
   end
 
-  test "skipping an incompatible size clock preserves independent material and interaction ink" do
+  test "skipping a scroll port's size clock preserves independent material and interaction ink" do
     run =
       Animation.animate(
         [[Background.color(:red)], [Background.color(gradient([:red, :blue]))]],
@@ -1069,18 +1069,17 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
         :linear
       )
 
-    tree =
-      el(
-        [
-          Animation.change([width(px(40))], 400, :linear),
-          height(px(24)),
-          run,
-          Interactive.mouse_over([Border.color(:cyan)]),
-          Border.width(2),
-          Event.on_click(:ink)
-        ],
-        none()
-      )
+    attrs = [
+      Animation.change([width(px(40))], 400, :linear),
+      height(px(24)),
+      run,
+      Interactive.mouse_over([Border.color(:cyan)]),
+      Border.width(2),
+      Event.on_click(:ink)
+    ]
+
+    assert_kept(el(attrs, none()))
+    tree = el([scrollbar_y() | attrs], none())
 
     assert_raise RuntimeError, ~r/renderer_upload failed:/, fn ->
       EmergeSkia.upload_tree(start(config(:reject)), tree)
@@ -1089,7 +1088,7 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     {_, assigned} = upload_skipping(start(config(:warn_and_skip)), tree, :change)
     refute Map.has_key?(assigned.attrs, :animate_change)
     assert assigned.attrs.animate == tree.attrs.animate
-    assert %{width: {:px, 40}, on_click: _, mouse_over: _} = assigned.attrs
+    assert %{width: {:px, 40}, scrollbar_y: true, on_click: _, mouse_over: _} = assigned.attrs
   end
 
   test "unqualified material tables are rejected or skipped without changing the base ink" do

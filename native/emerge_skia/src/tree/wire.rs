@@ -1410,10 +1410,10 @@ fn decode_funded(
         }
     }
     if disjoint {
-        // Styles mask samples, not clocks. Keep the separate restrictions on
-        // material tables, exits and shared allocation.
+        // Styles mask samples, not clocks. A paired material needs no
+        // entrance handoff. Keep exits and shared allocation separate.
         if states.any()
-            && (!states.lifecycle_ink
+            && (!ink_only
                 || a.animation.has_exit()
                 || matches!(
                     a.motion_effect,

@@ -146,6 +146,117 @@ fn states_mask_only_their_ink_across_capture_release_and_installed_successors() 
 }
 
 #[test]
+fn a_state_can_cover_a_regular_material_during_an_installed_size_retarget() {
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    for tag in [12, 15, 17, 52] {
+        let material = |ms: u64| {
+            let v = ms as u8;
+            if tag == 52 {
+                return materials::shadow(ms as f64 / 50., 2., [v, 0, 200, 120]);
+            }
+            let mut field = materials::gradient(&[[v, 0, 200, 255], [0, 200, v, 255]], ms as f64);
+            field[0] = tag;
+            if tag == 12 {
+                field.insert(1, 0);
+            }
+            field
+        };
+        let cover = match tag {
+            15 => border(220),
+            17 => font(220),
+            _ => color([0, 240, 40]),
+        };
+        for (headroom, group) in [(0, false), (80, false), (0, true), (80, true)] {
+            let moving = |width, alpha| {
+                let timing = if group {
+                    sidebar::policies(&[("width", 100., "linear"), ("alpha", 100., "linear")])
+                } else {
+                    sidebar::policy("width", 100., "linear")
+                };
+                card(
+                    width,
+                    vec![
+                        timing,
+                        number(35, if group { alpha } else { 1. }),
+                        state(46, std::slice::from_ref(&cover)),
+                        state(59, &[number(35, 0.5)]),
+                        state(60, &[number(35, 0.25)]),
+                        keyframes(
+                            &[block(&[material(0)]), block(&[material(200)])],
+                            200.,
+                            "linear",
+                            &[0],
+                        ),
+                    ],
+                )
+            };
+            let show = |t: &mut Tree, ms, width, alpha, mask: u8| {
+                let ink = if mask & 1 == 0 {
+                    vec![material(ms)]
+                } else if tag == 52 {
+                    vec![material(ms), cover.clone()]
+                } else {
+                    vec![cover.clone()]
+                };
+                let opacity = if mask & 4 != 0 {
+                    0.25
+                } else if mask & 2 != 0 {
+                    0.5
+                } else if group {
+                    alpha
+                } else {
+                    1.
+                };
+                ordinary_pose(
+                    t,
+                    at(ms),
+                    doc(card(width, [ink, vec![number(35, opacity)]].concat())),
+                    [96., 32.],
+                )
+            };
+            let (mut p, mut t) = (Publisher::new(headroom), Tree::for_session(headroom));
+            p.apply(&doc(moving(40., 1.)), 1.)
+                .unwrap()
+                .install_at(&mut t, start);
+            let first = show(&mut t, 0, 40., 1., 0);
+            let id = first.hits.target_at(first.viewport, 4., 4.).unwrap().0;
+            present(&t, &first, start);
+            select(&mut t, id, 1);
+            p.apply(&set(1, 4, moving(72., 0.5)), 1.)
+                .unwrap()
+                .install_at(&mut t, start);
+            let over = show(&mut t, 0, 40., 1., 1);
+            present(&t, &over, start);
+            drop(over);
+            select(&mut t, id, 3);
+            let focus = show(&mut t, 25, 48., 0.875, 3);
+            select(&mut t, id, 7);
+            let down = show(&mut t, 50, 56., 0.75, 7);
+            present(&t, &down, at(50));
+            drop(show(&mut t, 75, 64., 0.625, 7));
+            p.apply(&set(1, 4, moving(40., 1.)), 1.)
+                .unwrap()
+                .install_at(&mut t, at(100));
+            let retarget = show(&mut t, 100, 56., 0.75, 7);
+            present(&t, &retarget, at(100));
+            select(&mut t, id, 0);
+            let reveal = show(&mut t, 100, 56., 0.75, 0);
+            let pins = [first, focus, down, retarget, reveal];
+            let saved = pins.each_ref().map(|s| s.rasterize().unwrap());
+            t.sample_motion(at(150));
+            t.refresh(96., 32., 1.).unwrap();
+            assert!(pins.each_ref().map(|s| s.rasterize().unwrap()) == saved);
+            drop(pins);
+            drop(show(&mut t, 150, 48., 0.875, 0));
+            let end = show(&mut t, 200, 40., 1., 0);
+            present(&t, &end, at(200));
+            assert!(!t.motion_active());
+        }
+    }
+}
+
+#[test]
 fn hidden_change_alpha_retargets_from_its_installed_sample_not_the_override() {
     let start = Instant::now();
     let at = |ms| start + Duration::from_millis(ms);
