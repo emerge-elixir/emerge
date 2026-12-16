@@ -4,6 +4,10 @@ mod stream;
 
 // Same padding, widths and signed spacing units as the layout-only benchmark.
 pub(super) fn chips(count: u64) -> Bytes {
+    chips_with_fills(count, |_| false)
+}
+
+pub(super) fn chips_with_fills(count: u64, fills: impl Fn(usize) -> bool) -> Bytes {
     let host = block(&[
         vec![1, 0],
         vec![2, 1],
@@ -12,8 +16,12 @@ pub(super) fn chips(count: u64) -> Bytes {
     ]);
     let ids: Vec<_> = (2..2 + count).collect();
     let children = ids.iter().enumerate().map(|(i, &id)| {
-        let width = 60. + (i % 7) as f64 * 12.;
-        node(id, 4, block(&[px(1, width), px(2, 24.)]), &[])
+        let width = if fills(i) {
+            vec![1, 0]
+        } else {
+            px(1, 60. + (i % 7) as f64 * 12.)
+        };
+        node(id, 4, block(&[width, px(2, 24.)]), &[])
     });
     upload(
         &std::iter::once(node(1, 2, host, &ids))

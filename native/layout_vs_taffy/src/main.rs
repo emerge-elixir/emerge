@@ -140,8 +140,13 @@ fn bench(name: &str, scene: Scene, [width, wide]: [f32; 2], edits: &[(&str, u16)
     }
 }
 
-fn output(name: &str, scene: Scene, width: f32, changed: u16) {
+fn output(name: &str, scene: Scene, width: f32, changed: Option<u16>) {
     for (label, mode) in [("plain", Mode::Layout), ("paint", Mode::Painted)] {
+        let name = format!("{name}-{label}");
+        let Some(changed) = changed else {
+            collect(&name, &scene, mode, Update::Cold, width);
+            continue;
+        };
         let patches = [changed, scene.0[0].style.height.unwrap()].map(|h| {
             let style = scene::BoxStyle {
                 height: Some(h),
@@ -156,7 +161,7 @@ fn output(name: &str, scene: Scene, width: f32, changed: u16) {
                 mode,
             )
         });
-        collect(&format!("{name}-{label}"), &scene, mode, patches, width);
+        collect(&name, &scene, mode, Update::Patch(patches), width);
     }
 }
 
@@ -170,20 +175,40 @@ fn scroll() {
             Mode::Scroll(position),
         )
     });
-    collect("feed-scroll", &feed, Mode::Scroll(0.), patches, 960.);
+    collect(
+        "feed-scroll",
+        &feed,
+        Mode::Scroll(0.),
+        Update::Patch(patches),
+        960.,
+    );
 }
 
-fn collect(name: &str, scene: &Scene, mode: Mode, patches: [Vec<u8>; 2], width: f32) {
+enum Update {
+    Cold,
+    Patch([Vec<u8>; 2]),
+    Resize(f32),
+}
+
+fn collect(name: &str, scene: &Scene, mode: Mode, update: Update, width: f32) {
     use std::{hint::black_box, time::Instant};
-    let mut tree = upload(&emrg::encode(&scene.0, None, mode));
+    let wire = emrg::encode(&scene.0, None, mode);
+    let mut tree = upload(&wire);
     tree.bench_collect(width, HEIGHT).unwrap();
     let original = tree.frames().collect::<Vec<_>>();
     let mut frames = Vec::with_capacity(scene.0.len());
-    let (mut full, mut export): (Vec<_>, Vec<_>) = (0..112)
+    let cold = matches!(update, Update::Cold);
+    let count = if cold { 32 } else { 100 };
+    let (mut full, mut export): (Vec<_>, Vec<_>) = (0..count + 12)
         .map(|i| {
-            tree.patch(&patches[i % 2]).unwrap();
+            let mut viewport = width;
+            match &update {
+                Update::Cold => tree = upload(&wire),
+                Update::Patch(edits) => tree.patch(&edits[i % 2]).unwrap(),
+                Update::Resize(wide) => viewport = [*wide, width][i % 2],
+            }
             let start = Instant::now();
-            tree.bench_collect(width, HEIGHT).unwrap();
+            tree.bench_collect(viewport, HEIGHT).unwrap();
             let full = start.elapsed();
             frames.clear();
             let start = Instant::now();
@@ -194,7 +219,7 @@ fn collect(name: &str, scene: &Scene, mode: Mode, patches: [Vec<u8>; 2], width: 
             if i < 2 {
                 assert_eq!(
                     frames == original,
-                    i == 1 || matches!(mode, Mode::Scroll(_))
+                    cold || i == 1 || matches!(mode, Mode::Scroll(_))
                 );
             }
             (full, export)
@@ -203,25 +228,74 @@ fn collect(name: &str, scene: &Scene, mode: Mode, patches: [Vec<u8>; 2], width: 
         .unzip();
     let median = |times: &mut [Duration]| {
         times.sort_unstable();
-        (times[49] + times[50]).as_secs_f64() * 5e5
+        let mid = times.len() / 2;
+        (times[mid - 1] + times[mid]).as_secs_f64() * 5e5
     };
     println!(
-        "{name:15} {:6} {:9.2} {:9.2}",
+        "{name:24} {:6} {:9.2} {:9.2}",
         frames.len(),
         median(&mut full),
         median(&mut export)
     );
 }
 
-fn main() {
-    if std::env::args().nth(1).as_deref() == Some("--output") {
-        println!("Shift            nodes   collect    export (us)");
-        for (name, fanout, depth) in [("deep", 2, 12), ("balanced", 10, 4), ("wide", 100, 2)] {
-            output(name, Scene::nested(fanout, depth), 2000., 20);
+fn mixed_rows() -> impl Iterator<Item = (&'static str, Scene, [f32; 2])> {
+    let normal = [960., 1280.];
+    [
+        ("chips-fill-first", 0..1, 1, normal),
+        ("chips-fill-last", 999..1000, 1, normal),
+        ("chips-fill-middle", 500..501, 1, normal),
+        ("chips-fill-pair", 500..502, 1, normal),
+        ("chips-fill-spaced", 0..1000, 64, normal),
+        ("chips-fill-dense", 0..1000, 8, normal),
+        ("chips-fill-line", 0..1, 1, [120_000., 128_000.]),
+        // Leave exactly 32 or 64 px per fill, including padding and 999 gaps.
+        ("chips-fill-all", 0..1000, 1, [38_010., 70_010.]),
+    ]
+    .into_iter()
+    .map(|(name, range, stride, widths)| {
+        let mut scene = Scene::chips(1000);
+        for i in range.step_by(stride) {
+            scene.0[i].style.width = scene::Width::Fill;
         }
-        output("feed", Scene::feed(1000), 960., 48);
-        output("chips", Scene::chips(1000), 960., 40);
-        scroll();
+        (name, scene, widths)
+    })
+}
+
+fn main() {
+    let arg = std::env::args().nth(1);
+    if arg.as_deref() == Some("--resize-output") {
+        println!("Resize                    nodes   collect    export (us)");
+        for (name, scene, [width, wide]) in mixed_rows() {
+            for (label, mode) in [("plain", Mode::Layout), ("paint", Mode::Painted)] {
+                collect(
+                    &format!("{name}-{label}"),
+                    &scene,
+                    mode,
+                    Update::Resize(wide),
+                    width,
+                );
+            }
+        }
+        return;
+    }
+    if let Some(mode @ ("--output" | "--cold-output")) = arg.as_deref() {
+        let shift = mode == "--output";
+        let label = if shift { "Shift" } else { "First" };
+        println!("{label:24}  nodes   collect    export (us)");
+        for (name, fanout, depth) in [("deep", 2, 12), ("balanced", 10, 4), ("wide", 100, 2)] {
+            output(
+                name,
+                Scene::nested(fanout, depth),
+                2000.,
+                shift.then_some(20),
+            );
+        }
+        output("feed", Scene::feed(1000), 960., shift.then_some(48));
+        output("chips", Scene::chips(1000), 960., shift.then_some(40));
+        if shift {
+            scroll();
+        }
         return;
     }
     println!(
@@ -255,10 +329,8 @@ fn main() {
         [120_000., 128_000.],
         &[],
     );
-    for (name, index) in [("chips-fill-first", 0), ("chips-fill-last", 999)] {
-        let mut scene = Scene::chips(1000);
-        scene.0[index].style.width = scene::Width::Fill;
-        bench(name, scene, [960., 1280.], &[]);
+    for (name, scene, widths) in mixed_rows() {
+        bench(name, scene, widths, &[]);
     }
     for (name, fanout, depth) in [("wide", 100, 2), ("balanced", 10, 4), ("deep", 2, 12)] {
         bench(

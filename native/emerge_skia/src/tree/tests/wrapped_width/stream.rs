@@ -66,13 +66,48 @@ fn one_fill_at_either_end_keeps_the_split_without_duplicate_nonfill_reads() {
         t.layout(960., 200., 1.).unwrap();
         let w = &t.layers.width_work;
         assert_eq!((w.assignments, w.splits), (8, 1));
-        // Seven non-fills to choose the line; eight content reads each for
-        // summing the slots and publishing them. The fill has a zero minimum.
-        assert_eq!(w.width_reads.get(), 7 + 8 + 8);
+        // The seven non-fills pay once. A plain fill needs only its minimum.
+        assert_eq!(w.width_reads.get(), 7);
         t.patch(&set(id, 4, block(&[px(1, 60.), px(2, 24.)])))
             .unwrap();
         t.layout(960., 200., 1.).unwrap();
         assert_eq!(t.layers.width_work.splits, 0);
+    }
+}
+
+#[test]
+fn only_lines_with_fills_split_and_never_reread_the_fixed_charges() {
+    for indices in [
+        vec![0],
+        vec![500],
+        vec![999],
+        (0..1000).step_by(64).collect(),
+    ] {
+        let wire = chips_with_fills(1000, |i| indices.contains(&i));
+        let mut actual = Tree::default();
+        let mut reference = Tree::default();
+        reference.layers.force_general_wrap = true;
+        actual.upload(&wire).unwrap();
+        reference.upload(&wire).unwrap();
+        for width in [960., 1280., 960., 120_000., 128_000., 960.] {
+            actual.layout(width, 4000., 1.).unwrap();
+            reference.layout(width, 4000., 1.).unwrap();
+            compare(&actual, &reference);
+            let work = &actual.layers.width_work;
+            let count = indices.len();
+            let lines = if width < 2000. { count } else { 1 };
+            assert_eq!((work.assignments, work.splits), (1000, lines));
+            assert_eq!(work.width_reads.get(), 1000 - count);
+            // Greedy reads each basis once. Only fills read it again when
+            // publishing the final offer; plain weights need no redistribution.
+            assert_eq!(work.line_reads.get(), 1000 + count);
+            if width < 2000. {
+                assert!(reference.layers.width_work.splits > 80);
+            }
+            for pass in [Measure, Flow, Reflow, Place] {
+                assert_eq!(jobs(&actual, pass), jobs(&reference, pass), "{pass:?}");
+            }
+        }
     }
 }
 
@@ -96,22 +131,48 @@ fn an_oversized_first_chip_pays_the_signed_gap_before_adding_the_next_width() {
 }
 
 #[test]
+fn a_fill_charges_fixed_widths_before_gaps_not_the_greedy_cursor() {
+    // big + 1 rounds to big, while (big - 1 - 1) + 1 is big - 1.
+    // Using the cursor as the debit would give the fill one pixel, not two.
+    let big = 16_777_216.;
+    let mut t = Tree::default();
+    t.upload(&upload(&[
+        node(1, 2, block(&[vec![1, 0], number(4, -1.)]), &[2, 3, 4]),
+        node(2, 4, chip(big), &[]),
+        node(3, 4, weighted::size(1, vec![1, 0]), &[]),
+        node(4, 4, chip(1.), &[]),
+    ]))
+    .unwrap();
+    for (width, expected) in [(big, 2.), (big - 1., 1.), (big - 2., big - 2.), (big, 2.)] {
+        t.layout(width as f32, 80., 1.).unwrap();
+        assert_eq!(t.frame_by_id(3).width, expected as f32);
+        assert_eq!(t.frame_by_id(3).y, if width == big - 2. { 11. } else { 0. });
+    }
+}
+
+#[test]
 fn the_same_size_row_installs_changed_breaks_and_hits_only_on_handoff() {
-    let tile = |id: u8, w| block(&[px(1, w), px(2, 12.), color([id * 60, 0, 0]), vec![40, 1]]);
+    for middle in [px(1, 20.), bounded::bound(1, 5, 20., None, false)] {
+        check_break_handoff(middle);
+    }
+}
+
+fn check_break_handoff(middle: Bytes) {
+    let tile = |id: u8, width| block(&[width, px(2, 12.), color([id * 60, 0, 0]), vec![40, 1]]);
     let mut r = Raster::default();
     r.tree
         .upload(&upload(&[
             node(1, 2, block(&[px(1, 44.), number(4, 4.)]), &[2, 3, 4]),
-            node(2, 4, tile(2, 20.), &[]),
-            node(3, 4, tile(3, 20.), &[]),
-            node(4, 4, tile(4, 20.), &[]),
+            node(2, 4, tile(2, px(1, 20.)), &[]),
+            node(3, 4, tile(3, middle), &[]),
+            node(4, 4, tile(4, px(1, 20.)), &[]),
         ]))
         .unwrap();
     let original = draw(&mut r).to_vec();
     let host = bounds(&r, 1);
     assert_eq!(r.hit_at(1., 17.), Some((4, 1., 1.)));
     // [20, 20 | 20] -> [21 | 20, 20], both exactly two lines.
-    r.tree.patch(&set(2, 4, tile(2, 21.))).unwrap();
+    r.tree.patch(&set(2, 4, tile(2, px(1, 21.)))).unwrap();
     r.prepare(180., 170., 1.)
         .unwrap()
         .submit(|_, _| Err("refused".into()))
@@ -125,7 +186,7 @@ fn the_same_size_row_installs_changed_breaks_and_hits_only_on_handoff() {
     assert_eq!(r.hit_at(1., 17.), Some((3, 1., 1.)));
     assert_eq!(r.hit_at(25., 17.), Some((4, 1., 1.)));
     assert_eq!(r.hit_at(25., 1.), None);
-    r.tree.patch(&set(2, 4, tile(2, 20.))).unwrap();
+    r.tree.patch(&set(2, 4, tile(2, px(1, 20.)))).unwrap();
     assert_eq!(draw(&mut r), original);
     check_fresh(&r);
     assert_eq!(r.hit_at(1., 17.), Some((4, 1., 1.)));
@@ -163,17 +224,34 @@ fn streamed_and_split_offers_match_fresh_general_layout_through_edits_and_reorde
         r.tree.patch(&set(id, 4, chip(20.))).unwrap();
         check(&mut r, 44., 1., false);
     }
-    for (gap, even, width, scale) in [
-        (4., 1, 24., 1.),
-        (-4., 0, 16., 1.),
-        (-0.5, 0, 61., 1.5),
-        (4., 0, 44., 1.),
-    ] {
-        r.tree.patch(&set(1, 2, host(gap, even))).unwrap();
-        check(&mut r, width, scale, false);
+    for split in [false, true] {
+        if split {
+            // A weight on each side of a fixed run. The auto Column is a
+            // charge, not a third fill, even at signed gaps and local turns.
+            let fast = two_rates(f64::MAX, 10., 1.);
+            let slow = weighted::weight(1, f64::from_bits(1));
+            for (id, policy) in [(2, fast), (6, slow)] {
+                r.tree
+                    .patch(&set(id, 4, weighted::size(1, policy)))
+                    .unwrap();
+            }
+        }
+        for (gap, even, width, scale) in [
+            (4., 1, 24., 1.),
+            (-4., 0, 16., 1.),
+            (-0.5, 0, 61., 1.5),
+            (4., 0, 44., 1.),
+        ] {
+            r.tree.patch(&set(1, 2, host(gap, even))).unwrap();
+            check(&mut r, width, scale, split);
+        }
+        for ids in [[4, 2, 5, 3, 6], [5, 3, 6, 2, 4], [2, 3, 4, 5, 6]] {
+            r.tree.patch(&order(1, 2, &ids)).unwrap();
+            check(&mut r, 44., 1., split);
+        }
     }
-    for ids in [[5, 3, 6, 2, 4], [2, 3, 4, 5, 6]] {
-        r.tree.patch(&order(1, 2, &ids)).unwrap();
-        check(&mut r, 44., 1., false);
+    for id in [2, 6] {
+        r.tree.patch(&set(id, 4, chip(20.))).unwrap();
     }
+    check(&mut r, 44., 1., false);
 }

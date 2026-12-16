@@ -58,5 +58,5 @@ Start with deep and balanced. Wide also tests whether moving a row still scans i
 
 ## Independent follow-ups
 
-- **Cold chips:** profile Context and Measure again after the [WrappedRow changes](wrapped-row-layout-performance.md). Test whether repeated fixed-size, shared declarations can reuse pure sizing work without sharing occurrence geometry or inherited inputs. First layout still takes 425 vs 131 µs.
-- **Sparse fills:** one fill anywhere currently sends the entire wrapped row through the general path (209–212 vs 104 µs on resize). Measure skipping share setup on lines proven unweighted during greedy grouping. Preserve minimum vs preferred content, animation endpoints and weighted redistribution. Keep this separate from coordinate work.
+- **Cold chips:** [Cold layout](cold-layout.md) profiles Context and Measure after relative placement. Mounting has already scheduled the first layout passes; avoid redundant notifications without sharing occurrence-specific inputs.
+- **Sparse fills:** [Sparse-fill WrappedRow](sparse-fill-wrapped-row.md) streams non-fill offers and defers only the weights on the current line. It preserves minimum vs preferred content, animation endpoints and weighted redistribution.

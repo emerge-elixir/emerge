@@ -6,6 +6,7 @@ mod assets_panel;
 mod attribute_table;
 mod boundaries;
 mod bounded;
+mod cold_layout;
 mod colors;
 mod column;
 mod column_width;

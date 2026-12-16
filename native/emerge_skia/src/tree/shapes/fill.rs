@@ -90,13 +90,15 @@ impl<'e> Mounted<'e, Children> {
         if !WRAP {
             return slot(cx.measured_width(c));
         }
-        // Only a fill needs preferred content in addition to its line minimum.
+        // Only a content operand in a fill expression needs the preferred
+        // width as well as the line minimum.
         let basis = cx.line_measure(c);
-        if width.weight().is_some() {
-            slot(cx.measured_width(c)).with_basis(basis)
+        let content = if width.reads_fill_content() {
+            cx.measured_width(c)
         } else {
-            slot(basis)
-        }
+            basis
+        };
+        slot(content).with_basis(basis)
     }
 }
 
@@ -157,6 +159,70 @@ impl Region {
             self.left = self.left.max(at);
             false
         }
+    }
+}
+
+// Ordinary groups charge their slots in order. A WrappedRow can do this
+// during its greedy walk, before it knows where the group ends.
+#[derive(Default)]
+pub(super) struct Group {
+    fixed: f32,
+    total: f32,
+    largest: f64,
+    wide: bool,
+    bounded: bool,
+}
+impl Group {
+    // True if the final allocation must wait for the other charges.
+    pub(super) fn charge(&mut self, length: Length, content: f32, minimum: f32) -> bool {
+        let Some(w) = length.weight() else {
+            self.fixed += content;
+            return false;
+        };
+        self.largest = self.largest.max(w);
+        let w = w as f32;
+        self.total += w;
+        self.wide |= !w.is_normal();
+        self.bounded |=
+            minimum > 0. || length.bounds().is_some() || matches!(length, Length::Formula(_));
+        true
+    }
+    // Count all members for gaps, but only revisit weights for the solve.
+    pub(super) fn split<'a, I: Iterator<Item = Slot<'a>>>(
+        self,
+        inner: f32,
+        gap: f32,
+        count: usize,
+        slots: impl Fn() -> I,
+    ) -> Option<FillShares> {
+        let largest = self.largest;
+        if largest == 0. {
+            return None;
+        }
+        let gaps = gap * count.saturating_sub(1) as f32;
+        let room = FillShares::remaining(inner, self.fixed, gaps);
+        // Preserve ordinary f32 sum/divide/multiply rounding when no bound binds.
+        let unit = room / self.total;
+        let initial = if !self.wide
+            && self.total.is_finite()
+            && (unit.is_normal() || room == 0.)
+            && (unit * largest as f32).is_finite()
+        {
+            FillShares::Device(unit)
+        } else {
+            let units: f64 = slots()
+                .filter_map(|s| s.length.weight())
+                .map(|w| w / largest)
+                .sum();
+            FillShares::Relative {
+                largest,
+                pixels_per_unit: f64::from(room) / units,
+            }
+        };
+        if !self.bounded {
+            return Some(initial);
+        }
+        Some(initial.redistribute(f64::from(room), slots))
     }
 }
 
@@ -653,51 +719,14 @@ impl FillShares {
         slot: impl Fn(C) -> Slot<'a>,
     ) -> Option<Self> {
         let inner = available?;
-        let (mut fixed, mut total, mut largest) = (0., 0., 0f64);
-        let mut device_weights = true;
-        let mut bounded = false;
+        let mut group = Group::default();
         for &c in children {
             let s = slot(c);
-            if let Some(w) = s.length.weight() {
-                largest = largest.max(w);
-                let w = w as f32;
-                total += w;
-                device_weights &= w.is_normal();
-                bounded |= s.minimum > 0.
-                    || s.length.bounds().is_some()
-                    || matches!(s.length, Length::Formula(_));
-            } else {
-                fixed += s.content;
-            }
+            group.charge(s.length, s.content, s.minimum);
         }
-        if largest == 0. {
-            return None;
-        }
-        let gaps = gap * children.len().saturating_sub(1) as f32;
-        let room = Self::remaining(inner, fixed, gaps);
-        // Preserve ordinary f32 sum/divide/multiply rounding when no bound binds.
-        let unit = room / total;
-        let initial = if device_weights
-            && total.is_finite()
-            && (unit.is_normal() || room == 0.)
-            && (unit * largest as f32).is_finite()
-        {
-            Self::Device(unit)
-        } else {
-            let units: f64 = children
-                .iter()
-                .filter_map(|&c| slot(c).length.weight())
-                .map(|w| w / largest)
-                .sum();
-            Self::Relative {
-                largest,
-                pixels_per_unit: f64::from(room) / units,
-            }
-        };
-        if !bounded {
-            return Some(initial);
-        }
-        Some(initial.redistribute(f64::from(room), || children.iter().map(|&c| slot(c))))
+        group.split(inner, gap, children.len(), || {
+            children.iter().copied().map(&slot)
+        })
     }
     // Before width Flow only use independently known slot charges. Image
     // metadata (or its pending fallback) is already settled for this turn.

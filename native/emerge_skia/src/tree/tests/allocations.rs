@@ -1142,6 +1142,15 @@ fn wrapped_widths(c: &Counter) {
             }
         },
     );
+    let mut sparse = Tree::default();
+    sparse
+        .upload(&wrapped_width::chips_with_fills(1000, |i| i % 64 == 0))
+        .unwrap();
+    c.zero("sparse fills on separate lines and one shared line", || {
+        for width in [960., 1280., 120_000., 128_000., 960.] {
+            sparse.layout(width, 4000., 1.).unwrap();
+        }
+    });
     let mut r = Raster::default();
     r.tree.upload(&wrapped_width::nested(20., 20.)).unwrap();
     c.zero("first wrapped line split after reservation", || {

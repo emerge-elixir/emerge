@@ -334,9 +334,6 @@ impl Shape {
 // A single row fits the tallest unallotted child. El uses the same fit;
 // WrappedRow also uses it as the cross-axis basis before stacking lines.
 fn line_height(children: &[Key], cx: &ReflowCx<'_>) -> Heights {
-    if cx.fixed_basis {
-        return cx.measured_height.into();
-    }
     children
         .iter()
         .map(|&c| cx.child(c).heights())

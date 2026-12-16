@@ -35,6 +35,69 @@ impl Greedy {
     }
 }
 
+/// Non-fills have final offers as soon as the break is known. Only the
+/// weights between the first and last fill must wait for the line to close.
+#[derive(Default)]
+struct WrapLine {
+    start: usize,
+    fills: std::ops::Range<usize>,
+    group: fill::Group,
+}
+impl WrapLine {
+    fn stream(node: &Mounted<'_, Children>, cx: &mut FlowCx<'_>, gap: f32, charge: f32) {
+        let children = node.data();
+        let mut greedy = Greedy {
+            inner: cx.inner,
+            gap,
+            used: None,
+        };
+        let mut line = Self::default();
+        for (i, &c) in children.iter().enumerate() {
+            let width = cx.line_measure(c);
+            let before = greedy.break_before(width);
+            if before {
+                line.finish(i, node, cx, charge);
+                line = Self {
+                    start: i,
+                    ..Self::default()
+                };
+            }
+            // Greedy includes signed gaps and fill minima. The splitter
+            // accumulates just the fixed charges, in the same child order.
+            if line
+                .group
+                .charge(node.elements.attrs[c].sizing.width, width, width)
+            {
+                if line.fills.is_empty() {
+                    line.fills.start = i;
+                }
+                line.fills.end = i + 1;
+            } else {
+                cx.assign_width(c, width, before);
+            }
+        }
+        line.finish(children.len(), node, cx, charge);
+    }
+    fn finish(self, end: usize, node: &Mounted<'_, Children>, cx: &mut FlowCx<'_>, charge: f32) {
+        let before = self.start != 0 && self.fills.start == self.start;
+        let fills = node.data()[self.fills]
+            .iter()
+            .copied()
+            .filter(|&c| node.elements.attrs[c].sizing.width.weight().is_some());
+        let Some(shares) = self.group.split(cx.inner, charge, end - self.start, || {
+            fills.clone().map(|c| node.width_slot::<true>(cx, c))
+        }) else {
+            return;
+        };
+        #[cfg(test)]
+        cx.count_split();
+        for (i, c) in fills.enumerate() {
+            let width = shares.offer(node.width_slot::<true>(cx, c)).unwrap();
+            cx.assign_width(c, width, i == 0 && before);
+        }
+    }
+}
+
 /// Borrow contiguous groups from the only child order. In a measurement pass
 /// the first item always fits, even when oversized. In a packing pass use
 /// the saved breaks: do not infer them again from allocated child sizes.
@@ -297,21 +360,11 @@ impl<const M: usize, const W: bool, const T: u8> LayoutBehaviour for Linear<M, W
         let available = (W || attrs.sizing.width.definite()).then_some(cx.inner);
         let break_gap = scale::pixels(attrs.sizing.spacing[M], cx.scale);
         let children = node.data();
-        // Without weights the break measurement is also the final charge.
-        // Publish each edge once, including false for a former line start.
-        if W && cx.can_stream_wrap(children) {
-            let mut line = Greedy {
-                inner: cx.inner,
-                gap: break_gap,
-                used: None,
-            };
-            for &c in children {
-                let width = cx.line_measure(c);
-                cx.assign_width(c, width, line.break_before(width));
-            }
-            return;
-        }
+        // Even spacing uses the authored gap for breaks but not for shares.
         let charge = scale::pixels(attrs.main_spacing(M).charge(), cx.scale);
+        if W && cx.can_stream_wrap() {
+            return WrapLine::stream(&node, cx, break_gap, charge);
+        }
         let mut groups = Groups(children);
         let mut after_first = false;
         while let Some(line) = groups.measured(W, cx.inner, break_gap, |c| cx.line_measure(c)) {
@@ -322,9 +375,6 @@ impl<const M: usize, const W: bool, const T: u8> LayoutBehaviour for Linear<M, W
         }
     }
     fn reflow(node: Mounted<'_, Children>, cx: &mut ReflowCx<'_>) -> Heights {
-        if cx.fixed_basis {
-            return cx.measured_height.into();
-        }
         let children = node.data();
         if M == Y {
             return children

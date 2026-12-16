@@ -9,6 +9,67 @@ scripts/performance-lock.sh exclusive taskset -c 12 native/layout_vs_taffy/targe
 
 Pick an available logical CPU or omit `taskset`. The build has the same Skia prerequisites as `native/emerge_skia`. No display, BEAM or GPU is used for measurement.
 
+## Sparse fills in WrappedRow
+
+A single fill used to send every line through share allocation. On 1,000 chips, resizing with a fill at the first, middle or last position now takes **97–98 µs**, down from 160–164. Taffy takes 103–104 µs. The [work counts and correctness checks](../../plans/sparse-fill-wrapped-row.md) distinguish the reduction in repeated width reads from the child placements that are still necessary.
+
+The default command measures first layout and resize on all eight mixed-width controls. To time the same width changes through output collection in Emerge:
+
+```sh
+scripts/performance-lock.sh exclusive taskset -c 12 native/layout_vs_taffy/target/release/layout_vs_taffy --resize-output
+```
+
+This mode alternates the two viewport widths on a retained tree. `collect` includes layout, paint contexts, composition, projection and output packing, not sealing or rasterization. `plain` uses the benchmark boxes; `paint` gives every leaf a fill and click action. `export` separately copies absolute frames into reserved storage and checks undo. All cases discard 12 warmups, then take 32 first-layout or 100 retained samples.
+
+Median of seven process medians, **µs**, alternating the [cold-layout baseline](#first-layout-after-relative-placement) and sparse-fill change with the same expanded runner under the exclusive lock. Linux x86-64, Ryzen 9 7950X, CPU 12, rustc 1.93.1. Taffy `f921168cf` times are from the candidate runs. All 19 scenes passed exact geometry and undo checks.
+
+| 1,000 chips | First before → after | Resize before → after | Resize reduction | Taffy resize | Painted through collection before → after |
+|---|---:|---:|---:|---:|---:|
+| First fills | 299.63 → 235.81 | 160.12 → 97.56 | 39.1% | 103.33 | 674.09 → 608.62 |
+| Middle fills | 301.56 → 235.31 | 161.72 → 97.06 | 40.0% | 103.19 | 677.18 → 609.41 |
+| Last fills | 303.30 → 235.60 | 163.70 → 97.89 | 40.2% | 103.65 | 676.55 → 609.34 |
+| Adjacent pair | 301.60 → 235.85 | 162.24 → 97.16 | 40.1% | 103.67 | 678.51 → 610.39 |
+| Every 64th | 302.03 → 237.89 | 162.68 → 100.26 | 38.4% | 103.82 | 678.56 → 611.25 |
+| Every 8th | 310.66 → 250.26 | 175.69 → 116.74 | 33.6% | 105.89 | 690.65 → 635.72 |
+| One long line, first fills | 295.47 → 232.14 | 153.11 → 91.63 | 40.2% | 105.62 | 660.86 → 609.09 |
+| One long line, all fill | 359.54 → 338.62 | 253.14 → 229.37 | 9.4% | 97.58 | 765.97 → 738.21 |
+
+For one fill at either end or the middle, time through collection fell 24.5–25.7% on plain trees and 9.7–10.0% on painted trees. Frame export stayed around 7 µs. Without fills, 1,000-chip resize went from 93.36 to 97.26 µs (+4.2%), still below Taffy's 102.99 µs.
+
+Emerge took less time on **30 of 34 retained updates** in these rounds. Taffy still leads on cold wrapping and the two densest resize cases. The other two retained differences were small: 8-chip height shift (1.17 vs 1.15 µs) and 6,001-node feed resize (1,056.90 vs 1,054.27 µs). The comparisons below predate sparse-fill streaming.
+
+## First layout after relative placement
+
+The default command above still measures only layout. To check a fresh tree **through output collection** as well, run:
+
+```sh
+scripts/performance-lock.sh exclusive taskset -c 12 native/layout_vs_taffy/target/release/layout_vs_taffy --cold-output
+```
+
+This Emerge-only control builds and uploads a new tree outside each timer. `collect` measures the first refresh from invalidation through packing, including layout, paint contexts, composition and projection. Sealing and rasterization are excluded. `export` separately copies absolute frames into reserved storage. `plain` uses the benchmark boxes; `paint` gives every leaf a fill and click action. Both discard 12 warmups and take 32 samples.
+
+Linux x86-64, Ryzen 9 7950X, CPU 12, rustc 1.93.1. Median of three process medians in **µs** under the exclusive lock, reversing baseline/candidate order each round. Both used the same runner, comparing `6985922a` against the [cold layout changes](../../plans/cold-layout.md). Taffy `f921168cf` times are from the candidate runs. All 13 workloads passed exact geometry checks, including undo.
+
+| Scene (nodes) | Layout before → after | Reduction | Taffy layout | Painted through collection before → after |
+|---|---:|---:|---:|---:|
+| Feed (601) | 316.17 → 212.23 | 32.9% | 246.14 | — |
+| Feed (6,001) | 3,177.75 → 2,075.79 | 34.7% | 2,488.68 | 6,776.82 → 5,653.73 |
+| Wide (10,101) | 4,456.23 → 2,458.82 | 44.8% | 2,813.82 | 11,299.10 → 9,264.01 |
+| Balanced (11,111) | 5,082.99 → 2,960.60 | 41.8% | 8,792.26 | 12,679.22 → 10,475.97 |
+| Deep (8,191) | 4,345.53 → 2,837.83 | 34.7% | 12,305.43 | 10,198.61 → 8,687.97 |
+| Chips (9) | 4.24 → 2.56 | 39.6% | 1.55 | — |
+| Chips (65) | 26.91 → 15.62 | 42.0% | 8.51 | — |
+| Chips (1,001) | 410.04 → 233.35 | 43.1% | 132.49 | 975.53 → 791.25 |
+| Chips (4,097) | 1,865.34 → 1,146.98 | 38.5% | 558.58 | — |
+| Chips, same breaks (1,001) | 409.50 → 233.44 | 43.0% | 132.32 | — |
+| Chips, one line (1,001) | 407.02 → 231.15 | 43.2% | 132.84 | — |
+| Chips, first fills (1,001) | 478.99 → 299.83 | 37.4% | 133.68 | — |
+| Chips, last fills (1,001) | 480.11 → 303.10 | 36.9% | 132.75 | — |
+
+Emerge now takes less time than Taffy for first layout on both feeds and all three nested trees. Taffy still leads on cold wrapping: 1,000 ordinary chips take Emerge 1.76× as long. First refresh through collection improved 14.8–18.9% on painted trees and 17.3–25.5% on plain trees. Median export times changed by at most 1.5%.
+
+Emerge took less time on **24 of 28 retained updates**. Resizing 1,000 chips took 93.19 µs vs Taffy's 103.19. With one fill at either end it took 160.05–163.23 vs 102.88–102.99. On the 6,001-node feed, resize was 1,053.60 vs 1,031.08, local edit 0.90 vs 86.76 and shift 76.03 vs 559.22. Neither retained layout nor collection regressed by more than 2% against `6985922a` in these rounds. The comparisons below predate the cold layout changes.
+
 ## Parent-relative placement
 
 The default comparison still times **layout only**. To check for work pushed past the timer, also run:
@@ -112,7 +173,8 @@ Coordinate storage matters most on nested shifts: the deep edit changed 5,467 ab
 - **First** uses a fresh tree with empty layout caches each sample. **Resize** alternates viewport widths on a retained tree. **Local** and **shift** alternate the first leaf's height on a retained tree. All roots fill width and fit height, with 100,000 px available vertically.
 - **Feed:** 100 or 1,000 padded rows with an avatar, flexible two-line body and badge. Width 960 ↔ 1,280. The 36 px body sets the row height when the avatar changes 32 ↔ 24 (local); 32 ↔ 48 moves later rows (shift).
 - **Chips:** 8, 64, 1,000 or 4,096 boxes cycling through widths 60–132 px, padding 8 and gaps 6 on the wrapping row. Width 960 ↔ 1,280 (320 ↔ 640 for 8 chips). First chip height 24 ↔ 40 moves subsequent lines; 24 ↔ 16 changes only that chip.
-- **Wrapping controls:** 1,000 chips. `chips-stable` resizes 960 ↔ 961 and `chips-one-line` 120,000 ↔ 128,000; only the host rectangle changes. `chips-fill-first` and `chips-fill-last` replace just that chip's pixel width with fill at 960 ↔ 1,280.
+- **Wrapping controls:** 1,000 chips. `chips-stable` resizes 960 ↔ 961 and `chips-one-line` 120,000 ↔ 128,000; only the host rectangle changes.
+- **Mixed widths:** 1,000 chips, 960 ↔ 1,280. `chips-fill-first`, `-middle`, `-last` and `-pair` replace pixel widths at zero-based indices 0, 500, 999 and 500–501 respectively. `-spaced` and `-dense` start at 0 and repeat every 64 or 8 chips. `-line` puts a single fill at index 0 at 120,000 ↔ 128,000. `-all` uses 38,010 ↔ 70,010 so each of 1,000 fills gets exactly 32 ↔ 64 px after padding and gaps.
 - **Wide, balanced, deep:** alternating columns/rows with 1 px padding and 10 × 10 leaves. Fanout/depth 100/2, 10/4, 2/12 follow `taffy/benches/benches/relayout.rs`. Width 2,000 ↔ 2,500 changes only the root rectangle; the inner containers fit content. First leaf height 10 ↔ 20 moves whole branches. These are matched variants, not a run of Taffy's own benchmark suite.
 
 Each process discards 12 warmups per case and reports median [Q1, Q3] in microseconds over 32 first layouts or 100 retained layouts. Execution order reverses every pair so each engine runs first in both directions. `E/T` is Emerge time divided by Taffy time; less than one favors Emerge.

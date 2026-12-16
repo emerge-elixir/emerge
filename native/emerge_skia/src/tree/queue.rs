@@ -38,7 +38,6 @@ impl<T: Copy + std::ops::BitOrAssign> WorkSet<T> {
             None
         }
     }
-    #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.queued.is_empty()
     }
