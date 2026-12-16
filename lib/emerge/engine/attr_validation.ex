@@ -260,6 +260,7 @@ defmodule Emerge.Engine.AttrValidation do
       |> normalize_spacing_track()
       |> normalize_exit_quad(owner_name, :border_radius)
       |> normalize_exit_quad(owner_name, :border_width)
+      |> normalize_exit_quad(owner_name, :padding)
 
     if length(normalized) < 2 do
       raise ArgumentError, "#{owner_name} expects at least 2 keyframes"
@@ -355,11 +356,12 @@ defmodule Emerge.Engine.AttrValidation do
   # operands and a constant-width field even for long tables.
   defp normalize_exit_quad([first | rest] = rows, "animate_exit", key)
        when is_map_key(first, key) do
-    uniform = is_number(first[key])
+    variant = quad_variant(first[key])
 
-    if Enum.any?(rest, &(is_number(&1[key]) != uniform)) do
+    if Enum.any?(rest, &(quad_variant(&1[key]) != variant)) do
       Enum.map(rows, fn
         %{^key => r} = row when is_number(r) -> %{row | key => {r, r, r, r}}
+        %{^key => %{top: t, right: r, bottom: b, left: l}} = row -> %{row | key => {t, r, b, l}}
         row -> row
       end)
     else
@@ -509,10 +511,11 @@ defmodule Emerge.Engine.AttrValidation do
     validate_length!(owner, key, other)
   end
 
-  defp validate_animation_compatibility!(owner_name, :padding, first, other, index) do
-    if padding_shape(first) != padding_shape(other) do
+  defp validate_animation_compatibility!(owner_name, key, first, other, index)
+       when key in [:padding, :border_radius, :border_width] do
+    if quad_variant(first) != quad_variant(other) do
       raise ArgumentError,
-            "#{owner_name} keyframe #{index} must keep :padding in the same variant as keyframe 1"
+            "#{owner_name} keyframe #{index} must keep #{inspect(key)} in the same variant as keyframe 1"
     end
   end
 
@@ -531,20 +534,6 @@ defmodule Emerge.Engine.AttrValidation do
         ArgumentError,
         "#{owner_name} keyframe #{index} must keep :spacing_xy as a {x, y} tuple"
       )
-
-  defp validate_animation_compatibility!(owner_name, :border_radius, first, other, index) do
-    if radius_shape(first) != radius_shape(other) do
-      raise ArgumentError,
-            "#{owner_name} keyframe #{index} must keep :border_radius in the same variant as keyframe 1"
-    end
-  end
-
-  defp validate_animation_compatibility!(owner_name, :border_width, first, other, index) do
-    if border_width_shape(first) != border_width_shape(other) do
-      raise ArgumentError,
-            "#{owner_name} keyframe #{index} must keep :border_width in the same variant as keyframe 1"
-    end
-  end
 
   defp validate_animation_compatibility!(
          "animate_exit",
@@ -651,15 +640,9 @@ defmodule Emerge.Engine.AttrValidation do
   defp normalize_padding({vertical, horizontal}), do: {vertical, horizontal, vertical, horizontal}
   defp normalize_padding(value), do: value
 
-  defp padding_shape(value) when is_number(value), do: :uniform
-  defp padding_shape({_top, _right, _bottom, _left}), do: :sides
-  defp padding_shape(%{top: _top, right: _right, bottom: _bottom, left: _left}), do: :map
-
-  defp radius_shape(value) when is_number(value), do: :uniform
-  defp radius_shape({_tl, _tr, _br, _bl}), do: :corners
-
-  defp border_width_shape(value) when is_number(value), do: :uniform
-  defp border_width_shape({_top, _right, _bottom, _left}), do: :sides
+  defp quad_variant(value) when is_number(value), do: :uniform
+  defp quad_variant(value) when is_map(value), do: :map
+  defp quad_variant(_), do: :sides
 
   defp normalize_box_shadow!(attrs_owner, value) when is_map(value) do
     [normalize_box_shadow_item!(attrs_owner, value)]

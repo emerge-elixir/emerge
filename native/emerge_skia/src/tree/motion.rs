@@ -1181,9 +1181,11 @@ impl Tree {
                     // Read the frozen declaration, never the previous tick. An
                     // unshown replacement policy may supply different targets.
                     let a = &t.source.attrs;
-                    let installed =
-                        (a.exit_transforms != 0 || a.radius_exit() || a.decor.width_exit())
-                            .then(|| e.attrs.version.as_ref().unwrap().get(k).unwrap().as_ref());
+                    let installed = (a.exit_transforms != 0
+                        || a.radius_exit()
+                        || a.decor.width_exit()
+                        || a.decor.padding_exit())
+                    .then(|| e.attrs.version.as_ref().unwrap().get(k).unwrap().as_ref());
                     spec.apply_exit(&t.source, v.value().unwrap(), &mut t.pose, *from, installed)
                 }
                 Property::Enter(spec, captured, _) if opening && !done => {

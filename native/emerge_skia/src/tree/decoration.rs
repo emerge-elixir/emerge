@@ -84,7 +84,9 @@ pub(super) struct Decor {
 impl Decor {
     const STYLE: u32 = 3;
     const SAMPLED_PAD: u32 = 4;
-    const WIDTH_SHIFT: u32 = 3;
+    const WIDTH_EXIT: u32 = 8;
+    const PAD_EXIT: u32 = 16;
+    const INSET_SHIFT: u32 = 5;
     pub fn style(&self) -> u8 {
         (self.outline & Self::STYLE) as u8
     }
@@ -98,22 +100,26 @@ impl Decor {
         self.outline =
             (self.outline & !Self::SAMPLED_PAD) | (u32::from(sampled) * Self::SAMPLED_PAD);
     }
-    // Offset of the largest width operand in the accepted exit table. A
-    // replacement policy can meet different installed padding and scale.
-    pub fn set_width_exit(&mut self, at: u32) {
+    // A single animated inset needs the largest operand's offset so it can
+    // be combined with a different installed peer at removal. When both
+    // animate, the policy already bounds the sum at each key.
+    pub fn set_inset_exit(&mut self, at: u32, padding: bool, width: bool) {
         const {
-            assert!(wire::MAX_BYTES <= (u32::MAX >> Decor::WIDTH_SHIFT) as usize);
+            assert!(wire::MAX_BYTES <= (u32::MAX >> Decor::INSET_SHIFT) as usize);
         }
-        self.outline |= at << Self::WIDTH_SHIFT;
+        self.outline |= (at << Self::INSET_SHIFT)
+            | (u32::from(padding) * Self::PAD_EXIT)
+            | (u32::from(width) * Self::WIDTH_EXIT);
     }
     pub fn width_exit(&self) -> bool {
-        self.outline >> Self::WIDTH_SHIFT != 0
+        self.outline & Self::WIDTH_EXIT != 0
     }
-    pub fn exit_width(&self, raw: &[u8]) -> f64 {
-        let at = (self.outline >> Self::WIDTH_SHIFT) as usize;
-        wire::Reader(&raw[at..])
-            .number()
-            .expect("validated border width")
+    pub fn padding_exit(&self) -> bool {
+        self.outline & Self::PAD_EXIT != 0
+    }
+    pub fn exit_inset(&self, raw: &[u8]) -> f64 {
+        let at = (self.outline >> Self::INSET_SHIFT) as usize;
+        wire::Reader(&raw[at..]).number().expect("validated inset")
     }
     pub fn paint(self) -> Self {
         Self {

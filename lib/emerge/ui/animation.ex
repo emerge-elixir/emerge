@@ -35,7 +35,8 @@ defmodule Emerge.UI.Animation do
 
   - widths/heights can animate between pixels, content, fill and weighted fill
   - `min/2` and `max/2` remain static layout expressions and cannot be animation endpoints
-  - `padding(8)` can animate to `padding(16)`, but not to `padding_each(8, 12, 8, 12)`
+  - `padding(8)` can animate to `padding(16)`. Only `animate_exit/4` can also
+    mix uniform and per-side padding in the same animation
   - solid backgrounds can animate to other solid backgrounds
   - background, border, font and SVG tint gradients with matching stop counts
     interpolate colors and angles. `animate_exit/4` also supports different
@@ -147,10 +148,17 @@ defmodule Emerge.UI.Animation do
   its color alone never creates a border or changes the space available to
   children.
 
+  Padding exits start from the last displayed padding, or zero if absent.
+  You can mix `padding/1`, `padding_xy/2` and `padding_each/4`. Each side
+  changes independently. For example, exiting from `padding_xy(12, 4)` to
+  `padding(0)` leaves 6 pixels on each horizontal side and 2 on each
+  vertical side halfway through a linear exit. Border widths stay the same
+  unless you include them in the keyframes too.
+
   Border width exits start from the displayed widths, or zero when absent.
   Mix `Border.width/1` and `Border.width_each/4` to animate the top, right,
-  bottom and left edges independently. Each width adds to the displayed
-  padding. Fixed boxes keep their outer size and give children the remaining
+  bottom and left edges independently. Each width adds to the current
+  padding on that side. Fixed boxes keep their outer size and give children the remaining
   space. Content-sized boxes can grow or shrink, moving their siblings.
   Width reserves space even without a border color. To change both width
   and color, include both in every keyframe.

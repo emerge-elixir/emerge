@@ -80,7 +80,7 @@ fn border(red: u8) -> Bytes {
 fn interrupted_padding_and_width_follow_the_installed_clock_not_the_replacement_policy() {
     let at = Instant::now();
     let ms = |m| at + Duration::from_millis(m);
-    for gradient in [false, true] {
+    for (gradient, animate_pad) in [(false, false), (true, false), (false, true), (true, true)] {
         let fields = |u: f64| {
             let ink = if gradient {
                 border((200. * u) as u8)
@@ -112,14 +112,20 @@ fn interrupted_padding_and_width_follow_the_installed_clock_not_the_replacement_
         let start = reference(false, &fields(0.5));
         same(&shown, &start);
         drop(draw(&mut t, ms(75)));
-        let next = attrs(
-            false,
-            &[
-                pad([8.; 4]),
-                uniform(5.),
-                exit(table(&[uniform(9.), uniform(1.)])),
-            ],
-        );
+        let keys = if animate_pad {
+            keyframes(
+                &[
+                    block(&[uniform_pad(7.), uniform(9.)]),
+                    block(&[uniform(1.), pad([5., 0., 4., 0.])]),
+                ],
+                100.,
+                "linear",
+                &[0],
+            )
+        } else {
+            table(&[uniform(9.), uniform(1.)])
+        };
+        let next = attrs(false, &[pad([8.; 4]), uniform(5.), exit(keys)]);
         p.apply(&set(2, 4, next), 1.)
             .unwrap()
             .install_at(&mut t, ms(80));
@@ -130,6 +136,13 @@ fn interrupted_padding_and_width_follow_the_installed_clock_not_the_replacement_
         t.motion_endpoints().observe(ms(100));
         for (m, widths) in [(150, [2., 1.5, 1.5, 1.]), (200, [1.; 4])] {
             let mut expected = fields(0.5);
+            if animate_pad {
+                expected[0] = pad(if m == 150 {
+                    [3., 1., 3., 2.]
+                } else {
+                    [5., 0., 4., 0.]
+                });
+            }
             expected[1] = each(widths);
             same(&draw(&mut t, ms(m)), &reference(false, &expected));
         }
@@ -247,35 +260,103 @@ fn installed_edge_priority_survives_release_and_border_ink_changes_independently
 }
 
 #[test]
+fn padding_checks_selected_borders_and_paired_keys_in_both_ingresses() {
+    let mut d = Tree::default();
+    let mut p = Publisher::new(0);
+    let mixed = table(&[uniform_pad(2.), pad([1., 2., 3., 4.])]);
+    let label = upload(&[
+        node(1, 4, block(&[]), &[2]),
+        node(
+            2,
+            5,
+            block(&[text("no box")[2..].to_vec(), exit(mixed.clone())]),
+            &[],
+        ),
+    ]);
+    let huge = 2e38;
+    let together = |end| {
+        exit(keyframes(
+            &[
+                block(&[uniform(huge), uniform_pad(0.)]),
+                block(&[pad([0., 0., 0., huge]), uniform(end)]),
+            ],
+            100.,
+            "linear",
+            &[0],
+        ))
+    };
+    let padding = exit(table(&[uniform_pad(1.), uniform_pad(huge)]));
+    for (wire, reason) in [
+        (label, "painted box"),
+        (doc(true, &[mixed]), "inconsistent animation keyframes"),
+        (
+            doc(true, &[padding.clone(), state(60, &[uniform(huge)])]),
+            "device range",
+        ),
+        (
+            doc(true, &[padding, table(&[uniform(0.), uniform(huge)])]),
+            "device range",
+        ),
+        (doc(true, &[together(huge)]), "device range"),
+    ] {
+        assert!(d.upload(&wire).unwrap_err().contains(reason));
+        assert!(p.apply(&wire, 1.).err().unwrap().contains(reason));
+    }
+    // These maxima never coincide: both channels use the same easing.
+    let good = doc(true, &[together(0.)]);
+    d.upload(&good).unwrap();
+    p.apply(&good, 1.).unwrap();
+}
+
+#[test]
 fn long_widths_check_every_operand_and_the_installed_padding_before_removal() {
+    check_long_insets(pad, uniform, each, vec![14, 2], "four-edge");
+}
+
+#[test]
+fn long_padding_keys_recheck_the_installed_border_before_removal() {
+    check_long_insets(each, uniform_pad, pad, vec![3, 3], "unsupported padding");
+}
+
+fn check_long_insets(
+    peer: fn([f64; 4]) -> Bytes,
+    scalar: fn(f64) -> Bytes,
+    edges: fn([f64; 4]) -> Bytes,
+    invalid: Bytes,
+    reason: &str,
+) {
     let at = Instant::now();
     let ms = |m| at + Duration::from_millis(m);
     let mut t = Tree::for_session(0);
     let mut p = Publisher::new(0);
     let mut d = Tree::default();
-    let initial = doc(true, &[pad([0., 0., 0., 2e38]), fade()]);
+    let initial = doc(true, &[peer([0., 0., 0., 2e38]), fade()]);
     d.upload(&initial).unwrap();
     p.apply(&initial, 1.).unwrap().install_at(&mut t, at);
     let shown = draw(&mut t, at);
     let long = |i, end| {
-        let mut rows = vec![block(&[uniform(0.)]); 33];
+        let mut rows = vec![block(&[scalar(0.)]); 33];
         rows[i] = block(&[end]);
         exit(keyframes(&rows, 320., "linear", &[0]))
     };
     for (i, key, reason) in [
-        (1, each([0.; 4]), "stride"),
-        (32, each([0., 0., 0., -1.]), "non-negative"),
-        (32, uniform(f64::INFINITY), "finite"),
-        (32, vec![14, 2], "four-edge"),
-        (32, each([0., 1e40, 0., 0.]), "device range"),
+        (1, edges([0.; 4]), "stride"),
+        (32, edges([0., 0., 0., -1.]), "non-negative"),
+        (32, scalar(f64::INFINITY), "finite"),
+        (32, invalid, reason),
+        (32, edges([0., 1e40, 0., 0.]), "device range"),
     ] {
         let bad = set(2, 4, attrs(true, &[long(i, key)]));
         assert!(d.patch(&bad).unwrap_err().contains(reason));
         assert_eq!(d.encode(), initial);
         assert!(p.apply(&bad, 1.).err().unwrap().contains(reason));
     }
-    let large = long(32, each([1., 2., 3., 2e38]));
-    let bad = set(2, 4, attrs(true, &[pad([0., 0., 0., 2e38]), large.clone()]));
+    let large = long(32, edges([1., 2., 3., 2e38]));
+    let bad = set(
+        2,
+        4,
+        attrs(true, &[peer([0., 0., 0., 2e38]), large.clone()]),
+    );
     assert!(p.apply(&bad, 1.).err().unwrap().contains("device range"));
     p.apply(&set(2, 4, attrs(true, &[large])), 1.)
         .unwrap()
@@ -287,7 +368,7 @@ fn long_widths_check_every_operand_and_the_installed_padding_before_removal() {
             .unwrap()
             .contains("device range")
     );
-    let good = set(2, 4, attrs(true, &[long(32, each([2., 4., 0., 8.]))]));
+    let good = set(2, 4, attrs(true, &[long(32, edges([2., 4., 0., 8.]))]));
     d.patch(&good).unwrap();
     p.apply(&good, 1.).unwrap().install_at(&mut t, at);
     let accepted = draw(&mut t, at);
@@ -298,7 +379,7 @@ fn long_widths_check_every_operand_and_the_installed_padding_before_removal() {
     t.motion_endpoints().observe(at);
     same(
         &draw(&mut t, ms(315)),
-        &reference(true, &[each([1., 2., 0., 4.])]),
+        &reference(true, &[edges([1., 2., 0., 4.])]),
     );
 }
 
@@ -315,11 +396,7 @@ fn cutting_a_shrinking_box_keeps_the_installed_geometry_and_border_pattern() {
                 4,
                 attrs(
                     false,
-                    &[
-                        &[px(2, 26.), border(200), vec![51, style], pad([2.; 4])][..],
-                        fields,
-                    ]
-                    .concat(),
+                    &[&[px(2, 26.), border(200), vec![51, style]][..], fields].concat(),
                 ),
                 &[4],
             ),
@@ -331,9 +408,18 @@ fn cutting_a_shrinking_box_keeps_the_installed_geometry_and_border_pattern() {
             ),
         ])
     };
-    let pose = |u: f64| [px(1, 50. - 20. * u), each([2. * u, 4. * u, 6. * u, 8. * u])];
+    let pose = |u: f64| {
+        [
+            px(1, 50. - 20. * u),
+            each([2. * u, 4. * u, 6. * u, 8. * u]),
+            pad([2. + 2. * u, 2., 2., 2. - 2. * u]),
+        ]
+    };
     let policy = exit(keyframes(
-        &[block(&[uniform(8.), px(1, 10.)]), block(&pose(1.))],
+        &[
+            block(&[uniform_pad(10.), uniform(8.), px(1, 10.)]),
+            block(&pose(1.)),
+        ],
         100.,
         "linear",
         &[0],
@@ -346,9 +432,12 @@ fn cutting_a_shrinking_box_keeps_the_installed_geometry_and_border_pattern() {
         };
         let mut t = Tree::for_session(80);
         let mut p = Publisher::new(80);
-        p.apply(&scene(style, &[policy.clone(), px(1, 50.)]), 1.)
-            .unwrap()
-            .install_at(&mut t, at);
+        p.apply(
+            &scene(style, &[policy.clone(), px(1, 50.), uniform_pad(2.)]),
+            1.,
+        )
+        .unwrap()
+        .install_at(&mut t, at);
         let shown = draw(&mut t, at);
         p.apply_with_frame(&patch(3, 0, &[]), 1., None, shown.exit_frame.clone())
             .unwrap()
@@ -367,18 +456,34 @@ fn cutting_a_shrinking_box_keeps_the_installed_geometry_and_border_pattern() {
     }
 }
 
+fn uniform_pad(v: f64) -> Bytes {
+    [3, 0].into_iter().chain(v.to_be_bytes()).collect()
+}
+
 #[test]
 fn width_alone_changes_insets_but_never_supplies_color_or_an_input_route() {
+    inset_frames(&[pad([1., 2., 3., 4.])], uniform, each);
+}
+
+#[test]
+fn mixed_padding_moves_only_content_sized_peers_and_keeps_all_five_readers() {
+    inset_frames(&[each([1., 2., 3., 4.]), border(210)], uniform_pad, |v| {
+        let mut mapped = pad(v);
+        mapped[1] = 2;
+        mapped
+    });
+}
+
+fn inset_frames(base: &[Bytes], scalar: fn(f64) -> Bytes, edges: fn([f64; 4]) -> Bytes) {
     let at = Instant::now();
     let ms = |m| at + Duration::from_millis(m);
-    let padding = pad([1., 2., 3., 4.]);
     for headroom in [0, 80] {
         for fixed in [false, true] {
             let mut t = Tree::for_session(headroom);
             let mut p = Publisher::new(headroom);
-            let policy = exit(table(&[uniform(9.), each([4., 2., 6., 8.]), uniform(2.)]));
-            let wire = doc(fixed, &[padding.clone(), policy]);
-            let first = reference(fixed, std::slice::from_ref(&padding));
+            let policy = exit(table(&[scalar(9.), edges([4., 2., 6., 8.]), scalar(2.)]));
+            let wire = doc(fixed, &[base, &[policy]].concat());
+            let first = reference(fixed, base);
             let mut d = Tree::default();
             d.upload(&wire).unwrap();
             same(&draw(&mut d, at), &first);
@@ -396,7 +501,7 @@ fn width_alone_changes_insets_but_never_supplies_color_or_an_input_route() {
                 [3., 2., 4., 5.],
                 [2.; 4],
             ]) {
-                same(frame, &reference(fixed, &[padding.clone(), each(key)]));
+                same(frame, &reference(fixed, &[base, &[edges(key)]].concat()));
                 let x = if fixed { 36. } else { 18. + key[1] + key[3] } as f32;
                 assert!(frame.hits.target_at(frame.viewport, x - 0.5, 4.).is_none());
                 let (_, id, u, v) = frame.hits.target_at(frame.viewport, x + 0.5, 4.).unwrap();

@@ -218,6 +218,66 @@ defmodule EmergeSkia.LiveExitTest do
       end)
     end
 
+    test "#{policy} padding and border exits reflow the child and its fill peer together" do
+      scene = fn fields ->
+        strip_with([
+          el(
+            [key(:card), Background.color(:red), Border.color(:yellow) | fields],
+            el([width(px(10)), height(px(4)), Background.color(:green)], none())
+          )
+        ])
+      end
+
+      start = [padding_each(1, 2, 1, 3), Border.width_each(0, 1, 2, 1)]
+      target = [padding_xy(6, 2), Border.width(2)]
+      rows = [[padding(8), Border.width(4)], target, [Border.width(2), padding_each(2, 6, 2, 6)]]
+      tree = scene.([Animation.animate_exit(rows, 600, :linear) | start])
+      first = detached(scene.(start))
+      last = detached(scene.(target))
+      assert detached(tree) == first
+
+      {pid, _} =
+        Headless.mount({80, 16}, fn -> tree end, [], unsupported_features: unquote(policy))
+
+      Headless.pixels_matching(&(&1 == first))
+      send(pid, {:scene, fn -> strip_with([]) end})
+      assert Headless.pixels() == first
+      Headless.pixels_matching(&(&1 == last))
+      gone = detached(strip_with([]))
+      Headless.pixels_matching(&(&1 == gone))
+    end
+
+    test "#{policy} preserves a long padding exit across a rejected patch" do
+      scene = fn name ->
+        keys = [padding(1), Background.color(:red)]
+        last = [Background.color(name), padding_each(3, 2, 1, 6)]
+
+        rows =
+          List.duplicate(keys, 16) ++
+            List.duplicate([Background.color(:red), padding_each(3, 2, 1, 6)], 16) ++ [last]
+
+        strip_with([
+          el(
+            [
+              key(:card),
+              width(px(24)),
+              height(fill()),
+              Background.color(:red),
+              Animation.animate_exit(rows, 640, :linear)
+            ],
+            el([width(fill()), height(fill()), Background.color(:green)], none())
+          )
+        ])
+      end
+
+      first = exit_after_rejected_patch(unquote(policy), scene, :red)
+      assert ink(first, 0) == <<0, 255, 0, 255>>
+
+      Headless.pixels_matching(fn p ->
+        binary_part(p, 4 * (8 * 80 + 5), 8) == <<255, 0, 0, 255, 0, 255, 0, 255>>
+      end)
+    end
+
     test "#{policy} moves a fill peer with the exiting content box and keeps its padding" do
       scene = fn fields ->
         card =

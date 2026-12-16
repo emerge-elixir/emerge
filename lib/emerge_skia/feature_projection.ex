@@ -1607,10 +1607,12 @@ defmodule EmergeSkia.FeatureProjection do
        when is_map_key(first, :background) or is_map_key(first, :border_color) or
               is_map_key(first, :font_color) or is_map_key(first, :svg_color) or
               is_map_key(first, :box_shadow) or is_map_key(first, :border_radius) or
-              is_map_key(first, :border_width) do
+              is_map_key(first, :border_width) or is_map_key(first, :padding) do
     # Normalized sides and corners have fixed sizes. Only ink can vary.
     inks = Enum.filter([:box_shadow | @inks], &Map.has_key?(first, &1))
-    fields = Enum.filter([:border_radius, :border_width], &Map.has_key?(first, &1)) ++ inks
+
+    fields =
+      Enum.filter([:border_radius, :border_width, :padding], &Map.has_key?(first, &1)) ++ inks
 
     if (kind in @paint_boxes or fields == [:font_color]) and
          (:svg_color not in inks or (kind == :image and attrs[:svg_expected] == true)) and

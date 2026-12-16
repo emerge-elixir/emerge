@@ -16,16 +16,17 @@ impl declaration::DepartingBranch {
         } else {
             0.
         };
-        if !policy.decor.width_exit() {
-            return radius;
-        }
+        // Only one animated channel? Its peer comes from the displayed
+        // declaration, not necessarily the block that supplied the policy.
         let root = &self.members[0].1;
-        let padding = root
-            .block
-            .styled(root.frozen_style)
-            .authored_padding(&root.block.raw);
-        radius
-            .max(policy.decor.exit_width(&self.policy.raw) + padding.into_iter().fold(0., f64::max))
+        let installed = || root.block.styled(root.frozen_style);
+        let peer = match (policy.decor.padding_exit(), policy.decor.width_exit()) {
+            (true, true) => return policy.largest_length_px,
+            (false, false) => return radius,
+            (false, true) => installed().authored_padding(&root.block.raw),
+            (true, false) => installed().decor.border,
+        };
+        radius.max(policy.decor.exit_inset(&self.policy.raw) + peer.into_iter().fold(0., f64::max))
     }
 }
 

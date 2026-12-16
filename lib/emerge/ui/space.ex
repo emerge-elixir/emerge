@@ -98,6 +98,9 @@ defmodule Emerge.UI.Space do
   Set the same padding on all four sides.
 
   Use this when an element needs a uniform inner gutter around its content.
+  In `Emerge.UI.Animation.animate_exit/4`, you can mix this form with
+  `padding_xy/2` and `padding_each/4`. Each side starts from its displayed
+  padding, independently of the border width.
 
   ## Example
 

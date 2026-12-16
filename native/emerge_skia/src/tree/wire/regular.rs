@@ -89,7 +89,8 @@ pub(super) struct Reach {
     exit_gradient: bool,
     pub max_font: f64,
     pub max_border: f64,
-    width_at: u32,
+    inset_at: u32,
+    max_inset: f64,
     pub max_radius: f64,
     pub scale_range: Option<[f64; 2]>,
     pub max_gap: f64,
@@ -189,12 +190,13 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
         };
         let variable = material.is_some_and(|k| k.variable(frames, row));
         let small_gradient = variable && material != Some(Material::Shadows);
-        // Ink and outline exits use the regular row reader. Detached symbolic
+        // Ink, inset and outline exits use the regular row reader. Detached symbolic
         // lengths alone still need no direct row lookup.
         let first = *stride.get_or_insert(row.len());
         if (mode == Mode::Run
             || exit
-                && (reach.has(13)
+                && (reach.has(3)
+                    || reach.has(13)
                     || reach.has(14)
                     || EXIT_INKS.into_iter().any(|tag| reach.has(tag))))
             && !variable
@@ -243,6 +245,7 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
         let mut k = Reader(row);
         let mut fields = 0;
         let mut format = [None; 4];
+        let mut inset = [0.; 4];
         let n = k.count()?;
         if !(1..=FIELDS).contains(&n) {
             return Err("unsupported animation keyframe fields".into());
@@ -253,7 +256,7 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
                 return Err("unsupported symbolic keyframe composition".into());
             }
             if exit
-                && !matches!(tag, 1 | 2 | 13 | 14 | 31 | 32 | PAINT_TURN | ZOOM | ALPHA)
+                && !matches!(tag, 1..=3 | 13 | 14 | 31 | 32 | PAINT_TURN | ZOOM | ALPHA)
                 && !EXIT_INKS.contains(&tag)
             {
                 return Err("unsupported exit keyframe field".into());
@@ -306,14 +309,16 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
                     reach.max_font = reach.max_font.max(k.number()?);
                     continue;
                 }
-                14 if exit => {
+                3 | 14 if exit => {
                     let start = decoration::Bytes::of(raw, k.0).start + 1;
-                    for (i, v) in k.quad()?.into_iter().enumerate() {
-                        // For a uniform key all four values are identical:
-                        // only the first can replace the previous maximum.
-                        if reach.width_at == 0 || v > reach.max_border {
-                            reach.max_border = v;
-                            reach.width_at = start + 8 * i as u32;
+                    let values = if tag == 3 { k.padding()? } else { k.quad()? };
+                    // Both operands share a clock. Bound the actual sum on
+                    // each edge, not unrelated maxima from different keys.
+                    for (i, v) in values.into_iter().enumerate() {
+                        inset[i] += v;
+                        if reach.inset_at == 0 || inset[i] > reach.max_inset {
+                            reach.max_inset = inset[i];
+                            reach.inset_at = start + 8 * i as u32;
                         }
                     }
                     continue;
@@ -443,11 +448,17 @@ pub(super) struct Exit {
     pub axes: Option<u8>,
     pub transforms: u8,
     pub radius: Option<f64>,
-    pub width_at: u32,
+    pub insets: ExitInsets,
     pub shadow_extent: f64,
     pub inks: Materials,
     pub gradient: bool,
     pub file: Option<(decoration::Bytes, ImageFit)>,
+}
+pub(super) struct ExitInsets {
+    pub padding: bool,
+    pub width: bool,
+    pub max: f64,
+    pub operand_at: u32,
 }
 pub(super) fn validate_exit(raw: &[u8], data: &[u8]) -> Result<Exit> {
     let mut r = Reader(data);
@@ -464,7 +475,17 @@ pub(super) fn validate_exit(raw: &[u8], data: &[u8]) -> Result<Exit> {
     Ok(Exit {
         gradient: reach.exit_gradient,
         radius: reach.has(13).then_some(reach.max_radius),
-        width_at: reach.width_at,
+        insets: ExitInsets {
+            padding: reach.has(3),
+            width: reach.has(14),
+            max: reach.max_inset,
+            // A joint maximum is a sum, not a single readable operand.
+            operand_at: if reach.has(3) && reach.has(14) {
+                0
+            } else {
+                reach.inset_at
+            },
+        },
         shadow_extent: reach.shadow_extent,
         axes: bounded.then_some(axes),
         transforms: reach.entrance_fields() & (Field::Turn.bit() | Field::Zoom.bit()),
@@ -1353,6 +1374,7 @@ impl Spec {
         let mut start = [0.; FIELDS];
         let root = from.and_then(|(_, root)| root);
         let frozen = root.map(|r| r.block.styled(r.frozen_style));
+        let mut installed_padding = None;
         for (tag, x) in self.fields(raw, i) {
             start[index(tag).unwrap()] = if let Some((p, _)) = from.filter(|_| i == 0) {
                 let frozen = frozen.unwrap_or(a);
@@ -1360,6 +1382,9 @@ impl Spec {
                     1 | 2 => p.length(usize::from(tag - 1)),
                     RADIUS..=137 => frozen.decor.radius[usize::from(tag - RADIUS)],
                     BORDER..=141 => frozen.decor.border[usize::from(tag - BORDER)],
+                    PAD..=131 => installed_padding.get_or_insert_with(|| {
+                        frozen.authored_padding(&root.expect("installed padding source").block.raw)
+                    })[usize::from(tag - PAD)],
                     12 => p.background().map_or(FILE, f64::from),
                     31 | 32 => p.offset()[(tag - 31) as usize],
                     PAINT_TURN => frozen.pose.angle(),
@@ -1493,7 +1518,8 @@ impl Spec {
             a.sizing.padding = inset;
         }
         if let Some(frozen) = frozen {
-            a.image_host_clip = frozen.image_host_clip || a.clips_media();
+            a.image_host_clip =
+                frozen.image_host_clip || a.clips_media() || pad.is_some_and(|p| p != [0.; 4]);
         }
         self.material.is_some() || changed || before != (a.offset, a.rotation, a.pose, a.opacity)
     }

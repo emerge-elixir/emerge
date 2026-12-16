@@ -513,6 +513,8 @@ fn decode_funded(
     let mut exit_shadow_extent = 0.;
     let mut exit_radius = 0.;
     let mut max_padding = 0f64;
+    let mut max_border = 0f64;
+    let mut exit_inset = 0f64;
     let mut declared_change = None;
     let mut entrance = None;
     let mut content_enter = None;
@@ -656,7 +658,7 @@ fn decode_funded(
                     inks,
                     transforms,
                     radius,
-                    width_at,
+                    insets,
                     shadow_extent,
                     gradient,
                     file,
@@ -688,11 +690,18 @@ fn decode_funded(
                 if let Some(axes) = axes {
                     a.secondary_policy_at = offset | (u32::from(axes) << 30);
                 }
-                if width_at != 0 {
+                if insets.padding || insets.width {
                     if !shape.paints_box() {
-                        return Err("a border width exit requires a painted box".into());
+                        let field = if insets.padding {
+                            "padding"
+                        } else {
+                            "border width"
+                        };
+                        return Err(format!("a {field} exit requires a painted box"));
                     }
-                    a.decor.set_width_exit(width_at);
+                    a.decor
+                        .set_inset_exit(insets.operand_at, insets.padding, insets.width);
+                    exit_inset = insets.max;
                 }
                 if let Some(max) = radius {
                     if !shape.paints_box() {
@@ -1636,6 +1645,7 @@ fn decode_funded(
         a.decor
             .set_sampled_padding(a.animation.has_exit() && reach.has(3));
         max_padding = reach.max_padding;
+        max_border = reach.max_border;
         if let Some([lo, hi]) = reach.scale_range {
             a.animation.0 |= AnimationDecl::SCALE;
             let (l, h) = (lo as f32, hi as f32);
@@ -1820,18 +1830,19 @@ fn decode_funded(
     }
     // A shadow destination can extend beyond every currently painted edge.
     a.decor.max_shadow = a.decor.max_shadow.max(exit_shadow_extent);
+    let inset_peer = match (a.decor.padding_exit(), a.decor.width_exit()) {
+        (false, true) => a
+            .authored_padding(raw)
+            .into_iter()
+            .fold(max_padding, f64::max),
+        (true, false) => a.decor.border.into_iter().fold(max_border, f64::max),
+        _ => 0.,
+    };
     a.largest_length_px = largest_px[0]
         .max(largest_px[1])
         .max(pen_extent(&a))
         .max(exit_radius)
-        .max(if a.decor.width_exit() {
-            a.decor.exit_width(raw)
-                + a.authored_padding(raw)
-                    .into_iter()
-                    .fold(max_padding, f64::max)
-        } else {
-            0.
-        })
+        .max(exit_inset + inset_peer)
         .max(4. * exit_shadow_extent);
     if states.any() {
         let source = a.clone();
@@ -1849,6 +1860,11 @@ fn decode_funded(
             states.group |= v.opacity.is_some();
             states.rules |= v.has_rules();
             states.pose |= v.posed();
+            if a.decor.padding_exit() && !a.decor.width_exit() {
+                a.largest_length_px = a
+                    .largest_length_px
+                    .max(exit_inset + v.decor.border.into_iter().fold(0., f64::max));
+            }
             a.largest_length_px = v
                 .offset
                 .into_iter()

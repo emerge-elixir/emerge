@@ -47,6 +47,33 @@ defmodule Emerge.AnimationChangeTest do
     end
   end
 
+  test "only exits mix uniform, xy, per-edge and mapped padding" do
+    uniform = [padding(2)]
+    xy = [padding_xy(5, 3)]
+    edges = [padding_each(1, 2, 3, 4)]
+    mapped = %{padding: %{top: 4, right: 3, bottom: 2, left: 1}}
+    frames = List.duplicate(uniform, 30) ++ [xy, mapped, edges]
+    attrs = el([Animation.animate_exit(frames, 320, :linear)], none()).attrs
+
+    assert Enum.map(attrs.animate_exit.keyframes, & &1.padding) ==
+             List.duplicate({2, 2, 2, 2}, 30) ++ [{3, 5, 3, 5}, {4, 3, 2, 1}, {1, 2, 3, 4}]
+
+    assert AttrCodec.decode_attrs(AttrCodec.encode_attrs(attrs)) ==
+             Emerge.Engine.Tree.Attrs.strip_runtime_attrs(attrs)
+
+    for {frame, v} <- [{uniform, 2}, {mapped, mapped.padding}] do
+      spec = Animation.animate_exit([frame, frame], 100, :linear)
+      assert hd(el([spec], none()).attrs.animate_exit.keyframes).padding == v
+    end
+
+    for animate <- [&Animation.animate/3, &Animation.animate_enter/3],
+        rows <- [[uniform, edges], [xy, uniform], [mapped, xy]] do
+      assert_raise ArgumentError, ~r/padding in the same variant/, fn ->
+        el([animate.(rows, 300, :linear)], none())
+      end
+    end
+  end
+
   test "mixed border widths expand in edge order on exit only" do
     uniform = [Border.width(2), Border.rounded_each(4, 3, 2, 1)]
     sides = [Border.rounded(3), Border.width_each(1, 2, 3, 4)]

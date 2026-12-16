@@ -100,6 +100,46 @@ defmodule EmergeSkia.ImageBackgroundsTest do
   end
 
   for policy <- [:reject, :warn_and_skip] do
+    test "#{policy} padding moves the departing bitmap inside its rounded parent" do
+      host = [
+        width(px(40)),
+        height(px(40)),
+        Border.width(2),
+        Border.color(:yellow),
+        Border.rounded(8),
+        Background.color(:blue)
+      ]
+
+      scene = fn fields ->
+        el(
+          host,
+          image(
+            [key(:art), width(fill()), height(fill()), image_fit(:cover) | fields],
+            "test_assets/alpha_grid.png"
+          )
+        )
+      end
+
+      target = [padding_each(3, 5, 6, 8)]
+      exit = Animation.animate_exit([[padding(10)], target, target], 600, :linear)
+      start = frame(scene.([]), 40, 40)
+      last = frame(scene.(target), 40, 40)
+      assert frame(scene.([exit]), 40, 40) == start
+      assert start != last
+
+      {pid, _} =
+        Headless.mount({40, 40}, fn -> scene.([exit]) end, [],
+          unsupported_features: unquote(policy)
+        )
+
+      Headless.pixels_matching(&(&1 == start))
+
+      send(pid, {:scene, fn -> el(host, none()) end})
+
+      assert Headless.pixels() == start
+      Headless.pixels_matching(&(&1 == last))
+    end
+
     test "#{policy} insets departing media but not its full-box file background" do
       scene = fn fields ->
         image(
