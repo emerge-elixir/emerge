@@ -73,11 +73,7 @@ impl Quota {
     }
     // Optional PRIME preparation must leave room for a maximum-sized
     // transaction and must never arm or replace the writer's retry.
-    #[cfg(all(
-        feature = "bench-diagnostics",
-        target_os = "linux",
-        any(feature = "opengl", feature = "vulkan")
-    ))]
+    #[cfg(all(feature = "bench-diagnostics", target_os = "linux", feature = "opengl"))]
     pub(crate) fn spare_reader(&self, n: usize) -> Option<Grant> {
         if self.pressured() {
             return None;
@@ -276,11 +272,7 @@ mod tests {
         assert!(q.reserve(cap).is_ok());
         assert!(Storage::new(cap + 1, || {}).is_err());
     }
-    #[cfg(all(
-        feature = "bench-diagnostics",
-        target_os = "linux",
-        any(feature = "opengl", feature = "vulkan")
-    ))]
+    #[cfg(all(feature = "bench-diagnostics", target_os = "linux", feature = "opengl"))]
     #[test]
     fn spare_reader_leaves_a_transaction_and_honours_armed_retries() {
         let q = Quota::new(100, Arc::new(|| {}));

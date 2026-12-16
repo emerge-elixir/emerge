@@ -1,4 +1,5 @@
-//! Overlap fresh target allocation with the next publication in a burst.
+//! Overlap fresh GL target allocation with publication in a burst.
+//! Vulkan did not consistently improve delivery tails.
 //! Only the display thread spends credits. After the sole holder releases,
 //! the startup slot can hold one *unpainted* target and its media grant again.
 //! No scene, exported allocation or completion proof is reused.
@@ -25,11 +26,11 @@ pub(super) struct Ahead {
 }
 
 impl Ahead {
-    pub fn drawn(&mut self, now: Instant, hits: u64, resident: bool) {
+    pub fn drawn(&mut self, now: Instant, hits: u64, eligible: bool) {
         if self.expires.take().is_some() {
             self.stats.used += 1;
         }
-        let hit = resident && hits > self.hits;
+        let hit = eligible && hits > self.hits;
         self.hits = hits;
         self.offer = (hit && self.last.is_some_and(|at| now < at + WINDOW)).then_some(now + WINDOW);
         self.last = hit.then_some(now);
@@ -48,28 +49,23 @@ impl Ahead {
         &mut self,
         holders: &AtomicUsize,
         quota: &Quota,
-        device: &mut Producer,
+        device: &mut gl::Producer,
         slot: &mut Option<Grant>,
     ) -> Option<Instant> {
         if let Some(until) = self.expires {
             if Instant::now() >= until {
-                self.discard(device);
+                self.expires = None;
+                device.discard();
                 *slot = None;
             }
         } else if self.offer.is_some() && slot.is_none() {
             let until = self.take_offer(holders, Instant::now())?;
-            let bytes = device.bytes();
+            let bytes = device.bytes;
             if bytes > MAX_BYTES {
                 return None;
             }
             let grant = quota.spare_reader(bytes)?;
-            let result = match device {
-                #[cfg(feature = "vulkan")]
-                Producer::Vk(d) => d.prepare(),
-                #[cfg(feature = "opengl")]
-                Producer::Gl(d) => d.prepare(),
-            };
-            if result.is_err() {
+            if device.prepare().is_err() {
                 // No frame was requested. Leave the normal allocation and
                 // error path intact for the next actual draw.
                 self.stats.failed += 1;
@@ -82,27 +78,27 @@ impl Ahead {
         self.expires
     }
 
-    fn discard(&mut self, device: &mut Producer) {
-        self.expires = None;
-        match device {
-            #[cfg(feature = "vulkan")]
-            Producer::Vk(d) => d.discard(),
-            #[cfg(feature = "opengl")]
-            Producer::Gl(d) => d.discard(),
-        }
-    }
-
-    pub fn finish(&mut self, device: &mut Producer) {
-        if self.expires.is_some() {
-            self.discard(device);
+    pub fn finish(&mut self, device: &mut gl::Producer) {
+        if self.expires.take().is_some() {
+            device.discard();
         }
         eprintln!("PRIME ahead {:?}", self.stats);
     }
 }
 
+impl Producer {
+    pub(super) fn gl_mut(&mut self) -> Option<&mut gl::Producer> {
+        match self {
+            Self::Gl(d) => Some(d),
+            #[cfg(feature = "vulkan")]
+            Self::Vk(_) => None,
+        }
+    }
+}
+
 // Use a synthetic offer so slow readbacks cannot time out the test.
 #[cfg(all(test, feature = "wayland", feature = "vulkan"))]
-pub(super) fn exercise(device: &mut Producer, quota: &Quota, consume: bool) -> Option<Grant> {
+pub(super) fn exercise(device: &mut gl::Producer, quota: &Quota, consume: bool) -> Option<Grant> {
     let mut ahead = Ahead {
         offer: Some(Instant::now() + Duration::from_secs(60)),
         ..Ahead::default()
@@ -111,7 +107,7 @@ pub(super) fn exercise(device: &mut Producer, quota: &Quota, consume: bool) -> O
     let before = quota.bytes().0;
     let mut slot = None;
     assert!(ahead.idle(&holders, quota, device, &mut slot).is_some());
-    assert_eq!(quota.bytes().0, before + device.bytes());
+    assert_eq!(quota.bytes().0, before + device.bytes);
     if !consume {
         ahead.expires = Some(Instant::now());
         assert!(ahead.idle(&holders, quota, device, &mut slot).is_none());

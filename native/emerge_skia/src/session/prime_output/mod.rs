@@ -1,6 +1,6 @@
 //! Headless GPU output. Render only when a holder credit is available;
 //! pending edits coalesce in the normal retained pipeline while backpressured.
-#[cfg(feature = "bench-diagnostics")]
+#[cfg(all(feature = "bench-diagnostics", feature = "opengl"))]
 mod ahead;
 #[cfg(any(feature = "wayland", all(feature = "drm", feature = "opengl")))]
 pub(in crate::session) mod credit_hint;
@@ -132,7 +132,7 @@ impl Sink {
             port.select_arm(arm.to_str());
             port
         });
-        #[cfg(feature = "bench-diagnostics")]
+        #[cfg(all(feature = "bench-diagnostics", feature = "opengl"))]
         let mut ahead = ahead::Ahead::default();
         let mut env = OwnedEnv::new();
         let result = tree_actor::run(owner, &wake, None, || {
@@ -190,11 +190,12 @@ impl Sink {
                     let sync = export.acquire.clone();
                     let token = ResourceArc::new(Token(Mutex::new(Some((export, grant, credit)))));
                     let at = Instant::now();
-                    #[cfg(feature = "bench-diagnostics")]
+                    #[cfg(all(feature = "bench-diagnostics", feature = "opengl"))]
                     if self.opts.max_in_flight == 1
+                        && matches!(device, Producer::Gl(_))
                         && let Some(cache) = &port
                     {
-                        ahead.drawn(at, cache.cache.stats().hits, cache.cache.resident());
+                        ahead.drawn(at, cache.cache.stats().hits, cache.can_prepare());
                     }
                     let mut reg = owner.videos.membership(&b, display.installed.as_ref());
                     env.send_and_clear(&self.output, |e| {
@@ -225,10 +226,14 @@ impl Sink {
                     )?;
                     continue;
                 }
-                #[cfg(feature = "bench-diagnostics")]
+                #[cfg(all(feature = "bench-diagnostics", feature = "opengl"))]
                 let deadline = deadline
                     .into_iter()
-                    .chain(ahead.idle(&holders, quota, &mut device, &mut first_grant))
+                    .chain(
+                        device
+                            .gl_mut()
+                            .and_then(|gl| ahead.idle(&holders, quota, gl, &mut first_grant)),
+                    )
                     .min();
                 match deadline.into_iter().chain(control).min() {
                     Some(d) => {
@@ -247,7 +252,10 @@ impl Sink {
         }
         #[cfg(feature = "bench-diagnostics")]
         if let Some(cache) = port.take() {
-            ahead.finish(&mut device);
+            #[cfg(feature = "opengl")]
+            if let Some(gl) = device.gl_mut() {
+                ahead.finish(gl);
+            }
             cache.report();
         }
         if device.quarantined() {

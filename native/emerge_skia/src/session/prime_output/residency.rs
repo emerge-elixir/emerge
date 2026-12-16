@@ -110,6 +110,9 @@ impl Drop for Account {
     }
 }
 impl Account {
+    fn fits_replacement(&self) -> bool {
+        self.resident != 0 && self.resident <= self.limit / 2
+    }
     fn collect(&mut self) {
         if self.resident < self.charged
             && self.retiring.ready()
@@ -236,6 +239,12 @@ impl Port {
             _ => None,
         };
     }
+    // A one-image owner needs time for final-use retirement. Shortening
+    // its next frame can turn a cold denial into eight bypassed draws.
+    #[cfg(feature = "opengl")]
+    pub fn can_prepare(&self) -> bool {
+        self.account.fits_replacement() && self.cache.resident()
+    }
     pub fn report(&self) {
         eprintln!("PRIME port {:?}", self.cache.stats());
         eprintln!("PRIME credits {:?}", self.account.stats);
@@ -288,7 +297,7 @@ impl Port {
             }
             // Price an earlier roll only if both generations fit locally.
             // Actual capture still has to claim the bytes and prove retirement.
-            let can_replace = a.resident != 0 && a.resident <= a.limit / 2;
+            let can_replace = a.fits_replacement();
             let target = RefCell::new((s.clone(), &mut *a));
             painter.record_port(
                 s.canvas(),

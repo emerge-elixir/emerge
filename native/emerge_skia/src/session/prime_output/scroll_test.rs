@@ -45,9 +45,13 @@ pub(in crate::session) fn verify(
             let reference = producer
                 .draw(false, |s| direct.record(s.canvas(), &scene))
                 .unwrap();
-            // Reference consumed the startup slot. Exercise a fresh target
-            // on alternate frames, including a discard before direct allocation.
-            let grant = super::ahead::exercise(producer, &quota, i.is_multiple_of(2));
+            // Reference consumed the startup slot. On GL alternate a fresh
+            // target and an idle discard before ordinary allocation.
+            let grant = match producer {
+                #[cfg(feature = "opengl")]
+                Producer::Gl(gl) => super::ahead::exercise(gl, &quota, i.is_multiple_of(2)),
+                Producer::Vk(_) => None::<crate::tree::storage::Grant>,
+            };
             let export = port.draw(producer, false, painter, &scene).unwrap();
             let expected = read(&reference, layout);
             let actual = read(&export, layout);
@@ -91,6 +95,11 @@ pub(in crate::session) fn verify(
                 let mut port = Port::new(&producer, SIZE, limit);
                 for (i, scene) in frames.enumerate() {
                     check(&mut producer, &mut port, &mut painter, &trace, i, scene);
+                    #[cfg(feature = "opengl")]
+                    assert_eq!(
+                        port.can_prepare(),
+                        limit == usize::MAX && port.cache.resident()
+                    );
                 }
                 eprintln!("{api} {layout:#x} trace={trace:?} limit={limit}");
                 port.report();
