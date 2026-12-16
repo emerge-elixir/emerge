@@ -96,6 +96,7 @@ branch stays in [API parity](../../plans/api-parity.md).
 - [D91](retained-decisions.md#d91-keep-sampled-font-metrics-with-regular-materials): Regular font gradients can accompany changing size and letter and word spacing. [Wrapping and editor picks](../../native/emerge_skia/src/tree/tests/motion/sampled_layout.rs) follow the current metrics even under a solid interaction color.
 - [D92](retained-decisions.md#d92-combine-regular-typography-and-solid-box-paint): Font size and spacing can share a regular animation with solid paint, opacity and paint transforms on layout containers and editors. [Ordinary reflow and installed input](../../native/emerge_skia/src/tree/tests/motion/sampled_layout.rs).
 - [D93](retained-decisions.md#d93-allow-single-regular-materials-on-painted-boxes): Standalone regular gradients and shadows work on layout containers, media and controls without a second animated property. [Slider step and sparse edits](../../native/emerge_skia/src/tree/tests/motion/materials.rs) · [Media and editor checks](../../test/emerge_skia/block_paint_animation_test.exs).
+- [D94](retained-decisions.md#d94-sample-material-paint-with-control-transforms): Video, text editors and Slider can animate gradients and shadows together with paint transforms and opacity. [Transformed input, state overrides and Slider travel](../../native/emerge_skia/src/tree/tests/motion/transforms.rs).
 
 ## Verified fix candidates
 

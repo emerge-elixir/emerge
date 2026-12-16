@@ -1954,7 +1954,9 @@ defmodule EmergeSkia.FeatureProjection do
   defp compound_material?(kind, attrs, %{keyframes: [first | _] = rows}) do
     typography? = kind in @typography_owners and Map.keys(first) -- @typography == []
 
-    (kind in @containers or kind == :image or typography?) and
+    box_fields? = kind in @containers or kind == :image
+
+    (kind in @paint_boxes or typography?) and
       (not Map.has_key?(first, :svg_color) or (kind == :image and attrs[:svg_expected] == true)) and
       size_styles?(attrs, true, true) and
       Enum.all?(rows, fn row ->
@@ -1966,10 +1968,10 @@ defmodule EmergeSkia.FeatureProjection do
             kind in @typography_owners and is_number(n)
 
           {field, n} when field in [:move_x, :move_y, :rotate, :scale, :alpha] ->
-            is_number(n)
+            is_number(n) and (box_fields? or bounded_paint?({field, n}))
 
           {field, _} when field in @box_keys ->
-            true
+            box_fields?
 
           {field, v} when field in @inks ->
             inline_solid?(v) or inline_gradient?(v)

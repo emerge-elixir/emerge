@@ -234,10 +234,9 @@ and the historical rollout. No extension or family bits are exchanged.
   flow and paint at the sampled attributes. Turn requires definite pixel axes.
   Typography tables can combine solid or gradient font ink (`17`) with font
   size (`16`) and signed letter/word spacing (`49`/`50`). Layout containers
-  and editors can sample metrics with solid paint, paint transforms and
-  opacity. Layout containers can also combine metrics with compatible
-  gradients and shadows. Retain the
-  sampled strike demand independently of brush and opacity costs. Compound
+  and editors can sample metrics with solid paint, compatible gradients,
+  shadows, paint transforms and opacity. Retain sampled strike demand
+  independently of brush and opacity costs. Compound
   tables can combine box fields, paint transforms and opacity (`31`–`35`)
   with compatible solid/gradient inks, SVG foreground tint and shadow slots.
   On El, gradients and shadows can also share rows with literal pixel width
@@ -245,8 +244,10 @@ and the historical rollout. No extension or family bits are exchanged.
   Preserve both material and opacity costs when they share one clock. Validate
   every row and charge reachable intermediate data and the
   compiled row index; the index is not on the wire. Painted boxes can animate
-  a single background, border or font gradient or shadow stack. Keep the
-  intermediate material charge independent of Slider operands (`80`–`83`).
+  a single background, border or font gradient or shadow stack, or combine
+  them with other paint fields. Video and controls retain their bounded
+  paint transforms. Keep intermediate material charges independent of Slider
+  operands (`80`–`83`).
   A standalone gradient, shadow stack, SVG tint or long scalar paint table
   can use the same variable-row
   index as a compound table. Regular color payloads need not have the same

@@ -36,35 +36,65 @@ fn hit(s: &paint::Scene, x: f32, y: f32) -> Option<(u64, f64, f64)> {
 
 #[test]
 fn painted_controls_keep_their_local_picks_and_ink_when_a_slider_value_changes() {
-    painted_controls(false);
+    painted_controls(ControlPaint::Solid);
+}
+
+#[test]
+fn gradients_and_shadows_follow_control_transforms_without_changing_slider_travel() {
+    painted_controls(ControlPaint::Material);
 }
 
 #[test]
 fn a_slider_value_edit_during_entrance_preserves_the_capture_and_installed_handoff() {
-    painted_controls(true);
+    painted_controls(ControlPaint::Entrance);
 }
 
-fn painted_controls(enter: bool) {
+enum ControlPaint {
+    Solid,
+    Entrance,
+    Material,
+}
+
+fn painted_controls(mode: ControlPaint) {
     use interaction::styles;
+    let enter = matches!(mode, ControlPaint::Entrance);
     let fields = |step: u8, mask| {
         let u = f64::from(step) / 4.;
+        let material = matches!(mode, ControlPaint::Material);
+        let ink = 40 * step;
         let bg = if mask & 4 != 0 {
-            [0, 0, 200]
+            color([0, 0, 200])
         } else if mask & 1 != 0 {
-            [200, 80, 0]
+            color([200, 80, 0])
+        } else if material {
+            let mut ramp = materials::gradient(&[[ink, 0, 200, 255], [0, 200, ink, 255]], 90. * u);
+            ramp[0] = 12;
+            ramp.insert(1, 0);
+            ramp
         } else {
-            [40 * step, 0, 200]
+            color([ink, 0, 200])
         };
-        let ink = if mask & 2 != 0 { 220 } else { 40 * step };
+        let font = if mask & 2 != 0 {
+            vec![17, 0, 30, 220, 0]
+        } else if material {
+            let mut ramp = materials::gradient(&[[30, ink, 0, 255], [ink, 20, 255, 255]], 45.);
+            ramp[0] = 17;
+            ramp
+        } else {
+            vec![17, 0, 30, ink, 0]
+        };
         [
-            color(bg),
-            vec![17, 0, 30, ink, 0],
+            bg,
+            font,
             number(31, 16. * u),
             number(32, 4. * u),
             number(33, 90. * u),
             number(34, 1. - 0.5 * u),
             number(35, 1. - 0.5 * u),
         ]
+        .into_iter()
+        .chain(material.then(|| materials::shadow(4. * u, 2., [0, 0, 0, 120])))
+        .collect::<Vec<_>>()
     };
     let animated = [
         keyframes(
@@ -171,6 +201,19 @@ fn painted_controls(enter: bool) {
             }
             (frame, plain.seal().unwrap())
         });
+        if matches!(mode, ControlPaint::Material) {
+            // Paint admission is not permission to resize a Slider, assign it
+            // glyph metrics or exceed the control's transform envelope.
+            for extra in [px(1, 42.), number(16, 12.), number(31, 65_537.)] {
+                let row = block(&[materials::shadow(1., 2., [0, 0, 0, 120]), extra]);
+                let bad = keyframes(&[row.clone(), row], 100., "linear", &[0]);
+                assert!(
+                    p.apply(&set(3, 13, slider(75., std::slice::from_ref(&bad))), 1.)
+                        .is_err()
+                );
+                assert!(Tree::default().upload(&doc(75., &[], &[bad])).is_err());
+            }
+        }
         for (i, (frame, expected)) in pins.into_iter().enumerate() {
             assert!(
                 frame.rasterize().unwrap() == expected.rasterize().unwrap(),

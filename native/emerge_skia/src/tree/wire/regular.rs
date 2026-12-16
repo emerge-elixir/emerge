@@ -129,10 +129,9 @@ impl Reach {
     pub fn bounded_pose(&self) -> bool {
         !self.wide_zoom && self.max_offset <= ENTER_OFFSET_LIMIT
     }
-    pub fn metric_paint(&self) -> bool {
-        self.metrics()
-            && self.backdrop.is_none()
-            && self.only(&[12, 15, 16, 17, 31, 32, PAINT_TURN, ZOOM, ALPHA, 49, 50])
+    pub fn only_paint_and_metrics(&self) -> bool {
+        self.backdrop.is_none()
+            && self.only(&[12, 15, 16, 17, 31, 32, PAINT_TURN, ZOOM, ALPHA, 49, 50, 52])
     }
     pub fn entrance_fields(&self) -> u8 {
         Field::ALL
@@ -891,7 +890,7 @@ impl Spec {
         let mut r = Reader(data);
         let reach = rows(&mut r, Mode::Run, raw)?;
         let spec = Self::read(raw, data)?;
-        if reach.has(16) && !reach.metric_paint() && spec.material.is_none() {
+        if reach.has(16) && !reach.only_paint_and_metrics() && spec.material.is_none() {
             return Err("font size keyframes require a metric table".into());
         }
         check_duration(spec.ms, spec.cycles)?;

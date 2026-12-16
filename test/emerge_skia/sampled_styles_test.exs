@@ -55,7 +55,13 @@ defmodule EmergeSkia.SampledStylesTest do
     ])
   end
 
-  defp painted_type(mode) do
+  defp painted_type(mode, kind) do
+    {background, font} =
+      case kind do
+        :solid -> {:blue, :white}
+        :gradient -> {gradient([:blue, :black], 90), gradient([:white, :cyan])}
+      end
+
     attrs =
       fields(
         [
@@ -70,8 +76,8 @@ defmodule EmergeSkia.SampledStylesTest do
         [
           Transform.alpha(0.75),
           Transform.move_x(8),
-          Background.color(:blue),
-          Font.color(:white),
+          Background.color(background),
+          Font.color(font),
           Font.word_spacing(2),
           Font.letter_spacing(1),
           Font.size(16)
@@ -118,37 +124,39 @@ defmodule EmergeSkia.SampledStylesTest do
         send(pid, {:scene, fn -> typography(:run, green_ink) end})
         Headless.pixels_matching(&(&1 == green))
       end
-    end
 
-    test "#{policy} keeps regular solid paint and typography together on containers and editors" do
-      pixels = fn mode ->
-        TreeRenderer.render_to_pixels(
-          painted_type(mode),
-          [width: 96, height: 180, otp_app: :emerge],
-          5000
-        )
+      test "#{policy} keeps regular #{kind} paint and typography together on containers and editors" do
+        kind = unquote(kind)
+
+        pixels = fn mode ->
+          TreeRenderer.render_to_pixels(
+            painted_type(mode, kind),
+            [width: 96, height: 180, otp_app: :emerge],
+            5000
+          )
+        end
+
+        first = pixels.(:first)
+        last = pixels.(:last)
+        assert first != last
+        assert pixels.(:run) == first
+
+        {pid, r} =
+          Headless.mount({96, 180}, fn -> painted_type(:run, kind) end, [],
+            unsupported_features: unquote(policy)
+          )
+
+        assert Enum.all?(
+                 Headless.accepted_state(pid, 1).vdom.children,
+                 &Map.has_key?(&1.attrs, :animate)
+               )
+
+        Headless.pixels_matching(&(&1 == first))
+        Headless.pixels_matching(&(&1 != first and &1 != last))
+        Headless.pixels_matching(&(&1 == last))
+        for phase <- [:press, :release], do: Headless.button(r, phase, 12, 4)
+        assert_receive {:application, {:label, %{x: 4.0, y: 4.0}}}
       end
-
-      first = pixels.(:first)
-      last = pixels.(:last)
-      assert first != last
-      assert pixels.(:run) == first
-
-      {pid, r} =
-        Headless.mount({96, 180}, fn -> painted_type(:run) end, [],
-          unsupported_features: unquote(policy)
-        )
-
-      assert Enum.all?(
-               Headless.accepted_state(pid, 1).vdom.children,
-               &Map.has_key?(&1.attrs, :animate)
-             )
-
-      Headless.pixels_matching(&(&1 == first))
-      Headless.pixels_matching(&(&1 != first and &1 != last))
-      Headless.pixels_matching(&(&1 == last))
-      for phase <- [:press, :release], do: Headless.button(r, phase, 12, 4)
-      assert_receive {:application, {:label, %{x: 4.0, y: 4.0}}}
     end
 
     test "#{policy} samples font size with shadow, opacity and spacing on one container" do

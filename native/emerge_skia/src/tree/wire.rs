@@ -1546,7 +1546,8 @@ fn decode_funded(
         let transform = standalone_regular && reach.only(&[78, 79]);
         let box_paint = shape.paints_box() && spec.supports_enter(&reach);
         let metric_paint = spec.material.is_none()
-            && reach.metric_paint()
+            && reach.metrics()
+            && reach.only_paint_and_metrics()
             && (shape.layout_container() || shape.editor())
             && (shape == Shape::El || reach.bounded_pose());
         let owner_ok = match spec.material {
@@ -1562,7 +1563,14 @@ fn decode_funded(
             }
             Some(_) if reach.has(1) || reach.has(2) => shape == Shape::El,
             _ if reach.typography() => shape.layout_container() || shape.uses_glyphs(),
-            Some(_) => shape.layout_container() || shape == Shape::Image && !reach.metrics(),
+            Some(_) if shape == Shape::Image => !reach.metrics(),
+            Some(_) => {
+                shape.layout_container()
+                    || shape.paints_box()
+                        && reach.bounded_pose()
+                        && (!reach.metrics() || shape.editor())
+                        && reach.only_paint_and_metrics()
+            }
             None if reach.only(&[3, 4, 49, 50]) => matches!(
                 shape,
                 Shape::El | Shape::Row | Shape::Column | Shape::WrappedRow | Shape::WrappedColumn

@@ -50,7 +50,7 @@ defmodule Emerge.UI.Animation do
     together with solid box colors, paint transforms and opacity
   - compatible gradients and shadows can share a regular spec with padding,
     border widths, rounded corners, spacing, paint transforms and opacity.
-    On layout containers, they can also share the spec with font metrics.
+    On layout containers and editors, they can also share the spec with font metrics.
     An SVG tint can move, turn, scale and fade with its artwork
   - `el/2` can animate pixel width and height together with gradients and
     shadows. Text wraps and siblings move as the box resizes
@@ -67,11 +67,10 @@ defmodule Emerge.UI.Animation do
 
   `animate/4` runs during normal retained updates. Use it for looping motion
   and other ongoing transitions. Images, SVGs, videos, text inputs, multiline
-  inputs and sliders can animate translation, rotation, scale, opacity and solid
-  background, border or font colors together. Paint transforms move the visible control
-  and its hit targets without reallocating its layout slot. Layout containers,
-  media and controls can also animate a background, border or font gradient
-  or a shadow stack on its own. Font color affects text, not the pixels of a
+  inputs and sliders can animate translation, rotation, scale, opacity,
+  shadows and solid or gradient background, border and font colors together.
+  Paint transforms move the visible control and its hit targets without
+  reallocating its layout slot. Font color affects text, not the pixels of a
   media source.
 
   On supported tracks, `Emerge.UI.Interactive` styles temporarily override
