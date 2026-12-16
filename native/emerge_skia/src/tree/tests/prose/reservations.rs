@@ -62,6 +62,48 @@ fn a_sparse_parent_rule_change_funds_all_bare_fragments() {
     }
 }
 
+// Use a saved full upload without adding application assets to the repo.
+#[test]
+#[ignore = "set ROWS_WIRE to a full Showcase EMRG upload"]
+fn workspace_4k_readers() {
+    let wire = std::fs::read(std::env::var_os("ROWS_WIRE").unwrap()).unwrap();
+    let mount = |headroom| {
+        let storage = storage::Storage::default();
+        let mut writer = Publisher::with_storage(headroom, storage.clone());
+        let mut t = Tree::for_session(0);
+        writer
+            .apply_at(&wire, 1., Some(2160.))
+            .unwrap()
+            .install(&mut t);
+        t.refresh(3840., 2160., 1.).unwrap();
+        let scene = t.seal().unwrap();
+        eprintln!(
+            "{headroom}%: credits={:?}, packed={:?}, prose={:?}",
+            storage.workspace.bytes(),
+            scene.packed_counts(),
+            t.layers.paragraphs.demand
+        );
+        scene
+    };
+    let a = mount(0);
+    let b = mount(80);
+    assert!(a.rasterize().unwrap() == b.rasterize().unwrap());
+    let mut matched = 0;
+    for y in (0..2160).step_by(8) {
+        for x in (0..3840).step_by(8) {
+            let hit = |s: &paint::Scene| {
+                s.hits
+                    .match_at(s.viewport, x as f32, y as f32, u32::MAX)
+                    .map(|h| (h.id, h.local))
+            };
+            let expected = hit(&a);
+            matched += usize::from(expected.is_some());
+            assert_eq!(expected, hit(&b), "at ({x}, {y})");
+        }
+    }
+    eprintln!("{matched} hits on the 8-pixel grid");
+}
+
 // Include the live stream, staging, publication and release. No layout,
 // rasterization or BEAM work can hide regressions in the reservation path.
 #[test]
