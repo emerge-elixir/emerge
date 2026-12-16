@@ -235,6 +235,8 @@ and the historical rollout. No extension or family bits are exchanged.
   Eligible typography tables sample size and letter/word spacing. Compound
   tables can combine box fields, paint transforms and opacity (`31`–`35`)
   with compatible solid/gradient inks, SVG foreground tint and shadow slots.
+  On El, gradients and shadows can also share rows with literal pixel width
+  and height (`1`/`2`, length tag `2`), sampled before ordinary layout.
   Preserve both material and opacity costs when they share one clock. Validate
   every row and charge reachable intermediate data and the
   compiled row index; the index is not on the wire. A standalone gradient,

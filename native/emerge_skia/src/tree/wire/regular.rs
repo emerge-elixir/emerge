@@ -135,6 +135,15 @@ impl Reach {
             .enumerate()
             .fold(0, |mask, (i, tag)| mask | (u8::from(self.has(tag)) << i))
     }
+    fn size_key(&mut self, tag: u8, row: &mut Reader, allow_symbolic: bool) -> Result<()> {
+        if let Some(px) = row.keyframe_px(allow_symbolic)? {
+            let largest = &mut self.max_px[(tag - 1) as usize];
+            *largest = largest.max(px);
+        } else {
+            self.symbolic = true;
+        }
+        Ok(())
+    }
     fn paint_scalar(&mut self, tag: u8, value: f64) -> Result<()> {
         match tag {
             31 | 32 => self.max_offset = self.max_offset.max(value.abs()),
@@ -359,12 +368,7 @@ fn rows(r: &mut Reader, mode: Mode, raw: &[u8]) -> Result<Reach> {
                 _ => (),
             }
             if matches!(tag, 1 | 2) {
-                if let Some(px) = k.keyframe_px(mode != Mode::Run)? {
-                    let largest = &mut reach.max_px[(tag - 1) as usize];
-                    *largest = largest.max(px);
-                } else {
-                    reach.symbolic = true;
-                }
+                reach.size_key(tag, &mut k, mode != Mode::Run)?;
                 continue;
             }
             let value = k.signed()?;
@@ -918,10 +922,7 @@ impl Spec {
         })
     }
     pub fn sizes_axis(self, raw: &[u8], axis: usize) -> bool {
-        self.material.is_none()
-            && self
-                .fields(raw, 0)
-                .any(|(tag, _)| usize::from(tag) == axis + 1)
+        self.cut_axes(raw) & (1 << axis) != 0
     }
     // Only the two-key, width-only finite entrance has a symbolic live slot.
     pub fn fill_entrance(raw: &[u8], data: &[u8]) -> bool {
@@ -1011,7 +1012,7 @@ impl Spec {
     // a paired effect. Inspect its validated regular row, not its current pose.
     pub(super) fn had_paint_clock(a: &Attrs, raw: &[u8]) -> bool {
         a.motion_effect.paired_paint()
-            || a.motion_effect.material()
+            || a.motion_effect.material() && Self::from_attrs(a, raw).cut_axes(raw) == 0
             || matches!(a.motion_effect, MotionEffect::PaintOnly(_))
             || matches!(a.motion_effect, MotionEffect::None | MotionEffect::Alpha)
                 && Self::from_attrs(a, raw)

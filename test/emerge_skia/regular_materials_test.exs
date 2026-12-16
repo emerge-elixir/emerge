@@ -147,6 +147,39 @@ defmodule EmergeSkia.RegularMaterialsTest do
     if kind == :border, do: [final, g, rgb], else: [rgb, g, final]
   end
 
+  defp resizing_material(fields) do
+    row([width(px(80)), height(px(40))], [
+      el([Border.width(2) | fields], paragraph([width(fill())], [text("A B C")])),
+      el([width(fill()), height(px(20)), Background.color(:cyan), Event.on_click(:peer)], none())
+    ])
+  end
+
+  for policy <- [:reject, :warn_and_skip], kind <- [:background, :border, :font, :shadow] do
+    test "#{policy} samples pixel dimensions with #{kind} paint before ordinary Row layout" do
+      kind = unquote(kind)
+      start = [width(px(20)), height(px(18)), single_ink(kind, :red)]
+      finish = [single_ink(kind, gradient([:blue, :green])), height(px(32)), width(px(48))]
+      first = pixels(resizing_material(start))
+      last = pixels(resizing_material(finish))
+      animate = Animation.animate([start, finish], 400, :linear)
+      scene = fn -> resizing_material([animate]) end
+      assert pixels(scene.()) == first
+      {pid, r} = Headless.mount({80, 40}, scene, [], unsupported_features: unquote(policy))
+      [box, _] = Headless.accepted_state(pid, 1).vdom.children
+      assert box.attrs.animate
+      Headless.pixels_matching(&(&1 == first))
+
+      Headless.pixels_matching(fn bytes ->
+        binary_part(bytes, 4 * 24, 4) != <<0, 255, 255, 255>> and
+          binary_part(bytes, 4 * 44, 4) == <<0, 255, 255, 255>>
+      end)
+
+      Headless.pixels_matching(&(&1 == last))
+      for phase <- [:press, :release], do: Headless.button(r, phase, 52, 6)
+      assert_receive {:application, {:peer, %{x: 4.0, y: 6.0}}}
+    end
+  end
+
   for policy <- [:reject, :warn_and_skip], kind <- [:background, :border, :font] do
     test "#{policy} reveals the current #{kind} gradient when solid state ink clears" do
       kind = unquote(kind)

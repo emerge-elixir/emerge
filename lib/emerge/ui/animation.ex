@@ -49,6 +49,8 @@ defmodule Emerge.UI.Animation do
   - compatible gradients and shadows can share a regular spec with padding,
     border widths, rounded corners, spacing, paint transforms and opacity.
     An SVG tint can move, turn, scale and fade with its artwork
+  - `el/2` can animate pixel width and height together with gradients and
+    shadows. Text wraps and siblings move as the box resizes
   - hover, focus and press can change opacity or solid colors during regular
     paint animations. A solid color temporarily replaces a background, border
     or font gradient. Clearing the state reveals the current animation frame

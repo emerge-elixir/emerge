@@ -1771,6 +1771,118 @@ fn a_compound_material_and_box_pose_matches_ordinary_rows_and_independent_focus_
 }
 
 #[test]
+fn material_keys_supply_pixel_sizes_to_ordinary_text_and_sibling_layout() {
+    let at = Instant::now();
+    let fields = |u: f64| {
+        let v = (160. * u) as u8;
+        let ramp = |tag| {
+            let mut field = gradient(&[[v, 0, 0, 255], [0, 0, v, 255]], 90.);
+            field[0] = tag;
+            if tag == 12 {
+                field.insert(1, 0);
+            }
+            field
+        };
+        vec![
+            px(1, 32. + 64. * u),
+            px(2, 20. + 24. * u),
+            if u == 0. { color([0; 3]) } else { ramp(12) },
+            ramp(15),
+            ramp(17),
+            shadow(4. * u, 2., [0, 0, 0, 128]),
+        ]
+    };
+    let attrs = |keys: Vec<Bytes>| {
+        block(
+            &[
+                vec![
+                    [vec![14, 0], 2f64.to_be_bytes().to_vec()].concat(),
+                    vec![40, 1],
+                ],
+                keys,
+            ]
+            .concat(),
+        )
+    };
+    let scene = |keys| {
+        upload(&[
+            node(1, 1, block(&[px(1, 144.), px(2, 60.)]), &[2, 5]),
+            node(2, 4, attrs(keys), &[3]),
+            node(3, 7, block(&[vec![1, 0], number(16, 12.)]), &[4]),
+            node(4, 5, text("one two three four"), &[]),
+            node(
+                5,
+                4,
+                block(&[vec![1, 0], px(2, 12.), color([120, 180, 60]), vec![40, 1]]),
+                &[],
+            ),
+        ])
+    };
+    let spec = |mut end: Vec<Bytes>| {
+        end.reverse();
+        keyframes(
+            &[block(&fields(0.)), block(&fields(0.5)), block(&end)],
+            100.,
+            "linear",
+            &[0],
+        )
+    };
+    let wire = scene(vec![px(1, 32.), px(2, 20.), spec(fields(1.))]);
+    for headroom in [0, 80] {
+        let mut t = Tree::for_session(headroom);
+        let mut p = Publisher::new(headroom);
+        p.apply(&wire, 1.).unwrap().install_at(&mut t, at);
+        present_initial(&mut t, at, 144., 60., 1.);
+        let k = t.elements.ids[&2];
+        for axis in [0, 1] {
+            assert!(t.elements.attrs.motion.sizes_axis(k, axis));
+        }
+        // A material table that owns width is not an independent paint clock
+        // for attaching a change, even if its first key matches the target.
+        let attach = attrs(vec![
+            px(1, 32.),
+            px(2, 20.),
+            sidebar::policy("width", 100., "linear"),
+            scalar_spec(31, &[0., 4.], 100., "linear", &[0]),
+        ]);
+        assert!(p.apply(&set(2, 4, attach), 1.).is_err());
+        let mut d = Tree::with_headroom(headroom);
+        d.upload(&wire).unwrap();
+        let first = frame(&mut d, at, 144., 60.).rasterize().unwrap();
+        let pins = [0, 25, 50, 75, 100].map(|ms| {
+            let s = disjoint::ordinary_pose(
+                &mut t,
+                at + Duration::from_millis(ms),
+                scene(fields(ms as f64 / 100.)),
+                [144., 60.],
+            );
+            assert_eq!(
+                s.hits
+                    .target_at(s.viewport, 34. + ms as f32 * 0.64, 4.)
+                    .unwrap()
+                    .1,
+                5
+            );
+            let bytes = s.rasterize().unwrap();
+            (s, bytes)
+        });
+        assert!(pins[0].1 == first && pins[0].1 != pins[4].1);
+        let accepted = t.encode();
+        for bad in [vec![1, 0], vec![1, 1], px(1, f64::NAN), px(1, f64::MAX)] {
+            let mut end = fields(1.);
+            end[0] = bad;
+            let run = spec(end);
+            assert!(p.apply(&set(2, 4, attrs(vec![run.clone()])), 1.).is_err());
+            assert!(Tree::default().upload(&scene(vec![run])).is_err());
+        }
+        assert!(accepted == t.encode());
+        for (s, bytes) in pins {
+            assert!(s.rasterize().unwrap() == bytes);
+        }
+    }
+}
+
+#[test]
 fn regular_materials_and_paint_transforms_share_a_phase_not_a_layout() {
     let at = Instant::now();
     let fields = |u: f64| {

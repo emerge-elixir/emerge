@@ -1556,8 +1556,9 @@ fn decode_funded(
                 if shape != Shape::Image || !a.svg_expected {
                     return Err("Svg.color/1 requires svg/2 in animations".into());
                 }
-                true
+                !reach.has(1) && !reach.has(2)
             }
+            Some(_) if reach.has(1) || reach.has(2) => shape == Shape::El,
             Some(table) if table.compound() => shape.layout_container() || shape == Shape::Image,
             None if reach.typography() => shape.layout_container() || shape.uses_glyphs(),
             None if reach.only(&[3, 4, 49, 50]) => matches!(

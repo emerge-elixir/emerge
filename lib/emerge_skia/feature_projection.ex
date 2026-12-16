@@ -1952,6 +1952,9 @@ defmodule EmergeSkia.FeatureProjection do
       size_styles?(attrs, true, true) and
       Enum.all?(rows, fn row ->
         Enum.all?(row, fn
+          {field, {:px, _}} when field in [:width, :height] ->
+            kind == :el
+
           {field, n} when field in [:move_x, :move_y, :rotate, :scale, :alpha] ->
             is_number(n)
 
