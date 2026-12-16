@@ -1936,7 +1936,7 @@ defmodule EmergeSkia.FeatureProjection do
             Enum.all?(rows, &(&1.layout_scale >= 1 / 65_536 and &1.layout_scale <= 65_536))))
   end
 
-  # Material inks must be disjoint; opacity is sampled as ordinary scalar paint.
+  # A solid interaction color can temporarily replace a sampled gradient.
   @box_keys [:padding, :spacing, :spacing_xy, :border_width, :border_radius]
   defp compound_table?(%{keyframes: [first | _]} = spec),
     do: map_size(first) >= 2 and material_table?(spec)
@@ -1946,19 +1946,10 @@ defmodule EmergeSkia.FeatureProjection do
       Enum.any?(rows, fn row -> Enum.any?(@inks, &match?({:color_gradient, _, _}, row[&1])) end)
   end
 
-  defp material_styles?(attrs, first) do
-    size_styles?(attrs, true, true) and
-      Enum.all?(@states, fn key ->
-        Enum.all?(Map.get(attrs, key, %{}), fn {f, _} ->
-          f == :alpha or not Map.has_key?(first, f)
-        end)
-      end)
-  end
-
   defp compound_material?(kind, attrs, %{keyframes: [first | _] = rows} = spec) do
     compound_table?(spec) and (kind in @containers or kind == :image) and
       (not Map.has_key?(first, :svg_color) or (kind == :image and attrs[:svg_expected] == true)) and
-      material_styles?(attrs, first) and
+      size_styles?(attrs, true, true) and
       Enum.all?(rows, fn row ->
         Enum.all?(row, fn
           {field, n} when field in [:move_x, :move_y, :rotate, :scale, :alpha] ->
@@ -1990,11 +1981,12 @@ defmodule EmergeSkia.FeatureProjection do
         compound_material?(kind, attrs, spec)
 
       not scaled? and kind == :el and fields == [:box_shadow] ->
-        material_styles?(attrs, first) and Enum.all?(spec.keyframes, &shadow_inks?(&1.box_shadow))
+        size_styles?(attrs, true, true) and
+          Enum.all?(spec.keyframes, &shadow_inks?(&1.box_shadow))
 
       not scaled? and fields in [[:background], [:font_color], [:border_color], [:svg_color]] and
           gradient_table?(spec.keyframes, hd(fields)) ->
-        material_styles?(attrs, first) and
+        size_styles?(attrs, true, true) and
           if fields == [:svg_color],
             do: kind == :image and attrs[:svg_expected] == true,
             else: kind == :el

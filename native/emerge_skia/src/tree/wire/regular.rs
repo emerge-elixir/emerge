@@ -129,19 +129,11 @@ impl Reach {
             .filter(|f| self.has(f.tag()))
             .fold(0, |mask, f| mask | f.bit())
     }
-    pub(super) fn ink_mask(&self, spec: Spec) -> u8 {
-        // A standalone material has no scalar field mask. Its own color
-        // channel is still occupied, just as in a compound row.
+    pub(super) fn ink_mask(&self) -> u8 {
         [12, 17, 35, 15]
             .into_iter()
             .enumerate()
-            .fold(0, |mask, (i, tag)| {
-                let owns = self.has(tag)
-                    || spec.material.is_some_and(|table| {
-                        Material::for_tag(tag).is_some_and(|kind| table.has(kind))
-                    });
-                mask | (u8::from(owns) << i)
-            })
+            .fold(0, |mask, (i, tag)| mask | (u8::from(self.has(tag)) << i))
     }
     fn paint_scalar(&mut self, tag: u8, value: f64) -> Result<()> {
         match tag {
@@ -1460,9 +1452,11 @@ impl Spec {
         from: Option<(motion::exit::Pose, Option<&declaration::Record>)>,
         masked: u8,
     ) -> bool {
-        // Material values are copied at the sampled phase directly into the scene.
+        // Advance the clock behind a solid override without dirtying covered
+        // gradients. Revealing one reads the current phase directly into the scene.
+        let material_dirty = self.material.is_some_and(|table| table.visible(masked));
         if self.material.is_some_and(|t| !t.compound()) {
-            return true;
+            return material_dirty;
         }
         let (i, u) = self.segment(pos);
         let mut start = [0.; FIELDS];
@@ -1636,7 +1630,7 @@ impl Spec {
             a.image_host_clip =
                 frozen.image_host_clip || a.clips_media() || pad.is_some_and(|p| p != [0.; 4]);
         }
-        self.material.is_some() || changed || before != (a.offset, a.rotation, a.pose, a.opacity)
+        material_dirty || changed || before != (a.offset, a.rotation, a.pose, a.opacity)
     }
 
     // At removal only, recover a regular padding sample before the border was

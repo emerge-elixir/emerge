@@ -91,6 +91,7 @@ branch stays in [API parity](../../plans/api-parity.md).
 - [D86](retained-decisions.md#d86-index-long-regular-solid-paint-rows): Restored long regular solid-color animations with different encoded color sizes. Reordering fields within a later variable-size key no longer resets the clock. [Solid colors and local hits](../../native/emerge_skia/src/tree/tests/motion/materials.rs).
 - [D87](retained-decisions.md#d87-validate-every-regular-shadow-slot-with-one-rule): Restored regular shadow stacks beyond eight slots with named or gradient colors and compatible fields such as border width. [Nine-shadow comparisons](../../test/emerge_skia/regular_materials_test.exs).
 - [D88](retained-decisions.md#d88-allow-independent-interaction-ink-with-standalone-materials): Restored independent solid interaction colors and opacity while a standalone gradient, SVG tint or shadow animates. [All three states and local clicks](../../test/emerge_skia/regular_materials_test.exs).
+- [D89](retained-decisions.md#d89-let-solid-interaction-colors-cover-sampled-gradients): Solid interaction colors can temporarily replace a regular background, border or font gradient without pausing it. [An exit starts from the displayed override](../../native/emerge_skia/src/tree/tests/motion/exit/gradients.rs).
 
 ## Verified fix candidates
 

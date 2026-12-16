@@ -1454,7 +1454,7 @@ fn decode_funded(
             );
         }
         a.enter_geometry = u32::from(reach.entrance_fields())
-            | (u32::from(reach.ink_mask(spec)) << Subtree::INK_SHIFT);
+            | (u32::from(reach.ink_mask()) << Subtree::INK_SHIFT);
         if reach.has(78) || reach.has(79) {
             if pixel_axes != [true, true]
                 || regular.is_some()
@@ -1589,10 +1589,8 @@ fn decode_funded(
             a.animation.0 |= AnimationDecl::FOLLOW;
         }
         let styles_ok = ink_only
-            && if file_paint {
+            && if file_paint || spec.material.is_some() {
                 true
-            } else if spec.material.is_some() {
-                reach.ink_mask(spec) & states.ink_mask(states.present()) & !states::OPACITY == 0
             } else if shape != Shape::El && box_paint && shape.layout_container() {
                 !a.animation.has_exit()
             } else {

@@ -35,6 +35,15 @@ impl Materials {
     pub fn has(self, k: Material) -> bool {
         self.0 & (1 << k as u8) != 0
     }
+    pub(super) fn visible(self, masked: u8) -> bool {
+        masked == 0
+            || self.kinds().any(|kind| match kind {
+                Material::Background => masked & states::BACKGROUND == 0,
+                Material::Font => masked & states::FONT == 0,
+                Material::Border => masked & states::BORDER == 0,
+                Material::Svg | Material::Shadows => true,
+            })
+    }
     pub fn kinds(self) -> impl Iterator<Item = Material> {
         [
             Material::Background,

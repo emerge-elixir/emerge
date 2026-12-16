@@ -243,7 +243,8 @@ and the historical rollout. No extension or family bits are exchanged.
   byte length even beyond 32 rows. Shadow stacks (`52`) retain the same
   one-byte count across regular rows. Check gradient counts per shadow slot,
   including in compound tables. Standalone and compound materials allow
-  interaction opacity and disjoint solid color overrides. Detached output uses key zero.
+  interaction opacity and solid color overrides, including a solid that masks
+  the same channel’s sampled gradient. Detached output uses key zero.
   A file background repeated with identical source and fit across regular rows
   binds once to the box. Tags `15` and `17` (solid) and `31`–`35` may share
   those rows. This does not make the file a foreground or an entrance key.

@@ -778,8 +778,8 @@ fn standalone_materials_keep_their_phase_under_independent_state_ink() {
             let id = first.hits.target_at(first.viewport, 5., 5.).unwrap().0;
             let inbox = Inbox::default();
             if tag != 52 {
-                let clash = attrs(vec![run.clone(), state(60, &[solid(tag, 100)])]);
-                assert!(p.apply(&set(1, 4, clash), 1.).is_err());
+                let unsupported = attrs(vec![run.clone(), state(60, &[material(100)])]);
+                assert!(p.apply(&set(1, 4, unsupported), 1.).is_err());
             }
             let pins =
                 [(25, 1, 80), (50, 3, 80), (75, 7, 200), (75, 0, 40)].map(|(ms, mask, v)| {
@@ -814,6 +814,100 @@ fn standalone_materials_keep_their_phase_under_independent_state_ink() {
             let mut d = Tree::with_headroom(headroom);
             d.upload(&wire).unwrap();
             assert!(first.rasterize().unwrap() == frame(&mut d, at, 64., 36.).rasterize().unwrap());
+        }
+    }
+}
+
+#[test]
+fn each_covered_ramp_advances_without_repainting_or_hiding_other_channels() {
+    use interaction::styles::{Inbox, Selection};
+    let at = Instant::now();
+    let field = |tag, v, solid| {
+        let prefix = if tag == 12 { vec![12, 0] } else { vec![tag] };
+        let ink = if solid {
+            vec![0, 255, v, 0]
+        } else {
+            gradient(&[[v, 0, 0, 255], [0, v, 0, 255]], 90.)[1..].to_vec()
+        };
+        [prefix, ink].concat()
+    };
+    let fields = |v, mask| {
+        [
+            field(12, if mask & 1 != 0 { 20 } else { v }, mask & 1 != 0),
+            field(15, if mask & 2 != 0 { 40 } else { v }, mask & 2 != 0),
+            field(17, if mask & 4 != 0 { 60 } else { v }, mask & 4 != 0),
+        ]
+    };
+    let doc = |keys: &[Bytes]| {
+        upload(&[
+            node(
+                1,
+                4,
+                block(
+                    &[
+                        &[
+                            px(1, 64.),
+                            px(2, 32.),
+                            vec![40, 1],
+                            [vec![14, 0], 4f64.to_be_bytes().to_vec()].concat(),
+                        ][..],
+                        keys,
+                    ]
+                    .concat(),
+                ),
+                &[2],
+            ),
+            node(2, 5, text("Ink"), &[]),
+        ])
+    };
+    let [bg, border, font] = fields(0, 7);
+    let wire = doc(&[
+        keyframes(
+            &[block(&fields(0, 0)), block(&fields(160, 0))],
+            100.,
+            "linear",
+            &[0],
+        ),
+        state(46, &[bg]),
+        state(59, &[border]),
+        state(60, &[font]),
+    ]);
+    for headroom in [0, 80] {
+        let mut t = Tree::for_session(headroom);
+        Publisher::new(headroom)
+            .apply(&wire, 1.)
+            .unwrap()
+            .install_at(&mut t, at);
+        present_initial(&mut t, at, 64., 32., 1.);
+        let first = frame(&mut t, at, 64., 32.);
+        let key = first.hits.target_at(first.viewport, 5., 5.).unwrap().0;
+        let inbox = Inbox::default();
+        let pins = [(25, 1), (50, 7), (75, 2), (75, 0)].map(|(ms, mask)| {
+            let mut selection = Selection::default();
+            if mask & 1 != 0 {
+                selection.over.push(key);
+            }
+            if mask & 2 != 0 {
+                selection.focus = Some(key);
+            }
+            if mask & 4 != 0 {
+                selection.down = Some(key);
+            }
+            inbox.post(&selection);
+            assert!(inbox.collect(&mut t, false));
+            let time = at + Duration::from_millis(ms);
+            if mask == 7 {
+                assert!(!t.sample_motion(time));
+            }
+            let mut d = Tree::with_headroom(headroom);
+            d.upload(&doc(&fields((ms * 8 / 5) as u8, mask))).unwrap();
+            (
+                frame(&mut t, time, 64., 32.),
+                frame(&mut d, at, 64., 32.).rasterize().unwrap(),
+            )
+        });
+        for (i, (scene, expected)) in pins.into_iter().enumerate() {
+            assert!(scene.rasterize().unwrap() == expected, "sample {i}");
         }
     }
 }
@@ -1664,7 +1758,11 @@ fn a_compound_material_and_box_pose_matches_ordinary_rows_and_independent_focus_
     }
     assert!(
         p.apply(
-            &set(1, 1, block(&[run, state(60, &[color([0, 255, 0])])])),
+            &set(
+                1,
+                1,
+                block(&[run, state(60, &[bg([rgba(10), rgba(40)], 90.)])])
+            ),
             scale
         )
         .is_err()

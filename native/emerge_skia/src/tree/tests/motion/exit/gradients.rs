@@ -223,6 +223,53 @@ fn a_cut_entrance_keeps_the_pattern_and_edge_widths_under_the_new_border_ink() {
 }
 
 #[test]
+fn the_installed_override_not_a_later_revealed_ramp_supplies_exit_ink() {
+    use interaction::styles::{Inbox, Selection};
+    let at = Instant::now();
+    let ms = |n| at + Duration::from_millis(n);
+    let a = gradient(&[[0, 0, 0, 255], [0, 0, 80, 255]], 0.);
+    let b = gradient(&[[160, 0, 0, 255], [0, 160, 80, 255]], 90.);
+    let overlay = color([0, 200, 0]);
+    let tree = strip(bar(&[
+        ramp_table(&[a.clone(), b], 100.),
+        state(46, std::slice::from_ref(&overlay)),
+        exit(ramp_table(&[a, color([200, 0, 0])], 100.)),
+    ]));
+    for headroom in [0, 80] {
+        let mut p = Publisher::new(headroom);
+        let mut t = Tree::for_session(headroom);
+        p.apply(&tree, 1.).unwrap().install_at(&mut t, at);
+        present_initial(&mut t, at, 80., 10., 1.);
+        let first = draw(&mut t, at);
+        let key = first.hits.target_at(first.viewport, 5., 5.).unwrap().0;
+        let inbox = Inbox::default();
+        let mut selected = Selection::default();
+        selected.over.push(key);
+        inbox.post(&selected);
+        assert!(inbox.collect(&mut t, false));
+        let shown = draw(&mut t, ms(25));
+        assert!(shown.rasterize().unwrap() == ordinary(overlay.clone()));
+        assert!(!t.sample_motion(ms(75)));
+        inbox.post(&Selection::default());
+        assert!(inbox.collect(&mut t, false));
+        let discarded = draw(&mut t, ms(75));
+        assert!(
+            discarded.rasterize().unwrap()
+                == ordinary(gradient(&[[120, 0, 0, 255], [0, 120, 80, 255]], 67.5))
+        );
+        p.apply_with_frame(&patch(2, 0, &[]), 1., None, shown.exit_frame.clone())
+            .unwrap()
+            .install_at(&mut t, ms(80));
+        let ghost = draw(&mut t, ms(80));
+        assert!(ghost.rasterize().unwrap() == ordinary(overlay.clone()));
+        t.motion_endpoints().observe(ms(80));
+        let half = draw(&mut t, ms(130));
+        assert!(half.rasterize().unwrap() == ordinary(color([100, 100, 0])));
+        assert!(shown.rasterize().unwrap() == ordinary(overlay.clone()));
+    }
+}
+
+#[test]
 fn an_interrupted_regular_ramp_uses_the_installed_swatches_and_latest_destinations() {
     let at = Instant::now();
     let ms = |n| at + Duration::from_millis(n);

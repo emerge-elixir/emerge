@@ -147,6 +147,51 @@ defmodule EmergeSkia.RegularMaterialsTest do
     if kind == :border, do: [final, g, rgb], else: [rgb, g, final]
   end
 
+  for policy <- [:reject, :warn_and_skip], kind <- [:background, :border, :font] do
+    test "#{policy} reveals the current #{kind} gradient when solid state ink clears" do
+      kind = unquote(kind)
+      a = single_ink(kind, gradient([:red, :blue]))
+      b = single_ink(kind, gradient([:black, :green], 90))
+      first = pixels(moving_box(kind, [a]))
+      last = pixels(moving_box(kind, [b]))
+
+      check = fn color ->
+        expected = pixels(moving_box(kind, [single_ink(kind, color)]))
+        assert expected != last
+        Headless.pixels_matching(&(&1 == expected))
+      end
+
+      scene = fn ->
+        moving_box(kind, [
+          Animation.animate([[a], [b]], 500, :linear),
+          Interactive.mouse_over([single_ink(kind, :cyan)]),
+          Interactive.focused([single_ink(kind, :yellow)]),
+          Interactive.mouse_down([single_ink(kind, :magenta)]),
+          Event.on_focus(:focus),
+          Event.on_click(:ink)
+        ])
+      end
+
+      assert pixels(scene.()) == first
+      {pid, r} = Headless.mount({80, 40}, scene, [], unsupported_features: unquote(policy))
+      assert Headless.accepted_state(pid, 1).vdom.attrs.animate
+      Headless.pixels_matching(&(&1 == first))
+      :ok = Headless.move(r, 12, 10)
+      check.(:cyan)
+      :ok = EmergeSkia.send_input(r, {:key, {:tab, :press, []}})
+      assert_receive {:application, :focus}
+      check.(:yellow)
+      :ok = Headless.button(r, :press, 12, 10)
+      check.(:magenta)
+      :ok = Headless.button(r, :release, 12, 10)
+      assert_receive {:application, {:ink, %{x: 12.0, y: 10.0}}}
+      check.(:yellow)
+      :ok = Headless.move(r, 70, 34)
+      :ok = EmergeSkia.send_input(r, {:focus, false})
+      Headless.pixels_matching(&(&1 == last))
+    end
+  end
+
   defp state_box(kind, fields) when kind in [:background, :shadow],
     do: moving_box(kind, [Border.width(2) | fields])
 
