@@ -66,6 +66,118 @@ fn two_unconsumed_revisions_share_untouched_orders_and_layout_uses_the_final_one
 }
 
 #[test]
+fn reused_slots_split_and_collapse_without_aliasing_an_older_version() {
+    use slotmap::Key as _;
+    let storage = storage::Storage::default();
+    let mut writer = Publisher::with_storage(80, storage.clone());
+    let mut actor = Tree::for_session(0);
+    let ids: Vec<_> = (2..=65).collect();
+    let leaf = |id, rgb| {
+        node(
+            id,
+            4,
+            block(&[px(1, 8.), px(2, 8.), color(rgb), vec![40, 1]]),
+            &[],
+        )
+    };
+    let red = [255, 0, 0];
+    let blue = [0, 0, 255];
+    let row = |ids: &[u64], rgb| {
+        upload(
+            &std::iter::once(node(1, 2, block(&[vec![1, 0]]), ids))
+                .chain(
+                    ids.iter()
+                        .map(|&id| leaf(id, if id == 2 { red } else { rgb })),
+                )
+                .collect::<Vec<_>>(),
+        )
+    };
+    let check = |t: &mut Tree, bytes: &[u8]| {
+        let mut detached = Tree::default();
+        detached.upload(bytes).unwrap();
+        let v = t.elements.attrs.version.as_ref().unwrap();
+        let mut keys = Vec::new();
+        v.each(|k, r| {
+            assert_eq!(t.elements.ids[&r.id], k);
+            assert!(Arc::ptr_eq(v.public(k).unwrap(), r));
+            keys.push(k.data().as_ffi());
+        });
+        assert_eq!(keys.len(), t.elements.ids.len());
+        assert!(keys.windows(2).all(|w| w[0] < w[1]));
+        for w in [128., 96., 128.] {
+            detached.refresh(w, 64., 1.).unwrap();
+            t.refresh(w, 64., 1.).unwrap();
+            for (id, frame) in detached.frames() {
+                assert_eq!(t.frame_by_id(id), frame);
+            }
+        }
+        let frame = t.seal().unwrap();
+        assert_eq!(
+            frame.rasterize().unwrap(),
+            detached.seal().unwrap().rasterize().unwrap()
+        );
+        t.refresh(128., 64., 1.).unwrap();
+        assert!(t.layers.trace.is_empty());
+        frame
+    };
+    let full = row(&ids, red);
+    writer.apply(&full, 1.).unwrap().install(&mut actor);
+    let first = check(&mut actor, &full);
+    let slot = |k: Key| k.data().as_ffi() as u32;
+    let slots: std::collections::HashSet<_> =
+        actor.elements.ids.values().copied().map(slot).collect();
+    let old = actor.elements.attrs.version.clone().unwrap();
+    let target = first.hits.target_at(first.viewport, 12., 4.).unwrap().0;
+    let keep = &ids[..1];
+    let reduced = row(keep, red);
+    let remove = order(1, 2, keep);
+    writer.apply(&remove, 1.).unwrap().install(&mut actor);
+    let small = actor.elements.attrs.version.clone().unwrap();
+    check(&mut actor, &reduced);
+
+    let insert = patch(
+        1,
+        1,
+        &std::iter::once(edges(1, 2, &ids))
+            .chain(ids[1..].iter().map(|&id| leaf(id, blue)))
+            .collect::<Vec<_>>(),
+    );
+    let mut stream = Stream::bounded(insert.len(), &storage).unwrap();
+    stream.push(0, &insert).unwrap();
+    let mut cancelled = writer.prepare(stream.finish().unwrap(), 1.).unwrap();
+    assert!(!cancelled.apply_slice());
+    writer.release(cancelled, false);
+    assert_eq!(actor.encode(), reduced);
+    writer.apply(&insert, 1.).unwrap().install(&mut actor);
+    let mixed = actor.elements.attrs.version.clone().unwrap();
+    let second = check(&mut actor, &row(&ids, blue));
+    assert!(!second.hits.has_target(target));
+    assert_eq!(
+        second.hits.target_at(second.viewport, 12., 4.).unwrap().1,
+        3
+    );
+    assert!(first.hits.has_target(target));
+    let mut reused = 0;
+    old.each(|k, r| {
+        if r.id > 2 {
+            assert!(small.get(k).is_none() && mixed.get(k).is_none());
+            let new = actor.elements.ids[&r.id];
+            assert!(old.public(new).is_none());
+            reused += usize::from(slots.contains(&slot(new)));
+        }
+    });
+    assert!(reused > 0);
+    writer.apply(&remove, 1.).unwrap().install(&mut actor);
+    check(&mut actor, &reduced);
+    let end = actor.elements.attrs.version.clone().unwrap();
+    assert_eq!(end.extent, small.extent);
+    drop((writer, actor, old, small, mixed, first, second));
+    assert_eq!(storage.document.bytes().0, end.extent);
+    drop(end);
+    assert_eq!(storage.document.bytes().0, 0);
+}
+
+#[test]
 fn a_small_wire_can_displace_many_pages_but_one_apply_slice_cannot() {
     let ids: Vec<_> = (2..4098).collect();
     let wire = upload(

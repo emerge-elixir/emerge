@@ -75,12 +75,30 @@ impl Record {
 // version clone does not clone a hash table or a wide owner's children.
 #[derive(Clone)]
 enum Page {
-    Branch([Option<Arc<Resident>>; 16]),
+    Branch(u32, [Option<Arc<Resident>>; 16]),
     Leaf([Option<Arc<Record>>; 16]),
 }
 struct Resident {
+    // One representative path. Only the bits above this page's branching
+    // digit are significant, so removal never needs to find a new witness.
+    path: u64,
     value: Page,
     _grant: storage::Grant,
+}
+impl Resident {
+    fn shift(&self) -> u32 {
+        match self.value {
+            Page::Branch(shift, _) => shift,
+            Page::Leaf(_) => 0,
+        }
+    }
+}
+// Highest differing hexadecimal digit, with the low digit always in a leaf.
+fn split_at(a: u64, b: u64) -> u32 {
+    ((a ^ b) | 1).ilog2() & !3
+}
+fn digit(path: u64, shift: u32) -> usize {
+    ((path >> shift) & 15) as usize
 }
 #[derive(Default, Clone)]
 pub(super) struct Records {
@@ -178,96 +196,118 @@ impl Records {
     pub fn public(&self, k: Key) -> Option<&Arc<Record>> {
         let bits = k.data().as_ffi();
         let mut p = self.root.as_deref()?;
-        for shift in (1..16).rev() {
-            let Page::Branch(nodes) = &p.value else {
-                return None;
-            };
-            p = nodes[((bits >> (4 * shift)) & 15) as usize].as_deref()?;
-        }
-        match &p.value {
-            Page::Leaf(nodes) => nodes[(bits & 15) as usize].as_ref(),
-            _ => None,
+        // Only visit digits that actually distinguish keys. Check *all*
+        // skipped bits (including generation) once, at the candidate leaf.
+        loop {
+            match &p.value {
+                Page::Branch(shift, nodes) => p = nodes[digit(bits, *shift)].as_deref()?,
+                Page::Leaf(nodes) => {
+                    if bits >> 4 != p.path >> 4 {
+                        return None;
+                    }
+                    return nodes[digit(bits, 0)].as_ref();
+                }
+            }
         }
     }
     pub fn set(&mut self, k: Key, value: Option<Arc<Record>>, pages: &mut Pages) {
         fn update(
             slot: &mut Option<Arc<Resident>>,
             bits: u64,
-            shift: u32,
             value: Option<Arc<Record>>,
             pages: &mut Pages,
             extent: &mut usize,
         ) {
-            if slot.as_mut().and_then(Arc::get_mut).is_none() {
-                let mut fresh = pages.spare.pop().expect("reserved edit path");
-                let p = Arc::get_mut(&mut fresh).unwrap();
-                if slot.is_none() {
-                    *extent += p._grant.bytes();
+            let removing = value.is_none();
+            if let Some(old) = slot {
+                let shift = split_at(old.path, bits);
+                if shift > old.shift() {
+                    // The new path diverges in a skipped digit. Link the
+                    // untouched subtree below one new fork, even at the root.
+                    if removing {
+                        return;
+                    }
+                    let mut children = std::array::from_fn(|_| None);
+                    let i = digit(old.path, shift);
+                    children[i] = slot.take();
+                    let fresh = pages.take(bits, Page::Branch(shift, children));
+                    *extent += fresh._grant.bytes();
+                    *slot = Some(fresh);
+                } else if Arc::get_mut(old).is_none() {
+                    let fresh = pages.take(old.path, old.value.clone());
+                    pages.retired.push_back(std::mem::replace(old, fresh));
                 }
-                p.value = slot
-                    .as_ref()
-                    .map(|old| old.value.clone())
-                    .unwrap_or_else(|| {
-                        if shift == 0 {
-                            Page::Leaf(Default::default())
-                        } else {
-                            Page::Branch(Default::default())
-                        }
-                    });
-                if let Some(old) = slot.replace(fresh) {
-                    pages.retired.push_back(old);
+            } else {
+                if removing {
+                    return;
                 }
+                let leaf = pages.take(bits, Page::Leaf(Default::default()));
+                *extent += leaf._grant.bytes();
+                *slot = Some(leaf);
             }
-            let i = ((bits >> shift) & 15) as usize;
-            let empty = match &mut Arc::get_mut(slot.as_mut().unwrap()).unwrap().value {
+            let page = slot
+                .as_mut()
+                .and_then(Arc::get_mut)
+                .expect("private edit path");
+            let replacement = match &mut page.value {
                 Page::Leaf(v) => {
-                    *extent -= v[i].as_ref().map_or(0, |r| r.extent());
+                    let entry = &mut v[digit(bits, 0)];
+                    *extent -= entry.as_ref().map_or(0, |r| r.extent());
                     *extent += value.as_ref().map_or(0, |r| r.extent());
-                    v[i] = value;
-                    v.iter().all(Option::is_none)
+                    *entry = value;
+                    if !removing || v.iter().any(Option::is_some) {
+                        return;
+                    }
+                    None
                 }
-                Page::Branch(v) => {
-                    update(&mut v[i], bits, shift - 4, value, pages, extent);
-                    v.iter().all(Option::is_none)
+                Page::Branch(shift, v) => {
+                    update(&mut v[digit(bits, *shift)], bits, value, pages, extent);
+                    if !removing {
+                        return;
+                    }
+                    // A fork always has at least two children before removal.
+                    let mut rest = v.iter_mut().filter(|c| c.is_some());
+                    let first = rest.next().expect("surviving fork child");
+                    if rest.next().is_some() {
+                        return;
+                    }
+                    first.take()
                 }
             };
-            if empty {
-                let empty = slot.take().unwrap();
-                *extent -= empty._grant.bytes();
-                pages.spare.push(empty);
-            }
+            *extent -= page._grant.bytes();
+            pages
+                .spare
+                .push(std::mem::replace(slot, replacement).unwrap());
         }
         update(
             &mut self.root,
             k.data().as_ffi(),
-            60,
             value,
             pages,
             &mut self.extent,
         );
     }
     pub fn each(&self, mut visit: impl FnMut(Key, &Arc<Record>)) {
-        fn walk(p: &Resident, bits: u64, f: &mut impl FnMut(Key, &Arc<Record>)) {
+        fn walk(p: &Resident, f: &mut impl FnMut(Key, &Arc<Record>)) {
             match &p.value {
                 Page::Leaf(v) => {
                     for (i, a) in v.iter().enumerate() {
                         if let Some(a) = a {
-                            f(slotmap::KeyData::from_ffi(bits | i as u64).into(), a)
+                            let bits = (p.path & !15) | i as u64;
+                            f(slotmap::KeyData::from_ffi(bits).into(), a)
                         }
                     }
                 }
-                Page::Branch(v) => {
-                    for (i, p) in v.iter().enumerate() {
-                        if let Some(p) = p {
-                            walk(p, (bits | i as u64) << 4, f)
-                        }
+                Page::Branch(_, v) => {
+                    for p in v.iter().flatten() {
+                        walk(p, f)
                     }
                 }
             }
         }
         if let Some(v) = &self.projected {
             if let Some(p) = &self.root {
-                walk(p, 0, &mut |k, r| {
+                walk(p, &mut |k, r| {
                     if !v.records.contains_key(&k) {
                         visit(k, r);
                     }
@@ -277,11 +317,13 @@ impl Records {
                 visit(k, r);
             }
         } else if let Some(p) = &self.root {
-            walk(p, 0, &mut visit);
+            walk(p, &mut visit);
         }
     }
 }
-/// Space for every distinct prefix written by a draft. Replaced paths return
+/// Space for every distinct prefix written by a draft, even if not all become
+/// forks. Splitting links an untouched subtree; collapsing immediately returns
+/// the private page to the spare list. Replaced shared paths return
 /// parent first. Recycle a page only when neither a root nor a reader owns it.
 /// The reclaimer runs on the provisioner, never in a NIF or the tree actor.
 #[derive(Default)]
@@ -291,6 +333,13 @@ pub(super) struct Pages {
     paths: Vec<u64>,
 }
 impl Pages {
+    fn take(&mut self, path: u64, value: Page) -> Arc<Resident> {
+        let mut fresh = self.spare.pop().expect("reserved edit path");
+        let p = Arc::get_mut(&mut fresh).unwrap();
+        p.path = path;
+        p.value = value;
+        fresh
+    }
     /// The actor has folded a prefix. Keep a small pool of clean, unique
     /// directory pages, not a second strong root retaining removed media.
     pub fn reclaim(&mut self) {
@@ -310,21 +359,27 @@ impl Pages {
     }
     pub fn reserve(
         &mut self,
+        version: &Records,
         keys: impl Iterator<Item = Key>,
         quota: &mut storage::Allowance,
     ) -> Result<(), String> {
         self.paths.clear();
         self.paths.extend(keys.map(|k| k.data().as_ffi()));
         self.paths.sort_unstable();
-        let n = if self.paths.is_empty() {
-            0
-        } else {
-            16 + self
-                .paths
-                .windows(2)
-                .map(|w| (63 - (w[0] ^ w[1]).leading_zeros().min(63)) as usize / 4)
-                .sum::<usize>()
-        };
+        // Bound by the uncompressed prefixes below the highest digit in
+        // the union of the accepted version and all edits, in any edit order.
+        let n = self.paths.first().map_or(0, |&first| {
+            let mut top = split_at(first, *self.paths.last().unwrap());
+            if let Some(root) = &version.root {
+                top = top.max(root.shift()).max(split_at(first, root.path));
+            }
+            1 + top as usize / 4
+                + self
+                    .paths
+                    .windows(2)
+                    .map(|w| split_at(w[0], w[1]) as usize / 4)
+                    .sum::<usize>()
+        });
         for _ in 0..self.retired.len().min(4 * n + 32) {
             let mut page = self.retired.pop_front().unwrap();
             if let Some(p) = Arc::get_mut(&mut page) {
@@ -342,6 +397,7 @@ impl Pages {
         let mut grant = quota.reserve(charge * n.saturating_sub(self.spare.len()))?;
         self.spare.resize_with(self.spare.len().max(n), || {
             Arc::new(Resident {
+                path: 0,
                 value: Page::Leaf(Default::default()),
                 _grant: grant.split(charge),
             })

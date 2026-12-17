@@ -1131,6 +1131,58 @@ fn relative_moves(c: &Counter) {
     );
 }
 
+#[test]
+fn prepared_directory_edits_are_heap_free_even_on_a_full_depth_path() {
+    heap_test(|c| {
+        let mut tree = Tree::for_session(0);
+        Publisher::new(0)
+            .apply(&wrapped_width::chips(1), 1.)
+            .unwrap()
+            .install(&mut tree);
+        let record = tree
+            .elements
+            .attrs
+            .version
+            .as_ref()
+            .unwrap()
+            .get(tree.elements.ids[&2])
+            .unwrap();
+        // Force one fork at every possible digit, then remove them in an
+        // order that promotes both shared and already-private descendants.
+        let base = (1_u64 << 32) | 1;
+        let key = |n| Key::from(slotmap::KeyData::from_ffi(n));
+        let keys = std::iter::once(key(base))
+            .chain((0..16).map(|i| key(base | (2_u64 << (4 * i)))))
+            .collect::<Vec<_>>();
+        let storage = storage::Storage::default();
+        let mut pages = declaration::Pages::default();
+        let mut version = declaration::Records::default();
+        for insert in [true, false] {
+            let old = version.clone();
+            pages
+                .reserve(
+                    &old,
+                    keys.iter().copied(),
+                    &mut storage.document.allowance(),
+                )
+                .unwrap();
+            c.zero("apply full-depth directory paths", || {
+                for i in 0..keys.len() {
+                    let k = keys[(i * 7) % keys.len()];
+                    version.set(k, insert.then(|| record.clone()), &mut pages);
+                }
+            });
+            for &k in &keys {
+                assert_eq!(version.public(k).is_some(), insert);
+                assert_eq!(old.public(k).is_none(), insert);
+            }
+        }
+        assert_eq!(version.extent, 0);
+        pages.trim();
+        assert_eq!(storage.document.bytes().0, 0);
+    });
+}
+
 fn wrapped_widths(c: &Counter) {
     let mut fixed = Tree::default();
     fixed.upload(&wrapped_width::chips(1000)).unwrap();

@@ -1306,6 +1306,7 @@ impl Publisher {
             strikes: visual_strikes,
         });
         if let Err(error) = self.pages.reserve(
+            &version,
             removed
                 .iter()
                 .copied()
