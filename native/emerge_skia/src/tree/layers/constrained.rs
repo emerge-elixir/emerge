@@ -17,11 +17,16 @@ pub(super) enum HeightOffers {
     Prose,
 }
 impl HeightOffers {
+    #[inline]
     pub(super) fn for_child(self, l: &Layers, e: &Elements, c: Key) -> Option<f32> {
-        let a = &e.attrs[c];
-        if !e.slots[c].stats.own.height_reader || a.sizing.height.weight().is_none() {
+        if matches!(self, Self::Independent) || !e.slots[c].stats.own.height_reader {
             return None;
         }
+        self.projected_height(l, e, c)
+    }
+    fn projected_height(self, l: &Layers, e: &Elements, c: Key) -> Option<f32> {
+        let a = &e.attrs[c];
+        a.sizing.height.weight()?;
         let basis = l.measures[c].local;
         match self {
             Self::Independent => None,

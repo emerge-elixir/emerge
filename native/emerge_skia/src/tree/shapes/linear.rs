@@ -53,7 +53,8 @@ impl WrapLine {
         };
         let mut line = Self::default();
         for (i, &c) in children.iter().enumerate() {
-            let width = cx.line_measure(c);
+            let policy = node.elements.attrs[c].sizing.width;
+            let width = cx.line_measure(c, policy);
             let before = greedy.break_before(width);
             if before {
                 line.finish(i, node, cx, charge);
@@ -64,10 +65,7 @@ impl WrapLine {
             }
             // Greedy includes signed gaps and fill minima. The splitter
             // accumulates just the fixed charges, in the same child order.
-            if line
-                .group
-                .charge(node.elements.attrs[c].sizing.width, width, width)
-            {
+            if line.group.charge(policy, width, width) {
                 if line.fills.is_empty() {
                     line.fills.start = i;
                 }
@@ -372,7 +370,9 @@ impl<const M: usize, const W: bool, const T: u8> LayoutBehaviour for Linear<M, W
         }
         let mut groups = Groups(children);
         let mut after_first = false;
-        while let Some(line) = groups.measured(W, cx.inner, break_gap, |c| cx.line_measure(c)) {
+        while let Some(line) = groups.measured(W, cx.inner, break_gap, |c| {
+            cx.line_measure(c, node.elements.attrs[c].sizing.width)
+        }) {
             cx.assign_group(line, available, charge, after_first, |cx, c| {
                 node.width_slot::<W>(cx, c)
             });

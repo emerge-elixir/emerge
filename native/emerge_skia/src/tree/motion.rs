@@ -657,17 +657,20 @@ impl Motion {
             // installation counter covers all edits and their readers.
             + if n > 0 { Edits::credit() } else { 0 }
     }
+    // Every effective attribute read passes here. Keep the two empty checks
+    // inline without bringing the hash lookups into every layout pass.
+    #[inline]
     pub fn get(&self, k: Key) -> Option<&Attrs> {
-        if !self.distributed.is_empty()
-            && let Some((_, _, a)) = self.distributed.get(&k)
-        {
-            return Some(a);
+        if self.tracks.is_empty() && self.distributed.is_empty() {
+            return None;
         }
-        if self.tracks.is_empty() {
-            None
-        } else {
-            self.tracks.get(&k).map(|t| &t.pose)
-        }
+        self.sampled(k)
+    }
+    fn sampled(&self, k: Key) -> Option<&Attrs> {
+        self.distributed
+            .get(&k)
+            .map(|(_, _, a)| a)
+            .or_else(|| self.tracks.get(&k).map(|t| &t.pose))
     }
     // Color-only state selection changes ink, not the sampled geometry or clock.
     pub fn select_style(&mut self, k: Key, mask: u8, c: &mut changes::Change) {

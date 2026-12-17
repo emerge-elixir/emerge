@@ -313,6 +313,10 @@ fn main() {
         output("chips", Scene::chips(1000), 960., shift.then_some(40));
         if shift {
             scroll();
+        } else {
+            for (name, scene, [width, _]) in mixed_rows() {
+                output(name, scene, width, None);
+            }
         }
         return;
     }

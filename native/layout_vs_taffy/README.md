@@ -9,6 +9,35 @@ scripts/performance-lock.sh exclusive taskset -c 12 native/layout_vs_taffy/targe
 
 Pick an available logical CPU or omit `taskset`. The build has the same Skia prerequisites as `native/emerge_skia`. No display, BEAM or GPU is used for measurement.
 
+## Cold WrappedRow layout
+
+First layout of 1,000 fills took **156.08 µs instead of 312.62 µs** (−50.1%). Ordinary chips improved **29.6%**. Emerge still measures and places every chip. Sizing an empty box directly costs less than looking up its intrinsic size, even on a memo hit.
+
+The default benchmark times only layout on detached native trees. To check **first refresh through collection** on the same chips, including mixed widths and all fills:
+
+```sh
+scripts/performance-lock.sh exclusive taskset -c 12 native/layout_vs_taffy/target/release/layout_vs_taffy --cold-output
+```
+
+This Emerge-only control uploads each fresh tree before timing. `collect` includes invalidation, layout, paint contexts, composition, projection and output packing, not sealing or rasterization. `plain` uses the benchmark boxes; `paint` gives every leaf a fill and click action. `export` separately copies absolute frames into reserved storage. See the [pass timings and work counts](../../plans/cold-wrapped-row.md) for a separate check on versioned session trees.
+
+Median of seven process medians, **µs**, alternating the [dense-fill baseline](#dense-fills-in-wrappedrow) and the cold-layout change under the exclusive lock. Identical runners, Linux x86-64, Ryzen 9 7950X, CPU 12, rustc 1.93.1. Taffy `f921168cf` times are from the candidate runs. All 23 scenes passed exact frame and undo checks in all 14 processes.
+
+| Chips | Fills | First layout before → after | Reduction | Taffy first | Plain first collection before → after | Painted first collection before → after |
+|---:|---|---:|---:|---:|---:|---:|
+| 1,000 | None | 230.42 → 162.16 | 29.6% | 132.38 | 518.46 → 430.97 | 790.22 → 696.05 |
+| 1,000 | First | 229.70 → 158.77 | 30.9% | 132.19 | 515.46 → 432.78 | 795.62 → 694.80 |
+| 1,000 | Every 8th | 242.68 → 159.54 | 34.3% | 130.88 | 527.26 → 430.85 | 811.46 → 696.28 |
+| 1,000 | Every 4th | 253.81 → 159.64 | 37.1% | 127.49 | 539.29 → 429.62 | 822.90 → 695.49 |
+| 1,000 | Every 2nd | 274.40 → 158.69 | 42.2% | 113.91 | 560.02 → 429.54 | 844.67 → 695.37 |
+| 64 | All | 21.23 → 10.59 | 50.1% | 6.27 | 39.79 → 28.53 | 57.71 → 45.81 |
+| 1,000 | All | 312.62 → 156.08 | 50.1% | 96.84 | 594.86 → 425.80 | 874.99 → 692.25 |
+| 4,096 | All | 1,475.36 → 825.03 | 44.1% | 423.52 | 2,813.80 → 2,127.28 | 4,143.03 → 3,365.78 |
+
+For 1,000 fills, first refresh through collection improved **28.4% plain and 20.9% painted**. Absolute export took 6.93 and 6.95 µs respectively. On first layout Emerge led on both feeds and all three nested trees. Taffy still led on every cold wrapping scene.
+
+Emerge had lower medians than Taffy on **all 38 retained updates**. Resizing 1,000 ordinary chips took 64.50 µs vs 102.17; resizing 1,000 fills took 79.44 vs 98.55. All layout and collection medians improved against the dense-fill baseline. No frame-export median changed by more than 1%. Results below predate this change.
+
 ## Dense fills in WrappedRow
 
 Resizing 1,000 fills took **98.23 µs**, down from **229.60 µs** (−57.2%). Taffy took 98.82 µs. That's effectively a tie: the two engines traded places across runs. Emerge still places every changed box, but [only the row runs Flow and Reflow](../../plans/dense-fill-wrapped-row.md#work-counts) when the assigned widths are final and the leaves' fixed heights are clean.

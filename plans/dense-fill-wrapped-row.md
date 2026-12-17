@@ -38,7 +38,7 @@ Separate release instrumentation, median µs over 200 alternating resizes after 
 | Every 2nd | 70.66 → 43.51 | 31.65 → 7.34 | 62.04 → 48.07 |
 | All | 95.99 → 41.84 | 55.72 → 7.16 | 76.00 → 49.15 |
 
-The 1,000-fill case went from 229.60 to 98.23 µs for layout, 342.52 to 210.30 µs through plain collection and 737.90 to 617.72 µs through painted collection. Taffy took 98.82 µs for layout. Emerge was faster in four of the seven processes; this is not a decisive lead. All rounds are included. Cold all-fill layout still took 3.2× as long as Taffy at this point: the first offers cannot reuse a settled leaf fit.
+The 1,000-fill case went from 229.60 to 98.23 µs for layout, 342.52 to 210.30 µs through plain collection and 737.90 to 617.72 µs through painted collection. Taffy took 98.82 µs for layout. Emerge was faster in four of the seven processes; this is not a decisive lead. All rounds are included. Cold all-fill layout still took 3.2× as long as Taffy at this point: the first offers cannot reuse a settled leaf fit. The [cold WrappedRow follow-up](cold-wrapped-row.md) measures that path separately.
 
 No layout, collection or export median regressed by more than 5%. The largest layout increase was 0.3% on one unweighted line; the largest collection increase was 3.1% on a painted balanced-tree height shift. Seven focused control pairs (32 warmups, 2,000 retained samples, no interleaved Taffy) measured isolated edits at 0.57 → 0.59 and 0.66 → 0.68 µs for 100 and 1,000 feed rows. Deep, balanced and wide resize took 0.86 → 0.87, 1.34 → 1.28 and 5.89 → 5.49 µs respectively.
 

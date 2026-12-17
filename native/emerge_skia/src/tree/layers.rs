@@ -149,6 +149,16 @@ pub(super) struct Demand {
     pub h: f32,
     pub min_w: f32,
 }
+impl Demand {
+    fn outer(self, b: BoxStyle, scale: f32) -> Self {
+        let [t, r, d, l] = b.padding.map(|v| pixels(v, scale));
+        Self {
+            min_w: b.width.resolve(self.min_w + (l + r), || scale),
+            w: b.width.resolve(self.w + (l + r), || scale),
+            h: b.height.resolve(self.h + (t + d), || scale),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct WidthOffer {
@@ -471,13 +481,13 @@ impl FlowCx<'_> {
     pub fn count_split(&mut self) {
         self.layers.width_work.splits += 1;
     }
-    pub fn measured_width(&self, c: Key) -> f32 {
+    pub fn measured_width(&self, c: Key, policy: Length) -> f32 {
         #[cfg(test)]
         {
             let reads = &self.layers.width_work.width_reads;
             reads.set(reads.get() + 1);
         }
-        if self.e.attrs[c].sizing.width.weight().is_some() {
+        if policy.weight().is_some() {
             // The fill's content operand is local, not the occupied extent.
             self.heights.for_child(self.layers, self.e, c).map_or_else(
                 || self.layers.measures[c].local.w,
@@ -489,20 +499,20 @@ impl FlowCx<'_> {
                 .w
         }
     }
-    pub fn line_measure(&self, c: Key) -> f32 {
+    pub fn line_measure(&self, c: Key, policy: Length) -> f32 {
         #[cfg(test)]
         {
             let reads = &self.layers.width_work.line_reads;
             reads.set(reads.get() + 1);
         }
-        if self.e.attrs[c].sizing.width.weight().is_some() {
+        if policy.weight().is_some() {
             self.layers.measures[c].local.min_w
-        } else if self.e.slots[c].shape.requests_fill_width(self.e, c) {
+        } else if policy == Length::Auto && self.e.slots[c].shape.requests_fill_width(self.e, c) {
             // An auto Column can claim the line. Non-left Text takes its assigned
             // box; it does not ask to break the line or redistribute its peers.
             self.inner
         } else {
-            self.measured_width(c)
+            self.measured_width(c, policy)
         }
     }
     pub fn offer_inner_width(&mut self, parent: Key) {
@@ -994,8 +1004,12 @@ impl Layers {
             self.offers.insert(k, next);
             false
         };
-        if old_break != break_before && e.parent_shape(k) == Some(Shape::WrappedRow) {
-            self.parent(Reflow, k, e);
+        if old_break != break_before
+            && let Some(parent) = e.layout_parent(k)
+            && e.slots[parent].shape == Shape::WrappedRow
+            && !self.jobs[Reflow as usize].contains(parent)
+        {
+            self.enqueue(Reflow, parent, e);
         }
     }
     // A row's assigned share is already the final local width. A clean,
@@ -1061,7 +1075,7 @@ impl Layers {
             self.placement_work.edges += 1;
         }
         let old = match self.placement.get_mut(k) {
-            Some(slot) if *slot != edge => Some(std::mem::replace(slot, edge)),
+            Some(slot) if *slot != edge => std::mem::replace(slot, edge),
             Some(_) => {
                 let site = match edge {
                     Placement::Box { .. } => return,
@@ -1073,13 +1087,21 @@ impl Layers {
                 }
                 return;
             }
-            None => self.placement.insert(k, edge),
+            None => {
+                self.placement.insert(k, edge);
+                // The first edge is consumed by the full mount job. A former
+                // Nearby root can also be entering ordinary placement.
+                if !self.jobs[Place as usize].contains(k) {
+                    self.enqueue(Place, k, e);
+                }
+                return;
+            }
         };
         if let (
-            Some(Placement::Box {
+            Placement::Box {
                 offset: prior,
                 height: before,
-            }),
+            },
             Placement::Box { offset, height },
         ) = (old, edge)
         {
@@ -1094,7 +1116,7 @@ impl Layers {
                 }
                 return;
             }
-        } else if old.is_some() {
+        } else {
             // A span can enter or leave a paragraph's coordinates without
             // changing its immediate parent or the numeric site rectangle.
             self.enqueue(PaintContext, k, e);
@@ -1505,11 +1527,13 @@ impl Layers {
         }
     }
     fn context(&mut self, e: &Elements, k: Key, initial: bool) {
-        let shape = e.slots[k].shape;
+        let m = &e.slots[k];
+        let shape = m.shape;
+        let attrs = &e.attrs[k];
         let inline_host = e.inline_host(k);
         let inner = if inline_host.is_none()
             && (shape == Shape::Column
-                || (shape.passes_cross_height() && e.slots[k].stats.own.height_reader))
+                || (shape.passes_cross_height() && m.stats.own.height_reader))
         {
             self.independent_inner(e, k)
         } else {
@@ -1534,21 +1558,15 @@ impl Layers {
                 inline_host.is_some(),
             );
         }
-        let text_align = e.attrs[k]
+        let parent = m.parent.map(|p| &self.context[p]);
+        let text_align = attrs
             .text_align
-            .or_else(|| e.slots[k].parent.map(|p| self.context[p].text_align))
+            .or_else(|| parent.map(|p| p.text_align))
             .unwrap_or_default();
         let spacing = text::Spacing::inherit(
-            e.slots[k]
-                .parent
-                .map(|p| self.context[p].spacing)
-                .unwrap_or_default(),
-            e.attrs[k].font_spacing,
-            |i| {
-                e.attrs[k].metric_scale(i + 1, ctx.scale, || {
-                    self.context[e.slots[k].parent.unwrap()].inputs.scale
-                })
-            },
+            parent.map(|p| p.spacing).unwrap_or_default(),
+            attrs.font_spacing,
+            |i| attrs.metric_scale(i + 1, ctx.scale, || parent.unwrap().inputs.scale),
         );
         let next = LayoutContext {
             inputs: ctx,
@@ -1557,11 +1575,10 @@ impl Layers {
             inner_offer: inner,
             text_align,
         };
-        let old = self.context.get(k).copied();
+        let old = self.context.insert(k, next);
         if old != Some(next) {
-            self.context.insert(k, next);
             let inputs_changed = old.is_none_or(|c| c.inputs != ctx || c.spacing != spacing);
-            if inputs_changed && e.attrs[k].animation.has_exit() {
+            if inputs_changed && attrs.animation.has_exit() {
                 self.exits.changed(k);
             }
             if initial {
@@ -1574,31 +1591,24 @@ impl Layers {
             let height_changed = old.and_then(|c| c.inner_offer) != inner;
             let site_changed = old.is_some_and(|c| c.inline_host != inline_host);
             if site_changed {
-                if e.slots[k].stats.own.height_reader
-                    || (shape == Shape::Text && e.attrs[k].multiline)
-                {
+                if m.stats.own.height_reader || (shape == Shape::Text && attrs.multiline) {
                     self.enqueue(Measure, k, e);
                 }
                 self.enqueue(Place, k, e);
                 self.enqueue(PaintContext, k, e);
             }
-            if height_changed
-                && shape.passes_cross_height()
-                && e.slots[k].stats.children.height_reader
-            {
+            if height_changed && shape.passes_cross_height() && m.stats.children.height_reader {
                 self.refresh_child_offers(e, k);
             }
-            if e.slots[k].shape == Shape::Paragraph
-                && old.is_none_or(|p| p.text_align != text_align)
-            {
+            if shape == Shape::Paragraph && old.is_none_or(|p| p.text_align != text_align) {
                 self.enqueue(Reflow, k, e);
             }
             if let Some(prev) = old
-                && e.slots[k].shape == Shape::Text
+                && shape == Shape::Text
                 && prev.text_align != text_align
             {
                 self.enqueue(PaintContext, k, e);
-                let width = e.attrs[k].sizing.width;
+                let width = attrs.sizing.width;
                 if prev.text_takes_offer(width) != next.text_takes_offer(width)
                     && !e.parent_shape(k).is_some_and(Shape::allots_width)
                 {
@@ -1612,21 +1622,17 @@ impl Layers {
                     }
                 }
             }
-            if (e.slots[k].shape.uses_glyphs() && inputs_changed) || scale_changed {
+            if (shape.uses_glyphs() && inputs_changed) || scale_changed {
                 self.enqueue(Measure, k, e);
             }
             if scale_changed {
                 self.invalidate_linear_operand(e, k);
-                if e.attrs[k].sizing.padding != [0.; 4]
+                if attrs.sizing.padding != [0.; 4]
                     && let Some(p) = inline_host
                 {
                     self.enqueue(Reflow, p, e);
                 }
-                if e.slots[k]
-                    .shape
-                    .cross_height_px(e.attrs[k].sizing)
-                    .is_some()
-                {
+                if shape.cross_height_px(attrs.sizing).is_some() {
                     self.invalidate_early_heights(e, k);
                 }
                 // The parent's offer reads the bound at the child's scale,
@@ -1639,19 +1645,19 @@ impl Layers {
                     if let Some(p) = e.layout_parent(k)
                         && e.slots[p].shape == Shape::WrappedColumn
                     {
-                        if moved(e.attrs[k].sizing.width)
+                        if moved(attrs.sizing.width)
                             && !matches!(e.attrs[p].sizing.width, Length::Px(_))
                         {
                             self.enqueue(Measure, p, e);
                         }
-                        if e.attrs[k].height_floor.is_some() {
+                        if attrs.height_floor.is_some() {
                             self.enqueue(Reflow, p, e);
                             if !matches!(e.attrs[p].sizing.width, Length::Px(_)) {
                                 self.enqueue(Measure, p, e);
                             }
                         }
                     }
-                    let b = e.attrs[k].sizing;
+                    let b = attrs.sizing;
                     self.invalidate_offer_readers(
                         e,
                         k,
@@ -1659,7 +1665,7 @@ impl Layers {
                         moved(b.height),
                     );
                 }
-                if e.slots[k].shape.offers_inner_height() {
+                if shape.offers_inner_height() {
                     self.enqueue(Place, k, e); // scaled padding/gap, even at equal fit
                 }
                 for p in [Flow, Reflow, PaintContext] {
@@ -1685,20 +1691,24 @@ impl Layers {
         }
     }
     fn child_demand(&self, e: &Elements, p: Key, c: Key, heights: HeightOffers) -> Demand {
-        let mut m = self.measures[c].occupied;
+        let Pair {
+            local,
+            occupied: mut m,
+        } = self.measures[c];
         if e.is_row_charge(c)
             && let Some(fit) = self.constrained_fit(c)
         {
             m.w = fit.size.w;
         }
-        let a = &e.attrs[c];
-        let host = e.slots[p].shape;
-        let local = self.measures[c].local;
-        let content_column = host == Shape::Column
+        let content_column = e.slots[p].shape == Shape::Column
             && matches!(
                 e.attrs[p].sizing.width,
                 Length::Content | Length::BoundedContent(_)
             );
+        if !content_column && matches!(heights, HeightOffers::Independent) {
+            return m;
+        }
+        let a = &e.attrs[c];
         if content_column && a.rotation.mixes_axes() && a.sizing.height.weight().is_some() {
             // A Column does not grow its content width to a turned child's
             // empty allocation. The occupied slot still advances and clips normally.
@@ -1731,6 +1741,11 @@ impl Layers {
                 h: pixels(h, scale),
                 min_w: w,
             };
+        }
+        // With no content, both intrinsic widths are just the resolved
+        // padding. Even a memo hit costs more than sizing the empty box.
+        if plain && e.slots[k].stats.direct == 0 {
+            return Demand::default().outer(b, scale);
         }
         let heights = self.child_heights(e, k, None);
         let key = plain
@@ -1779,12 +1794,7 @@ impl Layers {
                 gap: b.spacing.map(|v| pixels(v, scale)),
             },
         );
-        let [t, r, d, l] = b.padding.map(|v| pixels(v, scale));
-        Demand {
-            min_w: b.width.resolve(content.min_w + (l + r), || scale),
-            w: b.width.resolve(content.w + (l + r), || scale),
-            h: b.height.resolve(content.h + (t + d), || scale),
-        }
+        content.outer(b, scale)
     }
     pub(super) fn invalidate_linear_operand(&mut self, e: &Elements, k: Key) {
         let pass = match (e.slots[k].shape, e.attrs[k].motion_effect) {
@@ -1907,12 +1917,12 @@ impl Layers {
     fn measure(&mut self, e: &mut Elements, k: Key, initial: bool) {
         let c = self.context[k].inputs;
         let attrs = &e.attrs[k];
-        // A new leaf has no child shares or cross offers to clear. Literal
-        // axes need no projection from another site. Keep intrinsic_box for
+        // A new leaf has no child shares or cross offers to clear. Neither
+        // literal nor filling widths need projection at a fixed height. Keep
         // the shape's own work (including glyphs and editor metrics).
         if initial
             && e.slots[k].stats.direct == 0
-            && matches!(attrs.sizing.width, Length::Px(_))
+            && attrs.sizing.width.definite()
             && matches!(attrs.sizing.height, Length::Px(_))
             && !attrs.rotation.projects_box()
             && attrs.line_floor.is_none()
@@ -2136,12 +2146,16 @@ impl Layers {
     }
     fn width_for(&self, e: &Elements, k: Key, edge: Constraint, height: Option<f32>) -> Width {
         let b = e.attrs[k].sizing;
-        let scale = self.context[k].inputs.scale;
         let outer = if let Constraint::Imposed(w) = edge {
             w
         } else if matches!(b.width, Length::Px(_)) {
             // A pixel width needs no incoming offer, including before its Row's split.
             self.measures[k].local.w
+        } else if let Constraint::Assigned(w) = edge
+            && b.width.weight().is_some()
+        {
+            // The allocator has already applied the child's bounds and content.
+            w
         } else {
             self.resolved_width(
                 e,
@@ -2153,6 +2167,7 @@ impl Layers {
                 ),
             )
         };
+        let scale = self.context[k].inputs.scale;
         let [_, r, _, l] = b.padding.map(|v| pixels(v, scale));
         let inner = if !matches!(edge, Constraint::Imposed(_)) && Self::uses_single_column(e, k) {
             // Child offers use the single-column basis, never the packed width.
@@ -2410,10 +2425,11 @@ impl Layers {
         }
     }
     fn box_changed(&mut self, e: &Elements, k: Key) {
-        if e.attrs[k].animation.has_exit() || e.slots[k].stats.captures_fill() {
+        let attrs = &e.attrs[k];
+        if attrs.animation.has_exit() || e.slots[k].stats.captures_fill() {
             self.exits.changed(k);
         }
-        if e.attrs[k].scroll.port() {
+        if attrs.scroll.port() {
             self.scroll.resize(k);
         }
         self.site_changed(e, k);
@@ -2431,7 +2447,9 @@ impl Layers {
                 self.navigation_changed = true;
             }
         }
-        self.enqueue(PaintContext, k, e);
+        if !self.jobs[PaintContext as usize].contains(k) {
+            self.enqueue(PaintContext, k, e);
+        }
     }
     fn place(&mut self, e: &Elements, k: Key) {
         #[cfg(test)]
@@ -2441,7 +2459,8 @@ impl Layers {
                 self.paragraphs.assert_final_width(k, self.width[k].inner);
             }
         }
-        let rotation = e.attrs[k].rotation;
+        let attrs = &e.attrs[k];
+        let rotation = attrs.rotation;
         let placed = |size: Size, [x, y]: [f32; 2]| {
             let local = Rect {
                 x,
@@ -2461,7 +2480,7 @@ impl Layers {
                 Constraint::Natural
             };
             let size = Fit::local_at(&self.fit, e, k, height);
-            placed(size, slot.offset(host, size.turned(rotation), &e.attrs[k]))
+            placed(size, slot.offset(host, size.turned(rotation), attrs))
         } else {
             match self.placement[k] {
                 Placement::Inline(_) => {

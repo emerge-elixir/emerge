@@ -88,13 +88,13 @@ impl<'e> Mounted<'e, Children> {
         let width = self.elements.attrs[c].sizing.width;
         let slot = |content| Slot::new(self.elements, c, width, content);
         if !WRAP {
-            return slot(cx.measured_width(c));
+            return slot(cx.measured_width(c, width));
         }
         // Only a content operand in a fill expression needs the preferred
         // width as well as the line minimum.
-        let basis = cx.line_measure(c);
+        let basis = cx.line_measure(c, width);
         let content = if width.reads_fill_content() {
-            cx.measured_width(c)
+            cx.measured_width(c, width)
         } else {
             basis
         };

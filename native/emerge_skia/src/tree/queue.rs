@@ -91,6 +91,7 @@ impl<T: Copy + std::ops::BitOrAssign> WorkSet<T> {
         entry.value |= value;
     }
 
+    #[inline]
     pub fn pop(&mut self, direction: Direction) -> Option<(Key, T)> {
         if self.queued.is_empty() {
             return None;
@@ -106,27 +107,31 @@ impl<T: Copy + std::ops::BitOrAssign> WorkSet<T> {
         if head.is_none() {
             self.active[depth / BITS] &= !(1 << (depth % BITS));
             if !self.queued.is_empty() {
-                // Only an emptied extreme needs a scan. Skip whole empty
-                // words; popping another sibling never takes this path.
-                let first = self.shallow / BITS;
-                let mut words = self.active[first..=self.deep / BITS]
-                    .iter()
-                    .copied()
-                    .enumerate()
-                    .filter(|&(_, w)| w != 0);
-                match direction {
-                    Direction::ShallowFirst => {
-                        let (i, w) = words.next().expect("another active depth");
-                        self.shallow = (first + i) * BITS + w.trailing_zeros() as usize;
-                    }
-                    Direction::DeepFirst => {
-                        let (i, w) = words.next_back().expect("another active depth");
-                        self.deep = (first + i) * BITS + (BITS - 1 - w.leading_zeros() as usize);
-                    }
-                }
+                self.next_depth(direction);
             }
         }
         Some((k, entry.value))
+    }
+
+    // Only an emptied extreme needs a scan. Skip whole empty words;
+    // popping another sibling never takes this path.
+    fn next_depth(&mut self, direction: Direction) {
+        let first = self.shallow / BITS;
+        let mut words = self.active[first..=self.deep / BITS]
+            .iter()
+            .copied()
+            .enumerate()
+            .filter(|&(_, w)| w != 0);
+        match direction {
+            Direction::ShallowFirst => {
+                let (i, w) = words.next().expect("another active depth");
+                self.shallow = (first + i) * BITS + w.trailing_zeros() as usize;
+            }
+            Direction::DeepFirst => {
+                let (i, w) = words.next_back().expect("another active depth");
+                self.deep = (first + i) * BITS + (BITS - 1 - w.leading_zeros() as usize);
+            }
+        }
     }
 }
 
