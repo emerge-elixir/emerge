@@ -351,11 +351,13 @@ impl Layers {
         }
     }
     pub(super) fn uses_single_column(e: &Elements, k: Key) -> bool {
+        let m = &e.slots[k];
+        if m.shape != Shape::WrappedColumn {
+            return false;
+        }
         let w = e.attrs[k].sizing.width;
-        e.slots[k].shape.packs_width(w)
-            || (e.slots[k].shape == Shape::WrappedColumn
-                && w.reads_fill_content()
-                && e.slots[k].stats.children.width_sensitive_slot())
+        m.shape.packs_width(w)
+            || (w.reads_fill_content() && m.stats.children.width_sensitive_slot())
     }
     pub(super) fn single_inner(&self, e: &Elements, k: Key, w: f32) -> f32 {
         let b = e.attrs[k].sizing;
@@ -459,7 +461,8 @@ impl Layers {
         }
         let shape = e.slots[k].shape;
         let in_document = self.in_document_flow(e, k);
-        let b = e.attrs[k].sizing;
+        let a = &e.attrs[k];
+        let b = a.sizing;
         let defer_prose =
             shape.has_prose_sites() && matches!(b.height, Length::Px(_)) && !in_document;
         let child_edges = in_document
@@ -478,13 +481,13 @@ impl Layers {
         if child_edges {
             self.child_widths(e, k, width.inner, true, Basis::Independent);
         }
-        let f = if !child_edges {
-            Fit::from_heights(e, k, width.outer, self.measures[k].local.h.into(), 0.)
-        } else if in_document {
-            self.paragraphs.invalidate_lines(k);
-            Fit::from_heights(e, k, width.outer, self.measures[k].local.h.into(), 0.) // document supplies the bands
+        if in_document {
+            self.paragraphs.invalidate_lines(k); // document supplies the bands
+        }
+        let f = if !child_edges || in_document {
+            Fit::from_heights(a, width.outer, self.measures[k].local.h.into(), 0.)
         } else {
-            self.box_fit(e, k, width, Basis::Independent)
+            self.box_fit(e, k, width, Basis::Independent, a)
         };
         self.constrained.fits.insert(k, f);
         f
@@ -634,14 +637,14 @@ impl FlowCx<'_> {
     }
 }
 impl Fit {
-    pub(super) fn from_heights(e: &Elements, k: Key, w: f32, h: Heights, row_offer: f32) -> Self {
+    pub(super) fn from_heights(a: &Attrs, w: f32, h: Heights, row_offer: f32) -> Self {
         let local = Size {
             w,
             h: h.fit,
             min_h: h.min,
         };
         Fit {
-            size: local.turned(e.attrs[k].rotation),
+            size: local.turned(a.rotation),
             local,
             row_offer,
         }

@@ -146,6 +146,35 @@ fn dense_fill_resize_keeps_the_leaf_height_but_places_every_changed_box() {
 }
 
 #[test]
+fn one_share_only_covers_a_contiguous_run_of_equal_unbounded_weights() {
+    for weight in [1.5, f64::MAX, f64::from_bits(1)] {
+        let same = || weighted::weight(1, weight);
+        let ids = [2, 3, 4, 5, 6];
+        let wire = upload(&[
+            node(1, 2, block(&[vec![1, 0], number(4, -0.5)]), &ids),
+            node(2, 4, chip(12.), &[]),
+            node(3, 4, weighted::size(1, same()), &[]),
+            node(4, 4, weighted::size(1, same()), &[]),
+            node(5, 4, weighted::size(1, same()), &[]),
+            node(6, 4, chip(16.), &[]),
+        ]);
+        let mut actual = Tree::default();
+        actual.upload(&wire).unwrap();
+        for middle in [same(), px(1, 17.), weighted::weight(1, 3.), same()] {
+            actual.patch(&set(4, 4, weighted::size(1, middle))).unwrap();
+            for width in [95., 117., 95.] {
+                actual.layout(width, 120., 1.25).unwrap();
+                let mut reference = Tree::default();
+                reference.layers.force_general_wrap = true;
+                reference.upload(&actual.encode()).unwrap();
+                reference.layout(width, 120., 1.25).unwrap();
+                compare(&actual, &reference);
+            }
+        }
+    }
+}
+
+#[test]
 fn changed_shares_do_not_mask_other_inputs_or_skip_child_and_nearby_offers() {
     let tile = |h, pad: f64, turn| {
         block(&[

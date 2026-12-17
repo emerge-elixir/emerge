@@ -83,9 +83,10 @@ impl Fit {
         e: &Elements,
         k: Key,
         edge: Constraint,
+        a: &Attrs,
     ) -> f32 {
         let fit = fits[k].local;
-        let style = e.attrs[k].sizing;
+        let style = a.sizing;
         if e.slots[k].shape == Shape::Image && style.width_from_height() {
             return shapes::image_width_at_height(e, k, edge.resolve_height(e, k, fit.h))
                 .unwrap_or(fit.w);
@@ -102,26 +103,32 @@ impl Fit {
             |c, edge| Self::width_at(fits, e, c, edge),
         )
     }
-    fn local_at(fits: &SecondaryMap<Key, Self>, e: &Elements, k: Key, edge: Constraint) -> Size {
+    fn local_at(
+        fits: &SecondaryMap<Key, Self>,
+        e: &Elements,
+        k: Key,
+        edge: Constraint,
+        a: &Attrs,
+    ) -> Size {
         let local = fits[k].local;
+        let edge = edge.for_height(a.sizing.height);
         // A definite width rules out both late column packing and deriving
         // image width from the height offer.
-        if edge == Constraint::Natural && e.attrs[k].sizing.width.definite() {
+        if edge == Constraint::Natural && a.sizing.width.definite() {
             return local;
         }
         Size {
-            w: Self::local_width_at(fits, e, k, edge),
-            h: edge.resolve_height(e, k, local.h),
+            w: Self::local_width_at(fits, e, k, edge, a),
+            h: edge.resolve(e, k, a.sizing.height, local.h),
             ..local
         }
     }
     fn width_at(fits: &SecondaryMap<Key, Self>, e: &Elements, k: Key, edge: Constraint) -> f32 {
-        if e.attrs[k].rotation.projects_box() {
-            Self::local_at(fits, e, k, edge)
-                .turned(e.attrs[k].rotation)
-                .w
+        let a = &e.attrs[k];
+        if a.rotation.projects_box() {
+            Self::local_at(fits, e, k, edge, a).turned(a.rotation).w
         } else {
-            Self::local_width_at(fits, e, k, edge)
+            Self::local_width_at(fits, e, k, edge, a)
         }
     }
 }
@@ -190,6 +197,13 @@ impl Constraint {
             Self::Available(_) if policy.weight().is_none() => Self::Natural,
             other => other,
         }
+    }
+    fn same_height(self, next: Self, e: &Elements, k: Key) -> bool {
+        if self == next {
+            return true;
+        }
+        let policy = e.attrs[k].sizing.height;
+        self.for_height(policy) == next.for_height(policy)
     }
     pub(super) fn resolve_height(self, e: &Elements, k: Key, fit: f32) -> f32 {
         let policy = e.attrs[k].sizing.height;
@@ -622,18 +636,16 @@ impl PlaceCx<'_> {
     }
     // A definite width rules out both late image sizing and column packing.
     // Without a turn or a height share a WrappedRow uses the natural fit as-is.
-    pub fn settled_wrap_slot(&self, k: Key) -> bool {
+    pub fn settled_wrap_slot(&self, a: &Attrs) -> bool {
         #[cfg(test)]
         if self.layers.force_general_wrap {
             return false;
         }
-        let a = &self.e.attrs[k];
         a.sizing.width.definite()
             && !a.rotation.projects_box()
             && a.sizing.height.weight().is_none()
     }
-    pub fn intrinsic_turn_height(&self, k: Key) -> Option<f32> {
-        let a = &self.e.attrs[k];
+    pub fn intrinsic_turn_height(&self, k: Key, a: &Attrs) -> Option<f32> {
         // The peer inside this card fits at the width left by its projected
         // art. Its later lines cannot increase the height that chose that
         // width. Use the same evaluated cap for the occupied slot and advance.
@@ -651,7 +663,8 @@ impl PlaceCx<'_> {
         self.layers.measures[k].local.h
     }
     pub fn occupied_at(&self, c: Key, edge: Constraint) -> Size {
-        Fit::local_at(&self.layers.fit, self.e, c, edge).turned(self.e.attrs[c].rotation)
+        let a = &self.e.attrs[c];
+        Fit::local_at(&self.layers.fit, self.e, c, edge, a).turned(a.rotation)
     }
     pub fn declared_shares(&self, k: Key) -> Option<shapes::FillShares> {
         self.layers.height_shares.get(k).copied()
@@ -1105,8 +1118,7 @@ impl Layers {
             Placement::Box { offset, height },
         ) = (old, edge)
         {
-            let policy = e.attrs[k].sizing.height;
-            if before.for_height(policy) == height.for_height(policy) {
+            if before.same_height(height, e, k) {
                 // A queued resize or full solve already reads this final offset.
                 if offset != prior && !self.jobs[Place as usize].contains(k) {
                     // Box offers only cross ordinary edges in the active rank. All
@@ -1825,10 +1837,13 @@ impl Layers {
     // child's preferred width before Measure, or its wrapped height before
     // Reflow. Refresh the installed curve, not the result of the layout pass.
     fn refresh_length_operand(&mut self, e: &mut Elements, k: Key, i: usize) {
-        let effect = e.attrs[k].motion_effect;
+        if e.attrs.version.is_none() {
+            return;
+        }
+        let a = &e.attrs[k];
+        let effect = a.motion_effect;
         if i == 0
-            && e.attrs.version.is_some()
-            && e.attrs[k].reflow_change() == Some(0)
+            && a.reflow_change() == Some(0)
             && e.attrs.authored(k).sizing.width == Length::Content
         {
             let w = self.natural_measure(e, k, 0).w;
@@ -1846,11 +1861,8 @@ impl Layers {
             }
             _ => return,
         };
-        if e.attrs.version.is_none() {
-            return;
-        }
         let scale = self.context[k].inputs.scale;
-        let b = e.attrs[k].sizing;
+        let b = a.sizing;
         let opening = effect == MotionEffect::OpeningHeight;
         let column =
             opening || effect == MotionEffect::ContentHeight && e.slots[k].shape == Shape::Column;
@@ -2261,8 +2273,8 @@ impl Layers {
             layers: self,
         }
     }
-    fn box_fit(&mut self, e: &Elements, k: Key, width: Width, basis: Basis) -> Fit {
-        let height = e.attrs[k].sizing.height;
+    fn box_fit(&mut self, e: &Elements, k: Key, width: Width, basis: Basis, a: &Attrs) -> Fit {
+        let height = a.sizing.height;
         // A fixed box needs no content fit. Use the current declaration, not
         // Measure's height: a content animation can bind its first pixel value
         // just before Reflow. Prose still owes fragments and inline sites.
@@ -2270,20 +2282,21 @@ impl Layers {
             && !e.slots[k].shape.has_prose_sites()
         {
             let h = pixels(px, self.context[k].inputs.scale);
-            return Fit::from_heights(e, k, width.outer, h.into(), 0.);
+            return Fit::from_heights(a, width.outer, h.into(), 0.);
         }
         let mut cx = self.reflow_context(e, k, basis, height);
         let heights = e.slots[k].shape.reflow(e, k, &mut cx);
-        Fit::from_heights(e, k, width.outer, heights, cx.row_offer)
+        Fit::from_heights(a, width.outer, heights, cx.row_offer)
     }
     fn reflow(&mut self, e: &mut Elements, k: Key, initial: bool) {
         let n = &e.slots[k];
-        let b = e.attrs[k].sizing;
+        let a = &e.attrs[k];
+        let b = a.sizing;
         let width = self.width[k];
         // Resolve the natural operand with the current width. Reuse the sites
         // that this ordinary pass produced; never lay out a paragraph twice.
-        let known = if e.attrs.version.is_some()
-            && e.attrs[k].reflow_change() == Some(1)
+        let (known, a) = if e.attrs.version.is_some()
+            && a.reflow_change() == Some(1)
             && e.attrs.authored(k).sizing.height == Length::Content
         {
             let scale = self.context[k].inputs.scale;
@@ -2294,10 +2307,14 @@ impl Layers {
             let offer = cx.row_offer;
             e.attrs.motion.reflow_operand(k, 1, content / scale);
             self.constrained.discard(k);
-            let h = e.attrs[k].sizing.height.resolve(content, || scale);
-            Some(Fit::from_heights(e, k, width.outer, h.into(), offer))
+            let sampled = &e.attrs[k];
+            let h = sampled.sizing.height.resolve(content, || scale);
+            (
+                Some(Fit::from_heights(sampled, width.outer, h.into(), offer)),
+                sampled,
+            )
         } else {
-            self.use_fit(k, width)
+            (self.use_fit(k, width), a)
         };
         if self.in_document_flow(e, k)
             && n.parent
@@ -2308,7 +2325,7 @@ impl Layers {
             self.parent(Reflow, k, e);
             return;
         }
-        let next = known.unwrap_or_else(|| self.box_fit(e, k, width, Basis::Offered));
+        let next = known.unwrap_or_else(|| self.box_fit(e, k, width, Basis::Offered, a));
         let Fit {
             size: fit, local, ..
         } = next;
@@ -2328,7 +2345,7 @@ impl Layers {
         {
             self.enqueue(Place, k, e);
         }
-        if e.attrs[k].rotation.mixes_axes()
+        if a.rotation.mixes_axes()
             && b.height.reads_fill_content()
             && previous.is_none_or(|f| f.local.h != local.h)
             && e.parent_shape(k).is_some_and(Shape::allots_height)
@@ -2337,7 +2354,7 @@ impl Layers {
             self.parent(Place, k, e);
         }
         if n.shape.packs_width(b.width)
-            || (e.attrs[k].rotation.mixes_axes() && previous.is_none_or(|f| f.local != local))
+            || (a.rotation.mixes_axes() && previous.is_none_or(|f| f.local != local))
         {
             self.packed_width_reader(e, k);
         }
@@ -2419,13 +2436,12 @@ impl Layers {
             site.width = self.fit[k].local.w;
             self.frames[k].get_mut().width = site.width;
             self.exits.visual_changed(k);
-            self.box_changed(e, k);
+            self.box_changed(e, k, &e.attrs[k]);
         } else {
             self.site_changed(e, k);
         }
     }
-    fn box_changed(&mut self, e: &Elements, k: Key) {
-        let attrs = &e.attrs[k];
+    fn box_changed(&mut self, e: &Elements, k: Key, attrs: &Attrs) {
         if attrs.animation.has_exit() || e.slots[k].stats.captures_fill() {
             self.exits.changed(k);
         }
@@ -2479,7 +2495,7 @@ impl Layers {
             } else {
                 Constraint::Natural
             };
-            let size = Fit::local_at(&self.fit, e, k, height);
+            let size = Fit::local_at(&self.fit, e, k, height, attrs);
             placed(size, slot.offset(host, size.turned(rotation), attrs))
         } else {
             match self.placement[k] {
@@ -2495,7 +2511,7 @@ impl Layers {
                         } else {
                             document::BLOCK_HEIGHT
                         };
-                        let size = Fit::local_at(&self.fit, e, k, edge);
+                        let size = Fit::local_at(&self.fit, e, k, edge, attrs);
                         Rect {
                             width: size.w,
                             height: size.h,
@@ -2507,7 +2523,7 @@ impl Layers {
                     (slot, local)
                 }
                 Placement::Box { offset, height } => {
-                    placed(Fit::local_at(&self.fit, e, k, height), offset)
+                    placed(Fit::local_at(&self.fit, e, k, height, attrs), offset)
                 }
             }
         };
@@ -2539,7 +2555,7 @@ impl Layers {
         if resized || changed {
             frame.width = slot.width;
             frame.height = slot.height;
-            self.box_changed(e, k);
+            self.box_changed(e, k, attrs);
         }
         // Nearby already consumed the settled extents above. A leaf has no
         // outgoing offers, so don't load its context and row basis again.

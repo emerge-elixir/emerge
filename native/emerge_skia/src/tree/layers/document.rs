@@ -25,8 +25,8 @@ pub(super) fn intrinsic_edge(e: &Elements, c: Key, local: Demand) -> Constraint 
 }
 fn float_size(e: &Elements, c: Key, local: Demand, fits: &SecondaryMap<Key, Fit>) -> FloatSize {
     let wanted = float_demand(e, c, local);
-    let size =
-        Fit::local_at(fits, e, c, Constraint::Available(wanted[1])).turned(e.attrs[c].rotation);
+    let a = &e.attrs[c];
+    let size = Fit::local_at(fits, e, c, Constraint::Available(wanted[1]), a).turned(a.rotation);
     FloatSize {
         wanted,
         outer: [size.w, size.h],
@@ -124,8 +124,9 @@ impl Layers {
         let h = if paragraph {
             self.document_paragraph(e, c, [x, y], basis)
         } else {
-            Fit::local_at(basis.fits(self), e, c, BLOCK_HEIGHT)
-                .turned(e.attrs[c].rotation)
+            let a = &e.attrs[c];
+            Fit::local_at(basis.fits(self), e, c, BLOCK_HEIGHT, a)
+                .turned(a.rotation)
                 .h
         };
         Rect {

@@ -23,6 +23,28 @@ scripts/performance-lock.sh exclusive taskset -c 12 "$bench" --live --output
 
 The three Emerge-only controls measure first refresh, retained resize, and height shifts or scrolling through output collection. `plain` uses the benchmark boxes; `paint` gives every leaf a fill and click action. Neither includes sealing or rasterization. `export` separately copies absolute frames into reserved storage.
 
+**Live first layout took 50.3% less time for 1,000 ordinary chips and 52.0% less for 1,000 fills.** Layout reuses the effective declaration within each operation, and the immutable directory now visits only the digits that distinguish keys. This cut [directory page visits](../../plans/versioned-layout.md#work-counts) by 90% on the all-fill case without adding a per-node cache.
+
+Median of seven process medians, **µs**, alternating the [cold WrappedRow baseline](#cold-wrappedrow-layout) and the versioned lookup change under the exclusive lock. Identical `--live` runners, Linux x86-64, Ryzen 9 7950X, CPU 12, rustc 1.93.1. Taffy `f921168cf` times are from the candidate runs. All 23 scenes passed exact frame and undo checks in all 14 processes.
+
+| Live scene | First layout before → after | Taffy first | Resize before → after | Taffy resize |
+|---|---:|---:|---:|---:|
+| 1,000 ordinary chips | 351.53 → 174.74 | 129.75 | 138.98 → 71.25 | 100.35 |
+| 1,000 chips, first fills | 350.48 → 174.89 | 130.22 | 138.14 → 72.65 | 101.13 |
+| 1,000 chips, every 8th fills | 357.54 → 177.59 | 130.21 | 149.36 → 78.39 | 103.57 |
+| 1,000 chips, half fill | 357.98 → 177.77 | 112.84 | 165.18 → 88.38 | 98.03 |
+| 64 fills | 23.62 → 11.02 | 6.43 | 12.07 → 5.63 | 6.10 |
+| 1,000 fills | 353.35 → 169.69 | 96.26 | 179.43 → 90.25 | 97.10 |
+| 4,096 fills | 1,454.39 → 761.82 | 421.86 | 738.24 → 408.64 | 419.15 |
+| Feed, 6,001 nodes | 2,937.26 → 1,670.76 | 2,466.72 | 1,862.18 → 996.73 | 1,031.29 |
+| Wide, 10,101 nodes | 3,966.69 → 1,973.93 | 2,718.34 | 11.19 → 6.33 | 776.14 |
+
+Live Emerge went from **14 to 38 of 38 retained updates** faster than Taffy by median. The margins were small on 4,096-fill resize and large-feed resize. On first layout Emerge led on both feeds and all three nested trees, up from two of 23 scenes. Taffy still led on all 18 cold wrapping scenes.
+
+The gains held through collection. For 1,000 fills, first refresh fell from 814.10 to 517.32 µs plain (−36.5%) and 1,232.60 to 821.27 µs painted (−33.4%). Retained resize through collection fell from 341.46 to 208.53 µs plain and 949.40 to 663.07 µs painted. All 69 live collection medians improved. The largest increase in separate frame export was 3.4%.
+
+In [matched detached runs](../../plans/versioned-layout.md#release-results-and-controls), first layout fell from 155.92 to 137.21 µs for 1,000 ordinary chips and 153.38 to 132.57 µs for 1,000 fills. Detached Emerge also led on 38 of 38 retained updates and five of 23 first layouts. The sections below report earlier stages, measured on detached trees.
+
 ## Cold WrappedRow layout
 
 First layout of 1,000 fills took **156.08 µs instead of 312.62 µs** (−50.1%). Ordinary chips improved **29.6%**. Emerge still measures and places every chip. Sizing an empty box directly costs less than looking up its intrinsic size, even on a memo hit.

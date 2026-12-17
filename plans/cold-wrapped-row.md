@@ -35,7 +35,7 @@ Separate release probes, µs, 41 fresh samples after ten warmups. Each pass has 
 | Every 2nd | 36.75 → 24.17 | 83.85 → 27.93 | 59.83 → 35.50 | 33.56 → 29.41 | 64.79 → 45.80 |
 | All | 36.80 → 24.00 | 130.32 → 29.58 | 56.27 → 33.46 | 33.69 → 29.47 | 63.35 → 45.61 |
 
-A separate session probe installed the same native wire via `Publisher` into `Tree::for_session` **before** timing. It checked the first frames against Taffy too. Unlike the standalone benchmark's detached trees, the live tree resolves versioned declarations. First layout improved from 527 to 373 µs for 1,000 ordinary chips and 661 to 366 µs for all fills. This is a diagnostic pair, not part of the detached comparison. In the live all-fill case Reflow and Place alone still took 82 and 115 µs, versus 29 and 46 detached.
+A separate session probe installed the same native wire via `Publisher` into `Tree::for_session` **before** timing. It checked the first frames against Taffy too. Unlike the standalone benchmark's detached trees, the live tree resolves versioned declarations. First layout improved from 527 to 373 µs for 1,000 ordinary chips and 661 to 366 µs for all fills. This is a diagnostic pair, not part of the detached comparison. In the live all-fill case Reflow and Place alone still took 82 and 115 µs, versus 29 and 46 detached. The [versioned layout follow-up](versioned-layout.md) profiles those reads and adds a reproducible `--live` comparison.
 
 ## Release results and controls
 

@@ -41,6 +41,7 @@ impl Greedy {
 struct WrapLine {
     start: usize,
     fills: std::ops::Range<usize>,
+    uniform: Option<f64>,
     group: fill::Group,
 }
 impl WrapLine {
@@ -68,6 +69,9 @@ impl WrapLine {
             if line.group.charge(policy, width, width) {
                 if line.fills.is_empty() {
                     line.fills.start = i;
+                    line.uniform = policy.weight();
+                } else if line.fills.end != i || line.uniform != policy.weight() {
+                    line.uniform = None;
                 }
                 line.fills.end = i + 1;
             } else {
@@ -77,9 +81,13 @@ impl WrapLine {
         line.finish(children.len(), node, cx, charge);
     }
     fn finish(self, end: usize, node: &Mounted<'_, Children>, cx: &mut FlowCx<'_>, charge: f32) {
+        if self.fills.is_empty() {
+            return;
+        }
         let before = self.start != 0 && self.fills.start == self.start;
         let bounded = self.group.bounded;
-        let fills = node.data()[self.fills]
+        let range = &node.data()[self.fills];
+        let fills = range
             .iter()
             .filter_map(|&c| node.elements.attrs[c].sizing.width.weight().map(|w| (c, w)));
         let Some(shares) = self.group.split(cx.inner, charge, end - self.start, || {
@@ -89,6 +97,15 @@ impl WrapLine {
         };
         #[cfg(test)]
         cx.count_split();
+        // A contiguous run of equal weights with no floors or caps needs
+        // only one share. Don't read the declarations again to filter it.
+        if !bounded && let Some(weight) = self.uniform {
+            let width = shares.share(weight);
+            for (i, &c) in range.iter().enumerate() {
+                cx.assign_width(c, width, i == 0 && before);
+            }
+            return;
+        }
         for (i, (c, weight)) in fills.enumerate() {
             // No floor, cap or formula on the line: the share is the offer.
             let width = if bounded {
@@ -224,19 +241,25 @@ impl<const M: usize, const W: bool, const T: u8> Linear<M, W, T> {
         line: &[Key],
         room: Option<f32>,
         spacing: MainSpacing,
-        alignment: impl Fn(Key) -> Alignment,
+        e: &Elements,
         cx: &mut PlaceCx<'_>,
-        resolve: impl Fn(Key, &PlaceCx<'_>) -> ResolvedSlot,
-        mut put: impl FnMut(&mut PlaceCx<'_>, Key, f32, f32, Constraint),
+        resolve: impl Fn(Key, &Attrs, &PlaceCx<'_>) -> ResolvedSlot,
+        mut put: impl FnMut(&mut PlaceCx<'_>, Key, &Attrs, f32, ResolvedSlot),
     ) -> f32 {
         use Alignment::{Center, End, Start};
         let even = spacing == MainSpacing::Even;
-        let zone = |c| if even { Start } else { alignment(c) };
+        let zone = |a: &Attrs| {
+            if even {
+                Start
+            } else {
+                a.align[M].unwrap_or_default()
+            }
+        };
         let gap = match spacing {
             MainSpacing::Fixed(gap) => scale::pixels(gap, cx.scale),
-            MainSpacing::Even => {
-                Self::even_gap(line, room.unwrap_or_default(), |c| resolve(c, cx).charge)
-            }
+            MainSpacing::Even => Self::even_gap(line, room.unwrap_or_default(), |c| {
+                resolve(c, &e.attrs[c], cx).charge
+            }),
         };
         let (mut start, mut center, mut end) = (
             Cursor::at(0.),
@@ -244,20 +267,22 @@ impl<const M: usize, const W: bool, const T: u8> Linear<M, W, T> {
             Cursor::at(room.unwrap_or_default()),
         );
         let mut widest = 0f32;
-        let mut place = |c, z, cursor: &mut Cursor, cx: &mut PlaceCx<'_>| {
-            let slot = resolve(c, cx);
+        let mut place = |c, a: &Attrs, z, cursor: &mut Cursor, cx: &mut PlaceCx<'_>| {
+            let slot = resolve(c, a, cx);
             let at = Self::advance(cursor, slot.advance, gap, z, even);
-            put(cx, c, at, slot.cross, slot.height);
             widest = widest.max(slot.cross);
+            put(cx, c, a, at, slot);
         };
         let (mut centers, mut ends) = (&line[..0], &line[..0]);
-        for (i, &c) in line.iter().enumerate() {
-            match zone(c) {
-                Start => place(c, Start, &mut start, cx),
+        // Zone, allocation and cross alignment all read the same declaration.
+        let item = |&c: &Key| (c, &e.attrs[c]);
+        for (i, (c, a)) in line.iter().map(item).enumerate() {
+            match zone(a) {
+                Start => place(c, a, Start, &mut start, cx),
                 End => ends = &line[..=i],
                 Center => {
                     if room.is_some() {
-                        Self::advance(&mut center, resolve(c, cx).charge, gap, Center, even);
+                        Self::advance(&mut center, resolve(c, a, cx).charge, gap, Center, even);
                     }
                     centers = &line[..=i];
                 }
@@ -269,20 +294,20 @@ impl<const M: usize, const W: bool, const T: u8> Linear<M, W, T> {
             // actual end. Interleaved zones still paint in declaration order.
             for (members, z) in [(ends, End), (centers, Center)] {
                 let mut cursor = Cursor::at(start.edge);
-                for &c in members.iter().filter(|&&c| zone(c) == z) {
-                    place(c, Start, &mut cursor, cx);
+                for (c, a) in members.iter().map(item).filter(|(_, a)| zone(a) == z) {
+                    place(c, a, Start, &mut cursor, cx);
                 }
             }
             return widest;
         }
-        for &c in ends.iter().rev().filter(|&&c| zone(c) == End) {
-            place(c, End, &mut end, cx);
+        for (c, a) in ends.iter().rev().map(item).filter(|(_, a)| zone(a) == End) {
+            place(c, a, End, &mut end, cx);
         }
         if !centers.is_empty() {
             let free = (end.edge - start.edge) - center.edge;
             center = Cursor::at(start.edge + free.max(0.) * 0.5);
-            for &c in centers.iter().filter(|&&c| zone(c) == Center) {
-                place(c, Center, &mut center, cx);
+            for (c, a) in centers.iter().map(item).filter(|(_, a)| zone(a) == Center) {
+                place(c, a, Center, &mut center, cx);
             }
         }
         widest
@@ -440,8 +465,10 @@ impl<const M: usize, const W: bool, const T: u8> LayoutBehaviour for Linear<M, W
         Heights { fit, min }
     }
     fn place_children(node: Mounted<'_, Children>, cx: &mut PlaceCx<'_>) {
-        let style = node.attrs().sizing;
-        let spacing = node.attrs().main_spacing(M);
+        let attrs = node.attrs();
+        let style = attrs.sizing;
+        let spacing = attrs.main_spacing(M);
+        let scroll = attrs.scroll;
         let children = node.data();
         let e = node.elements;
         let area = cx.padded_area(style);
@@ -486,9 +513,9 @@ impl<const M: usize, const W: bool, const T: u8> LayoutBehaviour for Linear<M, W
             } else {
                 None
             };
-            let resolved = |c: Key, cx: &PlaceCx<'_>| {
+            let resolved = |c: Key, a: &Attrs, cx: &PlaceCx<'_>| {
                 let fit = cx.child(c);
-                if M == X && W && cx.settled_wrap_slot(c) {
+                if M == X && W && cx.settled_wrap_slot(a) {
                     return ResolvedSlot {
                         charge: fit.w,
                         advance: fit.w,
@@ -496,17 +523,17 @@ impl<const M: usize, const W: bool, const T: u8> LayoutBehaviour for Linear<M, W
                         height: Constraint::Natural,
                     };
                 }
-                let height = e.attrs[c].sizing.height;
+                let height = a.sizing.height;
                 let (h, edge) = if M == Y {
                     let allotted = split
                         .and_then(|s| s.offer(slot(c, cx)))
                         .or_else(|| height.weight().map(|_| cx.local_height(c)));
                     let edge = allotted.map_or(Constraint::Natural, Constraint::Assigned);
                     (allotted.unwrap_or(fit.h), edge)
-                } else if let Some(h) = cx.intrinsic_turn_height(c) {
+                } else if let Some(h) = cx.intrinsic_turn_height(c, a) {
                     (h, Constraint::Assigned(h))
                 } else if height.weight().is_some()
-                    && (W || e.attrs[c].align[Y].is_some_and(|a| a != Alignment::Start))
+                    && (W || a.align[Y].is_some_and(|a| a != Alignment::Start))
                 {
                     let offer = if W && !style.height.definite() {
                         cx.row_offer
@@ -525,11 +552,11 @@ impl<const M: usize, const W: bool, const T: u8> LayoutBehaviour for Linear<M, W
                         },
                     )
                 };
-                let [advance, cross] = if e.attrs[c].rotation.projects_box() {
+                let [advance, cross] = if a.rotation.projects_box() {
                     let occupied = cx.occupied_at(c, edge);
                     let w = if M == X
                         && (W || style.width.definite())
-                        && e.attrs[c].sizing.width.weight().is_some()
+                        && a.sizing.width.weight().is_some()
                     {
                         cx.local_child(c).w // A splitting Row advances by the assigned width.
                     } else {
@@ -555,17 +582,16 @@ impl<const M: usize, const W: bool, const T: u8> LayoutBehaviour for Linear<M, W
                     height: edge,
                 }
             };
-            let align = |c: Key| e.attrs[c].align[1 - M].unwrap_or_default();
-            let interval = if W && line.iter().any(|&c| align(c) != Alignment::Start) {
+            let align = |a: &Attrs| a.align[1 - M].unwrap_or_default();
+            let interval = if W && line.iter().any(|&c| align(&e.attrs[c]) != Alignment::Start) {
                 line.iter()
-                    .map(|&c| resolved(c, cx).cross)
+                    .map(|&c| resolved(c, &e.attrs[c], cx).cross)
                     .fold(0., f32::max)
             } else {
                 cross_room
             };
             // If the end zone were anchored to an overflowing viewport, it
             // would overlap earlier siblings or start before reachable content.
-            let scroll = node.attrs().scroll;
             let main_room = if M == Y && !W && scroll.port() && spacing != MainSpacing::Even {
                 None
             } else if scroll.enabled[M]
@@ -574,10 +600,14 @@ impl<const M: usize, const W: bool, const T: u8> LayoutBehaviour for Linear<M, W
                     .iter()
                     .any(|&c| e.attrs[c].align[M].unwrap_or_default() != Alignment::Start)
             {
-                Some(main_room.max(
-                    line.iter().map(|&c| resolved(c, cx).advance).sum::<f32>()
-                        + gap[M] * line.len().saturating_sub(1) as f32,
-                ))
+                Some(
+                    main_room.max(
+                        line.iter()
+                            .map(|&c| resolved(c, &e.attrs[c], cx).advance)
+                            .sum::<f32>()
+                            + gap[M] * line.len().saturating_sub(1) as f32,
+                    ),
+                )
             } else {
                 Some(main_room)
             };
@@ -585,13 +615,15 @@ impl<const M: usize, const W: bool, const T: u8> LayoutBehaviour for Linear<M, W
                 line,
                 main_room,
                 spacing,
-                |c| e.attrs[c].align[M].unwrap_or_default(),
+                e,
                 cx,
                 resolved,
-                |cx, c, pos, across, edge| {
-                    let offset =
-                        Self::axes([pos, cross + scroll.align(1 - M, align(c), interval, across)]);
-                    cx.place(c, [area.x + offset[0], area.y + offset[1]], edge);
+                |cx, c, a, pos, slot| {
+                    let offset = Self::axes([
+                        pos,
+                        cross + scroll.align(1 - M, align(a), interval, slot.cross),
+                    ]);
+                    cx.place(c, [area.x + offset[0], area.y + offset[1]], slot.height);
                 },
             );
             cross = coordinate((cross + occupied_cross) + gap[1 - M]);
