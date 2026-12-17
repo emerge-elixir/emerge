@@ -367,6 +367,9 @@ and the historical rollout. No extension or family bits are exchanged.
   fields, including gradients, shadows and SVG tint on an SVG foreground,
   without layout transforms, scroll tracking, entrance or exit. Store Slider
   operands (`80`–`83`) together, separately from material growth.
+  On layout containers and editors, a paint-only change can also accompany
+  regular font metrics (`16`, `49`, `50`). Keep the sampled strike demand
+  independent of inherited brushes and opacity groups.
 - **Interaction (`46`, `59`, `60`).** On supported scalar tracks, apply solid
   background, font and border colors and opacity over the current sample, in
   hover, focus, pressed order. These overrides do not own clocks. They mask

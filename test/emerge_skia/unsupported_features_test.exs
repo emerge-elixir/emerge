@@ -1091,7 +1091,7 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     assert %{width: {:px, 40}, scrollbar_y: true, on_click: _, mouse_over: _} = assigned.attrs
   end
 
-  test "a regular material with font metrics keeps its table but cannot take a second width clock" do
+  test "a regular material with font metrics can pair with paint but not a width change" do
     run =
       Animation.animate(
         [
@@ -1102,26 +1102,32 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
         :linear
       )
 
-    tree =
+    build = fn targets ->
       el(
         [
-          Animation.change([width(px(40))], 400, :linear),
+          Animation.change(targets, 400, :linear),
           run,
           Interactive.mouse_over([Font.color(:cyan)])
         ],
         text("Ink")
       )
-
-    strict = start(config(:reject))
-
-    assert_raise RuntimeError, ~r/unsupported composition/, fn ->
-      EmergeSkia.upload_tree(strict, tree)
     end
 
-    {_, kept} = upload_skipping(start(config(:warn_and_skip)), tree, :change)
+    assert_kept(build.([Transform.alpha(0.5)]))
 
-    assert Map.delete(kept.attrs, :__attrs_hash) ==
-             Map.drop(tree.attrs, [:__attrs_hash, :animate_change])
+    for targets <- [[width(px(40))], [width(px(40)), Transform.alpha(0.5)]] do
+      tree = build.(targets)
+      strict = start(config(:reject))
+
+      assert_raise RuntimeError, ~r/unsupported composition/, fn ->
+        EmergeSkia.upload_tree(strict, tree)
+      end
+
+      {_, kept} = upload_skipping(start(config(:warn_and_skip)), tree, :change)
+
+      assert Map.delete(kept.attrs, :__attrs_hash) ==
+               Map.drop(tree.attrs, [:__attrs_hash, :animate_change])
+    end
   end
 
   test "unqualified material tables are rejected or skipped without changing the base ink" do

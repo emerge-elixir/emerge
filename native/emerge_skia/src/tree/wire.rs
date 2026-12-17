@@ -1087,7 +1087,8 @@ fn decode_funded(
             let compatible = regular.as_ref().is_some_and(|(spec, r)| match effect {
                 MotionEffect::ChangeGroup(mask, _) => {
                     !a.animation.has_exit()
-                        && spec.independent_paint(r)
+                        && (spec.independent_paint(r)
+                            || mask & 3 == 0 && r.only_paint_and_metrics())
                         && Field::of(mask).all(|f| !r.has(f.tag()))
                 }
                 MotionEffect::ChangeWidth | MotionEffect::ChangeHeight => {

@@ -1548,6 +1548,9 @@ defmodule EmergeSkia.FeatureProjection do
         _ -> nil
       end
 
+    metrics =
+      if Map.has_key?(fields, :width) or Map.has_key?(fields, :height), do: [], else: @metrics
+
     # The opacity + fill pair has its own allocation proof. Group
     # admission never borrows it for a second field or a different paint table.
     opacity_pair? =
@@ -1577,19 +1580,7 @@ defmodule EmergeSkia.FeatureProjection do
               (f not in [:width, :height] or
                  match?({:px, v} when v <= @max_change_width, attrs[f]))
           end) and
-            Map.keys(first) --
-              [
-                :move_x,
-                :move_y,
-                :rotate,
-                :scale,
-                :alpha,
-                :background,
-                :border_color,
-                :font_color,
-                :svg_color,
-                :box_shadow
-              ] == [] and
+            Map.keys(first) -- ([:svg_color, :box_shadow | @solid_paint] ++ metrics) == [] and
             extended_regular?(kind, attrs, spec)))
   end
 

@@ -448,9 +448,14 @@ defmodule Emerge.UI.Animation do
   On the same box, regular keyframes can animate solid colors, gradients,
   shadows, paint transforms and opacity, or the tint of an SVG. The two
   animations must control different fields. The regular keyframes can also
-  repeat the same background file and fit. Keep this combination separate
-  from scroll ports, layout transforms, entrances and exits. Hover, focus
-  and press can still set solid colors and opacity.
+  repeat the same background file and fit. On layout containers and text
+  inputs, they can animate font size, letter spacing and word spacing while
+  `change/3` controls paint alone. Text reflows at the sampled size even
+  when an interaction overrides its color.
+
+  Keep these combinations separate from scroll ports, layout transforms,
+  entrances and exits. Hover, focus and press can still set solid colors
+  and opacity.
 
   A Column with `height(fill())` can change its pixel width, and a Row with
   `width(fill())` can change its pixel height. Hover, focus and press can

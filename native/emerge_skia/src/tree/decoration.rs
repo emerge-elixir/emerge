@@ -175,10 +175,10 @@ impl Attrs {
     pub fn priced_group(&self) -> bool {
         self.mixed_fill_axis().is_some()
             || matches!(self.motion_effect, MotionEffect::ChangeGroup(m, _) if m & super::motion::fields::Field::Alpha.bit()!=0)
-            || matches!(
-                self.motion_effect.paint_demand(),
-                super::PaintDemand::Alpha | super::PaintDemand::Material { alpha: true, .. }
-            )
+            || self
+                .motion_effect
+                .paint_demand()
+                .has(super::PaintDemand::ALPHA)
             || self.opacity.is_some()
             || self.states.group
     }

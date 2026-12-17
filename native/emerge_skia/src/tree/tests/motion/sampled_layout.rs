@@ -930,15 +930,22 @@ fn font_metrics_and_solid_paint_reflow_before_translation_and_mask_only_selected
 
 #[test]
 fn one_typography_clock_keeps_its_metrics_while_states_mask_the_sampled_color() {
-    typography_clock(false);
+    typography_clock(false, false);
 }
 
 #[test]
 fn a_gradient_font_reflows_inherited_text_and_editor_carets_behind_solid_states() {
-    typography_clock(true);
+    typography_clock(true, false);
 }
 
-fn typography_clock(ramp: bool) {
+#[test]
+fn a_paint_change_keeps_the_regular_strike_and_carets_behind_solid_states() {
+    for ramp in [false, true] {
+        typography_clock(ramp, true);
+    }
+}
+
+fn typography_clock(ramp: bool, paired: bool) {
     use interaction::styles;
     let ink = |r, g, b| vec![17, 0, r, g, b];
     let fields = |step: u8, mask| {
@@ -966,6 +973,9 @@ fn typography_clock(ramp: bool) {
             number(49, u / 2. - 1.),
             number(50, u),
         ]
+        .into_iter()
+        .chain(paired.then(|| number(35, 1. - u / 8.)))
+        .collect::<Vec<_>>()
     };
     let doc = |attrs: &[Bytes], label| {
         upload(&[
@@ -982,15 +992,24 @@ fn typography_clock(ramp: bool) {
     };
     let mut last = fields(4, 0);
     last.reverse();
-    let wire = doc(
-        &[
+    let owner_fields = |x| {
+        let regular = [
             keyframes(&[block(&fields(0, 0)), block(&last)], 800., "linear", &[0]),
             state(46, &[ink(0, 200, 0)]),
             state(59, &[ink(20, 20, 200)]),
             state(60, &[ink(200, 100, 0)]),
-        ],
-        "Alpha bravo",
-    );
+        ];
+        if paired {
+            [
+                &regular[..],
+                &[number(31, x), sidebar::policy("move_x", 400., "linear")],
+            ]
+            .concat()
+        } else {
+            regular.to_vec()
+        }
+    };
+    let wire = doc(&owner_fields(0.), "Alpha bravo");
     let at = Instant::now();
     for headroom in [0, 80] {
         let mut p = Publisher::new(headroom);
@@ -999,7 +1018,19 @@ fn typography_clock(ramp: bool) {
         let key = select(&mut t);
         let k = t.elements.ids[&1];
         let owner = Attachment(k, t.elements.slots[k].attachment);
-        present_initial(&mut t, at, 120., 160., 1.);
+        t.refresh(120., 160., 1.).unwrap();
+        t.seal().unwrap().size_frame.observe(at);
+        t.motion_endpoints().observe(at);
+        let authored = t.elements.attrs.authored(k);
+        assert!(authored.motion_effect.samples_font_size());
+        assert_eq!(authored.motion_effect.font_material(), ramp);
+        if paired {
+            assert!(authored.priced_group());
+            let attrs = block(&[&[px(1, 82.)][..], &owner_fields(12.)].concat());
+            p.apply(&set(1, 3, attrs), 1.)
+                .unwrap()
+                .install_at(&mut t, at);
+        }
         let styles = styles::Inbox::default();
         let pins = [(0, 0), (1, 1), (2, 3), (3, 7), (3, 0)].map(|(step, mask)| {
             let time = at + Duration::from_millis(u64::from(step) * 200);
@@ -1023,8 +1054,12 @@ fn typography_clock(ramp: bool) {
             styles.collect(&mut t, false);
             t.sample_motion(time);
             let mut plain = Tree::for_session(0);
+            let sampled = fields(step, mask)
+                .into_iter()
+                .chain(paired.then(|| number(31, f64::from(step.min(2)) * 6.)))
+                .collect::<Vec<_>>();
             Publisher::new(0)
-                .apply(&doc(&fields(step, mask), label), 1.)
+                .apply(&doc(&sampled, label), 1.)
                 .unwrap()
                 .install(&mut plain);
             let other = select(&mut plain);
@@ -1032,8 +1067,15 @@ fn typography_clock(ramp: bool) {
                 tree.refresh(120., 160., 1.).unwrap();
             }
             let reference = plain.seal().unwrap();
+            let frame = t.seal().unwrap();
+            frame.size_frame.observe(time);
+            t.motion_endpoints().observe(time);
+            assert_eq!(
+                t.elements.attrs[k].offset, plain.elements.attrs[plain.elements.ids[&1]].offset,
+                "{step} {mask} {ramp}"
+            );
             (
-                t.seal().unwrap(),
+                frame,
                 reference.rasterize().unwrap(),
                 carets(&reference, other),
             )
@@ -1058,8 +1100,11 @@ fn typography_clock(ramp: bool) {
             }
         }
         assert!(pins[3].1 != pins[4].1);
-        for (frame, pixels, picks) in pins {
-            assert!(frame.rasterize().unwrap() == pixels);
+        for (i, (frame, pixels, picks)) in pins.into_iter().enumerate() {
+            assert!(
+                frame.rasterize().unwrap() == pixels,
+                "sample {i}, gradient {ramp}, paired {paired}"
+            );
             assert_eq!(carets(&frame, key), picks);
         }
     }

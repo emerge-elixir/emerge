@@ -55,7 +55,7 @@ defmodule EmergeSkia.SampledStylesTest do
     ])
   end
 
-  defp painted_type(mode, kind) do
+  defp painted_type(mode, kind, dy \\ nil) do
     {background, font} =
       case kind do
         :solid -> {:blue, :white}
@@ -85,6 +85,7 @@ defmodule EmergeSkia.SampledStylesTest do
         mode
       )
 
+    attrs = if is_nil(dy), do: attrs, else: [dy | attrs]
     editor = [width(px(80)), height(px(26)) | attrs]
 
     column([width(px(96))], [
@@ -123,6 +124,39 @@ defmodule EmergeSkia.SampledStylesTest do
         Headless.pixels_matching(&(&1 == blue))
         send(pid, {:scene, fn -> typography(:run, green_ink) end})
         Headless.pixels_matching(&(&1 == green))
+      end
+
+      test "#{policy} keeps #{kind} typography while independently changing paint on boxes and editors" do
+        kind = unquote(kind)
+
+        render = fn mode, dy ->
+          TreeRenderer.render_to_pixels(
+            painted_type(mode, kind, dy),
+            [width: 96, height: 180, otp_app: :emerge],
+            5000
+          )
+        end
+
+        change = fn y -> Animation.change([Transform.move_y(y)], 250, :linear) end
+        first = render.(:first, Transform.move_y(0))
+        last = render.(:last, Transform.move_y(8))
+        assert render.(:run, change.(8)) == render.(:first, Transform.move_y(8))
+
+        {pid, r} =
+          Headless.mount({96, 180}, fn -> painted_type(:run, kind, change.(0)) end, [],
+            unsupported_features: unquote(policy)
+          )
+
+        assert Enum.all?(
+                 Headless.accepted_state(pid, 1).vdom.children,
+                 &match?(%{animate: _, animate_change: _}, &1.attrs)
+               )
+
+        Headless.pixels_matching(&(&1 == first))
+        send(pid, {:scene, fn -> painted_type(:run, kind, change.(8)) end})
+        Headless.pixels_matching(&(&1 == last))
+        for phase <- [:press, :release], do: Headless.button(r, phase, 12, 12)
+        assert_receive {:application, {:label, %{x: 4.0, y: 4.0}}}
       end
 
       test "#{policy} keeps regular #{kind} paint and typography together on containers and editors" do

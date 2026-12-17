@@ -408,16 +408,22 @@ enum DeclaredAxis {
     Fill,
     FillContent,
 }
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+// The change clock shares its pose with a regular table. Its brush, inherited
+// ink, opacity group and sampled strike are independent admission costs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PaintDemand {
     Reflow,
-    #[default]
-    Scalar,
-    Alpha,
-    Material {
-        font: bool,
-        alpha: bool,
-    },
+    Regular(u8),
+}
+impl PaintDemand {
+    const MATERIAL: u8 = 1;
+    const FONT: u8 = 2;
+    const ALPHA: u8 = 4;
+    const SIZE: u8 = 8;
+
+    fn has(self, flag: u8) -> bool {
+        matches!(self, Self::Regular(bits) if bits & flag != 0)
+    }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum BoxGoal {
@@ -575,16 +581,11 @@ impl MotionEffect {
     fn samples_font_size(self) -> bool {
         matches!(
             self,
-            Self::FontMetrics { .. }
-                | Self::Material {
-                    font_size: true,
-                    ..
-                }
-                | Self::Frozen {
-                    font_size: true,
-                    ..
-                }
-        )
+            Self::Frozen {
+                font_size: true,
+                ..
+            }
+        ) || self.paint_demand().has(PaintDemand::SIZE)
     }
     fn paired_paint(self) -> bool {
         matches!(self, Self::PaintSize(..) | Self::ChangeGroup(_, Some(_)))
@@ -592,21 +593,28 @@ impl MotionEffect {
     fn paint_demand(self) -> PaintDemand {
         match self {
             Self::PaintSize(_, demand) | Self::ChangeGroup(_, Some(demand)) => demand,
-            Self::Material { font, alpha, .. } => PaintDemand::Material { font, alpha },
-            Self::Alpha | Self::PaintOnly(true) | Self::FontMetrics { alpha: true } => {
-                PaintDemand::Alpha
+            Self::Material {
+                font,
+                alpha,
+                font_size,
+            } => PaintDemand::Regular(
+                PaintDemand::MATERIAL
+                    | (u8::from(font) * PaintDemand::FONT)
+                    | (u8::from(alpha) * PaintDemand::ALPHA)
+                    | (u8::from(font_size) * PaintDemand::SIZE),
+            ),
+            Self::FontMetrics { alpha } => {
+                PaintDemand::Regular(PaintDemand::SIZE | (u8::from(alpha) * PaintDemand::ALPHA))
             }
-            _ => PaintDemand::Scalar,
+            Self::Alpha | Self::PaintOnly(true) => PaintDemand::Regular(PaintDemand::ALPHA),
+            _ => PaintDemand::Regular(0),
         }
     }
     fn material(self) -> bool {
-        matches!(self.paint_demand(), PaintDemand::Material { .. })
+        self.paint_demand().has(PaintDemand::MATERIAL)
     }
     fn font_material(self) -> bool {
-        matches!(
-            self.paint_demand(),
-            PaintDemand::Material { font: true, .. }
-        )
+        self.paint_demand().has(PaintDemand::FONT)
     }
     fn literal_axis(self) -> Option<usize> {
         match self {
