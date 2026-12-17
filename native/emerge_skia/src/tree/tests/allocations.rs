@@ -1142,15 +1142,20 @@ fn wrapped_widths(c: &Counter) {
             }
         },
     );
-    let mut sparse = Tree::default();
-    sparse
-        .upload(&wrapped_width::chips_with_fills(1000, |i| i % 64 == 0))
-        .unwrap();
-    c.zero("sparse fills on separate lines and one shared line", || {
-        for width in [960., 1280., 120_000., 128_000., 960.] {
-            sparse.layout(width, 4000., 1.).unwrap();
-        }
-    });
+    for stride in [1, 2, 64] {
+        let mut fills = Tree::default();
+        fills
+            .upload(&wrapped_width::chips_with_fills(1000, |i| i % stride == 0))
+            .unwrap();
+        c.zero(
+            "dense and sparse shares across line changes and undo",
+            || {
+                for width in [960., 1280., 120_000., 128_000., 960.] {
+                    fills.layout(width, 4000., 1.).unwrap();
+                }
+            },
+        );
+    }
     let mut r = Raster::default();
     r.tree.upload(&wrapped_width::nested(20., 20.)).unwrap();
     c.zero("first wrapped line split after reservation", || {

@@ -9,17 +9,36 @@ scripts/performance-lock.sh exclusive taskset -c 12 native/layout_vs_taffy/targe
 
 Pick an available logical CPU or omit `taskset`. The build has the same Skia prerequisites as `native/emerge_skia`. No display, BEAM or GPU is used for measurement.
 
-## Sparse fills in WrappedRow
+## Dense fills in WrappedRow
 
-A single fill used to send every line through share allocation. On 1,000 chips, resizing with a fill at the first, middle or last position now takes **97–98 µs**, down from 160–164. Taffy takes 103–104 µs. The [work counts and correctness checks](../../plans/sparse-fill-wrapped-row.md) distinguish the reduction in repeated width reads from the child placements that are still necessary.
+Resizing 1,000 fills took **98.23 µs**, down from **229.60 µs** (−57.2%). Taffy took 98.82 µs. That's effectively a tie: the two engines traded places across runs. Emerge still places every changed box, but [only the row runs Flow and Reflow](../../plans/dense-fill-wrapped-row.md#work-counts) when the assigned widths are final and the leaves' fixed heights are clean.
 
-The default command measures first layout and resize on all eight mixed-width controls. To time the same width changes through output collection in Emerge:
+The default command measures layout only. To time the same width changes through output collection in Emerge:
 
 ```sh
 scripts/performance-lock.sh exclusive taskset -c 12 native/layout_vs_taffy/target/release/layout_vs_taffy --resize-output
 ```
 
 This mode alternates the two viewport widths on a retained tree. `collect` includes layout, paint contexts, composition, projection and output packing, not sealing or rasterization. `plain` uses the benchmark boxes; `paint` gives every leaf a fill and click action. `export` separately copies absolute frames into reserved storage and checks undo. All cases discard 12 warmups, then take 32 first-layout or 100 retained samples.
+
+Median of seven process medians, **µs**, alternating `a51415d4` and the dense-fill change with identical expanded runners under the exclusive lock. Linux x86-64, Ryzen 9 7950X, CPU 12, rustc 1.93.1. Taffy `f921168cf` times are from the candidate runs. All 23 scenes passed exact frame and undo checks in all 14 runs.
+
+| Chips | Fills | First layout before → after | Resize before → after | Reduction | Taffy resize | Plain collection before → after | Painted collection before → after |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 1,000 | Every 8th | 253.82 → 241.88 | 116.70 → 99.14 | 15.0% | 105.45 | 225.56 → 209.11 | 626.63 → 621.36 |
+| 1,000 | Every 4th | 266.08 → 253.65 | 134.53 → 101.64 | 24.4% | 106.72 | 244.91 → 211.73 | 648.25 → 629.10 |
+| 1,000 | Every 2nd | 290.27 → 274.51 | 166.17 → 100.46 | 39.5% | 99.52 | 276.49 → 211.44 | 670.21 → 618.55 |
+| 64 | All | 22.59 → 20.95 | 15.07 → 6.71 | 55.5% | 6.15 | 22.33 → 14.01 | 48.14 → 40.41 |
+| 1,000 | All | 339.69 → 314.00 | 229.60 → 98.23 | 57.2% | 98.82 | 342.52 → 210.30 | 737.90 → 617.72 |
+| 4,096 | All | 1,575.61 → 1,471.31 | 949.40 → 405.03 | 57.3% | 426.48 | 1,415.31 → 867.54 | 3,046.88 → 2,565.18 |
+
+For 1,000 fills the improvement through collection was **38.6% plain and 16.3% painted**. Absolute export stayed at 6.99 µs in both cases. Unweighted resize took 95.63 µs instead of 96.39, and one fill at either end or the middle took 95.64–95.87 instead of 97.01–97.19. Those single-fill rows took 2.0–2.8% longer through painted collection. No control median regressed over 5%.
+
+Emerge had lower medians in **36 of 38 retained comparisons**. Taffy led on 64 fills and on half of 1,000 chips filling. At this stage first layout favored Taffy on all wrapping workloads, notably 97.92 vs 314.00 µs on 1,000 fills. Emerge led on both cold feeds and all three cold nested trees. The results below predate this change.
+
+## Sparse fills in WrappedRow
+
+A single fill used to send every line through share allocation. On 1,000 chips, resizing with a fill at the first, middle or last position took **97–98 µs**, down from 160–164. Taffy took 103–104 µs. The [work counts and correctness checks](../../plans/sparse-fill-wrapped-row.md) distinguish the reduction in repeated width reads from the child placements that are still necessary.
 
 Median of seven process medians, **µs**, alternating the [cold-layout baseline](#first-layout-after-relative-placement) and sparse-fill change with the same expanded runner under the exclusive lock. Linux x86-64, Ryzen 9 7950X, CPU 12, rustc 1.93.1. Taffy `f921168cf` times are from the candidate runs. All 19 scenes passed exact geometry and undo checks.
 
@@ -174,7 +193,8 @@ Coordinate storage matters most on nested shifts: the deep edit changed 5,467 ab
 - **Feed:** 100 or 1,000 padded rows with an avatar, flexible two-line body and badge. Width 960 ↔ 1,280. The 36 px body sets the row height when the avatar changes 32 ↔ 24 (local); 32 ↔ 48 moves later rows (shift).
 - **Chips:** 8, 64, 1,000 or 4,096 boxes cycling through widths 60–132 px, padding 8 and gaps 6 on the wrapping row. Width 960 ↔ 1,280 (320 ↔ 640 for 8 chips). First chip height 24 ↔ 40 moves subsequent lines; 24 ↔ 16 changes only that chip.
 - **Wrapping controls:** 1,000 chips. `chips-stable` resizes 960 ↔ 961 and `chips-one-line` 120,000 ↔ 128,000; only the host rectangle changes.
-- **Mixed widths:** 1,000 chips, 960 ↔ 1,280. `chips-fill-first`, `-middle`, `-last` and `-pair` replace pixel widths at zero-based indices 0, 500, 999 and 500–501 respectively. `-spaced` and `-dense` start at 0 and repeat every 64 or 8 chips. `-line` puts a single fill at index 0 at 120,000 ↔ 128,000. `-all` uses 38,010 ↔ 70,010 so each of 1,000 fills gets exactly 32 ↔ 64 px after padding and gaps.
+- **Mixed widths:** 1,000 chips, 960 ↔ 1,280 unless noted. `chips-fill-first`, `-middle`, `-last` and `-pair` replace pixel widths at zero-based indices 0, 500, 999 and 500–501 respectively. `-spaced` and `-dense` start at 0 and repeat every 64 or 8 chips. `-quarter` and `-half` repeat every 4 or 2 chips at 961 ↔ 1,279 and 960 ↔ 1,282 respectively. These nearby widths keep both engines' `f32` geometry identical without tolerances. `-line` puts a single fill at index 0 at 120,000 ↔ 128,000.
+- **All fills:** `chips-fill-all-64`, `chips-fill-all` and `chips-fill-all-4096` keep 64, 1,000 or 4,096 fills on one line. Each gets exactly 32 ↔ 64 px after padding and gaps (38,010 ↔ 70,010 for 1,000).
 - **Wide, balanced, deep:** alternating columns/rows with 1 px padding and 10 × 10 leaves. Fanout/depth 100/2, 10/4, 2/12 follow `taffy/benches/benches/relayout.rs`. Width 2,000 ↔ 2,500 changes only the root rectangle; the inner containers fit content. First leaf height 10 ↔ 20 moves whole branches. These are matched variants, not a run of Taffy's own benchmark suite.
 
 Each process discards 12 warmups per case and reports median [Q1, Q3] in microseconds over 32 first layouts or 100 retained layouts. Execution order reverses every pair so each engine runs first in both directions. `E/T` is Emerge time divided by Taffy time; less than one favors Emerge.

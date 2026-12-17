@@ -80,19 +80,24 @@ impl WrapLine {
     }
     fn finish(self, end: usize, node: &Mounted<'_, Children>, cx: &mut FlowCx<'_>, charge: f32) {
         let before = self.start != 0 && self.fills.start == self.start;
+        let bounded = self.group.bounded;
         let fills = node.data()[self.fills]
             .iter()
-            .copied()
-            .filter(|&c| node.elements.attrs[c].sizing.width.weight().is_some());
+            .filter_map(|&c| node.elements.attrs[c].sizing.width.weight().map(|w| (c, w)));
         let Some(shares) = self.group.split(cx.inner, charge, end - self.start, || {
-            fills.clone().map(|c| node.width_slot::<true>(cx, c))
+            fills.clone().map(|(c, _)| node.width_slot::<true>(cx, c))
         }) else {
             return;
         };
         #[cfg(test)]
         cx.count_split();
-        for (i, c) in fills.enumerate() {
-            let width = shares.offer(node.width_slot::<true>(cx, c)).unwrap();
+        for (i, (c, weight)) in fills.enumerate() {
+            // No floor, cap or formula on the line: the share is the offer.
+            let width = if bounded {
+                shares.offer(node.width_slot::<true>(cx, c)).unwrap()
+            } else {
+                shares.share(weight)
+            };
             cx.assign_width(c, width, i == 0 && before);
         }
     }

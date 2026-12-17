@@ -2,6 +2,8 @@
 
 **Implemented after [cold layout](cold-layout.md) on `bench/layout-vs-taffy`.** First-, middle- and last-fill resize took 97–98 µs instead of 160–164 µs, a 39–40% reduction against a 25% goal. Taffy took 103–104 µs. See the [matched release runs](../native/layout_vs_taffy/README.md#sparse-fills-in-wrappedrow) for first layout, dense controls and output collection. The baseline is the cold-layout snapshot `b2bfdf601a789d6dea4741a062dee33c246a235d` after `6985922a`, not that commit alone. With the same expanded runner, the measured source hashes were `72fe2cc2cd41ea76952513c5c4115209a3ba1200` (before) and `f3c2b8a14274bca67eeaf5a40653893c845027fd` (after). These are local source identifiers, not commits.
 
+The [dense-fill follow-up](dense-fill-wrapped-row.md) keeps these line partitions but removes redundant basis reads and clean leaf jobs when distributing a new width. The counts below are from before that change.
+
 ## Why a single fill mattered
 
 The old eligibility scan rejected the entire row as soon as it found an effective width weight. Each line then read every slot to form the group, again to price the split, and again to publish offers, even if the group had no weights. Just skipping the empty splits would not help a single long line with a fill at the start.

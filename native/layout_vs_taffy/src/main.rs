@@ -248,9 +248,10 @@ fn mixed_rows() -> impl Iterator<Item = (&'static str, Scene, [f32; 2])> {
         ("chips-fill-pair", 500..502, 1, normal),
         ("chips-fill-spaced", 0..1000, 64, normal),
         ("chips-fill-dense", 0..1000, 8, normal),
+        // Nearby viewports where both splitters produce bit-exact frames.
+        ("chips-fill-quarter", 0..1000, 4, [961., 1279.]),
+        ("chips-fill-half", 0..1000, 2, [960., 1282.]),
         ("chips-fill-line", 0..1, 1, [120_000., 128_000.]),
-        // Leave exactly 32 or 64 px per fill, including padding and 999 gaps.
-        ("chips-fill-all", 0..1000, 1, [38_010., 70_010.]),
     ]
     .into_iter()
     .map(|(name, range, stride, widths)| {
@@ -260,6 +261,23 @@ fn mixed_rows() -> impl Iterator<Item = (&'static str, Scene, [f32; 2])> {
         }
         (name, scene, widths)
     })
+    .chain(
+        [
+            ("chips-fill-all-64", 64),
+            ("chips-fill-all", 1000),
+            ("chips-fill-all-4096", 4096),
+        ]
+        .into_iter()
+        .map(|(name, count)| {
+            let mut scene = Scene::chips(count);
+            for chip in &mut scene.0[..count] {
+                chip.style.width = scene::Width::Fill;
+            }
+            // After padding and gaps, each fill gets an exact 32 or 64 px.
+            let widths = [32., 64.].map(|w| 16. + 6. * (count - 1) as f32 + w * count as f32);
+            (name, scene, widths)
+        }),
+    )
 }
 
 fn main() {

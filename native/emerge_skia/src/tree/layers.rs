@@ -104,6 +104,11 @@ impl Fit {
     }
     fn local_at(fits: &SecondaryMap<Key, Self>, e: &Elements, k: Key, edge: Constraint) -> Size {
         let local = fits[k].local;
+        // A definite width rules out both late column packing and deriving
+        // image width from the height offer.
+        if edge == Constraint::Natural && e.attrs[k].sizing.width.definite() {
+            return local;
+        }
         Size {
             w: Self::local_width_at(fits, e, k, edge),
             h: edge.resolve_height(e, k, local.h),
@@ -209,6 +214,7 @@ enum Job {
     #[default]
     Full,
     Move,
+    Resize,
     Rebase,
     Draw,
     Hit,
@@ -261,6 +267,7 @@ pub(super) struct WidthWork {
 pub(super) struct PlacementWork {
     pub solves: usize,
     pub moves: usize,
+    pub resizes: usize,
     pub edges: usize,
 }
 
@@ -960,45 +967,114 @@ impl Layers {
         let WidthOffer {
             axis, break_before, ..
         } = next;
-        let old = self.offers.get(k).copied();
-        if old != Some(next) {
-            self.offers.insert(k, next);
-            // An occurrence's first offer is consumed by its pending mount
-            // job. The parent can still be warm and need the new break.
-            if let Some(prev) = old
-                && (prev.projected_height != next.projected_height
-                    || (prev.axis != axis
-                        && (matches!(axis, Constraint::Imposed(_))
-                            || matches!(prev.axis, Constraint::Imposed(_))
-                            || self.reads_width_offer(e, k))))
+        let old_break = if let Some(slot) = self.offers.get_mut(k) {
+            if *slot == next {
+                return;
+            }
+            let prev = std::mem::replace(slot, next);
+            if let (Constraint::Assigned(old), Constraint::Assigned(outer)) = (prev.axis, axis)
+                && old != outer
+                && self.resize_assigned_leaf(e, k, outer)
+            {
+                // The wrapped host is already awake, even for a new break.
+                return;
+            }
+            if prev.projected_height != next.projected_height
+                || (prev.axis != axis
+                    && (matches!(axis, Constraint::Imposed(_))
+                        || matches!(prev.axis, Constraint::Imposed(_))
+                        || self.reads_width_offer(e, k)))
             {
                 self.enqueue(Flow, k, e);
             }
-            if old.is_some_and(|p| p.break_before) != break_before
-                && e.parent_shape(k) == Some(Shape::WrappedRow)
-            {
-                self.parent(Reflow, k, e);
-            }
+            prev.break_before
+        } else {
+            // The first offer is consumed by the pending mount job. The
+            // parent can still be warm and need the new break.
+            self.offers.insert(k, next);
+            false
+        };
+        if old_break != break_before && e.parent_shape(k) == Some(Shape::WrappedRow) {
+            self.parent(Reflow, k, e);
         }
+    }
+    // A row's assigned share is already the final local width. A clean,
+    // fixed-height leaf has no child offers or new height to compute.
+    fn resize_assigned_leaf(&mut self, e: &Elements, k: Key, outer: f32) -> bool {
+        #[cfg(test)]
+        if self.force_general_wrap {
+            return false;
+        }
+        let m = &e.slots[k];
+        let a = &e.attrs[k];
+        if m.stats.direct != 0
+            || m.shape.has_prose_sites()
+            || a.sizing.width.weight().is_none()
+            || !matches!(a.sizing.height, Length::Px(_))
+            || a.rotation.projects_box()
+            || a.motion_effect != MotionEffect::None
+            || self.jobs[Flow as usize].contains(k)
+            || self.jobs[Reflow as usize].contains(k)
+        {
+            return false;
+        }
+        let Some(parent) = e.layout_parent(k) else {
+            return false;
+        };
+        let reader = match e.slots[parent].shape {
+            Shape::Row => Place,
+            Shape::WrappedRow => Reflow,
+            _ => return false,
+        };
+        let [_, right, _, left] = a.sizing.padding;
+        let inner = if left == 0. && right == 0. {
+            outer
+        } else {
+            self.single_inner(e, k, outer)
+        };
+        let width = Width {
+            outer,
+            inner,
+            new_edge: false,
+            child_height: None,
+        };
+        self.store_width(k, width);
+        let fit = &mut self.fit[k];
+        fit.local.w = outer;
+        fit.size.w = outer;
+        // Nearby must read the new host size through ordinary placement.
+        let job = if m.stats.mounts == 0 {
+            Job::Resize
+        } else {
+            Job::Full
+        };
+        debug_assert_eq!(e.depths(k)[1], self.rank);
+        self.jobs[Place as usize].push(e.depth(k), k, job);
+        if !self.jobs[reader as usize].contains(parent) {
+            self.enqueue(reader, parent, e);
+        }
+        true
     }
     fn offer_edge(&mut self, e: &Elements, k: Key, edge: Placement) {
         #[cfg(test)]
         if e.slots[k].parent.is_some() {
             self.placement_work.edges += 1;
         }
-        let old = self.placement.get(k).copied();
-        if old == Some(edge) {
-            match edge {
-                Placement::Box { .. } => return,
-                Placement::Inline(_) if self.sites[k] == self.paragraphs.site(k) => return,
-                Placement::Occupied(_) if self.occupied_site(k) == self.paragraphs.site(k) => {
-                    return;
+        let old = match self.placement.get_mut(k) {
+            Some(slot) if *slot != edge => Some(std::mem::replace(slot, edge)),
+            Some(_) => {
+                let site = match edge {
+                    Placement::Box { .. } => return,
+                    Placement::Inline(_) => self.sites[k],
+                    Placement::Occupied(_) => self.occupied_site(k),
+                };
+                if site != self.paragraphs.site(k) {
+                    self.enqueue(Place, k, e);
                 }
-                _ => (),
+                return;
             }
-        } else {
-            self.placement.insert(k, edge);
-        }
+            None => self.placement.insert(k, edge),
+        };
         if let (
             Some(Placement::Box {
                 offset: prior,
@@ -1009,7 +1085,8 @@ impl Layers {
         {
             let policy = e.attrs[k].sizing.height;
             if before.for_height(policy) == height.for_height(policy) {
-                if offset != prior {
+                // A queued resize or full solve already reads this final offset.
+                if offset != prior && !self.jobs[Place as usize].contains(k) {
                     // Box offers only cross ordinary edges in the active rank. All
                     // deferred full invalidations were promoted before this drain.
                     debug_assert_eq!(e.depths(k)[1], self.rank);
@@ -1017,7 +1094,7 @@ impl Layers {
                 }
                 return;
             }
-        } else if old.is_some() && old != Some(edge) {
+        } else if old.is_some() {
             // A span can enter or leave a paragraph's coordinates without
             // changing its immediate parent or the numeric site rectangle.
             self.enqueue(PaintContext, k, e);
@@ -1236,10 +1313,9 @@ impl Layers {
                     self.reflow(e, k, initial)
                 }
                 Place => {
-                    if job == Job::Move {
-                        self.move_box(e, k);
-                    } else {
-                        self.place(e, k);
+                    match job {
+                        Job::Move | Job::Resize => self.adjust_box(e, k, job),
+                        _ => self.place(e, k),
                     }
                     if let Some(w) = &mut work {
                         w.placements += 1;
@@ -2099,6 +2175,14 @@ impl Layers {
             }),
         }
     }
+    fn store_width(&mut self, k: Key, width: Width) -> Option<Width> {
+        // The shared fragments belong to the width that produced them. A
+        // different ordinary solve retires, rather than overwrites, that proof.
+        if !self.constrained.accepts(k, width) {
+            self.constrained.discard(k);
+        }
+        self.width.insert(k, width)
+    }
     fn flow(&mut self, e: &mut Elements, k: Key) {
         if let Some(slot) = e.slots[k].slot {
             let p = e.slots[k].parent.expect("mounted root");
@@ -2122,12 +2206,7 @@ impl Layers {
         let edge = self.offers[k];
         let width = self.width_for(e, k, edge.axis, edge.projected_height);
         let Width { outer, inner, .. } = width;
-        // The shared fragments belong to the width that produced them. A
-        // different ordinary solve retires, rather than overwrites, that proof.
-        if !self.constrained.accepts(k, width) {
-            self.constrained.discard(k);
-        }
-        let old = self.width.insert(k, width);
+        let old = self.store_width(k, width);
         if old.is_some_and(|w| w.outer != outer || w.inner != inner) {
             self.enqueue(Reflow, k, e);
         }
@@ -2308,10 +2387,11 @@ impl Layers {
         let track = self.authored(e.slider_slot(k, 0).expect("public slider track"));
         [track.x - self.authored(k).x, track.width].map(|v| f64::from(v) / f64::from(scale))
     }
-    fn move_box(&mut self, e: &Elements, k: Key) {
+    fn adjust_box(&mut self, e: &Elements, k: Key, job: Job) {
         #[cfg(test)]
         {
-            self.placement_work.moves += 1;
+            self.placement_work.moves += usize::from(job == Job::Move);
+            self.placement_work.resizes += usize::from(job == Job::Resize);
         }
         let Placement::Box { offset: [x, y], .. } = self.placement[k] else {
             unreachable!()
@@ -2319,6 +2399,23 @@ impl Layers {
         let site = &mut self.sites[k];
         site.x = x;
         site.y = y;
+        if job == Job::Resize {
+            // Only unturned leaves without child offers can arrive here.
+            site.width = self.fit[k].local.w;
+            self.frames[k].get_mut().width = site.width;
+            self.exits.visual_changed(k);
+            self.box_changed(e, k);
+        } else {
+            self.site_changed(e, k);
+        }
+    }
+    fn box_changed(&mut self, e: &Elements, k: Key) {
+        if e.attrs[k].animation.has_exit() || e.slots[k].stats.captures_fill() {
+            self.exits.changed(k);
+        }
+        if e.attrs[k].scroll.port() {
+            self.scroll.resize(k);
+        }
         self.site_changed(e, k);
     }
     fn site_changed(&mut self, e: &Elements, k: Key) {
@@ -2396,9 +2493,12 @@ impl Layers {
             }
         };
         let old = self.sites.insert(k, local);
+        let changed = old != Some(local);
         let Rect { width, height, .. } = local;
-        if old != Some(local) {
+        if changed {
             self.exits.visual_changed(k);
+        }
+        if changed && e.slots[k].stats.mounts != 0 {
             let dw = old.is_none_or(|f| f.width != width);
             let dh = old.is_none_or(|f| f.height != height);
             for (slot, c) in e.nearby(k) {
@@ -2417,16 +2517,10 @@ impl Layers {
         }
         let frame = self.frames.entry(k).unwrap().or_default().get_mut();
         let resized = frame.width != slot.width || frame.height != slot.height;
-        if resized || old != Some(local) {
+        if resized || changed {
             frame.width = slot.width;
             frame.height = slot.height;
-            if e.attrs[k].animation.has_exit() || e.slots[k].stats.captures_fill() {
-                self.exits.changed(k);
-            }
-            if e.attrs[k].scroll.port() {
-                self.scroll.resize(k);
-            }
-            self.site_changed(e, k);
+            self.box_changed(e, k);
         }
         // Nearby already consumed the settled extents above. A leaf has no
         // outgoing offers, so don't load its context and row basis again.
@@ -2752,10 +2846,10 @@ impl Layers {
     pub(super) fn assert_same_mount(&self, k: Key, other: &Self, peer: Key) {
         assert_eq!(self.context[k], other.context[peer], "context {k:?}");
         assert!(self.measures[k] == other.measures[peer]);
-        assert!(self.width[k] == other.width[peer]);
         self.assert_same_layout(k, other, peer);
     }
     pub(super) fn assert_same_layout(&self, k: Key, other: &Self, peer: Key) {
+        assert!(self.width[k] == other.width[peer]);
         assert_eq!(self.offers[k], other.offers[peer]);
         assert_eq!(self.fit[k], other.fit[peer]);
         assert_eq!(self.placement.get(k), other.placement.get(peer));

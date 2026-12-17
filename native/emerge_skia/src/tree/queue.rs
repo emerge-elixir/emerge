@@ -41,6 +41,9 @@ impl<T: Copy + std::ops::BitOrAssign> WorkSet<T> {
     pub fn is_empty(&self) -> bool {
         self.queued.is_empty()
     }
+    pub fn contains(&self, k: Key) -> bool {
+        self.queued.contains_key(k)
+    }
     pub fn reserve(&mut self, keys: usize, occupancy: usize) -> Result<(), String> {
         self.queued
             .try_set_capacity(keys)

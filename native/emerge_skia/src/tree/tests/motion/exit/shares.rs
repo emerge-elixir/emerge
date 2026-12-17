@@ -139,6 +139,43 @@ fn a_fade_keeps_the_installed_descendant_split_but_neither_childs_hit() {
 }
 
 #[test]
+fn a_wrapped_exit_keeps_the_displayed_resizes_not_the_last_prepared_widths() {
+    let lane = Lane {
+        axis: 1,
+        kind: 2,
+        scale: 1.,
+    };
+    let row = |width| block(&[px(1, width), px(2, 12.), fade(), vec![40, 1]]);
+    let tile = |rgb| block(&[vec![1, 0], px(2, 12.), color(rgb), vec![40, 1]]);
+    let wire = upload(&[
+        node(1, 1, block(&[px(1, 600.), px(2, 12.)]), &[2, 3]),
+        node(2, 2, row(120.), &[4, 5]),
+        node(4, 4, tile([255, 0, 0]), &[]),
+        node(5, 4, tile([0, 0, 255]), &[]),
+        node(3, 4, tile([0, 255, 0]), &[]),
+    ]);
+    let now = Instant::now();
+    let mut t = Tree::for_session(0);
+    let mut p = Publisher::new(0);
+    p.apply(&wire, 1.).unwrap().install_at(&mut t, now);
+    lane.draw(&mut t, now);
+    p.apply(&set(2, 2, row(200.)), 1.)
+        .unwrap()
+        .install_at(&mut t, now);
+    let shown = lane.draw(&mut t, now);
+    assert_eq!(t.layers.placement_work.resizes, 3);
+    assert_eq!(t.frame_by_id(5).width, 100.);
+    p.apply(&set(2, 2, row(240.)), 1.)
+        .unwrap()
+        .install_at(&mut t, now);
+    drop(lane.draw(&mut t, now));
+    p.apply_with_frame(&patch(2, 0, &[]), 1., None, shown.exit_frame.clone())
+        .unwrap()
+        .install_at(&mut t, now);
+    lane.compare(&lane.draw(&mut t, now), &shown);
+}
+
+#[test]
 fn a_bounded_exit_takes_the_displayed_share_then_releases_the_private_branch() {
     enum Cut {
         Weighted,

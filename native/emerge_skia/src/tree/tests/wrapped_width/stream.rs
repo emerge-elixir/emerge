@@ -98,16 +98,178 @@ fn only_lines_with_fills_split_and_never_reread_the_fixed_charges() {
             let lines = if width < 2000. { count } else { 1 };
             assert_eq!((work.assignments, work.splits), (1000, lines));
             assert_eq!(work.width_reads.get(), 1000 - count);
-            // Greedy reads each basis once. Only fills read it again when
-            // publishing the final offer; plain weights need no redistribution.
-            assert_eq!(work.line_reads.get(), 1000 + count);
+            // Greedy reads each basis once. Plain fills need only the weight
+            // to publish the final offer.
+            assert_eq!(work.line_reads.get(), 1000);
             if width < 2000. {
                 assert!(reference.layers.width_work.splits > 80);
             }
-            for pass in [Measure, Flow, Reflow, Place] {
+            for pass in [Measure, Place] {
                 assert_eq!(jobs(&actual, pass), jobs(&reference, pass), "{pass:?}");
             }
+            let expected = if jobs(&actual, Measure) > 0 { 1001 } else { 1 };
+            assert_eq!([Flow, Reflow].map(|p| jobs(&actual, p)), [expected; 2]);
         }
+    }
+}
+
+#[test]
+fn dense_fill_resize_keeps_the_leaf_height_but_places_every_changed_box() {
+    for (stride, narrow, wide) in [(1, 38_010., 70_010.), (2, 960., 1282.), (8, 960., 1280.)] {
+        let wire = chips_with_fills(1000, |i| i % stride == 0);
+        let mut actual = Tree::default();
+        let mut reference = Tree::default();
+        reference.layers.force_general_wrap = true;
+        for tree in [&mut actual, &mut reference] {
+            tree.upload(&wire).unwrap();
+            tree.layout(narrow, 4000., 1.).unwrap();
+        }
+        for width in [wide, narrow] {
+            for tree in [&mut actual, &mut reference] {
+                tree.layout(width, 4000., 1.).unwrap();
+            }
+            compare(&actual, &reference);
+            let visits = |t: &Tree| [Measure, Flow, Reflow, Place].map(|p| jobs(t, p));
+            assert_eq!(visits(&actual), [0, 1, 1, 1001]);
+            let work = &actual.layers.width_work;
+            assert_eq!((work.line_reads.get(), work.assignments), (1000, 1000));
+            if stride == 1 {
+                assert_eq!((work.width_reads.get(), work.splits), (0, 1));
+                let placed = &actual.layers.placement_work;
+                assert_eq!((placed.solves, placed.resizes, placed.moves), (1, 1000, 0));
+                assert_eq!(visits(&reference), [0, 1001, 1001, 1001]);
+            }
+            actual.layout(width, 4000., 1.).unwrap();
+            assert!(actual.layers.trace.is_empty());
+        }
+    }
+}
+
+#[test]
+fn changed_shares_do_not_mask_other_inputs_or_skip_child_and_nearby_offers() {
+    let tile = |h, pad: f64, turn| {
+        block(&[
+            vec![1, 0],
+            px(2, h),
+            [3, 0].into_iter().chain(pad.to_be_bytes()).collect(),
+            number(79, turn),
+            color([180, 0, 0]),
+        ])
+    };
+    for kind in [1, 2] {
+        let wire = upload(&[
+            node(
+                1,
+                kind,
+                block(&[vec![1, 0], number(4, -0.5)]),
+                &[2, 3, 4, 5],
+            ),
+            node(2, 4, tile(20., 2., 0.), &[]),
+            node(3, 4, tile(20., 0., 0.), &[]),
+            node(4, 4, tile(20., 0., 0.), &[6]),
+            node(6, 4, weighted::panel(1, 3, vec![1, 0]), &[]),
+            nearby::mounted(node(5, 4, tile(20., 0., 0.), &[]), &[(4, 7)]),
+            node(7, 4, weighted::panel(1, 3, vec![1, 0]), &[]),
+        ]);
+        let mut actual = Raster::default();
+        let mut reference = Raster::default();
+        reference.tree.layers.force_general_wrap = true;
+        for r in [&mut actual, &mut reference] {
+            r.tree.upload(&wire).unwrap();
+            r.draw(160., 80., 1.25).unwrap();
+        }
+        for (w, height, pad, turn) in [
+            (100., 28., 0., 0.), // competing Reflow
+            (180., 28., 3., 0.), // competing Flow
+            (90., 28., 3., 90.),
+            (160., 28., 3., 90.), // a settled turn still projects the new width
+            (100., 20., 0., 0.),
+            (160., 20., 0., 0.),
+        ] {
+            let patch = set(3, 4, tile(height, pad, turn));
+            for r in [&mut actual, &mut reference] {
+                r.tree.patch(&patch).unwrap();
+                r.draw(w, 80., 1.25).unwrap();
+            }
+            compare(&actual.tree, &reference.tree);
+            assert_eq!(actual.pixels(), reference.pixels());
+            assert!(!ran(&actual, Flow, 2) && !ran(&actual, Reflow, 2));
+            assert!(ran(&actual, Flow, 4) && ran(&actual, Flow, 6));
+            assert!(ran(&actual, Flow, 7));
+            assert_eq!(bounds(&actual, 5).width, bounds(&actual, 7).width);
+        }
+    }
+}
+
+#[test]
+fn bounded_shares_still_reflow_prose_at_the_final_width_and_scale() {
+    let wire = upload(&[
+        node(1, 2, block(&[vec![1, 0]]), &[2, 3, 4]),
+        node(2, 4, weighted::panel(1, 2, two_rates(3., 40., 1.)), &[]),
+        node(3, 7, block(&[vec![1, 0], px(2, 64.)]), &[5]),
+        node(5, 5, text("one two"), &[]),
+        node(
+            4,
+            4,
+            weighted::panel(1, 3, bounded::bound(1, 5, 15., None, false)),
+            &[],
+        ),
+    ]);
+    let mut actual = Raster::default();
+    actual.tree.upload(&wire).unwrap();
+    for (width, scale) in [
+        (360., 1.),
+        (150., 1.),
+        (200., 1.25),
+        (400., 1.25),
+        (360., 1.),
+    ] {
+        let mut reference = Raster::default();
+        reference.tree.layers.force_general_wrap = true;
+        reference.tree.upload(&wire).unwrap();
+        assert!(
+            actual.draw(width, 120., scale).unwrap() == reference.draw(width, 120., scale).unwrap()
+        );
+        compare(&actual.tree, &reference.tree);
+        assert!(
+            ran(&actual, Reflow, 3),
+            "{width} @ {scale}: {:?}",
+            bounds(&actual, 3)
+        );
+        if width == 150. || width == 400. {
+            assert!(actual.tree.layers.placement_work.resizes > 0);
+        }
+    }
+}
+
+#[test]
+fn a_weight_only_edit_repositions_peers_but_installs_hits_only_on_handoff() {
+    for kind in [1, 2] {
+        let mut r = Raster::default();
+        r.tree
+            .upload(&upload(&[
+                node(1, kind, block(&[px(1, 120.)]), &[2, 3]),
+                node(2, 4, weighted::panel(1, 2, vec![1, 0]), &[]),
+                node(3, 4, weighted::panel(1, 3, vec![1, 0]), &[]),
+            ]))
+            .unwrap();
+        let original = draw(&mut r).to_vec();
+        assert_eq!(r.hit_at(70., 4.), Some((3, 10., 4.)));
+        r.tree.patch(&weighted::edit(1, 2, 3.)).unwrap();
+        r.prepare(180., 170., 1.)
+            .unwrap()
+            .submit(|_, _| Err("refused".into()))
+            .unwrap_err();
+        assert_eq!(bounds(&r, 3).x, 90.);
+        assert_eq!(r.tree.layers.placement_work.resizes, 2);
+        assert_eq!(r.pixels(), original);
+        assert_eq!(r.hit_at(70., 4.), Some((3, 10., 4.)));
+        assert_ne!(draw(&mut r), original);
+        check_fresh(&r);
+        assert_eq!(r.hit_at(70., 4.), Some((2, 70., 4.)));
+        assert_eq!(r.hit_at(95., 4.), Some((3, 5., 4.)));
+        r.tree.patch(&weighted::edit(1, 2, 1.)).unwrap();
+        assert_eq!(draw(&mut r), original);
     }
 }
 

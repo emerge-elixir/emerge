@@ -170,7 +170,7 @@ pub(super) struct Group {
     total: f32,
     largest: f64,
     wide: bool,
-    bounded: bool,
+    pub(super) bounded: bool,
 }
 impl Group {
     // True if the final allocation must wait for the other charges.
