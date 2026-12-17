@@ -9,6 +9,20 @@ scripts/performance-lock.sh exclusive taskset -c 12 native/layout_vs_taffy/targe
 
 Pick an available logical CPU or omit `taskset`. The build has the same Skia prerequisites as `native/emerge_skia`. No display, BEAM or GPU is used for measurement.
 
+## Live session layout
+
+The default command measures a detached tree. Add `--live` to measure a session tree pinned to an immutable native declaration version. Both use the same scenes and [layout timer](#timing-boundary). The live runner keeps the native publisher between edits. Decoding, admission, publication, installation and writer reclamation are **outside** the timers. This tests the layout path used by sessions, not actor latency or NIF calls.
+
+```sh
+bench=native/layout_vs_taffy/target/release/layout_vs_taffy
+scripts/performance-lock.sh exclusive taskset -c 12 "$bench" --live
+scripts/performance-lock.sh exclusive taskset -c 12 "$bench" --live --cold-output
+scripts/performance-lock.sh exclusive taskset -c 12 "$bench" --live --resize-output
+scripts/performance-lock.sh exclusive taskset -c 12 "$bench" --live --output
+```
+
+The three Emerge-only controls measure first refresh, retained resize, and height shifts or scrolling through output collection. `plain` uses the benchmark boxes; `paint` gives every leaf a fill and click action. Neither includes sealing or rasterization. `export` separately copies absolute frames into reserved storage.
+
 ## Cold WrappedRow layout
 
 First layout of 1,000 fills took **156.08 µs instead of 312.62 µs** (−50.1%). Ordinary chips improved **29.6%**. Emerge still measures and places every chip. Sizing an empty box directly costs less than looking up its intrinsic size, even on a memo hit.

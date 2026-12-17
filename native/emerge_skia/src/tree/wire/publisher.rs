@@ -1423,7 +1423,7 @@ impl Publisher {
     ) -> Result<Publication> {
         self.apply_with_frame(wire, scale, height, Default::default())
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "layout-timing"))]
     pub(in crate::tree) fn apply_with_frame(
         &mut self,
         wire: &[u8],

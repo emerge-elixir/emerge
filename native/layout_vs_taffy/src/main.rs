@@ -2,7 +2,7 @@ mod emrg;
 mod flex;
 mod scene;
 
-use emerge_skia::tree::{Rect, Tree};
+use emerge_skia::tree::{BenchPublisher, Rect, Tree};
 use emrg::Mode;
 use flex::{Flex, Frames};
 use scene::{Node, Scene};
@@ -10,10 +10,23 @@ use std::time::Duration;
 
 const HEIGHT: f32 = 100_000.; // All scenes fit without clipping.
 
-fn upload(bytes: &[u8]) -> Tree {
-    let mut tree = Tree::default();
-    tree.upload(bytes).unwrap();
-    tree
+fn upload(live: bool, bytes: &[u8]) -> (Tree, Option<BenchPublisher>) {
+    if live {
+        let (mut tree, mut publisher) = BenchPublisher::session();
+        publisher.apply(&mut tree, bytes).unwrap();
+        (tree, Some(publisher))
+    } else {
+        let mut tree = Tree::default();
+        tree.upload(bytes).unwrap();
+        (tree, None)
+    }
+}
+
+fn patch(tree: &mut Tree, publisher: &mut Option<BenchPublisher>, bytes: &[u8]) {
+    match publisher {
+        Some(writer) => writer.apply(tree, bytes).unwrap(),
+        None => tree.patch(bytes).unwrap(),
+    }
 }
 
 fn changes(before: &Frames, after: &Frames) -> (usize, usize) {
@@ -64,11 +77,11 @@ fn samples(
     );
 }
 
-fn bench(name: &str, scene: Scene, [width, wide]: [f32; 2], edits: &[(&str, u16)]) {
+fn bench(live: bool, name: &str, scene: Scene, [width, wide]: [f32; 2], edits: &[(&str, u16)]) {
     let n = scene.0.len();
     println!("\n{name} ({n} nodes)");
     let wire = emrg::encode(&scene.0, None, Mode::Layout);
-    let mut e = upload(&wire);
+    let (mut e, mut publisher) = upload(live, &wire);
     let mut t = Flex::new(&scene);
     let check = |e: &mut Tree, t: &mut Flex, w| {
         e.timed_layout(w, HEIGHT).unwrap();
@@ -91,7 +104,7 @@ fn bench(name: &str, scene: Scene, [width, wide]: [f32; 2], edits: &[(&str, u16)
         "first",
         (n, n),
         32,
-        |_| upload(&wire).timed_layout(width, HEIGHT).unwrap(),
+        |_| upload(live, &wire).0.timed_layout(width, HEIGHT).unwrap(),
         |_| Flex::new(&scene).layout(width, HEIGHT),
     );
     samples(
@@ -119,7 +132,7 @@ fn bench(name: &str, scene: Scene, [width, wide]: [f32; 2], edits: &[(&str, u16)
             )
         });
         let [edited, restored] = [0, 1].map(|i| {
-            e.patch(&patches[i]).unwrap();
+            patch(&mut e, &mut publisher, &patches[i]);
             t.resize_leaf(heights[i]);
             check(&mut e, &mut t, width)
         });
@@ -129,7 +142,7 @@ fn bench(name: &str, scene: Scene, [width, wide]: [f32; 2], edits: &[(&str, u16)
             changes(&base, &edited),
             100,
             |i| {
-                e.patch(&patches[i]).unwrap();
+                patch(&mut e, &mut publisher, &patches[i]);
                 e.timed_layout(width, HEIGHT).unwrap()
             },
             |i| {
@@ -140,11 +153,11 @@ fn bench(name: &str, scene: Scene, [width, wide]: [f32; 2], edits: &[(&str, u16)
     }
 }
 
-fn output(name: &str, scene: Scene, width: f32, changed: Option<u16>) {
+fn output(live: bool, name: &str, scene: Scene, width: f32, changed: Option<u16>) {
     for (label, mode) in [("plain", Mode::Layout), ("paint", Mode::Painted)] {
         let name = format!("{name}-{label}");
         let Some(changed) = changed else {
-            collect(&name, &scene, mode, Update::Cold, width);
+            collect(live, &name, &scene, mode, Update::Cold, width);
             continue;
         };
         let patches = [changed, scene.0[0].style.height.unwrap()].map(|h| {
@@ -161,11 +174,11 @@ fn output(name: &str, scene: Scene, width: f32, changed: Option<u16>) {
                 mode,
             )
         });
-        collect(&name, &scene, mode, Update::Patch(patches), width);
+        collect(live, &name, &scene, mode, Update::Patch(patches), width);
     }
 }
 
-fn scroll() {
+fn scroll(live: bool) {
     let mut feed = Scene::feed(1000);
     feed.0.last_mut().unwrap().style.height = Some(240);
     let patches = [0.5, 0.].map(|position| {
@@ -176,6 +189,7 @@ fn scroll() {
         )
     });
     collect(
+        live,
         "feed-scroll",
         &feed,
         Mode::Scroll(0.),
@@ -190,10 +204,10 @@ enum Update {
     Resize(f32),
 }
 
-fn collect(name: &str, scene: &Scene, mode: Mode, update: Update, width: f32) {
+fn collect(live: bool, name: &str, scene: &Scene, mode: Mode, update: Update, width: f32) {
     use std::{hint::black_box, time::Instant};
     let wire = emrg::encode(&scene.0, None, mode);
-    let mut tree = upload(&wire);
+    let (mut tree, mut publisher) = upload(live, &wire);
     tree.bench_collect(width, HEIGHT).unwrap();
     let original = tree.frames().collect::<Vec<_>>();
     let mut frames = Vec::with_capacity(scene.0.len());
@@ -203,8 +217,8 @@ fn collect(name: &str, scene: &Scene, mode: Mode, update: Update, width: f32) {
         .map(|i| {
             let mut viewport = width;
             match &update {
-                Update::Cold => tree = upload(&wire),
-                Update::Patch(edits) => tree.patch(&edits[i % 2]).unwrap(),
+                Update::Cold => (tree, publisher) = upload(live, &wire),
+                Update::Patch(edits) => patch(&mut tree, &mut publisher, &edits[i % 2]),
                 Update::Resize(wide) => viewport = [*wide, width][i % 2],
             }
             let start = Instant::now();
@@ -281,12 +295,20 @@ fn mixed_rows() -> impl Iterator<Item = (&'static str, Scene, [f32; 2])> {
 }
 
 fn main() {
-    let arg = std::env::args().nth(1);
+    let mut args = std::env::args().skip(1).peekable();
+    let live = args.next_if(|s| s == "--live").is_some();
+    let arg = args.next();
+    assert!(
+        args.next().is_none(),
+        "usage: layout_vs_taffy [--live] [--cold-output | --resize-output | --output]"
+    );
+    eprintln!("Emerge: {}", if live { "live session" } else { "detached" });
     if arg.as_deref() == Some("--resize-output") {
         println!("Resize                    nodes   collect    export (us)");
         for (name, scene, [width, wide]) in mixed_rows() {
             for (label, mode) in [("plain", Mode::Layout), ("paint", Mode::Painted)] {
                 collect(
+                    live,
                     &format!("{name}-{label}"),
                     &scene,
                     mode,
@@ -303,28 +325,31 @@ fn main() {
         println!("{label:24}  nodes   collect    export (us)");
         for (name, fanout, depth) in [("deep", 2, 12), ("balanced", 10, 4), ("wide", 100, 2)] {
             output(
+                live,
                 name,
                 Scene::nested(fanout, depth),
                 2000.,
                 shift.then_some(20),
             );
         }
-        output("feed", Scene::feed(1000), 960., shift.then_some(48));
-        output("chips", Scene::chips(1000), 960., shift.then_some(40));
+        output(live, "feed", Scene::feed(1000), 960., shift.then_some(48));
+        output(live, "chips", Scene::chips(1000), 960., shift.then_some(40));
         if shift {
-            scroll();
+            scroll(live);
         } else {
             for (name, scene, [width, _]) in mixed_rows() {
-                output(name, scene, width, None);
+                output(live, name, scene, width, None);
             }
         }
         return;
     }
+    assert!(arg.is_none(), "unknown output mode");
     println!(
         "Change   abs/relative   Emerge us median [Q1, Q3]         Taffy us median [Q1, Q3]           E/T"
     );
     for rows in [100, 1000] {
         bench(
+            live,
             "feed",
             Scene::feed(rows),
             [960., 1280.],
@@ -338,24 +363,27 @@ fn main() {
             [960., 1280.]
         };
         bench(
+            live,
             "chips",
             Scene::chips(count),
             widths,
             &[("shift", 40), ("shrink", 16)],
         );
     }
-    bench("chips-stable", Scene::chips(1000), [960., 961.], &[]);
+    bench(live, "chips-stable", Scene::chips(1000), [960., 961.], &[]);
     bench(
+        live,
         "chips-one-line",
         Scene::chips(1000),
         [120_000., 128_000.],
         &[],
     );
     for (name, scene, widths) in mixed_rows() {
-        bench(name, scene, widths, &[]);
+        bench(live, name, scene, widths, &[]);
     }
     for (name, fanout, depth) in [("wide", 100, 2), ("balanced", 10, 4), ("deep", 2, 12)] {
         bench(
+            live,
             name,
             Scene::nested(fanout, depth),
             [2000., 2500.],

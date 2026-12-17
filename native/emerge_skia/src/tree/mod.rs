@@ -1248,6 +1248,27 @@ impl Tree {
         Ok(())
     }
 }
+/// Keep the native writer and its accepted version alive between benchmark edits.
+/// Publication and installation are deliberately separate from both timers.
+#[cfg(feature = "layout-timing")]
+pub struct BenchPublisher(Box<Publisher>);
+
+#[cfg(feature = "layout-timing")]
+impl BenchPublisher {
+    pub fn session() -> (Tree, Self) {
+        let writer = Publisher::with_storage(0, Default::default());
+        (Tree::for_session(0), Self(Box::new(writer)))
+    }
+
+    pub fn apply(&mut self, tree: &mut Tree, wire: &[u8]) -> Result<(), String> {
+        self.0
+            .apply_with_frame(wire, 1., None, Default::default())?
+            .install_with_display(tree, std::time::Instant::now(), |_| None);
+        self.0.collected();
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
