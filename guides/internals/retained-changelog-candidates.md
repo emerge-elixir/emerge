@@ -106,6 +106,7 @@ branch stays in [API parity](../../plans/api-parity.md).
 - [D101](retained-decisions.md#d101-pair-gradients-and-shadows-with-paint-changes-on-painted-boxes): Regular gradients, shadows and SVG tint can run alongside changes to other paint properties on layout containers, media and controls. [Both policies and SVG tint ownership](../../test/emerge_skia/block_paint_animation_test.exs).
 - [D102](retained-decisions.md#d102-keep-a-constant-file-background-beside-an-independent-change): A regular animation that repeats the same background file and fit can accompany changes to other paint properties or eligible El pixel dimensions. [Tiled images, independent timing and interaction](../../test/emerge_skia/animated_background_test.exs).
 - [D103](retained-decisions.md#d103-keep-typography-running-during-independent-paint-changes): Regular font size and spacing animations can run alongside independent paint changes on layout containers and editors. [Text reflow, paint and clicks](../../test/emerge_skia/sampled_styles_test.exs).
+- [D104](retained-decisions.md#d104-reflow-regular-typography-during-el-pixel-changes): An El can change pixel dimensions while its font size and spacing animate independently. [Installed width, text reflow and sibling input](../../native/emerge_skia/src/tree/tests/motion/disjoint/priority.rs).
 
 ## Verified fix candidates
 

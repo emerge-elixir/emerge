@@ -1091,7 +1091,7 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     assert %{width: {:px, 40}, scrollbar_y: true, on_click: _, mouse_over: _} = assigned.attrs
   end
 
-  test "a regular material with font metrics can pair with paint but not a width change" do
+  test "regular font metrics pair with paint and literal changes, not a content target" do
     run =
       Animation.animate(
         [
@@ -1114,12 +1114,20 @@ defmodule EmergeSkia.UnsupportedFeaturesTest do
     end
 
     assert_kept(build.([Transform.alpha(0.5)]))
+    assert_kept(build.([height(px(24))]))
+    assert_kept(build.([width(px(40)), height(px(24))]))
 
-    for targets <- [[width(px(40))], [width(px(40)), Transform.alpha(0.5)]] do
-      tree = build.(targets)
+    for other <- [[], [Transform.alpha(0.5)]] do
+      assert_kept(build.([width(px(40)) | other]))
+      tree = build.([width(content()) | other])
       strict = start(config(:reject))
 
-      assert_raise RuntimeError, ~r/unsupported composition/, fn ->
+      reason =
+        if other == [],
+          do: ~r/unsupported composition/,
+          else: ~r/group size requires a literal pixel dimension/
+
+      assert_raise RuntimeError, reason, fn ->
         EmergeSkia.upload_tree(strict, tree)
       end
 

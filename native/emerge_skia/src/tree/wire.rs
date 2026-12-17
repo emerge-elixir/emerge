@@ -1087,8 +1087,7 @@ fn decode_funded(
             let compatible = regular.as_ref().is_some_and(|(spec, r)| match effect {
                 MotionEffect::ChangeGroup(mask, _) => {
                     !a.animation.has_exit()
-                        && (spec.independent_paint(r)
-                            || mask & 3 == 0 && r.only_paint_and_metrics())
+                        && spec.pairs_with_change(r)
                         && Field::of(mask).all(|f| !r.has(f.tag()))
                 }
                 MotionEffect::ChangeWidth | MotionEffect::ChangeHeight => {
@@ -1097,7 +1096,7 @@ fn decode_funded(
                         && (r.only(&[35])
                             || pixel_axes[axis]
                                 && !a.animation.has_exit()
-                                && spec.independent_paint(r))
+                                && spec.pairs_with_change(r))
                 }
                 _ => false,
             });
@@ -1620,7 +1619,7 @@ fn decode_funded(
                         && (enter
                             || box_paint
                             || reach.has(35)
-                            || shape == Shape::El && spec.independent_paint(&reach)),
+                            || shape == Shape::El && spec.pairs_with_change(&reach)),
                     !a.animation.has_exit() && (shape == Shape::El || box_paint),
                 )
             };

@@ -414,7 +414,7 @@ impl Batch {
                         && next.allows_deferred_width())
                     && (before.animation.sampled()
                         && !(next.motion_effect.paired_paint()
-                            && regular::Spec::had_paint_clock(before, e.raw(k)))
+                            && regular::Spec::had_compatible_clock(before, e.raw(k)))
                         || (0..2).any(|axis| {
                             axes & (1 << axis) != 0
                                 && (before.sizing.axis(axis) != next.sizing.axis(axis)

@@ -367,6 +367,128 @@ fn paired_compound_ink_keeps_its_opacity_group_and_inherited_brush_while_resizin
 }
 
 #[test]
+fn attaching_a_pixel_change_to_running_type_preserves_reflow_and_the_installed_width() {
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let attrs =
+        |width, fields: &[Bytes]| block(&[&[px(1, width), vec![40, 1]][..], fields].concat());
+    let tree = |a| {
+        upload(&[
+            node(1, 3, block(&[px(1, 120.)]), &[2, 5]),
+            node(2, 4, a, &[3]),
+            node(3, 7, block(&[vec![1, 0]]), &[4]),
+            node(4, 5, text("one two three four"), &[]),
+            node(
+                5,
+                4,
+                block(&[vec![1, 0], px(2, 10.), color([40, 240, 10]), vec![40, 1]]),
+                &[],
+            ),
+        ])
+    };
+    for (headroom, group, size) in [0, 80]
+        .into_iter()
+        .flat_map(|h| [(h, false, false), (h, false, true), (h, true, true)])
+    {
+        let fields = |ms: u64, mask: u8| {
+            let u = ms as f64 / 200.;
+            let ink = if mask & 1 != 0 {
+                font(240)
+            } else if group {
+                let mut ramp = materials::gradient(
+                    &[[ms as u8, 0, 180, 255], [0, 160, ms as u8, 255]],
+                    90. * u,
+                );
+                ramp[0] = 17;
+                ramp
+            } else {
+                font(ms as u8)
+            };
+            [number(49, 2. * u - 1.), number(50, 4. * u), ink]
+                .into_iter()
+                .chain(size.then(|| number(16, 10. + 8. * u)))
+                .collect::<Vec<_>>()
+        };
+        let moving = |w, alpha, change: bool| {
+            let keys = [
+                keyframes(
+                    &[block(&fields(0, 0)), block(&fields(200, 0))],
+                    200.,
+                    "linear",
+                    &[0],
+                ),
+                state(46, &[font(240)]),
+                state(59, &[color([200, 90, 70])]),
+                state(60, &[number(35, 0.25)]),
+                number(35, if group { alpha } else { 1. }),
+            ];
+            if !change {
+                return attrs(w, &keys);
+            }
+            let timing = if group {
+                sidebar::policies(&[("width", 100., "linear"), ("alpha", 100., "linear")])
+            } else {
+                sidebar::policy("width", 100., "linear")
+            };
+            attrs(w, &[&keys[..], &[timing]].concat())
+        };
+        let (mut p, mut t) = (Publisher::new(headroom), Tree::for_session(headroom));
+        p.apply(&tree(moving(64., 1., false)), 1.)
+            .unwrap()
+            .install_at(&mut t, start);
+        let show = |t: &mut Tree, ms, w, alpha, mask| {
+            let mut plain = fields(ms, mask);
+            if mask & 2 != 0 {
+                plain.push(color([200, 90, 70]));
+            }
+            plain.push(number(
+                35,
+                if mask & 4 != 0 {
+                    0.25
+                } else if group {
+                    alpha
+                } else {
+                    1.
+                },
+            ));
+            ordinary_pose(t, at(ms), tree(attrs(w, &plain)), [120., 200.])
+        };
+        let first = show(&mut t, 0, 64., 1., 0);
+        let id = first.hits.target_at(first.viewport, 2., 2.).unwrap().0;
+        present(&t, &first, start);
+        let apply = |p: &mut Publisher, w, alpha| p.apply(&set(2, 4, moving(w, alpha, true)), 1.);
+        assert!(apply(&mut p, 112., 0.5).is_err());
+        apply(&mut p, 64., 1.).unwrap().install_at(&mut t, start);
+        let attached = show(&mut t, 0, 64., 1., 0);
+        present(&t, &attached, start);
+        drop(attached);
+        apply(&mut p, 112., 0.5).unwrap().install_at(&mut t, start);
+        let initial = show(&mut t, 0, 64., 1., 0);
+        present(&t, &initial, start);
+        drop(initial);
+        select(&mut t, id, 1);
+        let shown = show(&mut t, 50, 88., 0.75, 1);
+        present(&t, &shown, at(50));
+        select(&mut t, id, 3);
+        drop(show(&mut t, 75, 100., 0.625, 3));
+        select(&mut t, id, 7);
+        apply(&mut p, 64., 1.).unwrap().install_at(&mut t, at(100));
+        let retarget = show(&mut t, 100, 88., 0.75, 7);
+        present(&t, &retarget, at(100));
+        select(&mut t, id, 0);
+        let half = show(&mut t, 150, 76., 0.875, 0);
+        let last = show(&mut t, 200, 64., 1., 0);
+        let pins = [first, shown, retarget, half, last];
+        let saved = pins.each_ref().map(|s| s.rasterize().unwrap());
+        assert!(saved[0] != saved[4]);
+        apply(&mut p, 96., 1.).unwrap().install_at(&mut t, at(200));
+        t.sample_motion(at(250));
+        t.refresh(120., 200., 1.).unwrap();
+        assert!(pins.each_ref().map(|s| s.rasterize().unwrap()) == saved);
+    }
+}
+
+#[test]
 fn hidden_change_alpha_retargets_from_its_installed_sample_not_the_override() {
     let start = Instant::now();
     let at = |ms| start + Duration::from_millis(ms);

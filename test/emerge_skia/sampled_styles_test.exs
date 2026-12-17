@@ -126,6 +126,69 @@ defmodule EmergeSkia.SampledStylesTest do
         Headless.pixels_matching(&(&1 == green))
       end
 
+      test "#{policy} reflows #{kind} typography during an independent pixel resize" do
+        {from, to} = inks(unquote(kind))
+        run = fn w -> Animation.change([width(px(w))], 300, :linear) end
+
+        build = fn mode, size ->
+          style =
+            fields(
+              [Font.size(10), Font.color(from), Font.letter_spacing(-1)],
+              [Font.size(20), Font.color(to), Font.letter_spacing(1)],
+              mode
+            )
+
+          column([width(fill())], [
+            el([size | style], paragraph([width(fill())], [text("one two three four")])),
+            el(
+              [Event.on_click(:peer), width(fill()), height(px(10)), Background.color(:cyan)],
+              none()
+            )
+          ])
+        end
+
+        render = fn mode, size ->
+          TreeRenderer.render_to_pixels(
+            build.(mode, size),
+            [width: 120, height: 180, otp_app: :emerge],
+            5000
+          )
+        end
+
+        start = render.(:first, width(px(64)))
+        finish = render.(:last, width(px(96)))
+        assert render.(:run, run.(96)) == render.(:first, width(px(96)))
+
+        {pid, r} =
+          Headless.mount({120, 180}, fn -> build.(:run, run.(64)) end, [],
+            unsupported_features: unquote(policy)
+          )
+
+        [owner, _] = Headless.accepted_state(pid, 1).vdom.children
+        assert %{animate: _, animate_change: _} = owner.attrs
+        Headless.pixels_matching(&(&1 == start))
+        send(pid, {:scene, fn -> build.(:run, run.(96)) end})
+        Headless.pixels_matching(&(&1 == finish))
+
+        y =
+          Enum.find(0..179, fn row ->
+            binary_part(finish, 4 * row * 120, 4) == <<0, 255, 255, 255>>
+          end)
+
+        assert is_integer(y)
+        # The first covered pixel need not be the fractional line boundary.
+        pick = fn renderer ->
+          for phase <- [:press, :release], do: Headless.button(renderer, phase, 4, y + 3)
+          assert_receive {:application, {:peer, local}}
+          local
+        end
+
+        actual = pick.(r)
+        {_, plain} = Headless.mount({120, 180}, fn -> build.(:last, width(px(96))) end, [])
+        Headless.pixels_matching(&(&1 == finish))
+        assert actual == pick.(plain)
+      end
+
       test "#{policy} keeps #{kind} typography while independently changing paint on boxes and editors" do
         kind = unquote(kind)
 

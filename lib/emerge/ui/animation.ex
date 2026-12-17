@@ -493,7 +493,7 @@ defmodule Emerge.UI.Animation do
   Keep these two changes separate from regular, entrance and exit animations
   on the same El.
 
-  On an El, eligible regular paint keyframes can run alongside changes to other
+  On an El, regular paint and typography can run alongside changes to other
   fields: pixel width and height, paint translation, rotation, scale, or opacity.
   Retargeting one field starts from its last installed value without restarting
   the others. Neither policy can own the same field. For example:
@@ -507,8 +507,10 @@ defmodule Emerge.UI.Animation do
   On such a card, `Interactive.mouse_over/1`, `Interactive.focused/1` and
   `Interactive.mouse_down/1` may override solid background, border or font
   colors, or opacity between 0 and 1. The regular animation can combine
-  gradients, shadows, solid colors, paint transforms and opacity, but not
-  layout or font metrics. A solid color can cover a gradient temporarily.
+  gradients, shadows, solid colors, paint transforms and opacity with font
+  size, letter spacing and word spacing. Text wraps at the current width
+  and font size. Keep the changed dimensions in pixels and out of the
+  regular keyframes. A solid color can cover a gradient temporarily.
   Clearing it reveals the gradient at its current phase. Selection follows
   installed hit geometry; entering or leaving the card does not restart
   its slide or resize.

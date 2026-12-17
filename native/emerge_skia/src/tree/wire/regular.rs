@@ -1016,23 +1016,26 @@ impl Spec {
             Self::from_attrs(a, raw)
         }
     }
-    // These rows read no layout operand. The regular writer and a literal
-    // dimension change can therefore share a pose without sharing a clock.
-    pub(super) fn independent_paint(self, r: &Reach) -> bool {
+    // Typography can reflow inside the changed box, but cannot determine
+    // its literal pixel target. The two clocks share only the sampled pose.
+    pub(super) fn pairs_with_change(self, r: &Reach) -> bool {
         self.material.is_some_and(|t| !t.compound())
-            || r.only_paint_and_metrics() && !r.metrics()
+            || r.only_paint_and_metrics()
             || r.backdrop.is_some() && r.only(PAINT_FIELDS)
     }
     // On introduction of a second clock the old declaration may not carry
     // a paired effect. Inspect its validated regular row, not its current pose.
-    pub(super) fn had_paint_clock(a: &Attrs, raw: &[u8]) -> bool {
+    pub(super) fn had_compatible_clock(a: &Attrs, raw: &[u8]) -> bool {
         a.motion_effect.paired_paint()
             || a.motion_effect.material() && Self::from_attrs(a, raw).cut_axes(raw) == 0
-            || matches!(a.motion_effect, MotionEffect::PaintOnly(_))
+            || matches!(
+                a.motion_effect,
+                MotionEffect::PaintOnly(_) | MotionEffect::FontMetrics { .. }
+            )
             || matches!(a.motion_effect, MotionEffect::None | MotionEffect::Alpha)
                 && Self::from_attrs(a, raw)
                     .fields(raw, 0)
-                    .all(|(tag, _)| PAINT_FIELDS.contains(&tag))
+                    .all(|(tag, _)| PAINT_FIELDS.contains(&tag) || matches!(tag, 49 | 50))
     }
     pub fn from_attrs(a: &Attrs, raw: &[u8]) -> Self {
         let data = Reader(&raw[a.animation.offset()..]).block().unwrap();
