@@ -133,13 +133,22 @@ Don't enlarge every slot just to count.
 
 ## 2. Make one whole-subtree substitution correct
 
-- [ ] Start at [Local::draw_with][local] for a self-contained selected body
-      **including its ordered children**. Ordinary non-scroll panels can
-      instead be flattened by `Output::pack`. For those, mark balanced
-      contiguous command ranges during existing packing, with an exclusive
-      end for skipping in `replay_inner`. Resolve markers after empty or
-      single-image group folding. Keep one command stream, not a second
-      render tree. Test both paths before claiming general subtree reuse.
+- [x] [Automatic flat panel][flat]: `2a5b226e` selects one ordinary
+      subtree during `Output::pack`. Close its balanced command interval
+      after folding. Skip to the exclusive end at the original position.
+      No ordinal, second render tree or prefix override. Stationary PRIME
+      only, with bounded ink and a disjoint prefix. See the checkpoint
+      for exclusions and acquired-pixel tests.
+
+Against `ff07ab40`, the counter beside a stable panel won both median
+and p95 in all 186 pairs over two series. Use `2a5b226e` as the new
+panel reference. The first changed GL frame **lost** about 1.1 ms.
+Price first use and test shorter bursts, not only sustained reuse.
+No alpha or nested recording substitution yet. Off by default.
+
+- [ ] Cover [Local::draw_with][local] for a self-contained selected body
+      **including its ordered children**. Keep the existing command stream.
+      Test both paths before claiming general subtree reuse.
 
 - [ ] Seal a draw-only descriptor: occurrence plus attachment and workspace
       generation, range/role, baked-content version, complete local ink
@@ -520,6 +529,7 @@ public policy knobs.
 [bench]: ../bench/README.md
 [showcase]: checkpoints/performance/showcase-4k.md
 [forced]: checkpoints/performance/forced-layer.md
+[flat]: checkpoints/performance/automatic-panel.md
 [vk-fix]: checkpoints/performance/vulkan-prime-composition.md
 [tiled]: prime-modifiers.md
 [trace]: ../native/emerge_skia/src/tree/tests/layer_probe.rs

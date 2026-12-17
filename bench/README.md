@@ -143,7 +143,12 @@ before timing. Use the exclusive lock above.
 `bench/renderer_frames.exs` submits the same six changed pairs to live
 PRIME sessions, using the checked-in `.undo` patches for the return trip.
 See the [forced layer checkpoint][forced] for the benchmark-only build,
-verification flags, direct controls and timing boundaries.
+verification flags, direct controls and timing boundaries. For the
+[automatic flat panel comparison][flat], set `EMERGE_BENCH_PORT=1` on
+both releases with `WARM_PAIRS=0 PAIRS=64`. Unset all forced probe flags.
+This includes the first store and first composite in measured changes.
+The default still warms 12 pairs. `cycle_*` includes release calls;
+`late` and `cycle_late` count intervals over 1/240 s.
 
 Set `EMERGE_BENCH_VISIBLE=1` instead of forcing a layer to count selected
 local replay opportunities on PRIME without storing pixels. See the
@@ -197,6 +202,7 @@ frame timeout as a failed VM separately from completed timings.
 [gpu-port]: ../plans/checkpoints/performance/port-gpu.md
 [auto-port]: ../plans/checkpoints/performance/automatic-port.md
 [forced]: ../plans/checkpoints/performance/forced-layer.md
+[flat]: ../plans/checkpoints/performance/automatic-panel.md
 [visible]: ../plans/checkpoints/performance/visible-scroll.md
 
 The remaining commands below describe historical targets and workloads.
