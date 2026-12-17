@@ -33,6 +33,36 @@ defmodule RendererFrames do
       assets: [otp_app: :emerge]
     }
 
+    if count = System.get_env("PANEL_BURSTS") do
+      bursts(config, api, String.to_integer(count))
+    else
+      steady(config, api, pairs, warm)
+    end
+  end
+
+  # New context for every episode. Keep mount, store, first use and both
+  # invalidations distinct, including the lease-release intervals.
+  defp bursts(config, api, count) when count > 0 do
+    updates = Enum.map(~w(panel.emrg counter.patch counter.undo label.patch label.undo), &load/1)
+    IO.puts("burst,step,receipt_ns,cycle_ns")
+
+    for i <- 1..count do
+      {:ok, renderer} = EmergeSkia.start(config)
+
+      try do
+        {:ok, %{rendering_api: %{selected: ^api}}} = EmergeSkia.renderer_info(renderer)
+        {samples, _} = measure(renderer, updates)
+
+        Enum.with_index(samples, fn {receipt, interval}, step ->
+          IO.puts("#{i},#{step},#{receipt},#{interval}")
+        end)
+      after
+        :ok = EmergeSkia.stop(renderer)
+      end
+    end
+  end
+
+  defp steady(config, api, pairs, warm) do
     IO.puts(
       "case,first_ms,second_ms,mean_ms,p50_ms,p95_ms,draw_avg_ms,gpu_avg_ms,gpu_samples,late,cycle_mean_ms,cycle_p50_ms,cycle_p95_ms,cycle_late"
     )
@@ -83,15 +113,17 @@ defmodule RendererFrames do
   defp times(renderer, cycle, pairs) do
     patches = for _ <- 1..pairs//1, patch <- cycle, do: patch
 
-    {samples, _} =
-      Enum.map_reduce(patches, System.monotonic_time(:nanosecond), fn patch, last ->
-        start = System.monotonic_time(:nanosecond)
-        receipt = submit(renderer, patch)
-        released = System.monotonic_time(:nanosecond)
-        {{(receipt - start) / 1.0e6, (released - last) / 1.0e6}, released}
-      end)
+    {samples, _} = measure(renderer, patches)
+    Enum.unzip(Enum.map(samples, fn {t, interval} -> {t / 1.0e6, interval / 1.0e6} end))
+  end
 
-    Enum.unzip(samples)
+  defp measure(renderer, patches) do
+    Enum.map_reduce(patches, System.monotonic_time(:nanosecond), fn patch, last ->
+      start = System.monotonic_time(:nanosecond)
+      receipt = submit(renderer, patch)
+      released = System.monotonic_time(:nanosecond)
+      {{receipt - start, released - last}, released}
+    end)
   end
 
   defp summary(samples) do

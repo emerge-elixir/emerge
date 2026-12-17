@@ -96,6 +96,15 @@ type MeshKey = (text::Face, u32, u16);
 const MAX_OUTLINES: usize = 2048;
 const OUTLINE_BYTES: usize = 2 * 1024 * 1024;
 
+#[derive(Clone, Copy, PartialEq)]
+enum Batching {
+    Off,
+    #[cfg(feature = "bench-diagnostics")]
+    Warm,
+    #[cfg(feature = "bench-diagnostics")]
+    Panel,
+}
+
 #[derive(Default)]
 pub(crate) struct GeometryPainter {
     meshes: HashMap<MeshKey, Option<Outline>>,
@@ -140,7 +149,7 @@ impl GeometryPainter {
             scene,
             scene.replay(),
             0..scene.drawing.commands.len(),
-            false,
+            Batching::Off,
         )
     }
 
@@ -154,12 +163,33 @@ impl GeometryPainter {
         capture: Option<&recording::port::Store<'_>>,
     ) -> Result<(), String> {
         // Leave recording-backed scenes on their existing batched path.
-        if let (Some(panel), Some(capture)) = (scene.flat, capture)
+        if let Some(panel) = scene.flat
             && scene.hits.tables().session.is_none()
+            && PortCache::supported(scene)
         {
-            return cache.panel(canvas, scene, panel, capture, |range| {
-                self.record_range(canvas, scene, scene.replay(), range, false)
-            });
+            // When painting the panel, include its proved, disjoint prefix:
+            // it can share glyphs with the body. Keep hit-only prefixes and
+            // uninspected overlays on the normal path.
+            let mut draw = |mut range: Range<usize>| {
+                if range.contains(&panel.start) {
+                    self.record_range(
+                        canvas,
+                        scene,
+                        scene.replay(),
+                        range.start..panel.end,
+                        Batching::Panel,
+                    )?;
+                    range.start = panel.end;
+                }
+                if !range.is_empty() {
+                    self.record_range(canvas, scene, scene.replay(), range, Batching::Off)?;
+                }
+                Ok(())
+            };
+            return match capture {
+                Some(capture) => cache.panel(canvas, scene, panel, capture, draw),
+                None => draw(0..scene.drawing.commands.len()),
+            };
         }
         if !cache.begin(scene) {
             return self.record(canvas, scene);
@@ -173,7 +203,13 @@ impl GeometryPainter {
         };
         let mut replay = scene.replay();
         replay.port = capture.map(|_| &run);
-        self.record_range(canvas, scene, replay, 0..scene.drawing.commands.len(), true)
+        self.record_range(
+            canvas,
+            scene,
+            replay,
+            0..scene.drawing.commands.len(),
+            Batching::Warm,
+        )
     }
 
     #[cfg(feature = "bench-diagnostics")]
@@ -184,7 +220,7 @@ impl GeometryPainter {
         cache: &mut layer_probe::LayerCache,
     ) -> Result<(), String> {
         cache.paint(canvas, scene, true, |c, replay, r| {
-            self.record_range(c, scene, replay, r, false)
+            self.record_range(c, scene, replay, r, Batching::Off)
         })
     }
     fn record_range(
@@ -193,8 +229,9 @@ impl GeometryPainter {
         scene: &Scene,
         replay: recording::Replay<'_>,
         range: Range<usize>,
-        batching: bool,
+        mode: Batching,
     ) -> Result<(), String> {
+        let batching = mode != Batching::Off;
         replay_range(
             canvas,
             &scene.drawing,
@@ -204,7 +241,7 @@ impl GeometryPainter {
                 if batching && canvas.is_clip_empty() {
                     return Ok(());
                 }
-                // PortCache::begin excludes custom catalogs for both GPU arms.
+                // PortCache::supported excludes custom catalogs for both GPU arms.
                 let strike = scene
                     .fonts
                     .as_ref()
@@ -217,8 +254,15 @@ impl GeometryPainter {
                 #[cfg(not(feature = "bench-diagnostics"))]
                 let batch = false;
                 #[cfg(feature = "bench-diagnostics")]
-                if batch && self.batch(canvas, &run, paint) {
-                    return Ok(());
+                if batch {
+                    let combined = if mode == Batching::Panel {
+                        self.panel_batch(canvas, &run, paint)?
+                    } else {
+                        self.batch::<64>(canvas, &run, paint)
+                    };
+                    if combined {
+                        return Ok(());
+                    }
                 }
                 for (&id, p) in run.ids.iter().zip(run.positions) {
                     let key = (run.face, run.size.to_bits(), id);

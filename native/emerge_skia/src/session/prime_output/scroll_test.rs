@@ -46,33 +46,55 @@ pub(in crate::session) fn panels(
     let size = (1200, 960);
     let load = |name: &str| std::fs::read(format!("../../bench/renderer/{name}")).unwrap();
     for (api, layout, mut producer) in producers(path, tiled, size) {
-        let mut painter = GeometryPainter::default();
         let mut direct = GeometryPainter::default();
         let mut pinned = None;
         for (case, limit) in [
             ("counter", usize::MAX),
             ("counter", 4_128_767),
+            ("burst", usize::MAX),
+            ("batch", usize::MAX),
             ("label", usize::MAX),
             ("fade", usize::MAX),
             ("translate", usize::MAX),
             ("changing", usize::MAX),
             ("rectangle", usize::MAX),
         ] {
+            let mut painter = GeometryPainter::default();
             let mut tree = crate::tree::Tree::for_session(0);
             let mut port = Port::new(&producer, size, limit);
+            if case == "batch" {
+                port.select_arm(Some("batch"));
+            }
             let full = load(if case == "rectangle" {
                 "solid.emrg"
             } else {
                 "panel.emrg"
             });
-            let pair = [
-                load(&format!("{case}.patch")),
-                load(&format!("{case}.undo")),
-            ];
+            let burst = matches!(case, "burst" | "batch");
+            let cases: &[&str] = if burst {
+                &["counter", "label"]
+            } else {
+                &[case]
+            };
+            let updates = cases
+                .iter()
+                .flat_map(|name| {
+                    [
+                        load(&format!("{name}.patch")),
+                        load(&format!("{name}.undo")),
+                    ]
+                })
+                .collect::<Vec<_>>();
             let warm = case == "counter" && limit == usize::MAX;
-            let n = if warm { 64 } else { 8 };
+            let n = if warm {
+                64
+            } else if burst {
+                4
+            } else {
+                8
+            };
             for (i, update) in std::iter::once(&full)
-                .chain(pair.iter().cycle().take(n))
+                .chain(updates.iter().cycle().take(n))
                 .enumerate()
             {
                 tree.patch(update).unwrap();
@@ -90,6 +112,9 @@ pub(in crate::session) fn panels(
                     read(&output, layout) == expected,
                     "{api} {layout:#x} {case} {i}"
                 );
+                if (warm || burst) && i == 0 {
+                    assert!(painter.combined >= 24, "cold panel didn't batch");
+                }
                 if warm && i == 2 {
                     pinned = Some((output, expected));
                 }
@@ -98,7 +123,13 @@ pub(in crate::session) fn panels(
             eprintln!("{api} {layout:#x} {case} {limit} {stats:?}");
             assert_eq!(
                 (stats.stores, stats.hits),
-                if warm { (1, 63) } else { (0, 0) }
+                if warm {
+                    (1, 63)
+                } else if case == "burst" {
+                    (1, 1)
+                } else {
+                    (0, 0)
+                }
             );
         }
         drop(producer);

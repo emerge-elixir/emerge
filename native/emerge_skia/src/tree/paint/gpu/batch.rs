@@ -1,5 +1,5 @@
-//! Pack warm, solid glyphs in one translated run into a single draw. Keep
-//! the usual SkVertices for cold or unsupported runs and charge both forms
+//! Pack solid glyphs in one translated run into a single draw. Keep
+//! the usual SkVertices for unsupported runs and charge both forms
 //! to the same outline FIFO. No run, position or scene survives the draw.
 use super::*;
 use arrayvec::ArrayVec;
@@ -61,8 +61,36 @@ impl Triangles {
 }
 
 impl GeometryPainter {
-    pub(super) fn batch(&mut self, canvas: &Canvas, run: &GlyphPaintRun, paint: &Paint) -> bool {
-        const MAX: usize = 64;
+    // A flat panel can be captured on the very next draw. Fill its missing
+    // bundled outlines before borrowing spans, so even a cold run can use
+    // one draw. The FIFO may evict an earlier glyph; batch rechecks every
+    // key and falls back without emitting a prefix in that case.
+    pub(super) fn panel_batch(
+        &mut self,
+        canvas: &Canvas,
+        run: &GlyphPaintRun,
+        paint: &Paint,
+    ) -> Result<bool, String> {
+        const MAX: usize = 128;
+        if !(2..=MAX).contains(&run.ids.len()) || paint.alpha_f() != 1. {
+            return Ok(false);
+        }
+        for &id in run.ids {
+            let key = (run.face, run.size.to_bits(), id);
+            if !self.meshes.contains_key(&key) {
+                let geometry = mesh(run.face, run.size, id, true)?;
+                self.remember(key, &geometry, OUTLINE_BYTES);
+            }
+        }
+        Ok(self.batch::<MAX>(canvas, run, paint))
+    }
+
+    pub(super) fn batch<const MAX: usize>(
+        &mut self,
+        canvas: &Canvas,
+        run: &GlyphPaintRun,
+        paint: &Paint,
+    ) -> bool {
         if !(2..=MAX).contains(&run.ids.len())
             || paint.alpha_f() != 1.
             || paint.shader().is_some()
@@ -189,6 +217,46 @@ mod tests {
     }
 
     #[test]
+    fn panel_can_combine_a_cold_long_run_without_widening_warm_scroll_batches() {
+        let face = text::Face::from(Family::Sans);
+        let id = FontRef::new(face.bytes())
+            .unwrap()
+            .charmap()
+            .map('M')
+            .unwrap()
+            .to_u32() as u16;
+        let ids = [id; 129];
+        let positions: [Point; 129] = std::array::from_fn(|i| Point::new(i as f32 * 14., 0.));
+        let run = GlyphPaintRun {
+            face,
+            size: 16.,
+            origin: [1., 16.],
+            ids: &ids,
+            positions: &positions,
+        };
+        let mut surface = skia_safe::surfaces::raster_n32_premul((2048, 24)).unwrap();
+        let c = surface.canvas();
+        let paint = Paint::default();
+        let mut painter = GeometryPainter::default();
+        assert!(!painter.panel_batch(c, &run, &paint).unwrap());
+        assert_eq!(painter.bytes, 0);
+        let run = GlyphPaintRun {
+            ids: &ids[..128],
+            positions: &positions[..128],
+            ..run
+        };
+        assert!(painter.panel_batch(c, &run, &paint).unwrap());
+        assert_eq!(painter.combined, 1);
+        assert_eq!(painter.fifo.len(), 1);
+        let bytes = painter.bytes;
+        assert!((1..=OUTLINE_BYTES).contains(&bytes));
+        assert!(!painter.batch::<64>(c, &run, &paint));
+        assert!(painter.panel_batch(c, &run, &paint).unwrap());
+        assert_eq!(painter.bytes, bytes);
+        assert_eq!(painter.combined, 2);
+    }
+
+    #[test]
     fn warm_batches_charge_both_forms_and_fall_back_before_drawing() {
         let face = text::Face::from(Family::Sans);
         let id = FontRef::new(face.bytes())
@@ -216,12 +284,12 @@ mod tests {
         let mut surface = skia_safe::surfaces::raster_n32_premul((60, 30)).unwrap();
         let c = surface.canvas();
         let mut paint = Paint::default();
-        assert!(!painter.batch(c, &run, &paint));
+        assert!(!painter.batch::<64>(c, &run, &paint));
         painter.remember(key, &entry, bytes);
         assert_eq!(painter.bytes, bytes);
         c.translate((0.5, 1.));
         let matrix = c.local_to_device();
-        assert!(painter.batch(c, &run, &paint));
+        assert!(painter.batch::<64>(c, &run, &paint));
         assert_eq!(matrix, c.local_to_device());
         assert_eq!(painter.combined, 1);
         // Missing the last glyph must not emit a prefix before fallback.
@@ -229,12 +297,12 @@ mod tests {
             ids: &[id, u16::MAX],
             ..run
         };
-        assert!(!painter.batch(c, &cold, &paint));
+        assert!(!painter.batch::<64>(c, &cold, &paint));
         paint.set_alpha(128);
-        assert!(!painter.batch(c, &run, &paint));
+        assert!(!painter.batch::<64>(c, &run, &paint));
         paint.set_alpha(255);
         c.scale((2., 1.));
-        assert!(!painter.batch(c, &run, &paint));
+        assert!(!painter.batch::<64>(c, &run, &paint));
         assert_eq!(painter.combined, 1);
     }
 }

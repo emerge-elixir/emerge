@@ -268,7 +268,7 @@ impl Cache {
         }
         Self::supported(scene)
     }
-    fn supported(scene: &Scene) -> bool {
+    pub(in crate::tree::paint) fn supported(scene: &Scene) -> bool {
         !(scene.has_video
             || scene.video.is_some()
             || scene
@@ -303,8 +303,7 @@ impl Cache {
         let pixels = rect.width() as usize * rect.height() as usize;
         // Never promote partial ink, including a clipped first exposure.
         // Only the two-pixel guard can fall outside this fixed viewport.
-        if !Self::supported(scene)
-            || rect == target
+        if rect == target
             || !target.contains(panel.bounds.with_inset((2, 2)))
             || pixels > (4 << 20) / 4
             || !canvas.is_clip_rect()
